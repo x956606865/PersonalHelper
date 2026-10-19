@@ -22,7 +22,8 @@ const now = '2026-10-19T07:00:00.000Z';
 const take = <T>(result: Result<T>): T => { assert.ok(result.ok, JSON.stringify(result)); return result.value; };
 const code = (result: Result<unknown>): string => { assert.equal(result.ok, false); if (result.ok) throw new Error('Expected error'); return result.error.code; };
 
-async function make(t: TestContext, backend: 'Mock' | 'Worker'): Promise<WorkspaceClient> {
+async function make(t: TestContext, backend: 'Mock' | 'Worker'): Promise<Pick<WorkspaceClient,
+  'projects' | 'taskLists' | 'calendarEvents' | 'tasks' | 'taskNotes' | 'projectContent' | 'milestones'>> {
   if (backend === 'Mock') return createMockWorkspaceClient({ now: () => now, attachmentFiles: sampleNoteFiles() });
   const root = await mkdtemp(path.join(os.tmpdir(), 'reipanel-resource-parity-'));
   const files: string[] = [];

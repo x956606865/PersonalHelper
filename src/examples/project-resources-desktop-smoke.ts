@@ -18,7 +18,8 @@ function loadImage(url: string): Promise<void> {
     image.src = url;
   });
 }
-export async function runProjectResourcesDesktopSmoke(c: WorkspaceClient, testing: TaskSmokeClient): Promise<TaskSmokeReport> {
+export async function runProjectResourcesDesktopSmoke(c: Pick<WorkspaceClient, 'projects' | 'projectContent' | 'milestones' | 'tasks'>,
+  testing: TaskSmokeClient): Promise<TaskSmokeReport> {
   const checks: string[] = [], projectRevisions: number[] = [];
   const check = (name: string, yes: boolean) => { if (!yes) throw new Error(name); checks.push(name); };
   const off: (() => void)[] = [];

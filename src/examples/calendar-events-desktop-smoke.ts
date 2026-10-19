@@ -16,7 +16,8 @@ function loadImage(url: string): Promise<void> {
     image.src = url;
   });
 }
-export async function runCalendarEventsDesktopSmoke(c: WorkspaceClient, testing: TaskSmokeClient): Promise<TaskSmokeReport> {
+export async function runCalendarEventsDesktopSmoke(c: Pick<WorkspaceClient, 'calendarEvents' | 'projects' | 'tasks' | 'taskNotes'>,
+  testing: TaskSmokeClient): Promise<TaskSmokeReport> {
   const checks: string[] = [], revisions: number[] = [];
   const check = (name: string, yes: boolean) => { if (!yes) throw new Error(name); checks.push(name); };
   let timer: ReturnType<typeof setTimeout> | undefined, off = () => {};

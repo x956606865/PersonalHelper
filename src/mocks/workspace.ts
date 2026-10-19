@@ -30,9 +30,13 @@ import { calendarEventSchema, createCalendarEventSchema, getCalendarEventSchema,
   updateCalendarEventSchema, deleteCalendarEventSchema, importCalendarImageSchema, calendarImageLookupSchema,
   calendarImageSchema, calendarImagePreviewSchema } from '../contracts/calendar-events';
 import type { CalendarEvent, CalendarEventsClient, CalendarEventChangedEvent, CalendarImage } from '../contracts/calendar-events';
+import { calendarQuerySchema, todayQuerySchema } from '../contracts/schedule';
+import type { ScheduleClient } from '../contracts/schedule';
+import { projectCalendar, projectToday, toScheduleTask, toScheduleMilestone } from '../core/schedule-projection';
+import type { ScheduleSources } from '../core/schedule-projection';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
-  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient }
+  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient }
 export interface MockWorkspaceOptions {
   initialTasks?: readonly Task[];
   initialProjects?: readonly Project[];
@@ -375,7 +379,26 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     events.push({ type: 'calendar-event.changed', eventId: next.id, projectId: next.projectId, revision: next.revision, reason });
     return next;
   }
+  function scheduleSources(): ScheduleSources {
+    return { tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
+      milestones: [...milestones.values()].map(toScheduleMilestone),
+      events: [...calendarEvents.values()].map(({ markdown: _markdown, images: _images, ...summary }) => summary) };
+  }
   const client: WorkspaceClient = {
+    schedule: {
+      calendar: (input) => call(calendarQuerySchema, input, false, (value) => {
+        if (value.project.kind === 'project') { const project = findProject(value.project.projectId); if (!project.ok) return project; }
+        return success(projectCalendar(scheduleSources(), value));
+      }),
+      today: (input) => call(todayQuerySchema, input, false, (value) => success(projectToday(scheduleSources(), value))),
+      subscribe: (listener) => {
+        const unsubscribers = [subscribe<TaskChangedEvent>('task.changed', listener),
+          subscribe<ProjectChangedEvent>('project.changed', listener),
+          subscribe<CalendarEventChangedEvent>('calendar-event.changed', listener),
+          subscribe<MilestoneChangedEvent>('milestone.changed', listener)];
+        return () => { unsubscribers.forEach((unsubscribe) => unsubscribe()); };
+      },
+    },
     calendarEvents: {
       create: (input) => call(createCalendarEventSchema, input, true, (value, events) => {
         if (calendarEvents.has(value.id)) return reject({ code: 'CALENDAR_EVENT_ALREADY_EXISTS', eventId: value.id,
