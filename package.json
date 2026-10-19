@@ -1,7 +1,7 @@
 {
   "name": "reipanel",
   "productName": "reiPanel",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "private": true,
   "description": "Local macOS workspace with a typed Electron task core",
   "main": "dist/main/index.cjs",
@@ -30,7 +30,8 @@
     "example:projects": "node scripts/project-resources-example.mjs",
     "example:calendar": "node scripts/calendar-events-example.mjs",
     "example:schedule": "node scripts/schedule-example.mjs",
-    "example:holidays": "node scripts/holidays-example.mjs"
+    "example:holidays": "node scripts/holidays-example.mjs",
+    "example:calendar-recurrence": "node scripts/calendar-recurrence-example.mjs"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

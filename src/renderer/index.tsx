@@ -12,6 +12,7 @@ import { runProjectResourcesDesktopSmoke } from '../examples/project-resources-d
 import { runCalendarEventsDesktopSmoke } from '../examples/calendar-events-desktop-smoke';
 import { runScheduleDesktopSmoke } from '../examples/schedule-desktop-smoke';
 import { runHolidaysDesktopSmoke } from '../examples/holidays-desktop-smoke';
+import { runCalendarRecurrenceDesktopSmoke } from '../examples/calendar-recurrence-desktop-smoke';
 import './style.css';
 
 const bridge = window.reiPanel;
@@ -59,7 +60,10 @@ function CoreDiagnostics() {
       const beforeHolidays = [...beforeSchedule, ...schedule.checks];
       if (!schedule.passed) return { ...schedule, checks: beforeHolidays };
       const holidays = await runHolidaysDesktopSmoke(taskBridge, testing);
-      return { ...holidays, checks: [...beforeHolidays, ...holidays.checks] };
+      const beforeRepeatedCalendar = [...beforeHolidays, ...holidays.checks];
+      if (!holidays.passed) return { ...holidays, checks: beforeRepeatedCalendar };
+      const repeatedCalendar = await runCalendarRecurrenceDesktopSmoke(taskBridge, testing);
+      return { ...repeatedCalendar, checks: [...beforeRepeatedCalendar, ...repeatedCalendar.checks] };
     })().then((value) => { if (active) setSmoke(value); });
     return () => { active = false; for (const unsubscribe of unsubscribes) unsubscribe(); };
   }, []);

@@ -151,7 +151,7 @@ if (!app.requestSingleInstanceLock()) {
       },
       chooseExport: async (id, name) => {
         if (smokeRun) {
-          const suffix = ['-attachment-export.png', '-project-attachment-export.png', '-calendar-image-export.png'][smokeExportCount++];
+          const suffix = ['-attachment-export.png', '-project-attachment-export.png', '-calendar-image-export.png', '-recurrence-image-export.png'][smokeExportCount++];
           if (!suffix) throw new Error('Unexpected smoke export.');
           return userData + suffix;
         }

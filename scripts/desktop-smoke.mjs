@@ -42,11 +42,13 @@ for (const run of [1, 2]) {
   assert.equal(report.environment.packaged, packaged);
   assert.equal(report.environment.userData, userData);
   assert.equal(report.core.ok, true);
-  assert.equal(report.core.value.schemaVersion, 9);
+  assert.equal(report.core.value.schemaVersion, 10);
   assert.equal(report.core.value.databasePath, path.join(userData, 'data', 'reipanel.sqlite'));
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
     assert.ok(report.reports[role].checks.length >= 3);
+    assert.ok(report.reports[role].checks.some((check) => check.startsWith('calendar recurrence: ')));
+    if (run === 2) assert.ok(report.reports[role].checks.includes('calendar recurrence: series, exception and scoped image survive restart'));
     assert.ok(report.reports[role].checks.includes('holidays: Today and Calendar expose identical global holiday days'));
     if (run === 2) assert.ok(report.reports[role].checks.includes('holidays: annual check metadata survives a full process restart'));
     assert.ok(report.reports[role].checks.includes('schedule: Calendar and Today read all three committed sources'));
@@ -71,9 +73,12 @@ const projectExport = await readFile(userData + '-project-attachment-export.png'
 assert.deepEqual(projectExport, exported);
 const calendarExport = await readFile(userData + '-calendar-image-export.png');
 assert.deepEqual(calendarExport, exported);
+assert.deepEqual(await readFile(userData + '-recurrence-image-export.png'), exported);
 await assert.rejects(stat(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000040', 'content')), { code: 'ENOENT' });
 assert.deepEqual(await readFile(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000041', 'content')), exported);
-console.log(JSON.stringify({ holidayEvidence: launches.map((report) => ({ run: report.run,
+await assert.rejects(stat(path.join(userData, 'assets', '94000000-0000-4000-8000-000000000002', 'content')), { code: 'ENOENT' });
+console.log(JSON.stringify({ recurrenceEvidence: launches.map((report) => ({ run: report.run,
+  checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('calendar recurrence: '))])) })), holidayEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('holidays: '))])) })),
   scheduleEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('schedule: '))])) })),
