@@ -9,6 +9,7 @@ import { runSubtasksDesktopSmoke } from '../examples/subtasks-desktop-smoke';
 import { runRecurrenceDesktopSmoke } from '../examples/recurrence-desktop-smoke';
 import { runTaskNotesDesktopSmoke } from '../examples/task-notes-desktop-smoke';
 import { runProjectResourcesDesktopSmoke } from '../examples/project-resources-desktop-smoke';
+import { runCalendarEventsDesktopSmoke } from '../examples/calendar-events-desktop-smoke';
 import './style.css';
 
 const bridge = window.reiPanel;
@@ -48,7 +49,9 @@ function CoreDiagnostics() {
       const notes = await runTaskNotesDesktopSmoke(tasks, taskBridge.taskNotes, testing);
       if (!notes.passed) return { ...notes, checks: [...prior, ...notes.checks] };
       const resources = await runProjectResourcesDesktopSmoke(taskBridge, testing);
-      return { ...resources, checks: [...prior, ...notes.checks, ...resources.checks] };
+      if (!resources.passed) return { ...resources, checks: [...prior, ...notes.checks, ...resources.checks] };
+      const calendar = await runCalendarEventsDesktopSmoke(taskBridge, testing);
+      return { ...calendar, checks: [...prior, ...notes.checks, ...resources.checks, ...calendar.checks] };
     })().then((value) => { if (active) setSmoke(value); });
     return () => { active = false; for (const unsubscribe of unsubscribes) unsubscribe(); };
   }, []);
@@ -58,8 +61,8 @@ function CoreDiagnostics() {
   }, [smoke]);
   return <main>
     <p className="eyebrow">reiPanel / CORE DEVELOPMENT</p>
-    <h1>任务与项目核心联调</h1>
-    <p className="intro">任务、备注附件、子任务、重复、项目、清单和 Inbox 已连接 SQLite 与桌面事件。当前页面用于开发验证。</p>
+    <h1>任务、项目与日程核心联调</h1>
+    <p className="intro">任务、备注附件、子任务、重复、项目资源、手动日程、清单和 Inbox 已连接 SQLite 与桌面事件。当前页面用于开发验证。</p>
     {!info && <p role="status">正在打开任务数据库…</p>}
     {info && !info.ok && <div className="error" role="alert">{info.error.message}</div>}
     {error && <div className="error" role="alert">{error}</div>}
@@ -70,14 +73,14 @@ function CoreDiagnostics() {
         <div><dt>已读取任务</dt><dd>{count ?? '…'} 条（最多显示前 200 条）</dd></div>
       </dl>
       <section className="storage"><h2>任务数据库</h2><code>{info.value.databasePath}</code></section>
-      <p>UI 可通过 <code>window.reiPanel.tasks</code>、<code>taskNotes</code>、<code>projectContent</code>、<code>milestones</code>、<code>projects</code> 和 <code>taskLists</code> 接入。业务界面由 UI 开发者继续实现。</p>
+      <p>UI 可通过 <code>window.reiPanel.tasks</code>、<code>taskNotes</code>、<code>projectContent</code>、<code>milestones</code>、<code>calendarEvents</code>、<code>projects</code> 和 <code>taskLists</code> 接入。业务界面由 UI 开发者继续实现。</p>
     </>}
     {testing && <section aria-label="自动化联调结果"><h2>第 {testing.run} 次启动 · {testing.role}</h2>
       {!smoke && <p>正在执行跨窗口调用…</p>}
       {smoke && <><strong>{smoke.passed ? '验证通过' : '验证失败'}</strong>
         <ul>{smoke.checks.map((check) => <li key={check}>{check}</li>)}</ul>{smoke.error && <p>{smoke.error}</p>}</>}
     </section>}
-    <footer>已接入任务、备注附件、子任务、重复与项目组织核心；其他模块和正式产品 UI 尚未实现。</footer>
+    <footer>已接入任务、备注附件、子任务、重复、项目资源与手动日程核心；其他模块和正式产品 UI 尚未实现。</footer>
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<CoreDiagnostics />);

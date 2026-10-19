@@ -3,6 +3,7 @@ import { TaskStore } from './task-store';
 import { TaskAttachments } from './task-attachments';
 import { AttachmentCoordinator } from './attachment-coordinator';
 import { ProjectContentAttachments } from './project-content-attachments';
+import { CalendarEventImages } from './calendar-event-images';
 import { taskRequestSchema } from '../contracts/task-wire';
 
 if (!parentPort) throw new Error('Task core requires a worker thread.');
@@ -17,6 +18,7 @@ try {
   const files = new AttachmentCoordinator(store.notes, workerData.attachmentsRoot ?? databasePath + '.assets');
   const attachments = new TaskAttachments(store.notes, files);
   const content = new ProjectContentAttachments(store.projectContent, files);
+  const calendar = new CalendarEventImages(store.calendarEvents, files);
   await files.initialize();
   let closing = false;
   port.on('message', (raw: unknown) => {
@@ -31,6 +33,14 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'calendarEvents.create': return calendar.create(input);
+        case 'calendarEvents.get': return calendar.get(input);
+        case 'calendarEvents.list': return calendar.list(input);
+        case 'calendarEvents.update': return calendar.update(input);
+        case 'calendarEvents.delete': return calendar.delete(input);
+        case 'calendarEvents.importFile': return calendar.importFile(input);
+        case 'calendarEvents.resolveFile': return calendar.resolveFile(input);
+
         case 'projectContent.getNote': return content.getNote(input);
         case 'projectContent.saveNote': return content.saveNote(input);
         case 'projectContent.createDocument': return content.createDocument(input);

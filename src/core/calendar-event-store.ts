@@ -185,9 +185,11 @@ export class CalendarEventStore implements CalendarEventStorePort {
     const parsed = validate(calendarImageLookupSchema, input); if (!parsed.ok) return parsed;
     const { eventId, imageId } = parsed.value;
     return this.ports.read(() => {
-      const current = this.find(eventId); if (!current.ok) return current;
-      const image = current.value.images.find((item) => item.id === imageId);
-      return image ? success(image) : this.missingImage(eventId, imageId);
+      if (!this.ports.db.prepare('SELECT 1 FROM calendar_events WHERE id = ?').get(eventId)) return reject({
+        code: 'CALENDAR_EVENT_NOT_FOUND', eventId, writeOutcome: 'not_committed', message: '日程不存在。' });
+      const row = this.ports.db.prepare(`SELECT a.* FROM assets a JOIN calendar_event_images i ON i.asset_id = a.id
+        WHERE i.event_id = ? AND i.asset_id = ? AND a.state = 'ready'`).get(eventId, imageId) as AssetRow | undefined;
+      return row ? success(calendarImageSchema.parse(fromAsset(row))) : this.missingImage(eventId, imageId);
     });
   }
 }

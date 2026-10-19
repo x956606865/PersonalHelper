@@ -1,9 +1,9 @@
 # 逐功能对接索引
 
 更新日期：2026-10-19  
-状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05 的本轮范围已交付契约、Mock、SQLite 和真实 IPC；开发壳联调通过，正式产品 UI 未实现，其他功能仍待编写契约。
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05 及 F-C01 基础核心的本轮范围已交付契约、Mock、SQLite 和真实 IPC；开发壳联调通过，正式产品 UI 未实现，其他功能仍待编写契约。
 
-基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)与[项目资源](project-resources-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
+基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)与[手动日程](calendar-events-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
 本文件落实“每个功能都有完整对接说明”的要求。可点击文档已存在；代码样式的路径是**计划创建的文档**，不代表已经有相应 API。开发某项功能时按[模板](feature-handoff-template.md)补齐契约版本、真实代码／Mock 位置和验证结果。
 
@@ -28,7 +28,7 @@ TODO-R2 的来源待办由 F-R03 承接；TODO-R5、TODO-R6 的日期与今日�
 | --- | --- | --- | --- |
 | F-T01 手工任务标题／双日期／读取／编辑 | Tasks 0.6.0 已有，含日期工具、归属字段、夹具和示例 | SQLite、正式迁移、IPC 已实现；跨窗口及重启已测 | 可接 Mock 或真实核心；正式 UI 未实现 |
 | F-T06 普通任务手动完成／恢复及父子联动 | Tasks 0.6.0 已有 | 事务保存、版本保护、提交后事件已实现并验证 | 可接 Mock 或真实核心；正式 UI 未实现 |
-| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.6.0 已有，含夹具、共享 Mock 和示例 | schema 6 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.6.0 已有，含夹具、共享 Mock 和示例 | schema 7 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
 | F-T05 固定／完成间隔重复、双日期推进与单次撤销 | Tasks 0.6.0 已有，含共享规则、Mock、可撤销夹具和示例 | schema 4、原子推进和持久撤销；开发／打包双窗口重启通过 | 可接 Mock 或真实核心；正式 UI 未实现 |
 | F-T04 父任务 Markdown、图片与文件附件 | TaskNotes 0.1.0、Tasks 0.6.0，含共享 Mock、夹具和示例 | schema 5、内部副本与窗口文件桥接已实现；最新验证见[报告](task-notes-core.md) | 可接 Mock 或真实核心；正式 UI 未实现 |
 
@@ -55,7 +55,7 @@ F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现
 | F-P04 项目说明 | ProjectContent 0.1.0 | Markdown 与受管理附件，共享项目修订 | 可接入；正式 UI 未实现 |
 | F-P05 独立文档 | ProjectContent 0.1.0 | 扁平列表、标题搜索、独立修订、删除及附件清理 | 可接入；正式 UI 未实现 |
 
-四项共用[夹具和示例](../../src/examples/project-resources-client.ts)，验证结果见[项目资源报告](project-resources-core.md)。F-T04、F-P04、F-P05 共用附件文件队列与启动恢复。F-C01 日程内容仍未实现，图片需求不自动扩展成任意文件附件。
+四项共用[夹具和示例](../../src/examples/project-resources-client.ts)，验证结果见[项目资源报告](project-resources-core.md)。F-T04、F-P04、F-P05 共用附件文件队列与启动恢复。F-C01 已新增[手动日程和图片](features/calendar-events.md)，四类内容共用队列；日程仅支持四种栅格图片，不接收其他文件。
 
 ## env
 
@@ -111,10 +111,12 @@ RSS-R3、RSS-R12、RSS-R17 的今日显示、当天完成保留和不主动通�
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-C01 | 手动日程创建／编辑、全天／定时／跨天、文字图片链接、可选项目、无完成状态或提前提醒 | CALENDAR-R1、CALENDAR-R2、CALENDAR-R4、CALENDAR-R5、CALENDAR-R13 至 CALENDAR-R15、CALENDAR-R22 | `features/calendar-events.md` |
+| F-C01 | 手动日程创建／编辑、全天／定时／跨天、文字图片链接、可选项目、无完成状态或提前提醒 | CALENDAR-R1、CALENDAR-R2、CALENDAR-R4、CALENDAR-R5、CALENDAR-R13 至 CALENDAR-R15、CALENDAR-R22、CALENDAR-R24 至 CALENDAR-R27 | [calendar-events.md](features/calendar-events.md)（基础核心，今日呈现后续接入） |
 | F-C02 | 重复规则、结束条件、修改／删除的三种范围、工作日及例外 | CALENDAR-R3、CALENDAR-R16 至 CALENDAR-R19 | `features/calendar-recurrence.md` |
 | F-C03 | 月／日范围查询、类型／项目筛选、任务双日期和同日合并、里程碑、发售、节假日、归档切换 | CALENDAR-R6 至 CALENDAR-R10、CALENDAR-R12、CALENDAR-R20、CALENDAR-R21；RSS-R2；HOLIDAY-R3 | `features/calendar-query.md` |
 | F-C04 | 拖动日程／任务改期、目标字段、重复修改范围、失败恢复；合并条目行为待定 | CALENDAR-R11、CALENDAR-R18、CALENDAR-R20 | `features/calendar-rescheduling.md` |
+
+F-C01 的 CalendarEvents 0.1.0、共享 Mock、SQLite schema 7 与真实客户端已实现；开发／打包双窗口、重启及图片验证见[报告](calendar-events-core.md)。正式 UI、F-C02 重复、F-C03 日期聚合和 F-C04 拖动仍未实现。CALENDAR-R5 的今日展示需后续 F-D01 接入。
 
 CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 
@@ -143,10 +145,10 @@ CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 - 需求总表 R3 的飞书接入、其他尚未明确的第三方记录来源：不生成假接口。
 - CALENDAR-R23 的个人外部日历、PLATFORM-R4 至 PLATFORM-R8 的多电脑／手机／完整离线／整体导出与恢复：按模块决定暂缓。
 - 通用来源转换成任务、日程或资料，以及“分配”的具体含义：继续细化，不由开发者自行扩成任意自动化系统。
-- 日程时区特殊边界、env 语法、服务异常和来源更新等未定细节：在对应功能文档中列出，开发前补齐影响该功能的部分。默认跟随 Mac 时区、附件复制及 env 明文保存已确认，不重复当作待定问题。
+- 日程聚合和重复边界、env 语法、服务异常和来源更新等未定细节：在对应功能文档中列出，开发前补齐影响该功能的部分。手动日程全天含末日、实际时刻及 DST 输入、Markdown 与图片、直接删除及归档可编辑已按 R24–27 确认；默认跟随 Mac 时区、附件复制及 env 明文保存已确认，不重复当作待定问题。
 
 ## 后续维护
 
 创建真实功能文档后，将计划路径改成可点击链接，并逐项记录契约状态、核心状态、UI 状态和验证结果。每个功能文档应引用这里的 ID 与原需求编号；一次代码交付涉及多个功能时，更新所有受影响文档。
 
-F-A01 中的父任务附件复制、失败处理与启动恢复已随 [F-T04](features/todo-notes.md) 实现；项目说明与文档附件也已随 F-P04／F-P05 实现；日历内容、整体导出／备份及其余平台能力仍待实现。
+F-A01 中的父任务附件复制、失败处理与启动恢复已随 [F-T04](features/todo-notes.md) 实现；项目说明与文档附件也已随 F-P04／F-P05 实现；日程图片也已随 F-C01 实现；整体导出／备份及其余平台能力仍待实现。

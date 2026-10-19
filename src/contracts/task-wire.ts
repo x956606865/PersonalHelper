@@ -17,7 +17,10 @@ import { projectContentCoreOperationSchema, parseProjectContentCoreReply, valida
 import type { ProjectContentCoreOperation, ProjectContentCoreReply } from './project-content-wire';
 import { milestoneChangedEventSchema } from './milestones';
 import { documentChangedEventSchema } from './project-content';
-export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema]);
+import { calendarEventChangedEventSchema } from './calendar-events';
+import { calendarEventsCoreOperationSchema, parseCalendarEventsCoreReply, validateCalendarEventsCoreInput } from './calendar-events-wire';
+import type { CalendarEventsCoreOperation, CalendarEventsCoreReply } from './calendar-events-wire';
+export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
 // Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.
@@ -70,10 +73,10 @@ export function interrupted(operation: TaskOperation): TaskReply {
     : unavailable();
 }
 
-export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation;
-export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply, { ok: true }>['value']>;
+export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation;
+export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply, { ok: true }>['value']>;
 export const coreOperationSchema = z.enum([...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
-  ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options]);
+  ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options]);
 const isTaskOperation = (operation: CoreOperation): operation is TaskOperation => taskOperationSchema.safeParse(operation).success;
 export function validateCoreInput(operation: CoreOperation, input: unknown): Result<unknown> {
   if (isTaskOperation(operation)) return validateTaskInput(operation, input);
@@ -81,6 +84,8 @@ export function validateCoreInput(operation: CoreOperation, input: unknown): Res
   if (milestones.success) return validateMilestoneInput(milestones.data, input);
   const content = projectContentCoreOperationSchema.safeParse(operation);
   if (content.success) return validateProjectContentCoreInput(content.data, input);
+  const calendar = calendarEventsCoreOperationSchema.safeParse(operation);
+  if (calendar.success) return validateCalendarEventsCoreInput(calendar.data, input);
   const notes = notesCoreOperationSchema.safeParse(operation);
   return notes.success ? validateNotesCoreInput(notes.data, input) : validateOrganizationInput(operation as OrganizationOperation, input);
 }
@@ -90,6 +95,8 @@ export function parseCoreReply(operation: CoreOperation, input: unknown): CoreRe
   if (milestones.success) return parseMilestoneReply(milestones.data, input);
   const content = projectContentCoreOperationSchema.safeParse(operation);
   if (content.success) return parseProjectContentCoreReply(content.data, input);
+  const calendar = calendarEventsCoreOperationSchema.safeParse(operation);
+  if (calendar.success) return parseCalendarEventsCoreReply(calendar.data, input);
   const notes = notesCoreOperationSchema.safeParse(operation);
   return notes.success ? parseNotesCoreReply(notes.data, input) : parseOrganizationReply(operation as OrganizationOperation, input);
 }

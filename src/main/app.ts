@@ -10,6 +10,7 @@ import type { TaskSmokeReport } from '../contracts/task-smoke';
 import { organizationChannels, organizationOperationSchema } from '../contracts/organization-wire';
 import { milestoneChannels, milestoneOperationSchema } from '../contracts/milestones-wire';
 import { projectContentChannels, projectContentOperationSchema } from '../contracts/project-content-wire';
+import { calendarEventsChannels, calendarEventsOperationSchema } from '../contracts/calendar-events-wire';
 
 import { ATTACHMENT_SCHEME, TaskNotesHost } from './task-notes-host';
 import { NOTE_FIXTURE_PNG_BASE64 } from '../mocks/task-notes-fixtures';
@@ -128,7 +129,8 @@ if (!app.requestSingleInstanceLock()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
       }, onResourceChanged: (event) => {
-        const channel = event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;
+        const channel = event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
+          : event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
@@ -145,7 +147,11 @@ if (!app.requestSingleInstanceLock()) {
         return result.canceled ? null : result.filePaths;
       },
       chooseExport: async (id, name) => {
-        if (smokeRun) return userData + (++smokeExportCount === 1 ? '-attachment-export.png' : '-project-attachment-export.png');
+        if (smokeRun) {
+          const suffix = ['-attachment-export.png', '-project-attachment-export.png', '-calendar-image-export.png'][smokeExportCount++];
+          if (!suffix) throw new Error('Unexpected smoke export.');
+          return userData + suffix;
+        }
         const window = findWindow(id); if (!window) return null;
         const result = await dialog.showSaveDialog(window, { title: '另存附件副本', defaultPath: name, properties: ['showOverwriteConfirmation', 'dontAddToRecent'] });
         return result.canceled ? null : result.filePath ?? null;
@@ -163,6 +169,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(projectContentChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
         return notesHost!.requestContent(window.id, operation, args[0]);
+      });
+    }
+    for (const operation of calendarEventsOperationSchema.options) {
+      ipcMain.handle(calendarEventsChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return notesHost!.requestCalendarEvents(window.id, operation, args[0]);
       });
     }
     for (const operation of milestoneOperationSchema.options) {

@@ -60,7 +60,7 @@ export async function runTaskDesktopSmoke(client: TasksClient, testing: TaskSmok
       } else {
         task = take(await client.get({ id: targetId }));
         check('task survives a separate Electron process restart', task.title === '观察窗口写回' && task.revision === 5 && task.status === 'open');
-        check('restart preserves all five parent tasks and both date shapes', take(await client.list({ status: 'all' })).items.length === 5
+        check('restart preserves all six parent tasks and both date shapes', take(await client.list({ status: 'all' })).items.length === 6
           && task.planned?.kind === 'date' && task.due?.kind === 'datetime');
       }
       const oldRevision = task.revision;

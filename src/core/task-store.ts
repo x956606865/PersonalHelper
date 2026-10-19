@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { TaskNotesStore } from './task-notes-store';
 import { ProjectContentStore } from './project-content-store';
 import { MilestoneStore } from './milestone-store';
+import { CalendarEventStore } from './calendar-event-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
@@ -84,6 +85,7 @@ export class TaskStore {
   readonly notes: TaskNotesStore;
   readonly projectContent: ProjectContentStore;
   readonly milestones: MilestoneStore;
+  readonly calendarEvents: CalendarEventStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -109,6 +111,7 @@ export class TaskStore {
       read: (work) => this.read(work), transaction: (work) => this.transaction(work) };
     this.projectContent = new ProjectContentStore(resources);
     this.milestones = new MilestoneStore(resources);
+    this.calendarEvents = new CalendarEventStore(resources);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);

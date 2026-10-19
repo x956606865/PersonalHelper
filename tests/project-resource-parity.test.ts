@@ -11,6 +11,7 @@ import { createTaskNotesClient } from '../src/client/task-notes-client';
 import { createOrganizationClients } from '../src/client/organization-client';
 import { createProjectContentClient } from '../src/client/project-content-client';
 import { createMilestonesClient } from '../src/client/milestones-client';
+import { createCalendarEventsClient } from '../src/client/calendar-events-client';
 import { sampleNoteFiles } from '../src/mocks/task-notes-fixtures';
 import type { WorkspaceClient } from '../src/mocks/workspace';
 import { createMockWorkspaceClient } from '../src/mocks/workspace';
@@ -37,7 +38,8 @@ async function make(t: TestContext, backend: 'Mock' | 'Worker'): Promise<Workspa
     chooseExport: async () => null, isWindowAlive: () => true, reveal: () => {}, openLink: async () => {} }, root);
   t.after(async () => { await host.close(); await core.close(); await rm(root, { force: true, recursive: true }); });
   take(await core.info());
-  return { tasks: createTasksClient({ invoke: (operation, input) => core.request(operation, input), onChanged }),
+  return { calendarEvents: createCalendarEventsClient({ invoke: (operation, input) => host.requestCalendarEvents(1, operation, input), onChanged }),
+    tasks: createTasksClient({ invoke: (operation, input) => core.request(operation, input), onChanged }),
     ...createOrganizationClients({ invoke: (operation, input) => core.request(operation, input), onChanged }),
     taskNotes: createTaskNotesClient((operation, input) => host.request(1, operation, input)),
     projectContent: createProjectContentClient({ invoke: (operation, input) => host.requestContent(1, operation, input), onChanged }),

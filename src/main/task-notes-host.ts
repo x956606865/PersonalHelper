@@ -10,6 +10,9 @@ import type { NotesCoreOperation, TaskNotesOperation, TaskNotesReply } from '../
 import { contentAttachmentLookupSchema, importContentAttachmentSchema } from '../contracts/project-content';
 import { parseProjectContentCoreReply, validateProjectContentInput } from '../contracts/project-content-wire';
 import type { ProjectContentCoreOperation, ProjectContentOperation, ProjectContentReply } from '../contracts/project-content-wire';
+import { calendarImageLookupSchema, importCalendarImageSchema } from '../contracts/calendar-events';
+import { parseCalendarEventsCoreReply, validateCalendarEventsInput } from '../contracts/calendar-events-wire';
+import type { CalendarEventsCoreOperation, CalendarEventsOperation, CalendarEventsReply } from '../contracts/calendar-events-wire';
 import { resultSchema, success, taskIdSchema } from '../contracts/result';
 import { unavailable } from '../contracts/task-wire';
 import { fileFailure } from '../core/task-notes-store';
@@ -20,7 +23,7 @@ export const ATTACHMENT_SCHEME = 'reipanel-asset';
 const SELECTION_LIFETIME_MS = 30 * 60 * 1000;
 interface Selection { windowId: number; path: string; originalName: string; fingerprint: SourceFingerprint; expiresAt: number; busy: boolean }
 export interface AttachmentHostPorts {
-  request(operation: NotesCoreOperation | ProjectContentCoreOperation, input: unknown): Promise<unknown>;
+  request(operation: NotesCoreOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation, input: unknown): Promise<unknown>;
   chooseFiles(windowId: number): Promise<string[] | null>;
   chooseExport(windowId: number, originalName: string): Promise<string | null>;
   reveal(path: string): void;
@@ -44,15 +47,18 @@ export class TaskNotesHost {
     for (const [id, entry] of this.selections) if (entry.windowId === windowId) this.selections.delete(id);
     this.imageTokens.delete(windowId);
   }
-  private async core(operation: NotesCoreOperation | ProjectContentCoreOperation, input: unknown) {
+  private async core(operation: NotesCoreOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation, input: unknown) {
     let reply: unknown;
     try { reply = await this.ports.request(operation, input); } catch { /* A missing write reply cannot prove rollback. */ }
-    const parsed = operation.startsWith('projectContent.')
+    const parsed = operation.startsWith('calendarEvents.')
+      ? parseCalendarEventsCoreReply(operation as CalendarEventsCoreOperation, reply)
+      : operation.startsWith('projectContent.')
       ? parseProjectContentCoreReply(operation as ProjectContentCoreOperation, reply)
       : parseNotesCoreReply(operation as NotesCoreOperation, reply);
     if (parsed) return parsed;
     if (['taskNotes.save', 'taskNotes.importFile', 'projectContent.saveNote', 'projectContent.createDocument',
-      'projectContent.updateDocument', 'projectContent.deleteDocument', 'projectContent.importFile'].includes(operation))
+      'projectContent.updateDocument', 'projectContent.deleteDocument', 'projectContent.importFile',
+      'calendarEvents.create', 'calendarEvents.update', 'calendarEvents.delete', 'calendarEvents.importFile'].includes(operation))
       return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认内容操作结果，请重新读取内容。' } } as const;
     return unavailable<never>();
   }
@@ -60,26 +66,33 @@ export class TaskNotesHost {
     for (const [id, entry] of this.selections) if (entry.expiresAt <= this.now() || !this.ports.isWindowAlive(entry.windowId)) this.selections.delete(id);
   }
   request(windowId: number, operation: TaskNotesOperation, input: unknown): Promise<TaskNotesReply> {
-    return this.handle(windowId, operation, input, false) as Promise<TaskNotesReply>;
+    return this.handle(windowId, operation, input, 'notes') as Promise<TaskNotesReply>;
   }
   requestContent(windowId: number, operation: ProjectContentOperation, input: unknown): Promise<ProjectContentReply> {
-    return this.handle(windowId, operation, input, true) as Promise<ProjectContentReply>;
+    return this.handle(windowId, operation, input, 'content') as Promise<ProjectContentReply>;
   }
-  private async handle(windowId: number, operation: TaskNotesOperation | ProjectContentOperation, input: unknown,
-    content: boolean): Promise<TaskNotesReply | ProjectContentReply> {
-    const validated = content ? validateProjectContentInput(operation as ProjectContentOperation, input)
+  requestCalendarEvents(windowId: number, operation: CalendarEventsOperation, input: unknown): Promise<CalendarEventsReply> {
+    return this.handle(windowId, operation, input, 'calendar') as Promise<CalendarEventsReply>;
+  }
+  private async handle(windowId: number, operation: TaskNotesOperation | ProjectContentOperation | CalendarEventsOperation, input: unknown,
+    domain: 'notes' | 'content' | 'calendar'): Promise<TaskNotesReply | ProjectContentReply | CalendarEventsReply> {
+    const content = domain === 'content', calendar = domain === 'calendar';
+    const validated = calendar ? validateCalendarEventsInput(operation as CalendarEventsOperation, input)
+      : content ? validateProjectContentInput(operation as ProjectContentOperation, input)
       : validateTaskNotesInput(operation as TaskNotesOperation, input);
     if (!validated.ok) return validated;
     if (this.closing || !this.ports.isWindowAlive(windowId)) return unavailable<never>();
     this.pruneSelections();
     try {
       switch (operation) {
-        case 'get': return await this.core('taskNotes.get', validated.value) as TaskNotesReply;
+        case 'get': return await this.core(calendar ? 'calendarEvents.get' : 'taskNotes.get', validated.value) as TaskNotesReply | CalendarEventsReply;
         case 'save': return await this.core('taskNotes.save', validated.value) as TaskNotesReply;
+        case 'create': case 'list': case 'update': case 'delete':
+          return await this.core(`calendarEvents.${operation}`, validated.value) as CalendarEventsReply;
         case 'getNote': case 'saveNote': case 'createDocument': case 'getDocument': case 'listDocuments':
         case 'updateDocument': case 'deleteDocument':
           return await this.core(`projectContent.${operation}`, validated.value) as ProjectContentReply;
-        case 'chooseFiles': {
+        case 'chooseFiles': case 'chooseImages': {
           const chosen = await this.ports.chooseFiles(windowId);
           if (this.closing || !chosen?.length || !this.ports.isWindowAlive(windowId)) return success({ canceled: true, files: [] });
           if (chosen.length > NOTE_MAX_ATTACHMENTS) return fileFailure<never>('FILE_OPERATION_FAILED', '一次最多选择 50 个文件。');
@@ -94,36 +107,42 @@ export class TaskNotesHost {
           }
           return success({ canceled: false, files });
         }
-        case 'importAttachment': {
-          const value = content ? importContentAttachmentSchema.parse(validated.value) : importAttachmentSchema.parse(validated.value);
+        case 'importAttachment': case 'importImage': {
+          const value = calendar ? importCalendarImageSchema.parse(validated.value)
+            : content ? importContentAttachmentSchema.parse(validated.value) : importAttachmentSchema.parse(validated.value);
           const selected = this.selections.get(value.selectionId);
           if (!selected || selected.windowId !== windowId || selected.busy) return fileFailure<never>('SELECTION_EXPIRED', '文件选择已失效，请在当前窗口重新选择。');
           selected.busy = true;
           try {
-            const owner = 'owner' in value ? { owner: value.owner } : { taskId: value.taskId };
-            const result = await this.core(content ? 'projectContent.importFile' : 'taskNotes.importFile',
-              { ...owner, expectedRevision: value.expectedRevision, attachmentId: value.attachmentId,
+            const owner = 'eventId' in value ? { eventId: value.eventId, imageId: value.imageId }
+              : { ...('owner' in value ? { owner: value.owner } : { taskId: value.taskId }), attachmentId: value.attachmentId };
+            const result = await this.core(calendar ? 'calendarEvents.importFile' : content ? 'projectContent.importFile' : 'taskNotes.importFile',
+              { ...owner, expectedRevision: value.expectedRevision,
                 originalName: selected.originalName, sourcePath: selected.path, fingerprint: selected.fingerprint });
             if (result.ok || result.error.code === 'OUTCOME_UNKNOWN') this.selections.delete(value.selectionId);
-            return result as TaskNotesReply | ProjectContentReply;
+            return result as TaskNotesReply | ProjectContentReply | CalendarEventsReply;
           } finally { selected.busy = false; }
         }
-        case 'getPreview': case 'revealAttachment': case 'exportAttachment': {
-          const lookup = content ? contentAttachmentLookupSchema.parse(validated.value) : attachmentLookupSchema.parse(validated.value);
-          const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core(content ? 'projectContent.resolveFile' : 'taskNotes.resolveFile', lookup));
+        case 'getPreview': case 'revealAttachment': case 'exportAttachment': case 'revealImage': case 'exportImage': {
+          const lookup = calendar ? calendarImageLookupSchema.parse(validated.value)
+            : content ? contentAttachmentLookupSchema.parse(validated.value) : attachmentLookupSchema.parse(validated.value);
+          const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core(calendar ? 'calendarEvents.resolveFile'
+            : content ? 'projectContent.resolveFile' : 'taskNotes.resolveFile', lookup));
           if (!parsed.success) return unavailable<never>();
           const resolved = parsed.data; if (!resolved.ok) return resolved;
           if (this.closing || !this.ports.isWindowAlive(windowId))
-            return operation === 'exportAttachment' ? success({ canceled: true }) : unavailable<never>();
+            return operation === 'exportAttachment' || operation === 'exportImage' ? success({ canceled: true }) : unavailable<never>();
           const { attachment, path: filename } = resolved.value;
           if (operation === 'getPreview') {
             if (!attachment.mediaType.startsWith('image/')) return fileFailure<never>('ATTACHMENT_PREVIEW_UNAVAILABLE', '此格式请在 Finder 中查看或另存副本。');
             let token = this.imageTokens.get(windowId);
             if (!token) { token = randomUUID(); this.imageTokens.set(windowId, token); }
-            const ownerPath = 'owner' in lookup ? `${lookup.owner.kind}/${lookup.owner.id}` : lookup.taskId;
-            return success({ url: `${ATTACHMENT_SCHEME}://image/${ownerPath}/${lookup.attachmentId}?token=${token}`, mediaType: attachment.mediaType });
+            const ownerPath = 'eventId' in lookup ? `calendar-event/${lookup.eventId}`
+              : 'owner' in lookup ? `${lookup.owner.kind}/${lookup.owner.id}` : lookup.taskId;
+            const attachmentId = 'imageId' in lookup ? lookup.imageId : lookup.attachmentId;
+            return success({ url: `${ATTACHMENT_SCHEME}://image/${ownerPath}/${attachmentId}?token=${token}`, mediaType: attachment.mediaType });
           }
-          if (operation === 'revealAttachment') { this.ports.reveal(filename); return success({ done: true }); }
+          if (operation === 'revealAttachment' || operation === 'revealImage') { this.ports.reveal(filename); return success({ done: true }); }
           const destination = await this.ports.chooseExport(windowId, attachment.originalName);
           if (this.closing || !destination || !this.ports.isWindowAlive(windowId)) return success({ canceled: true });
           if (!path.isAbsolute(destination)) return fileFailure<never>('FILE_OPERATION_FAILED', '请选择有效的另存位置。');
@@ -161,7 +180,7 @@ export class TaskNotesHost {
       }
     } catch (error) {
       if (error instanceof AttachmentFileError) return fileFailure<never>(error.code, error.message);
-      if (['save', 'saveNote', 'createDocument', 'updateDocument', 'deleteDocument', 'importAttachment'].includes(operation)) return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认附件操作结果，请重新读取备注。' } };
+      if (['save', 'saveNote', 'createDocument', 'updateDocument', 'deleteDocument', 'importAttachment', 'create', 'update', 'delete', 'importImage'].includes(operation)) return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认附件操作结果，请重新读取内容。' } };
       return fileFailure<never>('FILE_OPERATION_FAILED', '文件操作未完成，请重新选择或检查文件是否可用。');
     }
   }
@@ -174,12 +193,14 @@ export class TaskNotesHost {
       if (url.protocol !== ATTACHMENT_SCHEME + ':' || url.hostname !== 'image' || url.port || url.username || url.password
         || (pieces.length !== 3 && pieces.length !== 4) || url.hash || [...url.searchParams.keys()].join(',') !== 'token' || !token) return new Response(null, { status: 400 });
       const windowId = [...this.imageTokens.entries()].find(([windowId, value]) => value === token && this.ports.isWindowAlive(windowId))?.[0];
-      const content = pieces.length === 4;
-      const ownerId = pieces[content ? 2 : 1], attachmentId = pieces[content ? 3 : 2];
-      if (windowId === undefined || (content && pieces[1] !== 'project' && pieces[1] !== 'document')
+      const namedOwner = pieces.length === 4, calendar = namedOwner && pieces[1] === 'calendar-event';
+      const ownerId = pieces[namedOwner ? 2 : 1], attachmentId = pieces[namedOwner ? 3 : 2];
+      if (windowId === undefined || (namedOwner && !calendar && pieces[1] !== 'project' && pieces[1] !== 'document')
         || !taskIdSchema.safeParse(ownerId).success || !taskIdSchema.safeParse(attachmentId).success) return new Response(null, { status: 403 });
-      const lookup = content ? { owner: { kind: pieces[1], id: ownerId }, attachmentId } : { taskId: ownerId, attachmentId };
-      const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core(content ? 'projectContent.resolveFile' : 'taskNotes.resolveFile', lookup));
+      const lookup = calendar ? { eventId: ownerId, imageId: attachmentId }
+        : namedOwner ? { owner: { kind: pieces[1], id: ownerId }, attachmentId } : { taskId: ownerId, attachmentId };
+      const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core(calendar ? 'calendarEvents.resolveFile'
+        : namedOwner ? 'projectContent.resolveFile' : 'taskNotes.resolveFile', lookup));
       if (this.closing || this.imageTokens.get(windowId) !== token || !this.ports.isWindowAlive(windowId)) return new Response(null, { status: 403 });
       if (!parsed.success || !parsed.data.ok || !parsed.data.value.attachment.mediaType.startsWith('image/')) return new Response(null, { status: 404 });
       const { path: filename, attachment } = parsed.data.value;

@@ -1,0 +1,150 @@
+{
+  "date": "2026-10-19",
+  "appVersion": "0.0.8",
+  "contractVersion": "CalendarEvents 0.1.0",
+  "schemaVersion": 7,
+  "base": "aca6624",
+  "branch": "feature/calendar-events",
+  "scope": "F-C01 manual calendar foundation; no formal UI, date-range aggregation, recurrence or reminders",
+  "requirements": [
+    "CALENDAR-R1",
+    "CALENDAR-R2",
+    "CALENDAR-R4",
+    "CALENDAR-R13",
+    "CALENDAR-R14",
+    "CALENDAR-R15",
+    "CALENDAR-R22",
+    "CALENDAR-R24",
+    "CALENDAR-R25",
+    "CALENDAR-R26",
+    "CALENDAR-R27"
+  ],
+  "checks": {
+    "typecheck": "passed",
+    "contractsAndMock": 31,
+    "core": 185,
+    "sqlFoundationGroups": 7,
+    "browserBundle": "passed",
+    "memoryExample": "passed",
+    "lint": "not configured"
+  },
+  "proofFirst": {
+    "U1": "missing calendar contract module; schema migration assertion 6 != 7 before production changes",
+    "U2": "missing calendar-event-store module before production implementation",
+    "U3": "missing modules, then absent host calendar entry before implementing host",
+    "U4": "3 failing tests, workspace.calendarEvents absent before implementation",
+    "U5": "real Worker client returned OUTCOME_UNKNOWN before calendar routing integration"
+  },
+  "desktopDevelopment": {
+    "calendarEvidence": {
+      "exportByteLength": 70,
+      "deletedImageRemoved": true,
+      "unrelatedTaskImageRetained": true
+    },
+    "attachmentEvidence": {
+      "originalRemovedBetweenLaunches": true,
+      "exportByteLength": 70,
+      "projectExportByteLength": 70
+    },
+    "passed": true,
+    "packaged": false,
+    "windowsPerLaunch": 2,
+    "processLaunches": 2,
+    "checks": [
+      {
+        "observer": 28,
+        "driver": 57
+      },
+      {
+        "observer": 29,
+        "driver": 49
+      }
+    ],
+    "environment": {
+      "electron": "44.9.0",
+      "node": "24.22.0",
+      "arch": "arm64",
+      "packaged": false,
+      "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-y3g6BX"
+    },
+    "sqlite": "3.53.4",
+    "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-y3g6BX"
+  },
+  "desktopPackaged": {
+    "calendarEvidence": {
+      "exportByteLength": 70,
+      "deletedImageRemoved": true,
+      "unrelatedTaskImageRetained": true
+    },
+    "attachmentEvidence": {
+      "originalRemovedBetweenLaunches": true,
+      "exportByteLength": 70,
+      "projectExportByteLength": 70
+    },
+    "passed": true,
+    "packaged": true,
+    "windowsPerLaunch": 2,
+    "processLaunches": 2,
+    "checks": [
+      {
+        "observer": 28,
+        "driver": 57
+      },
+      {
+        "observer": 29,
+        "driver": 49
+      }
+    ],
+    "environment": {
+      "electron": "44.9.0",
+      "node": "24.22.0",
+      "arch": "arm64",
+      "packaged": true,
+      "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-dl9tn2"
+    },
+    "sqlite": "3.53.4",
+    "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-dl9tn2"
+  },
+  "migration": "0001-0006 unchanged; migration7 rollback and content retention verified",
+  "qualityReview": {
+    "status": "complete",
+    "runId": "20261019-175005-241874b6",
+    "receipt": "calendar-events-code-review-2026-10-19.json",
+    "verdictAtReview": "Ready with fixes",
+    "localReviewers": [
+      "correctness",
+      "testing",
+      "maintainability",
+      "security",
+      "performance",
+      "api-contract",
+      "data-migration",
+      "reliability",
+      "adversarial"
+    ],
+    "peerOutcome": {
+      "outcome": "in-process-fallback",
+      "coverage": "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared npm EPERM)"
+    },
+    "followUp": {
+      "appliedFindingIds": [
+        2
+      ],
+      "unresolvedFindingIds": [],
+      "change": "Added a project referenced only by one calendar event; deletion fails until that event is removed.",
+      "verification": {
+        "typecheck": "passed",
+        "coreTests": 185,
+        "originalTestWithForeignKeyRemoved": "passed, confirming the former coverage gap",
+        "finalTestWithForeignKeyRemoved": "failed as expected: Missing expected exception",
+        "productionMigrationUnchanged": true
+      }
+    }
+  },
+  "limits": [
+    "formal product UI is not implemented",
+    "date-range calendar/today aggregation and recurrence deferred",
+    "no Finder manual launch check in this stage",
+    "only macOS arm64 tested; signing/distribution not tested"
+  ]
+}

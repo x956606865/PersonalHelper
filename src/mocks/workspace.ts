@@ -26,9 +26,13 @@ import type { ProjectContentClient, ProjectNote, ProjectDocument, ProjectContent
 import { milestoneSchema, createMilestoneSchema, updateMilestoneSchema, setMilestoneTasksSchema, setMilestoneAchievedSchema,
   deleteMilestoneSchema, listMilestonesSchema } from '../contracts/milestones';
 import type { Milestone, MilestonesClient, MilestoneChangedEvent } from '../contracts/milestones';
+import { calendarEventSchema, createCalendarEventSchema, getCalendarEventSchema, listCalendarEventsSchema,
+  updateCalendarEventSchema, deleteCalendarEventSchema, importCalendarImageSchema, calendarImageLookupSchema,
+  calendarImageSchema, calendarImagePreviewSchema } from '../contracts/calendar-events';
+import type { CalendarEvent, CalendarEventsClient, CalendarEventChangedEvent, CalendarImage } from '../contracts/calendar-events';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
-  projectContent: ProjectContentClient; milestones: MilestonesClient }
+  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient }
 export interface MockWorkspaceOptions {
   initialTasks?: readonly Task[];
   initialProjects?: readonly Project[];
@@ -42,12 +46,13 @@ export interface MockWorkspaceOptions {
   initialProjectNotes?: readonly ProjectNote[];
   initialDocuments?: readonly ProjectDocument[];
   initialMilestones?: readonly Milestone[];
+  initialCalendarEvents?: readonly CalendarEvent[];
   initialAttachmentBytes?: Readonly<Record<string, Uint8Array>>;
   attachmentFiles?: readonly { originalName: string; bytes: Uint8Array }[];
   missingAttachmentIds?: readonly string[];
   cleanupPending?: boolean;
 }
-type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent;
+type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent;
 const clone = <T>(value: T): T => structuredClone(value);
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const invalid = <T>(field: string, message: string): Result<T> => reject({ code: 'VALIDATION_ERROR',
@@ -66,6 +71,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   let projectNotes = new Map<string, { markdown: string; attachments: Attachment[] }>();
   let documents = new Map<string, ProjectDocument>();
   let milestones = new Map<string, Milestone>();
+  let calendarEvents = new Map<string, CalendarEvent>();
   let attachmentBytes = new Map<string, Uint8Array>(Object.entries(options.initialAttachmentBytes ?? {}).map(([id, bytes]) => [id, new Uint8Array(bytes)]));
   let selections = new Map<string, { originalName: string; bytes: Uint8Array }>();
   const availableFiles = (options.attachmentFiles ?? []).map((file) => ({ originalName: attachmentNameSchema.parse(file.originalName), bytes: new Uint8Array(file.bytes) }));
@@ -126,6 +132,12 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       || milestone.taskIds.some((taskId) => tasks.get(taskId)?.projectId !== milestone.projectId)) throw new Error('Invalid mock milestone.');
     milestones.set(milestone.id, { ...milestone, taskIds: [...milestone.taskIds].sort() });
   }
+  for (const candidate of options.initialCalendarEvents ?? []) {
+    const event = calendarEventSchema.parse(candidate);
+    if (calendarEvents.has(event.id) || (event.projectId !== null && !projects.has(event.projectId))
+      || event.images.some((asset) => assetIds.has(asset.id))) throw new Error('Invalid mock calendar event or image ownership.');
+    event.images.forEach((asset) => assetIds.add(asset.id)); calendarEvents.set(event.id, event);
+  }
   const listeners = new Set<{ type: Event['type']; listener: (event: Event) => void }>();
   function subscribe<E extends Event>(type: E['type'], listener: (event: E) => void): () => void {
     const subscription = { type, listener: listener as (event: Event) => void };
@@ -147,14 +159,14 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
     if (!parsed.ok) return parsed;
     if (options.failure) return reject({ code: options.failure, writeOutcome: 'not_committed', message: '模拟核心或存储不可用。' });
-    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones }),
+    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones, calendarEvents }),
       attachmentBytes: new Map(attachmentBytes), selections: new Map(selections) } : undefined;
     const events: Event[] = [];
     let result: Result<O>;
     try { result = operation(parsed.value, events); }
     catch { result = reject({ code: 'STORAGE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟存储不可用或修订号已达上限。' }); }
     if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes;
-      projectNotes = before.projectNotes; documents = before.documents; milestones = before.milestones;
+      projectNotes = before.projectNotes; documents = before.documents; milestones = before.milestones; calendarEvents = before.calendarEvents;
       attachmentBytes = before.attachmentBytes; selections = before.selections; }
     if (result.ok && events.length) emit(events);
     return clone(result);
@@ -294,7 +306,8 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     return success(asset);
   }
   function hasAsset(attachmentId: string): boolean {
-    return [...notes.values(), ...projectNotes.values(), ...documents.values()].some((note) => note.attachments.some((asset) => asset.id === attachmentId));
+    return [...notes.values(), ...projectNotes.values(), ...documents.values()].some((note) => note.attachments.some((asset) => asset.id === attachmentId))
+      || [...calendarEvents.values()].some((event) => event.images.some((asset) => asset.id === attachmentId));
   }
   function preview(asset: Result<Attachment>): Result<{ url: string; mediaType: Attachment['mediaType'] }> {
     if (!asset.ok) return asset;
@@ -303,7 +316,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
     return success({ url: 'data:' + asset.value.mediaType + ';base64,' + btoa(binary), mediaType: asset.value.mediaType });
   }
-  async function importSelected<I extends { selectionId: string; attachmentId: string }, O>(schema: z.ZodType<I>, input: unknown,
+  async function importSelected<I extends { selectionId: string }, O>(schema: z.ZodType<I>, input: unknown, assetId: (value: I) => string,
     apply: (value: I, asset: Attachment, events: Event[]) => Result<O>): Promise<Result<O>> {
     const parsed = validate(schema, input); if (!parsed.ok) return parsed;
     const selected = selections.get(parsed.value.selectionId);
@@ -312,7 +325,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
     return call(schema, parsed.value, true, (value, events) => {
       if (selections.get(value.selectionId) !== selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
-      const asset: Attachment = { id: value.attachmentId, originalName: selected.originalName, byteLength: bytes.length,
+      const asset: Attachment = { id: assetId(value), originalName: selected.originalName, byteLength: bytes.length,
         mediaType: detectAttachmentMediaType(bytes), sha256, createdAt: now() };
       const result = apply(value, asset, events);
       if (result.ok) { attachmentBytes.set(asset.id, bytes); selections.delete(value.selectionId); }
@@ -340,7 +353,97 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     events.push({ type: 'milestone.changed', milestoneId: next.id, projectId: next.projectId, revision: next.revision, reason });
     return success(next);
   }
+  function findCalendarEvent(id: string, expectedRevision?: number): Result<CalendarEvent> {
+    const item = calendarEvents.get(id);
+    if (!item) return reject({ code: 'CALENDAR_EVENT_NOT_FOUND', eventId: id, writeOutcome: 'not_committed', message: '日程不存在。' });
+    if (expectedRevision !== undefined && expectedRevision !== item.revision) return reject({ code: 'CALENDAR_EVENT_CONFLICT', eventId: id,
+      expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '日程已发生变化，请重新读取。' });
+    return success(item);
+  }
+  function calendarImage(eventId: string, imageId: string, accessible = false): Result<CalendarImage> {
+    const found = findCalendarEvent(eventId); if (!found.ok) return found;
+    const asset = found.value.images.find((image) => image.id === imageId);
+    if (!asset) return reject({ code: 'CALENDAR_IMAGE_NOT_FOUND', eventId, imageId, writeOutcome: 'not_committed', message: '此日程没有该图片。' });
+    if (accessible && (options.missingAttachmentIds?.includes(imageId) || !attachmentBytes.has(imageId)))
+      return reject({ code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟内部图片副本缺失。' });
+    return success(asset);
+  }
+  function saveCalendarEvent(current: CalendarEvent, next: CalendarEvent, reason: CalendarEventChangedEvent['reason'], events: Event[]): CalendarEvent {
+    if (JSON.stringify(current) === JSON.stringify(next)) return current;
+    next = { ...next, revision: nextRevision(current.revision), updatedAt: now() };
+    calendarEvents.set(next.id, next);
+    events.push({ type: 'calendar-event.changed', eventId: next.id, projectId: next.projectId, revision: next.revision, reason });
+    return next;
+  }
   const client: WorkspaceClient = {
+    calendarEvents: {
+      create: (input) => call(createCalendarEventSchema, input, true, (value, events) => {
+        if (calendarEvents.has(value.id)) return reject({ code: 'CALENDAR_EVENT_ALREADY_EXISTS', eventId: value.id,
+          writeOutcome: 'not_committed', message: '日程 ID 已存在。' });
+        if (value.projectId !== null) { const project = findProject(value.projectId); if (!project.ok) return project; }
+        const timestamp = now();
+        const event: CalendarEvent = { ...value, images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        calendarEvents.set(event.id, event);
+        events.push({ type: 'calendar-event.changed', eventId: event.id, projectId: event.projectId, revision: 1, reason: 'created' });
+        return success(event);
+      }),
+      get: (input) => call(getCalendarEventSchema, input, false, (value) => findCalendarEvent(value.id)),
+      list: (input = {}) => call(listCalendarEventsSchema, input, false, (value) => {
+        if (value.project.kind === 'project') { const project = findProject(value.project.projectId); if (!project.ok) return project; }
+        const rows = [...calendarEvents.values()].filter((event) => (value.project.kind === 'all'
+          || (value.project.kind === 'unassigned' ? event.projectId === null : event.projectId === value.project.projectId))
+          && (value.includeArchived || event.projectId === null || projects.get(event.projectId)!.status !== 'archived')
+          && (!value.cursor || event.updatedAt < value.cursor.updatedAt || (event.updatedAt === value.cursor.updatedAt && event.id < value.cursor.id)))
+          .sort((a, b) => descending({ id: a.id, createdAt: a.updatedAt }, { id: b.id, createdAt: b.updatedAt }));
+        const items = rows.slice(0, value.limit).map(({ markdown: _markdown, images: _images, ...summary }) => summary);
+        const last = items.at(-1);
+        return success({ items, nextCursor: rows.length > value.limit && last
+          ? { project: value.project, includeArchived: value.includeArchived, updatedAt: last.updatedAt, id: last.id } : null });
+      }),
+      update: (input) => call(updateCalendarEventSchema, input, true, (value, events) => {
+        const found = findCalendarEvent(value.id, value.expectedRevision); if (!found.ok) return found;
+        const { removeImageIds = [], ...changes } = value.changes;
+        if (changes.projectId !== undefined && changes.projectId !== null) {
+          const project = findProject(changes.projectId); if (!project.ok) return project;
+        }
+        for (const imageId of removeImageIds) { const asset = calendarImage(value.id, imageId); if (!asset.ok) return asset; }
+        const event = saveCalendarEvent(found.value, { ...found.value,
+          ...Object.fromEntries(Object.entries(changes).filter(([, entry]) => entry !== undefined)),
+          images: found.value.images.filter((image) => !removeImageIds.includes(image.id)) }, 'updated', events);
+        removeImageIds.forEach((imageId) => attachmentBytes.delete(imageId));
+        return success({ event, cleanupPending: Boolean(options.cleanupPending && removeImageIds.length) });
+      }),
+      delete: (input) => call(deleteCalendarEventSchema, input, true, (value, events) => {
+        const found = findCalendarEvent(value.id, value.expectedRevision); if (!found.ok) return found;
+        const revision = nextRevision(found.value.revision);
+        calendarEvents.delete(value.id); found.value.images.forEach((image) => attachmentBytes.delete(image.id));
+        events.push({ type: 'calendar-event.changed', eventId: value.id, projectId: found.value.projectId, revision, reason: 'deleted' });
+        return success({ id: value.id, projectId: found.value.projectId, cleanupPending: Boolean(options.cleanupPending && found.value.images.length) });
+      }),
+      chooseImages: () => client.taskNotes.chooseFiles(),
+      importImage: (input) => importSelected(importCalendarImageSchema, input, (value) => value.imageId, (value, asset, events) => {
+        const found = findCalendarEvent(value.eventId, value.expectedRevision); if (!found.ok) return found;
+        if (hasAsset(value.imageId)) return reject({ code: 'CALENDAR_IMAGE_ALREADY_EXISTS', eventId: value.eventId, imageId: value.imageId,
+          writeOutcome: 'not_committed', message: '图片 ID 已存在。' });
+        if (found.value.images.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CALENDAR_IMAGE_LIMIT', eventId: value.eventId,
+          writeOutcome: 'not_committed', message: '每个日程最多 50 张图片。' });
+        const image = validate(calendarImageSchema, asset); if (!image.ok) return image;
+        const images = [...found.value.images, image.value].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+        return success({ event: saveCalendarEvent(found.value, { ...found.value, images }, 'image', events), cleanupPending: false });
+      }),
+      getPreview: (input) => call(calendarImageLookupSchema, input, false, (value) => {
+        const result = preview(calendarImage(value.eventId, value.imageId, true));
+        return result.ok ? success(calendarImagePreviewSchema.parse(result.value)) : result;
+      }),
+      revealImage: (input) => call(calendarImageLookupSchema, input, false, (value) => {
+        const asset = calendarImage(value.eventId, value.imageId, true); return asset.ok ? success({ done: true as const }) : asset;
+      }),
+      exportImage: (input) => call(calendarImageLookupSchema, input, false, (value) => {
+        const asset = calendarImage(value.eventId, value.imageId, true); return asset.ok ? success({ canceled: false }) : asset;
+      }),
+      openLink: (input) => client.taskNotes.openLink(input),
+      subscribe: (listener) => subscribe<CalendarEventChangedEvent>('calendar-event.changed', listener),
+    },
     projectContent: {
       getNote: (input) => call(getProjectNoteSchema, input, false, (value) => {
         const content = readContent({ kind: 'project', id: value.projectId });
@@ -399,7 +502,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         return success({ id: value.id, projectId: found.value.projectId, cleanupPending: Boolean(options.cleanupPending && found.value.attachments.length) });
       }),
       chooseFiles: () => client.taskNotes.chooseFiles(),
-      importAttachment: (input) => importSelected(importContentAttachmentSchema, input, (value, asset, events) => {
+      importAttachment: (input) => importSelected(importContentAttachmentSchema, input, (value) => value.attachmentId, (value, asset, events) => {
         const current = readContent(value.owner, value.expectedRevision); if (!current.ok) return current;
         if (hasAsset(value.attachmentId)) return reject({ code: 'CONTENT_ATTACHMENT_ALREADY_EXISTS', owner: value.owner,
           attachmentId: value.attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在。' });
@@ -487,7 +590,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           return { selectionId, originalName: file.originalName, byteLength: file.bytes.length }; });
         return success({ canceled: !files.length, files });
       }),
-      importAttachment: (input) => importSelected(importAttachmentSchema, input, (value, asset, events) => {
+      importAttachment: (input) => importSelected(importAttachmentSchema, input, (value) => value.attachmentId, (value, asset, events) => {
         const task = findTask(value.taskId, value.expectedRevision); if (!task.ok) return task;
         const current = readNote(value.taskId); if (!current.ok) return current;
         if (hasAsset(value.attachmentId)) return reject({ code: 'ATTACHMENT_ALREADY_EXISTS', taskId: value.taskId,

@@ -1,0 +1,263 @@
+{
+  "status": "complete",
+  "verdict": "Ready with fixes",
+  "verdict_reason": "One confirmed P2 test gap remains: add an isolated calendar-only project fixture for #2. The production foreign key exists and the planned foundation is present; no P0 or P1 finding remains.",
+  "fix_order": [
+    2
+  ],
+  "scope": {
+    "base": "aca6624d29a16a27cce77f89c98eb55cb9a62401",
+    "branch": "feature/calendar-events",
+    "head_sha": "53867a80d24368f272314382b0b3a0f6d55ac7c7",
+    "pr_url": null,
+    "files_changed": 58,
+    "mode": "standalone",
+    "includes_working_tree_and_untracked": true
+  },
+  "intent": "Complete the F-C01 manual calendar foundation: strict contracts, SQLite migration 7 and storage, safe internal image lifecycle, Worker/client/preload integration, shared Mock and examples, desktop proofs, and UI integration documentation. Preserve migrations 1–6 and isolation between task, project-note, document, and event images; do not add formal UI, aggregation, repeats, reminders, completion, or trash.",
+  "intent_confidence": "explicit",
+  "reviewers": [
+    "correctness",
+    "testing",
+    "maintainability",
+    "security",
+    "performance",
+    "api-contract",
+    "data-migration",
+    "reliability",
+    "adversarial"
+  ],
+  "findings": [
+    {
+      "#": 2,
+      "autofix_class": "gated_auto",
+      "confidence": 75,
+      "evidence": [
+        "tests/calendar-event-schema.test.ts:62 --     assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(2)), /FOREIGN KEY/);",
+        "tests/calendar-event-schema.test.ts:15 --     db.prepare('INSERT INTO project_notes(project_id,markdown) VALUES(?,?)').run(id(2), '保留项目内容');",
+        "tests/calendar-event-schema.test.ts:16 --     db.prepare('INSERT INTO project_documents(id,project_id,title,title_search,markdown,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')",
+        "src/core/schema/0006-project-resources.sql:3 --   project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,",
+        "src/core/schema/0006-project-resources.sql:14 --   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,",
+        "src/core/schema/0007-calendar-events.sql:10 --   project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,"
+      ],
+      "file": "tests/calendar-event-schema.test.ts",
+      "first_evidence": "tests/calendar-event-schema.test.ts:62 --     assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(2)), /FOREIGN KEY/);",
+      "independent_reviewers": [
+        "testing"
+      ],
+      "line": 62,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "testing"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Create another project with no notes, documents, tasks, or other references; attach only a calendar event to it, then assert direct SQL project deletion raises a foreign-key error.",
+      "title": "Project deletion test is blocked by older resources",
+      "why_it_matters": "A regression that removes the new calendar-to-project foreign key would leave calendar events referring to deleted projects, yet this test would still pass. The fixture gives the same project a project note and document, whose existing foreign keys independently reject deletion. An isolated project referenced only by a calendar event would prove the migration's new protection.",
+      "protected_subject": "data-loss",
+      "validation_status": "confirmed",
+      "validation_reason": "The newly added assertion at tests/calendar-event-schema.test.ts:62 uses project 2, whose note and document from lines 15-17 independently prevent deletion through 0006-project-resources.sql:3,14; an independent SQLite 3.54.0 in-memory reproduction using the reviewed migrations with foreign_keys=ON confirmed that removing only the calendar project foreign key still produces the expected FOREIGN KEY error for this fixture while allowing deletion of an otherwise unreferenced project with a calendar event, proving the asserted regression would escape this test."
+    }
+  ],
+  "actionable_findings": [
+    {
+      "#": 2,
+      "autofix_class": "gated_auto",
+      "confidence": 75,
+      "evidence": [
+        "tests/calendar-event-schema.test.ts:62 --     assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(2)), /FOREIGN KEY/);",
+        "tests/calendar-event-schema.test.ts:15 --     db.prepare('INSERT INTO project_notes(project_id,markdown) VALUES(?,?)').run(id(2), '保留项目内容');",
+        "tests/calendar-event-schema.test.ts:16 --     db.prepare('INSERT INTO project_documents(id,project_id,title,title_search,markdown,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')",
+        "src/core/schema/0006-project-resources.sql:3 --   project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,",
+        "src/core/schema/0006-project-resources.sql:14 --   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,",
+        "src/core/schema/0007-calendar-events.sql:10 --   project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,"
+      ],
+      "file": "tests/calendar-event-schema.test.ts",
+      "first_evidence": "tests/calendar-event-schema.test.ts:62 --     assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(2)), /FOREIGN KEY/);",
+      "independent_reviewers": [
+        "testing"
+      ],
+      "line": 62,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "testing"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Create another project with no notes, documents, tasks, or other references; attach only a calendar event to it, then assert direct SQL project deletion raises a foreign-key error.",
+      "title": "Project deletion test is blocked by older resources",
+      "why_it_matters": "A regression that removes the new calendar-to-project foreign key would leave calendar events referring to deleted projects, yet this test would still pass. The fixture gives the same project a project note and document, whose existing foreign keys independently reject deletion. An isolated project referenced only by a calendar event would prove the migration's new protection.",
+      "protected_subject": "data-loss",
+      "validation_status": "confirmed",
+      "validation_reason": "The newly added assertion at tests/calendar-event-schema.test.ts:62 uses project 2, whose note and document from lines 15-17 independently prevent deletion through 0006-project-resources.sql:3,14; an independent SQLite 3.54.0 in-memory reproduction using the reviewed migrations with foreign_keys=ON confirmed that removing only the calendar project foreign key still produces the expected FOREIGN KEY error for this fixture while allowing deletion of an otherwise unreferenced project with a calendar event, proving the asserted regression would escape this test."
+    }
+  ],
+  "triage_groups": [],
+  "pre_existing_findings": [],
+  "requirements_completeness": {
+    "plan_path": "/Users/natsurei/Documents/ChatGPT/reiPanel/docs/engineering/calendar-events-plan.md",
+    "plan_source": "explicit",
+    "requirements": [
+      {
+        "id": "F-C01",
+        "status": "met",
+        "evidence": "Strict contracts, CRUD and pagination, SQLite storage, Electron client, shared Mock, examples, and docs/engineering/features/calendar-events.md are present."
+      },
+      {
+        "id": "CALENDAR-R24",
+        "status": "met",
+        "evidence": "Contracts and migration 7 enforce inclusive all-day endpoints; contract, schema, and store tests cover same-day and invalid ranges."
+      },
+      {
+        "id": "CALENDAR-R25",
+        "status": "met",
+        "evidence": "Timed endpoints store UTC instants and require a positive interval; display conversion and explicit DST resolution are covered by contracts, tests, examples, and UI guidance."
+      },
+      {
+        "id": "CALENDAR-R26",
+        "status": "met",
+        "evidence": "Markdown and four image media types use the shared 100 MiB and 50-image limits; byte detection and explicit image removal are implemented and tested."
+      },
+      {
+        "id": "CALENDAR-R27",
+        "status": "met",
+        "evidence": "Store and runtime directly delete events and clean their images; archived-project creation, editing, deletion, and other-owner retention are covered."
+      },
+      {
+        "id": "T1",
+        "status": "met",
+        "evidence": "CalendarEvents 0.1.0 is exposed by preload and shared Mock; app 0.0.8 and schema 7 are recorded without changing other client versions."
+      },
+      {
+        "id": "T2",
+        "status": "met",
+        "evidence": "Independent revisions, CAS, no-op behavior, post-commit events, project-move isolation, and unknown outcomes have store, parity, and Worker coverage."
+      },
+      {
+        "id": "T3",
+        "status": "met",
+        "evidence": "Metadata-only lists use descending updatedAt/id pagination, all/project/unassigned filters, archive visibility, and filter-bound cursors; get returns details."
+      },
+      {
+        "id": "T4",
+        "status": "met",
+        "evidence": "Migration 7 adds foreign keys and four-owner image constraints while preserving migrations 1-6. Finding #2 identifies a gap in the project-deletion proof, not a missing production constraint."
+      },
+      {
+        "id": "T5",
+        "status": "met",
+        "evidence": "Calendar images use the shared file queue, selection capabilities, private previews, export, and close waiting; rejected nonimages leave no published image or revision change."
+      }
+    ],
+    "implementation_units": [
+      {
+        "id": "U1",
+        "status": "met",
+        "evidence": "Contracts, ports, migration 7, global cleanup protection, and contract/schema tests are present; strengthen the deletion assertion in #2."
+      },
+      {
+        "id": "U2",
+        "status": "met",
+        "evidence": "CalendarEventStore and its SQLite tests cover CRUD, revisions, filters, pagination, persistence, and image ownership."
+      },
+      {
+        "id": "U3",
+        "status": "met",
+        "evidence": "Image runtime, strict wire, client, and named host entry point are present with image and host tests."
+      },
+      {
+        "id": "U4",
+        "status": "met",
+        "evidence": "Shared workspace, calendar fixtures, memory example, browser bundle, and Mock tests are present."
+      },
+      {
+        "id": "U5",
+        "status": "met",
+        "evidence": "Worker/preload integration, parity and recovery tests, desktop proofs, versions, and UI handoff documentation are present; caller follow-up on #2 remains."
+      }
+    ],
+    "unrequested_behavior_rules": []
+  },
+  "learnings": [],
+  "agent_native_gaps": [],
+  "deployment_notes": [],
+  "residual_risks": [],
+  "testing_gaps": [],
+  "coverage": {
+    "depth": "full",
+    "reviewer_reasons": {
+      "correctness": "always-on: state transitions, CAS, pagination, event correctness",
+      "testing": "changed tests, Mock/Worker parity and desktop proof harness fidelity",
+      "maintainability": "structural new calendar boundaries and >200 executable changed lines",
+      "security": "window-bound file capabilities, private image preview, input validation",
+      "performance": "calendar list/index query shapes and image lookup",
+      "api-contract": "new public CalendarEventsClient and renderer/Worker wire request and reply validation",
+      "data-migration": "schema0007 plus changed ownership/cleanup triggers",
+      "reliability": "async import/export, close waiting, failure rollback and unknown write outcomes",
+      "adversarial": "shared peer transport unavailable before egress; local fallback covers concurrency/composition and proof fidelity"
+    },
+    "notes": [
+      "depth: full (scope helper hard_block_full;622 executable non-test changed lines).",
+      "scope: standalone base vs current working tree, including all14 untracked files by explicit caller scope.",
+      "project standards: not run (no applicable standards files).",
+      "No learnings corpus or declared Compound Packs; agent-native and previous-comments not applicable.",
+      "Migration is additive with trigger replacement; no destructive data transform/backfill requiring separate deployment reviewer.",
+      "Parent reports final verification passed after last source change: typecheck,185 core tests,31 contracts,7 schema groups,memory example/browser bundle,and real dev+packaged2 windows×2 launches. Review did not mutate shared build outputs.",
+      "Review resumed after host interruption; correctness resumed same analysis; security artifact collected from disk. External job terminal done without artifact; diagnostic proved shared transport failed before provider egress, so no external review occurred.",
+      "Caller independently verified testing candidate without source mutation: an esbuild onLoad scratch mutant .cache/calendar-fk-proof/baseline-mutant.cjs replaced migration0007 `project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,` with `project_id TEXT,`; Electron --test still passed existing calendar-event-schema1/1(exit0). Caller will apply any validated fix only after this report. Treat this as supporting evidence; validator must still ground its own verdict.",
+      "All9 selected local reviewer artifacts were collected and schema-checked. Security completed its artifact before host interruption; correctness resumed the same review and returned a terminal result. No peer job directory remains.",
+      "Caller isolated candidate proof (no reviewed-source edit): add project70 referenced only by event71, assert project deletion fails, then delete event and project succeeds. Current migration candidate passes; same candidate with only calendar->project FK removed fails exit1/Missing expected exception. Scratch outputs .cache/calendar-fk-proof/{normal,mutant}-candidate.cjs.",
+      "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared npm EPERM)",
+      "Merge inspected all 9 reviewer artifacts and their compact returns; mechanics produced 2 candidates, with no malformed returns/findings or confidence suppressions.",
+      "One maintainability candidate was rejected at admission after source inspection: it proposed an additional domain-routing abstraction without establishing a current defect or concrete maintenance benefit. It was not recycled into residual risks.",
+      "The single retained P2 testing finding concerns a non-discriminating project-deletion assertion, not an absent production foreign key; the current migration includes the calendar-to-project foreign key.",
+      "First-evidence backfilled: 0; quote-gate demotions: 0. Semantic merges: 0; direct-dependency reclassifications: 0; settled-decision suppressions: 0; mode-aware soft-bucket demotions: 0.",
+      "Validator shortcut-skipped: 0. No cross-model artifact with independence_verified:true exists; same-model agreement and caller-provided mutation evidence do not qualify for the shortcut. One actionable finding (#2) is selected for the single independent batch.",
+      "Triage groups omitted: only one primary concern remains. No pre-existing findings, residual risks, or additional testing-gap entries were admitted.",
+      "The single validator batch returned within its bound: finding #2 confirmed by independent SQLite 3.54.0 reproduction with foreign_keys=ON. Confirmed 1; rejected 0; unresolved 0; malformed 0; failed 0; shortcut-skipped 0.",
+      "Finding #2 concerns protection against destructive project deletion and is classified data-loss. Validator classification agrees; no protected-subject rejection was reclassified.",
+      "Requirements and implementation units were checked against the explicit plan and reviewed changes. No unaddressed functionality or unrequested behavior rule was identified. The remaining issue is the test isolation in #2.",
+      "Stage 5c was skipped: mode:agent is report-only and apply_local is false. No source edits, shared builds, git mutations, or peer jobs were performed by the report stage."
+    ],
+    "suppressed_by_confidence": {},
+    "malformed_findings": 0,
+    "malformed_returns": 0,
+    "first_evidence_backfilled": 0,
+    "quote_gate_demotions": 0,
+    "mode_aware_demotions": 0,
+    "admission_rejections": 1,
+    "settlement_suppressed": 0,
+    "validator": {
+      "outcome": "verdicts",
+      "batches": 1,
+      "selected": 1,
+      "confirmed": 1,
+      "rejected": 0,
+      "unresolved": 0,
+      "malformed": 0,
+      "failed": 0,
+      "shortcut_skipped": 0,
+      "bound_exceeded": false,
+      "shortcut_evidence_basis": "No independently verified cross-model peer artifact; the remaining actionable finding received independent validation.",
+      "protected_subject_reclassifications": 0,
+      "degraded_blockers": []
+    },
+    "failed_reviewers": [],
+    "bound_exceeded": [],
+    "untracked_excluded": [],
+    "compound_packs": {
+      "roots": [],
+      "warnings": [],
+      "errors": []
+    }
+  },
+  "peer": {
+    "outcome": "in-process-fallback",
+    "coverage": "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared npm EPERM)"
+  },
+  "artifact_path": "/tmp/compound-engineering-501/ce-code-review/20261019-175005-241874b6",
+  "run_id": "20261019-175005-241874b6"
+}

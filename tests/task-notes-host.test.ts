@@ -138,7 +138,7 @@ test('Worker transports notes and real copies across restart without exposing in
   take(await first.request('taskNotes.importFile', { taskId: id, expectedRevision: 2, attachmentId: assetId, originalName: 'source.txt', sourcePath: source }));
   assert.equal(await first.close(), true); rmSync(source);
   const second = make(); t.after(() => second.close()); take(await second.info());
-  const raw = take(await second.request('taskNotes.get', { taskId: id })); assert.ok('markdown' in raw);
+  const raw = take(await second.request('taskNotes.get', { taskId: id })); assert.ok('markdown' in raw && 'attachments' in raw);
   assert.equal(raw.markdown, '持久备注'); assert.equal(raw.revision, 3); assert.equal(raw.attachments[0]!.id, assetId);
   const resolved = take(await second.request('taskNotes.resolveFile', { taskId: id, attachmentId: assetId })); assert.ok('path' in resolved);
   assert.equal(await readFile(resolved.path, 'utf8'), 'persistent');

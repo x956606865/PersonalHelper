@@ -11,11 +11,11 @@
 | TECH-002 | SQLite 优先使用 better-sqlite3；有明确阻碍再考虑 node:sqlite | 用户已确认；Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 验证通过 |
 | ARCH-001 | 单个桌面应用中的模块化核心；不增加独立 HTTP 后端 | 普通任务已采用 |
 | ARCH-002 | 主进程管理桌面和服务进程；一个 Node 工作线程运行核心业务及 SQLite | 普通任务 Worker／SQLite 已实现；服务管理待实现 |
-| ARCH-003 | UI 使用共享类型和具名能力，通过 preload 访问核心 | Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones 0.1.0 契约、共享 Mock、真实 IPC 已实现 |
+| ARCH-003 | UI 使用共享类型和具名能力，通过 preload 访问核心 | Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones / CalendarEvents 0.1.0 契约、共享 Mock、真实 IPC 已实现 |
 | ARCH-004 | 一个本机 SQLite 数据库为结构化数据的唯一来源，文件与运行态另行管理 | 任务、项目资源及受管理附件已采用；服务运行态待实现 |
 | DATA-001 | 上传的图片和附件复制到工作台内，不依赖原路径持续存在 | 用户已确认 |
 | DATA-002 | env 配置及原始备份在工作台内按明文保存 | 用户已确认 |
-| DATA-003 | “今天”、仅日期任务和重复安排默认跟随 Mac 当前时区 | 用户已确认；普通任务时刻转换及 DST 输入已确认，Todo 重复边界已按 R49–R59 实现，今日归属和日程继续细化 |
+| DATA-003 | “今天”、仅日期任务和重复安排默认跟随 Mac 当前时区 | 用户已确认；普通任务时刻转换及 DST 输入已确认，Todo 重复边界已按 R49–R59 实现，手动日程按 CALENDAR-R24–27 已交付，今日归属及日程聚合／重复继续细化 |
 
 设计目标是让 UI 可以独立开发，同时把跨页面一致性、持久化和本机副作用集中在核心。优先避免数据库、重复日期计算和大批来源处理占用界面线程；不为单机个人应用引入远程服务、消息队列或通用插件平台。
 
@@ -101,7 +101,7 @@ src/
 
 ## 5. UI 与核心通信
 
-当前已实现 `window.reiPanel.tasks`、`taskNotes`、`projects`、`taskLists`、`projectContent`、`milestones`，签名见 [F-T01](features/todo-basics.md)、[F-T06](features/todo-completion.md)、[F-T03](features/todo-subtasks.md)、[F-T02](features/todo-organization.md)、[F-P01](features/project-lifecycle.md)及[项目资源四份对接文档](project-resources-core.md)。env 等其他模块仍按此方式组织，具体名称和签名尚未实现。
+当前已实现 `window.reiPanel.tasks`、`taskNotes`、`projects`、`taskLists`、`projectContent`、`milestones`、`calendarEvents`，签名见 [F-T01](features/todo-basics.md)、[F-T06](features/todo-completion.md)、[F-T03](features/todo-subtasks.md)、[F-T02](features/todo-organization.md)、[F-P01](features/project-lifecycle.md)、[项目资源四份对接文档](project-resources-core.md)及[手动日程](features/calendar-events.md)。env 等其他模块仍按此方式组织，具体名称和签名尚未实现。
 
 一次普通操作的路径：UI 调用客户端 → preload 使用异步 IPC → 主进程核对发送窗口／能力和输入 → 核心工作线程验证并执行 → 返回类型明确的结果 → UI 更新展示。禁止把原始 `ipcRenderer`、任意 channel、SQL 或通用文件执行器暴露给页面。[Electron 上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[安全建议](https://www.electronjs.org/docs/latest/tutorial/security)。
 
@@ -176,16 +176,16 @@ UI 团队可以独立选择样式、组件和动画库，但涉及业务语义�
 
 ## 11. 下一步验证与首个核心功能
 
-以下顺序已由用户同意开始推进；第 1 至 3 步及第 4 步的项目／清单／Inbox、子任务与重复子集已完成，当前可交给 UI 开发者接入；备注附件、项目说明、独立文档、里程碑及概览也已交付。后续继续细化今日／日历等能力，不代表已经确定全部首版范围。
+以下顺序已由用户同意开始推进；第 1 至 3 步及第 4 步的项目／清单／Inbox、子任务与重复子集已完成，当前可交给 UI 开发者接入；备注附件、项目说明、独立文档、里程碑、概览及手动日程也已交付。后续继续细化今日／日历等能力，不代表已经确定全部首版范围。
 
-第 4 步的[组织规则](task-organization-design.md)、[子任务规则](features/todo-subtasks.md)与[重复规则](features/todo-recurrence.md)已确认；Tasks 0.6.0、共享 Mock、0002–0006 迁移与真实接口均已交付，当前验证见[最新报告](project-resources-core.md)。
+第 4 步的[组织规则](task-organization-design.md)、[子任务规则](features/todo-subtasks.md)与[重复规则](features/todo-recurrence.md)已确认；Tasks 0.6.0、共享 Mock、0002–0007 迁移与真实接口均已交付，当前验证见[最新报告](calendar-events-core.md)。
 
 | 步骤 | 工作范围 | 交付及通过标准 |
 | --- | --- | --- |
 | 1. 最小技术验证（已完成） | Electron 44.9.0／better-sqlite3 13.0.3，TypeScript 宿主、preload、核心线程和 React 诊断页 | 本机 arm64 干净安装流程、线程内读写、重开持久化、事务／约束、迁移和 `.app`／Finder 验证通过；见[实际结果](storage-spike.md) |
 | 2. 基础契约与数据模型（已完成） | 普通独立任务 0.1.0 契约、错误／ID／日期规则、初始 SQL、Mock、夹具与示例；三项日期边界已确认 | 类型检查、12 项契约测试和 7 组真实 SQLite 检查通过；完整[对接与验证](task-foundation.md) |
 | 3. 第一个核心子集（已完成） | 独立普通任务创建、编辑、读取、完成／撤销，真实迁移、事务保存和桌面事件 | `window.reiPanel.tasks` 可用，12 项核心测试、开发／打包双窗口与重启验证通过；[完整说明](task-core.md)，正式产品 UI 未实现 |
-| 4. 逐项扩展（组织、子任务、重复、备注与项目资源已完成） | 项目／清单／Inbox、子任务、重复推进与撤销已实现；备注附件与项目资源也已实现；后续处理日历及来源；env、服务另行细化 | [组织交付](task-organization-core.md)、[子任务交付](task-subtasks-core.md)与[重复交付](task-recurrence-core.md)已验证，其余每项继续按功能索引交付；具体顺序可调整 |
+| 4. 逐项扩展（组织、子任务、重复、备注、项目资源及手动日程已完成） | 项目／清单／Inbox、子任务、重复推进与撤销已实现；备注附件、项目资源与手动日程也已实现；后续处理今日／日历聚合及来源；env、服务另行细化 | [组织交付](task-organization-core.md)、[子任务交付](task-subtasks-core.md)与[重复交付](task-recurrence-core.md)已验证，其余每项继续按功能索引交付；具体顺序可调整 |
 
 第一步只回答技术链路能否在目标 Mac 上安装、运行和分发，不制作正式产品 UI，不接入真实项目 env、附件、来源账号或服务。使用独立的验证数据目录与临时数据，不影响用户日常内容。
 

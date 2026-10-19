@@ -11,13 +11,14 @@ port.postMessage({ kind: 'ready', info: { databasePath: workerData.databasePath,
 port.on('message', (message: unknown) => {
   if (message && typeof message === 'object' && 'kind' in message && message.kind === 'close') { store.close(); port.close(); return; }
   const { requestId, operation, input } = taskRequestSchema.parse(message);
-  const result = operation === 'create' ? store.create(input) : operation === 'get' ? store.get(input)
+  const result = operation === 'calendarEvents.create' ? store.calendarEvents.create(input) : operation === 'calendarEvents.get' ? store.calendarEvents.get(input)
+    : operation === 'create' ? store.create(input) : operation === 'get' ? store.get(input)
     : operation === 'createSubtask' ? store.createSubtask(input)
     : operation === 'setCompleted' ? store.setCompleted(input)
     : operation === 'undoRecurrenceCompletion' ? store.undoRecurrenceCompletion(input)
     : operation === 'projects.create' ? store.createProject(input) : operation === 'projects.get' ? store.getProject(input)
     : operation === 'taskLists.delete' ? store.deleteList(input) : operation === 'taskLists.get' ? store.getList(input) : store.list(input);
-  if (operation === 'create' || operation === 'undoRecurrenceCompletion' || operation === 'setCompleted' || operation === 'createSubtask' || operation === 'projects.create' || operation === 'taskLists.delete') {
+  if (operation === 'calendarEvents.create' || operation === 'create' || operation === 'undoRecurrenceCompletion' || operation === 'setCompleted' || operation === 'createSubtask' || operation === 'projects.create' || operation === 'taskLists.delete') {
     const mode = path.basename(workerData.databasePath);
     if (mode === 'crash.sqlite') process.exit(1);
     if (mode === 'malformed.sqlite') { port.postMessage({ kind: 'response', requestId, result: { ok: true, value: { bad: true } } }); return; }
