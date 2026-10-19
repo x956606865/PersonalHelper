@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；契约、SQLite 缓存、后台刷新、Worker／IPC、聚合接线及 Mock 已实现 |
 | UI 状态 | 正式今日／日历标记、来源详情和刷新交互未实现；开发壳仅用于验证 |
-| 契约版本 | Holidays 0.1.0；Schedule 0.2.0；应用 0.0.10；SQLite schema 9 |
+| 契约版本 | Holidays 0.1.0；Schedule 0.3.0；应用 0.0.11；SQLite schema 10 |
 | 对应需求 | [HOLIDAY-R1–R8](../../modules/holidays.md)、[TODAY-R2](../../modules/today.md)、[CALENDAR-R12、R19](../../modules/calendar.md) |
 | 核心代码 | [投影](../../../src/core/holiday-projection.ts)、[缓存](../../../src/core/holiday-store.ts)、[刷新服务](../../../src/core/holiday-refresh.ts)、[来源解析](../../../src/core/holiday-data.ts) |
 | 公共类型与客户端 | [holidays.ts](../../../src/contracts/holidays.ts)、[客户端](../../../src/client/holidays-client.ts)；`window.reiPanel.holidays`，先确认 `mode === 'tasks'` |
@@ -177,7 +177,7 @@ if (today.ok) console.log(today.value.holidays.days[0]);
 
 [Today](today-query.md) 保留五组事项并固定提供当天 `holidays`，无节假日关闭筛选，也不能为 null。[直接编辑](today-actions.md)继续复用来源写接口；节假日不支持勾选完成、编辑或拖动。
 
-刷新只改节假日缓存，不修改任务、里程碑或已保存日程日期。未来 F-C02 工作日重复必须使用相同完整性判断；其规则编辑、推进与缺资料交互未交付，不能把已有查询服务当作重复引擎。
+刷新只改节假日缓存，不修改任务、里程碑或已保存日程日期。F-C02 工作日重复已使用相同完整性判断；缓存修订会重算未编辑虚拟排期而不改变根 revision，详见[重复日程](calendar-recurrence.md)。
 
 ## 11. 验证与验收
 
@@ -198,7 +198,7 @@ if (today.ok) console.log(today.value.holidays.days[0]);
 
 只覆盖国务院办公厅年度安排，不表示所有纪念日、企业工作日或地区假期。年度标题文件可能更新；自动校验不能证明第三方整理事实完全正确。当前内置 2025／2026，未获取的未来年度明确 missing，不自动外推公告。12 月普通日期可能因次年数据缺失而 unknown，即使本年缓存可用。
 
-正式 UI、仅工作日重复引擎和用户日期自动调整均未交付；启动检查不是持续定时同步。没有实测的性能上限不作承诺。
+正式 UI 和用户保存日期自动调整未交付；仅工作日重复已由 F-C02 接入；启动检查不是持续定时同步。没有实测的性能上限不作承诺。
 
 | 日期／版本 | 变化 | 对 UI 的影响与迁移 |
 | --- | --- | --- |

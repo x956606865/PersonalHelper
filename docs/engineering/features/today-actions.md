@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 既有写接口可直接复用；原接线验证见[报告](../schedule-queries-core.md)，节假日加入后的本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式表单、行内编辑、确认交互与动效未实现 |
-| 契约 | Schedule 0.2.0、Holidays 0.1.0、Tasks 0.6.0、CalendarEvents／Milestones 0.1.0；应用 0.0.10／schema 9 |
+| 契约 | Schedule 0.3.0、Holidays 0.1.0、Tasks 0.6.0、CalendarEvents 0.2.0／Milestones 0.1.0；应用 0.0.11／schema 10 |
 | 需求 | [TODAY-R4、R5](../../modules/today.md)，沿用各来源规则 |
 | 入口 | tasks、calendarEvents、milestones、projects，来自 `window.reiPanel` 的 tasks 模式或共享 WorkspaceClient |
 | 示例 | [schedule-client.ts](../../../src/examples/schedule-client.ts)，`npm run example:schedule` |
@@ -16,7 +16,7 @@
 
 ## 2. 功能目的与范围
 
-从聚合条目直接创建、编辑、完成或达成来源对象，并重新展示结果。没有 Schedule 写接口，不保存额外今日副本。节假日独立元数据只读，不是可编辑事项；其手动刷新使用[Holidays](holidays.md#5-操作能力)，没有完成、删除或拖动接口。重复日程、日历拖动字段选择和今日持久排序仍未实现。
+从聚合条目直接创建、编辑、完成或达成来源对象，并重新展示结果。没有 Schedule 写接口，不保存额外今日副本。节假日独立元数据只读，不是可编辑事项；其手动刷新使用[Holidays](holidays.md#5-操作能力)，没有完成、删除或拖动接口。重复日程已按 [F-C02](calendar-recurrence.md) 支持三范围；日历拖动字段选择和今日持久排序仍未实现。
 
 选择条目 → 必要时 get 完整详情 → 本地编辑 → 使用来源 id/revision 提交 → 收到成功或失效后重查。取消草稿没有持久副作用；已经提交的来源修改不会因页面关闭回滚。
 
@@ -28,7 +28,7 @@
 
 ## 4. 查询能力
 
-先调用 schedule.today/calendar 获取摘要。打开任务／日程／里程碑详情分别调用 `tasks.get({id})`、`calendarEvents.get({id})`、`milestones.get({id})`，返回 `Result<Task>`、`Result<CalendarEvent>`、`Result<Milestone>`。找不到来源时停止旧草稿提交并重查聚合；归档隐藏不等于对象被删除。
+先调用 schedule.today/calendar 获取摘要。打开任务／日程／里程碑详情分别调用 `tasks.get({id})`、`calendarEvents.get({id,occurrence?})`、`milestones.get({id})`，返回 `Result<Task>`、`Result<CalendarEvent>`、`Result<Milestone>`。找不到来源时停止旧草稿提交并重查聚合；归档隐藏不等于对象被删除。
 
 ## 5. 操作能力
 
@@ -42,8 +42,8 @@
 | `tasks.undoRecurrenceCompletion({id,expectedRevision})` | Task；仅可撤销最近重复完成。canUndoRecurrence 为 true 时使用此操作，不用普通 completed:false 替代 |
 | `tasks.setProject({id,expectedRevision,projectId})` | Task；移动项目或 null 解除归属，可能同时改变清单／里程碑关联 |
 | `calendarEvents.create({id,title,time,projectId?,markdown?})` | CalendarEvent；创建无完成状态的日程 |
-| `calendarEvents.update({id,expectedRevision,changes})` | `{event,cleanupPending}`；修改标题、时间、归属、Markdown 或移除图片 |
-| `calendarEvents.delete({id,expectedRevision})` | `{id,projectId,cleanupPending}`；直接删除，无回收站，日历和今日随重查移除 |
+| `calendarEvents.update({id,expectedRevision,target?,changes})` | `{event,cleanupPending}`；修改标题、时间、归属、Markdown 或移除图片 |
+| `calendarEvents.delete({id,expectedRevision,target?})` | `{id,projectId,cleanupPending}`；直接删除，无回收站，日历和今日随重查移除 |
 | `milestones.update({id,expectedRevision,changes})` | Milestone；修改标题或目标日；关联任务另用 setTasks |
 | `milestones.setTasks({id,expectedRevision,taskIds})` | Milestone；整体替换关联父任务列表，空数组清空 |
 | `milestones.setAchieved({id,expectedRevision,achieved})` | Milestone；手动达成／撤销，聚合按目标日期重新分组 |
@@ -123,3 +123,5 @@ F-D02 的核心写接口复用与刷新接线已提供；UI 需要自行实现�
 | --- | --- | --- |
 | 2026-10-19／Schedule 0.1.0 | 新增从聚合摘要复用原写接口的接入说明 | 来源写契约不变；新增聚合刷新 |
 | 2026-10-20／Schedule 0.2.0 | 追加独立节假日元数据及事件 | 来源写接口不变；节假日标记不提供事项编辑菜单，事件按 type 收窄后读取 revision |
+
+重复日程选择实例后先保留 occurrence。this/future 使用它并读取该次详情；all 重新读取不带选择器的根。系列必须显式 target；update/importImage 的成功 event 为根模板，需重查 Schedule 与单次详情。范围删除返回 id 不等于根消失。参见 [F-C02](calendar-recurrence.md#5-操作能力)。

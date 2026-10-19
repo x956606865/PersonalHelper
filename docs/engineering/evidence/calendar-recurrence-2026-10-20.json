@@ -1,0 +1,464 @@
+{
+  "date": "2026-10-20",
+  "application": "0.0.11",
+  "schema": 10,
+  "contracts": {
+    "calendarEvents": "0.2.0",
+    "schedule": "0.3.0"
+  },
+  "checks": {
+    "typecheck": "passed",
+    "contracts": 155,
+    "core": 250,
+    "schemaGroups": 7,
+    "example": "passed",
+    "build": "passed",
+    "package": "passed",
+    "storageSmoke": "development and packaged passed, 2 launches x 8 checks each",
+    "documentation": "12 sections; new TypeScript snippet browser-independent bundle/execution; relative file links valid (attachment: is a documented content reference)"
+  },
+  "desktop": {
+    "development": {
+      "recurrenceEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: moved and future instances have distinct stable identities",
+              "calendar recurrence: scoped image belongs to the original occurrence after it moves",
+              "calendar recurrence: all scopes share the root optimistic revision"
+            ],
+            "driver": [
+              "calendar recurrence: scoped import returns canonical root and updated revision",
+              "calendar recurrence: another window reads the committed repeated series"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: managed scoped image exports without original source",
+              "calendar recurrence: whole-series deletion removes the aggregate after cross-window acknowledgement"
+            ],
+            "observer": [
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: future deletion follows nominal order and retains an earlier moved instance"
+            ]
+          }
+        }
+      ],
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ],
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": false,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 50,
+          "driver": 69
+        },
+        {
+          "driver": 64,
+          "observer": 52
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": false,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-ykVWsb"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-ykVWsb"
+    },
+    "packaged": {
+      "recurrenceEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: moved and future instances have distinct stable identities",
+              "calendar recurrence: scoped image belongs to the original occurrence after it moves",
+              "calendar recurrence: all scopes share the root optimistic revision"
+            ],
+            "driver": [
+              "calendar recurrence: scoped import returns canonical root and updated revision",
+              "calendar recurrence: another window reads the committed repeated series"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: managed scoped image exports without original source",
+              "calendar recurrence: whole-series deletion removes the aggregate after cross-window acknowledgement"
+            ],
+            "observer": [
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: future deletion follows nominal order and retains an earlier moved instance"
+            ]
+          }
+        }
+      ],
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ],
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 50,
+          "driver": 69
+        },
+        {
+          "driver": 64,
+          "observer": 52
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-TAEZWG"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-TAEZWG"
+    }
+  },
+  "volumeMeasurement": {
+    "rootCount": 250,
+    "unrelatedEndedRoots": 200,
+    "activeRoots": 50,
+    "info": {
+      "schemaVersion": 10,
+      "sqliteVersion": "3.53.4",
+      "threadId": 1,
+      "journalMode": "wal"
+    },
+    "measurements": [
+      {
+        "label": "calendar-day",
+        "samplesMs": [
+          28.25,
+          24.55,
+          20.17,
+          19.74,
+          20.26
+        ],
+        "maxMs": 28.25,
+        "returnedEntries": 50
+      },
+      {
+        "label": "calendar-month",
+        "samplesMs": [
+          70.04,
+          64.11,
+          65.44,
+          61.63,
+          63.08
+        ],
+        "maxMs": 70.04,
+        "returnedEntries": 1550
+      },
+      {
+        "label": "today",
+        "samplesMs": [
+          26.4,
+          19.54,
+          19.38,
+          20.99,
+          19.15
+        ],
+        "maxMs": 26.4,
+        "returnedEntries": 50
+      }
+    ]
+  },
+  "review": {
+    "skill": "compound-engineering:ce-code-review",
+    "runId": "20261020-035124-cdb6e6df",
+    "status": "complete",
+    "reviewedBase": "67e2d02",
+    "initialVerdict": "Ready with fixes",
+    "localReviewers": 8,
+    "crossModel": {
+      "route": "claude",
+      "modelRequested": "claude-opus-5-5",
+      "modelActual": "claude-opus-5-5",
+      "effortRequested": "high",
+      "effortActual": "unverified",
+      "independenceVerified": true
+    },
+    "validator": {
+      "confirmed": 6,
+      "rejected": 0,
+      "unresolved": 0
+    },
+    "resolution": [
+      {
+        "number": 1,
+        "status": "fixed",
+        "result": "Preserve deleted tail bounds across structural edits and exception-only state; expose optional truncatedBefore, reject anchors beyond deleted tail."
+      },
+      {
+        "number": 2,
+        "status": "fixed",
+        "result": "Shared mutation dependency calculation includes moved effective exception times."
+      },
+      {
+        "number": 3,
+        "status": "fixed",
+        "result": "SQLite and Mock share prospective workday prefix-year loading."
+      },
+      {
+        "number": 4,
+        "status": "fixed",
+        "result": "Persistence test exercises future image import, earlier views, moved identity and reopen."
+      },
+      {
+        "number": 5,
+        "status": "fixed",
+        "result": "Whole-root future deletion emits deleted consistently and handoff describes root disappearance."
+      },
+      {
+        "number": 6,
+        "status": "fixed",
+        "result": "Hydration uses two batched reads; 100-root regression rejects the former 301-query path."
+      }
+    ],
+    "unresolvedFindings": [],
+    "verification": {
+      "red": "Four behavior regressions reproduced deletion resurrection, false missing-year errors and deletion notification mismatch; batching test independently observed 301 SELECTs.",
+      "green": "34 focused recurrence tests, 155 contracts and 250 core tests passed after fixes.",
+      "scopeCoverage": "Global recurrenceCoverage before project filtering documented; Worker-volume concern measured with 250 roots, 200 ended and 50 active."
+    }
+  }
+}

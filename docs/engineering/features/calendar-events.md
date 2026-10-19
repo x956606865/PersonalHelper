@@ -1,6 +1,6 @@
 # F-C01 手动日程基础核心对接
 
-更新日期：2026-10-19。
+更新日期：2026-10-20。
 
 ## 1. 交付状态与入口
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 基础核心已实现；联调结果见[交付报告](../calendar-events-core.md) |
 | UI 状态 | 开发诊断壳已接入，正式编辑器与日历／今日页面未实现 |
-| 版本 | CalendarEvents 0.1.0；当前应用 0.0.9／schema 8；首次交付为 0.0.8／schema 7 |
+| 版本 | CalendarEvents 0.2.0；当前应用 0.0.11／schema 10；首次交付为 0.0.8／schema 7 |
 | 对应需求 | [CALENDAR-R1、R2、R4、R13–15、R22、R24–27](../../modules/calendar.md)；R5 的今日呈现已由 [F-D01](today-query.md) 查询承接 |
 | 公开契约 | [calendar-events.ts](../../../src/contracts/calendar-events.ts)、[客户端](../../../src/client/calendar-events-client.ts)；真实入口 `window.reiPanel.calendarEvents`（先确认 `mode === 'tasks'`） |
 | 实际核心 | [日程存储](../../../src/core/calendar-event-store.ts)、[图片协调](../../../src/core/calendar-event-images.ts)、[宿主](../../../src/main/task-notes-host.ts)、[迁移 7](../../../src/core/schema/0007-calendar-events.sql) |
@@ -19,7 +19,7 @@
 
 创建独立或关联一个项目的手动日程，保存标题、全天／定时区间和 Markdown，并管理内部图片副本。日程没有完成状态和提前提醒。归档项目内仍允许创建、编辑、删除日程。
 
-本接口提供基础资源列表。日期范围投影和今日分组使用已交付的 [ScheduleClient](calendar-query.md)，无需在前端拼接 list 分页。重复系列／例外、拖动改期、外部日历、回收站或历史版本仍未实现。
+本接口提供基础资源列表。日期范围投影和今日分组使用已交付的 [ScheduleClient](calendar-query.md)，无需在前端拼接 list 分页。重复系列／例外和范围操作见 [F-C02](calendar-recurrence.md)；拖动改期、外部日历、回收站或历史版本仍未实现。
 
 完整流程：为新草稿分配 `newCalendarEventId()` → 输入标题和时间 → `create` → 按需 `chooseImages`、逐张 `importImage` → 将 `attachmentMarkdown(image)` 加入正文并 `update` → 使用返回的完整日程刷新。新建前退出只丢弃 UI 草稿；已经创建或导入的内容不会因关闭编辑器自动删除。文件选择取消返回 `canceled:true`，不改变日程。
 
@@ -35,6 +35,7 @@
 | `time` | 下述联合类型，必填 | 修改时整体替换；不允许只更新一个端点 |
 | `markdown` | string；创建默认 `''` | 最多 1,000,000 个 UTF-16 code units，保留空白和换行，拒绝 NUL；空字符串清空 |
 | `images` | CalendarImage[]，初始 `[]` | 只读元数据；通过导入和显式移除修改，最多 50 张 |
+| `recurrence` | null 或规则／实例／覆盖元数据 | 只读；创建/更新使用 recurrenceRule，详见 [F-C02](calendar-recurrence.md) |
 | `revision` | 1 至 Number.MAX_SAFE_INTEGER 的整数 | 创建为 1；自身实际修改、图片发布及移除递增；项目修订独立 |
 | `createdAt`、`updatedAt` | UTC ISO 字符串，毫秒精度 | 由核心写入；no-op 不改变时间或版本 |
 
@@ -62,7 +63,7 @@ CalendarImage 字段为 `id, originalName, byteLength, mediaType, sha256, create
 
 | 方法 | 输入及返回 | 行为 |
 | --- | --- | --- |
-| `get(input:{id:string})` | `Result<CalendarEvent>` | 返回完整当前快照；归档项目也可直接读取；不存在为 CALENDAR_EVENT_NOT_FOUND |
+| `get(input:{id:string,occurrence?:CalendarOccurrenceRef})` | `Result<CalendarEvent>` | 返回完整当前快照；归档项目也可直接读取；不存在为 CALENDAR_EVENT_NOT_FOUND |
 | `list(input?)` | 下述筛选；`Result<CalendarEventPage>` | 仅元数据，无副作用；空查询为 items:[]、nextCursor:null |
 | `getPreview({eventId,imageId})` | `Result<{url:string,mediaType:图片类型}>` | 验证归属和内部文件可用性；真实 URL 只在当前窗口有效，不能保存或跨窗口复用；Mock 返回 data URL |
 
@@ -208,3 +209,5 @@ Mock 的结果与输入均隔离复制，失败恢复状态；正常事件订阅
 | 日期／版本 | 变化 | 对 UI／迁移的影响 |
 | --- | --- | --- |
 | 2026-10-19 / CalendarEvents 0.1.0 / 应用 0.0.8 | 首次新增手动日程及图片能力 | 升级自动执行 schema 7，保留 0001–0006 校验和及旧内容；UI 接入新增 calendarEvents，其他客户端版本不变 |
+
+当前系列调用的补充约束：get 不带 occurrence 返回根；带 occurrence 返回单次详情。update/delete/importImage 必须显式 target，update/importImage 返回根而非选中实例；取消重复仍可能保留单次例外。图片 50 张上限针对根池。完整规则、错误与状态见 [F-C02](calendar-recurrence.md)，当前验证见[报告](../calendar-event-recurrence-core.md)。

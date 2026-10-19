@@ -134,7 +134,7 @@ sequenceDiagram
   S->>E: Current state and validated dependencies
   E-->>S: New root, state and references
   S->>S: Save once and commit
-  S-->>C: Effective result
+  S-->>C: Canonical root result
   S-->>C: Root invalidation after commit
 ```
 
@@ -294,7 +294,7 @@ CalendarEvents 与 Schedule 输出版本升级；旧非重复输入的兼容性�
 
 **Dependencies:** U1—U3。
 
-**Files:** `src/contracts/calendar-events-wire.ts`, `src/contracts/schedule-wire.ts`, `src/contracts/task-wire.ts`, `src/client/calendar-events-client.ts`, `src/preload/index.ts`, `src/main/task-notes-host.ts`, `src/core/tasks-worker.ts`, `src/examples/calendar-event-recurrence-client.ts`, `src/examples/calendar-event-recurrence-desktop-smoke.ts`, `src/renderer/index.tsx`, `scripts/calendar-event-recurrence-example.mjs`, `scripts/desktop-smoke.mjs`, `tests/calendar-event-host.test.ts`, `tests/calendar-event-integration.test.ts`, `package.json`。
+**Files:** `src/contracts/calendar-events-wire.ts`, `src/contracts/schedule-wire.ts`, `src/contracts/task-wire.ts`, `src/client/calendar-events-client.ts`, `src/preload/index.ts`, `src/main/task-notes-host.ts`, `src/core/tasks-worker.ts`, `src/examples/calendar-recurrence-client.ts`, `src/examples/calendar-recurrence-desktop-smoke.ts`, `src/renderer/index.tsx`, `scripts/calendar-recurrence-example.mjs`, `scripts/desktop-smoke.mjs`, `tests/calendar-event-host.test.ts`, `tests/calendar-event-integration.test.ts`, `package.json`。
 
 **Approach:**
 
@@ -318,7 +318,7 @@ CalendarEvents 与 Schedule 输出版本升级；旧非重复输入的兼容性�
 
 **Dependencies:** U1—U4。
 
-**Files:** `docs/engineering/features/calendar-event-recurrence.md`, `docs/engineering/calendar-event-recurrence-core.md`, `docs/engineering/evidence/`, `docs/engineering/feature-index.md`, `docs/engineering/features/calendar-events.md`, `docs/engineering/features/calendar-query.md`, `docs/engineering/features/today-query.md`, `docs/engineering/core-architecture.md`, `docs/engineering/data-storage.md`, `docs/modules/calendar.md`, `docs/modules/platform.md`, `docs/requirements.md`, `README.md`。
+**Files:** `docs/engineering/features/calendar-recurrence.md`, `docs/engineering/calendar-event-recurrence-core.md`, `docs/engineering/evidence/`, `docs/engineering/feature-index.md`, `docs/engineering/features/calendar-events.md`, `docs/engineering/features/calendar-query.md`, `docs/engineering/features/today-query.md`, `docs/engineering/core-architecture.md`, `docs/engineering/data-storage.md`, `docs/modules/calendar.md`, `docs/modules/platform.md`, `docs/requirements.md`, `README.md`。
 
 **Approach:** 记录已验证能力、版本、错误恢复、范围选择、图片行为和未编辑虚拟时刻边界；修复审查发现并保存证据。
 
@@ -352,3 +352,15 @@ CalendarEvents 与 Schedule 输出版本升级；旧非重复输入的兼容性�
 核心、Mock、IPC、桌面与文档的语义一致，所有采用默认值有明确交接。
 必要审查问题已修复并验证，实验代码和放弃方案已移除。
 本地提交清晰、工作区无未解释变更；没有配置远端时不声称已发布 PR。
+
+## Execution record
+
+- U1 完成：规则、实例身份、纯展开/转移及假日计数；提交 8fc6f03、e25d91f。
+- U2 完成：schema 10、事务、项目引用和范围图片；提交 11b1bde。
+- U3 完成：Schedule 0.3.0、实际项目筛选、Mock 和三入口一致性；提交 d5bf1e5。
+- U4 完成：回复关联、导入 target、示例和开发/打包双窗口两次启动；提交 828d99d、3ce7306。
+- U5 完成：十二节交接、相关文档、审查回执及六项修复归档；155 契约 / 250 核心、迁移、示例、开发与打包桌面验证通过。
+
+实现冻结后明确了 KTD4 的响应语义：update/importImage 统一返回规范根模板及根 revision，选中实例由 get 或重查 Schedule 取得；范围删除的确认本身不判断根是否消失；future 覆盖全部剩余安排且无存活例外时也删除根。该选择避免未来分段重编号时返回语义不明确。代码与交接已统一。U4 的通信子单元只依赖已提交 U1，因文件互斥可与 U2/U3 并行；实际桌面证明在三者整合后执行。
+
+审查后补齐：未来删除保存独立 truncatedBefore 边界（即使只剩独立例外），后续结构编辑不扩展它；新起点越过该边界拒绝，另建日程承载新排期。读取返回可选 truncatedBefore 供 UI 明示；工作日转移依赖统一计算包含移动后的有效日期与新规则计数前缀。

@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源验证见[原报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式今日首页、布局与动效未实现 |
-| 契约／版本 | Schedule 0.2.0；Holidays 0.1.0；应用 0.0.10；SQLite schema 9 |
+| 契约／版本 | Schedule 0.3.0；Holidays 0.1.0；应用 0.0.11；SQLite schema 10 |
 | 需求 | [TODAY-R2、R6–R13](../../modules/today.md)、TODO-R5、R6、R34、CALENDAR-R5、R28、[HOLIDAY-R3](../../modules/holidays.md) |
 | 代码／客户端 | [契约](../../../src/contracts/schedule.ts)、[投影](../../../src/core/schedule-projection.ts)、[SQLite](../../../src/core/schedule-store.ts)；`window.reiPanel.schedule`，mode 必须为 tasks |
 | Mock／示例 | [共享工作区](../../../src/mocks/workspace.ts)、[夹具](../../../src/mocks/schedule-fixtures.ts)、[示例](../../../src/examples/schedule-client.ts) |
@@ -30,6 +30,7 @@
 | `overdueTasks` | 同上，未完成且日期早于查询日 |
 | `completedTasks` | 同上，当日完成的普通非重复父任务 |
 | `milestones` | `TodayMilestoneEntry[]`，每项 `{milestone:ScheduleMilestone,project:Project}` |
+| `recurrenceCoverage` | 重复日程 `{missingYears:number[],dateRangeExceeded:boolean}`；即使无事项也要显示覆盖不足 |
 | `holidays` | 必有且不可 null 的 `HolidaySnapshot`，startDate/endDate 均为 date，days 恰好当天一项；字段和完整性规则见[节假日](holidays.md#3-数据对象与字段) |
 
 五组都是必有数组，空数组合法；holidays 独立于这五组，不能因全部事项为空而隐藏日期状态。同一父任务在三个任务集合中最多出现一次。TodayTaskEntry 没有 roles、key 或 date；使用 task.id 作为本组渲染身份，展示原 planned/due。摘要的全部字段、枚举、时间与 null 语义见[共享数据字段](calendar-query.md#3-数据对象与字段)，不返回正文、附件、子任务、清单成员或关联任务列表。返回值只读；省略与清空规则属于来源写接口。
@@ -130,3 +131,5 @@ Todo、项目、日历入口使用同一来源对象，因此完成日期不依�
 | --- | --- | --- |
 | 2026-10-19／Schedule 0.1.0 | 五组聚合、今日优先、任意入口普通完成与目标日期达成保留 | UI 新增 schedule.today 调用；数据库自动升级 schema 8 索引 |
 | 2026-10-20／Schedule 0.2.0 | 必有 holidays 当天元数据与 holidays.changed | 更新严格快照／夹具和事件分支；保留原五组，单独展示日期标记与 unknown；不要假定所有事件都有 revision；schema 9 自动迁移 |
+
+Schedule 0.3.0：events 按根加 occurrence 去重，同根不同实例可以在当天重叠。编辑保留 event.recurrence.occurrence；全部编辑先读根，单次/未来读实例。工作日资料不足与实际项目归档行为见 [F-C02](calendar-recurrence.md)，当前验证见[报告](../calendar-event-recurrence-core.md)。

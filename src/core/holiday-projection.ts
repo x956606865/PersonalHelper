@@ -30,7 +30,6 @@ export interface HolidayClassifier {
   (date: string): HolidayDay;
   countWorkdays(startDate: string, endDate: string): { count: number; missingYears: number[] };
 }
-/** Build once per snapshot, including when recurrence needs years outside the visible range. */
 export function createHolidayClassifier(records: readonly HolidayYearRecord[]): HolidayClassifier {
   const byYear = new Map(records.map((record) => [record.status.year, record]));
   const overrides = new Map<string, { name: string; isOffDay: boolean; year: number }>();
@@ -50,7 +49,6 @@ export function createHolidayClassifier(records: readonly HolidayYearRecord[]): 
     let cursor = Temporal.PlainDate.from(startDate), count = 0;
     const last = Temporal.PlainDate.from(endDate);
     while (Temporal.PlainDate.compare(cursor, last) <= 0) {
-      // Only December can depend on another notice year; complete blocks count weekdays arithmetically.
       const boundary = Temporal.PlainDate.from({ year: cursor.year, month: cursor.month < 12 ? 11 : 12,
         day: cursor.month < 12 ? 30 : 31 });
       const end = Temporal.PlainDate.compare(boundary, last) < 0 ? boundary : last;
@@ -65,7 +63,6 @@ export function createHolidayClassifier(records: readonly HolidayYearRecord[]): 
         }
         cursor = end.add({ days: 1 });
       } else {
-        // An explicit adjacent-year override can still confirm a day without the ordinary baseline.
         const day = classify(cursor.toString());
         if (day.isWorkday === null) return { count, missingYears: day.missingYears };
         if (day.isWorkday) count++;

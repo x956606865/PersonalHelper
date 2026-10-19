@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { Temporal } from '@js-temporal/polyfill';
+import { calendarMutationHolidayYears } from './calendar-event-recurrence-context';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
 import { NOTE_MAX_ATTACHMENTS } from '../contracts/task-notes';
@@ -11,7 +11,7 @@ import type { CalendarOccurrenceRef, CalendarRecurrenceTarget } from '../contrac
 import type { UpdateCalendarEventChanges } from '../contracts/calendar-events';
 import type { HolidayRepository } from './holiday-data';
 import { currentTimeZone } from './task-recurrence';
-import { calendarSeriesStateSchema, calendarRecurrenceHolidayYears, calendarAggregateProjectIds,
+import { calendarSeriesStateSchema, calendarAggregateProjectIds,
   createCalendarAggregate, readCalendarAggregate, readCalendarTarget, updateCalendarAggregate,
   deleteCalendarAggregate, importCalendarAggregateImage } from './calendar-event-recurrence';
 import type { CalendarAggregate, CalendarRecurrenceContext } from './calendar-event-recurrence';
@@ -49,24 +49,8 @@ export class CalendarEventStore implements CalendarEventStorePort {
   private context(aggregate: CalendarAggregate, occurrence?: CalendarOccurrenceRef,
     changes?: UpdateCalendarEventChanges): Result<CalendarRecurrenceContext> {
     const timeZone = (this.options.timeZone ?? currentTimeZone)();
-    const dateOf = (time: CalendarEventTime) => time.kind === 'all-day' ? time.startDate
-      : Temporal.Instant.from(time.startInstant).toZonedDateTimeISO(timeZone).toPlainDate().toString();
-    const dates = [dateOf(aggregate.root.time), ...(occurrence ? [occurrence.originalDate] : []),
-      ...(changes?.time ? [dateOf(changes.time)] : []),
-      ...(aggregate.state?.segments.flatMap((segment) => [segment.anchorDate, segment.fromDate]) ?? []),
-      ...(aggregate.state?.exceptions.flatMap((item) => [item.origin.originalDate, ...(item.binding ? [item.binding.originalDate] : [])]) ?? [])].sort();
-    const start = dates[0]!, end = dates.at(-1)!;
-    const years = new Set(calendarRecurrenceHolidayYears(aggregate.state, start, end));
-    // New workday seeds and exception rebinding may depend on years outside the old segments.
-    const prospectiveRules = changes?.recurrenceRule !== undefined ? [changes.recurrenceRule]
-      : changes?.time ? aggregate.state?.segments.map((segment) => segment.rule) ?? [] : [];
-    for (const prospectiveRule of prospectiveRules) if (prospectiveRule?.schedule.unit === 'workday') {
-      const prospective = createCalendarAggregate({ ...aggregate.root, time: changes?.time ?? aggregate.root.time },
-        prospectiveRule, { timeZone, holidays: [] });
-      if (!prospective.ok) return prospective;
-      for (const year of calendarRecurrenceHolidayYears(prospective.value.state, start, end)) years.add(year);
-    }
-    const records = this.options.holidays?.readYears([...years].sort((a, b) => a - b)) ?? success([]);
+    const years = calendarMutationHolidayYears(aggregate, timeZone, occurrence, changes);
+    const records = this.options.holidays?.readYears(years) ?? success([]);
     return records.ok ? success({ timeZone, holidays: records.value }) : records;
   }
 
@@ -76,28 +60,35 @@ export class CalendarEventStore implements CalendarEventStorePort {
     if (revision !== undefined && row.revision !== revision) return reject({ code: 'CALENDAR_EVENT_CONFLICT', eventId: id,
       expectedRevision: revision, currentRevision: row.revision, writeOutcome: 'not_committed', message: '日程已发生变化，请重新读取。' });
     const saved = this.ports.db.prepare('SELECT state_json FROM calendar_event_recurrences WHERE event_id = ?').get(id) as { state_json: string } | undefined;
-    const state = saved ? calendarSeriesStateSchema.parse(JSON.parse(saved.state_json)) : null;
-    const images = this.images(id), rootIds = state?.segments[0]?.template.imageIds ?? [];
+    return success(this.hydrate(row, saved?.state_json, this.images(id)));
+  }
+
+  private hydrate(row: EventRow, saved: string | undefined, images: CalendarImage[]): CalendarAggregate {
+    const state = saved ? calendarSeriesStateSchema.parse(JSON.parse(saved)) : null;
+    const rootIds = state?.segments[0]?.template.imageIds ?? [];
     const root = calendarEventSchema.parse({ ...fromSummary(row), markdown: row.markdown,
       images: state ? rootIds.map((imageId) => {
         const image = images.find((item) => item.id === imageId);
         if (!image) throw new Error('Missing calendar image reference.');
         return image;
       }) : images });
-    return success({ root, state, images });
+    return { root, state, images };
   }
 
   series(): Result<CalendarAggregate[]> {
     return this.ports.read(() => {
-      const rows = this.ports.db.prepare('SELECT event_id FROM calendar_event_recurrences ORDER BY event_id').all() as { event_id: string }[];
-      const items: CalendarAggregate[] = [];
-      for (const row of rows) {
-        const aggregate = this.aggregate(row.event_id); if (!aggregate.ok) return aggregate;
-        const context = this.context(aggregate.value); if (!context.ok) return context;
-        const root = readCalendarAggregate(aggregate.value, undefined, context.value); if (!root.ok) return root;
-        items.push({ ...aggregate.value, root: root.value });
+      const rows = this.ports.db.prepare(`SELECT e.*, r.state_json FROM calendar_event_recurrences r
+        JOIN calendar_events e ON e.id = r.event_id ORDER BY e.id`).all() as (EventRow & { state_json: string })[];
+      const imageRows = this.ports.db.prepare(`SELECT a.*, i.event_id FROM calendar_event_images i
+        JOIN calendar_event_recurrences r ON r.event_id = i.event_id JOIN assets a ON a.id = i.asset_id
+        WHERE a.state = 'ready' ORDER BY i.event_id, a.created_at, a.id`).all() as (AssetRow & { event_id: string })[];
+      const pools = new Map<string, CalendarImage[]>();
+      for (const row of imageRows) {
+        const pool = pools.get(row.event_id) ?? [];
+        pool.push(calendarImageSchema.parse(fromAsset(row))); pools.set(row.event_id, pool);
       }
-      return success(items);
+      // ScheduleStore loads one shared holiday context before projecting these raw aggregates.
+      return success(rows.map(row => this.hydrate(row, row.state_json, pools.get(row.id) ?? [])));
     });
   }
 
@@ -240,7 +231,7 @@ export class CalendarEventStore implements CalendarEventStorePort {
         const deleted = this.ports.db.prepare('DELETE FROM calendar_events WHERE id = ? AND revision = ?').run(id, expectedRevision);
         if (deleted.changes !== 1) throw new Error('Calendar event deletion revision guard failed.');
         events.push({ type: 'calendar-event.changed', eventId: id, projectId: current.value.root.projectId,
-          revision: expectedRevision + 1, reason: target && target.scope !== 'all' ? 'updated' : 'deleted' });
+          revision: expectedRevision + 1, reason: 'deleted' });
       }
       return success({ id, projectId: current.value.root.projectId });
     });

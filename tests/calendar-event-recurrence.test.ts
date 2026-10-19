@@ -229,3 +229,30 @@ test('a counted workday series already ended before missing coverage stays compl
   const result = expandCalendarAggregate(aggregate, { ...query, startDate: '2027-10-01', endDate: '2027-10-31' }, ctx);
   assert.deepEqual(result, { events: [], coverage: { missingYears: [], dateRangeExceeded: false } });
 });
+
+test('deleted future tails remain bounded after structural all and earlier future edits', () => {
+  for (const end of [{ kind: 'never' }, { kind: 'count', count: 30 }] as const) {
+    const initial = build(day('2026-10-19'), { unit: 'day', interval: 1 }, end);
+    const truncated = unwrap(deleteCalendarAggregate(initial, { scope: 'future', occurrence: ref('2026-10-25') }, context))!;
+    assert.equal(code(updateCalendarAggregate(truncated, { scope: 'all' }, { time: day('2026-10-26') }, context)), 'VALIDATION_ERROR');
+    for (const scope of ['all', 'future'] as const) {
+      const changed = unwrap(updateCalendarAggregate(truncated, scope === 'all' ? { scope } : { scope, occurrence: ref('2026-10-21') },
+        { time: day(scope === 'all' ? '2026-10-20' : '2026-10-22') }, context));
+      assert.deepEqual(dates(changed, '2026-10-25', '2026-11-30'), [], `${end.kind}/${scope}`);
+      assert.ok(dates(changed, '2026-10-19', '2026-10-24').length > 0);
+      assert.equal(unwrap(readCalendarAggregate(changed, undefined, context)).recurrence?.truncatedBefore, '2026-10-25');
+    }
+  }
+});
+
+
+test('future deletion keeps its bound when only a detached exception survives', () => {
+  let aggregate = build(day('2026-10-20'), { unit: 'day', interval: 1 });
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'this', occurrence: ref('2026-10-20') }, { title: 'Retained' }, context));
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'all' }, { time: day('2026-10-21') }, context));
+  aggregate = unwrap(deleteCalendarAggregate(aggregate, { scope: 'future', occurrence: ref('2026-10-21', 2) }, context))!;
+  assert.equal(aggregate.state!.segments.length, 0);
+  assert.equal(unwrap(readCalendarAggregate(aggregate, undefined, context)).recurrence?.truncatedBefore, '2026-10-21');
+  assert.equal(code(updateCalendarAggregate(aggregate, { scope: 'all' }, { time: day('2026-10-22') }, context)), 'VALIDATION_ERROR');
+  assert.equal(unwrap(readCalendarAggregate(aggregate, ref('2026-10-20'), context)).title, 'Retained');
+});

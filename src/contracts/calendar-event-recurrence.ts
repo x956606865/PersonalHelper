@@ -40,7 +40,7 @@ export const calendarRecurrenceCoverageSchema = z.strictObject({
 });
 export type CalendarRecurrenceCoverage = z.infer<typeof calendarRecurrenceCoverageSchema>;
 export const calendarRecurrenceMetadataSchema = z.strictObject({ rule: calendarRecurrenceRuleSchema.nullable(),
-  occurrence: calendarOccurrenceRefSchema.nullable(), detached: z.boolean(), coverage: calendarRecurrenceCoverageSchema,
+  occurrence: calendarOccurrenceRefSchema.nullable(), detached: z.boolean(), truncatedBefore: civilDateSchema.optional(), coverage: calendarRecurrenceCoverageSchema,
 }).refine((value) => !value.detached || value.occurrence !== null, '独立例外必须包含实例身份。');
 export type CalendarRecurrenceMetadata = z.infer<typeof calendarRecurrenceMetadataSchema>;
 export const calendarOccurrenceKey = (ref: CalendarOccurrenceRef): string => `${ref.segmentId}:${ref.originalDate}`;

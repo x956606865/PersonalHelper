@@ -14,7 +14,6 @@ export const sampleCalendarRecurrenceIds = {
 };
 const timestamp = '2026-10-20T01:00:00.000Z';
 const take = <T>(result: Result<T>): T => { if (!result.ok) throw new Error(result.error.message); return result.value; };
-/** Overlap, moved immutable identity, actual-project archive filtering and a makeup Saturday. */
 export function sampleCalendarRecurrenceWorkspace(): MockWorkspaceOptions {
   const ids = sampleCalendarRecurrenceIds;
   const holidays = holidaySeeds.map(seed => makeHolidayYear(seed.data, 'bundled', seed.version, seed.verifiedAt));

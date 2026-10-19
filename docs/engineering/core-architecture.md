@@ -11,11 +11,11 @@
 | TECH-002 | SQLite 优先使用 better-sqlite3；有明确阻碍再考虑 node:sqlite | 用户已确认；Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 验证通过 |
 | ARCH-001 | 单个桌面应用中的模块化核心；不增加独立 HTTP 后端 | 普通任务已采用 |
 | ARCH-002 | 主进程管理桌面和服务进程；一个 Node 工作线程运行核心业务及 SQLite | 普通任务 Worker／SQLite 已实现；服务管理待实现 |
-| ARCH-003 | UI 使用共享类型和具名能力，通过 preload 访问核心 | Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones / CalendarEvents / Holidays 0.1.0、Schedule 0.2.0 契约、共享 Mock、真实 IPC 已实现 |
+| ARCH-003 | UI 使用共享类型和具名能力，通过 preload 访问核心 | Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones / Holidays 0.1.0、CalendarEvents 0.2.0、Schedule 0.3.0 契约、共享 Mock、真实 IPC 已实现 |
 | ARCH-004 | 一个本机 SQLite 数据库为结构化数据的唯一来源，文件与运行态另行管理 | 任务、项目资源及受管理附件已采用；服务运行态待实现 |
 | DATA-001 | 上传的图片和附件复制到工作台内，不依赖原路径持续存在 | 用户已确认 |
 | DATA-002 | env 配置及原始备份在工作台内按明文保存 | 用户已确认 |
-| DATA-003 | “今天”、仅日期任务和重复安排默认跟随 Mac 当前时区 | 用户已确认；普通任务时刻转换及 DST 输入已确认，Todo 重复边界已按 R49–R59 实现，手动日程按 CALENDAR-R24–27 已交付，今日归属及三来源聚合已按 Schedule 0.2.0 实现，重复日程继续细化 |
+| DATA-003 | “今天”、仅日期任务和重复安排默认跟随 Mac 当前时区 | 用户已确认；普通任务时刻转换及 DST 输入已确认，Todo 重复边界已按 R49–R59 实现，手动日程按 CALENDAR-R24–27 已交付，今日归属及三来源聚合已按 Schedule 0.2.0 实现，重复日程按 F-C02 的原始模板/实例例外语义实现 |
 
 设计目标是让 UI 可以独立开发，同时把跨页面一致性、持久化和本机副作用集中在核心。优先避免数据库、重复日期计算和大批来源处理占用界面线程；不为单机个人应用引入远程服务、消息队列或通用插件平台。
 
@@ -201,3 +201,9 @@ Holidays 0.1.0 在核心线程中保存年度快照，固定从 holiday-cn 年�
 网络最多读取 1 MiB、总期限 5 秒、禁止重定向，年度结构和日期范围校验通过后才短事务替换。并发同年合并；失败保留内容并更新检查状态。Schedule 0.2.0 在同一个读事务中读取来源摘要及节假日缓存，Today 必带当天信息，Calendar 由 holiday 类型控制独立元数据；项目归档和筛选不隐藏全局日期事实。
 
 退出先停止新请求，中止并等待刷新、排空附件队列，再关闭 SQLite 和消息端口，最后结束该 Worker，避免 HTTP 连接使线程滞留。Worker 内的 process.exit 只结束当前线程，主进程仍负责应用退出。[Node Worker 生命周期](https://nodejs.org/download/release/v24.20.0/docs/api/worker_threads.html)。完整字段、未知年度及正式 UI 的边界见[节假日对接](features/holidays.md)。
+
+## 重复日程聚合
+
+CalendarEvents 0.2.0 的每个系列保留稳定 calendar_events 根、单一 revision 与物理图片池。schema 10 保存有序段及稀疏例外 JSON，并用关系表维护所有保留项目的 FK。纯浏览器引擎由 SQLite/Mock 共用；Worker 与主进程按请求目标校验回复身份，图片 target 跨检查、复制、发布完整传递。
+
+Schedule 0.3.0 在同一读事务获取普通来源、全部系列和所需缓存年，展开后按实际项目/时间筛选。移动例外独立收集，条目键包含不可变原位置，Today 按实例去重。读取不联网、不物化、不增加 revision；缺工作日前缀和日期越界作为覆盖状态，年度失效触发重查。完整语义及证据见 [F-C02](features/calendar-recurrence.md)和[报告](calendar-event-recurrence-core.md)。

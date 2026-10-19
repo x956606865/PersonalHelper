@@ -5,7 +5,6 @@ import type { Result } from '../contracts/result';
 import { createMockWorkspaceClient } from '../mocks/workspace';
 
 const take = <T>(result: Result<T>): T => { if (!result.ok) throw new Error(JSON.stringify(result.error)); return result.value; };
-/** Same public calls work with the browser Mock and window.reiPanel. */
 export async function runCalendarRecurrenceExample(
   client: { calendarEvents: CalendarEventsClient; schedule: ScheduleClient } = createMockWorkspaceClient(),
   log: (message: string, value?: unknown) => void = console.log,

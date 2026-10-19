@@ -54,3 +54,5 @@ Electron + React + TypeScript、SQLite + better-sqlite3 已确认，诊断链路
 - 手机访问、多电脑同步和离线能力目前暂不要求，仅在重新讨论相应需求时细化。
 
 以上是运行和数据管理层面的待讨论内容，不预先确定技术实现或开发顺序。
+
+重复手动日程的 PLATFORM-R14 实现见 [F-C02](../engineering/features/calendar-recurrence.md)：查询显示时区与当前 Mac 重复上下文分开；已保存首次/显式修改时刻保持固定，其余虚拟实例含未修改历史随系统时区重新投影。回到前台或时区变化需重查，不依赖数据库事件自动触发。

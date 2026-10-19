@@ -12,7 +12,6 @@ export const supportedDate = (date: Temporal.PlainDate): string => {
   if (!valid(date)) throw new RangeError('Calendar recurrence date outside 0001–9999.');
   return date.toString();
 };
-/** Clamp search bounds only; generated times themselves must never be clamped. */
 export const searchDate = (date: Temporal.PlainDate): string => date.year < 1 ? '0001-01-01'
   : date.year > 9999 ? '9999-12-31' : date.toString();
 const leap = (year: number) => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -38,7 +37,6 @@ function monthDates(anchor: Temporal.PlainDate, rule: CalendarRecurrenceRule, pe
     .map((day) => dateText(year, month, day));
 }
 
-/** Original valid slots, before exceptions. Daily/weekly seek arithmetically; month/year count cycles. */
 export function calendarSlots(anchorDate: string, rule: CalendarRecurrenceRule | null, startDate: string, endDate: string,
   classify: HolidayClassifier): CalendarSlotRange {
   const empty: CalendarSlotRange = { slots: [], missingYears: [] };
@@ -70,7 +68,6 @@ export function calendarSlots(anchorDate: string, rule: CalendarRecurrenceRule |
     const from = Math.max(0, Math.floor(((first.year - anchor.year) * 12 + first.month - anchor.month) / scale));
     const to = Math.floor(((last.year - anchor.year) * 12 + last.month - anchor.month) / scale);
     let ordinal = 0;
-    // At most 119,988 calendar periods, never a scan of every elapsed day. Count is needed only for counted rules.
     if (Number.isFinite(limit)) for (let period = 0; period < from && ordinal < limit; period++)
       ordinal += monthDates(anchor, rule, period).filter((date) => date >= anchorDate).length;
     for (let period = from; period <= to && ordinal < limit; period++) {
@@ -92,7 +89,6 @@ export function calendarSlots(anchorDate: string, rule: CalendarRecurrenceRule |
       const text = date.toString(), day = classify(text);
       day.missingYears.forEach((year) => missing.add(year));
       if (day.isWorkday === null) {
-        // Once the prefix is unknown no later ordinal is provable. Report that dependency without scanning the series age.
         if (needsPrefix) break;
       }
       if (day.isWorkday === true) {

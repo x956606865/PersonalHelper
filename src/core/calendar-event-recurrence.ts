@@ -11,6 +11,7 @@ import { success, taskIdSchema, validate } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import type { HolidayYearRecord } from './holiday-data';
 import { createHolidayClassifier } from './holiday-projection';
+import type { HolidayClassifier } from './holiday-projection';
 import { calendarSlots, searchDate, supportedDate } from './calendar-event-recurrence-dates';
 
 const imageIds = z.array(taskIdSchema).max(NOTE_MAX_ATTACHMENTS).refine((ids) => new Set(ids).size === ids.length);
@@ -35,7 +36,7 @@ const exceptionSchema = z.discriminatedUnion('canceled', [
     patch: patchSchema, snapshot: contentSchema }),
 ]);
 type Exception = z.infer<typeof exceptionSchema>;
-export const calendarSeriesStateSchema = z.strictObject({ version: z.literal(1),
+export const calendarSeriesStateSchema = z.strictObject({ version: z.literal(1), truncatedBefore: civilDateSchema.optional(),
   nextSegmentId: z.number().int().min(2).max(Number.MAX_SAFE_INTEGER), segments: z.array(segmentSchema), exceptions: z.array(exceptionSchema),
 }).refine((state) => {
   const ids = state.segments.map((segment) => segment.id), origins = state.exceptions.map((item) => calendarOccurrenceKey(item.origin));
@@ -77,9 +78,10 @@ function makeSegment(id: number, template: Content, rule: CalendarRecurrenceRule
     duration: time.kind === 'timed' ? Temporal.Instant.from(time.endInstant).epochMilliseconds - Temporal.Instant.from(time.startInstant).epochMilliseconds
       : Temporal.PlainDate.from(time.startDate).until(time.endDate).days, template: structuredClone(template), rule: structuredClone(rule) };
 }
-function segmentSlot(segment: CalendarRecurrenceSegment, date: string, context: CalendarRecurrenceContext) {
+function segmentSlot(segment: CalendarRecurrenceSegment, date: string, context: CalendarRecurrenceContext,
+  classify: HolidayClassifier = createHolidayClassifier(context.holidays)) {
   if (date < segment.fromDate || (segment.untilDate !== null && date >= segment.untilDate)) return { slots: [], missingYears: [] };
-  return calendarSlots(segment.anchorDate, segment.rule, date, date, createHolidayClassifier(context.holidays));
+  return calendarSlots(segment.anchorDate, segment.rule, date, date, classify);
 }
 function materialize(segment: CalendarRecurrenceSegment, date: string, zone: string): Content {
   if (date === segment.anchorDate) return structuredClone(segment.template);
@@ -92,6 +94,10 @@ function materialize(segment: CalendarRecurrenceSegment, date: string, zone: str
   })();
   return { ...structuredClone(segment.template), time };
 }
+function truncation(aggregate: CalendarAggregate): { truncatedBefore?: string } {
+  const date = aggregate.state?.truncatedBefore ?? aggregate.state?.segments.at(-1)?.untilDate;
+  return date ? { truncatedBefore: date } : {};
+}
 function toEvent(aggregate: CalendarAggregate, value: Content, occurrence: CalendarOccurrenceRef | null,
   rule: CalendarRecurrenceRule | null, detached: boolean, coverage = complete()): CalendarEvent {
   const pool = new Map(aggregate.images.map((image) => [image.id, image]));
@@ -99,11 +105,12 @@ function toEvent(aggregate: CalendarAggregate, value: Content, occurrence: Calen
     const image = pool.get(id); if (!image) throw new Error(`Missing calendar image reference ${id}.`); return structuredClone(image);
   });
   const { imageIds: _ids, ...fields } = value;
-  return { ...aggregate.root, ...fields, images, recurrence: aggregate.state ? { rule, occurrence, detached, coverage } : null };
+  return { ...aggregate.root, ...fields, images, recurrence: aggregate.state ? { rule, occurrence, detached, coverage, ...truncation(aggregate) } : null };
 }
-function resolveException(aggregate: CalendarAggregate, exception: Extract<Exception, { canceled: false }>, context: CalendarRecurrenceContext): CalendarEvent {
+function resolveException(aggregate: CalendarAggregate, exception: Extract<Exception, { canceled: false }>, context: CalendarRecurrenceContext,
+  classify?: HolidayClassifier): CalendarEvent {
   const segment = aggregate.state!.segments.find((item) => item.id === exception.binding?.segmentId);
-  const resolved = segment && exception.binding ? segmentSlot(segment, exception.binding.originalDate, context) : null;
+  const resolved = segment && exception.binding ? segmentSlot(segment, exception.binding.originalDate, context, classify) : null;
   const active = !!resolved?.slots.length;
   const value = active ? { ...materialize(segment!, exception.binding!.originalDate, context.timeZone), ...exception.patch }
     : exception.snapshot;
@@ -111,7 +118,6 @@ function resolveException(aggregate: CalendarAggregate, exception: Extract<Excep
     { missingYears: resolved?.missingYears ?? [], dateRangeExceeded: false });
 }
 
-/** Root metadata is canonical; detail reads of a moved exception always use its immutable original reference. */
 export function readCalendarAggregate(aggregate: CalendarAggregate, occurrence: CalendarOccurrenceRef | undefined,
   context: CalendarRecurrenceContext): Result<CalendarEvent> {
   try {
@@ -119,14 +125,13 @@ export function readCalendarAggregate(aggregate: CalendarAggregate, occurrence: 
       const segment = aggregate.state?.segments[0];
       const coverage = segment ? { missingYears: segmentSlot(segment, segment.fromDate, context).missingYears, dateRangeExceeded: false } : complete();
       return success({ ...structuredClone(aggregate.root), recurrence: aggregate.state
-        ? { rule: segment?.rule ?? null, occurrence: null, detached: false, coverage } : null });
+        ? { rule: segment?.rule ?? null, occurrence: null, detached: false, coverage, ...truncation(aggregate) } : null });
     }
     const state = aggregate.state;
     if (!state) return error(aggregate.root.id, 'CALENDAR_OCCURRENCE_NOT_FOUND');
     const exception = state.exceptions.find((item) => sameRef(item.origin, occurrence));
     if (exception) return exception.canceled ? error(aggregate.root.id, 'CALENDAR_OCCURRENCE_NOT_FOUND')
       : success(resolveException(aggregate, exception, context));
-    // A rebound location is not a second public identity for the same exception.
     if (state.exceptions.some((item) => sameRef(item.binding, occurrence))) return error(aggregate.root.id, 'CALENDAR_OCCURRENCE_NOT_FOUND');
     const segment = state.segments.find((item) => item.id === occurrence.segmentId);
     if (!segment) return error(aggregate.root.id, 'CALENDAR_OCCURRENCE_NOT_FOUND');
@@ -137,39 +142,41 @@ export function readCalendarAggregate(aggregate: CalendarAggregate, occurrence: 
   } catch { return error(aggregate.root.id, 'CALENDAR_RECURRENCE_DATE_RANGE'); }
 }
 
-function overlaps(value: Content, range: CalendarExpansionRange): boolean {
+function withinCandidateRange(value: Content, range: CalendarExpansionRange): boolean {
   if (value.time.kind === 'all-day') return value.time.startDate <= range.endDate && value.time.endDate >= range.startDate;
-  // Exact disjoint civil-day overlap is applied by schedule-projection; this enclosing bound is only a candidate filter.
   const start = Temporal.PlainDate.from(range.startDate).toZonedDateTime('UTC').toInstant().subtract({ hours: 24 });
   const end = Temporal.PlainDate.from(range.endDate).add({ days: 1 }).toZonedDateTime('UTC').toInstant().add({ hours: 24 });
   return Temporal.Instant.compare(Temporal.Instant.from(value.time.startInstant), end) < 0
     && Temporal.Instant.compare(Temporal.Instant.from(value.time.endInstant), start) > 0;
 }
+function segmentSearchRange(segment: CalendarRecurrenceSegment, range: Pick<CalendarExpansionRange, 'startDate' | 'endDate'>) {
+  // A generated local time can move by a full day across a gap. Both display and recurrence offsets are <24h.
+  const pad = segment.template.time.kind === 'timed' ? 3 : 0;
+  const span = segment.template.time.kind === 'timed' ? Math.ceil(segment.duration / 86_400_000) : segment.duration;
+  const from = searchDate(Temporal.PlainDate.from(range.startDate).subtract({ days: span + pad }));
+  const until = searchDate(Temporal.PlainDate.from(range.endDate).add({ days: pad }));
+  return { start: from > segment.fromDate ? from : segment.fromDate,
+    end: segment.untilDate && segment.untilDate <= until
+      ? searchDate(Temporal.PlainDate.from(segment.untilDate).subtract({ days: 1 })) : until };
+}
 export function expandCalendarAggregate(aggregate: CalendarAggregate, range: CalendarExpansionRange,
   context: CalendarRecurrenceContext): CalendarExpansion {
   const coverage = complete(), events: CalendarEvent[] = [], missing = new Set<number>();
-  if (!aggregate.state) return { events: overlaps(content(aggregate.root), range) ? [structuredClone(aggregate.root)] : [], coverage };
+  if (!aggregate.state) return { events: withinCandidateRange(content(aggregate.root), range) ? [structuredClone(aggregate.root)] : [], coverage };
   const state = aggregate.state, emitted = new Set<string>();
   const bindings = new Map(state.exceptions.flatMap((item) => item.binding ? [[calendarOccurrenceKey(item.binding), item] as const] : []));
   const add = (event: CalendarEvent) => {
     const key = calendarOccurrenceKey(event.recurrence!.occurrence!);
-    if (!emitted.has(key) && overlaps(content(event), range)) { events.push(event); emitted.add(key); }
+    if (!emitted.has(key) && withinCandidateRange(content(event), range)) { events.push(event); emitted.add(key); }
   };
   const classify = createHolidayClassifier(context.holidays);
   for (const segment of state.segments) {
     try {
-      // A generated local time can move by a full day across a gap. Both display and recurrence offsets are <24h.
-      const pad = segment.template.time.kind === 'timed' ? 3 : 0;
-      const span = segment.template.time.kind === 'timed' ? Math.ceil(segment.duration / 86_400_000) : segment.duration;
-      const from = searchDate(Temporal.PlainDate.from(range.startDate).subtract({ days: span + pad }));
-      const until = searchDate(Temporal.PlainDate.from(range.endDate).add({ days: pad }));
-      const start = from > segment.fromDate ? from : segment.fromDate;
-      const end = segment.untilDate && segment.untilDate <= until
-        ? searchDate(Temporal.PlainDate.from(segment.untilDate).subtract({ days: 1 })) : until;
+      const { start, end } = segmentSearchRange(segment, range);
       const slots = calendarSlots(segment.anchorDate, segment.rule, start, end, classify);
       slots.missingYears.forEach((year) => missing.add(year));
       // Saved seed instants remain fixed when the Mac changes zone, so inspect them independently of nominal dates.
-      const seed = segmentSlot(segment, segment.anchorDate, context);
+      const seed = segmentSlot(segment, segment.anchorDate, context, classify);
       if (seed.slots.length && !slots.slots.some((slot) => slot.date === segment.anchorDate)) slots.slots.push(seed.slots[0]!);
       for (const slot of slots.slots) {
         const ref = { segmentId: segment.id, originalDate: slot.date };
@@ -181,7 +188,7 @@ export function expandCalendarAggregate(aggregate: CalendarAggregate, range: Cal
   }
   for (const exception of state.exceptions) if (!exception.canceled) {
     try {
-      const event = resolveException(aggregate, exception, context);
+      const event = resolveException(aggregate, exception, context, classify);
       event.recurrence!.coverage.missingYears.forEach((year) => missing.add(year));
       add(event);
     } catch { coverage.dateRangeExceeded = true; }
@@ -194,18 +201,14 @@ export function expandCalendarAggregate(aggregate: CalendarAggregate, range: Cal
   return { events, coverage };
 }
 
-/** Load only cached years; workday phase/count may depend on years before the visible window. */
 export function calendarRecurrenceHolidayYears(state: CalendarSeriesState | null, startDate: string, endDate: string): number[] {
   const years = new Set<number>();
   for (const segment of state?.segments ?? []) {
     if (segment.rule?.schedule.unit !== 'workday') continue;
     const prefix = segment.rule.schedule.interval > 1 || segment.rule.end.kind === 'count';
-    const pad = segment.template.time.kind === 'timed' ? 3 : 0;
-    const span = segment.template.time.kind === 'timed' ? Math.ceil(segment.duration / 86_400_000) : segment.duration;
-    const searchStart = searchDate(Temporal.PlainDate.from(startDate).subtract({ days: span + pad }));
-    const from = prefix ? segment.anchorDate : searchStart > segment.fromDate ? searchStart : segment.fromDate;
-    let end = searchDate(Temporal.PlainDate.from(endDate).add({ days: pad }));
-    if (segment.untilDate && segment.untilDate <= end) end = searchDate(Temporal.PlainDate.from(segment.untilDate).subtract({ days: 1 }));
+    const bounds = segmentSearchRange(segment, { startDate, endDate });
+    const from = prefix ? segment.anchorDate : bounds.start;
+    let end = bounds.end;
     if (segment.rule.end.kind === 'until' && segment.rule.end.date < end) end = segment.rule.end.date;
     if (from > end) continue;
     for (let year = Number(from.slice(0, 4)); year <= Number(end.slice(0, 4)); year++) years.add(year);
@@ -266,7 +269,6 @@ function selected(aggregate: CalendarAggregate, target: CalendarRecurrenceTarget
   }
   return success({ event: event.value, binding, segmentIndex });
 }
-/** Validate an import's target before copying, and again at publication under the same root revision. */
 export function readCalendarTarget(aggregate: CalendarAggregate, target: CalendarRecurrenceTarget | undefined,
   context: CalendarRecurrenceContext): Result<CalendarEvent> {
   const result = selected(aggregate, target, context);
@@ -278,7 +280,6 @@ function allocateSegment(state: CalendarSeriesState): number {
 }
 function finish(aggregate: CalendarAggregate, context: CalendarRecurrenceContext): Result<CalendarAggregate> {
   if (aggregate.state) {
-    // Bound snapshots track their effective content; only detached snapshots retain an old template's references.
     freezeExceptions(aggregate, context);
     calendarSeriesStateSchema.parse(aggregate.state);
     const first = aggregate.state.segments[0];
@@ -301,7 +302,6 @@ function freezeExceptions(aggregate: CalendarAggregate, context: CalendarRecurre
 function affectedByFuture(state: CalendarSeriesState, item: Exception, index: number, date: string): boolean {
   const ref = item.binding ?? item.origin;
   const position = state.segments.findIndex((segment) => segment.id === ref.segmentId);
-  // Detached exceptions preserve their original date when their old segment no longer exists.
   return position < 0 ? ref.originalDate >= date : position > index || (position === index && ref.originalDate >= date);
 }
 function rebind(aggregate: CalendarAggregate, items: Exception[], segment: CalendarRecurrenceSegment,
@@ -323,7 +323,6 @@ function rebind(aggregate: CalendarAggregate, items: Exception[], segment: Calen
 }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** One pure aggregate transition; persistence supplies revision, timestamp, transaction and notifications. */
 export function updateCalendarAggregate(source: CalendarAggregate, target: CalendarRecurrenceTarget | undefined,
   changes: UpdateCalendarEventChanges, context: CalendarRecurrenceContext): Result<CalendarAggregate> {
   const choice = selected(source, target, context); if (!choice.ok) return choice;
@@ -375,7 +374,12 @@ export function updateCalendarAggregate(source: CalendarAggregate, target: Calen
         rule = { ...rule, end: { kind: 'count', count: rule.end.count - slot.slots[0]!.ordinal + 1 } };
       }
       const template = { ...content(event), ...patch, imageIds: event.images.filter((image) => !remove.includes(image.id)).map((image) => image.id) };
-      const segment = makeSegment(allocateSegment(state), template, rule, context), valid = validateSeed(segment, context);
+      const segment = makeSegment(allocateSegment(state), template, rule, context);
+      // The final bound represents deleted occurrences, not a split between live segments.
+      segment.untilDate = state.truncatedBefore ?? state.segments.at(-1)?.untilDate ?? null;
+      if (segment.untilDate !== null && segment.anchorDate >= segment.untilDate)
+        return invalid('changes.time', '新起点不能位于已删除的未来范围内；请创建新日程。');
+      const valid = validateSeed(segment, context);
       if (!valid.ok) return valid;
       if (scope === 'all') state.segments = [segment];
       else {
@@ -383,10 +387,8 @@ export function updateCalendarAggregate(source: CalendarAggregate, target: Calen
         state.segments = [...state.segments.slice(0, segmentIndex),
           ...(old.fromDate < binding!.originalDate ? [{ ...old, untilDate: binding!.originalDate }] : []), segment];
       }
-      // Snapshot times survive an orphaning rule edit. Other explicitly supplied metadata still reaches unoverridden fields.
       const { time: _time, ...metadata } = patch;
       for (const item of affected) if (!item.canceled) metadataPatch(item, metadata);
-      // The selected occurrence is explicitly the new sequence's first position, even when its date moves.
       if (scope === 'future') {
         const selectedException = [...affected].find((item) => sameRef(item.origin, target!.occurrence));
         if (selectedException) selectedException.binding = { segmentId: segment.id, originalDate: segment.anchorDate };
@@ -407,8 +409,7 @@ export function updateCalendarAggregate(source: CalendarAggregate, target: Calen
       for (const item of affected) if (!item.canceled) metadataPatch(item, patch);
     }
     if (remove.length) {
-      const segmentStart = scope === 'all' ? 0 : state.segments.findIndex((segment) => segment.id === state.segments.at(-1)!.id);
-      // In a nonstructural split, all segments from the selected boundary are in scope.
+      const segmentStart = scope === 'all' ? 0 : state.segments.length - 1;
       for (let i = 0; i < state.segments.length; i++) {
         const segment = state.segments[i]!;
         const inScope = scope === 'all' || (structural ? i >= segmentStart
@@ -435,6 +436,7 @@ export function deleteCalendarAggregate(source: CalendarAggregate, target: Calen
       { origin: target!.occurrence, binding, canceled: true }];
   } else {
     const old = state.segments[segmentIndex]!, date = binding!.originalDate;
+    state.truncatedBefore = state.truncatedBefore && state.truncatedBefore < date ? state.truncatedBefore : date;
     state.exceptions = state.exceptions.filter((item) => !affectedByFuture(state, item, segmentIndex, date));
     state.segments = [...state.segments.slice(0, segmentIndex), ...(old.fromDate < date ? [{ ...old, untilDate: date }] : [])];
     if (!state.segments.length && !state.exceptions.some((item) => !item.canceled)) return success(null);
@@ -442,7 +444,6 @@ export function deleteCalendarAggregate(source: CalendarAggregate, target: Calen
   try { return finish(aggregate, context); } catch { return error(source.root.id, 'CALENDAR_RECURRENCE_DATE_RANGE'); }
 }
 
-/** The pool owns each file once; visibility changes follow the same scope as content. */
 export function importCalendarAggregateImage(source: CalendarAggregate, target: CalendarRecurrenceTarget | undefined,
   image: CalendarImage, context: CalendarRecurrenceContext): Result<CalendarAggregate> {
   const choice = selected(source, target, context); if (!choice.ok) return choice;

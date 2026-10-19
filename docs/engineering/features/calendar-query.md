@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源初始验证见[原交付报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式月／日视图未实现；开发壳用于桥接验证 |
-| 契约 | Schedule 0.2.0；Holidays 0.1.0；应用 0.0.10；SQLite schema 9 |
+| 契约 | Schedule 0.3.0；Holidays 0.1.0；应用 0.0.11；SQLite schema 10 |
 | 对应需求 | [CALENDAR-R5–R10、R12、R20、R21、R28](../../modules/calendar.md)、[HOLIDAY-R3](../../modules/holidays.md) |
 | 公共接口 | [schedule.ts](../../../src/contracts/schedule.ts)、[客户端](../../../src/client/schedule-client.ts)；`window.reiPanel.schedule`，先确认 `mode === 'tasks'` |
 | 核心代码 | [只读存储](../../../src/core/schedule-store.ts)、[共享投影](../../../src/core/schedule-projection.ts) |
@@ -17,7 +17,7 @@
 
 ## 2. 功能目的与范围
 
-按日期范围统一读取父任务、手动日程和项目里程碑，并提供全局节假日／补班元数据。输入显示时区后，核心负责事项归日、同日双日期合并、项目过滤和稳定排序；节假日按民用日期原样匹配。尚未接入 RSS 发售、重复日程、日历拖动改期和正式 UI。
+按日期范围统一读取父任务、手动日程和项目里程碑，并提供全局节假日／补班元数据。输入显示时区后，核心负责事项归日、同日双日期合并、项目过滤和稳定排序；节假日按民用日期原样匹配。重复日程已按 [F-C02](calendar-recurrence.md) 展开；尚未接入 RSS 发售、日历拖动改期和正式 UI。
 
 页面先订阅变化，再查询当前日期窗口；成功后按 `kind` 展示条目，并从独立 `holidays` 展示日期标记；打开事项详情时调用来源的 `get`。改变月份或筛选即发起新查询；离开页面取消订阅并忽略旧请求。查询无写入副作用，退出不会修改来源。
 
@@ -30,12 +30,13 @@
 | `startDate,endDate,timeZone` | 回显查询日期范围和 IANA 时区 |
 | `types,project,includeArchived` | 回显补齐默认值后的筛选条件 |
 | `entries` | `CalendarEntry[]`，完整事项结果，空数组合法，无游标；不包含 holiday 条目 |
+| `recurrenceCoverage` | `{missingYears:number[],dateRangeExceeded:boolean}`，独立于 holiday 装饰，提示重复展开所需资料与越界 |
 | `holidays` | `HolidaySnapshot` 或 null；types 包含 holiday 时必有且覆盖相同范围，否则为 null；完整字段与 unknown 规则见[节假日](holidays.md#3-数据对象与字段) |
 
 | CalendarEntry 字段 | 类型／含义 |
 | --- | --- |
 | `kind` | `event`、`task` 或 `milestone`，用于联合类型收窄 |
-| `key` | `kind:来源id:显示日期`，列表渲染键；不能作为写入 ID |
+| `key` | 普通来源为 `kind:来源id:显示日期`；重复日程为 `event:根id:segmentId:originalDate:显示日期`，不能作为写入 ID |
 | `date` | 当前条目所在的民用日期 |
 | `project` | 项目完整元数据；无项目任务／日程为 null，里程碑必有项目 |
 | `event` | 仅 event：`CalendarEventSummary` |
@@ -45,7 +46,7 @@
 | 来源摘要 | 完整字段及空值语义 |
 | --- | --- |
 | `ScheduleTask` | `id,title,projectId,planned,due,status,completedAt,recurrence,canUndoRecurrence,revision,createdAt,updatedAt`。projectId、两日期可 null；status 为 open/completed，completedAt 仅完成时非 null；recurrence 为当前重复状态或 null，canUndoRecurrence 表示能否撤销最近推进。没有 subtasks、listIds 或备注 |
-| `CalendarEventSummary` | `id,title,projectId,time,revision,createdAt,updatedAt`。projectId 可 null，time 必填；没有 markdown 或 images |
+| `CalendarEventSummary` | `id,title,projectId,time,recurrence,revision,createdAt,updatedAt`。projectId 可 null，time 必填；没有 markdown 或 images |
 | `ScheduleMilestone` | `id,projectId,title,targetDate,status,achievedAt,revision,createdAt,updatedAt`。targetDate 可 null（不会生成日历条目）；status 为 open/achieved，achievedAt 仅达成时非 null；没有 taskIds |
 | `Project` | `id,name,category,status,archivedAt,revision,createdAt,updatedAt`。category 为 software/study/travel/other；status 为 active/archived，archivedAt 仅归档时非 null。项目 revision 与来源 revision 独立 |
 
@@ -182,3 +183,5 @@ Schedule 0.2.0 新增节假日类型、项目筛选独立性、与 Today 一致�
 | --- | --- | --- |
 | 2026-10-19／Schedule 0.1.0 | 首次提供三类来源的日历与今日聚合 | 新增 workspace.schedule；schema 8 仅增加查询索引，自动升级 |
 | 2026-10-20／Schedule 0.2.0 | 默认 types 增加 holiday、独立 holidays 元数据及 holidays.changed | 更新严格快照／事件 schema；显式旧三类 types 会隐藏节假日；CalendarEntry 联合保持三类，事件不再全部含 revision；schema 9 自动升级 |
+
+Schedule 0.3.0：重复日程按实际实例项目与时间筛选，先展开再过滤；同根同日可有多项，不能按 event.id 去重。查询显示区与 Mac 重复上下文独立；工作日缺资料通过 recurrenceCoverage 表达，即使 holiday 隐藏也必须处理。事件 projectId 是根项目，不能据此忽略单次跨项目的失效。详情与当前验证见 [F-C02](calendar-recurrence.md)和[报告](../calendar-event-recurrence-core.md)。

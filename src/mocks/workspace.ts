@@ -1,9 +1,10 @@
-import { Temporal } from '@js-temporal/polyfill';
+import { calendarMutationHolidayYears } from '../core/calendar-event-recurrence-context';
 import { calendarAggregateImageIds, calendarAggregateProjectIds, calendarRecurrenceHolidayYears, calendarSeriesStateSchema,
   createCalendarAggregate, readCalendarAggregate, updateCalendarAggregate, deleteCalendarAggregate,
   importCalendarAggregateImage, expandCalendarAggregate } from '../core/calendar-event-recurrence';
 import type { CalendarAggregate, CalendarSeriesState, CalendarRecurrenceContext } from '../core/calendar-event-recurrence';
-import type { CalendarEventTime } from '../contracts/calendar-events';
+import type { UpdateCalendarEventChanges } from '../contracts/calendar-events';
+import type { CalendarOccurrenceRef } from '../contracts/calendar-event-recurrence';
 import { z } from 'zod';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
@@ -412,26 +413,14 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   function aggregate(event: CalendarEvent): CalendarAggregate {
     return { root: event, state: calendarSeries.get(event.id) ?? null, images: calendarImagePools.get(event.id)! };
   }
-  function recurrenceContext(source: CalendarAggregate, extraTime?: CalendarEventTime, extraDate?: string): Result<CalendarRecurrenceContext> {
-    const dates = source.state?.segments.flatMap(segment => [segment.anchorDate, segment.fromDate]) ?? [];
-    for (const item of source.state?.exceptions ?? []) if (item.binding) dates.push(item.binding.originalDate);
-    const localDate = (time: CalendarEventTime) => time.kind === 'all-day' ? time.startDate
-      : (() => {
-        const date = Temporal.Instant.from(time.startInstant).toZonedDateTimeISO(timeZone()).toPlainDate();
-        return date.year < 1 ? '0001-01-01' : date.year > 9999 ? '9999-12-31' : date.toString();
-      })();
-    dates.push(localDate(source.root.time));
-    if (extraTime) dates.push(localDate(extraTime));
-    if (extraDate) dates.push(extraDate);
-    dates.sort();
-    const years = new Set(calendarRecurrenceHolidayYears(source.state, dates[0]!, dates.at(-1)!));
-    for (const date of dates) { const year = Number(date.slice(0, 4)); years.add(year); if (year < 9999) years.add(year + 1); }
-    const records = holidays.repository.readYears([...years].sort((a, b) => a - b));
-    return records.ok ? success({ timeZone: timeZone(), holidays: records.value }) : records;
+  function recurrenceContext(source: CalendarAggregate, occurrence?: CalendarOccurrenceRef,
+    changes?: UpdateCalendarEventChanges): Result<CalendarRecurrenceContext> {
+    const zone = timeZone();
+    const records = holidays.repository.readYears(calendarMutationHolidayYears(source, zone, occurrence, changes));
+    return records.ok ? success({ timeZone: zone, holidays: records.value }) : records;
   }
   function saveCalendarAggregate(current: CalendarAggregate, next: CalendarAggregate,
     reason: CalendarEventChangedEvent['reason'], events: Event[]): CalendarEvent {
-    // Coverage describes the current cache, not a content write.
     const comparable = (value: CalendarAggregate) => ({ state: value.state, images: value.images, root: { ...calendarEventSchema.parse(value.root), recurrence: value.root.recurrence
       ? { ...value.root.recurrence, coverage: null } : null } });
     if (JSON.stringify(comparable(current)) === JSON.stringify(comparable(next))) return next.root;
@@ -490,7 +479,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         const timestamp = now();
         const { recurrenceRule, ...fields } = value;
         const event: CalendarEvent = { ...fields, recurrence: null, images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
-        const context = recurrenceContext({ root: event, state: null, images: [] }); if (!context.ok) return context;
+        const context = recurrenceContext({ root: event, state: null, images: [] }, undefined, { recurrenceRule }); if (!context.ok) return context;
         const created = createCalendarAggregate(event, recurrenceRule, context.value); if (!created.ok) return created;
         calendarEvents.set(event.id, created.value.root); calendarImagePools.set(event.id, created.value.images);
         if (created.value.state) calendarSeries.set(event.id, created.value.state);
@@ -499,7 +488,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       }),
       get: (input) => call(getCalendarEventSchema, input, false, (value) => {
         const found = findCalendarEvent(value.id); if (!found.ok) return found;
-        const source = aggregate(found.value), context = recurrenceContext(source, undefined, value.occurrence?.originalDate);
+        const source = aggregate(found.value), context = recurrenceContext(source, value.occurrence);
         return context.ok ? readCalendarAggregate(source, value.occurrence, context.value) : context;
       }),
       list: (input = {}) => call(listCalendarEventsSchema, input, false, (value) => {
@@ -524,8 +513,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         if (value.changes.projectId !== undefined && value.changes.projectId !== null) {
           const project = findProject(value.changes.projectId); if (!project.ok) return project;
         }
-        const source = aggregate(found.value), context = recurrenceContext(source, value.changes.time,
-          value.target && value.target.scope !== 'all' ? value.target.occurrence.originalDate : undefined);
+        const source = aggregate(found.value), context = recurrenceContext(source, value.target && value.target.scope !== 'all' ? value.target.occurrence : undefined, value.changes);
         if (!context.ok) return context;
         const changed = updateCalendarAggregate(source, value.target, value.changes, context.value); if (!changed.ok) return changed;
         const event = saveCalendarAggregate(source, changed.value, 'updated', events);
@@ -533,8 +521,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       }),
       delete: (input) => call(deleteCalendarEventSchema, input, true, (value, events) => {
         const found = findCalendarEvent(value.id, value.expectedRevision); if (!found.ok) return found;
-        const source = aggregate(found.value), context = recurrenceContext(source, undefined,
-          value.target && value.target.scope !== 'all' ? value.target.occurrence.originalDate : undefined);
+        const source = aggregate(found.value), context = recurrenceContext(source, value.target && value.target.scope !== 'all' ? value.target.occurrence : undefined);
         if (!context.ok) return context;
         const changed = deleteCalendarAggregate(source, value.target, context.value); if (!changed.ok) return changed;
         if (changed.value) saveCalendarAggregate(source, changed.value, 'updated', events);
@@ -553,8 +540,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         if (hasAsset(value.imageId)) return reject({ code: 'CALENDAR_IMAGE_ALREADY_EXISTS', eventId: value.eventId, imageId: value.imageId,
           writeOutcome: 'not_committed', message: '图片 ID 已存在。' });
         const image = validate(calendarImageSchema, asset); if (!image.ok) return image;
-        const source = aggregate(found.value), context = recurrenceContext(source, undefined,
-          value.target && value.target.scope !== 'all' ? value.target.occurrence.originalDate : undefined);
+        const source = aggregate(found.value), context = recurrenceContext(source, value.target && value.target.scope !== 'all' ? value.target.occurrence : undefined);
         if (!context.ok) return context;
         const changed = importCalendarAggregateImage(source, value.target, image.value, context.value); if (!changed.ok) return changed;
         return success({ event: saveCalendarAggregate(source, changed.value, 'image', events), cleanupPending: false });

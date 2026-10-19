@@ -45,7 +45,6 @@ const replySchemas = {
   getPreview: resultSchema(calendarImagePreviewSchema), revealImage: resultSchema(completedFileActionSchema),
   exportImage: resultSchema(exportedAttachmentSchema), openLink: resultSchema(completedFileActionSchema),
 };
-/** Validate successful payload identity against the original, validated request. */
 function matchesCalendarRequest(operation: CalendarEventsOperation | 'importFile' | 'resolveFile',
   reply: CalendarEventsReply | CalendarEventsCoreReply, request: unknown): boolean {
   if (!reply.ok) return true;
@@ -58,7 +57,6 @@ function matchesCalendarRequest(operation: CalendarEventsOperation | 'importFile
   if (event.id !== rootId) return false;
   const expected = operation === 'get' ? context.occurrence : undefined;
   const actual = event.recurrence?.occurrence;
-  // Every write returns the canonical root, including this/future writes.
   return expected ? actual?.segmentId === expected.segmentId && actual.originalDate === expected.originalDate : !actual;
 }
 export function parseCalendarEventsReply(operation: CalendarEventsOperation, input: unknown,
