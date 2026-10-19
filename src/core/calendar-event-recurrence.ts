@@ -266,6 +266,12 @@ function selected(aggregate: CalendarAggregate, target: CalendarRecurrenceTarget
   }
   return success({ event: event.value, binding, segmentIndex });
 }
+/** Validate an import's target before copying, and again at publication under the same root revision. */
+export function readCalendarTarget(aggregate: CalendarAggregate, target: CalendarRecurrenceTarget | undefined,
+  context: CalendarRecurrenceContext): Result<CalendarEvent> {
+  const result = selected(aggregate, target, context);
+  return result.ok ? success(structuredClone(result.value.event)) : result;
+}
 function allocateSegment(state: CalendarSeriesState): number {
   if (state.nextSegmentId >= Number.MAX_SAFE_INTEGER) throw new RangeError('Calendar segment identity exhausted.');
   return state.nextSegmentId++;
