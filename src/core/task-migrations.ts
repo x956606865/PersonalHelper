@@ -5,8 +5,9 @@ import organization from './schema/0002-organization.sql';
 import subtasks from './schema/0003-subtasks.sql';
 import recurrence from './schema/0004-recurrence.sql';
 import taskNotes from './schema/0005-task-notes.sql';
+import projectResources from './schema/0006-project-resources.sql';
 
-export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes];
+export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources];
 const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
 
 /** Initial DDL, its checksum, and the version marker commit together. Never resets existing data. */

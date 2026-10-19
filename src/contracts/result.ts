@@ -15,6 +15,12 @@ export type TaskError =
   | (Rejected & { code: 'FILE_UNAVAILABLE' | 'FILE_CHANGED' | 'FILE_TOO_LARGE' | 'FILE_OPERATION_FAILED' | 'SELECTION_EXPIRED' | 'ATTACHMENT_PREVIEW_UNAVAILABLE' })
   | (Rejected & { code: 'ATTACHMENT_NOT_FOUND' | 'ATTACHMENT_ALREADY_EXISTS'; taskId: string; attachmentId: string })
   | (Rejected & { code: 'ATTACHMENT_LIMIT'; taskId: string })
+  | (Rejected & { code: 'CONTENT_ATTACHMENT_NOT_FOUND' | 'CONTENT_ATTACHMENT_ALREADY_EXISTS'; owner: { kind: 'project' | 'document'; id: string }; attachmentId: string })
+  | (Rejected & { code: 'CONTENT_ATTACHMENT_LIMIT'; owner: { kind: 'project' | 'document'; id: string } })
+  | (Rejected & { code: 'DOCUMENT_NOT_FOUND' | 'DOCUMENT_ALREADY_EXISTS'; documentId: string })
+  | (Rejected & { code: 'DOCUMENT_CONFLICT'; documentId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'MILESTONE_NOT_FOUND' | 'MILESTONE_ALREADY_EXISTS'; milestoneId: string })
+  | (Rejected & { code: 'MILESTONE_CONFLICT'; milestoneId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'NOT_FOUND'; taskId: string })
   | (Rejected & { code: 'ALREADY_EXISTS'; taskId: string })
   | (Rejected & { code: 'SUBTASK_NOT_FOUND' | 'SUBTASK_ALREADY_EXISTS'; taskId: string; subtaskId: string })
@@ -31,6 +37,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: TaskError }
 export const success = <T>(value: T): Result<T> => ({ ok: true, value });
 
 const rejectedFields = { writeOutcome: z.literal('not_committed'), message: z.string() };
+const contentOwner = z.strictObject({ kind: z.enum(['project', 'document']), id: taskIdSchema });
 export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code', [
   z.strictObject({ ...rejectedFields, code: z.literal('VALIDATION_ERROR'),
     issues: z.array(z.strictObject({ field: z.string(), message: z.string() })) }),
@@ -43,6 +50,17 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
   z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_NOT_FOUND'), taskId: taskIdSchema, attachmentId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_ALREADY_EXISTS'), taskId: taskIdSchema, attachmentId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_LIMIT'), taskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CONTENT_ATTACHMENT_NOT_FOUND'), owner: contentOwner, attachmentId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CONTENT_ATTACHMENT_ALREADY_EXISTS'), owner: contentOwner, attachmentId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CONTENT_ATTACHMENT_LIMIT'), owner: contentOwner }),
+  z.strictObject({ ...rejectedFields, code: z.literal('DOCUMENT_NOT_FOUND'), documentId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('DOCUMENT_ALREADY_EXISTS'), documentId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('DOCUMENT_CONFLICT'), documentId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_NOT_FOUND'), milestoneId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_ALREADY_EXISTS'), milestoneId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_CONFLICT'), milestoneId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('NOT_FOUND'), taskId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('ALREADY_EXISTS'), taskId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SUBTASK_NOT_FOUND'), taskId: taskIdSchema, subtaskId: taskIdSchema }),

@@ -14,7 +14,7 @@ export interface AssetRow {
   id: string; original_name: string; byte_length: number; media_type: Attachment['mediaType']; sha256: string;
   created_at: string; state: 'staging' | 'ready' | 'deleting';
 }
-const fromAsset = (row: AssetRow): Attachment => attachmentSchema.parse({ id: row.id, originalName: row.original_name,
+export const fromAsset = (row: AssetRow): Attachment => attachmentSchema.parse({ id: row.id, originalName: row.original_name,
   byteLength: row.byte_length, mediaType: row.media_type, sha256: row.sha256, createdAt: row.created_at });
 export type CleanupRecovery = 'startup' | { attachmentId: string };
 type Transaction = <T>(work: (markWrite: () => void, events: TaskChangedEvent[]) => Result<T>) => Result<T>;
@@ -117,7 +117,9 @@ export class TaskNotesStore {
       markWrite();
       const filter = recovery === 'startup' ? '' : ' AND id = ?';
       const statement = this.db.prepare(`UPDATE assets SET state = 'deleting' WHERE state <> 'deleting'
-        AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)${filter}`);
+        AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM project_note_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)${filter}`);
       if (recovery === 'startup') statement.run(); else statement.run(recovery.attachmentId);
       return candidates();
     });
@@ -125,7 +127,10 @@ export class TaskNotesStore {
   finishCleanup(id: string): Result<true> {
     return this.transaction((markWrite) => {
       markWrite();
-      this.db.prepare("DELETE FROM assets WHERE id = ? AND state = 'deleting' AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = ?)").run(id, id);
+      this.db.prepare(`DELETE FROM assets WHERE id = ? AND state = 'deleting'
+        AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM project_note_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)`).run(id);
       return success(true);
     });
   }

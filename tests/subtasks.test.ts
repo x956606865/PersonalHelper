@@ -159,7 +159,7 @@ test('schema 2 upgrades preserve every task/project/list value; failed schema 3 
   const task = take(store.get({ id: id(1) })); assert.equal(task.revision, 9); assert.equal(task.completedAt, firstTime);
   assert.deepEqual(task.subtasks, []); assert.deepEqual(task.listIds, [id(101)]);
   const inspect = new Database(filename); t.after(() => inspect.close());
-  assert.equal(store.schemaVersion, 5);
+  assert.equal(store.schemaVersion, taskMigrations.length);
   for (let n = 0; n < 4; n++) assert.deepEqual(inspect.prepare('SELECT * FROM ' + tables[n]!).all(), before[n]);
   assert.deepEqual(inspect.prepare('SELECT * FROM schema_migrations WHERE version <= 2').all(), before[4]);
 });

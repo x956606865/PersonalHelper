@@ -1,0 +1,34 @@
+import type Database from 'better-sqlite3';
+import type { Result } from '../contracts/result';
+import type { Project, ProjectChangedEvent, TaskListChangedEvent } from '../contracts/organization';
+import type { Task, TaskChangedEvent } from '../contracts/tasks';
+import type { DocumentChangedEvent, ContentOwner, ProjectContent, ProjectNote, ProjectDocument,
+  ProjectDocumentPage } from '../contracts/project-content';
+import type { MilestoneChangedEvent } from '../contracts/milestones';
+import type { Attachment } from '../contracts/task-notes';
+
+export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent;
+export interface ResourcePorts {
+  db: Database.Database;
+  now(): string;
+  findProject(id: string, revision?: number): Result<Project>;
+  findTask(id: string, revision?: number): Result<Task>;
+  read<T>(work: () => Result<T>): Result<T>;
+  transaction<T>(work: (markWrite: () => void, events: CoreChangeEvent[]) => Result<T>): Result<T>;
+}
+
+/** Store returns committed data; the shared attachment coordinator performs physical cleanup. */
+export interface ProjectContentStorePort {
+  getNote(input: unknown): Result<ProjectNote>;
+  saveNote(input: unknown): Result<ProjectNote>;
+  createDocument(input: unknown): Result<ProjectDocument>;
+  getDocument(input: unknown): Result<ProjectDocument>;
+  listDocuments(input: unknown): Result<ProjectDocumentPage>;
+  updateDocument(input: unknown): Result<ProjectDocument>;
+  deleteDocument(input: unknown): Result<{ id: string; projectId: string }>;
+  get(owner: ContentOwner): Result<ProjectContent>;
+  checkImport(owner: ContentOwner, revision: number, attachmentId: string): Result<ProjectContent>;
+  stage(owner: ContentOwner, revision: number, candidate: Attachment): Result<Attachment>;
+  publish(owner: ContentOwner, revision: number, attachmentId: string): Result<ProjectContent>;
+  resolve(input: unknown): Result<Attachment>;
+}

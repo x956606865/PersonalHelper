@@ -167,7 +167,7 @@ test('schema 3 upgrade preserves all rows and history; failed migration 4 rolls 
   assert.equal(db.pragma('user_version', { simple: true }), 3);
   assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'task_recurrences'").get(), undefined);
   assert.deepEqual(tables.map((name) => db.prepare('SELECT * FROM ' + name).all()), before);
-  migrateTaskDatabase(db); assert.equal(db.pragma('user_version', { simple: true }), 5);
+  migrateTaskDatabase(db); assert.equal(db.pragma('user_version', { simple: true }), taskMigrations.length);
   for (let n = 0; n < tables.length - 1; n++) assert.deepEqual(db.prepare('SELECT * FROM ' + tables[n]!).all(), before[n]);
   assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version <= 3').all(), before.at(-1));
   db.close(); const store = new TaskStore({ databasePath: filename }); t.after(() => store.close());

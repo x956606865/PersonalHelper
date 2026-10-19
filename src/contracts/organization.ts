@@ -49,7 +49,7 @@ export type TaskListPage = z.infer<typeof taskListPageSchema>;
 export const deletedTaskListSchema = z.strictObject({ id: taskIdSchema, affectedTaskCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 export type DeletedTaskList = z.infer<typeof deletedTaskListSchema>;
 export const projectChangedEventSchema = z.strictObject({ type: z.literal('project.changed'), projectId: taskIdSchema,
-  revision: revisionSchema, reason: z.enum(['created', 'updated', 'archived', 'restored']) });
+  revision: revisionSchema, reason: z.enum(['created', 'updated', 'archived', 'restored', 'notes']) });
 export type ProjectChangedEvent = z.infer<typeof projectChangedEventSchema>;
 export const taskListChangedEventSchema = z.strictObject({ type: z.literal('task-list.changed'), listId: taskIdSchema,
   revision: revisionSchema, reason: z.enum(['created', 'renamed', 'membership', 'deleted']) });
