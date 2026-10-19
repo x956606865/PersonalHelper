@@ -116,9 +116,10 @@ export class TaskStore {
       read: (work) => this.read(work), transaction: (work) => this.transaction(work) };
     this.projectContent = new ProjectContentStore(resources);
     this.milestones = new MilestoneStore(resources);
-    this.calendarEvents = new CalendarEventStore(resources);
     this.holidays = new HolidayStore(resources);
-    this.schedule = new ScheduleStore(resources, this.holidays);
+    this.calendarEvents = new CalendarEventStore(resources, { timeZone: this.timeZone, holidays: this.holidays });
+    this.schedule = new ScheduleStore(resources, this.holidays, { timeZone: this.timeZone,
+      calendarSeries: () => this.calendarEvents.series() });
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);

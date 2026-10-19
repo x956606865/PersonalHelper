@@ -7,8 +7,9 @@ import { projectHolidays } from '../src/core/holiday-projection';
 const date = '2026-10-19', timeZone = 'Asia/Taipei';
 const query = { date, timeZone };
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);
-const today = { ...query, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [], holidays };
-const calendar = { startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday'],
+const recurrenceCoverage = { missingYears: [], dateRangeExceeded: false };
+const today = { ...query, recurrenceCoverage, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [], holidays };
+const calendar = { recurrenceCoverage, startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday'],
   project: { kind: 'all' }, includeArchived: false, entries: [], holidays };
 const id = '93000000-0000-4000-8000-000000000001';
 

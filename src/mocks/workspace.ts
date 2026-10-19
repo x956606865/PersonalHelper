@@ -1,3 +1,9 @@
+import { Temporal } from '@js-temporal/polyfill';
+import { calendarAggregateImageIds, calendarAggregateProjectIds, calendarRecurrenceHolidayYears, calendarSeriesStateSchema,
+  createCalendarAggregate, readCalendarAggregate, updateCalendarAggregate, deleteCalendarAggregate,
+  importCalendarAggregateImage, expandCalendarAggregate } from '../core/calendar-event-recurrence';
+import type { CalendarAggregate, CalendarSeriesState, CalendarRecurrenceContext } from '../core/calendar-event-recurrence';
+import type { CalendarEventTime } from '../contracts/calendar-events';
 import { z } from 'zod';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
@@ -29,7 +35,7 @@ import type { Milestone, MilestonesClient, MilestoneChangedEvent } from '../cont
 import { calendarEventSchema, createCalendarEventSchema, getCalendarEventSchema, listCalendarEventsSchema,
   updateCalendarEventSchema, deleteCalendarEventSchema, importCalendarImageSchema, calendarImageLookupSchema,
   calendarImageSchema, calendarImagePreviewSchema } from '../contracts/calendar-events';
-import type { CalendarEvent, CalendarEventsClient, CalendarEventChangedEvent, CalendarImage } from '../contracts/calendar-events';
+import type { CalendarEvent, CalendarEventsClient, CalendarEventChangedEvent, CalendarImage, CalendarEventSummary } from '../contracts/calendar-events';
 import { calendarQuerySchema, todayQuerySchema } from '../contracts/schedule';
 import type { ScheduleClient } from '../contracts/schedule';
 import { projectCalendar, projectToday, toScheduleTask, toScheduleMilestone } from '../core/schedule-projection';
@@ -56,6 +62,8 @@ export interface MockWorkspaceOptions {
   initialDocuments?: readonly ProjectDocument[];
   initialMilestones?: readonly Milestone[];
   initialCalendarEvents?: readonly CalendarEvent[];
+  /** Complete roots, state and root-owned image pools; do not repeat roots in initialCalendarEvents. */
+  initialCalendarSeries?: readonly CalendarAggregate[];
   initialAttachmentBytes?: Readonly<Record<string, Uint8Array>>;
   attachmentFiles?: readonly { originalName: string; bytes: Uint8Array }[];
   missingAttachmentIds?: readonly string[];
@@ -86,6 +94,8 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   let documents = new Map<string, ProjectDocument>();
   let milestones = new Map<string, Milestone>();
   let calendarEvents = new Map<string, CalendarEvent>();
+  let calendarSeries = new Map<string, CalendarSeriesState>();
+  let calendarImagePools = new Map<string, CalendarImage[]>();
   let attachmentBytes = new Map<string, Uint8Array>(Object.entries(options.initialAttachmentBytes ?? {}).map(([id, bytes]) => [id, new Uint8Array(bytes)]));
   let selections = new Map<string, { originalName: string; bytes: Uint8Array }>();
   const availableFiles = (options.attachmentFiles ?? []).map((file) => ({ originalName: attachmentNameSchema.parse(file.originalName), bytes: new Uint8Array(file.bytes) }));
@@ -150,7 +160,23 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const event = calendarEventSchema.parse(candidate);
     if (calendarEvents.has(event.id) || (event.projectId !== null && !projects.has(event.projectId))
       || event.images.some((asset) => assetIds.has(asset.id))) throw new Error('Invalid mock calendar event or image ownership.');
+    if (event.recurrence !== null) throw new Error('Recurring mock roots require initialCalendarSeries.');
     event.images.forEach((asset) => assetIds.add(asset.id)); calendarEvents.set(event.id, event);
+    calendarImagePools.set(event.id, clone(event.images));
+  }
+  for (const candidate of options.initialCalendarSeries ?? []) {
+    const root = calendarEventSchema.parse(candidate.root), state = calendarSeriesStateSchema.parse(candidate.state);
+    const images = z.array(calendarImageSchema).max(NOTE_MAX_ATTACHMENTS).parse(candidate.images);
+    const aggregate = { root, state, images }, poolIds = new Set(images.map(image => image.id));
+    const referencedImages = calendarAggregateImageIds(aggregate);
+    if (calendarEvents.has(root.id) || root.recurrence?.occurrence !== null
+      || images.length !== poolIds.size || images.some(image => assetIds.has(image.id))
+      || calendarAggregateProjectIds(aggregate).some(id => !projects.has(id))
+      || [...referencedImages].some(id => !poolIds.has(id)) || images.some(image => !referencedImages.has(image.id))
+      || root.images.some(image => JSON.stringify(image) !== JSON.stringify(images.find(item => item.id === image.id))))
+      throw new Error('Invalid mock calendar series or image ownership.');
+    images.forEach(image => assetIds.add(image.id));
+    calendarEvents.set(root.id, root); calendarSeries.set(root.id, state); calendarImagePools.set(root.id, images);
   }
   const listeners = new Set<{ type: Event['type']; listener: (event: Event) => void }>();
   function subscribe<E extends Event>(type: E['type'], listener: (event: E) => void): () => void {
@@ -173,7 +199,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
     if (!parsed.ok) return parsed;
     if (options.failure) return reject({ code: options.failure, writeOutcome: 'not_committed', message: '模拟核心或存储不可用。' });
-    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones, calendarEvents }),
+    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones, calendarEvents, calendarSeries, calendarImagePools }),
       attachmentBytes: new Map(attachmentBytes), selections: new Map(selections) } : undefined;
     const events: Event[] = [];
     let result: Result<O>;
@@ -181,6 +207,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     catch { result = reject({ code: 'STORAGE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟存储不可用或修订号已达上限。' }); }
     if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes;
       projectNotes = before.projectNotes; documents = before.documents; milestones = before.milestones; calendarEvents = before.calendarEvents;
+      calendarSeries = before.calendarSeries; calendarImagePools = before.calendarImagePools;
       attachmentBytes = before.attachmentBytes; selections = before.selections; }
     if (result.ok && events.length) emit(events);
     return clone(result);
@@ -321,7 +348,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   }
   function hasAsset(attachmentId: string): boolean {
     return [...notes.values(), ...projectNotes.values(), ...documents.values()].some((note) => note.attachments.some((asset) => asset.id === attachmentId))
-      || [...calendarEvents.values()].some((event) => event.images.some((asset) => asset.id === attachmentId));
+      || [...calendarImagePools.values()].some((images) => images.some((asset) => asset.id === attachmentId));
   }
   function preview(asset: Result<Attachment>): Result<{ url: string; mediaType: Attachment['mediaType'] }> {
     if (!asset.ok) return asset;
@@ -376,36 +403,75 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   }
   function calendarImage(eventId: string, imageId: string, accessible = false): Result<CalendarImage> {
     const found = findCalendarEvent(eventId); if (!found.ok) return found;
-    const asset = found.value.images.find((image) => image.id === imageId);
+    const asset = calendarImagePools.get(eventId)!.find((image) => image.id === imageId);
     if (!asset) return reject({ code: 'CALENDAR_IMAGE_NOT_FOUND', eventId, imageId, writeOutcome: 'not_committed', message: '此日程没有该图片。' });
     if (accessible && (options.missingAttachmentIds?.includes(imageId) || !attachmentBytes.has(imageId)))
       return reject({ code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟内部图片副本缺失。' });
     return success(asset);
   }
-  function saveCalendarEvent(current: CalendarEvent, next: CalendarEvent, reason: CalendarEventChangedEvent['reason'], events: Event[]): CalendarEvent {
-    if (JSON.stringify(current) === JSON.stringify(next)) return current;
-    next = { ...next, revision: nextRevision(current.revision), updatedAt: now() };
-    calendarEvents.set(next.id, next);
-    events.push({ type: 'calendar-event.changed', eventId: next.id, projectId: next.projectId, revision: next.revision, reason });
-    return next;
+  function aggregate(event: CalendarEvent): CalendarAggregate {
+    return { root: event, state: calendarSeries.get(event.id) ?? null, images: calendarImagePools.get(event.id)! };
   }
-  function scheduleSources(query: { startDate: string; endDate: string }, includeHolidays = true): Result<ScheduleSources> {
-    const records = holidays.repository.readYears(includeHolidays ? holidayYearsForRange(query) : []);
+  function recurrenceContext(source: CalendarAggregate, extraTime?: CalendarEventTime, extraDate?: string): Result<CalendarRecurrenceContext> {
+    const dates = source.state?.segments.flatMap(segment => [segment.anchorDate, segment.fromDate]) ?? [];
+    for (const item of source.state?.exceptions ?? []) if (item.binding) dates.push(item.binding.originalDate);
+    const localDate = (time: CalendarEventTime) => time.kind === 'all-day' ? time.startDate
+      : (() => {
+        const date = Temporal.Instant.from(time.startInstant).toZonedDateTimeISO(timeZone()).toPlainDate();
+        return date.year < 1 ? '0001-01-01' : date.year > 9999 ? '9999-12-31' : date.toString();
+      })();
+    dates.push(localDate(source.root.time));
+    if (extraTime) dates.push(localDate(extraTime));
+    if (extraDate) dates.push(extraDate);
+    dates.sort();
+    const years = new Set(calendarRecurrenceHolidayYears(source.state, dates[0]!, dates.at(-1)!));
+    for (const date of dates) { const year = Number(date.slice(0, 4)); years.add(year); if (year < 9999) years.add(year + 1); }
+    const records = holidays.repository.readYears([...years].sort((a, b) => a - b));
+    return records.ok ? success({ timeZone: timeZone(), holidays: records.value }) : records;
+  }
+  function saveCalendarAggregate(current: CalendarAggregate, next: CalendarAggregate,
+    reason: CalendarEventChangedEvent['reason'], events: Event[]): CalendarEvent {
+    // Coverage describes the current cache, not a content write.
+    const comparable = (value: CalendarAggregate) => ({ state: value.state, images: value.images, root: { ...calendarEventSchema.parse(value.root), recurrence: value.root.recurrence
+      ? { ...value.root.recurrence, coverage: null } : null } });
+    if (JSON.stringify(comparable(current)) === JSON.stringify(comparable(next))) return next.root;
+    next.root = { ...next.root, revision: nextRevision(current.root.revision), updatedAt: now() };
+    calendarEvents.set(next.root.id, next.root);
+    if (next.state) calendarSeries.set(next.root.id, next.state); else calendarSeries.delete(next.root.id);
+    calendarImagePools.set(next.root.id, next.images);
+    for (const image of current.images) if (!next.images.some(item => item.id === image.id)) attachmentBytes.delete(image.id);
+    events.push({ type: 'calendar-event.changed', eventId: next.root.id, projectId: next.root.projectId, revision: next.root.revision, reason });
+    return next.root;
+  }
+  function scheduleSources(query: { startDate: string; endDate: string; timeZone: string }, includeHolidays = true,
+    includeEvents = true): Result<ScheduleSources> {
+    const series = includeEvents ? [...calendarSeries.keys()].map(id => aggregate(calendarEvents.get(id)!)) : [];
+    const years = new Set(includeHolidays ? holidayYearsForRange(query) : []);
+    for (const value of series) {
+      calendarRecurrenceHolidayYears(value.state, query.startDate, query.endDate).forEach(year => years.add(year));
+      for (const item of value.state?.exceptions ?? []) if (item.binding)
+        calendarRecurrenceHolidayYears(value.state, item.binding.originalDate, item.binding.originalDate).forEach(year => years.add(year));
+    }
+    const records = holidays.repository.readYears([...years].sort((a, b) => a - b));
     if (!records.ok) return records;
-    return success({ holidays: records.value, tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
+    const expanded = series.map(value => expandCalendarAggregate(value, query, { timeZone: timeZone(), holidays: records.value }));
+    const recurrenceCoverage = { missingYears: [...new Set(expanded.flatMap(value => value.coverage.missingYears))].sort((a, b) => a - b),
+      dateRangeExceeded: expanded.some(value => value.coverage.dateRangeExceeded) };
+    return success({ holidays: records.value, recurrenceCoverage, tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
       milestones: [...milestones.values()].map(toScheduleMilestone),
-      events: [...calendarEvents.values()].map(({ markdown: _markdown, images: _images, ...summary }) => summary) });
+      events: [...calendarEvents.values()].filter(event => !calendarSeries.has(event.id)).concat(expanded.flatMap(value => value.events))
+        .map(({ markdown: _markdown, images: _images, ...summary }) => summary) });
   }
   const client: WorkspaceClient = {
     holidays: holidays.client,
     schedule: {
       calendar: (input) => call(calendarQuerySchema, input, false, (value) => {
         if (value.project.kind === 'project') { const project = findProject(value.project.projectId); if (!project.ok) return project; }
-        const sources = scheduleSources(value, value.types.includes('holiday'));
+        const sources = scheduleSources(value, value.types.includes('holiday'), value.types.includes('event'));
         return sources.ok ? success(projectCalendar(sources.value, value)) : sources;
       }),
       today: (input) => call(todayQuerySchema, input, false, (value) => {
-        const sources = scheduleSources({ startDate: value.date, endDate: value.date });
+        const sources = scheduleSources({ startDate: value.date, endDate: value.date, timeZone: value.timeZone });
         return sources.ok ? success(projectToday(sources.value, value)) : sources;
       }),
       subscribe: (listener) => {
@@ -422,13 +488,20 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           writeOutcome: 'not_committed', message: '日程 ID 已存在。' });
         if (value.projectId !== null) { const project = findProject(value.projectId); if (!project.ok) return project; }
         const timestamp = now();
-        const { recurrenceRule: _rule, ...fields } = value;
+        const { recurrenceRule, ...fields } = value;
         const event: CalendarEvent = { ...fields, recurrence: null, images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
-        calendarEvents.set(event.id, event);
+        const context = recurrenceContext({ root: event, state: null, images: [] }); if (!context.ok) return context;
+        const created = createCalendarAggregate(event, recurrenceRule, context.value); if (!created.ok) return created;
+        calendarEvents.set(event.id, created.value.root); calendarImagePools.set(event.id, created.value.images);
+        if (created.value.state) calendarSeries.set(event.id, created.value.state);
         events.push({ type: 'calendar-event.changed', eventId: event.id, projectId: event.projectId, revision: 1, reason: 'created' });
-        return success(event);
+        return success(created.value.root);
       }),
-      get: (input) => call(getCalendarEventSchema, input, false, (value) => findCalendarEvent(value.id)),
+      get: (input) => call(getCalendarEventSchema, input, false, (value) => {
+        const found = findCalendarEvent(value.id); if (!found.ok) return found;
+        const source = aggregate(found.value), context = recurrenceContext(source, undefined, value.occurrence?.originalDate);
+        return context.ok ? readCalendarAggregate(source, value.occurrence, context.value) : context;
+      }),
       list: (input = {}) => call(listCalendarEventsSchema, input, false, (value) => {
         if (value.project.kind === 'project') { const project = findProject(value.project.projectId); if (!project.ok) return project; }
         const rows = [...calendarEvents.values()].filter((event) => (value.project.kind === 'all'
@@ -436,41 +509,55 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           && (value.includeArchived || event.projectId === null || projects.get(event.projectId)!.status !== 'archived')
           && (!value.cursor || event.updatedAt < value.cursor.updatedAt || (event.updatedAt === value.cursor.updatedAt && event.id < value.cursor.id)))
           .sort((a, b) => descending({ id: a.id, createdAt: a.updatedAt }, { id: b.id, createdAt: b.updatedAt }));
-        const items = rows.slice(0, value.limit).map(({ markdown: _markdown, images: _images, ...summary }) => summary);
+        const items: CalendarEventSummary[] = [];
+        for (const row of rows.slice(0, value.limit)) {
+          const source = aggregate(row), context = recurrenceContext(source); if (!context.ok) return context;
+          const current = readCalendarAggregate(source, undefined, context.value); if (!current.ok) return current;
+          const { markdown: _markdown, images: _images, ...summary } = current.value; items.push(summary);
+        }
         const last = items.at(-1);
         return success({ items, nextCursor: rows.length > value.limit && last
           ? { project: value.project, includeArchived: value.includeArchived, updatedAt: last.updatedAt, id: last.id } : null });
       }),
       update: (input) => call(updateCalendarEventSchema, input, true, (value, events) => {
         const found = findCalendarEvent(value.id, value.expectedRevision); if (!found.ok) return found;
-        const { removeImageIds = [], ...changes } = value.changes;
-        if (changes.projectId !== undefined && changes.projectId !== null) {
-          const project = findProject(changes.projectId); if (!project.ok) return project;
+        if (value.changes.projectId !== undefined && value.changes.projectId !== null) {
+          const project = findProject(value.changes.projectId); if (!project.ok) return project;
         }
-        for (const imageId of removeImageIds) { const asset = calendarImage(value.id, imageId); if (!asset.ok) return asset; }
-        const event = saveCalendarEvent(found.value, { ...found.value,
-          ...Object.fromEntries(Object.entries(changes).filter(([, entry]) => entry !== undefined)),
-          images: found.value.images.filter((image) => !removeImageIds.includes(image.id)) }, 'updated', events);
-        removeImageIds.forEach((imageId) => attachmentBytes.delete(imageId));
-        return success({ event, cleanupPending: Boolean(options.cleanupPending && removeImageIds.length) });
+        const source = aggregate(found.value), context = recurrenceContext(source, value.changes.time,
+          value.target && value.target.scope !== 'all' ? value.target.occurrence.originalDate : undefined);
+        if (!context.ok) return context;
+        const changed = updateCalendarAggregate(source, value.target, value.changes, context.value); if (!changed.ok) return changed;
+        const event = saveCalendarAggregate(source, changed.value, 'updated', events);
+        return success({ event, cleanupPending: Boolean(options.cleanupPending && source.images.length > changed.value.images.length) });
       }),
       delete: (input) => call(deleteCalendarEventSchema, input, true, (value, events) => {
         const found = findCalendarEvent(value.id, value.expectedRevision); if (!found.ok) return found;
-        const revision = nextRevision(found.value.revision);
-        calendarEvents.delete(value.id); found.value.images.forEach((image) => attachmentBytes.delete(image.id));
-        events.push({ type: 'calendar-event.changed', eventId: value.id, projectId: found.value.projectId, revision, reason: 'deleted' });
-        return success({ id: value.id, projectId: found.value.projectId, cleanupPending: Boolean(options.cleanupPending && found.value.images.length) });
+        const source = aggregate(found.value), context = recurrenceContext(source, undefined,
+          value.target && value.target.scope !== 'all' ? value.target.occurrence.originalDate : undefined);
+        if (!context.ok) return context;
+        const changed = deleteCalendarAggregate(source, value.target, context.value); if (!changed.ok) return changed;
+        if (changed.value) saveCalendarAggregate(source, changed.value, 'updated', events);
+        else {
+          const revision = nextRevision(found.value.revision);
+          calendarEvents.delete(value.id); calendarSeries.delete(value.id); calendarImagePools.delete(value.id);
+          source.images.forEach(image => attachmentBytes.delete(image.id));
+          events.push({ type: 'calendar-event.changed', eventId: value.id, projectId: found.value.projectId, revision, reason: 'deleted' });
+        }
+        return success({ id: value.id, projectId: found.value.projectId,
+          cleanupPending: Boolean(options.cleanupPending && source.images.length > (changed.value?.images.length ?? 0)) });
       }),
       chooseImages: () => client.taskNotes.chooseFiles(),
       importImage: (input) => importSelected(importCalendarImageSchema, input, (value) => value.imageId, (value, asset, events) => {
         const found = findCalendarEvent(value.eventId, value.expectedRevision); if (!found.ok) return found;
         if (hasAsset(value.imageId)) return reject({ code: 'CALENDAR_IMAGE_ALREADY_EXISTS', eventId: value.eventId, imageId: value.imageId,
           writeOutcome: 'not_committed', message: '图片 ID 已存在。' });
-        if (found.value.images.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CALENDAR_IMAGE_LIMIT', eventId: value.eventId,
-          writeOutcome: 'not_committed', message: '每个日程最多 50 张图片。' });
         const image = validate(calendarImageSchema, asset); if (!image.ok) return image;
-        const images = [...found.value.images, image.value].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-        return success({ event: saveCalendarEvent(found.value, { ...found.value, images }, 'image', events), cleanupPending: false });
+        const source = aggregate(found.value), context = recurrenceContext(source, undefined,
+          value.target && value.target.scope !== 'all' ? value.target.occurrence.originalDate : undefined);
+        if (!context.ok) return context;
+        const changed = importCalendarAggregateImage(source, value.target, image.value, context.value); if (!changed.ok) return changed;
+        return success({ event: saveCalendarAggregate(source, changed.value, 'image', events), cleanupPending: false });
       }),
       getPreview: (input) => call(calendarImageLookupSchema, input, false, (value) => {
         const result = preview(calendarImage(value.eventId, value.imageId, true));

@@ -1,3 +1,6 @@
+import { currentTimeZone } from './task-recurrence';
+import { calendarAggregateProjectIds, calendarRecurrenceHolidayYears, expandCalendarAggregate } from './calendar-event-recurrence';
+import type { CalendarAggregate } from './calendar-event-recurrence';
 import { calendarEventSummarySchema } from '../contracts/calendar-events';
 import type { CalendarEventSummary } from '../contracts/calendar-events';
 import { projectSchema } from '../contracts/organization';
@@ -37,7 +40,8 @@ const taskDate = (row: TaskRow, role: 'planned' | 'due') => row[`${role}_kind`] 
     : { kind: 'datetime', instant: row[`${role}_instant`], timeZone: row[`${role}_time_zone`] };
 
 export class ScheduleStore {
-  constructor(private readonly ports: ResourcePorts, private readonly holidays: HolidayRepository) {}
+  constructor(private readonly ports: ResourcePorts, private readonly holidays: HolidayRepository,
+    private readonly options: { timeZone?: () => string; calendarSeries?: () => Result<CalendarAggregate[]> } = {}) {}
 
   calendar(input: unknown): Result<CalendarSnapshot> {
     const parsed = validate(calendarQuerySchema, input); if (!parsed.ok) return parsed;
@@ -62,7 +66,15 @@ export class ScheduleStore {
   }
 
   private sources(query: CalendarQuery, today: boolean): Result<ScheduleSources> {
-    const holidays = this.holidays.readYears(query.types.includes('holiday') ? holidayYearsForRange(query) : []);
+    const series = query.types.includes('event') ? (this.options.calendarSeries?.() ?? success<CalendarAggregate[]>([])) : success<CalendarAggregate[]>([]);
+    if (!series.ok) return series;
+    const years = new Set(query.types.includes('holiday') ? holidayYearsForRange(query) : []);
+    for (const aggregate of series.value) {
+      calendarRecurrenceHolidayYears(aggregate.state, query.startDate, query.endDate).forEach(year => years.add(year));
+      for (const item of aggregate.state?.exceptions ?? []) if (item.binding)
+        calendarRecurrenceHolidayYears(aggregate.state, item.binding.originalDate, item.binding.originalDate).forEach(year => years.add(year));
+    }
+    const holidays = this.holidays.readYears([...years].sort((a, b) => a - b));
     if (!holidays.ok) return holidays;
     const bounds = scheduleUtcBounds(query);
     const params = { startDate: query.startDate, endDate: query.endDate, startInstant: bounds.startInstant,
@@ -112,7 +124,7 @@ export class ScheduleStore {
       const candidate = `(s.time_kind = 'all-day' AND s.end_date >= @startDate AND s.start_date <= @endDate) OR (${overlap})`;
       const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.time_kind, s.start_date, s.end_date,
         s.start_instant, s.end_instant, s.time_zone FROM calendar_events s LEFT JOIN projects p ON p.id = s.project_id
-        WHERE ${where(candidate)}`).all(params) as EventRow[];
+        WHERE NOT EXISTS (SELECT 1 FROM calendar_event_recurrences r WHERE r.event_id = s.id) AND ${where(candidate)}`).all(params) as EventRow[];
       events = rows.map((row) => {
         rememberProject(row);
         return calendarEventSummarySchema.parse({ ...sourceFields(row), time: row.time_kind === 'all-day'
@@ -132,6 +144,20 @@ export class ScheduleStore {
           ...(row.achieved_at === null ? { status: 'open', achievedAt: null } : { status: 'achieved', achievedAt: row.achieved_at }) });
       });
     }
-    return success({ tasks, events, milestones, projects: [...projects.values()], holidays: holidays.value });
+    const recurrenceCoverage = { missingYears: [] as number[], dateRangeExceeded: false };
+    const missingYears = new Set<number>();
+    const context = { timeZone: (this.options.timeZone ?? currentTimeZone)(), holidays: holidays.value };
+    for (const aggregate of series.value) {
+      for (const id of calendarAggregateProjectIds(aggregate)) if (!projects.has(id)) {
+        const project = this.ports.findProject(id); if (!project.ok) return project;
+        projects.set(id, project.value);
+      }
+      const expanded = expandCalendarAggregate(aggregate, query, context);
+      events.push(...expanded.events.map(({ markdown: _markdown, images: _images, ...summary }) => summary));
+      expanded.coverage.missingYears.forEach(year => missingYears.add(year));
+      recurrenceCoverage.dateRangeExceeded ||= expanded.coverage.dateRangeExceeded;
+    }
+    recurrenceCoverage.missingYears = [...missingYears].sort((a, b) => a - b);
+    return success({ tasks, events, milestones, projects: [...projects.values()], holidays: holidays.value, recurrenceCoverage });
   }
 }

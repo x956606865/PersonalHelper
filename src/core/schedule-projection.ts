@@ -1,3 +1,5 @@
+import { calendarEventIdentity } from '../contracts/calendar-event-recurrence';
+import type { CalendarRecurrenceCoverage } from '../contracts/calendar-event-recurrence';
 import { Temporal } from '@js-temporal/polyfill';
 import type { CalendarEventSummary } from '../contracts/calendar-events';
 import type { Milestone } from '../contracts/milestones';
@@ -9,13 +11,14 @@ import type { CalendarEntry, CalendarEventEntry, CalendarQuery, CalendarSnapshot
 import { projectHolidays } from './holiday-projection';
 import type { HolidayYearRecord } from './holiday-data';
 
-/** A single consistent snapshot of metadata; no details, history, generated recurrences or source calls. */
+/** A single consistent snapshot of metadata; no details, history or source calls; events may include expanded occurrences. */
 export interface ScheduleSources {
   tasks: readonly ScheduleTask[];
   events: readonly CalendarEventSummary[];
   milestones: readonly ScheduleMilestone[];
   projects: readonly Project[];
   holidays?: readonly HolidayYearRecord[];
+  recurrenceCoverage?: CalendarRecurrenceCoverage;
 }
 export function toScheduleTask(task: Task): ScheduleTask {
   const { subtasks: _subtasks, listIds: _listIds, ...summary } = task;
@@ -127,7 +130,7 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
         if (!overlap) continue;
         time = later(start!, overlap.start);
       }
-      add({ kind: 'event', key: `event:${event.id}:${window.date}`, date: window.date, project, event }, time, event.id);
+      add({ kind: 'event', key: `event:${calendarEventIdentity(event)}:${window.date}`, date: window.date, project, event }, time, calendarEventIdentity(event));
     }
   }
   if (query.types.includes('task')) for (const task of sources.tasks) {
@@ -152,7 +155,7 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
   }
   ordered.sort((a, b) => compareText(a.entry.date, b.entry.date) || compareTime(a.time, b.time)
     || kindOrder[a.entry.kind] - kindOrder[b.entry.kind] || compareText(a.id, b.id));
-  return { ...query, entries: ordered.map((item) => item.entry), holidays: query.types.includes('holiday')
+  return { ...query, recurrenceCoverage: sources.recurrenceCoverage ?? { missingYears: [], dateRangeExceeded: false }, entries: ordered.map((item) => item.entry), holidays: query.types.includes('holiday')
     ? projectHolidays({ startDate: query.startDate, endDate: query.endDate }, sources.holidays ?? []) : null };
 }
 
@@ -161,7 +164,7 @@ const instantOnDate = (instant: string, date: Temporal.PlainDate, zone: string) 
 /** Query must already pass todayQuerySchema. Ordinary completion is independent of date eligibility. */
 export function projectToday(sources: ScheduleSources, query: TodayQuery): TodaySnapshot {
   const date = Temporal.PlainDate.from(query.date), projects = projectLookup(sources);
-  const result: TodaySnapshot = { ...query, events: projectCalendar(sources, { startDate: query.date, endDate: query.date,
+  const result: TodaySnapshot = { ...query, recurrenceCoverage: sources.recurrenceCoverage ?? { missingYears: [], dateRangeExceeded: false }, events: projectCalendar(sources, { startDate: query.date, endDate: query.date,
     timeZone: query.timeZone, types: ['event'], project: { kind: 'all' }, includeArchived: false }).entries as CalendarEventEntry[],
   todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
   holidays: projectHolidays({ startDate: query.date, endDate: query.date }, sources.holidays ?? []) };

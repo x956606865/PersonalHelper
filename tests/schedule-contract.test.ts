@@ -14,8 +14,9 @@ const task = { id: id(1), title: '任务', projectId: null, planned: { kind: 'da
   revision: 1, createdAt: now, updatedAt: now };
 const entry = { kind: 'task' as const, key: `task:${id(1)}:${date}`, date, project: null, task, roles: ['planned' as const] };
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);
-const calendar = { ...request, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false, entries: [entry], holidays: null };
-const today = { date, timeZone: 'Asia/Shanghai', events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays };
+const recurrenceCoverage = { missingYears: [], dateRangeExceeded: false };
+const calendar = { ...request, recurrenceCoverage, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false, entries: [entry], holidays: null };
+const today = { date, recurrenceCoverage, timeZone: 'Asia/Shanghai', events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays };
 
 test('calendar requests normalize defaults, allow exactly 62 civil days, and distinguish omitted and empty types', () => {
   assert.deepEqual(calendarQuerySchema.parse(request), { ...request, types: ['event', 'task', 'milestone', 'holiday'],
@@ -82,4 +83,21 @@ test('schedule wire exposes only two reads and includes holiday invalidations', 
     { type: 'holidays.changed', year: 2026, reason: 'updated' },
   ]) assert.equal(scheduleChangedEventSchema.safeParse(event).success, true);
   assert.equal(scheduleChangedEventSchema.safeParse({ type: 'schedule.changed' }).success, false);
+});
+
+test('series Schedule entries require an occurrence and distinguish same-root identities', () => {
+  const event = { id: id(9), title: 'Repeated', projectId: null, time: { kind: 'all-day', startDate: date, endDate: date },
+    revision: 1, createdAt: now, updatedAt: now,
+    recurrence: { rule: { schedule: { unit: 'day', interval: 1 }, end: { kind: 'never' } },
+      occurrence: { segmentId: 1, originalDate: date }, detached: false, coverage: recurrenceCoverage } };
+  const one = { kind: 'event', key: `event:${event.id}:1:${date}:${date}`, date, project: null, event };
+  const two = { ...one, key: `event:${event.id}:1:2026-10-18:${date}`,
+    event: { ...event, recurrence: { ...event.recurrence, occurrence: { segmentId: 1, originalDate: '2026-10-18' } } } };
+  assert.equal(todaySnapshotSchema.safeParse({ ...today, events: [one, two] }).success, true);
+  assert.equal(todaySnapshotSchema.safeParse({ ...today, events: [one, one] }).success, false);
+  assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, entries: [one, two] }).success, true);
+  const root = { ...one, key: `event:${event.id}:${date}`, event: { ...event, recurrence: { ...event.recurrence, occurrence: null } } };
+  assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, entries: [root] }).success, false);
+  assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, recurrenceCoverage: undefined }).success, false);
+  assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, recurrenceCoverage: { missingYears: [2026, 2025], dateRangeExceeded: false } }).success, false);
 });

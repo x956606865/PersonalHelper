@@ -1,3 +1,4 @@
+import { calendarEventIdentity, calendarRecurrenceCoverageSchema } from './calendar-event-recurrence';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { calendarEventSummarySchema, calendarProjectFilterSchema, calendarEventChangedEventSchema } from './calendar-events';
@@ -8,7 +9,7 @@ import { civilDateSchema, timeZoneSchema } from './task-dates';
 import { taskSchema, taskChangedEventSchema } from './tasks';
 import { holidaySnapshotSchema, holidayChangedEventSchema } from './holidays';
 
-export const SCHEDULE_CONTRACT_VERSION = '0.2.0' as const;
+export const SCHEDULE_CONTRACT_VERSION = '0.3.0' as const;
 export const SCHEDULE_MAX_CALENDAR_DAYS = 62;
 export const scheduleKindSchema = z.enum(['event', 'task', 'milestone', 'holiday']);
 export type ScheduleKind = z.infer<typeof scheduleKindSchema>;
@@ -44,7 +45,8 @@ export type ScheduleMilestone = z.infer<typeof scheduleMilestoneSchema>;
 const entryFields = { key: z.string(), date: civilDateSchema, project: projectSchema.nullable() };
 const sourceMatchesProject = (source: { projectId: string | null }, project: { id: string } | null) => source.projectId === (project?.id ?? null);
 export const calendarEventEntrySchema = z.strictObject({ ...entryFields, kind: z.literal('event'), event: calendarEventSummarySchema })
-  .refine((entry) => entry.key === `event:${entry.event.id}:${entry.date}` && sourceMatchesProject(entry.event, entry.project),
+  .refine((entry) => entry.key === `event:${calendarEventIdentity(entry.event)}:${entry.date}` && sourceMatchesProject(entry.event, entry.project)
+      && (entry.event.recurrence === null || entry.event.recurrence.occurrence !== null),
     '日程条目的来源、项目和键必须一致。');
 const rolesSchema = z.array(z.enum(['planned', 'due'])).min(1).max(2)
   .refine((roles) => roles.length === 1 || (roles[0] === 'planned' && roles[1] === 'due'), '任务角色必须唯一，按计划、截止排列。');
@@ -68,7 +70,7 @@ export const todayMilestoneEntrySchema = z.strictObject({ milestone: scheduleMil
 export type TodayTaskEntry = z.infer<typeof todayTaskEntrySchema>;
 export type TodayMilestoneEntry = z.infer<typeof todayMilestoneEntrySchema>;
 
-export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entries: z.array(calendarEntrySchema), holidays: holidaySnapshotSchema.nullable() })
+export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entries: z.array(calendarEntrySchema), recurrenceCoverage: calendarRecurrenceCoverageSchema, holidays: holidaySnapshotSchema.nullable() })
   .refine(validRange, '日历范围必须按先后顺序包含 1 至 62 个民用日期。')
   .refine((snapshot) => snapshot.types.includes('holiday')
     ? snapshot.holidays !== null && snapshot.holidays.startDate === snapshot.startDate && snapshot.holidays.endDate === snapshot.endDate
@@ -79,7 +81,7 @@ export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entri
       && (snapshot.project.kind === 'all' || (snapshot.project.kind === 'unassigned' ? entry.project === null
         : entry.project?.id === snapshot.project.projectId))), '日历条目必须唯一且符合查询范围和筛选条件。');
 export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZone: timeZoneSchema,
-  events: z.array(calendarEventEntrySchema), todayTasks: z.array(todayTaskEntrySchema), overdueTasks: z.array(todayTaskEntrySchema),
+  events: z.array(calendarEventEntrySchema), recurrenceCoverage: calendarRecurrenceCoverageSchema, todayTasks: z.array(todayTaskEntrySchema), overdueTasks: z.array(todayTaskEntrySchema),
   completedTasks: z.array(todayTaskEntrySchema), milestones: z.array(todayMilestoneEntrySchema), holidays: holidaySnapshotSchema,
 }).refine((snapshot) => {
   if (snapshot.holidays.startDate !== snapshot.date || snapshot.holidays.endDate !== snapshot.date) return false;
@@ -92,8 +94,8 @@ export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZ
     }
   }
   for (const entry of snapshot.events) {
-    if (events.has(entry.event.id) || entry.project?.status === 'archived' || entry.date !== snapshot.date) return false;
-    events.add(entry.event.id);
+    if (events.has(calendarEventIdentity(entry.event)) || entry.project?.status === 'archived' || entry.date !== snapshot.date) return false;
+    events.add(calendarEventIdentity(entry.event));
   }
   for (const entry of snapshot.milestones) {
     if (milestones.has(entry.milestone.id) || entry.project.status === 'archived') return false;
