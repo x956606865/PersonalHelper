@@ -119,4 +119,21 @@ test(backend + ' attachments keep one owner across task/project/document and del
   assert.equal(take(await c.projectContent.getPreview({ owner: { kind: 'project', id: id(1) }, attachmentId: id(31) })).mediaType, 'image/png');
   assert.equal(take(await c.taskNotes.getPreview({ taskId: id(10), attachmentId: id(30) })).mediaType, 'image/png');
 });
+
+test(backend + ' document title search and pagination preserve equivalent Unicode spellings', async (t) => {
+  const c = await make(t, backend);
+  take(await c.projects.create({ id: id(1), name: 'Unicode 搜索' }));
+  take(await c.projectContent.createDocument({ id: id(10), projectId: id(1), title: 'J\u030c 计划' }));
+  take(await c.projectContent.createDocument({ id: id(11), projectId: id(1), title: '\u01f0 计划' }));
+  const queries = ['J\u030c', 'j\u030c', '\u01f0', 'Ｊ\u030c'];
+  for (const [index, query] of queries.entries()) {
+    const first = take(await c.projectContent.listDocuments({ projectId: id(1), query, limit: 1 }));
+    assert.deepEqual(first.items.map((item) => item.id), [id(11)], 'equivalent titles share a search key');
+    assert.ok(first.nextCursor, 'both equivalent spellings must match');
+    const second = take(await c.projectContent.listDocuments({ projectId: id(1), query: queries[(index + 1) % queries.length],
+      limit: 1, cursor: first.nextCursor }));
+    assert.deepEqual(second.items.map((item) => item.id), [id(10)]);
+    assert.equal(second.nextCursor, null);
+  }
+});
 }

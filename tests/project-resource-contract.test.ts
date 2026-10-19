@@ -36,3 +36,15 @@ test('resource transports distinguish unreadable replies from uncertain writes',
     assert.equal(result.ok, false); if (!result.ok) assert.equal(result.error.code, 'OUTCOME_UNKNOWN');
   }
 });
+
+test('document query and cursor remain canonical through repeated boundary validation', () => {
+  for (const [query, canonical] of [['J\u030c', '\u01f0'], ['Ι\u0308\u0301', '\u0390'], ['ＡＢＣ', 'abc']]) {
+    let parsed = listProjectDocumentsSchema.parse({ projectId: id(2), query,
+      cursor: { projectId: id(2), query, updatedAt: '2026-10-19T01:00:00.000Z', id: id(1) } });
+    for (let boundary = 0; boundary < 5; boundary += 1) {
+      assert.equal(parsed.query, canonical);
+      assert.equal(parsed.cursor!.query, canonical);
+      parsed = listProjectDocumentsSchema.parse(parsed);
+    }
+  }
+});

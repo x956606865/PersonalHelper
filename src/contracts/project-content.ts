@@ -36,7 +36,7 @@ export const updateProjectDocumentSchema = z.strictObject({ id: taskIdSchema, ex
 export const deleteProjectDocumentSchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema });
 export const deletedProjectDocumentSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema, cleanupPending: z.boolean() });
 export type DeletedProjectDocument = z.infer<typeof deletedProjectDocumentSchema>;
-export const normalizeDocumentQuery = (value: string): string => value.normalize('NFKC').toLowerCase();
+export const normalizeDocumentQuery = (value: string): string => value.normalize('NFKC').toLowerCase().normalize('NFKC');
 const querySchema = z.string().transform(normalizeDocumentQuery);
 export const documentCursorSchema = z.strictObject({ projectId: taskIdSchema, query: querySchema,
   updatedAt: instantSchema, id: taskIdSchema });
