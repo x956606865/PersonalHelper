@@ -18,11 +18,12 @@ import type { ProjectContentCoreOperation, ProjectContentCoreReply } from './pro
 import { milestoneChangedEventSchema } from './milestones';
 import { documentChangedEventSchema } from './project-content';
 import { calendarEventChangedEventSchema } from './calendar-events';
+import { holidayChangedEventSchema } from './holidays';
 import { calendarEventsCoreOperationSchema, parseCalendarEventsCoreReply, validateCalendarEventsCoreInput } from './calendar-events-wire';
 import type { CalendarEventsCoreOperation, CalendarEventsCoreReply } from './calendar-events-wire';
 import { scheduleCoreOperationSchema, parseScheduleCoreReply, validateScheduleCoreInput } from './schedule-wire';
 import type { ScheduleCoreOperation, ScheduleReply } from './schedule-wire';
-export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema]);
+export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
 // Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.

@@ -7,8 +7,9 @@ import type { DocumentChangedEvent, ContentOwner, ProjectContent, ProjectNote, P
 import type { MilestoneChangedEvent } from '../contracts/milestones';
 import type { Attachment } from '../contracts/task-notes';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
+import type { HolidayChangedEvent } from '../contracts/holidays';
 
-export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent;
+export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent;
 export interface ResourcePorts {
   db: Database.Database;
   now(): string;
