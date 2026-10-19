@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { createProjectContentClient } from '../client/project-content-client';
+import { createMilestonesClient } from '../client/milestones-client';
+import { projectContentChannels } from '../contracts/project-content-wire';
+import { milestoneChannels } from '../contracts/milestones-wire';
 import { createTaskNotesClient } from '../client/task-notes-client';
 import { taskNotesChannels } from '../contracts/task-notes-wire';
 import { createTasksClient } from '../client/tasks-client';
@@ -30,6 +34,22 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  projectContent: createProjectContentClient({
+    invoke: (operation, input) => ipcRenderer.invoke(projectContentChannels[operation], input),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
+      ipcRenderer.on(projectContentChannels.changed, handler);
+      return () => { ipcRenderer.removeListener(projectContentChannels.changed, handler); };
+    },
+  }),
+  milestones: createMilestonesClient({
+    invoke: (operation, input) => ipcRenderer.invoke(milestoneChannels[operation], input),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
+      ipcRenderer.on(milestoneChannels.changed, handler);
+      return () => { ipcRenderer.removeListener(milestoneChannels.changed, handler); };
+    },
+  }),
   taskNotes: createTaskNotesClient((operation, input) => ipcRenderer.invoke(taskNotesChannels[operation], input)),
   core: { info: async () => {
     try {

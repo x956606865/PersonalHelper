@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { projectOverviewSchema } from '../contracts/milestones';
 import { resultSchema } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import { projectSchema, projectPageSchema, taskListSchema, taskListPageSchema, deletedTaskListSchema,
@@ -19,7 +20,7 @@ export function createOrganizationClients(transport: OrganizationTransport): { p
       const response = resultSchema(schema).safeParse(await transport.invoke(operation, parsed.value));
       if (response.success) return response.data;
     } catch { /* The operation may already have committed. */ }
-    return operation.endsWith('.get') || operation.endsWith('.list') ? unavailable()
+    return operation.endsWith('.get') || operation.endsWith('.list') || operation === 'projects.getOverview' ? unavailable()
       : { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '未能确认保存结果，请按原 ID 重新读取。' } };
   }
   function subscribe<E extends OrganizationEvent>(schema: z.ZodType<E>, listener: (event: E) => void): () => void {
@@ -30,6 +31,7 @@ export function createOrganizationClients(transport: OrganizationTransport): { p
   }
   return {
     projects: {
+      getOverview: (input) => request('projects.getOverview', input, projectOverviewSchema),
       create: (input) => request('projects.create', input, projectSchema), get: (input) => request('projects.get', input, projectSchema),
       list: (input = {}) => request('projects.list', input, projectPageSchema), update: (input) => request('projects.update', input, projectSchema),
       setArchived: (input) => request('projects.setArchived', input, projectSchema),

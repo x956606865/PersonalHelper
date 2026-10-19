@@ -47,6 +47,7 @@ import { createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { detectAttachmentMediaType } from '../src/core/attachment-content';
 import { TaskAttachments } from '../src/core/task-attachments';
+import { AttachmentCoordinator } from '../src/core/attachment-coordinator';
 import { AttachmentFiles, copyAttachment, inspectSource } from '../src/core/attachment-files';
 import { migrateTaskDatabase, taskMigrations } from '../src/core/task-migrations';
 import { ATTACHMENT_MAX_BYTES } from '../src/contracts/task-notes';
@@ -61,7 +62,8 @@ async function setupFiles(t: TestContext) {
   const events: TaskChangedEvent[] = [];
   const store = new TaskStore({ databasePath, now: () => now, onChanged: (event) => events.push(event) });
   t.after(() => store.close());
-  const files = new TaskAttachments(store.notes, root, () => now); await files.initialize();
+  const coordinator = new AttachmentCoordinator(store.notes, root, () => now); await coordinator.initialize();
+  const files = new TaskAttachments(store.notes, coordinator);
   take(store.create({ id, title: '附件任务', planned: { kind: 'date', date: '2026-10-19' } }));
   const source = path.join(dir, '原文件.png'); await writeFile(source, pixel);
   return { dir, databasePath, root, store, files, source, events };
@@ -83,7 +85,8 @@ test('managed attachment copy survives source deletion and restart, preview is b
   assert.equal(withoutImage.note.attachments.length, 1);
   store.close();
   const reopened = new TaskStore({ databasePath }); t.after(() => reopened.close());
-  const restarted = new TaskAttachments(reopened.notes, root); await restarted.initialize();
+  const coordinator = new AttachmentCoordinator(reopened.notes, root); await coordinator.initialize();
+  const restarted = new TaskAttachments(reopened.notes, coordinator);
   resolved = take(await restarted.resolveFile({ taskId: id, attachmentId: assetId(1) }));
   const exported = path.join(dir, '另存.png'); await copyAttachment(resolved.path, exported);
   assert.deepEqual(await readFile(exported), pixel);
@@ -147,7 +150,8 @@ test('startup cleans both interrupted publication and partial staging while pres
   await mkdir(path.join(root, '.staging', assetId(3))); await writeFile(path.join(root, '.staging', assetId(3), 'content'), 'partial');
   store.close();
   const reopened = new TaskStore({ databasePath }); t.after(() => reopened.close());
-  const restarted = new TaskAttachments(reopened.notes, root); await restarted.initialize();
+  const coordinator = new AttachmentCoordinator(reopened.notes, root); await coordinator.initialize();
+  const restarted = new TaskAttachments(reopened.notes, coordinator);
   assert.deepEqual((await readdir(root)).sort(), ['.staging', assetId(1)].sort());
   assert.deepEqual(await readdir(path.join(root, '.staging')), []);
   assert.deepEqual(await readFile(take(await restarted.resolveFile({ taskId: id, attachmentId: assetId(1) })).path), pixel);

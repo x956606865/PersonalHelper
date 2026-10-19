@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { interruptedCore, parseCoreReply, taskWorkerMessageSchema, unavailable, validateCoreInput } from '../contracts/task-wire';
-import type { TaskCoreInfo, CoreOperation, CoreReply } from '../contracts/task-wire';
+import type { TaskCoreInfo, CoreOperation, CoreReply, ResourceEvent } from '../contracts/task-wire';
 import type { Result } from '../contracts/result';
 import type { TaskChangedEvent } from '../contracts/tasks';
 import type { OrganizationEvent } from '../contracts/organization-wire';
@@ -26,6 +26,7 @@ export class TaskCore {
 
   constructor(options: { workerPath: string; databasePath: string; onChanged: (event: TaskChangedEvent) => void;
     onOrganizationChanged?: (event: OrganizationEvent) => void;
+    onResourceChanged?: (event: ResourceEvent) => void;
     attachmentsRoot?: string; requestTimeoutMs?: number; startupTimeoutMs?: number }) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
@@ -48,6 +49,8 @@ export class TaskCore {
         try { options.onChanged(message.event); } catch (error) { console.error('Task event forwarding failed:', error); }
       } else if (message.kind === 'organization-event') {
         try { options.onOrganizationChanged?.(message.event); } catch (error) { console.error('Organization event forwarding failed:', error); }
+      } else if (message.kind === 'resource-event') {
+        try { options.onResourceChanged?.(message.event); } catch (error) { console.error('Resource event forwarding failed:', error); }
       } else {
         const request = this.pending.get(message.requestId);
         if (!request) return; // A timed-out request may still commit; never replay it.
@@ -87,7 +90,7 @@ export class TaskCore {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
         resolve(interruptedCore(operation));
-      }, operation === 'taskNotes.importFile' ? Math.max(this.requestTimeoutMs, 120_000) : this.requestTimeoutMs);
+      }, operation.endsWith('.importFile') ? Math.max(this.requestTimeoutMs, 120_000) : this.requestTimeoutMs);
       this.pending.set(requestId, { operation, resolve, timer });
       try { this.worker.postMessage({ kind: 'request', requestId, operation, input: parsed.value }); }
       catch { this.fail(); }

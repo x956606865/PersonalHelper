@@ -8,6 +8,8 @@ import { taskChannels, taskOperationSchema, unavailable } from '../contracts/tas
 import { taskSmokeChannels, taskSmokeReportSchema, taskSmokePhaseSchema } from '../contracts/task-smoke';
 import type { TaskSmokeReport } from '../contracts/task-smoke';
 import { organizationChannels, organizationOperationSchema } from '../contracts/organization-wire';
+import { milestoneChannels, milestoneOperationSchema } from '../contracts/milestones-wire';
+import { projectContentChannels, projectContentOperationSchema } from '../contracts/project-content-wire';
 
 import { ATTACHMENT_SCHEME, TaskNotesHost } from './task-notes-host';
 import { NOTE_FIXTURE_PNG_BASE64 } from '../mocks/task-notes-fixtures';
@@ -125,6 +127,11 @@ if (!app.requestSingleInstanceLock()) {
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
+      }, onResourceChanged: (event) => {
+        const channel = event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;
+        for (const window of windows.keys()) {
+          if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
+        }
       } });
     const findWindow = (id: number) => [...windows.keys()].find((window) => window.id === id && !window.isDestroyed());
     notesHost = new TaskNotesHost({
@@ -133,7 +140,7 @@ if (!app.requestSingleInstanceLock()) {
       chooseFiles: async (id) => {
         if (smokeRun) return [smokeSource];
         const window = findWindow(id); if (!window) return null;
-        const result = await dialog.showOpenDialog(window, { title: '添加任务附件', properties: ['openFile', 'multiSelections', 'dontAddToRecent'] });
+        const result = await dialog.showOpenDialog(window, { title: '添加附件', properties: ['openFile', 'multiSelections', 'dontAddToRecent'] });
         return result.canceled ? null : result.filePaths;
       },
       chooseExport: async (id, name) => {
@@ -149,6 +156,18 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(taskNotesChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
         return notesHost!.request(window.id, operation, args[0]);
+      });
+    }
+    for (const operation of projectContentOperationSchema.options) {
+      ipcMain.handle(projectContentChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return notesHost!.requestContent(window.id, operation, args[0]);
+      });
+    }
+    for (const operation of milestoneOperationSchema.options) {
+      ipcMain.handle(milestoneChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(operation, args[0]) ?? unavailable();
       });
     }
     for (const operation of taskOperationSchema.options) {

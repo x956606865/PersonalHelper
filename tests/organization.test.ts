@@ -39,7 +39,7 @@ function sqliteClient(t: TestContext) {
       setSubtaskCompleted: async (x) => store.setSubtaskCompleted(x), deleteSubtask: async (x) => store.deleteSubtask(x),
       reorderSubtasks: async (x) => store.reorderSubtasks(x),
       subscribe: (fn) => { taskListeners.add(fn); return () => { taskListeners.delete(fn); }; } },
-    projects: { create: async (x) => store.createProject(x), get: async (x) => store.getProject(x), list: async (x) => store.listProjects(x),
+    projects: { getOverview: async (x) => store.getProjectOverview(x), create: async (x) => store.createProject(x), get: async (x) => store.getProject(x), list: async (x) => store.listProjects(x),
       update: async (x) => store.updateProject(x), setArchived: async (x) => store.setProjectArchived(x),
       subscribe: (fn) => { const wrapped = (e: OrganizationEvent) => { if (e.type === 'project.changed') fn(e); };
         organizationListeners.add(wrapped); return () => { organizationListeners.delete(wrapped); }; } },

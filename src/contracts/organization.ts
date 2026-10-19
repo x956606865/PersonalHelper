@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { revisionSchema, taskIdSchema } from './result';
 import type { Result } from './result';
+import type { ProjectOverview } from './milestones';
 import { instantSchema } from './task-dates';
 
-export const ORGANIZATION_CONTRACT_VERSION = '0.1.0' as const;
+export const ORGANIZATION_CONTRACT_VERSION = '0.2.0' as const;
 export const organizationNameSchema = z.string().trim().min(1, '名称不能为空。')
   .refine((value) => [...value].length <= 200, '名称最多 200 个 Unicode 码点。')
   .refine((value) => !value.includes('\0'), '名称不能包含 NUL。');
@@ -58,6 +59,7 @@ export type TaskListChangedEvent = z.infer<typeof taskListChangedEventSchema>;
 export interface ProjectsClient {
   create(input: z.input<typeof createProjectSchema>): Promise<Result<Project>>;
   get(input: { id: string }): Promise<Result<Project>>;
+  getOverview(input: { id: string }): Promise<Result<ProjectOverview>>;
   list(input?: z.input<typeof listProjectsSchema>): Promise<Result<ProjectPage>>;
   update(input: z.input<typeof updateProjectSchema>): Promise<Result<Project>>;
   setArchived(input: z.input<typeof setProjectArchivedSchema>): Promise<Result<Project>>;

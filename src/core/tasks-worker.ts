@@ -1,6 +1,8 @@
 import { parentPort, workerData, threadId } from 'node:worker_threads';
 import { TaskStore } from './task-store';
 import { TaskAttachments } from './task-attachments';
+import { AttachmentCoordinator } from './attachment-coordinator';
+import { ProjectContentAttachments } from './project-content-attachments';
 import { taskRequestSchema } from '../contracts/task-wire';
 
 if (!parentPort) throw new Error('Task core requires a worker thread.');
@@ -10,14 +12,17 @@ try {
   const databasePath: unknown = workerData?.databasePath;
   if (typeof databasePath !== 'string') throw new Error('Invalid database path.');
   const store = new TaskStore({ databasePath, onChanged: (event) => port.postMessage({ kind: 'event', event }),
-    onOrganizationChanged: (event) => port.postMessage({ kind: 'organization-event', event }) });
-  const attachments = new TaskAttachments(store.notes, workerData.attachmentsRoot ?? databasePath + '.assets');
-  await attachments.initialize();
+    onOrganizationChanged: (event) => port.postMessage({ kind: 'organization-event', event }),
+    onResourceChanged: (event) => port.postMessage({ kind: 'resource-event', event }) });
+  const files = new AttachmentCoordinator(store.notes, workerData.attachmentsRoot ?? databasePath + '.assets');
+  const attachments = new TaskAttachments(store.notes, files);
+  const content = new ProjectContentAttachments(store.projectContent, files);
+  await files.initialize();
   let closing = false;
   port.on('message', (raw: unknown) => {
     if (raw && typeof raw === 'object' && Object.keys(raw).length === 1 && 'kind' in raw && raw.kind === 'close') {
       closing = true;
-      void attachments.drain().then(() => { store.close(); port.close(); }); return;
+      void files.drain().then(() => { store.close(); port.close(); }); return;
     }
     if (closing) return;
     const request = taskRequestSchema.safeParse(raw);
@@ -26,6 +31,23 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'projectContent.getNote': return content.getNote(input);
+        case 'projectContent.saveNote': return content.saveNote(input);
+        case 'projectContent.createDocument': return content.createDocument(input);
+        case 'projectContent.getDocument': return content.getDocument(input);
+        case 'projectContent.listDocuments': return content.listDocuments(input);
+        case 'projectContent.updateDocument': return content.updateDocument(input);
+        case 'projectContent.deleteDocument': return content.deleteDocument(input);
+        case 'projectContent.importFile': return content.importFile(input);
+        case 'projectContent.resolveFile': return content.resolveFile(input);
+        case 'milestones.create': return store.milestones.create(input);
+        case 'milestones.get': return store.milestones.get(input);
+        case 'milestones.list': return store.milestones.list(input);
+        case 'milestones.update': return store.milestones.update(input);
+        case 'milestones.setTasks': return store.milestones.setTasks(input);
+        case 'milestones.setAchieved': return store.milestones.setAchieved(input);
+        case 'milestones.delete': return store.milestones.delete(input);
+        case 'projects.getOverview': return store.getProjectOverview(input);
         case 'taskNotes.get': return attachments.get(input);
         case 'taskNotes.save': return attachments.save(input);
         case 'taskNotes.importFile': return attachments.importFile(input);

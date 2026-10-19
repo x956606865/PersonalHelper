@@ -7,6 +7,9 @@ import { attachmentLookupSchema, ATTACHMENT_MAX_BYTES, externalLinkSchema, impor
 import type { AttachmentSelection } from '../contracts/task-notes';
 import { parseNotesCoreReply, resolvedAttachmentSchema, validateTaskNotesInput } from '../contracts/task-notes-wire';
 import type { NotesCoreOperation, TaskNotesOperation, TaskNotesReply } from '../contracts/task-notes-wire';
+import { contentAttachmentLookupSchema, importContentAttachmentSchema } from '../contracts/project-content';
+import { parseProjectContentCoreReply, validateProjectContentInput } from '../contracts/project-content-wire';
+import type { ProjectContentCoreOperation, ProjectContentOperation, ProjectContentReply } from '../contracts/project-content-wire';
 import { resultSchema, success, taskIdSchema } from '../contracts/result';
 import { unavailable } from '../contracts/task-wire';
 import { fileFailure } from '../core/task-notes-store';
@@ -17,7 +20,7 @@ export const ATTACHMENT_SCHEME = 'reipanel-asset';
 const SELECTION_LIFETIME_MS = 30 * 60 * 1000;
 interface Selection { windowId: number; path: string; originalName: string; fingerprint: SourceFingerprint; expiresAt: number; busy: boolean }
 export interface AttachmentHostPorts {
-  request(operation: NotesCoreOperation, input: unknown): Promise<unknown>;
+  request(operation: NotesCoreOperation | ProjectContentCoreOperation, input: unknown): Promise<unknown>;
   chooseFiles(windowId: number): Promise<string[] | null>;
   chooseExport(windowId: number, originalName: string): Promise<string | null>;
   reveal(path: string): void;
@@ -41,24 +44,45 @@ export class TaskNotesHost {
     for (const [id, entry] of this.selections) if (entry.windowId === windowId) this.selections.delete(id);
     this.imageTokens.delete(windowId);
   }
-  private async core(operation: NotesCoreOperation, input: unknown) {
-    return parseNotesCoreReply(operation, await this.ports.request(operation, input)) ?? unavailable();
+  private async core(operation: NotesCoreOperation | ProjectContentCoreOperation, input: unknown) {
+    let reply: unknown;
+    try { reply = await this.ports.request(operation, input); } catch { /* A missing write reply cannot prove rollback. */ }
+    const parsed = operation.startsWith('projectContent.')
+      ? parseProjectContentCoreReply(operation as ProjectContentCoreOperation, reply)
+      : parseNotesCoreReply(operation as NotesCoreOperation, reply);
+    if (parsed) return parsed;
+    if (['taskNotes.save', 'taskNotes.importFile', 'projectContent.saveNote', 'projectContent.createDocument',
+      'projectContent.updateDocument', 'projectContent.deleteDocument', 'projectContent.importFile'].includes(operation))
+      return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认内容操作结果，请重新读取内容。' } } as const;
+    return unavailable<never>();
   }
   private pruneSelections(): void {
     for (const [id, entry] of this.selections) if (entry.expiresAt <= this.now() || !this.ports.isWindowAlive(entry.windowId)) this.selections.delete(id);
   }
-  async request(windowId: number, operation: TaskNotesOperation, input: unknown): Promise<TaskNotesReply> {
-    const validated = validateTaskNotesInput(operation, input); if (!validated.ok) return validated;
-    if (this.closing || !this.ports.isWindowAlive(windowId)) return unavailable();
+  request(windowId: number, operation: TaskNotesOperation, input: unknown): Promise<TaskNotesReply> {
+    return this.handle(windowId, operation, input, false) as Promise<TaskNotesReply>;
+  }
+  requestContent(windowId: number, operation: ProjectContentOperation, input: unknown): Promise<ProjectContentReply> {
+    return this.handle(windowId, operation, input, true) as Promise<ProjectContentReply>;
+  }
+  private async handle(windowId: number, operation: TaskNotesOperation | ProjectContentOperation, input: unknown,
+    content: boolean): Promise<TaskNotesReply | ProjectContentReply> {
+    const validated = content ? validateProjectContentInput(operation as ProjectContentOperation, input)
+      : validateTaskNotesInput(operation as TaskNotesOperation, input);
+    if (!validated.ok) return validated;
+    if (this.closing || !this.ports.isWindowAlive(windowId)) return unavailable<never>();
     this.pruneSelections();
     try {
       switch (operation) {
-        case 'get': return this.core('taskNotes.get', validated.value) as Promise<TaskNotesReply>;
-        case 'save': return this.core('taskNotes.save', validated.value) as Promise<TaskNotesReply>;
+        case 'get': return await this.core('taskNotes.get', validated.value) as TaskNotesReply;
+        case 'save': return await this.core('taskNotes.save', validated.value) as TaskNotesReply;
+        case 'getNote': case 'saveNote': case 'createDocument': case 'getDocument': case 'listDocuments':
+        case 'updateDocument': case 'deleteDocument':
+          return await this.core(`projectContent.${operation}`, validated.value) as ProjectContentReply;
         case 'chooseFiles': {
           const chosen = await this.ports.chooseFiles(windowId);
           if (this.closing || !chosen?.length || !this.ports.isWindowAlive(windowId)) return success({ canceled: true, files: [] });
-          if (chosen.length > NOTE_MAX_ATTACHMENTS) return fileFailure('FILE_OPERATION_FAILED', '一次最多选择 50 个文件。');
+          if (chosen.length > NOTE_MAX_ATTACHMENTS) return fileFailure<never>('FILE_OPERATION_FAILED', '一次最多选择 50 个文件。');
           const inspected = await Promise.all(chosen.map(async (filename) => ({ filename, info: await inspectSource(filename) })));
           for (const [id, entry] of this.selections) if (entry.windowId === windowId && !entry.busy) this.selections.delete(id);
           if (this.closing || !this.ports.isWindowAlive(windowId)) return success({ canceled: true, files: [] });
@@ -71,38 +95,42 @@ export class TaskNotesHost {
           return success({ canceled: false, files });
         }
         case 'importAttachment': {
-          const value = importAttachmentSchema.parse(validated.value), selected = this.selections.get(value.selectionId);
-          if (!selected || selected.windowId !== windowId || selected.busy) return fileFailure('SELECTION_EXPIRED', '文件选择已失效，请在当前窗口重新选择。');
+          const value = content ? importContentAttachmentSchema.parse(validated.value) : importAttachmentSchema.parse(validated.value);
+          const selected = this.selections.get(value.selectionId);
+          if (!selected || selected.windowId !== windowId || selected.busy) return fileFailure<never>('SELECTION_EXPIRED', '文件选择已失效，请在当前窗口重新选择。');
           selected.busy = true;
           try {
-            const result = await this.core('taskNotes.importFile', { taskId: value.taskId, expectedRevision: value.expectedRevision,
-              attachmentId: value.attachmentId, originalName: selected.originalName, sourcePath: selected.path, fingerprint: selected.fingerprint });
+            const owner = 'owner' in value ? { owner: value.owner } : { taskId: value.taskId };
+            const result = await this.core(content ? 'projectContent.importFile' : 'taskNotes.importFile',
+              { ...owner, expectedRevision: value.expectedRevision, attachmentId: value.attachmentId,
+                originalName: selected.originalName, sourcePath: selected.path, fingerprint: selected.fingerprint });
             if (result.ok || result.error.code === 'OUTCOME_UNKNOWN') this.selections.delete(value.selectionId);
-            return result as TaskNotesReply;
+            return result as TaskNotesReply | ProjectContentReply;
           } finally { selected.busy = false; }
         }
         case 'getPreview': case 'revealAttachment': case 'exportAttachment': {
-          const lookup = attachmentLookupSchema.parse(validated.value);
-          const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core('taskNotes.resolveFile', lookup));
-          if (!parsed.success) return unavailable();
+          const lookup = content ? contentAttachmentLookupSchema.parse(validated.value) : attachmentLookupSchema.parse(validated.value);
+          const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core(content ? 'projectContent.resolveFile' : 'taskNotes.resolveFile', lookup));
+          if (!parsed.success) return unavailable<never>();
           const resolved = parsed.data; if (!resolved.ok) return resolved;
           if (this.closing || !this.ports.isWindowAlive(windowId))
-            return operation === 'exportAttachment' ? success({ canceled: true }) : unavailable();
+            return operation === 'exportAttachment' ? success({ canceled: true }) : unavailable<never>();
           const { attachment, path: filename } = resolved.value;
           if (operation === 'getPreview') {
-            if (!attachment.mediaType.startsWith('image/')) return fileFailure('ATTACHMENT_PREVIEW_UNAVAILABLE', '此格式请在 Finder 中查看或另存副本。');
+            if (!attachment.mediaType.startsWith('image/')) return fileFailure<never>('ATTACHMENT_PREVIEW_UNAVAILABLE', '此格式请在 Finder 中查看或另存副本。');
             let token = this.imageTokens.get(windowId);
             if (!token) { token = randomUUID(); this.imageTokens.set(windowId, token); }
-            return success({ url: `${ATTACHMENT_SCHEME}://image/${lookup.taskId}/${lookup.attachmentId}?token=${token}`, mediaType: attachment.mediaType });
+            const ownerPath = 'owner' in lookup ? `${lookup.owner.kind}/${lookup.owner.id}` : lookup.taskId;
+            return success({ url: `${ATTACHMENT_SCHEME}://image/${ownerPath}/${lookup.attachmentId}?token=${token}`, mediaType: attachment.mediaType });
           }
           if (operation === 'revealAttachment') { this.ports.reveal(filename); return success({ done: true }); }
           const destination = await this.ports.chooseExport(windowId, attachment.originalName);
           if (this.closing || !destination || !this.ports.isWindowAlive(windowId)) return success({ canceled: true });
-          if (!path.isAbsolute(destination)) return fileFailure('FILE_OPERATION_FAILED', '请选择有效的另存位置。');
+          if (!path.isAbsolute(destination)) return fileFailure<never>('FILE_OPERATION_FAILED', '请选择有效的另存位置。');
           const canonicalTarget = path.join(await realpath(path.dirname(destination)), path.basename(destination));
           const relative = path.relative(await realpath(this.managedRoot), canonicalTarget);
           if (!relative || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)))
-            return fileFailure('FILE_OPERATION_FAILED', '请将副本保存在 reiPanel 管理目录之外。');
+            return fileFailure<never>('FILE_OPERATION_FAILED', '请将副本保存在 reiPanel 管理目录之外。');
           if (this.closing || !this.ports.isWindowAlive(windowId)) return success({ canceled: true });
           const temporary = path.join(path.dirname(destination), '.reipanel-export-' + randomUUID() + '.tmp');
           let published = false;
@@ -113,9 +141,9 @@ export class TaskNotesHost {
             const before = await targetFingerprint(destination);
             const copied = await copyAttachment(filename, temporary);
             if (copied.sha256 !== attachment.sha256 || copied.byteLength !== attachment.byteLength)
-              return fileFailure('FILE_CHANGED', '内部附件副本已改变，未覆盖另存目标。');
+              return fileFailure<never>('FILE_CHANGED', '内部附件副本已改变，未覆盖另存目标。');
             if (JSON.stringify(before) !== JSON.stringify(await targetFingerprint(destination)))
-              return fileFailure('FILE_CHANGED', '另存目标在复制期间改变，请重新选择。');
+              return fileFailure<never>('FILE_CHANGED', '另存目标在复制期间改变，请重新选择。');
             await rename(temporary, destination); published = true;
             await syncDirectory(path.dirname(destination));
             return success({ canceled: false });
@@ -132,9 +160,9 @@ export class TaskNotesHost {
         }
       }
     } catch (error) {
-      if (error instanceof AttachmentFileError) return fileFailure(error.code, error.message);
-      if (operation === 'save' || operation === 'importAttachment') return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认附件操作结果，请重新读取备注。' } };
-      return fileFailure('FILE_OPERATION_FAILED', '文件操作未完成，请重新选择或检查文件是否可用。');
+      if (error instanceof AttachmentFileError) return fileFailure<never>(error.code, error.message);
+      if (['save', 'saveNote', 'createDocument', 'updateDocument', 'deleteDocument', 'importAttachment'].includes(operation)) return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认附件操作结果，请重新读取备注。' } };
+      return fileFailure<never>('FILE_OPERATION_FAILED', '文件操作未完成，请重新选择或检查文件是否可用。');
     }
   }
 
@@ -144,15 +172,21 @@ export class TaskNotesHost {
       const url = new URL(request.url), pieces = url.pathname.split('/');
       const token = url.searchParams.get('token');
       if (url.protocol !== ATTACHMENT_SCHEME + ':' || url.hostname !== 'image' || url.port || url.username || url.password
-        || pieces.length !== 3 || url.hash || [...url.searchParams.keys()].join(',') !== 'token' || !token) return new Response(null, { status: 400 });
+        || (pieces.length !== 3 && pieces.length !== 4) || url.hash || [...url.searchParams.keys()].join(',') !== 'token' || !token) return new Response(null, { status: 400 });
       const windowId = [...this.imageTokens.entries()].find(([windowId, value]) => value === token && this.ports.isWindowAlive(windowId))?.[0];
-      if (windowId === undefined || !taskIdSchema.safeParse(pieces[1]).success || !taskIdSchema.safeParse(pieces[2]).success) return new Response(null, { status: 403 });
-      const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core('taskNotes.resolveFile', { taskId: pieces[1], attachmentId: pieces[2] }));
+      const content = pieces.length === 4;
+      const ownerId = pieces[content ? 2 : 1], attachmentId = pieces[content ? 3 : 2];
+      if (windowId === undefined || (content && pieces[1] !== 'project' && pieces[1] !== 'document')
+        || !taskIdSchema.safeParse(ownerId).success || !taskIdSchema.safeParse(attachmentId).success) return new Response(null, { status: 403 });
+      const lookup = content ? { owner: { kind: pieces[1], id: ownerId }, attachmentId } : { taskId: ownerId, attachmentId };
+      const parsed = resultSchema(resolvedAttachmentSchema).safeParse(await this.core(content ? 'projectContent.resolveFile' : 'taskNotes.resolveFile', lookup));
+      if (this.closing || this.imageTokens.get(windowId) !== token || !this.ports.isWindowAlive(windowId)) return new Response(null, { status: 403 });
       if (!parsed.success || !parsed.data.ok || !parsed.data.value.attachment.mediaType.startsWith('image/')) return new Response(null, { status: 404 });
       const { path: filename, attachment } = parsed.data.value;
       const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const info = await file.stat();
+        if (this.closing || this.imageTokens.get(windowId) !== token || !this.ports.isWindowAlive(windowId)) { await file.close(); return new Response(null, { status: 403 }); }
         if (!info.isFile() || info.size !== attachment.byteLength || info.size > ATTACHMENT_MAX_BYTES) { await file.close(); return new Response(null, { status: 404 }); }
         const body = Readable.toWeb(file.createReadStream({ autoClose: true }));
         return new Response(body as ReadableStream<Uint8Array>, { headers: { 'Content-Type': attachment.mediaType,

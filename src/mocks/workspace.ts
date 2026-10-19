@@ -19,8 +19,16 @@ import { attachmentLookupSchema, attachmentNameSchema, ATTACHMENT_MAX_BYTES, ext
   NOTE_MAX_ATTACHMENTS, saveTaskNoteSchema, taskNoteSchema } from '../contracts/task-notes';
 import type { Attachment, TaskNote, TaskNotesClient } from '../contracts/task-notes';
 import { detectAttachmentMediaType } from '../core/attachment-content';
+import { projectNoteSchema, projectDocumentSchema, createProjectDocumentSchema, getProjectNoteSchema, saveProjectNoteSchema,
+  updateProjectDocumentSchema, deleteProjectDocumentSchema, listProjectDocumentsSchema, normalizeDocumentQuery,
+  contentAttachmentLookupSchema, importContentAttachmentSchema } from '../contracts/project-content';
+import type { ProjectContentClient, ProjectNote, ProjectDocument, ProjectContent, ContentOwner, DocumentChangedEvent } from '../contracts/project-content';
+import { milestoneSchema, createMilestoneSchema, updateMilestoneSchema, setMilestoneTasksSchema, setMilestoneAchievedSchema,
+  deleteMilestoneSchema, listMilestonesSchema } from '../contracts/milestones';
+import type { Milestone, MilestonesClient, MilestoneChangedEvent } from '../contracts/milestones';
 
-export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient }
+export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
+  projectContent: ProjectContentClient; milestones: MilestonesClient }
 export interface MockWorkspaceOptions {
   initialTasks?: readonly Task[];
   initialProjects?: readonly Project[];
@@ -31,12 +39,15 @@ export interface MockWorkspaceOptions {
   timeZone?: () => string;
   initialRecurrenceUndo?: readonly Task[];
   initialNotes?: readonly TaskNote[];
+  initialProjectNotes?: readonly ProjectNote[];
+  initialDocuments?: readonly ProjectDocument[];
+  initialMilestones?: readonly Milestone[];
   initialAttachmentBytes?: Readonly<Record<string, Uint8Array>>;
   attachmentFiles?: readonly { originalName: string; bytes: Uint8Array }[];
   missingAttachmentIds?: readonly string[];
   cleanupPending?: boolean;
 }
-type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent;
+type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent;
 const clone = <T>(value: T): T => structuredClone(value);
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const invalid = <T>(field: string, message: string): Result<T> => reject({ code: 'VALIDATION_ERROR',
@@ -52,6 +63,9 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   const now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());
   const timeZone = options.timeZone ?? currentTimeZone;
   let notes = new Map<string, { markdown: string; attachments: Attachment[] }>();
+  let projectNotes = new Map<string, { markdown: string; attachments: Attachment[] }>();
+  let documents = new Map<string, ProjectDocument>();
+  let milestones = new Map<string, Milestone>();
   let attachmentBytes = new Map<string, Uint8Array>(Object.entries(options.initialAttachmentBytes ?? {}).map(([id, bytes]) => [id, new Uint8Array(bytes)]));
   let selections = new Map<string, { originalName: string; bytes: Uint8Array }>();
   const availableFiles = (options.attachmentFiles ?? []).map((file) => ({ originalName: attachmentNameSchema.parse(file.originalName), bytes: new Uint8Array(file.bytes) }));
@@ -93,6 +107,25 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     for (const asset of note.attachments) assetIds.add(asset.id);
     notes.set(note.taskId, { markdown: note.markdown, attachments: note.attachments });
   }
+  for (const candidate of options.initialProjectNotes ?? []) {
+    const note = projectNoteSchema.parse(candidate);
+    if (projectNotes.has(note.projectId) || projects.get(note.projectId)?.revision !== note.revision
+      || note.attachments.some((asset) => assetIds.has(asset.id))) throw new Error('Invalid mock project note.');
+    note.attachments.forEach((asset) => assetIds.add(asset.id));
+    projectNotes.set(note.projectId, { markdown: note.markdown, attachments: note.attachments });
+  }
+  for (const candidate of options.initialDocuments ?? []) {
+    const document = projectDocumentSchema.parse(candidate);
+    if (documents.has(document.id) || !projects.has(document.projectId) || document.attachments.some((asset) => assetIds.has(asset.id)))
+      throw new Error('Invalid mock document.');
+    document.attachments.forEach((asset) => assetIds.add(asset.id)); documents.set(document.id, document);
+  }
+  for (const candidate of options.initialMilestones ?? []) {
+    const milestone = milestoneSchema.parse(candidate);
+    if (milestones.has(milestone.id) || !projects.has(milestone.projectId)
+      || milestone.taskIds.some((taskId) => tasks.get(taskId)?.projectId !== milestone.projectId)) throw new Error('Invalid mock milestone.');
+    milestones.set(milestone.id, { ...milestone, taskIds: [...milestone.taskIds].sort() });
+  }
   const listeners = new Set<{ type: Event['type']; listener: (event: Event) => void }>();
   function subscribe<E extends Event>(type: E['type'], listener: (event: E) => void): () => void {
     const subscription = { type, listener: listener as (event: Event) => void };
@@ -114,13 +147,15 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
     if (!parsed.ok) return parsed;
     if (options.failure) return reject({ code: options.failure, writeOutcome: 'not_committed', message: '模拟核心或存储不可用。' });
-    const before = write ? { ...clone({ tasks, projects, lists, undo, notes }),
+    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones }),
       attachmentBytes: new Map(attachmentBytes), selections: new Map(selections) } : undefined;
     const events: Event[] = [];
     let result: Result<O>;
     try { result = operation(parsed.value, events); }
     catch { result = reject({ code: 'STORAGE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟存储不可用或修订号已达上限。' }); }
-    if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes; attachmentBytes = before.attachmentBytes; selections = before.selections; }
+    if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes;
+      projectNotes = before.projectNotes; documents = before.documents; milestones = before.milestones;
+      attachmentBytes = before.attachmentBytes; selections = before.selections; }
     if (result.ok && events.length) emit(events);
     return clone(result);
   }
@@ -198,6 +233,10 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const found = resolveLists(changed); if (!found.ok) return found;
     const revision = nextRevision(current.revision); const timestamp = now();
     touchLists(found.value, timestamp, events);
+    if (current.projectId !== organization.projectId) for (const milestone of milestones.values()) {
+      if (milestone.taskIds.includes(current.id)) saveMilestone(milestone, { ...milestone,
+        taskIds: milestone.taskIds.filter((taskId) => taskId !== current.id) }, 'membership', events, timestamp);
+    }
     const next = { ...current, ...organization, revision, updatedAt: timestamp, canUndoRecurrence: false };
     undo.delete(next.id);
     tasks.set(next.id, next);
@@ -216,7 +255,217 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       return saveTask(found.value, next.value, 'subtasks', events, timestamp);
     });
   }
-  return {
+  function findDocument(id: string, expectedRevision?: number): Result<ProjectDocument> {
+    const item = documents.get(id);
+    if (!item) return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档不存在。' });
+    if (expectedRevision !== undefined && expectedRevision !== item.revision) return reject({ code: 'DOCUMENT_CONFLICT', documentId: id,
+      expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '文档已发生变化，请重新读取。' });
+    return success(item);
+  }
+  function readContent(owner: ContentOwner, expectedRevision?: number): Result<ProjectContent> {
+    if (owner.kind === 'document') return findDocument(owner.id, expectedRevision);
+    const project = findProject(owner.id, expectedRevision); if (!project.ok) return project;
+    return success({ kind: 'project', projectId: owner.id, revision: project.value.revision,
+      ...(projectNotes.get(owner.id) ?? { markdown: '', attachments: [] }) });
+  }
+  function saveContent(current: ProjectContent, changes: { markdown?: string; title?: string; attachments?: Attachment[] },
+    events: Event[], reason: DocumentChangedEvent['reason'] = 'updated'): ProjectContent {
+    const next = { ...current, ...changes, revision: nextRevision(current.revision) };
+    const timestamp = now();
+    if (current.kind === 'project') {
+      const project = projects.get(current.projectId)!;
+      projects.set(project.id, { ...project, revision: next.revision, updatedAt: timestamp });
+      projectNotes.set(project.id, { markdown: next.markdown, attachments: next.attachments });
+      events.push({ type: 'project.changed', projectId: project.id, revision: next.revision, reason: 'notes' });
+    } else {
+      const document: ProjectDocument = { ...current, ...changes, revision: next.revision, updatedAt: timestamp };
+      documents.set(document.id, document);
+      events.push({ type: 'project-document.changed', documentId: document.id, projectId: document.projectId, revision: document.revision, reason });
+      return document;
+    }
+    return next;
+  }
+  function contentAsset(owner: ContentOwner, attachmentId: string, accessible = false): Result<Attachment> {
+    const content = readContent(owner); if (!content.ok) return content;
+    const asset = content.value.attachments.find((item) => item.id === attachmentId);
+    if (!asset) return reject({ code: 'CONTENT_ATTACHMENT_NOT_FOUND', owner, attachmentId, writeOutcome: 'not_committed', message: '此内容没有该附件。' });
+    if (accessible && (options.missingAttachmentIds?.includes(attachmentId) || !attachmentBytes.has(attachmentId)))
+      return reject({ code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟内部附件副本缺失。' });
+    return success(asset);
+  }
+  function hasAsset(attachmentId: string): boolean {
+    return [...notes.values(), ...projectNotes.values(), ...documents.values()].some((note) => note.attachments.some((asset) => asset.id === attachmentId));
+  }
+  function preview(asset: Result<Attachment>): Result<{ url: string; mediaType: Attachment['mediaType'] }> {
+    if (!asset.ok) return asset;
+    if (!asset.value.mediaType.startsWith('image/')) return reject({ code: 'ATTACHMENT_PREVIEW_UNAVAILABLE', writeOutcome: 'not_committed', message: '此格式不提供图片预览。' });
+    const bytes = attachmentBytes.get(asset.value.id)!; let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    return success({ url: 'data:' + asset.value.mediaType + ';base64,' + btoa(binary), mediaType: asset.value.mediaType });
+  }
+  async function importSelected<I extends { selectionId: string; attachmentId: string }, O>(schema: z.ZodType<I>, input: unknown,
+    apply: (value: I, asset: Attachment, events: Event[]) => Result<O>): Promise<Result<O>> {
+    const parsed = validate(schema, input); if (!parsed.ok) return parsed;
+    const selected = selections.get(parsed.value.selectionId);
+    if (!selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
+    const bytes = new Uint8Array(selected.bytes);
+    const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    return call(schema, parsed.value, true, (value, events) => {
+      if (selections.get(value.selectionId) !== selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
+      const asset: Attachment = { id: value.attachmentId, originalName: selected.originalName, byteLength: bytes.length,
+        mediaType: detectAttachmentMediaType(bytes), sha256, createdAt: now() };
+      const result = apply(value, asset, events);
+      if (result.ok) { attachmentBytes.set(asset.id, bytes); selections.delete(value.selectionId); }
+      return result;
+    });
+  }
+  function findMilestone(id: string, expectedRevision?: number): Result<Milestone> {
+    const item = milestones.get(id);
+    if (!item) return reject({ code: 'MILESTONE_NOT_FOUND', milestoneId: id, writeOutcome: 'not_committed', message: '里程碑不存在。' });
+    if (expectedRevision !== undefined && expectedRevision !== item.revision) return reject({ code: 'MILESTONE_CONFLICT', milestoneId: id,
+      expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '里程碑已发生变化，请重新读取。' });
+    return success(item);
+  }
+  function checkMilestoneTasks(projectId: string, taskIds: readonly string[]): Result<true> {
+    for (const taskId of taskIds) {
+      const found = findTask(taskId); if (!found.ok) return found;
+      if (found.value.projectId !== projectId) return invalid('taskIds', '只能关联同项目的父任务。');
+    }
+    return success(true);
+  }
+  function saveMilestone(current: Milestone, next: Milestone, reason: MilestoneChangedEvent['reason'], events: Event[], timestamp = now()): Result<Milestone> {
+    if (JSON.stringify(current) === JSON.stringify(next)) return success(current);
+    next = { ...next, revision: nextRevision(current.revision), updatedAt: timestamp };
+    milestones.set(next.id, next);
+    events.push({ type: 'milestone.changed', milestoneId: next.id, projectId: next.projectId, revision: next.revision, reason });
+    return success(next);
+  }
+  const client: WorkspaceClient = {
+    projectContent: {
+      getNote: (input) => call(getProjectNoteSchema, input, false, (value) => {
+        const content = readContent({ kind: 'project', id: value.projectId });
+        return content.ok ? success(projectNoteSchema.parse(content.value)) : content;
+      }),
+      saveNote: (input) => call(saveProjectNoteSchema, input, true, (value, events) => {
+        const owner: ContentOwner = { kind: 'project', id: value.projectId };
+        const current = readContent(owner, value.expectedRevision); if (!current.ok) return current;
+        for (const attachmentId of value.removeAttachmentIds) { const asset = contentAsset(owner, attachmentId); if (!asset.ok) return asset; }
+        let content = current.value;
+        if (content.markdown !== value.markdown || value.removeAttachmentIds.length) {
+          content = saveContent(content, { markdown: value.markdown,
+            attachments: content.attachments.filter((asset) => !value.removeAttachmentIds.includes(asset.id)) }, events);
+          value.removeAttachmentIds.forEach((attachmentId) => attachmentBytes.delete(attachmentId));
+        }
+        return success({ content, cleanupPending: Boolean(options.cleanupPending && value.removeAttachmentIds.length) });
+      }),
+      createDocument: (input) => call(createProjectDocumentSchema, input, true, (value, events) => {
+        if (documents.has(value.id)) return reject({ code: 'DOCUMENT_ALREADY_EXISTS', documentId: value.id, writeOutcome: 'not_committed', message: '文档 ID 已存在。' });
+        const project = findProject(value.projectId); if (!project.ok) return project;
+        const timestamp = now();
+        const document: ProjectDocument = { ...value, kind: 'document', attachments: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        documents.set(document.id, document);
+        events.push({ type: 'project-document.changed', documentId: document.id, projectId: document.projectId, revision: 1, reason: 'created' });
+        return success(document);
+      }),
+      getDocument: (input) => call(entityLookupSchema, input, false, (value) => findDocument(value.id)),
+      listDocuments: (input) => call(listProjectDocumentsSchema, input, false, (value) => {
+        const project = findProject(value.projectId); if (!project.ok) return project;
+        const rows = [...documents.values()].filter((document) => document.projectId === value.projectId
+          && normalizeDocumentQuery(document.title).includes(value.query)
+          && (!value.cursor || document.updatedAt < value.cursor.updatedAt || (document.updatedAt === value.cursor.updatedAt && document.id < value.cursor.id)))
+          .sort((a, b) => descending({ id: a.id, createdAt: a.updatedAt }, { id: b.id, createdAt: b.updatedAt }));
+        const items = rows.slice(0, value.limit).map(({ kind: _kind, markdown: _markdown, attachments: _attachments, ...summary }) => summary);
+        const last = items.at(-1);
+        return success({ items, nextCursor: rows.length > value.limit && last
+          ? { projectId: value.projectId, query: value.query, updatedAt: last.updatedAt, id: last.id } : null });
+      }),
+      updateDocument: (input) => call(updateProjectDocumentSchema, input, true, (value, events) => {
+        const found = findDocument(value.id, value.expectedRevision); if (!found.ok) return found;
+        const remove = value.changes.removeAttachmentIds ?? [];
+        for (const attachmentId of remove) { const asset = contentAsset({ kind: 'document', id: value.id }, attachmentId); if (!asset.ok) return asset; }
+        const title = value.changes.title ?? found.value.title, markdown = value.changes.markdown ?? found.value.markdown;
+        let content: ProjectContent = found.value;
+        if (title !== found.value.title || markdown !== content.markdown || remove.length) {
+          content = saveContent(content, { title, markdown, attachments: content.attachments.filter((asset) => !remove.includes(asset.id)) }, events);
+          remove.forEach((attachmentId) => attachmentBytes.delete(attachmentId));
+        }
+        return success({ content, cleanupPending: Boolean(options.cleanupPending && remove.length) });
+      }),
+      deleteDocument: (input) => call(deleteProjectDocumentSchema, input, true, (value, events) => {
+        const found = findDocument(value.id, value.expectedRevision); if (!found.ok) return found;
+        const revision = nextRevision(found.value.revision);
+        documents.delete(value.id); found.value.attachments.forEach((asset) => attachmentBytes.delete(asset.id));
+        events.push({ type: 'project-document.changed', documentId: value.id, projectId: found.value.projectId, revision, reason: 'deleted' });
+        return success({ id: value.id, projectId: found.value.projectId, cleanupPending: Boolean(options.cleanupPending && found.value.attachments.length) });
+      }),
+      chooseFiles: () => client.taskNotes.chooseFiles(),
+      importAttachment: (input) => importSelected(importContentAttachmentSchema, input, (value, asset, events) => {
+        const current = readContent(value.owner, value.expectedRevision); if (!current.ok) return current;
+        if (hasAsset(value.attachmentId)) return reject({ code: 'CONTENT_ATTACHMENT_ALREADY_EXISTS', owner: value.owner,
+          attachmentId: value.attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在。' });
+        if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CONTENT_ATTACHMENT_LIMIT', owner: value.owner,
+          writeOutcome: 'not_committed', message: '每篇最多 50 个附件。' });
+        const attachments = [...current.value.attachments, asset].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+        const content = saveContent(current.value, { attachments }, events, 'attachment');
+        return success({ content, cleanupPending: false });
+      }),
+      getPreview: (input) => call(contentAttachmentLookupSchema, input, false, (value) => preview(contentAsset(value.owner, value.attachmentId, true))),
+      revealAttachment: (input) => call(contentAttachmentLookupSchema, input, false, (value) => {
+        const asset = contentAsset(value.owner, value.attachmentId, true); return asset.ok ? success({ done: true as const }) : asset;
+      }),
+      exportAttachment: (input) => call(contentAttachmentLookupSchema, input, false, (value) => {
+        const asset = contentAsset(value.owner, value.attachmentId, true); return asset.ok ? success({ canceled: false }) : asset;
+      }),
+      openLink: (input) => client.taskNotes.openLink(input),
+      subscribe: (listener) => subscribe<DocumentChangedEvent>('project-document.changed', listener),
+    },
+    milestones: {
+      create: (input) => call(createMilestoneSchema, input, true, (value, events) => {
+        if (milestones.has(value.id)) return reject({ code: 'MILESTONE_ALREADY_EXISTS', milestoneId: value.id, writeOutcome: 'not_committed', message: '里程碑 ID 已存在。' });
+        const project = findProject(value.projectId); if (!project.ok) return project;
+        const checked = checkMilestoneTasks(value.projectId, value.taskIds); if (!checked.ok) return checked;
+        const timestamp = now();
+        const milestone: Milestone = { ...value, taskIds: [...value.taskIds].sort(), status: 'open', achievedAt: null,
+          revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        milestones.set(milestone.id, milestone);
+        events.push({ type: 'milestone.changed', milestoneId: milestone.id, projectId: milestone.projectId, revision: 1, reason: 'created' });
+        return success(milestone);
+      }),
+      get: (input) => call(entityLookupSchema, input, false, (value) => findMilestone(value.id)),
+      list: (input) => call(listMilestonesSchema, input, false, (value) => {
+        const project = findProject(value.projectId); if (!project.ok) return project;
+        const rows = [...milestones.values()].filter((milestone) => milestone.projectId === value.projectId
+          && (value.status === 'all' || milestone.status === value.status)
+          && (value.taskId === null || milestone.taskIds.includes(value.taskId))).sort(descending).filter((item) => afterCursor(item, value.cursor));
+        const items = rows.slice(0, value.limit); const last = items.at(-1);
+        return success({ items, nextCursor: rows.length > value.limit && last
+          ? { projectId: value.projectId, status: value.status, taskId: value.taskId, createdAt: last.createdAt, id: last.id } : null });
+      }),
+      update: (input) => call(updateMilestoneSchema, input, true, (value, events) => {
+        const found = findMilestone(value.id, value.expectedRevision); if (!found.ok) return found;
+        const changes = Object.fromEntries(Object.entries(value.changes).filter(([, entry]) => entry !== undefined));
+        return saveMilestone(found.value, { ...found.value, ...changes }, 'updated', events);
+      }),
+      setTasks: (input) => call(setMilestoneTasksSchema, input, true, (value, events) => {
+        const found = findMilestone(value.id, value.expectedRevision); if (!found.ok) return found;
+        const checked = checkMilestoneTasks(found.value.projectId, value.taskIds); if (!checked.ok) return checked;
+        return saveMilestone(found.value, { ...found.value, taskIds: [...value.taskIds].sort() }, 'membership', events);
+      }),
+      setAchieved: (input) => call(setMilestoneAchievedSchema, input, true, (value, events) => {
+        const found = findMilestone(value.id, value.expectedRevision); if (!found.ok) return found;
+        if ((found.value.status === 'achieved') === value.achieved) return found;
+        return saveMilestone(found.value, { ...found.value, ...(value.achieved
+          ? { status: 'achieved', achievedAt: now() } as const : { status: 'open', achievedAt: null } as const) },
+        value.achieved ? 'achieved' : 'reopened', events);
+      }),
+      delete: (input) => call(deleteMilestoneSchema, input, true, (value, events) => {
+        const found = findMilestone(value.id, value.expectedRevision); if (!found.ok) return found;
+        const revision = nextRevision(found.value.revision); milestones.delete(value.id);
+        events.push({ type: 'milestone.changed', milestoneId: value.id, projectId: found.value.projectId, revision, reason: 'deleted' });
+        return success({ id: value.id, projectId: found.value.projectId });
+      }),
+      subscribe: (listener) => subscribe<MilestoneChangedEvent>('milestone.changed', listener),
+    },
     taskNotes: {
       get: (input) => call(getTaskNoteSchema, input, false, (value) => readNote(value.taskId)),
       save: (input) => call(saveTaskNoteSchema, input, true, (value, events) => {
@@ -238,34 +487,18 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           return { selectionId, originalName: file.originalName, byteLength: file.bytes.length }; });
         return success({ canceled: !files.length, files });
       }),
-      importAttachment: async (input) => {
-        const parsed = validate(importAttachmentSchema, input); if (!parsed.ok) return parsed;
-        const selected = selections.get(parsed.value.selectionId);
-        if (!selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
-        const bytes = new Uint8Array(selected.bytes);
-        const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-        return call(importAttachmentSchema, parsed.value, true, (value, events) => {
-          if (selections.get(value.selectionId) !== selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
-          const task = findTask(value.taskId, value.expectedRevision); if (!task.ok) return task;
-          const current = readNote(value.taskId); if (!current.ok) return current;
-          if ([...notes.values()].some((note) => note.attachments.some((asset) => asset.id === value.attachmentId)))
-            return reject({ code: 'ATTACHMENT_ALREADY_EXISTS', taskId: value.taskId, attachmentId: value.attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在。' });
-          if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'ATTACHMENT_LIMIT', taskId: value.taskId, writeOutcome: 'not_committed', message: '每条备注最多 50 个附件。' });
-          const asset: Attachment = { id: value.attachmentId, originalName: selected.originalName, byteLength: bytes.length,
-            mediaType: detectAttachmentMediaType(bytes), sha256, createdAt: now() };
-          const attachments = [...current.value.attachments, asset].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-          notes.set(value.taskId, { markdown: current.value.markdown, attachments }); attachmentBytes.set(asset.id, bytes);
-          selections.delete(value.selectionId); touchNote(task.value, events);
-          const note = readNote(value.taskId); return note.ok ? success({ note: note.value, cleanupPending: false }) : note;
-        });
-      },
-      getPreview: (input) => call(attachmentLookupSchema, input, false, (value) => {
-        const asset = accessibleAttachment(value.taskId, value.attachmentId); if (!asset.ok) return asset;
-        if (!asset.value.mediaType.startsWith('image/')) return reject({ code: 'ATTACHMENT_PREVIEW_UNAVAILABLE', writeOutcome: 'not_committed', message: '此格式不提供图片预览。' });
-        const bytes = attachmentBytes.get(value.attachmentId)!; let binary = '';
-        for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-        return success({ url: 'data:' + asset.value.mediaType + ';base64,' + btoa(binary), mediaType: asset.value.mediaType });
+      importAttachment: (input) => importSelected(importAttachmentSchema, input, (value, asset, events) => {
+        const task = findTask(value.taskId, value.expectedRevision); if (!task.ok) return task;
+        const current = readNote(value.taskId); if (!current.ok) return current;
+        if (hasAsset(value.attachmentId)) return reject({ code: 'ATTACHMENT_ALREADY_EXISTS', taskId: value.taskId,
+          attachmentId: value.attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在。' });
+        if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'ATTACHMENT_LIMIT', taskId: value.taskId,
+          writeOutcome: 'not_committed', message: '每条备注最多 50 个附件。' });
+        const attachments = [...current.value.attachments, asset].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+        notes.set(value.taskId, { markdown: current.value.markdown, attachments }); touchNote(task.value, events);
+        const note = readNote(value.taskId); return note.ok ? success({ note: note.value, cleanupPending: false }) : note;
       }),
+      getPreview: (input) => call(attachmentLookupSchema, input, false, (value) => preview(accessibleAttachment(value.taskId, value.attachmentId))),
       revealAttachment: (input) => call(attachmentLookupSchema, input, false, (value) => {
         const asset = accessibleAttachment(value.taskId, value.attachmentId); return asset.ok ? success({ done: true as const }) : asset;
       }),
@@ -299,9 +532,11 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           const found = findProject(view.projectId); if (!found.ok) return found;
         }
         if (view.kind === 'list') { const found = findList(view.listId); if (!found.ok) return found; }
+        if (view.kind === 'milestone') { const found = findMilestone(view.milestoneId); if (!found.ok) return found; }
         const rows = [...tasks.values()].filter((task) => (status === 'all' || task.status === status)
           && (includeArchived || task.projectId === null || projects.get(task.projectId)!.status === 'active')
           && (view.kind === 'all' || (view.kind === 'list' ? task.listIds.includes(view.listId)
+            : view.kind === 'milestone' ? milestones.get(view.milestoneId)!.taskIds.includes(task.id)
             : task.projectId === view.projectId && (view.kind !== 'inbox' || task.listIds.length === 0))))
           .sort(descending).filter((task) => afterCursor(task, cursor));
         const items = rows.slice(0, limit); const last = items.at(-1);
@@ -353,6 +588,15 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       subscribe: (listener) => subscribe<TaskChangedEvent>('task.changed', listener),
     },
     projects: {
+      getOverview: (input) => call(entityLookupSchema, input, false, (value) => {
+        const project = findProject(value.id); if (!project.ok) return project;
+        const related = [...tasks.values()].filter((task) => task.projectId === value.id);
+        const completed = related.filter((task) => task.status === 'completed').length;
+        const goals = [...milestones.values()].filter((milestone) => milestone.projectId === value.id);
+        const achieved = goals.filter((milestone) => milestone.status === 'achieved').length;
+        return success({ projectId: value.id, tasks: { open: related.length - completed, completed, total: related.length },
+          milestones: { open: goals.length - achieved, achieved, total: goals.length } });
+      }),
       create: (input) => call(createProjectSchema, input, true, (value, events) => {
         if (projects.has(value.id)) return reject({ code: 'PROJECT_ALREADY_EXISTS', projectId: value.id, writeOutcome: 'not_committed', message: '项目 ID 已存在，请读取现有项目。' });
         const timestamp = now();
@@ -427,4 +671,5 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       subscribe: (listener) => subscribe<TaskListChangedEvent>('task-list.changed', listener),
     },
   };
+  return client;
 }

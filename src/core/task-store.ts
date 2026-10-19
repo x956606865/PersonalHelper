@@ -3,6 +3,11 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { TaskNotesStore } from './task-notes-store';
+import { ProjectContentStore } from './project-content-store';
+import { MilestoneStore } from './milestone-store';
+import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
+import type { DocumentChangedEvent } from '../contracts/project-content';
+import type { MilestoneChangedEvent, ProjectOverview } from '../contracts/milestones';
 import { migrateTaskDatabase, taskMigrations } from './task-migrations';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
@@ -23,7 +28,8 @@ import { setTaskRecurrenceSchema, undoRecurrenceCompletionSchema } from '../cont
 import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, currentTimeZone, recurrenceError } from './task-recurrence';
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
-type ChangeEvent = TaskChangedEvent | OrganizationEvent;
+type ChangeEvent = CoreChangeEvent;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent;
 
 interface TaskRow {
   id: string; title: string; revision: number; project_id: string | null;
@@ -75,17 +81,20 @@ function requireNextRevision(revision: number): void {
 /** Synchronous core service: construct and use only on the owning Worker thread. */
 export class TaskStore {
   readonly notes: TaskNotesStore;
+  readonly projectContent: ProjectContentStore;
+  readonly milestones: MilestoneStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
   private readonly onChanged: (event: TaskChangedEvent) => void;
   private readonly onOrganizationChanged: (event: OrganizationEvent) => void;
+  private readonly onResourceChanged: (event: ResourceEvent) => void;
   private closed = false;
   readonly sqliteVersion: string;
   readonly schemaVersion = taskMigrations.length;
 
   constructor(options: { databasePath: string; now?: () => string; timeZone?: () => string; onChanged?: (event: TaskChangedEvent) => void;
-    onOrganizationChanged?: (event: OrganizationEvent) => void }) {
+    onOrganizationChanged?: (event: OrganizationEvent) => void; onResourceChanged?: (event: ResourceEvent) => void }) {
     if (!path.isAbsolute(options.databasePath)) throw new Error('Task database path must be absolute.');
     mkdirSync(path.dirname(options.databasePath), { recursive: true });
     this.db = new Database(options.databasePath);
@@ -93,6 +102,12 @@ export class TaskStore {
     this.timeZone = options.timeZone ?? currentTimeZone;
     this.onChanged = options.onChanged ?? (() => {});
     this.onOrganizationChanged = options.onOrganizationChanged ?? (() => {});
+    this.onResourceChanged = options.onResourceChanged ?? (() => {});
+    const resources: ResourcePorts = { db: this.db, now: this.now,
+      findProject: (id, revision) => this.findProject(id, revision), findTask: (id, revision) => this.find(id, revision),
+      read: (work) => this.read(work), transaction: (work) => this.transaction(work) };
+    this.projectContent = new ProjectContentStore(resources);
+    this.milestones = new MilestoneStore(resources);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);
@@ -162,7 +177,11 @@ export class TaskStore {
     }
     // Never convert a committed write into a failed operation because notification delivery failed.
     if (result.ok) for (const event of events) {
-      try { if (event.type === 'task.changed') this.onChanged(event); else this.onOrganizationChanged(event); }
+      try {
+        if (event.type === 'task.changed') this.onChanged(event);
+        else if (event.type === 'project.changed' || event.type === 'task-list.changed') this.onOrganizationChanged(event);
+        else this.onResourceChanged(event);
+      }
       catch (error) { console.error('Task change notification failed:', error); }
     }
     return result;
@@ -224,15 +243,18 @@ export class TaskStore {
     if (view.kind === 'project' || view.kind === 'inbox') conditions.push('t.project_id IS @projectId');
     if (view.kind === 'inbox') conditions.push('NOT EXISTS (SELECT 1 FROM task_list_items i WHERE i.task_id = t.id)');
     if (view.kind === 'list') conditions.push('EXISTS (SELECT 1 FROM task_list_items i WHERE i.task_id = t.id AND i.list_id = @listId)');
+    if (view.kind === 'milestone') conditions.push('EXISTS (SELECT 1 FROM milestone_tasks m WHERE m.task_id = t.id AND m.milestone_id = @milestoneId)');
     return this.read(() => {
       if ((view.kind === 'project' || view.kind === 'inbox') && view.projectId !== null) {
         const project = this.findProject(view.projectId); if (!project.ok) return project;
       }
       if (view.kind === 'list') { const list = this.findList(view.listId); if (!list.ok) return list; }
+      if (view.kind === 'milestone') { const milestone = this.milestones.get({ id: view.milestoneId }); if (!milestone.ok) return milestone; }
       const rows = this.db.prepare(`SELECT t.* FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
         ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''} ORDER BY t.created_at DESC, t.id DESC LIMIT @limit`)
         .all({ cursorTime: cursor?.createdAt ?? null, cursorId: cursor?.id ?? null, limit: limit + 1,
-          projectId: view.kind === 'project' || view.kind === 'inbox' ? view.projectId : null, listId: view.kind === 'list' ? view.listId : null }) as TaskRow[];
+          projectId: view.kind === 'project' || view.kind === 'inbox' ? view.projectId : null, listId: view.kind === 'list' ? view.listId : null,
+          milestoneId: view.kind === 'milestone' ? view.milestoneId : null }) as TaskRow[];
       const items = this.taskRows(rows.slice(0, limit));
       const last = items.at(-1);
       return success({ items, nextCursor: rows.length > limit && last ? { filter: status, view, includeArchived, createdAt: last.createdAt, id: last.id } : null });
@@ -406,6 +428,7 @@ export class TaskStore {
     if (!changedLists.ok) return { result: changedLists };
     const timestamp = this.now();
     markWrite();
+    if (current.projectId !== next.projectId) this.milestones.unlinkTask(current.id, timestamp, events);
     // Remove old project memberships before changing project; the DB guards the invariant too.
     for (const listId of removed) this.db.prepare('DELETE FROM task_list_items WHERE task_id = ? AND list_id = ?').run(current.id, listId);
     const saved = this.db.prepare('UPDATE tasks SET project_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?')
@@ -502,6 +525,11 @@ export class TaskStore {
       events.push({ type: 'project.changed', projectId: id, revision: expectedRevision + 1, reason: archived ? 'archived' : 'restored' });
       return this.findProject(id);
     });
+  }
+
+  getProjectOverview(input: unknown): Result<ProjectOverview> {
+    const parsed = validate(entityLookupSchema, input); if (!parsed.ok) return parsed;
+    return this.milestones.overview(parsed.value.id);
   }
 
   createList(input: unknown): Result<TaskList> {

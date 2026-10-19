@@ -4,7 +4,7 @@ import type { Result } from './result';
 import { taskRecurrenceSchema, setTaskRecurrenceSchema, undoRecurrenceCompletionSchema } from './task-recurrence';
 import { instantSchema, taskDateSchema } from './task-dates';
 
-export const TASK_CONTRACT_VERSION = '0.5.0' as const;
+export const TASK_CONTRACT_VERSION = '0.6.0' as const;
 export const TASK_TITLE_MAX_CODE_POINTS = 500;
 const titleSchema = z.string().trim().min(1, '任务标题不能为空。')
   .refine((value) => [...value].length <= TASK_TITLE_MAX_CODE_POINTS, '任务标题最多 500 个 Unicode 码点。')
@@ -69,6 +69,7 @@ export const taskViewSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('inbox'), projectId: taskIdSchema.nullable() }),
   z.strictObject({ kind: z.literal('project'), projectId: taskIdSchema }),
   z.strictObject({ kind: z.literal('list'), listId: taskIdSchema }),
+  z.strictObject({ kind: z.literal('milestone'), milestoneId: taskIdSchema }),
 ]);
 export type TaskView = z.infer<typeof taskViewSchema>;
 // Keyset cursor binds the entire query, not page size. UI passes it unchanged.

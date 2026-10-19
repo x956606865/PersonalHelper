@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { TaskStore } from '../src/core/task-store';
 import { TaskAttachments } from '../src/core/task-attachments';
+import { AttachmentCoordinator } from '../src/core/attachment-coordinator';
+import { ProjectContentAttachments } from '../src/core/project-content-attachments';
+import { createProjectContentClient } from '../src/client/project-content-client';
 import { TaskCore } from '../src/main/task-core';
 import { TaskNotesHost } from '../src/main/task-notes-host';
 import { createTaskNotesClient } from '../src/client/task-notes-client';
@@ -17,6 +20,11 @@ import type { TestContext } from 'node:test';
 
 const id = '53000000-0000-4000-8000-000000000001';
 const assetId = '53000000-0000-4000-8000-000000000002';
+const projectId = '53000000-0000-4000-8000-000000000003';
+const documentId = '53000000-0000-4000-8000-000000000004';
+const documentAssetId = '53000000-0000-4000-8000-000000000005';
+const projectOwner = { kind: 'project', id: projectId } as const;
+const documentOwner = { kind: 'document', id: documentId } as const;
 const now = '2026-10-19T05:00:00.000Z';
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64');
 const take = <T>(result: Result<T>): T => { assert.ok(result.ok, JSON.stringify(result)); return result.value; };
@@ -24,7 +32,11 @@ const code = (result: Result<unknown>) => result.ok ? undefined : result.error.c
 async function hostSetup(t: TestContext) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'reipanel-notes-host-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const databasePath = path.join(dir, 'data', 'workspace.sqlite'); const store = new TaskStore({ databasePath, now: () => now }); t.after(() => store.close());
-  const files = new TaskAttachments(store.notes, path.join(dir, 'assets'), () => now); await files.initialize();
+  const coordinator = new AttachmentCoordinator(store.notes, path.join(dir, 'assets'), () => now); await coordinator.initialize();
+  const files = new TaskAttachments(store.notes, coordinator);
+  const contents = new ProjectContentAttachments(store.projectContent, coordinator);
+  take(store.createProject({ id: projectId, name: '原生能力项目' }));
+  take(contents.createDocument({ id: documentId, projectId, title: '原生能力文档' }));
   take(store.create({ id, title: '原生能力任务' }));
   const source = path.join(dir, '图片.png'); await writeFile(source, pixel);
   const destination = path.join(dir, 'export.png'); const reveals: string[] = [], links: string[] = [];
@@ -32,13 +44,21 @@ async function hostSetup(t: TestContext) {
   const host = new TaskNotesHost({
     request: async (operation, input) => {
       switch (operation) { case 'taskNotes.get': return files.get(input); case 'taskNotes.save': return files.save(input);
-        case 'taskNotes.importFile': return files.importFile(input); case 'taskNotes.resolveFile': return files.resolveFile(input); }
+        case 'taskNotes.importFile': return files.importFile(input); case 'taskNotes.resolveFile': return files.resolveFile(input);
+        case 'projectContent.getNote': return contents.getNote(input); case 'projectContent.saveNote': return contents.saveNote(input);
+        case 'projectContent.createDocument': return contents.createDocument(input); case 'projectContent.getDocument': return contents.getDocument(input);
+        case 'projectContent.listDocuments': return contents.listDocuments(input); case 'projectContent.updateDocument': return contents.updateDocument(input);
+        case 'projectContent.deleteDocument': return contents.deleteDocument(input);
+        case 'projectContent.importFile': return contents.importFile(input); case 'projectContent.resolveFile': return contents.resolveFile(input); }
     },
     chooseFiles: async () => selection, chooseExport: async () => exportPath, reveal: (file) => { reveals.push(file); },
     openLink: async (url) => { links.push(url); }, isWindowAlive: () => alive,
   }, path.join(dir, 'assets'), () => clock);
   const client = (windowId = 1) => createTaskNotesClient((operation, input) => host.request(windowId, operation, input));
-  return { dir, source, destination, store, files, host, client, reveals, links,
+  const contentClient = (windowId = 1) => createProjectContentClient({
+    invoke: (operation, input) => host.requestContent(windowId, operation, input), onChanged: () => () => {},
+  });
+  return { dir, source, destination, store, files, contents, host, client, contentClient, reveals, links,
     setSelection: (value: string[] | null) => { selection = value; }, setExport: (value: string | null) => { exportPath = value; },
     expire: () => { clock += 31 * 60 * 1000; }, closeWindow: () => { alive = false; host.releaseWindow(1); } };
 }
@@ -168,4 +188,100 @@ test('closing during the export chooser cancels later publication without waitin
   assert.deepEqual(take(await exporting), { canceled: true });
   await assert.rejects(readFile(destination), { code: 'ENOENT' });
   assert.equal((await fsPromises.readdir(dir)).some((name) => name.startsWith('.reipanel-export-')), false);
+});
+
+test('content imports share window-bound chooser grants with task notes and retain expiration and source checks', async (t) => {
+  const { host, client, contentClient, dir, expire, source } = await hostSetup(t);
+  const picked = take(await client().chooseFiles());
+  const input = { owner: projectOwner, expectedRevision: 1, attachmentId: assetId, selectionId: picked.files[0]!.selectionId };
+  assert.equal(JSON.stringify(picked).includes(dir), false);
+  assert.equal(code(await contentClient(2).importAttachment(input)), 'SELECTION_EXPIRED');
+  assert.equal(code(await host.requestContent(1, 'importAttachment', { ...input, sourcePath: '/etc/passwd' })), 'VALIDATION_ERROR');
+  const imported = take(await contentClient().importAttachment(input));
+  assert.equal(imported.content.kind, 'project'); assert.equal(imported.content.attachments[0]!.id, assetId);
+  assert.equal(code(await contentClient().importAttachment(input)), 'SELECTION_EXPIRED');
+  const selected = take(await contentClient().chooseFiles());
+  const documentInput = { owner: documentOwner, expectedRevision: 1, attachmentId: documentAssetId, selectionId: selected.files[0]!.selectionId };
+  expire(); assert.equal(code(await contentClient().importAttachment(documentInput)), 'SELECTION_EXPIRED');
+  const changed = take(await contentClient().chooseFiles()); await writeFile(source, 'changed');
+  assert.equal(code(await contentClient().importAttachment({ ...documentInput, selectionId: changed.files[0]!.selectionId })), 'FILE_CHANGED');
+  for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,hi'])
+    assert.equal(code(await contentClient().openLink({ url })), 'VALIDATION_ERROR');
+});
+
+test('content previews resolve the exact project or document owner and export bytes without leaking file paths', async (t) => {
+  const { host, contentClient, dir, destination, reveals } = await hostSetup(t);
+  const client = contentClient();
+  for (const [owner, attachmentId] of [[projectOwner, assetId], [documentOwner, documentAssetId]] as const) {
+    const chosen = take(await client.chooseFiles());
+    take(await client.importAttachment({ owner, attachmentId, expectedRevision: 1, selectionId: chosen.files[0]!.selectionId }));
+    const preview = take(await client.getPreview({ owner, attachmentId }));
+    assert.equal(preview.url.includes(dir), false);
+    assert.equal(new URL(preview.url).pathname, `/${owner.kind}/${owner.id}/${attachmentId}`);
+    const response = await host.imageResponse(new Request(preview.url));
+    assert.equal(response.status, 200); assert.deepEqual(Buffer.from(await response.arrayBuffer()), pixel);
+    assert.equal((await host.imageResponse(new Request(preview.url.replace(/token=.*/, 'token=guessed')))).status, 403);
+    const wrongOwner = preview.url.replace(`/${owner.kind}/${owner.id}/`, `/${owner.kind === 'project' ? 'document' : 'project'}/${owner.kind === 'project' ? documentId : projectId}/`);
+    assert.equal((await host.imageResponse(new Request(wrongOwner))).status, 404);
+  }
+  take(await client.revealAttachment({ owner: projectOwner, attachmentId: assetId })); assert.equal(reveals.length, 1);
+  take(await client.exportAttachment({ owner: documentOwner, attachmentId: documentAssetId })); assert.deepEqual(await readFile(destination), pixel);
+  const preview = take(await client.getPreview({ owner: documentOwner, attachmentId: documentAssetId }));
+  const removed = take(await client.deleteDocument({ id: documentId, expectedRevision: 2 })); assert.equal(removed.cleanupPending, false);
+  assert.equal((await host.imageResponse(new Request(preview.url))).status, 404);
+  const projectPreview = take(await client.getPreview({ owner: projectOwner, attachmentId: assetId }));
+  host.releaseWindow(1);
+  assert.equal((await host.imageResponse(new Request(projectPreview.url))).status, 403);
+});
+
+test('releasing a window while content preview resolution is pending revokes the image response', async (t) => {
+  const { host, contentClient, contents } = await hostSetup(t);
+  const client = contentClient(), chosen = take(await client.chooseFiles());
+  take(await client.importAttachment({ owner: projectOwner, attachmentId: assetId, expectedRevision: 1, selectionId: chosen.files[0]!.selectionId }));
+  const preview = take(await client.getPreview({ owner: projectOwner, attachmentId: assetId }));
+  let signal!: () => void, release!: () => void;
+  const reached = new Promise<void>((resolve) => { signal = resolve; });
+  const proceed = new Promise<void>((resolve) => { release = resolve; });
+  const resolve = contents.resolveFile.bind(contents);
+  t.mock.method(contents, 'resolveFile', async (input: unknown) => { signal(); await proceed; return resolve(input); });
+  const response = host.imageResponse(new Request(preview.url)); await reached;
+  host.releaseWindow(1); release();
+  assert.equal((await response).status, 403);
+});
+
+test('closing during a content export chooser cancels publication and revokes all content capabilities', async (t) => {
+  const { dir, contents, contentClient, destination } = await hostSetup(t);
+  const client = contentClient(), chosen = take(await client.chooseFiles());
+  take(await client.importAttachment({ owner: documentOwner, attachmentId: documentAssetId, expectedRevision: 1, selectionId: chosen.files[0]!.selectionId }));
+  let signal!: () => void, choose!: (value: string) => void;
+  const opened = new Promise<void>((resolve) => { signal = resolve; });
+  const choice = new Promise<string>((resolve) => { choose = resolve; });
+  const host = new TaskNotesHost({
+    request: async (_operation, input) => contents.resolveFile(input),
+    chooseFiles: async () => [], chooseExport: () => { signal(); return choice; },
+    reveal: () => {}, openLink: async () => {}, isWindowAlive: () => true,
+  }, path.join(dir, 'assets'));
+  const exporting = host.requestContent(1, 'exportAttachment', { owner: documentOwner, attachmentId: documentAssetId });
+  await opened; await host.close(); choose(destination);
+  assert.deepEqual(take(await exporting), { canceled: true });
+  assert.equal(code(await host.requestContent(1, 'chooseFiles', {})), 'CORE_UNAVAILABLE');
+  await assert.rejects(readFile(destination), { code: 'ENOENT' });
+  assert.equal((await fsPromises.readdir(dir)).some((name) => name.startsWith('.reipanel-export-')), false);
+});
+
+test('malformed or interrupted core replies preserve unknown write outcomes and unavailable reads', async () => {
+  for (const interrupted of [false, true]) {
+    const host = new TaskNotesHost({
+      request: async () => { if (interrupted) throw new Error('transport interrupted'); return { ok: true, value: {} }; },
+      chooseFiles: async () => [], chooseExport: async () => null,
+      reveal: () => {}, openLink: async () => {}, isWindowAlive: () => true,
+    }, path.resolve('.cache/project-attachments-unit'));
+    assert.equal(code(await host.requestContent(1, 'getNote', { projectId })), 'CORE_UNAVAILABLE');
+    assert.equal(code(await host.requestContent(1, 'saveNote', { projectId, expectedRevision: 1, markdown: 'write' })), 'OUTCOME_UNKNOWN');
+    assert.equal(code(await host.requestContent(1, 'createDocument', { id: documentId, projectId, title: 'write' })), 'OUTCOME_UNKNOWN');
+    assert.equal(code(await host.requestContent(1, 'updateDocument', { id: documentId, expectedRevision: 1, changes: { title: 'write' } })), 'OUTCOME_UNKNOWN');
+    assert.equal(code(await host.requestContent(1, 'deleteDocument', { id: documentId, expectedRevision: 1 })), 'OUTCOME_UNKNOWN');
+    assert.equal(code(await host.request(1, 'save', { taskId: id, expectedRevision: 1, markdown: 'write' })), 'OUTCOME_UNKNOWN');
+    await host.close();
+  }
 });
