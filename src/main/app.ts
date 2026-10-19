@@ -12,6 +12,7 @@ import { milestoneChannels, milestoneOperationSchema } from '../contracts/milest
 import { projectContentChannels, projectContentOperationSchema } from '../contracts/project-content-wire';
 import { calendarEventsChannels, calendarEventsOperationSchema } from '../contracts/calendar-events-wire';
 import { scheduleChannels, scheduleOperationSchema } from '../contracts/schedule-wire';
+import { holidayChannels, holidayOperationSchema } from '../contracts/holidays-wire';
 
 import { ATTACHMENT_SCHEME, TaskNotesHost } from './task-notes-host';
 import { NOTE_FIXTURE_PNG_BASE64 } from '../mocks/task-notes-fixtures';
@@ -130,7 +131,8 @@ if (!app.requestSingleInstanceLock()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
       }, onResourceChanged: (event) => {
-        const channel = event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
+        const channel = event.type === 'holidays.changed' ? holidayChannels.changed
+          : event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
           : event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
@@ -182,6 +184,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(milestoneChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
         return core?.request(operation, args[0]) ?? unavailable();
+      });
+    }
+    for (const operation of holidayOperationSchema.options) {
+      ipcMain.handle(holidayChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(`holidays.${operation}`, args[0]) ?? unavailable();
       });
     }
     for (const operation of scheduleOperationSchema.options) {

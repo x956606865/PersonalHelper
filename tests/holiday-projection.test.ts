@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { projectHolidays, missingHolidayYear, holidayYearsForRange } from '../src/core/holiday-projection';
-import { parseHolidayDataset, makeHolidayYear } from '../src/core/holiday-data';
+import { parseHolidayDataset, makeHolidayYear, holidayDatasetVersion } from '../src/core/holiday-data';
 import { holidaySeeds } from '../src/core/holiday-seeds';
 
 const query = (date: string) => ({ startDate: date, endDate: date });
 const seedRecords = holidaySeeds.map((seed) => makeHolidayYear(seed.data, 'bundled', seed.version, seed.verifiedAt));
 const read = (date: string, records = seedRecords) => projectHolidays(query(date), records).days[0]!;
+
+test('bundled version hashes describe the normalized data actually shipped', async () => {
+  for (const seed of holidaySeeds) assert.equal(await holidayDatasetVersion(seed.data), seed.version);
+});
 
 test('actual annual notices override weekday/weekend rules and preserve civil dates', () => {
   assert.deepEqual([read('2026-01-04').kind, read('2026-01-04').isWorkday, read('2026-01-04').name],

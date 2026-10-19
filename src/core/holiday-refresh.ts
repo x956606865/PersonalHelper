@@ -48,7 +48,6 @@ async function readBody(response: Response, signal: AbortSignal): Promise<unknow
   }
 }
 
-/** Network updates are separate from synchronous cache queries and coalesce by annual source. */
 export class HolidayRefresh {
   private readonly inFlight = new Map<number, { controller: AbortController; promise: Promise<Result<HolidayYearStatus>> }>();
   private readonly now: () => string;
@@ -119,7 +118,6 @@ export class HolidayRefresh {
     } finally { clearTimeout(timer); }
   }
 
-  /** The Worker awaits this before closing SQLite, so no pending network continuation can write later. */
   async close(): Promise<void> {
     this.closed = true;
     const running = [...this.inFlight.values()];

@@ -9,6 +9,8 @@ import type { CalendarQuery, CalendarSnapshot, ScheduleTask, ScheduleMilestone, 
 import type { ResourcePorts } from './project-resource-ports';
 import { projectCalendar, projectToday, scheduleUtcBounds } from './schedule-projection';
 import type { ScheduleSources } from './schedule-projection';
+import type { HolidayRepository } from './holiday-data';
+import { holidayYearsForRange } from './holiday-projection';
 
 interface SourceRow {
   id: string; project_id: string | null; title: string; revision: number; created_at: string; updated_at: string;
@@ -35,7 +37,7 @@ const taskDate = (row: TaskRow, role: 'planned' | 'due') => row[`${role}_kind`] 
     : { kind: 'datetime', instant: row[`${role}_instant`], timeZone: row[`${role}_time_zone`] };
 
 export class ScheduleStore {
-  constructor(private readonly ports: ResourcePorts) {}
+  constructor(private readonly ports: ResourcePorts, private readonly holidays: HolidayRepository) {}
 
   calendar(input: unknown): Result<CalendarSnapshot> {
     const parsed = validate(calendarQuerySchema, input); if (!parsed.ok) return parsed;
@@ -44,18 +46,24 @@ export class ScheduleStore {
       if (query.project.kind === 'project') {
         const project = this.ports.findProject(query.project.projectId); if (!project.ok) return project;
       }
-      return success(projectCalendar(this.sources(query, false), query));
+      const sources = this.sources(query, false);
+      return sources.ok ? success(projectCalendar(sources.value, query)) : sources;
     });
   }
 
   today(input: unknown): Result<TodaySnapshot> {
     const parsed = validate(todayQuerySchema, input); if (!parsed.ok) return parsed;
     const query = parsed.value;
-    return this.ports.read(() => success(projectToday(this.sources({ startDate: query.date, endDate: query.date,
-      timeZone: query.timeZone, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false }, true), query)));
+    return this.ports.read(() => {
+      const sources = this.sources({ startDate: query.date, endDate: query.date,
+        timeZone: query.timeZone, types: ['event', 'task', 'milestone', 'holiday'], project: { kind: 'all' }, includeArchived: false }, true);
+      return sources.ok ? success(projectToday(sources.value, query)) : sources;
+    });
   }
 
-  private sources(query: CalendarQuery, today: boolean): ScheduleSources {
+  private sources(query: CalendarQuery, today: boolean): Result<ScheduleSources> {
+    const holidays = this.holidays.readYears(query.types.includes('holiday') ? holidayYearsForRange(query) : []);
+    if (!holidays.ok) return holidays;
     const bounds = scheduleUtcBounds(query);
     const params = { startDate: query.startDate, endDate: query.endDate, startInstant: bounds.startInstant,
       endInstant: bounds.endInstant, projectId: query.project.kind === 'project' ? query.project.projectId : null };
@@ -124,6 +132,6 @@ export class ScheduleStore {
           ...(row.achieved_at === null ? { status: 'open', achievedAt: null } : { status: 'achieved', achievedAt: row.achieved_at }) });
       });
     }
-    return { tasks, events, milestones, projects: [...projects.values()] };
+    return success({ tasks, events, milestones, projects: [...projects.values()], holidays: holidays.value });
   }
 }

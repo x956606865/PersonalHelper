@@ -34,10 +34,15 @@ import { calendarQuerySchema, todayQuerySchema } from '../contracts/schedule';
 import type { ScheduleClient } from '../contracts/schedule';
 import { projectCalendar, projectToday, toScheduleTask, toScheduleMilestone } from '../core/schedule-projection';
 import type { ScheduleSources } from '../core/schedule-projection';
+import type { HolidaysClient } from '../contracts/holidays';
+import { holidayYearsForRange } from '../core/holiday-projection';
+import { createMockHolidays } from './holidays';
+import type { MockHolidaysOptions } from './holidays';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
-  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient }
+  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient }
 export interface MockWorkspaceOptions {
+  holidays?: MockHolidaysOptions;
   initialTasks?: readonly Task[];
   initialProjects?: readonly Project[];
   initialLists?: readonly TaskList[];
@@ -71,6 +76,11 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   if (!Number.isFinite(latency) || latency < 0 || latency > 60_000) throw new Error('Invalid mock latency.');
   const now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());
   const timeZone = options.timeZone ?? currentTimeZone;
+  const holidays = createMockHolidays({ ...options.holidays, now: options.holidays?.now ?? now,
+    latencyMs: options.holidays?.latencyMs ?? latency,
+    get failure() { return options.holidays?.failure ?? options.failure; },
+    get loadYear() { return options.holidays?.loadYear; },
+  });
   let notes = new Map<string, { markdown: string; attachments: Attachment[] }>();
   let projectNotes = new Map<string, { markdown: string; attachments: Attachment[] }>();
   let documents = new Map<string, ProjectDocument>();
@@ -379,23 +389,30 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     events.push({ type: 'calendar-event.changed', eventId: next.id, projectId: next.projectId, revision: next.revision, reason });
     return next;
   }
-  function scheduleSources(): ScheduleSources {
-    return { tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
+  function scheduleSources(query: { startDate: string; endDate: string }, includeHolidays = true): Result<ScheduleSources> {
+    const records = holidays.repository.readYears(includeHolidays ? holidayYearsForRange(query) : []);
+    if (!records.ok) return records;
+    return success({ holidays: records.value, tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
       milestones: [...milestones.values()].map(toScheduleMilestone),
-      events: [...calendarEvents.values()].map(({ markdown: _markdown, images: _images, ...summary }) => summary) };
+      events: [...calendarEvents.values()].map(({ markdown: _markdown, images: _images, ...summary }) => summary) });
   }
   const client: WorkspaceClient = {
+    holidays: holidays.client,
     schedule: {
       calendar: (input) => call(calendarQuerySchema, input, false, (value) => {
         if (value.project.kind === 'project') { const project = findProject(value.project.projectId); if (!project.ok) return project; }
-        return success(projectCalendar(scheduleSources(), value));
+        const sources = scheduleSources(value, value.types.includes('holiday'));
+        return sources.ok ? success(projectCalendar(sources.value, value)) : sources;
       }),
-      today: (input) => call(todayQuerySchema, input, false, (value) => success(projectToday(scheduleSources(), value))),
+      today: (input) => call(todayQuerySchema, input, false, (value) => {
+        const sources = scheduleSources({ startDate: value.date, endDate: value.date });
+        return sources.ok ? success(projectToday(sources.value, value)) : sources;
+      }),
       subscribe: (listener) => {
         const unsubscribers = [subscribe<TaskChangedEvent>('task.changed', listener),
           subscribe<ProjectChangedEvent>('project.changed', listener),
           subscribe<CalendarEventChangedEvent>('calendar-event.changed', listener),
-          subscribe<MilestoneChangedEvent>('milestone.changed', listener)];
+          subscribe<MilestoneChangedEvent>('milestone.changed', listener), holidays.client.subscribe(listener)];
         return () => { unsubscribers.forEach((unsubscribe) => unsubscribe()); };
       },
     },

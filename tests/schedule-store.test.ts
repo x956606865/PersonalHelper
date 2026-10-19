@@ -7,6 +7,9 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { TaskStore } from '../src/core/task-store';
 import { ScheduleStore } from '../src/core/schedule-store';
+import { HolidayStore } from '../src/core/holiday-store';
+import { holidayYearsForRange } from '../src/core/holiday-projection';
+import type { ResourcePorts } from '../src/core/project-resource-ports';
 import { createMockWorkspaceClient } from '../src/mocks/workspace';
 import type { CoreChangeEvent } from '../src/core/project-resource-ports';
 import type { Result } from '../src/contracts/result';
@@ -154,11 +157,12 @@ test('all source and project reads retain one SQLite snapshot while another conn
     }
   } });
   t.after(() => db.close());
-  const schedule = new ScheduleStore({ db, now: () => now,
+  const ports: ResourcePorts = { db, now: () => now,
     findProject: () => { throw new Error('No explicit project'); }, findTask: () => { throw new Error('No detail loading'); },
-    read: (work) => db.transaction(work)(), transaction: () => { throw new Error('No writes'); } });
+    read: (work) => db.transaction(work)(), transaction: () => { throw new Error('No writes'); } };
+  const schedule = new ScheduleStore(ports, new HolidayStore(ports));
   const calendar = take(schedule.calendar(calendarQuery));
-  assert.equal(changed, true); assert.equal(reads.length, 3);
+  assert.equal(changed, true); assert.equal(reads.length, 4);
   assert.deepEqual(calendar.entries.map((entry) => entry.kind === 'task' ? entry.task.title
     : entry.kind === 'event' ? entry.event.title : entry.milestone.title), ['旧日程', '旧任务', '旧目标']);
   assert.ok(calendar.entries.every((entry) => entry.project?.status === 'active' && entry.project.revision === 1));
@@ -201,7 +205,7 @@ for (const [startDate, endDate, zone, instants] of [
     time: { kind: 'timed', startInstant: instants[0], endInstant: instants.at(-1)!, timeZone: 'UTC' } }));
   const { markdown: _markdown, images: _images, ...summary } = event;
   const milestones = [toScheduleMilestone(take(store.milestones.create({ id: id(500), projectId: id(1), title: '目标', targetDate: startDate })))];
-  const sources = { tasks, events: [summary], milestones, projects: [take(store.getProject({ id: id(1) }))] };
+  const sources = { tasks, events: [summary], milestones, holidays: take(store.holidays.readYears(holidayYearsForRange({ startDate, endDate }))), projects: [take(store.getProject({ id: id(1) }))] };
   const calendar = calendarQuerySchema.parse({ startDate, endDate, timeZone: zone });
   const today = todayQuerySchema.parse({ date: startDate, timeZone: zone });
   assert.deepEqual(take(store.schedule.calendar(calendar)), projectCalendar(sources, calendar));

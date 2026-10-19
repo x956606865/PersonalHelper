@@ -3,6 +3,8 @@ import { createProjectContentClient } from '../client/project-content-client';
 import { createMilestonesClient } from '../client/milestones-client';
 import { createCalendarEventsClient } from '../client/calendar-events-client';
 import { createScheduleClient } from '../client/schedule-client';
+import { createHolidaysClient } from '../client/holidays-client';
+import { holidayChannels } from '../contracts/holidays-wire';
 import { scheduleChannels } from '../contracts/schedule-wire';
 import { calendarEventsChannels } from '../contracts/calendar-events-wire';
 import { projectContentChannels } from '../contracts/project-content-wire';
@@ -40,11 +42,15 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  holidays: createHolidaysClient({
+    invoke: (operation, input) => ipcRenderer.invoke(holidayChannels[operation], input),
+    onChanged: (listener) => onChanged(holidayChannels.changed, listener),
+  }),
   schedule: createScheduleClient({
     invoke: (operation, input) => ipcRenderer.invoke(scheduleChannels[operation], input),
     onChanged: (listener) => {
       const unsubscribe = [taskChannels.changed, organizationChannels.projectChanged,
-        calendarEventsChannels.changed, milestoneChannels.changed].map((channel) => onChanged(channel, listener));
+        calendarEventsChannels.changed, milestoneChannels.changed, holidayChannels.changed].map((channel) => onChanged(channel, listener));
       return () => { unsubscribe.forEach((off) => off()); };
     },
   }),

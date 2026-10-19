@@ -13,7 +13,6 @@ interface HolidayRow {
   updated_at: string | null; last_checked_at: string | null; last_error: HolidayRefreshError | null;
 }
 
-/** Owns only holiday cache rows; transactions and committed notifications use the shared core ports. */
 export class HolidayStore implements HolidayRepository {
   constructor(private readonly ports: ResourcePorts) {}
 
@@ -38,7 +37,6 @@ export class HolidayStore implements HolidayRepository {
       .run(status.year, data ? JSON.stringify(data) : null, status.origin, status.version, status.updatedAt, status.lastCheckedAt, status.lastError);
   }
 
-  /** Run after migration. Verified bundled data fills missing content without overwriting a downloaded revision. */
   seed(): Result<void> {
     return this.ports.transaction((markWrite) => {
       for (const seed of holidaySeeds) {

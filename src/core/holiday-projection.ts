@@ -13,7 +13,6 @@ export function holidayYearsForRange(query: HolidayQuery): number[] {
   for (let i = 0; i <= count; i++) holidayYearsForDate(first.add({ days: i }).toString()).forEach((year) => years.add(year));
   return [...years].sort((a, b) => a - b);
 }
-/** Inputs are owned snapshots. Ordinary dates require complete annual coverage; explicit records take precedence. */
 export function projectHolidays(input: HolidayQuery, records: readonly HolidayYearRecord[]): HolidaySnapshot {
   const query = holidayQuerySchema.parse(input), required = holidayYearsForRange(query);
   const byYear = new Map(records.map((record) => [record.status.year, record]));

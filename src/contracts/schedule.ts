@@ -6,10 +6,11 @@ import { projectSchema, projectChangedEventSchema } from './organization';
 import type { Result } from './result';
 import { civilDateSchema, timeZoneSchema } from './task-dates';
 import { taskSchema, taskChangedEventSchema } from './tasks';
+import { holidaySnapshotSchema, holidayChangedEventSchema } from './holidays';
 
-export const SCHEDULE_CONTRACT_VERSION = '0.1.0' as const;
+export const SCHEDULE_CONTRACT_VERSION = '0.2.0' as const;
 export const SCHEDULE_MAX_CALENDAR_DAYS = 62;
-export const scheduleKindSchema = z.enum(['event', 'task', 'milestone']);
+export const scheduleKindSchema = z.enum(['event', 'task', 'milestone', 'holiday']);
 export type ScheduleKind = z.infer<typeof scheduleKindSchema>;
 const typesSchema = z.array(scheduleKindSchema).refine((types) => new Set(types).size === types.length, '类型不能重复。');
 const calendarContext = { startDate: civilDateSchema, endDate: civilDateSchema, timeZone: timeZoneSchema,
@@ -21,7 +22,7 @@ const validRange = (value: { startDate: string; endDate: string }) => {
   return days >= 0 && days < SCHEDULE_MAX_CALENDAR_DAYS;
 };
 export const calendarQuerySchema = z.strictObject({ ...calendarContext,
-  types: typesSchema.default(['event', 'task', 'milestone']),
+  types: typesSchema.default(['event', 'task', 'milestone', 'holiday']),
   project: calendarProjectFilterSchema.default({ kind: 'all' }), includeArchived: z.boolean().default(false),
 }).refine(validRange, '日历范围必须按先后顺序包含 1 至 62 个民用日期。');
 export const todayQuerySchema = z.strictObject({ date: civilDateSchema, timeZone: timeZoneSchema });
@@ -67,8 +68,11 @@ export const todayMilestoneEntrySchema = z.strictObject({ milestone: scheduleMil
 export type TodayTaskEntry = z.infer<typeof todayTaskEntrySchema>;
 export type TodayMilestoneEntry = z.infer<typeof todayMilestoneEntrySchema>;
 
-export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entries: z.array(calendarEntrySchema) })
+export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entries: z.array(calendarEntrySchema), holidays: holidaySnapshotSchema.nullable() })
   .refine(validRange, '日历范围必须按先后顺序包含 1 至 62 个民用日期。')
+  .refine((snapshot) => snapshot.types.includes('holiday')
+    ? snapshot.holidays !== null && snapshot.holidays.startDate === snapshot.startDate && snapshot.holidays.endDate === snapshot.endDate
+    : snapshot.holidays === null, '节假日元数据必须与日期范围和类型筛选一致。')
   .refine((snapshot) => new Set(snapshot.entries.map((entry) => entry.key)).size === snapshot.entries.length
     && snapshot.entries.every((entry) => entry.date >= snapshot.startDate && entry.date <= snapshot.endDate
       && snapshot.types.includes(entry.kind) && (snapshot.includeArchived || entry.project?.status !== 'archived')
@@ -76,8 +80,9 @@ export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entri
         : entry.project?.id === snapshot.project.projectId))), '日历条目必须唯一且符合查询范围和筛选条件。');
 export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZone: timeZoneSchema,
   events: z.array(calendarEventEntrySchema), todayTasks: z.array(todayTaskEntrySchema), overdueTasks: z.array(todayTaskEntrySchema),
-  completedTasks: z.array(todayTaskEntrySchema), milestones: z.array(todayMilestoneEntrySchema),
+  completedTasks: z.array(todayTaskEntrySchema), milestones: z.array(todayMilestoneEntrySchema), holidays: holidaySnapshotSchema,
 }).refine((snapshot) => {
+  if (snapshot.holidays.startDate !== snapshot.date || snapshot.holidays.endDate !== snapshot.date) return false;
   const tasks = new Set<string>(), events = new Set<string>(), milestones = new Set<string>();
   for (const [entries, completed] of [[snapshot.todayTasks, false], [snapshot.overdueTasks, false], [snapshot.completedTasks, true]] as const) {
     for (const { task, project } of entries) {
@@ -99,7 +104,7 @@ export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZ
 export type CalendarSnapshot = z.infer<typeof calendarSnapshotSchema>;
 export type TodaySnapshot = z.infer<typeof todaySnapshotSchema>;
 export const scheduleChangedEventSchema = z.discriminatedUnion('type', [taskChangedEventSchema, projectChangedEventSchema,
-  calendarEventChangedEventSchema, milestoneChangedEventSchema]);
+  calendarEventChangedEventSchema, milestoneChangedEventSchema, holidayChangedEventSchema]);
 export type ScheduleChangedEvent = z.infer<typeof scheduleChangedEventSchema>;
 
 /** Full read-only snapshots. Subscribe before querying; any source invalidation warrants a refresh. */

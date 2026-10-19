@@ -8,8 +8,9 @@ import taskNotes from './schema/0005-task-notes.sql';
 import projectResources from './schema/0006-project-resources.sql';
 import calendarEvents from './schema/0007-calendar-events.sql';
 import scheduleIndexes from './schema/0008-schedule-indexes.sql';
+import holidays from './schema/0009-holidays.sql';
 
-export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes];
+export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays];
 const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
 
 /** Initial DDL, its checksum, and the version marker commit together. Never resets existing data. */

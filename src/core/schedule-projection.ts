@@ -4,8 +4,10 @@ import type { Milestone } from '../contracts/milestones';
 import type { Project } from '../contracts/organization';
 import type { TaskDate } from '../contracts/task-dates';
 import type { Task } from '../contracts/tasks';
-import type { CalendarEntry, CalendarEventEntry, CalendarQuery, CalendarSnapshot, ScheduleKind, ScheduleMilestone,
+import type { CalendarEntry, CalendarEventEntry, CalendarQuery, CalendarSnapshot, ScheduleMilestone,
   ScheduleTask, TodayQuery, TodaySnapshot, TodayTaskEntry } from '../contracts/schedule';
+import { projectHolidays } from './holiday-projection';
+import type { HolidayYearRecord } from './holiday-data';
 
 /** A single consistent snapshot of metadata; no details, history, generated recurrences or source calls. */
 export interface ScheduleSources {
@@ -13,6 +15,7 @@ export interface ScheduleSources {
   events: readonly CalendarEventSummary[];
   milestones: readonly ScheduleMilestone[];
   projects: readonly Project[];
+  holidays?: readonly HolidayYearRecord[];
 }
 export function toScheduleTask(task: Task): ScheduleTask {
   const { subtasks: _subtasks, listIds: _listIds, ...summary } = task;
@@ -103,7 +106,7 @@ function visible(project: Project | null, query: CalendarQuery): boolean {
     || (query.project.kind === 'unassigned' ? project === null : project?.id === query.project.projectId));
 }
 interface OrderedEntry { entry: CalendarEntry; time: Temporal.Instant | null; id: string }
-const kindOrder: Record<ScheduleKind, number> = { event: 0, task: 1, milestone: 2 };
+const kindOrder: Record<CalendarEntry['kind'], number> = { event: 0, task: 1, milestone: 2 };
 
 /** Query must already pass calendarQuerySchema. Iteration is bounded by the query's <=62 civil days. */
 export function projectCalendar(sources: ScheduleSources, query: CalendarQuery): CalendarSnapshot {
@@ -149,7 +152,8 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
   }
   ordered.sort((a, b) => compareText(a.entry.date, b.entry.date) || compareTime(a.time, b.time)
     || kindOrder[a.entry.kind] - kindOrder[b.entry.kind] || compareText(a.id, b.id));
-  return { ...query, entries: ordered.map((item) => item.entry) };
+  return { ...query, entries: ordered.map((item) => item.entry), holidays: query.types.includes('holiday')
+    ? projectHolidays({ startDate: query.startDate, endDate: query.endDate }, sources.holidays ?? []) : null };
 }
 
 const instantOnDate = (instant: string, date: Temporal.PlainDate, zone: string) =>
@@ -159,7 +163,8 @@ export function projectToday(sources: ScheduleSources, query: TodayQuery): Today
   const date = Temporal.PlainDate.from(query.date), projects = projectLookup(sources);
   const result: TodaySnapshot = { ...query, events: projectCalendar(sources, { startDate: query.date, endDate: query.date,
     timeZone: query.timeZone, types: ['event'], project: { kind: 'all' }, includeArchived: false }).entries as CalendarEventEntry[],
-  todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [] };
+  todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
+  holidays: projectHolidays({ startDate: query.date, endDate: query.date }, sources.holidays ?? []) };
   const today: { entry: TodayTaskEntry; role: DatedRole }[] = [], overdue: typeof today = [];
   for (const task of sources.tasks) {
     const project = projects(task.projectId);

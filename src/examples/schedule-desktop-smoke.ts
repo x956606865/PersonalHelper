@@ -27,7 +27,7 @@ export async function runScheduleDesktopSmoke(c: ScheduleBridge, testing: TaskSm
   let timer: ReturnType<typeof setTimeout> | undefined;
   const taskRevision = testing.run === 1 ? 2 : 5, projectRevision = testing.run === 1 ? 2 : 5;
   const resourceRevision = testing.run === 1 ? 2 : 3;
-  const seen = (type: ScheduleChangedEvent['type'], revision: number) => received.some((event) => event.type === type && event.revision === revision);
+  const seen = (type: ScheduleChangedEvent['type'], revision: number) => received.some((event) => event.type === type && 'revision' in event && event.revision === revision);
   const waitForChange = (type: ScheduleChangedEvent['type'], revision: number) => {
     if (seen(type, revision)) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
@@ -63,7 +63,7 @@ export async function runScheduleDesktopSmoke(c: ScheduleBridge, testing: TaskSm
     off = c.schedule.subscribe((event) => {
       const belongs = event.type === 'task.changed' ? event.taskId === taskId
         : event.type === 'project.changed' ? event.projectId === projectId
-          : event.type === 'calendar-event.changed' ? event.eventId === eventId : event.milestoneId === milestoneId;
+          : event.type === 'calendar-event.changed' ? event.eventId === eventId : event.type === 'milestone.changed' && event.milestoneId === milestoneId;
       if (belongs) { received.push(event); wake(); }
     });
     if (testing.role === 'observer') {

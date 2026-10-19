@@ -4,6 +4,7 @@ import { calendarQuerySchema, todayQuerySchema, calendarSnapshotSchema, todaySna
   scheduleTaskSchema, scheduleMilestoneSchema, scheduleChangedEventSchema } from '../src/contracts/schedule';
 import { validateScheduleInput, parseScheduleReply, validateScheduleCoreInput, parseScheduleCoreReply,
   scheduleOperationSchema, scheduleCoreOperationSchema, scheduleChannels } from '../src/contracts/schedule-wire';
+import { projectHolidays } from '../src/core/holiday-projection';
 
 const id = (n: number) => `91000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const date = '2026-10-19', now = `${date}T01:00:00.000Z`;
@@ -12,11 +13,12 @@ const task = { id: id(1), title: '任务', projectId: null, planned: { kind: 'da
   status: 'open' as const, completedAt: null, recurrence: null, canUndoRecurrence: false,
   revision: 1, createdAt: now, updatedAt: now };
 const entry = { kind: 'task' as const, key: `task:${id(1)}:${date}`, date, project: null, task, roles: ['planned' as const] };
-const calendar = { ...request, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false, entries: [entry] };
-const today = { date, timeZone: 'Asia/Shanghai', events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [] };
+const holidays = projectHolidays({ startDate: date, endDate: date }, []);
+const calendar = { ...request, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false, entries: [entry], holidays: null };
+const today = { date, timeZone: 'Asia/Shanghai', events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays };
 
 test('calendar requests normalize defaults, allow exactly 62 civil days, and distinguish omitted and empty types', () => {
-  assert.deepEqual(calendarQuerySchema.parse(request), { ...request, types: ['event', 'task', 'milestone'],
+  assert.deepEqual(calendarQuerySchema.parse(request), { ...request, types: ['event', 'task', 'milestone', 'holiday'],
     project: { kind: 'all' }, includeArchived: false });
   assert.deepEqual(calendarQuerySchema.parse({ ...request, types: [] }).types, []);
   assert.equal(calendarQuerySchema.safeParse({ ...request, startDate: '2026-01-01', endDate: '2026-03-03' }).success, true);
@@ -60,7 +62,7 @@ test('snapshot schemas reject mismatched identities, duplicate entries/sections,
   assert.equal(todaySnapshotSchema.safeParse({ ...today, todayTasks: [{ task: archivedEntry.task, project: archived }] }).success, false);
 });
 
-test('schedule wire exposes only two reads and reuses four existing invalidations', () => {
+test('schedule wire exposes only two reads and includes holiday invalidations', () => {
   assert.deepEqual(scheduleOperationSchema.options, ['calendar', 'today']);
   assert.deepEqual(scheduleCoreOperationSchema.options, ['schedule.calendar', 'schedule.today']);
   assert.equal(scheduleChannels.calendar, 'schedule:calendar');
@@ -77,6 +79,7 @@ test('schedule wire exposes only two reads and reuses four existing invalidation
     { type: 'project.changed', projectId: id(3), revision: 1, reason: 'archived' },
     { type: 'calendar-event.changed', eventId: id(2), projectId: null, revision: 1, reason: 'updated' },
     { type: 'milestone.changed', milestoneId: id(2), projectId: id(3), revision: 1, reason: 'achieved' },
+    { type: 'holidays.changed', year: 2026, reason: 'updated' },
   ]) assert.equal(scheduleChangedEventSchema.safeParse(event).success, true);
   assert.equal(scheduleChangedEventSchema.safeParse({ type: 'schedule.changed' }).success, false);
 });

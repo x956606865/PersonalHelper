@@ -3,6 +3,7 @@ import { mkdir, copyFile, rm } from 'node:fs/promises';
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/renderer', { recursive: true });
+await mkdir('dist/third-party', { recursive: true });
 await Promise.all([
   build({
     entryPoints: {
@@ -23,6 +24,7 @@ await Promise.all([
     jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     sourcemap: true,
   }),
+  copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),
   copyFile('src/renderer/spike.html', 'dist/renderer/spike.html'),
 ]);

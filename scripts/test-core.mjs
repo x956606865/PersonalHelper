@@ -3,6 +3,10 @@ import { spawn } from 'node:child_process';
 import electron from 'electron';
 
 await build({ entryPoints: {
+  'holiday-store.test': 'tests/holiday-store.test.ts', 'holiday-refresh.test': 'tests/holiday-refresh.test.ts',
+  'holiday-integration.test': 'tests/holiday-integration.test.ts', 'holiday-worker': 'tests/fixtures/holiday-worker.ts',
+  'holiday-fault-worker': 'tests/fixtures/holiday-fault-worker.ts',
+  'holiday-http-worker': 'tests/fixtures/holiday-http-worker.ts',
   'schedule-integration.test': 'tests/schedule-integration.test.ts', 'schedule-parity.test': 'tests/schedule-parity.test.ts',
   'schedule-store.test': 'tests/schedule-store.test.ts', 'schedule-schema.test': 'tests/schedule-schema.test.ts',
   'schedule-parity-worker': 'tests/fixtures/schedule-parity-worker.ts',
@@ -17,12 +21,12 @@ await build({ entryPoints: {
   'project-content-store.test': 'tests/project-content-store.test.ts', 'milestone-store.test': 'tests/milestone-store.test.ts',
   'project-resource-integration.test': 'tests/project-resource-integration.test.ts', 'project-resource-parity.test': 'tests/project-resource-parity.test.ts',
   'project-content-attachments.test': 'tests/project-content-attachments.test.ts',
-  'core.test': 'tests/core.test.ts', 'tasks-worker': 'src/core/tasks-worker.ts', 'fault-worker': 'tests/fixtures/fault-worker.ts',
+  'core.test': 'tests/core.test.ts', 'tasks-worker': 'tests/fixtures/offline-tasks-worker.ts', 'fault-worker': 'tests/fixtures/fault-worker.ts',
   'task-notes.test': 'tests/task-notes.test.ts', 'task-notes-host.test': 'tests/task-notes-host.test.ts',
   'organization.test': 'tests/organization.test.ts', 'subtasks.test': 'tests/subtasks.test.ts', 'recurrence.test': 'tests/recurrence.test.ts',
 }, outdir: '.cache/core-tests', outExtension: { '.js': '.cjs' }, loader: { '.sql': 'text' },
 bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['better-sqlite3'] });
-const child = spawn(electron, ['--test', '.cache/core-tests/schedule-integration.test.cjs', '.cache/core-tests/schedule-parity.test.cjs', '.cache/core-tests/schedule-store.test.cjs', '.cache/core-tests/schedule-schema.test.cjs', '.cache/core-tests/calendar-event-integration.test.cjs', '.cache/core-tests/calendar-event-store.test.cjs', '.cache/core-tests/calendar-event-images.test.cjs', '.cache/core-tests/calendar-event-host.test.cjs', '.cache/core-tests/calendar-event-parity.test.cjs', '.cache/core-tests/calendar-event-schema.test.cjs', '.cache/core-tests/project-content-store.test.cjs', '.cache/core-tests/milestone-store.test.cjs', '.cache/core-tests/project-resource-integration.test.cjs', '.cache/core-tests/project-resource-parity.test.cjs', '.cache/core-tests/project-content-attachments.test.cjs', '.cache/core-tests/project-resource-schema.test.cjs', '.cache/core-tests/core.test.cjs', '.cache/core-tests/organization.test.cjs', '.cache/core-tests/subtasks.test.cjs', '.cache/core-tests/recurrence.test.cjs', '.cache/core-tests/task-notes.test.cjs', '.cache/core-tests/task-notes-host.test.cjs'], {
+const child = spawn(electron, ['--test', '.cache/core-tests/holiday-store.test.cjs', '.cache/core-tests/holiday-refresh.test.cjs', '.cache/core-tests/holiday-integration.test.cjs', '.cache/core-tests/schedule-integration.test.cjs', '.cache/core-tests/schedule-parity.test.cjs', '.cache/core-tests/schedule-store.test.cjs', '.cache/core-tests/schedule-schema.test.cjs', '.cache/core-tests/calendar-event-integration.test.cjs', '.cache/core-tests/calendar-event-store.test.cjs', '.cache/core-tests/calendar-event-images.test.cjs', '.cache/core-tests/calendar-event-host.test.cjs', '.cache/core-tests/calendar-event-parity.test.cjs', '.cache/core-tests/calendar-event-schema.test.cjs', '.cache/core-tests/project-content-store.test.cjs', '.cache/core-tests/milestone-store.test.cjs', '.cache/core-tests/project-resource-integration.test.cjs', '.cache/core-tests/project-resource-parity.test.cjs', '.cache/core-tests/project-content-attachments.test.cjs', '.cache/core-tests/project-resource-schema.test.cjs', '.cache/core-tests/core.test.cjs', '.cache/core-tests/organization.test.cjs', '.cache/core-tests/subtasks.test.cjs', '.cache/core-tests/recurrence.test.cjs', '.cache/core-tests/task-notes.test.cjs', '.cache/core-tests/task-notes-host.test.cjs'], {
   stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
 });
 child.once('error', (error) => { console.error(error); process.exitCode = 1; });

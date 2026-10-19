@@ -7,6 +7,7 @@ import { ProjectContentStore } from './project-content-store';
 import { MilestoneStore } from './milestone-store';
 import { CalendarEventStore } from './calendar-event-store';
 import { ScheduleStore } from './schedule-store';
+import { HolidayStore } from './holiday-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
@@ -89,6 +90,7 @@ export class TaskStore {
   readonly milestones: MilestoneStore;
   readonly calendarEvents: CalendarEventStore;
   readonly schedule: ScheduleStore;
+  readonly holidays: HolidayStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -115,7 +117,8 @@ export class TaskStore {
     this.projectContent = new ProjectContentStore(resources);
     this.milestones = new MilestoneStore(resources);
     this.calendarEvents = new CalendarEventStore(resources);
-    this.schedule = new ScheduleStore(resources);
+    this.holidays = new HolidayStore(resources);
+    this.schedule = new ScheduleStore(resources, this.holidays);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);
@@ -125,6 +128,8 @@ export class TaskStore {
       migrateTaskDatabase(this.db);
       if (this.db.pragma('journal_mode = WAL', { simple: true }) !== 'wal') throw new Error('WAL_UNAVAILABLE');
       this.db.pragma('synchronous = FULL');
+      const seeded = this.holidays.seed();
+      if (!seeded.ok) throw new Error('HOLIDAY_SEED_FAILED');
       this.sqliteVersion = (this.db.prepare('SELECT sqlite_version() AS version').get() as { version: string }).version;
     } catch (error) { this.db.close(); throw error; }
   }

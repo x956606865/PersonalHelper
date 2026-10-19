@@ -56,7 +56,7 @@ for (const backend of ['Mock', 'Worker'] as const) {
   test(`${backend} schedule groups current sources, applies filters and reuses source revisions`, async (t) => {
     const c = await make(t, backend);
     const changes: ScheduleChangedEvent[] = [];
-    const off = c.schedule.subscribe((event) => changes.push(event)); t.after(off);
+    const off = c.schedule.subscribe((event) => { if (event.type !== 'holidays.changed') changes.push(event); }); t.after(off);
     let project = take(await c.projects.create({ id: id(1), name: '聚合项目' }));
     take(await c.projects.create({ id: id(2), name: '移入项目' }));
     let current = take(await c.tasks.create({ id: id(10), projectId: project.id, title: '今日优先', planned: day(previous), due: day(date) }));

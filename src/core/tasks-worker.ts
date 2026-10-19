@@ -1,5 +1,6 @@
 import { parentPort, workerData, threadId } from 'node:worker_threads';
 import { TaskStore } from './task-store';
+import { HolidayRefresh } from './holiday-refresh';
 import { TaskAttachments } from './task-attachments';
 import { AttachmentCoordinator } from './attachment-coordinator';
 import { ProjectContentAttachments } from './project-content-attachments';
@@ -20,11 +21,16 @@ try {
   const content = new ProjectContentAttachments(store.projectContent, files);
   const calendar = new CalendarEventImages(store.calendarEvents, files);
   await files.initialize();
+  const holidays = new HolidayRefresh(store.holidays);
   let closing = false;
   port.on('message', (raw: unknown) => {
     if (raw && typeof raw === 'object' && Object.keys(raw).length === 1 && 'kind' in raw && raw.kind === 'close') {
       closing = true;
-      void files.drain().then(() => { store.close(); port.close(); }); return;
+      void Promise.all([files.drain(), holidays.close()]).then(() => {
+        store.close(); port.close();
+        // Fetch may retain connection handles after abort. All writes have drained and SQLite is closed.
+        process.exit(0);
+      }); return;
     }
     if (closing) return;
     const request = taskRequestSchema.safeParse(raw);
@@ -33,6 +39,8 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'holidays.query': return store.holidays.query(input);
+        case 'holidays.refresh': return holidays.refresh(input);
         case 'schedule.calendar': return store.schedule.calendar(input);
         case 'schedule.today': return store.schedule.today(input);
         case 'calendarEvents.create': return calendar.create(input);
@@ -90,11 +98,12 @@ try {
         case 'taskLists.delete': return store.deleteList(input);
       }
     })();
-    void Promise.resolve(result).then((reply) => port.postMessage({ kind: 'response', requestId, result: reply }))
+    void Promise.resolve(result).then((reply) => { if (!closing) port.postMessage({ kind: 'response', requestId, result: reply }); })
       .catch((error) => { console.error('Task request failed:', error); port.postMessage({ kind: 'failed' }); port.close(); });
   });
   port.postMessage({ kind: 'ready', info: { databasePath, schemaVersion: store.schemaVersion,
     sqliteVersion: store.sqliteVersion, threadId, journalMode: 'wal' } });
+  void holidays.refreshDue(new Date().getFullYear()).catch((error) => { console.error('Holiday startup refresh failed:', error); });
 } catch (error) {
   console.error('Task core initialization failed:', error);
   port.postMessage({ kind: 'failed' });

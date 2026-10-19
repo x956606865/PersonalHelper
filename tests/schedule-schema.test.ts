@@ -3,6 +3,8 @@ import test from 'node:test';
 import Database from 'better-sqlite3';
 import { migrateTaskDatabase, taskMigrations } from '../src/core/task-migrations';
 import { ScheduleStore } from '../src/core/schedule-store';
+import { HolidayStore } from '../src/core/holiday-store';
+import type { ResourcePorts } from '../src/core/project-resource-ports';
 
 const id = (n: number) => `96000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const date = '2026-10-19', now = `${date}T09:00:00.000Z`;
@@ -21,12 +23,12 @@ test('migration eight preserves schema-seven source data and checksums, remains 
     const history = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     const tables = ['tasks', 'projects', 'calendar_events', 'milestones'];
     const original = tables.map((table) => db.prepare(`SELECT * FROM ${table}`).all());
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 8));
     assert.equal(db.pragma('user_version', { simple: true }), 8);
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version <= 7 ORDER BY version').all(), history);
     assert.deepEqual(tables.map((table) => db.prepare(`SELECT * FROM ${table}`).all()), original);
     const migrated = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
-    migrateTaskDatabase(db); assert.deepEqual(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all(), migrated);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 8)); assert.deepEqual(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all(), migrated);
     db.prepare('UPDATE tasks SET due_date=?,revision=revision+1 WHERE id=?').run('2026-10-20', id(10));
     assert.deepEqual(db.prepare('SELECT due_date,revision FROM tasks WHERE id=?').get(id(10)), { due_date: '2026-10-20', revision: 2 });
     assert.throws(() => migrateTaskDatabase(db, [...taskMigrations.slice(0, 7), taskMigrations[7]! + '\n-- changed']), /CHECKSUM/);
@@ -44,9 +46,10 @@ test('actual bounded source queries use the date, overlap and completion indexes
         return statement.all(params);
       } };
     } } as Database.Database;
-    const schedule = new ScheduleStore({ db: observed, now: () => now,
+    const ports: ResourcePorts = { db, now: () => now,
       findProject: () => { throw new Error('Unused'); }, findTask: () => { throw new Error('Unused'); },
-      read: (work) => db.transaction(work)(), transaction: () => { throw new Error('No writes'); } });
+      read: (work) => db.transaction(work)(), transaction: () => { throw new Error('No writes'); } };
+    const schedule = new ScheduleStore({ ...ports, db: observed }, new HolidayStore(ports));
     assert.equal(schedule.calendar({ startDate: date, endDate: date, timeZone: 'UTC' }).ok, true);
     for (const name of ['tasks_schedule_planned_date', 'tasks_schedule_due_date', 'tasks_schedule_planned_instant', 'tasks_schedule_due_instant'])
       assert.ok(plans[0]!.some((line) => line.includes(name)), name);

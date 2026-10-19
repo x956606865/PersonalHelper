@@ -21,7 +21,8 @@ test('shared schedule reads source edits, ordinary completion and undo without c
   const { schedule, projects, tasks, calendarEvents, milestones } = workspace;
   const changes: ScheduleChangedEvent[] = [];
   const unsubscribe = schedule.subscribe((event) => changes.push(event));
-  assert.deepEqual(take(await schedule.today(query)), { ...query, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [] });
+  assert.deepEqual(take(await schedule.today(query)), { ...query, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
+    holidays: take(await workspace.holidays.query({ startDate: date, endDate: date })) });
   const project = take(await projects.create({ id: id(1), name: '发布' }));
   let task = take(await tasks.create({ id: id(2), projectId: project.id, title: '待办', planned: day }));
   let event = take(await calendarEvents.create({ id: id(3), projectId: project.id, title: '日程',
@@ -80,7 +81,8 @@ test('moving, renaming, archiving and restoring projects invalidate all views; u
   second = take(await projects.update({ id: second.id, expectedRevision: second.revision, changes: { name: '已改名' } }));
   assert.ok(take(await schedule.calendar(calendarQuery)).entries.every((entry) => entry.project?.name === '已改名'));
   second = take(await projects.setArchived({ id: second.id, expectedRevision: second.revision, archived: true }));
-  assert.deepEqual(take(await schedule.today(query)), { ...query, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [] });
+  assert.deepEqual(take(await schedule.today(query)), { ...query, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
+    holidays: take(await workspace.holidays.query({ startDate: date, endDate: date })) });
   assert.deepEqual(take(await schedule.calendar(calendarQuery)).entries, []);
   assert.equal(take(await schedule.calendar({ ...calendarQuery, includeArchived: true })).entries.length, 3);
   second = take(await projects.setArchived({ id: second.id, expectedRevision: second.revision, archived: false }));
