@@ -1,0 +1,102 @@
+import { Temporal } from '@js-temporal/polyfill';
+import { z } from 'zod';
+import { calendarEventSummarySchema, calendarProjectFilterSchema, calendarEventChangedEventSchema } from './calendar-events';
+import { milestoneSchema, milestoneChangedEventSchema } from './milestones';
+import { projectSchema, projectChangedEventSchema } from './organization';
+import type { Result } from './result';
+import { civilDateSchema, timeZoneSchema } from './task-dates';
+import { taskSchema, taskChangedEventSchema } from './tasks';
+
+export const SCHEDULE_CONTRACT_VERSION = '0.1.0' as const;
+export const SCHEDULE_MAX_CALENDAR_DAYS = 62;
+export const scheduleKindSchema = z.enum(['event', 'task', 'milestone']);
+export type ScheduleKind = z.infer<typeof scheduleKindSchema>;
+const typesSchema = z.array(scheduleKindSchema).refine((types) => new Set(types).size === types.length, '类型不能重复。');
+const calendarContext = { startDate: civilDateSchema, endDate: civilDateSchema, timeZone: timeZoneSchema,
+  types: typesSchema, project: calendarProjectFilterSchema, includeArchived: z.boolean() };
+const validRange = (value: { startDate: string; endDate: string }) => {
+  // Refinements can still run after a constituent date failed its own refinement.
+  if (!civilDateSchema.safeParse(value.startDate).success || !civilDateSchema.safeParse(value.endDate).success) return false;
+  const days = Temporal.PlainDate.from(value.startDate).until(value.endDate).days;
+  return days >= 0 && days < SCHEDULE_MAX_CALENDAR_DAYS;
+};
+export const calendarQuerySchema = z.strictObject({ ...calendarContext,
+  types: typesSchema.default(['event', 'task', 'milestone']),
+  project: calendarProjectFilterSchema.default({ kind: 'all' }), includeArchived: z.boolean().default(false),
+}).refine(validRange, '日历范围必须按先后顺序包含 1 至 62 个民用日期。');
+export const todayQuerySchema = z.strictObject({ date: civilDateSchema, timeZone: timeZoneSchema });
+export type CalendarQuery = z.infer<typeof calendarQuerySchema>;
+export type TodayQuery = z.infer<typeof todayQuerySchema>;
+export type CalendarQueryInput = z.input<typeof calendarQuerySchema>;
+export type TodayQueryInput = z.input<typeof todayQuerySchema>;
+
+// Keep source field validation, while excluding detail-only relationships.
+export const scheduleTaskSchema = z.discriminatedUnion('status', [
+  taskSchema.options[0].omit({ subtasks: true, listIds: true }),
+  taskSchema.options[1].omit({ subtasks: true, listIds: true }),
+]).refine((task) => !task.canUndoRecurrence || task.recurrence !== null, '只有重复任务可以撤销本期完成。');
+export const scheduleMilestoneSchema = z.discriminatedUnion('status', [
+  milestoneSchema.options[0].omit({ taskIds: true }), milestoneSchema.options[1].omit({ taskIds: true }),
+]);
+export type ScheduleTask = z.infer<typeof scheduleTaskSchema>;
+export type ScheduleMilestone = z.infer<typeof scheduleMilestoneSchema>;
+
+const entryFields = { key: z.string(), date: civilDateSchema, project: projectSchema.nullable() };
+const sourceMatchesProject = (source: { projectId: string | null }, project: { id: string } | null) => source.projectId === (project?.id ?? null);
+export const calendarEventEntrySchema = z.strictObject({ ...entryFields, kind: z.literal('event'), event: calendarEventSummarySchema })
+  .refine((entry) => entry.key === `event:${entry.event.id}:${entry.date}` && sourceMatchesProject(entry.event, entry.project),
+    '日程条目的来源、项目和键必须一致。');
+const rolesSchema = z.array(z.enum(['planned', 'due'])).min(1).max(2)
+  .refine((roles) => roles.length === 1 || (roles[0] === 'planned' && roles[1] === 'due'), '任务角色必须唯一，按计划、截止排列。');
+export const calendarTaskEntrySchema = z.strictObject({ ...entryFields, kind: z.literal('task'), task: scheduleTaskSchema, roles: rolesSchema })
+  .refine((entry) => entry.key === `task:${entry.task.id}:${entry.date}` && sourceMatchesProject(entry.task, entry.project)
+    && entry.roles.every((role) => entry.task[role] !== null), '任务条目的来源、角色、项目和键必须一致。');
+export const calendarMilestoneEntrySchema = z.strictObject({ ...entryFields, kind: z.literal('milestone'),
+  project: projectSchema, milestone: scheduleMilestoneSchema })
+  .refine((entry) => entry.key === `milestone:${entry.milestone.id}:${entry.date}`
+    && sourceMatchesProject(entry.milestone, entry.project) && entry.milestone.targetDate === entry.date,
+  '里程碑条目的目标日期、来源、项目和键必须一致。');
+export const calendarEntrySchema = z.discriminatedUnion('kind', [calendarEventEntrySchema, calendarTaskEntrySchema, calendarMilestoneEntrySchema]);
+export type CalendarEventEntry = z.infer<typeof calendarEventEntrySchema>;
+export type CalendarTaskEntry = z.infer<typeof calendarTaskEntrySchema>;
+export type CalendarMilestoneEntry = z.infer<typeof calendarMilestoneEntrySchema>;
+export type CalendarEntry = z.infer<typeof calendarEntrySchema>;
+export const todayTaskEntrySchema = z.strictObject({ task: scheduleTaskSchema, project: projectSchema.nullable() })
+  .refine((entry) => sourceMatchesProject(entry.task, entry.project), '任务与项目身份必须一致。');
+export const todayMilestoneEntrySchema = z.strictObject({ milestone: scheduleMilestoneSchema, project: projectSchema })
+  .refine((entry) => sourceMatchesProject(entry.milestone, entry.project), '里程碑与项目身份必须一致。');
+export type TodayTaskEntry = z.infer<typeof todayTaskEntrySchema>;
+export type TodayMilestoneEntry = z.infer<typeof todayMilestoneEntrySchema>;
+
+export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entries: z.array(calendarEntrySchema) })
+  .refine(validRange, '日历范围必须按先后顺序包含 1 至 62 个民用日期。')
+  .refine((snapshot) => new Set(snapshot.entries.map((entry) => entry.key)).size === snapshot.entries.length
+    && snapshot.entries.every((entry) => entry.date >= snapshot.startDate && entry.date <= snapshot.endDate
+      && snapshot.types.includes(entry.kind) && (snapshot.includeArchived || entry.project?.status !== 'archived')
+      && (snapshot.project.kind === 'all' || (snapshot.project.kind === 'unassigned' ? entry.project === null
+        : entry.project?.id === snapshot.project.projectId))), '日历条目必须唯一且符合查询范围和筛选条件。');
+export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZone: timeZoneSchema,
+  events: z.array(calendarEventEntrySchema), todayTasks: z.array(todayTaskEntrySchema), overdueTasks: z.array(todayTaskEntrySchema),
+  completedTasks: z.array(todayTaskEntrySchema), milestones: z.array(todayMilestoneEntrySchema),
+}).refine((snapshot) => {
+  const tasks = [...snapshot.todayTasks, ...snapshot.overdueTasks, ...snapshot.completedTasks];
+  return new Set(tasks.map((entry) => entry.task.id)).size === tasks.length
+    && new Set(snapshot.events.map((entry) => entry.event.id)).size === snapshot.events.length
+    && new Set(snapshot.milestones.map((entry) => entry.milestone.id)).size === snapshot.milestones.length
+    && [...tasks, ...snapshot.events, ...snapshot.milestones].every((entry) => entry.project?.status !== 'archived')
+    && snapshot.events.every((entry) => entry.date === snapshot.date)
+    && [...snapshot.todayTasks, ...snapshot.overdueTasks].every((entry) => entry.task.status === 'open')
+    && snapshot.completedTasks.every((entry) => entry.task.status === 'completed' && entry.task.recurrence === null);
+}, '今日来源必须唯一、未归档且符合各集合状态。');
+export type CalendarSnapshot = z.infer<typeof calendarSnapshotSchema>;
+export type TodaySnapshot = z.infer<typeof todaySnapshotSchema>;
+export const scheduleChangedEventSchema = z.discriminatedUnion('type', [taskChangedEventSchema, projectChangedEventSchema,
+  calendarEventChangedEventSchema, milestoneChangedEventSchema]);
+export type ScheduleChangedEvent = z.infer<typeof scheduleChangedEventSchema>;
+
+/** Full read-only snapshots. Subscribe before querying; any source invalidation warrants a refresh. */
+export interface ScheduleClient {
+  calendar(input: CalendarQueryInput): Promise<Result<CalendarSnapshot>>;
+  today(input: TodayQueryInput): Promise<Result<TodaySnapshot>>;
+  subscribe(listener: (event: ScheduleChangedEvent) => void): () => void;
+}
