@@ -59,7 +59,7 @@ export async function runScheduleExample(
   });
   try {
     await view.ready;
-    if (!latest!.today.ok || !latest!.calendar.ok) await view.refresh(); // Retry after the unavailable core/storage has recovered.
+    if (!latest!.today.ok || !latest!.calendar.ok) await view.refresh();
     take(latest!.today); take(latest!.calendar);
     const project = take(await projects.create({ id: newProjectId(), name: '聚合编辑示例' }));
     let task = take(await tasks.create({ id: newTaskId(), projectId: project.id, title: '在今日页完成',

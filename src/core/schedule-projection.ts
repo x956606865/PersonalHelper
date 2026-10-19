@@ -88,7 +88,6 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
     if (!visible(project, query)) continue;
     const start = event.time.kind === 'timed' ? Temporal.Instant.from(event.time.startInstant) : null;
     const end = event.time.kind === 'timed' ? Temporal.Instant.from(event.time.endInstant) : null;
-    // Inspect only the clipped query window, even when an event spans thousands of years.
     for (const window of windows) {
       if (event.time.kind === 'all-day' ? window.date < event.time.startDate || window.date > event.time.endDate
         : Temporal.Instant.compare(window.start, window.end) >= 0 || Temporal.Instant.compare(start!, window.end) >= 0

@@ -34,7 +34,6 @@ const taskDate = (row: TaskRow, role: 'planned' | 'due') => row[`${role}_kind`] 
   : row[`${role}_kind`] === 'date' ? { kind: 'date', date: row[`${role}_date`] }
     : { kind: 'datetime', instant: row[`${role}_instant`], timeZone: row[`${role}_time_zone`] };
 
-/** Lightweight source queries share one ResourcePorts.read transaction, including project metadata. */
 export class ScheduleStore {
   constructor(private readonly ports: ResourcePorts) {}
 
@@ -42,7 +41,6 @@ export class ScheduleStore {
     const parsed = validate(calendarQuerySchema, input); if (!parsed.ok) return parsed;
     const query = parsed.value;
     return this.ports.read(() => {
-      // A missing explicit project is an error even when no types were requested.
       if (query.project.kind === 'project') {
         const project = this.ports.findProject(query.project.projectId); if (!project.ok) return project;
       }

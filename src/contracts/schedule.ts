@@ -30,7 +30,6 @@ export type TodayQuery = z.infer<typeof todayQuerySchema>;
 export type CalendarQueryInput = z.input<typeof calendarQuerySchema>;
 export type TodayQueryInput = z.input<typeof todayQuerySchema>;
 
-// Keep source field validation, while excluding detail-only relationships.
 export const scheduleTaskSchema = z.discriminatedUnion('status', [
   taskSchema.options[0].omit({ subtasks: true, listIds: true }),
   taskSchema.options[1].omit({ subtasks: true, listIds: true }),
@@ -79,14 +78,23 @@ export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZ
   events: z.array(calendarEventEntrySchema), todayTasks: z.array(todayTaskEntrySchema), overdueTasks: z.array(todayTaskEntrySchema),
   completedTasks: z.array(todayTaskEntrySchema), milestones: z.array(todayMilestoneEntrySchema),
 }).refine((snapshot) => {
-  const tasks = [...snapshot.todayTasks, ...snapshot.overdueTasks, ...snapshot.completedTasks];
-  return new Set(tasks.map((entry) => entry.task.id)).size === tasks.length
-    && new Set(snapshot.events.map((entry) => entry.event.id)).size === snapshot.events.length
-    && new Set(snapshot.milestones.map((entry) => entry.milestone.id)).size === snapshot.milestones.length
-    && [...tasks, ...snapshot.events, ...snapshot.milestones].every((entry) => entry.project?.status !== 'archived')
-    && snapshot.events.every((entry) => entry.date === snapshot.date)
-    && [...snapshot.todayTasks, ...snapshot.overdueTasks].every((entry) => entry.task.status === 'open')
-    && snapshot.completedTasks.every((entry) => entry.task.status === 'completed' && entry.task.recurrence === null);
+  const tasks = new Set<string>(), events = new Set<string>(), milestones = new Set<string>();
+  for (const [entries, completed] of [[snapshot.todayTasks, false], [snapshot.overdueTasks, false], [snapshot.completedTasks, true]] as const) {
+    for (const { task, project } of entries) {
+      if (tasks.has(task.id) || project?.status === 'archived'
+        || task.status !== (completed ? 'completed' : 'open') || (completed && task.recurrence !== null)) return false;
+      tasks.add(task.id);
+    }
+  }
+  for (const entry of snapshot.events) {
+    if (events.has(entry.event.id) || entry.project?.status === 'archived' || entry.date !== snapshot.date) return false;
+    events.add(entry.event.id);
+  }
+  for (const entry of snapshot.milestones) {
+    if (milestones.has(entry.milestone.id) || entry.project.status === 'archived') return false;
+    milestones.add(entry.milestone.id);
+  }
+  return true;
 }, '今日来源必须唯一、未归档且符合各集合状态。');
 export type CalendarSnapshot = z.infer<typeof calendarSnapshotSchema>;
 export type TodaySnapshot = z.infer<typeof todaySnapshotSchema>;
