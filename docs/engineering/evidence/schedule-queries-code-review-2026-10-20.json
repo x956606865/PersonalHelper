@@ -1,0 +1,437 @@
+{
+  "status": "complete",
+  "verdict": "Ready with fixes",
+  "verdict_reason": "Two confirmed P2 defects remain. Fix #1 to restore civil-date attribution and Mock/SQLite parity across midnight rollbacks, then fix #2 to make the parity suite deterministic. All planned units are present; no P0/P1 finding or unresolved verification gate remains.",
+  "scope": {
+    "base": "519cb5eb329f30c6d3963f7b45416ff82f4f3536",
+    "branch": "feature/schedule-queries",
+    "head_sha": "b90480c82d9941300af7e19397cd844a579b68a7",
+    "pr_url": null,
+    "files_changed": 57,
+    "mode": "standalone",
+    "includes_working_tree_changes": true
+  },
+  "intent": "Provide one read-only ScheduleClient for Calendar day-range projections and Today sections from existing parent tasks, manual events, milestones, and project metadata. Preserve source IDs, revisions, original dates, current recurrence state, archive rules, complete results, and identical shared Mock/SQLite/Worker/preload behavior. UI developers receive complete integration docs and runnable examples; formal UI, extra sources, manual ordering and drag scheduling are outside this change.",
+  "intent_confidence": "explicit",
+  "reviewers": [
+    "correctness",
+    "testing",
+    "maintainability",
+    "security",
+    "performance",
+    "api-contract",
+    "data-migration",
+    "reliability",
+    "julik-frontend-races",
+    "adversarial"
+  ],
+  "findings": [
+    {
+      "#": 1,
+      "autofix_class": "gated_auto",
+      "confidence": 100,
+      "evidence": [
+        "src/core/schedule-projection.ts:28 -- end: date.add({ days: 1 }).toZonedDateTime(zone).toInstant() };",
+        "src/core/schedule-projection.ts:39 -- const end = Temporal.PlainDate.from(query.endDate).add({ days: 1 }).toZonedDateTime(query.timeZone).toInstant();",
+        "src/core/schedule-projection.ts:93-94 -- : Temporal.Instant.compare(window.start, window.end) >= 0 || Temporal.Instant.compare(start!, window.end) >= 0 || Temporal.Instant.compare(end!, window.start) <= 0) continue;",
+        "src/core/schedule-store.ts:70 -- ...(bounds.endInstant === null ? [] : [`${column} < @endInstant`]),",
+        "Nonmutating reproduction with the existing browser projection artifact and installed Temporal: 1987-10-25T03:30:00.000Z converts to 1987-10-24 in America/Goose_Bay; scheduleUtcBounds for October 24 returns endInstant 1987-10-25T03:00:00.000Z. Direct projectCalendar returns the task on October 24, while the SQL instant-range predicate is false. The timed event 03:30-03:40Z is absent on October 24 and returned with date 1987-10-25.",
+        "Merge-stage read-only reproduction against the reviewed working tree (HEAD b90480c, Node v22.20.0, @js-temporal/polyfill 0.5.1): 1987-10-25T03:30Z becomes 1987-10-24T23:30-04:00[America/Goose_Bay]. The October 24 bounds end at 03:00Z and reject the instant; projectCalendar returns the task on October 24 but emits the 03:30-03:40Z event only on October 25. Source compiled in memory with esbuild write:false; no project files changed."
+      ],
+      "file": "src/core/schedule-projection.ts",
+      "first_evidence": "src/core/schedule-projection.ts:28 -- end: date.add({ days: 1 }).toZonedDateTime(zone).toInstant() };",
+      "independent_reviewers": [
+        "correctness"
+      ],
+      "line": 28,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "correctness"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Represent each queried civil date by its complete UTC interval set, splitting around time-zone offset transitions instead of assuming the first midnight of the following date is its final boundary. Test timed event overlap against those intervals and derive conservative SQL candidate bounds that include every interval; keep exact task/completion date checks in projection. Add a regression for America/Goose_Bay on 1987-10-24/25 (03:30-03:40Z), checking both correct event dates and Mock/SQLite task parity.",
+      "title": "Handle dates that recur after a midnight rollback",
+      "why_it_matters": "Calendar queries can omit valid timed sources or place events on the wrong date when a time-zone rollback crosses back into the previous date; SQLite also disagrees with Mock. In America/Goose_Bay, 1987-10-25T03:30:00.000Z is local October 24 at 23:30, but the October 24 window ends at the first October 25 midnight, 03:00Z: the SQL candidate excludes a task at 03:30Z while direct task projection includes it, and a 03:30-03:40Z event is omitted on October 24 and wrongly returned on October 25. A civil date can occupy multiple UTC intervals, so using the complete interval set for event intersection and a conservative enclosing range for SQL restores date attribution and cross-adapter parity.",
+      "validation_status": "confirmed",
+      "validation_reason": "The newly added schedule-projection.ts:26-40 and 91-96 assume contiguous civil days, while schedule-store.ts:68-84 uses the same incomplete bounds; on reviewed b90480c plus staged U5, a read-only Node v22.20.0 / Temporal 0.5.1 reproduction with the permitted America/Goose_Bay input 1987-10-25T03:30–03:40Z confirms that the local October 24 event appears only on October 25 and that the SQL predicate excludes the October 24 task which direct projection includes."
+    },
+    {
+      "#": 2,
+      "autofix_class": "gated_auto",
+      "confidence": 75,
+      "evidence": [
+        "tests/schedule-parity.test.ts:20 -- const date = new Date().toISOString().slice(0, 10), timeZone = 'UTC';",
+        "tests/schedule-parity.test.ts:67 -- completed = take(await c.tasks.setCompleted({ id: completed.id, expectedRevision: completed.revision, completed: true }));",
+        "tests/schedule-parity.test.ts:81 -- assert.deepEqual(taskIds(today.completedTasks), [id(14), id(15)]);",
+        "src/mocks/workspace.ts:72 -- const now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());",
+        "src/core/task-store.ts:106 -- this.now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());",
+        "tests/schedule-parity.test.ts:29-35 -- both backends use their default live clock; the test does not pass a fixed now callback or configure a fixed-clock Worker.",
+        "src/core/task-store.ts:290-292 and src/mocks/workspace.ts:680-682 -- setCompleted reads now at mutation time and uses that timestamp for changeTaskCompletion, independently of the query day captured at test module load."
+      ],
+      "file": "tests/schedule-parity.test.ts",
+      "first_evidence": "tests/schedule-parity.test.ts:20 -- const date = new Date().toISOString().slice(0, 10), timeZone = 'UTC';",
+      "independent_reviewers": [
+        "testing"
+      ],
+      "line": 20,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "testing"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Give the Mock and Worker parity harness the same fixed test clock and derive date, previous, and next from that instant. If TaskCore cannot accept a clock directly, use a dedicated test worker that constructs TaskStore with a fixed now callback.",
+      "title": "Freeze the parity test clock",
+      "why_it_matters": "The Mock and Worker parity suite can fail when it starts before UTC midnight and completes a task after midnight. Its query day is captured at module load, while both backends stamp completion with the current clock; the test then expects those completions in the stale day's completedTasks section. A fixed clock shared by the two backends would keep the date-group assertions deterministic.",
+      "validation_status": "confirmed",
+      "validation_reason": "The newly added tests/schedule-parity.test.ts:20 captures the UTC date before asynchronous setup but lines 29-35 use live-clock backends and lines 67-81 expect later completions on that captured date; task-store.ts:106,290 and mocks/workspace.ts:72,680 read the clock at completion, so crossing UTC midnight is reachable, and a read-only projection reproduction on reviewed b90480c plus staged U5 with Node v22.20.0 returned no completed tasks for the previous date instead of the two expected IDs, although naturally occurring test-run incidence was not measured."
+    }
+  ],
+  "actionable_findings": [
+    {
+      "#": 1,
+      "autofix_class": "gated_auto",
+      "confidence": 100,
+      "evidence": [
+        "src/core/schedule-projection.ts:28 -- end: date.add({ days: 1 }).toZonedDateTime(zone).toInstant() };",
+        "src/core/schedule-projection.ts:39 -- const end = Temporal.PlainDate.from(query.endDate).add({ days: 1 }).toZonedDateTime(query.timeZone).toInstant();",
+        "src/core/schedule-projection.ts:93-94 -- : Temporal.Instant.compare(window.start, window.end) >= 0 || Temporal.Instant.compare(start!, window.end) >= 0 || Temporal.Instant.compare(end!, window.start) <= 0) continue;",
+        "src/core/schedule-store.ts:70 -- ...(bounds.endInstant === null ? [] : [`${column} < @endInstant`]),",
+        "Nonmutating reproduction with the existing browser projection artifact and installed Temporal: 1987-10-25T03:30:00.000Z converts to 1987-10-24 in America/Goose_Bay; scheduleUtcBounds for October 24 returns endInstant 1987-10-25T03:00:00.000Z. Direct projectCalendar returns the task on October 24, while the SQL instant-range predicate is false. The timed event 03:30-03:40Z is absent on October 24 and returned with date 1987-10-25.",
+        "Merge-stage read-only reproduction against the reviewed working tree (HEAD b90480c, Node v22.20.0, @js-temporal/polyfill 0.5.1): 1987-10-25T03:30Z becomes 1987-10-24T23:30-04:00[America/Goose_Bay]. The October 24 bounds end at 03:00Z and reject the instant; projectCalendar returns the task on October 24 but emits the 03:30-03:40Z event only on October 25. Source compiled in memory with esbuild write:false; no project files changed."
+      ],
+      "file": "src/core/schedule-projection.ts",
+      "first_evidence": "src/core/schedule-projection.ts:28 -- end: date.add({ days: 1 }).toZonedDateTime(zone).toInstant() };",
+      "independent_reviewers": [
+        "correctness"
+      ],
+      "line": 28,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "correctness"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Represent each queried civil date by its complete UTC interval set, splitting around time-zone offset transitions instead of assuming the first midnight of the following date is its final boundary. Test timed event overlap against those intervals and derive conservative SQL candidate bounds that include every interval; keep exact task/completion date checks in projection. Add a regression for America/Goose_Bay on 1987-10-24/25 (03:30-03:40Z), checking both correct event dates and Mock/SQLite task parity.",
+      "title": "Handle dates that recur after a midnight rollback",
+      "why_it_matters": "Calendar queries can omit valid timed sources or place events on the wrong date when a time-zone rollback crosses back into the previous date; SQLite also disagrees with Mock. In America/Goose_Bay, 1987-10-25T03:30:00.000Z is local October 24 at 23:30, but the October 24 window ends at the first October 25 midnight, 03:00Z: the SQL candidate excludes a task at 03:30Z while direct task projection includes it, and a 03:30-03:40Z event is omitted on October 24 and wrongly returned on October 25. A civil date can occupy multiple UTC intervals, so using the complete interval set for event intersection and a conservative enclosing range for SQL restores date attribution and cross-adapter parity.",
+      "validation_status": "confirmed",
+      "validation_reason": "The newly added schedule-projection.ts:26-40 and 91-96 assume contiguous civil days, while schedule-store.ts:68-84 uses the same incomplete bounds; on reviewed b90480c plus staged U5, a read-only Node v22.20.0 / Temporal 0.5.1 reproduction with the permitted America/Goose_Bay input 1987-10-25T03:30–03:40Z confirms that the local October 24 event appears only on October 25 and that the SQL predicate excludes the October 24 task which direct projection includes."
+    },
+    {
+      "#": 2,
+      "autofix_class": "gated_auto",
+      "confidence": 75,
+      "evidence": [
+        "tests/schedule-parity.test.ts:20 -- const date = new Date().toISOString().slice(0, 10), timeZone = 'UTC';",
+        "tests/schedule-parity.test.ts:67 -- completed = take(await c.tasks.setCompleted({ id: completed.id, expectedRevision: completed.revision, completed: true }));",
+        "tests/schedule-parity.test.ts:81 -- assert.deepEqual(taskIds(today.completedTasks), [id(14), id(15)]);",
+        "src/mocks/workspace.ts:72 -- const now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());",
+        "src/core/task-store.ts:106 -- this.now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());",
+        "tests/schedule-parity.test.ts:29-35 -- both backends use their default live clock; the test does not pass a fixed now callback or configure a fixed-clock Worker.",
+        "src/core/task-store.ts:290-292 and src/mocks/workspace.ts:680-682 -- setCompleted reads now at mutation time and uses that timestamp for changeTaskCompletion, independently of the query day captured at test module load."
+      ],
+      "file": "tests/schedule-parity.test.ts",
+      "first_evidence": "tests/schedule-parity.test.ts:20 -- const date = new Date().toISOString().slice(0, 10), timeZone = 'UTC';",
+      "independent_reviewers": [
+        "testing"
+      ],
+      "line": 20,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "testing"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Give the Mock and Worker parity harness the same fixed test clock and derive date, previous, and next from that instant. If TaskCore cannot accept a clock directly, use a dedicated test worker that constructs TaskStore with a fixed now callback.",
+      "title": "Freeze the parity test clock",
+      "why_it_matters": "The Mock and Worker parity suite can fail when it starts before UTC midnight and completes a task after midnight. Its query day is captured at module load, while both backends stamp completion with the current clock; the test then expects those completions in the stale day's completedTasks section. A fixed clock shared by the two backends would keep the date-group assertions deterministic.",
+      "validation_status": "confirmed",
+      "validation_reason": "The newly added tests/schedule-parity.test.ts:20 captures the UTC date before asynchronous setup but lines 29-35 use live-clock backends and lines 67-81 expect later completions on that captured date; task-store.ts:106,290 and mocks/workspace.ts:72,680 read the clock at completion, so crossing UTC midnight is reachable, and a read-only projection reproduction on reviewed b90480c plus staged U5 with Node v22.20.0 returned no completed tasks for the previous date instead of the two expected IDs, although naturally occurring test-run incidence was not measured."
+    }
+  ],
+  "triage_groups": [],
+  "pre_existing_findings": [],
+  "requirements_completeness": {
+    "plan": "docs/plans/2026-10-19-2302-feat-today-calendar-queries-plan.md",
+    "plan_source": "explicit",
+    "requirements": [
+      {
+        "id": "R1",
+        "status": "partially addressed",
+        "evidence": "Civil-date and IANA-zone projection is implemented; finding #1 identifies an incorrect boundary when a rollback revisits the previous date.",
+        "findings": [
+          1
+        ]
+      },
+      {
+        "id": "R2",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:102-111 groups planned/due roles by display date and retains the original task summary."
+      },
+      {
+        "id": "R3",
+        "status": "partially addressed",
+        "evidence": "All-day inclusive and timed end-exclusive occupancy is implemented; finding #1 affects repeated civil dates.",
+        "findings": [
+          1
+        ]
+      },
+      {
+        "id": "R4",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:75-77 and src/core/schedule-store.ts implement type, project and archive filtering."
+      },
+      {
+        "id": "R5",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:113-117 emits dated milestones with their source status."
+      },
+      {
+        "id": "R6",
+        "status": "met",
+        "evidence": "Calendar projects current task records without excluding completed tasks or generating recurrence copies; tests/schedule-parity.test.ts covers ended recurrence."
+      },
+      {
+        "id": "R7",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:127-161 produces five Today sections and mutually exclusive task groups."
+      },
+      {
+        "id": "R8",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:141-147 prioritizes matching-today roles before earlier civil dates."
+      },
+      {
+        "id": "R9",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:137-139 selects ordinary completions by query-local completion date, independently of planned/due eligibility."
+      },
+      {
+        "id": "R10",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:154-160 implements target-today and overdue open/achieved-today rules."
+      },
+      {
+        "id": "R11",
+        "status": "met",
+        "evidence": "src/core/schedule-projection.ts:129-135,156 excludes archived projects from every Today source."
+      },
+      {
+        "id": "R12",
+        "status": "met",
+        "evidence": "ScheduleStore uses ResourcePorts.read; summaries retain IDs and revisions while omitting details and generated history."
+      },
+      {
+        "id": "R13",
+        "status": "partially addressed",
+        "evidence": "Shared Mock, SQLite, Worker/preload transport, complete-result tests and interruption handling exist. Finding #1 exposes historical-date Mock/SQLite divergence; finding #2 makes parity tests time-dependent.",
+        "findings": [
+          1,
+          2
+        ]
+      },
+      {
+        "id": "R14",
+        "status": "met",
+        "evidence": "Calendar, Today and direct-action integration guides document fields, sorting, errors, refresh, mutations and exclusions; runnable examples and desktop evidence are present."
+      }
+    ],
+    "implementation_units": [
+      {
+        "id": "U1",
+        "status": "partially addressed",
+        "evidence": "Contracts, pure projection and boundary tests are present; finding #1 remains.",
+        "findings": [
+          1
+        ]
+      },
+      {
+        "id": "U2",
+        "status": "partially addressed",
+        "evidence": "Transactional candidate queries, schema 8 indexes and migration tests are present; finding #1 affects candidate bounds.",
+        "findings": [
+          1
+        ]
+      },
+      {
+        "id": "U3",
+        "status": "met",
+        "evidence": "Shared Mock, mixed-source fixtures, executable example and lifecycle tests are present; the shared projection defect is tracked under U1."
+      },
+      {
+        "id": "U4",
+        "status": "partially addressed",
+        "evidence": "Validated desktop routes, source notifications, interruption tests and parity tests are present; finding #2 requires a deterministic parity clock.",
+        "findings": [
+          2
+        ]
+      },
+      {
+        "id": "U5",
+        "status": "met",
+        "evidence": "Development/packaged two-window and restart evidence plus complete UI handoff documentation are present."
+      }
+    ],
+    "unaddressed": [],
+    "unrequested_behavior_rules": []
+  },
+  "learnings": [],
+  "agent_native_gaps": [],
+  "deployment_notes": [],
+  "residual_risks": [
+    "The checked-in 20,000-task fixture returns 9,145 Today task candidates; its single measured first Store snapshot is 664.7 ms after the new indexes (docs/engineering/evidence/schedule-queries-2026-10-19.json:451-476). This is a documented complete-result tradeoff, and one synthetic measurement does not establish typical user latency."
+  ],
+  "testing_gaps": [
+    "For the documented 9,145-candidate Today case, no end-to-end Worker-to-renderer latency or peak-memory measurement includes the full reply validation in src/main/task-core.ts:57 and src/client/schedule-client.ts:16; the evidence measures one first Store snapshot and five candidate-read timings only."
+  ],
+  "coverage": {
+    "primary_count": 2,
+    "pre_existing_count": 0,
+    "semantic_duplicate_count": 0,
+    "suppressed_by_confidence": {},
+    "malformed_findings": 0,
+    "malformed_returns": 0,
+    "first_evidence_backfilled": 0,
+    "first_evidence_demoted": 0,
+    "mode_aware_demotions": 0,
+    "settlement_suppressed": 0,
+    "validator_selected_count": 2,
+    "validator_shortcut_skipped_count": 0,
+    "validator_shortcut_evidence_basis": "No independently verified cross-model reviewer exists in this run.",
+    "notes": [
+      "Full depth selected by deterministic scope helper: 907 executable non-test changed lines, large size band, hard_block_full true.",
+      "Standalone review against 519cb5e includes committed implementation and staged U5 source, tests and documentation.",
+      "No applicable standards files, learnings corpus, declared packs, agent-facing surface, PR comments or iOS runtime changes.",
+      "No deployment reviewer: migration is additive indexes only.",
+      "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared npm fetch failed with EPERM)",
+      "project standards: not run (no applicable standards files)",
+      "Synthesis retained two primary P2 findings after source inspection; no semantic duplicates, pre-existing findings, protected-artifact cleanup findings, or preference-only settlement conflicts were found.",
+      "Suppressed by confidence: 0; malformed findings: 0; malformed returns: 0; mode-aware soft-bucket demotions: 0; quote-gate demotions: 0; first_evidence_backfilled: 0.",
+      "Triage groups omitted under grouping:auto because the two findings have independent fix paths and grouping would create only decorative single-item groups.",
+      "The 20,000-task fixture measurement and missing end-to-end measurement remain scoped advisory observations; they do not establish typical user latency or justify changing the complete-result contract.",
+      "The one validator batch returned both verdicts within its bound: 2 confirmed, 0 rejected, 0 unresolved, 0 malformed, 0 failed and 0 shortcut-skipped.",
+      "Finding #2 is confirmed from the reachable midnight-crossing code path and a discriminating projection reproduction; naturally occurring test-run incidence was not measured.",
+      "No protected-subject reclassification or validation-degraded blocker remains. These findings concern new date projection behavior and a live-clock test; neither alleges an existing external-contract compatibility break or a synchronization defect.",
+      "All five implementation units have corresponding work in the diff. Partial statuses reflect the two retained defects, not omitted requirements or implementation units.",
+      "Reverse plan check found no unrequested behavior rule. The 62-day limit, complete results, strict inputs, default ordering, archive rules, source reuse and deferred UI are specified in the plan.",
+      "Stage 5c was skipped because mode:agent is report-only and apply_local is false. No project files were changed.",
+      "Recorded delivery evidence reports typecheck, 60 contract tests, 211 core tests, 7 schema groups, the example, build/package and development/packaged desktop smoke passing. This report stage inspected that evidence and did not rerun those suites."
+    ],
+    "depth": "full",
+    "reviewer_reasons": {
+      "correctness": "always-on",
+      "testing": "behavior tests, mocks and real desktop harness changed",
+      "maintainability": "large new projection and transport boundary",
+      "security": "new renderer input and IPC read boundaries",
+      "performance": "SQL candidate queries and full snapshot projection",
+      "api-contract": "new public ScheduleClient and wire payloads consumed by UI",
+      "data-migration": "schema 8 adds eight indexes",
+      "reliability": "read interruption classification and source event subscriptions",
+      "julik-frontend-races": "async example initial queries, invalidations, context changes and dispose",
+      "adversarial": "shared peer transport unavailable before egress; fallback covers adversarial lens"
+    },
+    "failed_reviewers": [],
+    "timed_out_reviewers": [],
+    "compound_packs": {
+      "roots": [],
+      "warnings": [],
+      "errors": []
+    },
+    "validator": {
+      "outcome": "verdicts",
+      "batch_count": 1,
+      "selected": 2,
+      "confirmed": 2,
+      "rejected": 0,
+      "unresolved": 0,
+      "malformed": 0,
+      "failed": 0,
+      "shortcut_skipped": 0,
+      "bound_exceeded": false,
+      "shortcut_evidence_basis": "No independently verified cross-model reviewer exists in this run.",
+      "protected_subject_classification": [
+        {
+          "#": 1,
+          "protected_subject": null
+        },
+        {
+          "#": 2,
+          "protected_subject": null
+        }
+      ],
+      "protected_subject_reclassifications": [],
+      "degraded_blockers": [],
+      "verdicts": [
+        {
+          "#": 1,
+          "status": "confirmed",
+          "protected_subject": null,
+          "reason": "The newly added schedule-projection.ts:26-40 and 91-96 assume contiguous civil days, while schedule-store.ts:68-84 uses the same incomplete bounds; on reviewed b90480c plus staged U5, a read-only Node v22.20.0 / Temporal 0.5.1 reproduction with the permitted America/Goose_Bay input 1987-10-25T03:30–03:40Z confirms that the local October 24 event appears only on October 25 and that the SQL predicate excludes the October 24 task which direct projection includes."
+        },
+        {
+          "#": 2,
+          "status": "confirmed",
+          "protected_subject": null,
+          "reason": "The newly added tests/schedule-parity.test.ts:20 captures the UTC date before asynchronous setup but lines 29-35 use live-clock backends and lines 67-81 expect later completions on that captured date; task-store.ts:106,290 and mocks/workspace.ts:72,680 read the clock at completion, so crossing UTC midnight is reachable, and a read-only projection reproduction on reviewed b90480c plus staged U5 with Node v22.20.0 returned no completed tasks for the previous date instead of the two expected IDs, although naturally occurring test-run incidence was not measured."
+        }
+      ]
+    }
+  },
+  "peer": {
+    "outcome": "in-process-fallback",
+    "coverage": "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared npm fetch failed with EPERM)"
+  },
+  "artifact_path": "/private/tmp/compound-engineering-501/ce-code-review/20261020-000518-98faea1a",
+  "run_id": "20261020-000518-98faea1a",
+  "postReviewResolution": {
+    "date": "2026-10-20",
+    "commit": "b526d68",
+    "appliedInline": [
+      1,
+      2
+    ],
+    "delegatedFixBatches": [],
+    "unappliedActionableFindings": [],
+    "findings": [
+      {
+        "number": 1,
+        "status": "fixed",
+        "implementation": "Split the query UTC envelope at actual time-zone transitions and intersect civil dates with each offset interval; event projection tests exact intervals, SQL uses their conservative envelope.",
+        "proof": "Projection regression and SQLite/Mock regression both failed before the fix. Both now pass, including adjacent dates, completion and milestone achievement."
+      },
+      {
+        "number": 2,
+        "status": "fixed",
+        "implementation": "Mock uses a fixed now callback; a test-only bootstrap freezes Date before importing the unchanged production Worker. Query dates and completion timestamps are asserted against that instant.",
+        "proof": "Both Mock and real Worker parity cases passed; production API gained no clock option."
+      }
+    ],
+    "verification": {
+      "typecheck": "passed",
+      "contracts": 61,
+      "core": 212,
+      "example": "passed",
+      "build": "passed",
+      "package": "passed",
+      "developmentDesktop": "passed",
+      "packagedDesktop": "passed"
+    },
+    "requirementsClosed": [
+      "R1",
+      "R3",
+      "R13"
+    ],
+    "unitsClosed": [
+      "U1",
+      "U2",
+      "U4"
+    ],
+    "advisoryDisposition": "Complete results are an agreed contract. The synthetic large-backlog latency and absence of end-to-end memory/latency measurement remain documented measurement limits, not unresolved actionable defects."
+  }
+}

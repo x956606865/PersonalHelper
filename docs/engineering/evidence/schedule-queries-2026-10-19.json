@@ -1,0 +1,561 @@
+{
+  "feature": "Schedule queries",
+  "date": "2026-10-19",
+  "appVersion": "0.0.9",
+  "contractVersion": "0.1.0",
+  "schemaVersion": 8,
+  "baseCommit": "519cb5e",
+  "verification": {
+    "typecheck": "passed",
+    "contracts": {
+      "passed": 61,
+      "failed": 0,
+      "browserBundle": "passed"
+    },
+    "core": {
+      "passed": 212,
+      "failed": 0,
+      "priorAttempt": {
+        "passed": 210,
+        "failed": 1,
+        "case": "calendar timeout: a lost create reply is unknown and original ID recovers exactly one event",
+        "details": "Existing fault client uses a 30ms timeout for its immediate follow-up read. That read returned CORE_UNAVAILABLE during the first run concurrent with contract/type checks. An isolated full rerun passed unchanged; no production failure established."
+      }
+    },
+    "taskSchema": {
+      "passedGroups": 7
+    },
+    "scheduleExample": "passed",
+    "build": "passed",
+    "package": "passed",
+    "lint": "not configured",
+    "documentationTypeScriptExamples": {
+      "count": 5,
+      "result": "passed"
+    }
+  },
+  "desktop": {
+    "development": {
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": false,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "driver": 60,
+          "observer": 39
+        },
+        {
+          "driver": 53,
+          "observer": 41
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": false,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-mT9mLv"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-mT9mLv"
+    },
+    "packaged": {
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "driver": 60,
+          "observer": 39
+        },
+        {
+          "driver": 53,
+          "observer": 41
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-KiTqRQ"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-KiTqRQ"
+    }
+  },
+  "queryPlanSample": {
+    "fixture": {
+      "projects": 20,
+      "archivedProjects": 4,
+      "tasks": 20000,
+      "completedTasks": 4000,
+      "events": 4000,
+      "milestones": 1000,
+      "dateRange": [
+        "2023-01-01",
+        "2027-12-31"
+      ],
+      "calendar": {
+        "startDate": "2026-10-01",
+        "endDate": "2026-10-31",
+        "timeZone": "America/New_York"
+      },
+      "today": {
+        "date": "2026-10-19",
+        "timeZone": "America/New_York"
+      }
+    },
+    "sqliteVersion": {
+      "version": "3.53.4"
+    },
+    "before": {
+      "label": "schema7",
+      "entries": {
+        "calendar": {
+          "firstSnapshotMs": 60.644209000000046,
+          "matchingCounts": {
+            "entries": 473
+          },
+          "candidateReadsMs": [
+            3.252999999999929,
+            2.576915999999983,
+            2.411583000000064,
+            2.3048330000000306,
+            2.526540999999952
+          ],
+          "queries": [
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.planned_kind, s.planned_date,\n        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,\n        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s\n        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id\n        WHERE (s.planned_date BETWEEN @startDate AND @endDate OR (s.planned_instant IS NOT NULL AND s.planned_instant >= @startInstant AND s.planned_instant < @endInstant) OR s.due_date BETWEEN @startDate AND @endDate OR (s.due_instant IS NOT NULL AND s.due_instant >= @startInstant AND s.due_instant < @endInstant)) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-01",
+                "endDate": "2026-10-31",
+                "startInstant": "2026-10-01T04:00:00.000Z",
+                "endInstant": "2026-11-01T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 302,
+              "firstQueryMs": 2.8969159999999192,
+              "plan": [
+                "SCAN s",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN",
+                "SEARCH r USING INDEX sqlite_autoindex_task_recurrences_1 (task_id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.time_kind, s.start_date, s.end_date,\n        s.start_instant, s.end_instant, s.time_zone FROM calendar_events s LEFT JOIN projects p ON p.id = s.project_id\n        WHERE ((s.time_kind = 'all-day' AND s.end_date >= @startDate AND s.start_date <= @endDate) OR (s.time_kind = 'timed' AND s.end_instant > @startInstant AND s.start_instant < @endInstant)) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-01",
+                "endDate": "2026-10-31",
+                "startInstant": "2026-10-01T04:00:00.000Z",
+                "endInstant": "2026-11-01T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 56,
+              "firstQueryMs": 1.18587500000001,
+              "plan": [
+                "SCAN s",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.target_date, s.achieved_at\n        FROM milestones s JOIN projects p ON p.id = s.project_id WHERE (s.target_date BETWEEN @startDate AND @endDate) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-01",
+                "endDate": "2026-10-31",
+                "startInstant": "2026-10-01T04:00:00.000Z",
+                "endInstant": "2026-11-01T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 13,
+              "firstQueryMs": 0.20162500000003547,
+              "plan": [
+                "SCAN s",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?)"
+              ]
+            }
+          ]
+        },
+        "today": {
+          "firstSnapshotMs": 605.093542,
+          "matchingCounts": {
+            "events": 2,
+            "todayTasks": 10,
+            "overdueTasks": 9133,
+            "completedTasks": 2,
+            "milestones": 306
+          },
+          "candidateReadsMs": [
+            12.260915999999952,
+            15.016541000000188,
+            11.500375000000076,
+            11.377165999999988,
+            11.078624999999874
+          ],
+          "queries": [
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.planned_kind, s.planned_date,\n        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,\n        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s\n        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id\n        WHERE ((s.completed_at IS NULL AND (s.planned_date <= @endDate OR s.planned_instant < @endInstant OR s.due_date <= @endDate OR s.due_instant < @endInstant)) OR\n        (r.task_id IS NULL AND (s.completed_at IS NOT NULL AND s.completed_at >= @startInstant AND s.completed_at < @endInstant))) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-19",
+                "endDate": "2026-10-19",
+                "startInstant": "2026-10-19T04:00:00.000Z",
+                "endInstant": "2026-10-20T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 9145,
+              "firstQueryMs": 12.491250000000036,
+              "plan": [
+                "SCAN s",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN",
+                "SEARCH r USING INDEX sqlite_autoindex_task_recurrences_1 (task_id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.time_kind, s.start_date, s.end_date,\n        s.start_instant, s.end_instant, s.time_zone FROM calendar_events s LEFT JOIN projects p ON p.id = s.project_id\n        WHERE ((s.time_kind = 'all-day' AND s.end_date >= @startDate AND s.start_date <= @endDate) OR (s.time_kind = 'timed' AND s.end_instant > @startInstant AND s.start_instant < @endInstant)) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-19",
+                "endDate": "2026-10-19",
+                "startInstant": "2026-10-19T04:00:00.000Z",
+                "endInstant": "2026-10-20T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 2,
+              "firstQueryMs": 1.7502499999998236,
+              "plan": [
+                "SCAN s",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.target_date, s.achieved_at\n        FROM milestones s JOIN projects p ON p.id = s.project_id WHERE (s.target_date <= @endDate AND\n        (s.target_date = @endDate OR s.achieved_at IS NULL OR (s.achieved_at IS NOT NULL AND s.achieved_at >= @startInstant AND s.achieved_at < @endInstant))) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-19",
+                "endDate": "2026-10-19",
+                "startInstant": "2026-10-19T04:00:00.000Z",
+                "endInstant": "2026-10-20T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 306,
+              "firstQueryMs": 0.3019160000001193,
+              "plan": [
+                "SCAN s",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?)"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "after": {
+      "label": "candidate indexes",
+      "entries": {
+        "calendar": {
+          "firstSnapshotMs": 22.37195799999995,
+          "matchingCounts": {
+            "entries": 473
+          },
+          "candidateReadsMs": [
+            1.0870830000001206,
+            0.853249999999889,
+            0.9174580000001242,
+            0.7894160000000738,
+            0.7139169999998103
+          ],
+          "queries": [
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.planned_kind, s.planned_date,\n        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,\n        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s\n        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id\n        WHERE (s.planned_date BETWEEN @startDate AND @endDate OR (s.planned_instant IS NOT NULL AND s.planned_instant >= @startInstant AND s.planned_instant < @endInstant) OR s.due_date BETWEEN @startDate AND @endDate OR (s.due_instant IS NOT NULL AND s.due_instant >= @startInstant AND s.due_instant < @endInstant)) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-01",
+                "endDate": "2026-10-31",
+                "startInstant": "2026-10-01T04:00:00.000Z",
+                "endInstant": "2026-11-01T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 302,
+              "firstQueryMs": 0.5735409999999774,
+              "plan": [
+                "MULTI-INDEX OR",
+                "INDEX 1",
+                "SEARCH s USING INDEX tasks_schedule_planned_date (planned_date>? AND planned_date<?)",
+                "INDEX 2",
+                "SEARCH s USING INDEX tasks_schedule_planned_instant (planned_instant>? AND planned_instant<?)",
+                "INDEX 3",
+                "SEARCH s USING INDEX tasks_schedule_due_date (due_date>? AND due_date<?)",
+                "INDEX 4",
+                "SEARCH s USING INDEX tasks_schedule_due_instant (due_instant>? AND due_instant<?)",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN",
+                "SEARCH r USING INDEX sqlite_autoindex_task_recurrences_1 (task_id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.time_kind, s.start_date, s.end_date,\n        s.start_instant, s.end_instant, s.time_zone FROM calendar_events s LEFT JOIN projects p ON p.id = s.project_id\n        WHERE ((s.time_kind = 'all-day' AND s.end_date >= @startDate AND s.start_date <= @endDate) OR (s.time_kind = 'timed' AND s.end_instant > @startInstant AND s.start_instant < @endInstant)) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-01",
+                "endDate": "2026-10-31",
+                "startInstant": "2026-10-01T04:00:00.000Z",
+                "endInstant": "2026-11-01T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 56,
+              "firstQueryMs": 0.5617500000000746,
+              "plan": [
+                "MULTI-INDEX OR",
+                "INDEX 1",
+                "SEARCH s USING INDEX calendar_events_schedule_all_day (end_date>?)",
+                "INDEX 2",
+                "SEARCH s USING INDEX calendar_events_schedule_timed (end_instant>?)",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.target_date, s.achieved_at\n        FROM milestones s JOIN projects p ON p.id = s.project_id WHERE (s.target_date BETWEEN @startDate AND @endDate) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-01",
+                "endDate": "2026-10-31",
+                "startInstant": "2026-10-01T04:00:00.000Z",
+                "endInstant": "2026-11-01T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 13,
+              "firstQueryMs": 0.04362500000002001,
+              "plan": [
+                "SEARCH s USING INDEX milestones_schedule_target (target_date>? AND target_date<?)",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?)"
+              ]
+            }
+          ]
+        },
+        "today": {
+          "firstSnapshotMs": 664.6986670000001,
+          "matchingCounts": {
+            "events": 2,
+            "todayTasks": 10,
+            "overdueTasks": 9133,
+            "completedTasks": 2,
+            "milestones": 306
+          },
+          "candidateReadsMs": [
+            11.783334000000195,
+            11.49441700000034,
+            11.236249999999927,
+            13.55258300000014,
+            11.072666000000027
+          ],
+          "queries": [
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.planned_kind, s.planned_date,\n        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,\n        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s\n        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id\n        WHERE ((s.completed_at IS NULL AND (s.planned_date <= @endDate OR s.planned_instant < @endInstant OR s.due_date <= @endDate OR s.due_instant < @endInstant)) OR\n        (r.task_id IS NULL AND (s.completed_at IS NOT NULL AND s.completed_at >= @startInstant AND s.completed_at < @endInstant))) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-19",
+                "endDate": "2026-10-19",
+                "startInstant": "2026-10-19T04:00:00.000Z",
+                "endInstant": "2026-10-20T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 9145,
+              "firstQueryMs": 11.078082999999879,
+              "plan": [
+                "MULTI-INDEX OR",
+                "INDEX 1",
+                "SEARCH s USING INDEX tasks_schedule_completed (completed_at=?)",
+                "INDEX 2",
+                "SEARCH s USING INDEX tasks_schedule_completed (completed_at>? AND completed_at<?)",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN",
+                "SEARCH r USING INDEX sqlite_autoindex_task_recurrences_1 (task_id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.time_kind, s.start_date, s.end_date,\n        s.start_instant, s.end_instant, s.time_zone FROM calendar_events s LEFT JOIN projects p ON p.id = s.project_id\n        WHERE ((s.time_kind = 'all-day' AND s.end_date >= @startDate AND s.start_date <= @endDate) OR (s.time_kind = 'timed' AND s.end_instant > @startInstant AND s.start_instant < @endInstant)) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-19",
+                "endDate": "2026-10-19",
+                "startInstant": "2026-10-19T04:00:00.000Z",
+                "endInstant": "2026-10-20T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 2,
+              "firstQueryMs": 0.37283400000001166,
+              "plan": [
+                "MULTI-INDEX OR",
+                "INDEX 1",
+                "SEARCH s USING INDEX calendar_events_schedule_all_day (end_date>?)",
+                "INDEX 2",
+                "SEARCH s USING INDEX calendar_events_schedule_timed (end_instant>?)",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?) LEFT-JOIN"
+              ]
+            },
+            {
+              "sql": "SELECT s.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at, p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,\n  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at, s.target_date, s.achieved_at\n        FROM milestones s JOIN projects p ON p.id = s.project_id WHERE (s.target_date <= @endDate AND\n        (s.target_date = @endDate OR s.achieved_at IS NULL OR (s.achieved_at IS NOT NULL AND s.achieved_at >= @startInstant AND s.achieved_at < @endInstant))) AND p.archived_at IS NULL",
+              "params": {
+                "startDate": "2026-10-19",
+                "endDate": "2026-10-19",
+                "startInstant": "2026-10-19T04:00:00.000Z",
+                "endInstant": "2026-10-20T04:00:00.000Z",
+                "projectId": null
+              },
+              "rows": 306,
+              "firstQueryMs": 0.37429199999996854,
+              "plan": [
+                "SEARCH s USING INDEX milestones_schedule_target (target_date<?)",
+                "SEARCH p USING INDEX sqlite_autoindex_projects_1 (id=?)"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ddl": "CREATE INDEX tasks_schedule_planned_date ON tasks(planned_date);\nCREATE INDEX tasks_schedule_due_date ON tasks(due_date);\nCREATE INDEX tasks_schedule_planned_instant ON tasks(planned_instant);\nCREATE INDEX tasks_schedule_due_instant ON tasks(due_instant);\nCREATE INDEX tasks_schedule_completed ON tasks(completed_at);\nCREATE INDEX calendar_events_schedule_all_day ON calendar_events(end_date) WHERE time_kind = 'all-day';\nCREATE INDEX calendar_events_schedule_timed ON calendar_events(end_instant) WHERE time_kind = 'timed';\nCREATE INDEX milestones_schedule_target ON milestones(target_date);"
+  },
+  "performanceLimits": [
+    "Synthetic single-machine sample, not a latency guarantee.",
+    "Five candidate-query timings and one first Store snapshot timing per schema; no controlled cold/warm or variance study.",
+    "Today materializes all matching old tasks. Its full snapshot was 605ms before and 665ms after indexes in this sample; no general Today speedup is claimed.",
+    "The sample preceded the later reply-validation allocation simplification; no performance claim is made for that edit.",
+    "The sample also preceded the midnight-rollback correction; the final projection revision was not performance-benchmarked. End-to-end Worker/preload reply latency and peak memory for the large fixture were not measured."
+  ],
+  "completedLocalValidationDate": "2026-10-20",
+  "codeReview": {
+    "status": "complete",
+    "runId": "20261020-000518-98faea1a",
+    "artifact": "schedule-queries-code-review-2026-10-20.json",
+    "fixedFindings": [
+      1,
+      2
+    ],
+    "fixCommit": "b526d68",
+    "unresolvedActionableFindings": 0
+  },
+  "postReviewRegression": {
+    "beforeFix": {
+      "projectionContracts": "60 passed, 1 new rollback regression failed",
+      "targetedSqlite": "1 new rollback regression failed"
+    },
+    "afterFix": {
+      "contracts": 61,
+      "core": 212
+    },
+    "fixedClock": "2026-10-19T12:00:00.000Z",
+    "productionClockChanged": false
+  }
+}

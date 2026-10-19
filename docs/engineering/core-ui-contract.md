@@ -1,7 +1,7 @@
 # 核心与 UI 协作约定
 
 更新日期：2026-10-19  
-状态：人员分工和逐功能文档要求已确认；下述接口组织及交付流程为实施建议。[任务 0.6.0 契约](task-foundation.md)、[项目／清单 0.2.0、共享 Mock 与真实客户端](task-organization-core.md)、[子任务与父子联动](task-subtasks-core.md)、[重复与最近撤销](task-recurrence-core.md)、[TaskNotes 0.1.0 父任务备注附件](task-notes-core.md)、[ProjectContent / Milestones 0.1.0 与项目概览](project-resources-core.md)及[CalendarEvents 0.1.0 手动日程](calendar-events-core.md)均已可供 UI 开发；开发壳联调通过，正式产品 UI 尚未实现。
+状态：人员分工和逐功能文档要求已确认；下述接口组织及交付流程为实施建议。[任务 0.6.0 契约](task-foundation.md)、[项目／清单 0.2.0、共享 Mock 与真实客户端](task-organization-core.md)、[子任务与父子联动](task-subtasks-core.md)、[重复与最近撤销](task-recurrence-core.md)、[TaskNotes 0.1.0 父任务备注附件](task-notes-core.md)、[ProjectContent / Milestones 0.1.0 与项目概览](project-resources-core.md)、[CalendarEvents 0.1.0 手动日程](calendar-events-core.md)及[Schedule 0.1.0 今日／日历查询](schedule-queries-core.md)均已可供 UI 开发；开发壳联调通过，正式产品 UI 尚未实现。
 
 ## 1. 已确认的协作要求
 
@@ -51,7 +51,7 @@
 - 对象使用稳定 ID；列表条目、日历投影与日志运行实例各自说明标识及关联关系。
 - 区分“未提供字段”“明确清空”和“空字符串”，更新接口不得含混。
 - 仅日期与具体时刻使用不同的明确表示，不能把所有全天日期转换成午夜 UTC 后让 UI 猜测。
-- 日期范围是否包含结束日、时刻所属时区、跨天和夏令时规则必须写明；应用日期上下文默认跟随 Mac 当前时区已确认，手动日程按 CALENDAR-R24／R25 已明确全天含末日、实际时刻与 DST 输入；聚合与重复边界仍需细化。
+- 日期范围是否包含结束日、时刻所属时区、跨天和夏令时规则必须写明；应用日期上下文默认跟随 Mac 当前时区已确认，手动日程按 CALENDAR-R24／R25 已明确全天含末日、实际时刻与 DST 输入；聚合按 CALENDAR-R28 与 TODAY-R7／R12／R13 已实现，见[日历](features/calendar-query.md)与[今日](features/today-query.md)；重复日程仍待后续细化。
 - 区分任务来源、完成、取消和项目归档。多个状态不应被压缩成一个含糊的布尔值。
 - 事件与返回值在通信边界做运行时验证；共享 TypeScript 类型或自动生成绑定不能替代验证。
 - 真实接口类型与文档使用同一字段名称；能生成的字段说明尽量从契约产生，避免手抄漂移。
@@ -111,4 +111,4 @@ Mock 通过与真实适配器相同的公开接口工作，场景可重复切换
 
 需要改变业务规则时更新模块需求及决定记录；技术性变化写入对应功能文档的变更记录。当前项目未规定长期维护多个旧版本，不能擅自扩展成复杂的兼容平台。
 
-本约定是人员协作与交付标准，不代表所有业务模块已经完成。当前普通任务、子任务、重复与项目组织子集已具备[契约、SQL 与 Mock](task-foundation.md)，以及可联调的[SQLite 服务和 preload 客户端](task-core.md)；项目说明、独立文档、里程碑和概览也已提供[四份完整对接说明](project-resources-core.md)。手动日程也已提供[完整对接说明](features/calendar-events.md)。其他功能按索引分别推进。
+本约定是人员协作与交付标准，不代表所有业务模块已经完成。当前普通任务、子任务、重复与项目组织子集已具备[契约、SQL 与 Mock](task-foundation.md)，以及可联调的[SQLite 服务和 preload 客户端](task-core.md)；项目说明、独立文档、里程碑和概览也已提供[四份完整对接说明](project-resources-core.md)。手动日程也已提供[完整对接说明](features/calendar-events.md)。今日与日历三来源聚合及来源编辑接线见[交付报告](schedule-queries-core.md)。其他功能按索引分别推进。

@@ -42,12 +42,21 @@ for (const run of [1, 2]) {
   assert.equal(report.environment.packaged, packaged);
   assert.equal(report.environment.userData, userData);
   assert.equal(report.core.ok, true);
-  assert.equal(report.core.value.schemaVersion, 7);
+  assert.equal(report.core.value.schemaVersion, 8);
   assert.equal(report.core.value.databasePath, path.join(userData, 'data', 'reipanel.sqlite'));
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
     assert.ok(report.reports[role].checks.length >= 3);
+    assert.ok(report.reports[role].checks.includes('schedule: Calendar and Today read all three committed sources'));
+    if (run === 2) assert.ok(report.reports[role].checks.includes('schedule: all three sources survive a full process restart'));
   }
+  for (const type of ['task.changed', 'project.changed', 'calendar-event.changed', 'milestone.changed'])
+    assert.ok(report.reports.observer.checks.includes(`schedule: observer receives ${type} across windows`));
+  for (const check of ['observer refreshes ordinary completion on its actual UTC date',
+    'project archive hides every Today group and default Calendar entry', 'Calendar includeArchived retains all three original sources',
+    'project restoration refreshes Calendar and completion-day Today', 'observer undoes completion using the aggregate source identity and revision'])
+    assert.ok(report.reports.observer.checks.includes('schedule: ' + check));
+  assert.ok(report.reports.driver.checks.includes('schedule: driver refreshes after the other window undoes completion'));
   launches.push(report);
   if (run === 1) await rm(path.join(userData, 'smoke-fixtures', 'image.png'));
 }
@@ -61,6 +70,8 @@ const calendarExport = await readFile(userData + '-calendar-image-export.png');
 assert.deepEqual(calendarExport, exported);
 await assert.rejects(stat(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000040', 'content')), { code: 'ENOENT' });
 assert.deepEqual(await readFile(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000041', 'content')), exported);
-console.log(JSON.stringify({ calendarEvidence: { exportByteLength: calendarExport.length, deletedImageRemoved: true, unrelatedTaskImageRetained: true }, attachmentEvidence: { originalRemovedBetweenLaunches: true, exportByteLength: exported.length, projectExportByteLength: projectExport.length }, passed: true, packaged, windowsPerLaunch: 2, processLaunches: 2,
+console.log(JSON.stringify({ scheduleEvidence: launches.map((report) => ({ run: report.run,
+  checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('schedule: '))])) })),
+  calendarEvidence: { exportByteLength: calendarExport.length, deletedImageRemoved: true, unrelatedTaskImageRetained: true }, attachmentEvidence: { originalRemovedBetweenLaunches: true, exportByteLength: exported.length, projectExportByteLength: projectExport.length }, passed: true, packaged, windowsPerLaunch: 2, processLaunches: 2,
   checks: launches.map((report) => Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.length]))),
   environment: launches[0].environment, sqlite: launches[0].core.value.sqliteVersion, evidenceDirectory: userData }, null, 2));

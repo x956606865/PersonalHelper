@@ -68,7 +68,7 @@
 
 ## 当前讨论位置
 
-日历的主要展示、日程设置、重复安排与操作规则已记录。2026-10-19 已确认 CALENDAR-R24 至 R27，F-C01 基础核心已按[实施计划](../engineering/calendar-events-plan.md)交付 CalendarEvents 0.1.0、Mock、schema 7 和真实客户端，见[完整对接](../engineering/features/calendar-events.md)与[验证报告](../engineering/calendar-events-core.md)。正式 UI、今日与日历聚合、重复日程仍为后续阶段。
+日历的主要展示、日程设置、重复安排与操作规则已记录。2026-10-19 已确认 CALENDAR-R24 至 R27，F-C01 基础核心已按[实施计划](../engineering/calendar-events-plan.md)交付 CalendarEvents 0.1.0、Mock、schema 7 和真实客户端，见[完整对接](../engineering/features/calendar-events.md)与[验证报告](../engineering/calendar-events-core.md)。随后按 CALENDAR-R28 交付三来源的[今日与日历聚合核心](../engineering/schedule-queries-core.md)。正式 UI、重复日程、发售与节假日接入仍为后续阶段。
 
 ## 后续待细化
 

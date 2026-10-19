@@ -8,8 +8,8 @@
 | --- | --- |
 | 文档／核心状态 | 基础核心已实现；联调结果见[交付报告](../calendar-events-core.md) |
 | UI 状态 | 开发诊断壳已接入，正式编辑器与日历／今日页面未实现 |
-| 版本 | CalendarEvents 0.1.0；应用 0.0.8；SQLite schema 7。其他客户端版本保持不变 |
-| 对应需求 | [CALENDAR-R1、R2、R4、R13–15、R22、R24–27](../../modules/calendar.md)；R5 的今日呈现由后续 F-D01 承接 |
+| 版本 | CalendarEvents 0.1.0；当前应用 0.0.9／schema 8；首次交付为 0.0.8／schema 7 |
+| 对应需求 | [CALENDAR-R1、R2、R4、R13–15、R22、R24–27](../../modules/calendar.md)；R5 的今日呈现已由 [F-D01](today-query.md) 查询承接 |
 | 公开契约 | [calendar-events.ts](../../../src/contracts/calendar-events.ts)、[客户端](../../../src/client/calendar-events-client.ts)；真实入口 `window.reiPanel.calendarEvents`（先确认 `mode === 'tasks'`） |
 | 实际核心 | [日程存储](../../../src/core/calendar-event-store.ts)、[图片协调](../../../src/core/calendar-event-images.ts)、[宿主](../../../src/main/task-notes-host.ts)、[迁移 7](../../../src/core/schema/0007-calendar-events.sql) |
 | Mock／示例 | [共享 Workspace](../../../src/mocks/workspace.ts)、[日程夹具](../../../src/mocks/calendar-event-fixtures.ts)、[可运行示例](../../../src/examples/calendar-events-client.ts) |
@@ -19,7 +19,7 @@
 
 创建独立或关联一个项目的手动日程，保存标题、全天／定时区间和 Markdown，并管理内部图片副本。日程没有完成状态和提前提醒。归档项目内仍允许创建、编辑、删除日程。
 
-本轮提供基础资源列表，不提供日期范围相交查询、月／日投影、今日分区、重复系列／例外、拖动改期、外部日历、回收站或历史版本。不要用当前 `list` 在前端拼出尚未交付的 F-C03 聚合规则。
+本接口提供基础资源列表。日期范围投影和今日分组使用已交付的 [ScheduleClient](calendar-query.md)，无需在前端拼接 list 分页。重复系列／例外、拖动改期、外部日历、回收站或历史版本仍未实现。
 
 完整流程：为新草稿分配 `newCalendarEventId()` → 输入标题和时间 → `create` → 按需 `chooseImages`、逐张 `importImage` → 将 `attachmentMarkdown(image)` 加入正文并 `update` → 使用返回的完整日程刷新。新建前退出只丢弃 UI 草稿；已经创建或导入的内容不会因关闭编辑器自动删除。文件选择取消返回 `canceled:true`，不改变日程。
 
@@ -52,7 +52,7 @@ type CalendarEventTime =
 - 定时端点为实际 UTC 时刻，格式如 `2026-10-19T15:00:00.000Z`，结束严格晚于开始。`timeZone` 是有效 IANA 名称（如 Asia/Taipei、UTC），记录输入上下文；不接受 `+08:00` 数字偏移作为时区名称。
 - 显示调用 `calendarEventTimeForDisplay({time,timeZone:当前Mac时区})`，返回 `{start:{date,time,offset},end:{date,time,offset}}`；全天 time/offset 均为 null。Mac 时区变化后重新获取显示时区和计算结果，不重写已保存的实际时刻。
 - 当地输入先对两个端点调用 `resolveLocalTaskTime`：`resolved` 可取 instant；`nonexistent` 要求重选；`ambiguous` 必须呈现两个带偏移的候选，让用户明确选择。两个端点解析后仍须满足正区间。跨午夜无需另设开关。
-- 定时区间如何与今日／月日查询窗口相交属于后续聚合契约；本接口不隐含全天末日或定时时刻的额外投影规则。
+- 今日／日历相交规则见 [Schedule 契约](calendar-query.md)：定时起点包含、终点排除，全天包含末日。
 
 CalendarImage 字段为 `id, originalName, byteLength, mediaType, sha256, createdAt`。仅 `image/png`、`image/jpeg`、`image/gif`、`image/webp`；媒体类型按实际复制字节识别。每张最多 104,857,600 bytes（100 MiB）；原文件名 1–1024 code units，拒绝 NUL 和 `/`，仅供展示。sha256 为 64 位小写十六进制，不向 UI 提供内部路径。
 
@@ -185,7 +185,7 @@ Mock 的结果与输入均隔离复制，失败恢复状态；正常事件订阅
 
 项目是可选关联，归档影响列表可见性；日程不会改变项目概览中的任务／里程碑计数。任务、项目说明、文档与日程共用一条附件文件队列及恢复过程，但每个资产只能归属一种内容；日程删除只清理自身图片。
 
-今日 F-D01、日历 F-C03 将消费已保存日程，当前没有这些聚合查询的 Mock 或真实接口。重复 F-C02 和拖动 F-C04 仍未交付，不应扩展当前 changes 输入添加未约定字段。
+今日 F-D01、日历 F-C03 已通过 [Schedule 0.1.0](calendar-query.md) 消费已保存日程，提供共享 Mock 和真实接口。重复 F-C02 和拖动 F-C04 仍未交付，不应扩展当前 changes 输入添加未约定字段。
 
 ## 11. 验证与验收
 
@@ -203,7 +203,7 @@ Mock 的结果与输入均隔离复制，失败恢复状态；正常事件订阅
 
 ## 12. 限制与变更记录
 
-当前为手动日程基础核心；未实现日期聚合、重复、今日页面、正式 UI、回收站与历史、额外文件格式、外部日历同步。macOS arm64 为本次实际验证环境，其他架构及签名分发未测。
+当前为手动日程基础核心；日期聚合另见 [Schedule](calendar-query.md)；未实现重复、今日页面、正式 UI、回收站与历史、额外文件格式、外部日历同步。macOS arm64 为本次实际验证环境，其他架构及签名分发未测。
 
 | 日期／版本 | 变化 | 对 UI／迁移的影响 |
 | --- | --- | --- |

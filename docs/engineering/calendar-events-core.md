@@ -49,3 +49,5 @@
 ## UI 接入与剩余范围
 
 完整接口、状态、错误、取消、事件及刷新规则见 [F-C01 对接](features/calendar-events.md)；运行 `npm run example:calendar` 可从共享 Mock 开始。正式 UI 由 UI 开发者继续实现。本轮不提供 F-D01／F-C03 的日期范围聚合，不把基础列表当作今日或日历查询；F-C02 重复和 F-C04 拖动仍未实现。
+
+后续进展：应用 0.0.9 已交付 [Schedule 0.1.0 聚合查询](schedule-queries-core.md)，提供三来源日期投影和今日五组；上述 0.0.8 验证记录保留为该阶段历史证据。
