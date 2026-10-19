@@ -58,7 +58,7 @@ function connect(databasePath: string) {
     close: () => { if (db.open) db.close(); if (observer.open) observer.close(); tasks.close(); } };
 }
 function setup(t: TestContext) {
-  const root = path.resolve('.cache/calendar-u2'); mkdirSync(root, { recursive: true });
+  const root = path.resolve('.cache/recurrence-u2'); mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(path.join(root, 'fixture-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const databasePath = path.join(dir, 'workspace.sqlite');

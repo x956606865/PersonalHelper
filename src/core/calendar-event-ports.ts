@@ -1,3 +1,4 @@
+import type { CalendarRecurrenceTarget } from '../contracts/calendar-event-recurrence';
 import type { Result } from '../contracts/result';
 import type { CalendarEvent, CalendarEventPage, CalendarImage } from '../contracts/calendar-events';
 
@@ -7,8 +8,8 @@ export interface CalendarEventStorePort {
   list(input?: unknown): Result<CalendarEventPage>;
   update(input: unknown): Result<CalendarEvent>;
   delete(input: unknown): Result<{ id: string; projectId: string | null }>;
-  checkImport(eventId: string, revision: number, imageId: string): Result<CalendarEvent>;
-  stage(eventId: string, revision: number, candidate: CalendarImage): Result<CalendarImage>;
-  publish(eventId: string, revision: number, imageId: string): Result<CalendarEvent>;
+  checkImport(eventId: string, revision: number, imageId: string, target?: CalendarRecurrenceTarget): Result<CalendarEvent>;
+  stage(eventId: string, revision: number, candidate: CalendarImage, target?: CalendarRecurrenceTarget): Result<CalendarImage>;
+  publish(eventId: string, revision: number, imageId: string, target?: CalendarRecurrenceTarget): Result<CalendarEvent>;
   resolve(input: unknown): Result<CalendarImage>;
 }

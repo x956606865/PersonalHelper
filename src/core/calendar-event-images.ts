@@ -22,15 +22,15 @@ export class CalendarEventImages {
     const parsed = validate(importCalendarImageFileSchema, input); if (!parsed.ok) return Promise.resolve(parsed);
     const value = parsed.value;
     return this.coordinator.importFile({ ...value, attachmentId: value.imageId }, {
-      check: () => this.store.checkImport(value.eventId, value.expectedRevision, value.imageId),
+      check: () => this.store.checkImport(value.eventId, value.expectedRevision, value.imageId, value.target),
       stage: (asset) => {
         const image = validate(calendarImageSchema, asset);
         if (!image.ok) return { ok: false, error: { code: 'VALIDATION_ERROR', writeOutcome: 'not_committed',
           message: '日历事件仅支持 PNG、JPEG、GIF 或 WebP 图片。',
           issues: [{ field: 'mediaType', message: '请选择 PNG、JPEG、GIF 或 WebP 图片；格式以实际文件内容为准。' }] } };
-        return this.store.stage(value.eventId, value.expectedRevision, image.value);
+        return this.store.stage(value.eventId, value.expectedRevision, image.value, value.target);
       },
-      publish: () => this.store.publish(value.eventId, value.expectedRevision, value.imageId),
+      publish: () => this.store.publish(value.eventId, value.expectedRevision, value.imageId, value.target),
     }, (event, cleanupPending) => ({ event, cleanupPending }));
   }
   resolveFile(input: unknown): Promise<Result<{ path: string; attachment: Attachment }>> {

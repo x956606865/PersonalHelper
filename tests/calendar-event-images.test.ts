@@ -28,7 +28,7 @@ const initial = (): CalendarEvent => ({ recurrence: null, id: eventId, title: 'æ
   time: { kind: 'all-day', startDate: '2026-10-19', endDate: '2026-10-19' }, createdAt: now, updatedAt: now });
 
 async function setup(t: TestContext) {
-  const temporary = path.resolve('.cache/calendar-u3'); mkdirSync(temporary, { recursive: true });
+  const temporary = path.resolve('.cache/recurrence-u2'); mkdirSync(temporary, { recursive: true });
   const dir = mkdtempSync(path.join(temporary, 'images-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = path.join(dir, 'assets'), source = path.join(dir, 'looks-like.png');
   let event = initial(), rejectPublish = false, publishedEvents = 0, stageCalls = 0;
@@ -129,7 +129,7 @@ test('a source changed after choosing cannot publish a calendar image', async (t
 });
 
 test('SQLite calendar imports preserve independent revisions and durable images, then clean conflicts and direct deletion', async (t) => {
-  const temporary = path.resolve('.cache/calendar-u3'); mkdirSync(temporary, { recursive: true });
+  const temporary = path.resolve('.cache/recurrence-u2'); mkdirSync(temporary, { recursive: true });
   const dir = mkdtempSync(path.join(temporary, 'sqlite-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const databasePath = path.join(dir, 'workspace.sqlite'), root = path.join(dir, 'assets'), source = path.join(dir, 'image.png');
   function connect() {
@@ -189,4 +189,47 @@ test('calendar wire keeps chooser grants public, paths private, and restricts re
   const attachment = { id: imageId, originalName: 'invalid.svg', byteLength: 1, sha256: 'a'.repeat(64), mediaType: 'application/octet-stream', createdAt: now };
   assert.equal(parseCalendarEventsCoreReply('calendarEvents.resolveFile', success({ path: '/private/file', attachment })), undefined);
   assert.equal(parseCalendarEventsReply('get', success({ ...initial(), images: [attachment] })), undefined);
+});
+
+test('scoped imports carry the target through checks, staging and publication', async (t) => {
+  const { source, images, store } = await setup(t); await writeFile(source, pixel);
+  const target = { scope: 'this' as const, occurrence: { segmentId: 1, originalDate: '2026-10-20' } };
+  const received: unknown[] = [];
+  const check = store.checkImport.bind(store), stage = store.stage.bind(store), publish = store.publish.bind(store);
+  store.checkImport = (...args) => { received.push(args[3]); return check(...args); };
+  store.stage = (...args) => { received.push(args[3]); return stage(...args); };
+  store.publish = (...args) => { received.push(args[3]); return publish(...args); };
+  take(await images.importFile({ eventId, imageId, expectedRevision: 1, originalName: 'image.png', sourcePath: source, target }));
+  assert.deepEqual(received, [target, target, target]);
+});
+
+test('series changes during copied-image publication reject the target and clean every staged file', async (t) => {
+  const base = path.resolve('.cache/recurrence-u2'); mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(path.join(base, 'series-images-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const databasePath = path.join(dir, 'workspace.sqlite'), root = path.join(dir, 'assets'), source = path.join(dir, 'image.png');
+  const tasks = new TaskStore({ databasePath, now: () => now }), db = new Database(databasePath); db.pragma('foreign_keys = ON');
+  t.after(() => { db.close(); tasks.close(); });
+  const events: CoreChangeEvent[] = [];
+  const ports: ResourcePorts = { db, now: () => now, findProject: (id) => tasks.getProject({ id }), findTask: (id) => tasks.get({ id }),
+    read: (work) => db.transaction(work)(), transaction: (work) => {
+      const pending: CoreChangeEvent[] = []; db.exec('BEGIN IMMEDIATE');
+      try { const result = work(() => {}, pending); db.exec(result.ok ? 'COMMIT' : 'ROLLBACK'); if (result.ok) events.push(...pending); return result; }
+      catch (error) { if (db.inTransaction) db.exec('ROLLBACK'); throw error; }
+    } };
+  const calendar = new CalendarEventStore(ports), coordinator = new AttachmentCoordinator(tasks.notes, root, () => now);
+  const images = new CalendarEventImages(calendar, coordinator); await coordinator.initialize(); await writeFile(source, pixel);
+  take(calendar.create({ id: eventId, title: 'Series', time: initial().time,
+    recurrenceRule: { schedule: { unit: 'day', interval: 1 }, end: { kind: 'never' } } }));
+  const target = { scope: 'this' as const, occurrence: { segmentId: 1, originalDate: '2026-10-20' } };
+  const copiedPath = path.join(await fsPromises.realpath(root), imageId), rename = fsPromises.rename;
+  t.mock.method(fsPromises, 'rename', async (from: Parameters<typeof rename>[0], to: Parameters<typeof rename>[1]) => {
+    await rename(from, to);
+    if (to === copiedPath) take(calendar.update({ id: eventId, expectedRevision: 1, target: { scope: 'all' }, changes: { title: 'Other window' } }));
+  });
+  assert.equal(code(await images.importFile({ eventId, imageId, expectedRevision: 1, originalName: 'image.png', sourcePath: source, target })), 'CALENDAR_EVENT_CONFLICT');
+  assert.deepEqual(await readdir(root), ['.staging']); assert.deepEqual(await readdir(path.join(root, '.staging')), []);
+  assert.equal(db.prepare('SELECT id FROM assets').get(), undefined);
+  assert.equal(db.prepare('SELECT asset_id FROM calendar_event_images').get(), undefined);
+  assert.equal(take(calendar.get({ id: eventId, occurrence: target.occurrence })).title, 'Other window');
+  assert.equal(events.length, 2); assert.equal(take(calendar.get({ id: eventId })).revision, 2);
 });

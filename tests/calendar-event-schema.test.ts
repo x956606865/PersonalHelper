@@ -68,3 +68,30 @@ test('migration seven preserves version six content, rolls back failures and pro
     assert.equal(db.prepare('DELETE FROM projects WHERE id=?').run(id(70)).changes, 1);
   } finally { db.close(); }
 });
+
+test('schema ten upgrades version nine without rewriting data or checksums and enforces aggregate project references', () => {
+  const db = new Database(':memory:'); db.pragma('foreign_keys = ON');
+  try {
+    migrateTaskDatabase(db, taskMigrations.slice(0, 9));
+    db.prepare(`INSERT INTO calendar_events(id,title,markdown,time_kind,start_date,end_date,created_at,updated_at)
+      VALUES(?,'Original','Markdown','all-day','2026-10-19','2026-10-21',?,?)`).run(id(1), now, now);
+    const before = db.prepare('SELECT * FROM calendar_events').all();
+    const history = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
+    migrateTaskDatabase(db); migrateTaskDatabase(db);
+    assert.equal(db.pragma('user_version', { simple: true }), 10);
+    assert.deepEqual(db.prepare('SELECT * FROM calendar_events').all(), before);
+    assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=9 ORDER BY version').all(), history);
+    assert.throws(() => migrateTaskDatabase(db, taskMigrations.map((sql, i) => i === 8 ? sql + '\n-- changed' : sql)), /CHECKSUM/);
+    assert.throws(() => db.prepare('INSERT INTO calendar_event_recurrences VALUES(?,?)').run(id(99), '{}'), /FOREIGN KEY/);
+    assert.throws(() => db.prepare('INSERT INTO calendar_event_recurrences VALUES(?,?)').run(id(1), 'invalid'), /CHECK/);
+    db.prepare('INSERT INTO calendar_event_recurrences VALUES(?,?)').run(id(1), '{}');
+    assert.throws(() => db.prepare('INSERT INTO calendar_event_recurrence_projects VALUES(?,?)').run(id(1), id(99)), /FOREIGN KEY/);
+    db.prepare('INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,?,?,?)').run(id(2), 'Referenced', 'other', now, now);
+    db.prepare('INSERT INTO calendar_event_recurrence_projects VALUES(?,?)').run(id(1), id(2));
+    assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(2)), /FOREIGN KEY/);
+    db.prepare('DELETE FROM calendar_events WHERE id=?').run(id(1));
+    assert.deepEqual(db.prepare('SELECT * FROM calendar_event_recurrences').all(), []);
+    assert.deepEqual(db.prepare('SELECT * FROM calendar_event_recurrence_projects').all(), []);
+    assert.equal(db.prepare('DELETE FROM projects WHERE id=?').run(id(2)).changes, 1);
+  } finally { db.close(); }
+});
