@@ -1,0 +1,334 @@
+{
+  "status": "complete",
+  "verdict": "Ready with fixes",
+  "scope": {
+    "base": "de7bbbb819a0e0c4730a94745d725c04cb9f4c03",
+    "branch": "feature/project-content-milestones",
+    "head_sha": "6c762e9425a1ff2e38a32eb2ec7d342f53f4fbb9",
+    "pr_url": null,
+    "files_changed": 77,
+    "mode": "standalone",
+    "includes_untracked": true,
+    "late_documentation_reviewed": true
+  },
+  "intent": "Implement project Markdown notes, independent documents, manual milestones and current-state project overview across SQLite, validated contracts, Electron bridge and browser Mock. Preserve task notes, attachment ownership and lifecycle, CAS revisions, task move atomicity, recurrence counting and existing storage migrations; provide four complete UI handoffs and reproducible desktop verification.",
+  "intent_confidence": "explicit",
+  "reviewers": [
+    "correctness",
+    "testing",
+    "maintainability",
+    "security",
+    "performance",
+    "api-contract",
+    "data-migration",
+    "reliability",
+    "adversarial"
+  ],
+  "findings": [
+    {
+      "#": 1,
+      "autofix_class": "gated_auto",
+      "confidence": 100,
+      "evidence": [
+        "src/contracts/project-content.ts:39 -- export const normalizeDocumentQuery = (value: string): string => value.normalize('NFKC').toLowerCase();",
+        "src/contracts/project-content.ts:40 -- const querySchema = z.string().transform(normalizeDocumentQuery);",
+        "src/client/project-content-client.ts:12 -- const parsed = validateProjectContentInput(operation, input); if (!parsed.ok) return parsed;",
+        "src/client/project-content-client.ts:17 -- const result = parseProjectContentReply(operation, await transport.invoke(operation, parsed.value));",
+        "src/core/project-content-store.ts:122 -- VALUES (?, ?, ?, ?, ?, ?, ?)` ).run is the document insertion, whose actual arguments are id, projectId, title, normalizeDocumentQuery(title), markdown, timestamp, timestamp: title_search is normalized once.",
+        "src/core/project-content-store.ts:128 -- const parsed = validate(listProjectDocumentsSchema, input); if (!parsed.ok) return parsed;",
+        "src/core/project-content-store.ts:133 -- WHERE project_id = @projectId AND instr(title_search, @query) > 0",
+        "Read-only in-memory esbuild reproduction created title J + U+030C and searched for the same input. Direct createMockWorkspaceClient.projectContent.listDocuments returned the document; createProjectContentClient wrapping that same Mock returned no items. Appending NFKC produced a stable key for J + U+030C, Greek Iota + diaeresis + acute, Greek Iota + perispomeni, and full-width ABC.",
+        "Merge inspection: executing the reviewed normalization expression in Node yields stored key j + U+030C after one pass and U+01F0 after two passes for title J + U+030C; storedKey.includes(query) is false. Greek Iota + diaeresis + acute likewise changes from U+03CA + U+0301 to U+0390."
+      ],
+      "file": "src/contracts/project-content.ts",
+      "first_evidence": "src/contracts/project-content.ts:39 -- export const normalizeDocumentQuery = (value: string): string => value.normalize('NFKC').toLowerCase();",
+      "independent_reviewers": [
+        "correctness"
+      ],
+      "line": 39,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "correctness"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Make normalizeDocumentQuery return value.normalize('NFKC').toLowerCase().normalize('NFKC') and use that same canonical key for title_search and query/cursor parsing. Recompute previously persisted title_search values when retaining databases written with the current helper. Add a regression using a combining-accent title through createProjectContentClient and the Worker, and assert normalization remains identical after repeated schema parsing.",
+      "title": "Exact title searches miss documents with combining-accent titles",
+      "why_it_matters": "A document can disappear from an exact title search through the public client even though the same query matches in the direct Mock. NFKC followed by lowercasing is not idempotent: J followed by a combining caron becomes decomposed j plus caron on the first pass and precomposed \u01f0 on the second; Greek combining accents have the same problem. Stored titles normalize once, while queries normalize again in the client, host, core and store, so their byte sequences differ and the literal substring comparison fails. Finishing normalization with NFKC makes repeated validation preserve the search key.",
+      "validation_status": "confirmed",
+      "validation_reason": "At reviewed revision 6c762e9, src/contracts/project-content.ts:39-43 and src/client/project-content-client.ts:12 introduce repeated non-idempotent normalization while src/core/project-content-store.ts:122 stores a single normalization; a read-only in-memory reproduction on Node v22.20.0 created the accepted title J + U+030C and asserted that its exact title query returned one document directly through Mock but zero through createProjectContentClient wrapping Mock, establishing reachability for combining-accent titles."
+    }
+  ],
+  "actionable_findings": [
+    {
+      "#": 1,
+      "autofix_class": "gated_auto",
+      "confidence": 100,
+      "evidence": [
+        "src/contracts/project-content.ts:39 -- export const normalizeDocumentQuery = (value: string): string => value.normalize('NFKC').toLowerCase();",
+        "src/contracts/project-content.ts:40 -- const querySchema = z.string().transform(normalizeDocumentQuery);",
+        "src/client/project-content-client.ts:12 -- const parsed = validateProjectContentInput(operation, input); if (!parsed.ok) return parsed;",
+        "src/client/project-content-client.ts:17 -- const result = parseProjectContentReply(operation, await transport.invoke(operation, parsed.value));",
+        "src/core/project-content-store.ts:122 -- VALUES (?, ?, ?, ?, ?, ?, ?)` ).run is the document insertion, whose actual arguments are id, projectId, title, normalizeDocumentQuery(title), markdown, timestamp, timestamp: title_search is normalized once.",
+        "src/core/project-content-store.ts:128 -- const parsed = validate(listProjectDocumentsSchema, input); if (!parsed.ok) return parsed;",
+        "src/core/project-content-store.ts:133 -- WHERE project_id = @projectId AND instr(title_search, @query) > 0",
+        "Read-only in-memory esbuild reproduction created title J + U+030C and searched for the same input. Direct createMockWorkspaceClient.projectContent.listDocuments returned the document; createProjectContentClient wrapping that same Mock returned no items. Appending NFKC produced a stable key for J + U+030C, Greek Iota + diaeresis + acute, Greek Iota + perispomeni, and full-width ABC.",
+        "Merge inspection: executing the reviewed normalization expression in Node yields stored key j + U+030C after one pass and U+01F0 after two passes for title J + U+030C; storedKey.includes(query) is false. Greek Iota + diaeresis + acute likewise changes from U+03CA + U+0301 to U+0390."
+      ],
+      "file": "src/contracts/project-content.ts",
+      "first_evidence": "src/contracts/project-content.ts:39 -- export const normalizeDocumentQuery = (value: string): string => value.normalize('NFKC').toLowerCase();",
+      "independent_reviewers": [
+        "correctness"
+      ],
+      "line": 39,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "correctness"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Make normalizeDocumentQuery return value.normalize('NFKC').toLowerCase().normalize('NFKC') and use that same canonical key for title_search and query/cursor parsing. Recompute previously persisted title_search values when retaining databases written with the current helper. Add a regression using a combining-accent title through createProjectContentClient and the Worker, and assert normalization remains identical after repeated schema parsing.",
+      "title": "Exact title searches miss documents with combining-accent titles",
+      "why_it_matters": "A document can disappear from an exact title search through the public client even though the same query matches in the direct Mock. NFKC followed by lowercasing is not idempotent: J followed by a combining caron becomes decomposed j plus caron on the first pass and precomposed \u01f0 on the second; Greek combining accents have the same problem. Stored titles normalize once, while queries normalize again in the client, host, core and store, so their byte sequences differ and the literal substring comparison fails. Finishing normalization with NFKC makes repeated validation preserve the search key.",
+      "validation_status": "confirmed",
+      "validation_reason": "At reviewed revision 6c762e9, src/contracts/project-content.ts:39-43 and src/client/project-content-client.ts:12 introduce repeated non-idempotent normalization while src/core/project-content-store.ts:122 stores a single normalization; a read-only in-memory reproduction on Node v22.20.0 created the accepted title J + U+030C and asserted that its exact title query returned one document directly through Mock but zero through createProjectContentClient wrapping Mock, establishing reachability for combining-accent titles."
+    }
+  ],
+  "triage_groups": [],
+  "pre_existing_findings": [],
+  "requirements_completeness": {
+    "plan_path": "docs/engineering/project-resources-plan.md",
+    "plan_source": "explicit",
+    "scope": "Core, contracts, Electron bridge, Mock, examples and handoff documentation only; formal UI and today/calendar projections are excluded. Status describes scoped implementation coverage.",
+    "requirements": [
+      {
+        "id": "PROJECT-R10",
+        "status": "met",
+        "evidence": "Milestone CRUD is implemented in src/core/milestone-store.ts:56 and exposed through the validated client and Electron bridge."
+      },
+      {
+        "id": "PROJECT-R11",
+        "status": "met",
+        "evidence": "Optional taskIds default to an empty list; membership replacement is implemented in src/core/milestone-store.ts:114."
+      },
+      {
+        "id": "PROJECT-R12",
+        "status": "met",
+        "evidence": "Optional targetDate defaults to null in src/contracts/milestones.ts:16."
+      },
+      {
+        "id": "PROJECT-R13",
+        "status": "met",
+        "evidence": "Manual setAchieved is independent of task completion; tests/milestone-store.test.ts:108 covers reversible achievement."
+      },
+      {
+        "id": "PROJECT-R14",
+        "status": "met",
+        "evidence": "src/core/milestone-store.ts:179 returns current task and milestone counts without automatic project archival."
+      },
+      {
+        "id": "PROJECT-R15",
+        "status": "met",
+        "evidence": "src/core/project-content-store.ts:97 upserts one current Markdown note per project."
+      },
+      {
+        "id": "PROJECT-R16",
+        "status": "met",
+        "evidence": "The core preserves Markdown and the project-notes handoff defines rendering integration; the formal editor is explicitly outside this stage."
+      },
+      {
+        "id": "PROJECT-R17",
+        "status": "met",
+        "evidence": "src/core/project-content-store.ts:113 creates internal documents and :141 edits their current content."
+      },
+      {
+        "id": "PROJECT-R18",
+        "status": "met",
+        "evidence": "Documents store Markdown verbatim and have a complete project-documents handoff; formal rendering UI is outside this stage."
+      },
+      {
+        "id": "PROJECT-R19",
+        "status": "met",
+        "evidence": "src/core/project-content-store.ts:127 lists flat project documents; the schema has no folder hierarchy."
+      },
+      {
+        "id": "PROJECT-R20",
+        "status": "met",
+        "evidence": "src/core/project-content-attachments.ts:25 imports files for both project and document owners through the shared coordinator."
+      },
+      {
+        "id": "PROJECT-R21",
+        "status": "met",
+        "evidence": "The stores update current content; no history or restore API or history tables are introduced."
+      },
+      {
+        "id": "PROJECT-R24",
+        "status": "met",
+        "evidence": "Shared attachment contracts and host enforce 100 MiB and 50 attachments, support the four image types and file export/reveal, and retain attachments when Markdown markers are removed."
+      },
+      {
+        "id": "PROJECT-R25",
+        "status": "partially addressed",
+        "evidence": "Required duplicate-capable titles, updated-time ordering and title-only search are implemented; combining-accent exact search fails through repeated validation, as confirmed in finding #1."
+      },
+      {
+        "id": "PROJECT-R26",
+        "status": "met",
+        "evidence": "Document deletion marks its attachments for queued cleanup; milestone deletion removes associations and preserves tasks. No project-delete API is added."
+      },
+      {
+        "id": "PROJECT-R27",
+        "status": "met",
+        "evidence": "Archive-edit behavior is covered in tests/project-content-store.test.ts:101, tests/milestone-store.test.ts:108 and shared backend parity tests."
+      },
+      {
+        "id": "PROJECT-R28",
+        "status": "met",
+        "evidence": "src/contracts/milestones.ts:16 uses nullable civilDateSchema; migration 0006 validates date-only storage."
+      },
+      {
+        "id": "PROJECT-R29",
+        "status": "met",
+        "evidence": "Same-project parent membership supports multiple milestones; src/core/task-store.ts:431 unlinks memberships atomically on project moves."
+      },
+      {
+        "id": "PROJECT-R30",
+        "status": "met",
+        "evidence": "Overview counts only rows in tasks and milestones; tests/milestone-store.test.ts:212 covers children and recurring current-state counts."
+      }
+    ],
+    "implementation_units": [
+      {
+        "id": "U1",
+        "status": "met",
+        "evidence": "Contracts, shared ports, migration 0006 and migration/contract tests are present. Read-only byte comparison confirmed migrations 0001-0005 match the base."
+      },
+      {
+        "id": "U2",
+        "status": "met",
+        "evidence": "Project content storage, CAS, CRUD, pagination and attachment metadata tests are present. The search defect is tracked as #1 rather than missing implementation work."
+      },
+      {
+        "id": "U3",
+        "status": "met",
+        "evidence": "Milestone storage, manual achievement, membership, transactional unlinking and overview tests are present."
+      },
+      {
+        "id": "U4",
+        "status": "met",
+        "evidence": "The shared attachment coordinator, Worker/Main/preload clients, runtime validation, Mock and backend parity tests are present."
+      },
+      {
+        "id": "U5",
+        "status": "met",
+        "evidence": "Runnable examples, all four 12-section UI handoffs, version updates and development/packaged restart evidence are present. This formal review leaves #1 for the downstream caller to fix and verify."
+      }
+    ],
+    "unaddressed": [],
+    "unrequested_behavior_rules": [],
+    "remaining_findings": [
+      1
+    ]
+  },
+  "learnings": [],
+  "agent_native_gaps": [],
+  "deployment_notes": [],
+  "residual_risks": [],
+  "testing_gaps": [],
+  "coverage": {
+    "depth": "full",
+    "mode": "agent report-only",
+    "reviewer_selection": [
+      {
+        "reviewer": "correctness",
+        "reason": "always-on behavioral correctness"
+      },
+      {
+        "reviewer": "testing",
+        "reason": "new runtime behavior, mocks, test infrastructure, desktop harness and tests"
+      },
+      {
+        "reviewer": "maintainability",
+        "reason": "structural stores and shared attachment coordinator; 1604 executable non-test changed lines"
+      },
+      {
+        "reviewer": "security",
+        "reason": "validated IPC input, attachment selection tokens, preview and export boundary"
+      },
+      {
+        "reviewer": "performance",
+        "reason": "new SQL queries, pagination and membership joins"
+      },
+      {
+        "reviewer": "api-contract",
+        "reason": "public UI clients, request/reply schemas and event changes with desktop and Mock consumers"
+      },
+      {
+        "reviewer": "data-migration",
+        "reason": "schema 0006 resource tables, triggers and cleanup ownership changes"
+      },
+      {
+        "reviewer": "reliability",
+        "reason": "async attachment queue, startup recovery, write outcomes and window lifecycle"
+      },
+      {
+        "reviewer": "adversarial",
+        "reason": "persistence, event publication, concurrency and silent-pass test harness"
+      }
+    ],
+    "failed_reviewers": [],
+    "suppressed_by_confidence": {},
+    "mode_aware_demotions": 0,
+    "malformed_findings": 0,
+    "malformed_returns": 0,
+    "quote_gate_demoted": 0,
+    "first_evidence_backfilled": 0,
+    "settled_preference_suppressed": 0,
+    "validation": {
+      "batch_outcome": "verdicts",
+      "selected": 1,
+      "confirmed": 1,
+      "rejected": 0,
+      "unresolved": 0,
+      "malformed": 0,
+      "failed": 0,
+      "shortcut_skipped": 0,
+      "shortcut_basis": "No quote-anchored finding had corroboration from an independent cross-model peer.",
+      "batch_result": "The single validator batch returned a valid verdict for #1 within the wait bound; the combining-accent title trigger was reproduced.",
+      "protected_subject_classification": {
+        "1": null
+      },
+      "protected_subject_reclassifications": [],
+      "degraded_blockers": []
+    },
+    "notes": [
+      "depth: full (helper hard_block_full=true; executable non-test changed lines 1604, large size band).",
+      "Explicit invocation includes all 9 untracked source/docs/scripts; review.diff and 77-file inventory include them. Helper scope signals count tracked diff only, but full-depth floor is already met.",
+      "project standards: not run (no applicable standards files).",
+      "No agent-facing surface, matching learnings corpus, declared packs, PR comments, Swift/iOS surface, or destructive data migration were present.",
+      "Formal product UI and today/calendar projections are outside this review scope.",
+      "Source frozen at dispatch; final evidence paths and one document table-name correction were refreshed before reviewer launch.",
+      "Authoritative prior validation after simplification: typecheck, browser/contracts18, core150, SQL7groups, examples; final development and packaged dual-window/two-process smoke passed. Evidence JSON records final .cache/desktop-tests/development-ofSPJP and packaged-DSvYzm.",
+      "During review parent updated documentation only: docs/engineering/features/todo-basics.md, docs/engineering/features/todo-organization.md, docs/engineering/task-foundation.md, docs/modules/projects.md. Source/tests unchanged; late-documentation.diff carries this delta for report-leaf requirements/contract check.",
+      "All nine selected local reviewer artifacts and terminal returns were collected; no failed reviewers. Cross-model job directory removed after verified terminal no-artifact result and prescribed shared-transport fallback.",
+      "adversarial lens: in-process fallback (cross-model peer not run: shared pre-egress transport unavailable, npm EPERM; no reviewed content reached the provider)",
+      "All 19 supplied requirements and all five implementation units were checked against the explicit plan, changed-file inventory and source. No requirement or implementation unit is wholly unaddressed; the partial R25 result is the confirmed P2 defect #1.",
+      "The reverse plan check found no additional unrequested behavior rule. Formal UI, today and calendar projections remain outside the authorized core scope.",
+      "The late documentation delta was inspected. The notes reason, milestone task view, missing-milestone error and milestone subscription guidance match the current contracts and implementation.",
+      "Final development and packaged smoke JSON files were read and all four report passed=true. The broader test results are prior implementation evidence supplied to this review, not new suite executions by the report leaf.",
+      "Stage 5c was skipped because mode:agent is report-only and apply_local is false. No canonical source, tests, documentation or Git state was changed."
+    ]
+  },
+  "peer": {
+    "outcome": "in-process-fallback",
+    "coverage": "adversarial lens: in-process fallback (cross-model peer not run: shared pre-egress transport unavailable, npm EPERM; no reviewed content reached the provider)"
+  },
+  "artifact_path": "/tmp/compound-engineering-501/ce-code-review/20261019-155437-3c145d2e",
+  "run_id": "20261019-155437-3c145d2e",
+  "verdict_reasoning": "The planned core scope is implemented, with no omitted requirement or implementation unit. One confirmed P2 defect remains: exact title searches can miss combining-accent document titles. Fix #1 by making the search key idempotent, handling retained title_search values, and adding public-client and Worker regressions before closing the review.",
+  "fix_order": [
+    1
+  ]
+}

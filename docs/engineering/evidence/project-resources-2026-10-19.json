@@ -1,0 +1,166 @@
+{
+  "date": "2026-10-19",
+  "appVersion": "0.0.7",
+  "schemaVersion": 6,
+  "versions": {
+    "tasks": "0.6.0",
+    "organization": "0.2.0",
+    "taskNotes": "0.1.0",
+    "projectContent": "0.1.0",
+    "milestones": "0.1.0"
+  },
+  "development": {
+    "attachmentEvidence": {
+      "originalRemovedBetweenLaunches": true,
+      "exportByteLength": 70,
+      "projectExportByteLength": 70
+    },
+    "passed": true,
+    "packaged": false,
+    "windowsPerLaunch": 2,
+    "processLaunches": 2,
+    "checks": [
+      {
+        "observer": 24,
+        "driver": 51
+      },
+      {
+        "observer": 24,
+        "driver": 43
+      }
+    ],
+    "environment": {
+      "electron": "44.9.0",
+      "node": "24.22.0",
+      "arch": "arm64",
+      "packaged": false,
+      "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-ldLEVu"
+    },
+    "sqlite": "3.53.4",
+    "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-ldLEVu"
+  },
+  "packaged": {
+    "attachmentEvidence": {
+      "originalRemovedBetweenLaunches": true,
+      "exportByteLength": 70,
+      "projectExportByteLength": 70
+    },
+    "passed": true,
+    "packaged": true,
+    "windowsPerLaunch": 2,
+    "processLaunches": 2,
+    "checks": [
+      {
+        "observer": 24,
+        "driver": 51
+      },
+      {
+        "observer": 24,
+        "driver": 43
+      }
+    ],
+    "environment": {
+      "electron": "44.9.0",
+      "node": "24.22.0",
+      "arch": "arm64",
+      "packaged": true,
+      "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-HC3n5f"
+    },
+    "sqlite": "3.53.4",
+    "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-HC3n5f"
+  },
+  "checks": {
+    "typecheck": "passed",
+    "contracts": 19,
+    "core": 152,
+    "schemaGroups": 7,
+    "browserBundles": "passed",
+    "projectExample": "passed"
+  },
+  "packagePath": "out/reiPanel-darwin-arm64/reiPanel.app",
+  "limits": [
+    "Formal product UI is not implemented.",
+    "Only local macOS arm64 has been validated.",
+    "Signing and distribution are not verified."
+  ],
+  "storageDevelopment": {
+    "mode": "development",
+    "passed": true,
+    "launches": [
+      1,
+      2
+    ],
+    "checksPerLaunch": 8,
+    "versions": {
+      "electron": "44.9.0",
+      "node": "24.22.0",
+      "chrome": "152.0.7977.167",
+      "platform": "darwin",
+      "arch": "arm64",
+      "packaged": false,
+      "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.spike-data/development-vkIXQ3",
+      "sqlite": "3.53.4",
+      "betterSqlite3": "13.0.3"
+    },
+    "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.spike-data/development-vkIXQ3"
+  },
+  "storagePackaged": {
+    "mode": "packaged",
+    "passed": true,
+    "launches": [
+      1,
+      2
+    ],
+    "checksPerLaunch": 8,
+    "versions": {
+      "electron": "44.9.0",
+      "node": "24.22.0",
+      "chrome": "152.0.7977.167",
+      "platform": "darwin",
+      "arch": "arm64",
+      "packaged": true,
+      "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.spike-data/packaged-Xrzjcr",
+      "sqlite": "3.53.4",
+      "betterSqlite3": "13.0.3"
+    },
+    "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.spike-data/packaged-Xrzjcr"
+  },
+  "review": {
+    "status": "complete",
+    "runId": "20261019-155437-3c145d2e",
+    "receipt": "project-resources-code-review-2026-10-19.json",
+    "scopeBase": "de7bbbb819a0e0c4730a94745d725c04cb9f4c03",
+    "reviewers": [
+      "correctness",
+      "testing",
+      "maintainability",
+      "security",
+      "performance",
+      "api-contract",
+      "data-migration",
+      "reliability",
+      "adversarial"
+    ],
+    "peer": {
+      "outcome": "in-process-fallback",
+      "coverage": "adversarial lens: in-process fallback (cross-model peer not run: shared pre-egress transport unavailable, npm EPERM; no reviewed content reached the provider)"
+    },
+    "resolution": {
+      "inlineApplied": [
+        1
+      ],
+      "delegatedBatches": [],
+      "rejected": [],
+      "unresolved": [],
+      "regressionsBeforeFix": {
+        "contractFailures": 1,
+        "coreFailures": 2
+      },
+      "verifiedAfterFix": {
+        "contractsPassed": 19,
+        "corePassed": 152
+      },
+      "migrationDecision": "Schema 6 and document search keys are introduced by this unreleased feature. The upgrade baseline is schema 5, which has no document rows. Isolated development snapshots are not an upgrade target; no extra migration or search-key backfill is needed."
+    }
+  }
+}

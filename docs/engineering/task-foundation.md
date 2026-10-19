@@ -1,11 +1,11 @@
 # 普通任务基础契约与表结构
 
 更新日期：2026-10-19  
-状态：当前任务契约 `0.4.0`、Mock、SQL、真实 SQLite 与 IPC 已交付，应用 `0.0.5` 可供 UI 联调。本文保留普通任务基础规则，组织扩展见[组织核心接入](task-organization-core.md)，子任务及重复扩展与 schema 4 最新证据见[重复核心](task-recurrence-core.md)。
+状态：当前任务契约 `0.6.0`、Mock、SQL、真实 SQLite 与 IPC 已交付，应用 `0.0.7` 可供 UI 联调。本文保留普通任务基础规则，组织扩展见[组织核心接入](task-organization-core.md)，子任务及重复扩展见[重复核心](task-recurrence-core.md)，备注附件见[备注核心](task-notes-core.md)，schema 6 与最新回归证据见[项目资源核心](project-resources-core.md)。
 
 ## 1. 本次范围与入口
 
-首批独立任务已扩展为支持可选项目与多个清单的普通和重复手工任务，支持标题、双日期、读取、修改、完成和撤销；项目／清单／Inbox 见 [F-T02](features/todo-organization.md)及 [F-P01](features/project-lifecycle.md)。一层子任务及父子联动已在 [F-T03](features/todo-subtasks.md)交付；重复规则与推进已在 [F-T05](features/todo-recurrence.md)交付；来源、备注、附件及今日／日历聚合继续按原需求推进。
+首批独立任务已扩展为支持可选项目与多个清单的普通和重复手工任务，支持标题、双日期、读取、修改、完成和撤销；项目／清单／Inbox 见 [F-T02](features/todo-organization.md)及 [F-P01](features/project-lifecycle.md)。一层子任务及父子联动已在 [F-T03](features/todo-subtasks.md)交付；重复规则与推进已在 [F-T05](features/todo-recurrence.md)交付；备注附件已由 [F-T04](features/todo-notes.md)交付，来源及今日／日历聚合继续按原需求推进。
 
 | 入口 | 内容 |
 | --- | --- |
@@ -72,7 +72,7 @@ SQL 使用 STRICT 表、CHECK 和三个查询索引：全量、未完成、已�
 
 确定拒绝的错误带 `writeOutcome: 'not_committed'`；只有 `OUTCOME_UNKNOWN` 使用 `'unknown'`。后者已用于实际 IPC／Worker 断连或超时等路径，并有先提交再丢失响应的故障注入测试；Mock 不模拟该故障。UI 应保留草稿和原 ID，重新连接后读取实际记录再决定；不能无条件重发或分配新 ID。普通更新和完成还应保留原 `expectedRevision`，由重新查询与用户选择解决新状态。
 
-`task.changed` 是失效通知，不是完整对象、事件日志或持久化历史。订阅后立即查询初始数据，任何变化重新查询相关视图；组件重挂载也重新查询。查询响应晚到时由 UI 的请求序号／失效标记避免覆盖更新数据。事件可能先于操作 Promise 的 continuation 到达，不应依赖先返回再通知的顺序。Mock 单客户端内按实际变更顺序排队通知，真实 IPC 在存活连接内按核心提交顺序广播；双窗口更新及 Worker 断连后的按 ID 恢复已验证，事件本身没有回放。子任务操作用同一 task.changed，reason=subtasks，包括普通自动完成／恢复父任务；触发重复推进或结束则只发 recurrence。组织能力还提供 project.changed 和 task-list.changed；任务视图需同时订阅，尤其项目归档不会改变任务 revision。
+`task.changed` 是失效通知，不是完整对象、事件日志或持久化历史。订阅后立即查询初始数据，任何变化重新查询相关视图；组件重挂载也重新查询。查询响应晚到时由 UI 的请求序号／失效标记避免覆盖更新数据。事件可能先于操作 Promise 的 continuation 到达，不应依赖先返回再通知的顺序。Mock 单客户端内按实际变更顺序排队通知，真实 IPC 在存活连接内按核心提交顺序广播；双窗口更新及 Worker 断连后的按 ID 恢复已验证，事件本身没有回放。子任务操作用同一 task.changed，reason=subtasks，包括普通自动完成／恢复父任务；触发重复推进或结束则只发 recurrence。组织能力还提供 project.changed 和 task-list.changed；任务视图需同时订阅，尤其项目归档不会改变任务 revision。父任务备注／附件关系用 notes 原因；里程碑视图还应订阅 milestone.changed，关联变化或删除里程碑本身不会改变任务 revision。
 
 ## 6. 本轮验证与复现
 

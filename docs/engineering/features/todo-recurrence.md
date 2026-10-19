@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 | Tasks 0.4.0；应用 0.0.5；Organization 0.1.0；schema 4；2026-10-19 |
+| 版本 | Tasks 0.6.0；应用 0.0.7；Organization 0.2.0；schema 6；2026-10-19 |
 | 核心 | 契约、共享日期规则、SQLite 事务、迁移、IPC、Mock 已实现；验证见[交付报告](../task-recurrence-core.md) |
 | UI | 可接 Mock 或真实 preload；正式界面、交互和动效由 UI 开发者实现 |
 | 需求 | [TODO-R17 至 R22、R49 至 R59](../../modules/todo.md)，时区沿用 PLATFORM-R14／TODO-R36，手工 DST 输入沿用 TODO-R38 |
@@ -185,7 +185,7 @@ Mock 纯内存，重建即重置；正式数据库的快照跨重启保存。Moc
 
 [F-T01 日期修改](todo-basics.md)、[F-T03 父子完成](todo-subtasks.md)、[F-T06 完成](todo-completion.md)共享同一 Task。推进保留项目和清单关系，不触碰其修订号；[F-T02](todo-organization.md)仍按当前任务查询。实际更改归属和删除所在清单会使撤销失效；[F-P01](project-lifecycle.md)归档只影响可见性，不触碰任务快照。
 
-今日、日历及项目统计尚无正式聚合 API，不能把“本期完成后仍 open”理解为未保存，也不能自行把旧一期加入完成历史。RSS 来源规则及日历系列／例外模型未接入本功能。
+项目统计已由 [F-P03](project-overview.md)只计当前父任务，推进后仍 open 的同一任务不会累计为历史完成数。今日和日历尚无正式聚合 API；不能把本期完成后仍 open 理解为未保存。RSS 来源规则及日历系列／例外模型未接入本功能。
 
 ## 11. 验证与验收
 

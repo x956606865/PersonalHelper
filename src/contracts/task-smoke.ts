@@ -6,7 +6,7 @@ export const taskSmokeReportSchema = z.strictObject({
   passed: z.boolean(), checks: z.array(z.string()), error: z.string().optional(),
 });
 export type TaskSmokeReport = z.infer<typeof taskSmokeReportSchema>;
-export const taskSmokePhaseSchema = z.enum(['tasks', 'organization', 'subtasks', 'recurrence', 'notes']);
+export const taskSmokePhaseSchema = z.enum(['tasks', 'organization', 'subtasks', 'recurrence', 'notes', 'project-resources']);
 export type TaskSmokePhase = z.infer<typeof taskSmokePhaseSchema>;
 export interface TaskSmokeClient {
   run: 1 | 2;

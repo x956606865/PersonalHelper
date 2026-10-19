@@ -13,13 +13,15 @@ import { taskSmokeChannels } from '../contracts/task-smoke';
 import { createOrganizationClients } from '../client/organization-client';
 import { organizationChannels } from '../contracts/organization-wire';
 
+function onChanged(channel: string, listener: (payload: unknown) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  return () => { ipcRenderer.removeListener(channel, handler); };
+}
+
 const tasks = createTasksClient({
   invoke: (operation, input) => ipcRenderer.invoke(taskChannels[operation], input),
-  onChanged: (listener) => {
-    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
-    ipcRenderer.on(taskChannels.changed, handler);
-    return () => { ipcRenderer.removeListener(taskChannels.changed, handler); };
-  },
+  onChanged: (listener) => onChanged(taskChannels.changed, listener),
 });
 const infoSchema = resultSchema(taskCoreInfoSchema);
 const organization = createOrganizationClients({
@@ -36,19 +38,11 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
   projectContent: createProjectContentClient({
     invoke: (operation, input) => ipcRenderer.invoke(projectContentChannels[operation], input),
-    onChanged: (listener) => {
-      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
-      ipcRenderer.on(projectContentChannels.changed, handler);
-      return () => { ipcRenderer.removeListener(projectContentChannels.changed, handler); };
-    },
+    onChanged: (listener) => onChanged(projectContentChannels.changed, listener),
   }),
   milestones: createMilestonesClient({
     invoke: (operation, input) => ipcRenderer.invoke(milestoneChannels[operation], input),
-    onChanged: (listener) => {
-      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
-      ipcRenderer.on(milestoneChannels.changed, handler);
-      return () => { ipcRenderer.removeListener(milestoneChannels.changed, handler); };
-    },
+    onChanged: (listener) => onChanged(milestoneChannels.changed, listener),
   }),
   taskNotes: createTaskNotesClient((operation, input) => ipcRenderer.invoke(taskNotesChannels[operation], input)),
   core: { info: async () => {

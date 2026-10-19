@@ -14,7 +14,7 @@ export function createMilestonesClient(transport: {
     try {
       const result = parseMilestoneReply(operation, await transport.invoke(operation, parsed.value));
       if (result) return result as Result<T>;
-    } catch { /* The write may have committed before transport failed. */ }
+    } catch {}
     return interruptedCore(operation) as Result<T>;
   }
   return {

@@ -42,6 +42,7 @@ for (const run of [1, 2]) {
   assert.equal(report.environment.packaged, packaged);
   assert.equal(report.environment.userData, userData);
   assert.equal(report.core.ok, true);
+  assert.equal(report.core.value.schemaVersion, 6);
   assert.equal(report.core.value.databasePath, path.join(userData, 'data', 'reipanel.sqlite'));
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
@@ -54,6 +55,8 @@ assert.ok((await stat(path.join(userData, 'data', 'reipanel.sqlite'))).size > 0)
 const exported = await readFile(userData + '-attachment-export.png');
 assert.equal(exported.length, 70);
 assert.equal(createHash('sha256').update(exported).digest('hex'), '4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5');
-console.log(JSON.stringify({ attachmentEvidence: { originalRemovedBetweenLaunches: true, exportByteLength: exported.length }, passed: true, packaged, windowsPerLaunch: 2, processLaunches: 2,
+const projectExport = await readFile(userData + '-project-attachment-export.png');
+assert.deepEqual(projectExport, exported);
+console.log(JSON.stringify({ attachmentEvidence: { originalRemovedBetweenLaunches: true, exportByteLength: exported.length, projectExportByteLength: projectExport.length }, passed: true, packaged, windowsPerLaunch: 2, processLaunches: 2,
   checks: launches.map((report) => Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.length]))),
   environment: launches[0].environment, sqlite: launches[0].core.value.sqliteVersion, evidenceDirectory: userData }, null, 2));

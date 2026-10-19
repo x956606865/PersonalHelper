@@ -1,7 +1,7 @@
 # 核心与 UI 协作约定
 
 更新日期：2026-10-19  
-状态：人员分工和逐功能文档要求已确认；下述接口组织及交付流程为实施建议。[任务 0.5.0 契约](task-foundation.md)、[项目／清单 0.1.0、共享 Mock 与真实客户端](task-organization-core.md)、[子任务与父子联动](task-subtasks-core.md)、[重复与最近撤销](task-recurrence-core.md)及[TaskNotes 0.1.0 父任务备注附件](task-notes-core.md)均已可供 UI 开发；开发壳联调通过，正式产品 UI 尚未实现。
+状态：人员分工和逐功能文档要求已确认；下述接口组织及交付流程为实施建议。[任务 0.6.0 契约](task-foundation.md)、[项目／清单 0.2.0、共享 Mock 与真实客户端](task-organization-core.md)、[子任务与父子联动](task-subtasks-core.md)、[重复与最近撤销](task-recurrence-core.md)、[TaskNotes 0.1.0 父任务备注附件](task-notes-core.md)及[ProjectContent / Milestones 0.1.0 与项目概览](project-resources-core.md)均已可供 UI 开发；开发壳联调通过，正式产品 UI 尚未实现。
 
 ## 1. 已确认的协作要求
 
@@ -111,4 +111,4 @@ Mock 通过与真实适配器相同的公开接口工作，场景可重复切换
 
 需要改变业务规则时更新模块需求及决定记录；技术性变化写入对应功能文档的变更记录。当前项目未规定长期维护多个旧版本，不能擅自扩展成复杂的兼容平台。
 
-本约定是人员协作与交付标准，不代表所有业务模块已经完成。当前普通任务、子任务、重复与项目组织子集已具备[契约、SQL 与 Mock](task-foundation.md)，以及可联调的[SQLite 服务和 preload 客户端](task-core.md)；其他功能按索引分别推进。
+本约定是人员协作与交付标准，不代表所有业务模块已经完成。当前普通任务、子任务、重复与项目组织子集已具备[契约、SQL 与 Mock](task-foundation.md)，以及可联调的[SQLite 服务和 preload 客户端](task-core.md)；项目说明、独立文档、里程碑和概览也已提供[四份完整对接说明](project-resources-core.md)。其他功能按索引分别推进。

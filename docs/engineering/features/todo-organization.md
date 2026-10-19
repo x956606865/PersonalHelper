@@ -5,7 +5,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 状态 | 核心及 Mock 已实现，开发／打包壳联调通过；正式 UI 未实现 |
-| 版本 | 应用 0.0.5；TasksClient 0.4.0；TaskListsClient 0.1.0；schema 4 |
+| 版本 | 应用 0.0.7；TasksClient 0.6.0；Organization 0.2.0；schema 6 |
 | 需求 | [TODO-R7、R8、R25 至 R32、R39 至 R43](../../modules/todo.md)，[PROJECT-R22](../../modules/projects.md) |
 | 公共类型 | [tasks.ts](../../../src/contracts/tasks.ts)、[organization.ts](../../../src/contracts/organization.ts)、[result.ts](../../../src/contracts/result.ts) |
 | 真实入口 | Electron 的 window.reiPanel.tasks 与 window.reiPanel.taskLists；[桥接类型](../../../src/contracts/desktop.ts) |
@@ -53,7 +53,8 @@ tasks.list(input?: {
   view?: { kind: 'all' }
     | { kind: 'inbox'; projectId: string | null }
     | { kind: 'project'; projectId: string }
-    | { kind: 'list'; listId: string }; // 默认 all
+    | { kind: 'list'; listId: string }
+    | { kind: 'milestone'; milestoneId: string }; // 默认 all
   includeArchived?: boolean; // 默认 false
   limit?: number; // 默认 50，1–200
   cursor?: TaskCursor | null;
@@ -77,6 +78,7 @@ TaskPage 和 TaskListPage 均包含 items 与 nextCursor，末页 nextCursor=nul
 | view=inbox, projectId=P | 属于 P 且无任何清单的任务；仅加入全局清单也会移出此 Inbox |
 | view=project | 该项目所有任务，不要求具有清单 |
 | view=list | 单个清单中的任务，项目归属不被清单查询改变 |
+| view=milestone | 单个里程碑关联的父任务，子任务随父任务返回；不存在里程碑返回 MILESTONE_NOT_FOUND，详见 [F-P02](project-milestones.md) |
 | includeArchived=false | 所有 task list 查询都排除归档项目任务，包括 status=completed／all；是明确的查询过滤，不删除记录 |
 | includeArchived=true | 包含归档项目任务；进入归档项目查看时显式传入 |
 | taskLists.get／list | 项目清单按明确的 projectId 查询，归档后仍可读取、重命名和整理 |
@@ -139,7 +141,7 @@ taskLists.delete(input: { id: string; expectedRevision: number }): Promise<Resul
 | taskLists.subscribe | { type: 'task-list.changed', listId, revision, reason } | reason 为 created／renamed／membership／deleted |
 | projects.subscribe | { type: 'project.changed', projectId, revision, reason } | 归档／恢复等影响任务查询，详见 F-P01 |
 
-每个方法返回取消函数。清单成员变化同时产生对应清单与任务通知；删除清单给每个受影响任务发送 organized，最后发 deleted。deleted 的 revision 是删除前版本+1，仅供通知，核心不保留该清单墓碑或历史。项目归档只发项目事件，任务字段和版本不变，**任务视图必须同时订阅项目变化**。
+每个方法返回取消函数。清单成员变化同时产生对应清单与任务通知；删除清单给每个受影响任务发送 organized，最后发 deleted。deleted 的 revision 是删除前版本+1，仅供通知，核心不保留该清单墓碑或历史。项目归档只发项目事件，任务字段和版本不变，**任务视图必须同时订阅项目变化**。里程碑视图还需订阅 milestones：修改关联或删除里程碑不会改变任务 revision，因此仅订阅 task.changed 不足以刷新关联任务列表。
 
 所有通知在提交后产生，事件到达时重新查询能读取已提交关系；通知不是对象快照，也不保证其他操作尚未继续提交。活跃连接按提交顺序传递，UI 可以合并刷新，不依赖事件与 await 的先后关系。无持久化回放，漏通知或重订阅后重新查询。监听器抛错不会把已提交写入改报为失败。大批清单删除可能产生多个事件，性能上限尚未验收。
 
@@ -152,6 +154,7 @@ taskLists.delete(input: { id: string; expectedRevision: number }): Promise<Resul
 | VALIDATION_ERROR | issues[]；字段、重复初始清单、互相矛盾的创建归属等 | 修正草稿 |
 | NOT_FOUND／ALREADY_EXISTS／CONFLICT | taskId，冲突另含 expectedRevision／currentRevision | 同 F-T01 |
 | PROJECT_NOT_FOUND | projectId | 重新选择项目 |
+| MILESTONE_NOT_FOUND | milestoneId；里程碑任务视图的目标不存在 | 刷新里程碑并退出已删除详情 |
 | LIST_NOT_FOUND／LIST_ALREADY_EXISTS | listId | 刷新清单；重复 ID 读取原对象 |
 | LIST_CONFLICT | listId、expectedRevision、currentRevision | 重新读取清单及任务成员，再决定重命名／删除 |
 | STORAGE_UNAVAILABLE | 锁、约束、确认回滚或版本上限 | 数据保持原值，排除原因后再试 |
@@ -189,9 +192,9 @@ refresh();
 
 ## 10. 跨模块影响
 
-F-T01／F-T06 的 Task 统一增加归属字段；标题、日期、完成及子任务操作保留这些关系；组织变更也保留完整子任务状态和顺序。项目归档由 F-P01 提供事实，日常任务查询统一过滤。子任务已按 F-T03 跟随父任务归属；今日、日历、项目统计及来源尚未交付，后续应消费同一个任务身份，不复制 Inbox 任务或绕过归档规则。
+F-T01／F-T06 的 Task 统一增加归属字段；标题、日期、完成及子任务操作保留这些关系；组织变更也保留完整子任务状态和顺序。项目归档由 F-P01 提供事实，日常任务查询统一过滤。子任务已按 F-T03 跟随父任务归属；项目统计已由 [F-P03](project-overview.md)交付，计父任务当前状态；任务跨项目移动会原子解除旧项目的里程碑关联，见 [F-P02](project-milestones.md)。今日、日历及来源仍未交付，后续应消费同一个任务身份。
 
-组织表最初由 schema 2 引入，旧独立任务成为无项目、无清单的任务。既有日期、完成状态、ID 和修订号全部保留。当前 schema 3 另增加子任务空表，旧任务返回 subtasks: []。schema 4 再增加重复状态与单次撤销表，旧任务返回 recurrence=null、canUndoRecurrence=false。正式升级不导入 Mock、测试或 Storage Spike 数据。
+组织表最初由 schema 2 引入，旧独立任务成为无项目、无清单的任务。既有日期、完成状态、ID 和修订号全部保留。schema 3 另增加子任务空表，旧任务返回 subtasks: []。schema 4 再增加重复状态与单次撤销表，旧任务返回 recurrence=null、canUndoRecurrence=false。正式升级不导入 Mock、测试或 Storage Spike 数据。
 
 ## 11. 验证与验收
 

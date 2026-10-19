@@ -28,7 +28,7 @@
 - 需要提供开发者能够读懂的项目设计、开发目标和完整需求资料。
 - UI 开发者熟悉不同技术，技术选型重点考虑 UI、交互与动效质量。
 
-以上要求编号为 [COLLAB-R1 至 COLLAB-R5](engineering/core-ui-contract.md)。建议采用的接口、状态、错误、示例及 Mock 交付标准见该文档；每项能力的文档位置见[功能索引](engineering/feature-index.md)，写法见[功能对接模板](engineering/feature-handoff-template.md)。Electron + React + TypeScript 已确认；当前 Tasks 0.5.0、TaskNotes 0.1.0 与组织 0.1.0 已有契约和真实桌面客户端，其余功能的签名和数据模型按功能推进。
+以上要求编号为 [COLLAB-R1 至 COLLAB-R5](engineering/core-ui-contract.md)。建议采用的接口、状态、错误、示例及 Mock 交付标准见该文档；每项能力的文档位置见[功能索引](engineering/feature-index.md)，写法见[功能对接模板](engineering/feature-handoff-template.md)。Electron + React + TypeScript 已确认；当前 Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones 0.1.0 已有契约和真实桌面客户端，其余功能的签名和数据模型按功能推进。
 
 ## 全量需求清单
 
@@ -57,7 +57,7 @@
 
 | 编号 | 需求 | 当前已知内容 |
 | --- | --- | --- |
-| R10 | 项目进度与规划 | 统筹软件开发、学习、旅行等广义项目的计划和进展，支持按项目分类查看和筛选，用里程碑记录阶段目标，有目标日期的里程碑同时纳入日历，并在项目概览展示任务和里程碑统计；项目不设“已完成”状态，由用户手动归档，并支持取消归档恢复使用，详见 [项目管理需求草案](modules/projects.md)。内置 Todo 支持关联项目并查看相关任务，一个任务最多关联一个项目，每个项目有自己的 Inbox 和清单，具体统计口径待细化。 |
+| R10 | 项目进度与规划 | 统筹软件开发、学习、旅行等广义项目的计划和进展，支持按项目分类查看和筛选，用里程碑记录阶段目标，有目标日期的里程碑同时纳入日历，并在项目概览展示任务和里程碑统计；项目不设“已完成”状态，由用户手动归档，并支持取消归档恢复使用，详见 [项目管理需求草案](modules/projects.md)。内置 Todo 支持关联项目并查看相关任务，一个任务最多关联一个项目，每个项目有自己的 Inbox 和清单，统计只计父任务当前状态，子任务不重复计数，重复任务只计当前项；里程碑达成／总数独立展示。 |
 | R11 | 项目信息与备忘 | 集中记录和查找每个项目的相关信息与备忘；项目备忘按 [PROJECT-R15、PROJECT-R16、PROJECT-R20、PROJECT-R21](modules/projects.md) 采用单篇可持续编辑的 Markdown 说明，支持上传图片和文件附件，不保留历史版本。 |
 | R12 | 项目文档 | 在 reiPanel 内直接新建、编辑和管理各项目的独立 Markdown 文档，遵循 [PROJECT-R17 至 PROJECT-R21](modules/projects.md)；每个项目内暂按扁平列表组织，不设置文件夹层级，支持上传图片和文件附件，不保留历史版本。 |
 
@@ -140,7 +140,7 @@ Todo 已调整为 reiPanel 内置模块，支持自定义清单与项目关联�
 
 项目内支持里程碑，可独立记录阶段目标，也可关联项目内的一组任务；目标日期为选填，没有明确时间安排时可以留空。里程碑采用“未达成／已达成”状态，由用户手动切换，不因关联任务全部完成而自动达成。项目概览展示未完成任务数、已完成任务数和已达成里程碑数。
 
-项目备忘采用单篇可持续编辑的 Markdown 说明；独立项目文档也统一采用 Markdown，在 reiPanel 内直接新建和编辑，每个项目内暂按扁平列表组织。项目说明和独立文档均支持上传图片和文件附件，不保留历史版本，见 [项目管理需求草案 PROJECT-R1 至 PROJECT-R21](modules/projects.md)。尚未细化的项目管理边界继续保留在模块草案中。
+项目备忘采用单篇可持续编辑的 Markdown 说明；独立项目文档也统一采用 Markdown，在 reiPanel 内直接新建和编辑，每个项目内暂按扁平列表组织。项目说明和独立文档均支持上传图片和文件附件，不保留历史版本，标题必填且允许同名，仅按标题搜索，按最近更新排序；附件沿用 100 MiB／文件、50 个／篇及四种图片预览规则。文档直接删除并清理附件；里程碑删除保留任务；归档后资料和里程碑仍可编辑。里程碑只关联同项目父任务，任务迁出自动解绑，目标日期仅为年月日，见 [PROJECT-R1 至 PROJECT-R30](modules/projects.md)。
 
 项目 env 管理已确认仅接管本机文件，支持同一项目的多个 env 文件，以目标位置区分。某目标在工作台中尚无 env 配置时，先读取该位置已有 env 初始化，并分别备份原始文件；之后用户可以维护多套 env 配置，单选一键应用，也可多选组合应用。应用时完整替换对应目标 `.env`，只写入本次所选配置的合并结果，不保留本次未包含的旧变量，原始备份继续保留。多套配置支持手动调整合并顺序，不将所选配置及顺序保存为命名组合。出现同名变量时默认提示用户选择，也可选择“始终以后面的值覆盖前面的”，后续应用按调整后的顺序自动处理并跳过逐项选择；此偏好全局保存，对所有项目统一生效。
 
@@ -166,4 +166,4 @@ R7 的今日页面已确认作为默认首页，分为今日日程、今日待�
 
 核心由 Codex、UI 与交互由其他开发者承担，每个功能交付完整对接说明的要求继续保留；[项目设计](engineering/project-design.md)、[协作约定](engineering/core-ui-contract.md)、[功能索引](engineering/feature-index.md)和[文档模板](engineering/feature-handoff-template.md)已同步。字段级契约将随功能设计和实现补齐，后续需要用户选择时继续按相关主题成组提问。
 
-用户已确认 SQLite 优先使用 better-sqlite3，出现明确阻碍再考虑回退 node:sqlite，并同意开始最小技术验证。本轮 Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 的安装、Worker、数据库及 `.app`／Finder 重启验证已通过；npm 干净安装问题已用项目内 setup 流程处理，详见[技术验证报告](engineering/storage-spike.md)。随后已交付普通任务的 0.1.0 契约、初始 SQL、Mock、夹具、示例及[完整对接说明](engineering/task-foundation.md)。真实 SQLite 服务、正式迁移和 IPC 也已实现，开发版／打包版均通过双窗口和重启验证，见[实际交付](engineering/task-core.md)。随后已确认 TODO-R39 至 TODO-R43、PROJECT-R22 和 PROJECT-R23，项目／清单／Inbox 已交付共享 Mock、契约、schema 2 与真实 IPC，并通过开发／打包双窗口重启验证，见[组织核心报告](engineering/task-organization-core.md)。随后已确认 TODO-R44 至 TODO-R48，并交付一层子任务、父子完成／恢复、删除和排序，见[子任务核心报告](engineering/task-subtasks-core.md)。随后已确认 TODO-R49 至 TODO-R59，并交付两种重复模式、日期推进和最近完成撤销，见[重复核心报告](engineering/task-recurrence-core.md)。重复阶段的 Tasks 0.4.0、共享 Mock、schema 4 与真实 IPC 均已通过开发／打包双窗口重启验证，可交给 UI 接入；父任务 Markdown 备注、100 MiB／50 个附件、四类图片预览、Finder／另存、移除与重复保留规则已按 TODO-R60 至 TODO-R65 确认；TaskNotes 0.1.0、Tasks 0.5.0 和 schema 5 的最新实现与验证见[备注附件报告](engineering/task-notes-core.md)。今日／日历等能力继续细化。
+用户已确认 SQLite 优先使用 better-sqlite3，出现明确阻碍再考虑回退 node:sqlite，并同意开始最小技术验证。本轮 Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 的安装、Worker、数据库及 `.app`／Finder 重启验证已通过；npm 干净安装问题已用项目内 setup 流程处理，详见[技术验证报告](engineering/storage-spike.md)。随后已交付普通任务的 0.1.0 契约、初始 SQL、Mock、夹具、示例及[完整对接说明](engineering/task-foundation.md)。真实 SQLite 服务、正式迁移和 IPC 也已实现，开发版／打包版均通过双窗口和重启验证，见[实际交付](engineering/task-core.md)。随后已确认 TODO-R39 至 TODO-R43、PROJECT-R22 和 PROJECT-R23，项目／清单／Inbox 已交付共享 Mock、契约、schema 2 与真实 IPC，并通过开发／打包双窗口重启验证，见[组织核心报告](engineering/task-organization-core.md)。随后已确认 TODO-R44 至 TODO-R48，并交付一层子任务、父子完成／恢复、删除和排序，见[子任务核心报告](engineering/task-subtasks-core.md)。随后已确认 TODO-R49 至 TODO-R59，并交付两种重复模式、日期推进和最近完成撤销，见[重复核心报告](engineering/task-recurrence-core.md)。重复阶段的 Tasks 0.4.0、共享 Mock、schema 4 与真实 IPC 均已通过开发／打包双窗口重启验证，可交给 UI 接入；父任务 Markdown 备注、100 MiB／50 个附件、四类图片预览、Finder／另存、移除与重复保留规则已按 TODO-R60 至 TODO-R65 确认；TaskNotes 0.1.0、Tasks 0.5.0 和 schema 5 的最新实现与验证见[备注附件报告](engineering/task-notes-core.md)。PROJECT-R24 至 PROJECT-R30 已确认，项目说明、独立文档、里程碑及当前概览已按 schema 6 交付并通过开发／打包验证，见[项目资源报告](engineering/project-resources-core.md)。今日／日历等能力继续细化。

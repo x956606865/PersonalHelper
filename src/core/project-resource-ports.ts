@@ -17,7 +17,6 @@ export interface ResourcePorts {
   transaction<T>(work: (markWrite: () => void, events: CoreChangeEvent[]) => Result<T>): Result<T>;
 }
 
-/** Store returns committed data; the shared attachment coordinator performs physical cleanup. */
 export interface ProjectContentStorePort {
   getNote(input: unknown): Result<ProjectNote>;
   saveNote(input: unknown): Result<ProjectNote>;

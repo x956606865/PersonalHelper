@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import { spawn } from 'node:child_process';
 
 // This build fails if the UI-facing contracts or Mock accidentally depend on Node/Electron.
-await build({ entryPoints: ['src/client/task-notes-client.ts', 'src/mocks/task-notes-fixtures.ts', 'src/examples/task-notes-client.ts', 'src/mocks/tasks.ts', 'src/mocks/workspace.ts', 'src/mocks/organization-fixtures.ts',
+await build({ entryPoints: ['src/client/project-content-client.ts', 'src/client/milestones-client.ts', 'src/mocks/project-resource-fixtures.ts', 'src/examples/project-resources-client.ts', 'src/client/task-notes-client.ts', 'src/mocks/task-notes-fixtures.ts', 'src/examples/task-notes-client.ts', 'src/mocks/tasks.ts', 'src/mocks/workspace.ts', 'src/mocks/organization-fixtures.ts',
   'src/mocks/recurrence-fixtures.ts', 'src/examples/recurrence-client.ts', 'src/client/organization-client.ts', 'src/client/tasks-client.ts', 'src/mocks/subtask-fixtures.ts', 'src/examples/subtasks-client.ts', 'src/examples/task-client.ts', 'src/examples/organization-client.ts'], outdir: '.cache/contracts/browser',
   bundle: true, platform: 'browser', format: 'esm', target: 'es2022' });
 console.log('Browser bundle check passed (contracts, Mock and example).');

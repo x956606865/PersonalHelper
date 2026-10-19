@@ -1,7 +1,7 @@
 {
   "name": "reipanel",
   "productName": "reiPanel",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "description": "Local macOS workspace with a typed Electron task core",
   "main": "dist/main/index.cjs",
@@ -26,7 +26,8 @@
     "example:organization": "node scripts/organization-example.mjs",
     "example:subtasks": "node scripts/subtasks-example.mjs",
     "example:recurrence": "node scripts/recurrence-example.mjs",
-    "example:notes": "node scripts/task-notes-example.mjs"
+    "example:notes": "node scripts/task-notes-example.mjs",
+    "example:projects": "node scripts/project-resources-example.mjs"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

@@ -15,7 +15,6 @@ interface AttachmentImportPort<T> {
   publish(): Result<T>;
 }
 
-/** One queue owns the physical lifecycle for attachments from every content owner. */
 export class AttachmentCoordinator {
   private queue: Promise<unknown> = Promise.resolve();
   private initialization?: Promise<void>;

@@ -4,14 +4,14 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档／契约 | 当前子集契约已定，版本 `0.4.0`，2026-10-19 |
+| 文档／契约 | 当前子集契约已定，版本 `0.6.0`，2026-10-19 |
 | 核心／UI | 真实 SQLite 服务、IPC、运行时校验和 Mock 已实现；开发壳联调通过，产品 UI 未实现 |
 | 需求 | [TODO-R1、R3、R4、R14、R23、R24、R35 至 R38](../../modules/todo.md) |
 | 公共代码 | [tasks.ts](../../../src/contracts/tasks.ts)、[result.ts](../../../src/contracts/result.ts)、[task-dates.ts](../../../src/contracts/task-dates.ts) |
 | Mock／夹具／示例 | [tasks.ts](../../../src/mocks/tasks.ts)、[task-fixtures.ts](../../../src/mocks/task-fixtures.ts)、[task-client.ts](../../../src/examples/task-client.ts) |
 | 负责人 | 核心：Codex；UI／交互：其他开发者 |
 | 真实核心 | [TaskStore](../../../src/core/task-store.ts)、[Worker](../../../src/core/tasks-worker.ts)、[preload](../../../src/preload/index.ts) |
-| 最近验证 | 类型检查、13 项契约测试、7 组 SQL 检查、95 项核心测试及开发／打包双窗口重启通过，见[子任务核心报告](../task-recurrence-core.md#5-实际验证) |
+| 最近验证 | 类型检查、19 项契约测试、7 组 SQL 检查、152 项核心测试及开发／打包双窗口重启通过，见[项目资源核心报告](../project-resources-core.md) |
 
 ## 2. 功能目的与范围
 
@@ -125,7 +125,7 @@ update(input: {
 
 ## 7. 事件与流
 
-`subscribe(listener: (event: TaskChangedEvent) => void): () => void` 返回取消函数。事件为 `{ type: 'task.changed', taskId, revision, reason: 'created' | 'updated' | 'completed' | 'reopened' | 'organized' | 'subtasks' | 'recurrence' }`。只在实际变更成功后产生，无变化操作不通知。organized 表示归属变化；subtasks 表示步骤变化，包括普通父任务自动完成／恢复；触发重复推进或末期完成时只发 recurrence，详见 F-T05。任务视图还应订阅 projects 与 taskLists；项目归档不改任务版本，仅发项目事件，详见 [F-T02 事件](todo-organization.md#7-事件与流)。
+`subscribe(listener: (event: TaskChangedEvent) => void): () => void` 返回取消函数。事件为 `{ type: 'task.changed', taskId, revision, reason: 'created' | 'updated' | 'completed' | 'reopened' | 'organized' | 'subtasks' | 'recurrence' | 'notes' }`。只在实际变更成功后产生，无变化操作不通知。organized 表示归属变化；subtasks 表示步骤变化，包括普通父任务自动完成／恢复；触发重复推进或末期完成时只发 recurrence，详见 F-T05；notes 表示备注或附件关系变化，见 [F-T04](todo-notes.md)。里程碑视图还应订阅 milestones，见 [F-P02](project-milestones.md)。任务视图还应订阅 projects 与 taskLists；项目归档不改任务版本，仅发项目事件，详见 [F-T02 事件](todo-organization.md#7-事件与流)。
 
 Mock 对当前客户端内的所有任务按变更顺序通过微任务通知；真实核心提交后经 Main 广播给已登记的可信窗口。监听函数异常不会使写入失败。无初始快照、回放或持久化历史，不保证事件晚于调用方的 await。先订阅再查询；新事件使查询失效，UI 可合并刷新。取消订阅后不再收到该订阅通知；重订阅需重新查询。具体恢复模式见[基础说明](../task-foundation.md#5-并发失败与刷新约定)。
 

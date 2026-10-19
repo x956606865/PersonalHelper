@@ -134,6 +134,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       } });
     const findWindow = (id: number) => [...windows.keys()].find((window) => window.id === id && !window.isDestroyed());
+    let smokeExportCount = 0;
     notesHost = new TaskNotesHost({
       request: (operation, input) => core!.request(operation, input),
       isWindowAlive: (id) => !closing && Boolean(findWindow(id)),
@@ -144,7 +145,7 @@ if (!app.requestSingleInstanceLock()) {
         return result.canceled ? null : result.filePaths;
       },
       chooseExport: async (id, name) => {
-        if (smokeRun) return userData + '-attachment-export.png';
+        if (smokeRun) return userData + (++smokeExportCount === 1 ? '-attachment-export.png' : '-project-attachment-export.png');
         const window = findWindow(id); if (!window) return null;
         const result = await dialog.showSaveDialog(window, { title: '另存附件副本', defaultPath: name, properties: ['showOverwriteConfirmation', 'dontAddToRecent'] });
         return result.canceled ? null : result.filePath ?? null;

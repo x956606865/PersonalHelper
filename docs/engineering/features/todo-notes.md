@@ -9,7 +9,7 @@
 | 文档状态 | 核心已交付；开发版与打包版验证通过，可接入正式 UI |
 | 核心实现 | 父任务 Markdown、附件复制／移除、图片读取、Finder 定位和另存桥接已实现 |
 | UI 状态 | 正式编辑器、附件区、图片预览界面由 UI 开发者实现；现有页面为诊断壳 |
-| 契约 | TaskNotes 0.1.0；Tasks 0.5.0；Organization 0.1.0；应用 0.0.6；schema 5 |
+| 契约 | TaskNotes 0.1.0；Tasks 0.6.0；Organization 0.2.0；应用 0.0.7；schema 6 |
 | 需求 | [TODO-R15、R16、R60–R65](../../modules/todo.md)，[PLATFORM-R13](../../modules/platform.md) |
 | 类型／客户端 | [task-notes.ts](../../../src/contracts/task-notes.ts)、[task-notes-client.ts](../../../src/client/task-notes-client.ts) |
 | 实现 | [备注事务](../../../src/core/task-notes-store.ts)、[导入协调](../../../src/core/task-attachments.ts)、[文件存储](../../../src/core/attachment-files.ts)、[桌面桥接](../../../src/main/task-notes-host.ts) |
@@ -176,7 +176,7 @@ Mock 与 tasks 共用任务状态和事件；SHA-256 由 Web Crypto 计算，媒
 
 实际备注或附件变更增加父任务 revision、更新 updatedAt，并使已有重复完成撤销失效；无变化或失败不清除撤销。完成、重新打开、重复推进以及归属／清单变化保留备注与附件。项目归档不删除资料。
 
-项目说明、项目文档与日历尚未接入本接口。本轮文件存储不依赖 UI，未来可复用，但不能给 taskNotes 传 projectId／documentId 代替父任务。
+项目说明和文档已通过独立的 projectContent 客户端接入同一附件文件队列，见 [F-P04](project-notes.md)和 [F-P05](project-documents.md)。taskNotes 仍只接受父任务；日历内容尚未接入。
 
 ## 11. 验证与 UI 验收
 

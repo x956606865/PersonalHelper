@@ -1,9 +1,9 @@
 # 逐功能对接索引
 
 更新日期：2026-10-19  
-状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 的本轮范围已交付契约、Mock、SQLite 和真实 IPC；开发壳联调通过，正式产品 UI 未实现，其他功能仍待编写契约。
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05 的本轮范围已交付契约、Mock、SQLite 和真实 IPC；开发壳联调通过，正式产品 UI 未实现，其他功能仍待编写契约。
 
-基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)与[父任务备注附件](task-notes-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
+基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)与[项目资源](project-resources-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
 本文件落实“每个功能都有完整对接说明”的要求。可点击文档已存在；代码样式的路径是**计划创建的文档**，不代表已经有相应 API。开发某项功能时按[模板](feature-handoff-template.md)补齐契约版本、真实代码／Mock 位置和验证结果。
 
@@ -26,15 +26,15 @@ TODO-R2 的来源待办由 F-R03 承接；TODO-R5、TODO-R6 的日期与今日�
 
 | 当前交付 | 契约／Mock | 实际核心 | UI |
 | --- | --- | --- | --- |
-| F-T01 手工任务标题／双日期／读取／编辑 | Tasks 0.5.0 已有，含日期工具、归属字段、夹具和示例 | SQLite、正式迁移、IPC 已实现；跨窗口及重启已测 | 可接 Mock 或真实核心；正式 UI 未实现 |
-| F-T06 普通任务手动完成／恢复及父子联动 | Tasks 0.5.0 已有 | 事务保存、版本保护、提交后事件已实现并验证 | 可接 Mock 或真实核心；正式 UI 未实现 |
-| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.5.0 已有，含夹具、共享 Mock 和示例 | schema 5 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
-| F-T05 固定／完成间隔重复、双日期推进与单次撤销 | Tasks 0.5.0 已有，含共享规则、Mock、可撤销夹具和示例 | schema 4、原子推进和持久撤销；开发／打包双窗口重启通过 | 可接 Mock 或真实核心；正式 UI 未实现 |
-| F-T04 父任务 Markdown、图片与文件附件 | TaskNotes 0.1.0、Tasks 0.5.0，含共享 Mock、夹具和示例 | schema 5、内部副本与窗口文件桥接已实现；最新验证见[报告](task-notes-core.md) | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T01 手工任务标题／双日期／读取／编辑 | Tasks 0.6.0 已有，含日期工具、归属字段、夹具和示例 | SQLite、正式迁移、IPC 已实现；跨窗口及重启已测 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T06 普通任务手动完成／恢复及父子联动 | Tasks 0.6.0 已有 | 事务保存、版本保护、提交后事件已实现并验证 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.6.0 已有，含夹具、共享 Mock 和示例 | schema 6 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T05 固定／完成间隔重复、双日期推进与单次撤销 | Tasks 0.6.0 已有，含共享规则、Mock、可撤销夹具和示例 | schema 4、原子推进和持久撤销；开发／打包双窗口重启通过 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T04 父任务 Markdown、图片与文件附件 | TaskNotes 0.1.0、Tasks 0.6.0，含共享 Mock、夹具和示例 | schema 5、内部副本与窗口文件桥接已实现；最新验证见[报告](task-notes-core.md) | 可接 Mock 或真实核心；正式 UI 未实现 |
 
-代码、表结构及验证见[普通任务基础说明](task-foundation.md)。F-T03 的一层子任务及 F-T06 的父子联动已交付，见[子任务核心报告](task-subtasks-core.md)。重复核心见 [F-T05](features/todo-recurrence.md)与[交付报告](task-recurrence-core.md)；最新备注附件及回归验证见 [F-T04](features/todo-notes.md)与[本轮报告](task-notes-core.md)。今日保留和其余功能未因上述子集交付而完成。
+代码、表结构及验证见[普通任务基础说明](task-foundation.md)。F-T03 的一层子任务及 F-T06 的父子联动已交付，见[子任务核心报告](task-subtasks-core.md)。重复核心见 [F-T05](features/todo-recurrence.md)与[交付报告](task-recurrence-core.md)；备注附件接口见 [F-T04](features/todo-notes.md)，最新回归见[项目资源报告](project-resources-core.md)。今日保留和其余功能未因上述子集交付而完成。
 
-F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现；Organization 0.1.0 契约、共享 Mock 与真实 IPC 已通过[组织阶段验证](task-organization-core.md)，并在 schema 4 的[重复交付](task-recurrence-core.md)中继续回归通过。两份功能文档已完整交付，正式 UI 尚未实现。
+F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现；Organization 0.2.0 契约、共享 Mock 与真实 IPC 已通过[组织阶段验证](task-organization-core.md)，并在 schema 4 的[重复交付](task-recurrence-core.md)中继续回归通过。两份功能文档已完整交付，正式 UI 尚未实现。
 
 ## 项目与资料
 
@@ -43,12 +43,19 @@ F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
 | F-P01 | 广义项目、固定分类、手动归档／恢复、隐藏规则和关联视图刷新 | PROJECT-R1 至 PROJECT-R9、PROJECT-R22、PROJECT-R23 | [project-lifecycle.md](features/project-lifecycle.md) |
-| F-P02 | 里程碑、可选目标日期、关联任务、手动达成／恢复 | PROJECT-R10 至 PROJECT-R13 | `features/project-milestones.md` |
-| F-P03 | 项目概览统计、子任务和重复任务的计数口径 | PROJECT-R14 | `features/project-overview.md` |
-| F-P04 | 单篇 Markdown 项目说明、图片／文件、保存当前内容 | PROJECT-R15、PROJECT-R16、PROJECT-R20、PROJECT-R21 | `features/project-notes.md` |
-| F-P05 | 独立 Markdown 文档的新建／编辑／查看、扁平列表、附件、不保留版本 | PROJECT-R17 至 PROJECT-R21 | `features/project-documents.md` |
+| F-P02 | 里程碑、可选目标日期、关联任务、手动达成／恢复 | PROJECT-R10 至 PROJECT-R13、PROJECT-R26 至 PROJECT-R29 | [project-milestones.md](features/project-milestones.md) |
+| F-P03 | 项目概览统计、子任务和重复任务的计数口径 | PROJECT-R14、PROJECT-R30 | [project-overview.md](features/project-overview.md) |
+| F-P04 | 单篇 Markdown 项目说明、图片／文件、保存当前内容 | PROJECT-R15、PROJECT-R16、PROJECT-R20、PROJECT-R21、PROJECT-R24、PROJECT-R27 | [project-notes.md](features/project-notes.md) |
+| F-P05 | 独立 Markdown 文档的新建／编辑／查看、扁平列表、附件、不保留版本 | PROJECT-R17 至 PROJECT-R21、PROJECT-R24 至 PROJECT-R27 | [project-documents.md](features/project-documents.md) |
 
-F-T04 已实现父任务附件；F-P04、F-P05 和 F-C01 可后续接入文件存储能力，但每份功能文档都要说明该入口支持的内容范围；日程的图片支持不能自动扩展成任意文件附件需求。
+| 当前交付 | 契约／Mock | 实际核心 | UI |
+| --- | --- | --- | --- |
+| F-P02 里程碑 | Milestones 0.1.0；任务视图使用 Tasks 0.6.0 | schema 6、父任务关联、跨项目解绑、手动达成 | 可接入；正式 UI 未实现 |
+| F-P03 当前概览 | Organization 0.2.0 getOverview | 父任务当前状态与里程碑分别计数 | 可接入；正式 UI 未实现 |
+| F-P04 项目说明 | ProjectContent 0.1.0 | Markdown 与受管理附件，共享项目修订 | 可接入；正式 UI 未实现 |
+| F-P05 独立文档 | ProjectContent 0.1.0 | 扁平列表、标题搜索、独立修订、删除及附件清理 | 可接入；正式 UI 未实现 |
+
+四项共用[夹具和示例](../../src/examples/project-resources-client.ts)，验证结果见[项目资源报告](project-resources-core.md)。F-T04、F-P04、F-P05 共用附件文件队列与启动恢复。F-C01 日程内容仍未实现，图片需求不自动扩展成任意文件附件。
 
 ## env
 
@@ -136,10 +143,10 @@ CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 - 需求总表 R3 的飞书接入、其他尚未明确的第三方记录来源：不生成假接口。
 - CALENDAR-R23 的个人外部日历、PLATFORM-R4 至 PLATFORM-R8 的多电脑／手机／完整离线／整体导出与恢复：按模块决定暂缓。
 - 通用来源转换成任务、日程或资料，以及“分配”的具体含义：继续细化，不由开发者自行扩成任意自动化系统。
-- 项目统计、时区特殊边界、env 语法、服务异常和来源更新等未定细节：在对应功能文档中列出，开发前补齐影响该功能的部分。默认跟随 Mac 时区、附件复制及 env 明文保存已确认，不重复当作待定问题。
+- 日程时区特殊边界、env 语法、服务异常和来源更新等未定细节：在对应功能文档中列出，开发前补齐影响该功能的部分。默认跟随 Mac 时区、附件复制及 env 明文保存已确认，不重复当作待定问题。
 
 ## 后续维护
 
 创建真实功能文档后，将计划路径改成可点击链接，并逐项记录契约状态、核心状态、UI 状态和验证结果。每个功能文档应引用这里的 ID 与原需求编号；一次代码交付涉及多个功能时，更新所有受影响文档。
 
-F-A01 中的父任务附件复制、失败处理与启动恢复已随 [F-T04](features/todo-notes.md) 实现；这不代表项目文档、日历内容、整体导出／备份或全部平台能力已完成。
+F-A01 中的父任务附件复制、失败处理与启动恢复已随 [F-T04](features/todo-notes.md) 实现；项目说明与文档附件也已随 F-P04／F-P05 实现；日历内容、整体导出／备份及其余平台能力仍待实现。

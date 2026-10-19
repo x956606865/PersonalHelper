@@ -8,6 +8,7 @@ import { runOrganizationDesktopSmoke } from '../examples/organization-desktop-sm
 import { runSubtasksDesktopSmoke } from '../examples/subtasks-desktop-smoke';
 import { runRecurrenceDesktopSmoke } from '../examples/recurrence-desktop-smoke';
 import { runTaskNotesDesktopSmoke } from '../examples/task-notes-desktop-smoke';
+import { runProjectResourcesDesktopSmoke } from '../examples/project-resources-desktop-smoke';
 import './style.css';
 
 const bridge = window.reiPanel;
@@ -45,7 +46,9 @@ function CoreDiagnostics() {
       const prior = [...ordinary.checks, ...organization.checks, ...subtasks.checks, ...recurrence.checks];
       if (!recurrence.passed) return { ...recurrence, checks: prior };
       const notes = await runTaskNotesDesktopSmoke(tasks, taskBridge.taskNotes, testing);
-      return { ...notes, checks: [...prior, ...notes.checks] };
+      if (!notes.passed) return { ...notes, checks: [...prior, ...notes.checks] };
+      const resources = await runProjectResourcesDesktopSmoke(taskBridge, testing);
+      return { ...resources, checks: [...prior, ...notes.checks, ...resources.checks] };
     })().then((value) => { if (active) setSmoke(value); });
     return () => { active = false; for (const unsubscribe of unsubscribes) unsubscribe(); };
   }, []);
@@ -67,7 +70,7 @@ function CoreDiagnostics() {
         <div><dt>已读取任务</dt><dd>{count ?? '…'} 条（最多显示前 200 条）</dd></div>
       </dl>
       <section className="storage"><h2>任务数据库</h2><code>{info.value.databasePath}</code></section>
-      <p>UI 可通过 <code>window.reiPanel.tasks</code>、<code>taskNotes</code>、<code>projects</code> 和 <code>taskLists</code> 接入。业务界面由 UI 开发者继续实现。</p>
+      <p>UI 可通过 <code>window.reiPanel.tasks</code>、<code>taskNotes</code>、<code>projectContent</code>、<code>milestones</code>、<code>projects</code> 和 <code>taskLists</code> 接入。业务界面由 UI 开发者继续实现。</p>
     </>}
     {testing && <section aria-label="自动化联调结果"><h2>第 {testing.run} 次启动 · {testing.role}</h2>
       {!smoke && <p>正在执行跨窗口调用…</p>}
