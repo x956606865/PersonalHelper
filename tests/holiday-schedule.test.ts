@@ -4,6 +4,7 @@ import { createMockWorkspaceClient } from '../src/mocks/workspace';
 import { holidaySeeds } from '../src/core/holiday-seeds';
 import type { Result } from '../src/contracts/result';
 import { calendarSnapshotSchema, todaySnapshotSchema } from '../src/contracts/schedule';
+import { holidaySnapshotSchema } from '../src/contracts/holidays';
 
 const date = '2026-01-04', timeZone = 'America/Los_Angeles';
 const range = { startDate: date, endDate: date };
@@ -23,6 +24,16 @@ test('shared workspace exposes holidays, and Today/Calendar share the same civil
   assert.equal(todaySnapshotSchema.safeParse(today).success, true);
   assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, holidays: { ...direct, startDate: '2026-01-03' } }).success, false);
   assert.equal(todaySnapshotSchema.safeParse({ ...today, holidays: null }).success, false);
+});
+
+test('aggregate snapshots reject independently valid holiday metadata for another date', async () => {
+  const workspace = createMockWorkspaceClient();
+  const otherDate = take(await workspace.holidays.query({ startDate: '2026-01-03', endDate: '2026-01-03' }));
+  const today = take(await workspace.schedule.today({ date, timeZone }));
+  const calendar = take(await workspace.schedule.calendar({ ...range, timeZone }));
+  assert.equal(holidaySnapshotSchema.safeParse(otherDate).success, true);
+  assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, holidays: otherDate }).success, false);
+  assert.equal(todaySnapshotSchema.safeParse({ ...today, holidays: otherDate }).success, false);
 });
 
 test('holiday metadata is global and independently selectable even under an archived project filter', async () => {
