@@ -1,0 +1,84 @@
+import { z } from 'zod';
+
+export const taskIdSchema = z.uuid({ version: 'v4' }).refine((value) => value === value.toLowerCase(),
+  'Use a lowercase UUID v4.');
+export const revisionSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+
+export interface FieldIssue {
+  field: string;
+  message: string;
+}
+
+type Rejected = { writeOutcome: 'not_committed'; message: string };
+export type TaskError =
+  | (Rejected & { code: 'VALIDATION_ERROR'; issues: FieldIssue[] })
+  | (Rejected & { code: 'FILE_UNAVAILABLE' | 'FILE_CHANGED' | 'FILE_TOO_LARGE' | 'FILE_OPERATION_FAILED' | 'SELECTION_EXPIRED' | 'ATTACHMENT_PREVIEW_UNAVAILABLE' })
+  | (Rejected & { code: 'ATTACHMENT_NOT_FOUND' | 'ATTACHMENT_ALREADY_EXISTS'; taskId: string; attachmentId: string })
+  | (Rejected & { code: 'ATTACHMENT_LIMIT'; taskId: string })
+  | (Rejected & { code: 'NOT_FOUND'; taskId: string })
+  | (Rejected & { code: 'ALREADY_EXISTS'; taskId: string })
+  | (Rejected & { code: 'SUBTASK_NOT_FOUND' | 'SUBTASK_ALREADY_EXISTS'; taskId: string; subtaskId: string })
+  | (Rejected & { code: 'RECURRENCE_DATE_RANGE' | 'RECURRENCE_UNDO_UNAVAILABLE'; taskId: string })
+  | (Rejected & { code: 'CONFLICT'; taskId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'PROJECT_NOT_FOUND' | 'PROJECT_ALREADY_EXISTS'; projectId: string })
+  | (Rejected & { code: 'LIST_NOT_FOUND' | 'LIST_ALREADY_EXISTS'; listId: string })
+  | (Rejected & { code: 'PROJECT_CONFLICT'; projectId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'LIST_CONFLICT'; listId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'STORAGE_UNAVAILABLE' | 'CORE_UNAVAILABLE' })
+  | { code: 'OUTCOME_UNKNOWN'; writeOutcome: 'unknown'; message: string };
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: TaskError };
+export const success = <T>(value: T): Result<T> => ({ ok: true, value });
+
+const rejectedFields = { writeOutcome: z.literal('not_committed'), message: z.string() };
+export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code', [
+  z.strictObject({ ...rejectedFields, code: z.literal('VALIDATION_ERROR'),
+    issues: z.array(z.strictObject({ field: z.string(), message: z.string() })) }),
+  z.strictObject({ ...rejectedFields, code: z.literal('FILE_UNAVAILABLE') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('FILE_CHANGED') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('FILE_TOO_LARGE') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('FILE_OPERATION_FAILED') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SELECTION_EXPIRED') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_PREVIEW_UNAVAILABLE') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_NOT_FOUND'), taskId: taskIdSchema, attachmentId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_ALREADY_EXISTS'), taskId: taskIdSchema, attachmentId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('ATTACHMENT_LIMIT'), taskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('NOT_FOUND'), taskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('ALREADY_EXISTS'), taskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SUBTASK_NOT_FOUND'), taskId: taskIdSchema, subtaskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SUBTASK_ALREADY_EXISTS'), taskId: taskIdSchema, subtaskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('RECURRENCE_DATE_RANGE'), taskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('RECURRENCE_UNDO_UNAVAILABLE'), taskId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CONFLICT'), taskId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('PROJECT_NOT_FOUND'), projectId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('PROJECT_ALREADY_EXISTS'), projectId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('LIST_NOT_FOUND'), listId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('LIST_ALREADY_EXISTS'), listId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('PROJECT_CONFLICT'), projectId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('LIST_CONFLICT'), listId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('STORAGE_UNAVAILABLE') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CORE_UNAVAILABLE') }),
+  z.strictObject({ code: z.literal('OUTCOME_UNKNOWN'), writeOutcome: z.literal('unknown'), message: z.string() }),
+]);
+
+export const resultSchema = <T>(value: z.ZodType<T>): z.ZodType<Result<T>> => z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), value }),
+  z.strictObject({ ok: z.literal(false), error: taskErrorSchema }),
+]);
+
+/** UI allocates one ID per new task draft; retain it while resolving retries. */
+export const newTaskId = (): string => crypto.randomUUID();
+
+export function validate<T>(schema: z.ZodType<T>, input: unknown): Result<T> {
+  const parsed = schema.safeParse(input);
+  return parsed.success ? success(parsed.data) : {
+    ok: false,
+    error: {
+      code: 'VALIDATION_ERROR', writeOutcome: 'not_committed', message: '请检查输入内容。',
+      issues: parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message })),
+    },
+  };
+}

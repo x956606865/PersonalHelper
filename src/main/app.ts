@@ -1,0 +1,171 @@
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
+import type { IpcMainInvokeEvent } from 'electron';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { TaskCore } from './task-core';
+import { taskChannels, taskOperationSchema, unavailable } from '../contracts/task-wire';
+import { taskSmokeChannels, taskSmokeReportSchema, taskSmokePhaseSchema } from '../contracts/task-smoke';
+import type { TaskSmokeReport } from '../contracts/task-smoke';
+import { organizationChannels, organizationOperationSchema } from '../contracts/organization-wire';
+
+import { ATTACHMENT_SCHEME, TaskNotesHost } from './task-notes-host';
+import { NOTE_FIXTURE_PNG_BASE64 } from '../mocks/task-notes-fixtures';
+import { taskNotesChannels, taskNotesOperationSchema } from '../contracts/task-notes-wire';
+
+protocol.registerSchemesAsPrivileged([{ scheme: ATTACHMENT_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
+app.setName('reiPanel');
+const directoryArgument = process.argv.find((arg) => arg.startsWith('--core-user-data='));
+const smokeArgument = process.argv.find((arg) => arg.startsWith('--task-smoke='));
+const smokeRun = smokeArgument === '--task-smoke=1' ? 1 : smokeArgument === '--task-smoke=2' ? 2 : undefined;
+if (smokeArgument && (!smokeRun || !directoryArgument)) throw new Error('Task smoke tests require run 1/2 and an explicit isolated data directory.');
+const userData = directoryArgument ? directoryArgument.slice('--core-user-data='.length)
+  : app.isPackaged ? path.join(app.getPath('appData'), 'reiPanel') : path.join(app.getAppPath(), '.local-data', 'development');
+if (!path.isAbsolute(userData)) throw new Error('Core user data must be an absolute path.');
+app.setPath('userData', userData);
+
+const windows = new Map<BrowserWindow, 'driver' | 'observer'>();
+const htmlPath = path.join(__dirname, '../renderer/index.html');
+const trustedURL = pathToFileURL(htmlPath).href;
+let core: TaskCore | undefined;
+let notesHost: TaskNotesHost | undefined;
+let closing = false;
+let exitCode = 0;
+
+function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number): BrowserWindow {
+  const window = [...windows.keys()].find((candidate) => candidate.webContents === event.sender);
+  if (closing || args.length !== count || !window || event.senderFrame !== window.webContents.mainFrame
+      || event.senderFrame?.url !== trustedURL) throw new Error('Invalid core request.');
+  return window;
+}
+
+app.on('before-quit', (event) => {
+  event.preventDefault();
+  if (closing) return;
+  closing = true;
+  void (async () => {
+    if (notesHost) await notesHost.close();
+    if (core && !await core.close()) exitCode = 1;
+    app.exit(exitCode);
+  })().catch((error) => { console.error(error); app.exit(1); });
+});
+
+async function createWindow(role: 'driver' | 'observer'): Promise<void> {
+  const window = new BrowserWindow({
+    width: 1000, height: 740, minWidth: 700, minHeight: 500, title: 'reiPanel · 核心联调',
+    show: !smokeRun, backgroundColor: '#f5f6f8',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false,
+      sandbox: true, webSecurity: true,
+      additionalArguments: smokeRun ? [`--reipanel-test-run=${smokeRun}`, `--reipanel-test-role=${role}`] : [],
+    },
+  });
+  windows.set(window, role);
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event, url) => { if (url !== trustedURL) event.preventDefault(); });
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
+  window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
+  window.on('close', (event) => { event.preventDefault(); app.quit(); });
+  window.on('closed', () => { notesHost?.releaseWindow(window.id); windows.delete(window); });
+  await window.loadFile(htmlPath);
+}
+
+function installSmokeHandlers(): void {
+  const reports = new Map<'driver' | 'observer', TaskSmokeReport>();
+  const barriers = new Map(taskSmokePhaseSchema.options.map((phase) => {
+    let ready!: () => void;
+    const promise = new Promise<void>((resolve) => { ready = resolve; });
+    return [phase, { promise, ready }] as const;
+  }));
+  ipcMain.handle(taskSmokeChannels.observerReady, (event, ...args: unknown[]) => {
+    if (windows.get(verifySender(event, args, 1)) !== 'observer') throw new Error('Observer only.');
+    barriers.get(taskSmokePhaseSchema.parse(args[0]))!.ready();
+  });
+  ipcMain.handle(taskSmokeChannels.waitForObserver, (event, ...args: unknown[]) => {
+    if (windows.get(verifySender(event, args, 1)) !== 'driver') throw new Error('Driver only.');
+    return barriers.get(taskSmokePhaseSchema.parse(args[0]))!.promise;
+  });
+  ipcMain.handle(taskSmokeChannels.report, async (event, ...args: unknown[]) => {
+    const role = windows.get(verifySender(event, args, 1))!;
+    const report = taskSmokeReportSchema.parse(args[0]);
+    if (reports.has(role)) return;
+    reports.set(role, report);
+    if (report.passed && reports.size !== 2) return;
+    const passed = reports.size === 2 && [...reports.values()].every((value) => value.passed);
+    await writeFile(path.join(userData, `task-smoke-${smokeRun}.json`), JSON.stringify({
+      passed, run: smokeRun, rendererAcknowledged: true, reports: Object.fromEntries(reports),
+      core: await core!.info(), environment: { electron: process.versions.electron, node: process.versions.node,
+        arch: process.arch, packaged: app.isPackaged, userData },
+    }, null, 2));
+    exitCode = passed ? 0 : 1;
+    setImmediate(() => app.quit());
+  });
+  setTimeout(() => { console.error('Task smoke test timed out.'); exitCode = 1; app.quit(); }, 25_000).unref();
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.exit(1);
+} else {
+  app.on('second-instance', () => { const window = windows.keys().next().value; window?.show(); window?.focus(); });
+  void app.whenReady().then(async () => {
+    await mkdir(userData, { recursive: true });
+    const smokeSource = path.join(userData, 'smoke-fixtures', 'image.png');
+    if (smokeRun === 1) {
+      await mkdir(path.dirname(smokeSource), { recursive: true });
+      await writeFile(smokeSource, Buffer.from(NOTE_FIXTURE_PNG_BASE64, 'base64'));
+    }
+    core = new TaskCore({ workerPath: path.join(__dirname, '../core/tasks-worker.cjs'), databasePath: path.join(userData, 'data', 'reipanel.sqlite'), attachmentsRoot: path.join(userData, 'assets'),
+      onChanged: (event) => {
+        for (const window of windows.keys()) {
+          if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(taskChannels.changed, event);
+        }
+      }, onOrganizationChanged: (event) => {
+        const channel = event.type === 'project.changed' ? organizationChannels.projectChanged : organizationChannels.listChanged;
+        for (const window of windows.keys()) {
+          if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
+        }
+      } });
+    const findWindow = (id: number) => [...windows.keys()].find((window) => window.id === id && !window.isDestroyed());
+    notesHost = new TaskNotesHost({
+      request: (operation, input) => core!.request(operation, input),
+      isWindowAlive: (id) => !closing && Boolean(findWindow(id)),
+      chooseFiles: async (id) => {
+        if (smokeRun) return [smokeSource];
+        const window = findWindow(id); if (!window) return null;
+        const result = await dialog.showOpenDialog(window, { title: '添加任务附件', properties: ['openFile', 'multiSelections', 'dontAddToRecent'] });
+        return result.canceled ? null : result.filePaths;
+      },
+      chooseExport: async (id, name) => {
+        if (smokeRun) return userData + '-attachment-export.png';
+        const window = findWindow(id); if (!window) return null;
+        const result = await dialog.showSaveDialog(window, { title: '另存附件副本', defaultPath: name, properties: ['showOverwriteConfirmation', 'dontAddToRecent'] });
+        return result.canceled ? null : result.filePath ?? null;
+      },
+      reveal: (filename) => shell.showItemInFolder(filename), openLink: (url) => shell.openExternal(url),
+    }, userData);
+    protocol.handle(ATTACHMENT_SCHEME, (request) => notesHost!.imageResponse(request));
+    for (const operation of taskNotesOperationSchema.options) {
+      ipcMain.handle(taskNotesChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return notesHost!.request(window.id, operation, args[0]);
+      });
+    }
+    for (const operation of taskOperationSchema.options) {
+      ipcMain.handle(taskChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(operation, args[0]) ?? unavailable();
+      });
+    }
+    for (const operation of organizationOperationSchema.options) {
+      ipcMain.handle(organizationChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(operation, args[0]) ?? unavailable();
+      });
+    }
+    ipcMain.handle(taskChannels.info, (event, ...args: unknown[]) => { verifySender(event, args, 0); return core!.info(); });
+    if (smokeRun) installSmokeHandlers();
+    await createWindow('driver');
+    if (smokeRun) await createWindow('observer');
+  }).catch((error) => { console.error(error); exitCode = 1; app.quit(); });
+}

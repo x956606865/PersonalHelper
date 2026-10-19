@@ -1,0 +1,99 @@
+import { z } from 'zod';
+import { resultSchema, taskIdSchema, validate } from './result';
+import type { Result } from './result';
+import { createTaskSchema, getTaskSchema, listTasksSchema, updateTaskSchema, setTaskCompletedSchema,
+  taskSchema, taskPageSchema, taskChangedEventSchema, setTaskProjectSchema, setTaskListMembershipSchema,
+  createSubtaskSchema, updateSubtaskSchema, setSubtaskCompletedSchema, deleteSubtaskSchema, reorderSubtasksSchema } from './tasks';
+import { setTaskRecurrenceSchema, undoRecurrenceCompletionSchema } from './task-recurrence';
+import type { Task, TaskPage } from './tasks';
+import { organizationOperationSchema, parseOrganizationReply, validateOrganizationInput, organizationEventSchema } from './organization-wire';
+import type { OrganizationOperation, OrganizationReply } from './organization-wire';
+
+import { notesCoreOperationSchema, parseNotesCoreReply, validateNotesCoreInput } from './task-notes-wire';
+import type { NotesCoreOperation, NotesCoreReply } from './task-notes-wire';
+
+// Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.
+export const taskChannels = {
+  create: 'tasks:create', get: 'tasks:get', list: 'tasks:list', update: 'tasks:update',
+  setCompleted: 'tasks:set-completed', changed: 'tasks:changed', info: 'core:info',
+  createSubtask: 'tasks:create-subtask', updateSubtask: 'tasks:update-subtask', setSubtaskCompleted: 'tasks:set-subtask-completed',
+  deleteSubtask: 'tasks:delete-subtask', reorderSubtasks: 'tasks:reorder-subtasks',
+  setRecurrence: 'tasks:set-recurrence', undoRecurrenceCompletion: 'tasks:undo-recurrence-completion',
+  setProject: 'tasks:set-project', setListMembership: 'tasks:set-list-membership',
+} as const;
+export const taskOperationSchema = z.enum(['create', 'get', 'list', 'update', 'setCompleted', 'setProject', 'setListMembership',
+  'createSubtask', 'updateSubtask', 'setSubtaskCompleted', 'deleteSubtask', 'reorderSubtasks', 'setRecurrence', 'undoRecurrenceCompletion']);
+export type TaskOperation = z.infer<typeof taskOperationSchema>;
+export type TaskReply = Result<Task | TaskPage>;
+export const isTaskWrite = (operation: TaskOperation): boolean => operation !== 'get' && operation !== 'list';
+
+export function validateTaskInput(operation: TaskOperation, input: unknown): Result<unknown> {
+  switch (operation) {
+    case 'create': return validate(createTaskSchema, input);
+    case 'get': return validate(getTaskSchema, input);
+    case 'list': return validate(listTasksSchema, input);
+    case 'update': return validate(updateTaskSchema, input);
+    case 'setCompleted': return validate(setTaskCompletedSchema, input);
+    case 'setRecurrence': return validate(setTaskRecurrenceSchema, input);
+    case 'undoRecurrenceCompletion': return validate(undoRecurrenceCompletionSchema, input);
+    case 'createSubtask': return validate(createSubtaskSchema, input);
+    case 'updateSubtask': return validate(updateSubtaskSchema, input);
+    case 'setSubtaskCompleted': return validate(setSubtaskCompletedSchema, input);
+    case 'deleteSubtask': return validate(deleteSubtaskSchema, input);
+    case 'reorderSubtasks': return validate(reorderSubtasksSchema, input);
+    case 'setProject': return validate(setTaskProjectSchema, input);
+    case 'setListMembership': return validate(setTaskListMembershipSchema, input);
+  }
+}
+
+const taskResultSchema = resultSchema(taskSchema);
+const pageResultSchema = resultSchema(taskPageSchema);
+export function parseTaskReply(operation: TaskOperation, input: unknown): TaskReply | undefined {
+  const parsed = operation === 'list' ? pageResultSchema.safeParse(input) : taskResultSchema.safeParse(input);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function unavailable<T = never>(): Result<T> {
+  return { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '任务核心暂不可用，请重新打开应用后读取当前状态。' } };
+}
+export function interrupted(operation: TaskOperation): TaskReply {
+  return isTaskWrite(operation)
+    ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '未能确认保存结果，请按原任务 ID 重新读取，不要直接重发。' } }
+    : unavailable();
+}
+
+export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation;
+export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply, { ok: true }>['value']>;
+export const coreOperationSchema = z.enum([...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options]);
+const isTaskOperation = (operation: CoreOperation): operation is TaskOperation => taskOperationSchema.safeParse(operation).success;
+export function validateCoreInput(operation: CoreOperation, input: unknown): Result<unknown> {
+  if (isTaskOperation(operation)) return validateTaskInput(operation, input);
+  const notes = notesCoreOperationSchema.safeParse(operation);
+  return notes.success ? validateNotesCoreInput(notes.data, input) : validateOrganizationInput(operation as OrganizationOperation, input);
+}
+export function parseCoreReply(operation: CoreOperation, input: unknown): CoreReply | undefined {
+  if (isTaskOperation(operation)) return parseTaskReply(operation, input);
+  const notes = notesCoreOperationSchema.safeParse(operation);
+  return notes.success ? parseNotesCoreReply(notes.data, input) : parseOrganizationReply(operation as OrganizationOperation, input);
+}
+export function interruptedCore(operation: CoreOperation): CoreReply {
+  const read = operation === 'get' || operation === 'list' || operation.endsWith('.get') || operation.endsWith('.list') || operation === 'taskNotes.resolveFile';
+  return read ? unavailable() : { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown',
+    message: '未能确认保存结果，请按原 ID 重新读取，不要直接重发。' } };
+}
+
+export const taskCoreInfoSchema = z.strictObject({
+  databasePath: z.string(), schemaVersion: z.number().int().positive(), sqliteVersion: z.string(),
+  threadId: z.number().int().positive(), journalMode: z.literal('wal'),
+});
+export type TaskCoreInfo = z.infer<typeof taskCoreInfoSchema>;
+export const taskRequestSchema = z.strictObject({
+  kind: z.literal('request'), requestId: taskIdSchema, operation: coreOperationSchema, input: z.unknown(),
+});
+export const taskWorkerMessageSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('ready'), info: taskCoreInfoSchema }),
+  z.strictObject({ kind: z.literal('failed') }),
+  z.strictObject({ kind: z.literal('response'), requestId: taskIdSchema, result: z.unknown() }),
+  z.strictObject({ kind: z.literal('event'), event: taskChangedEventSchema }),
+  z.strictObject({ kind: z.literal('organization-event'), event: organizationEventSchema }),
+]);

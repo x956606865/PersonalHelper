@@ -1,0 +1,430 @@
+import { z } from 'zod';
+import { success, validate } from '../contracts/result';
+import type { Result, TaskError } from '../contracts/result';
+import { instantSchema } from '../contracts/task-dates';
+import { createTaskSchema, getTaskSchema, listTasksSchema, updateTaskSchema, setTaskCompletedSchema,
+  setTaskProjectSchema, setTaskListMembershipSchema, taskSchema,
+  createSubtaskSchema, updateSubtaskSchema, setSubtaskCompletedSchema, deleteSubtaskSchema, reorderSubtasksSchema } from '../contracts/tasks';
+import type { Task, TaskChangedEvent, TasksClient } from '../contracts/tasks';
+import { projectSchema, taskListSchema, createProjectSchema, updateProjectSchema, setProjectArchivedSchema,
+  listProjectsSchema, entityLookupSchema, createTaskListSchema, updateTaskListSchema, deleteTaskListSchema, listTaskListsSchema } from '../contracts/organization';
+import type { Project, TaskList, ProjectChangedEvent, TaskListChangedEvent, ProjectsClient, TaskListsClient } from '../contracts/organization';
+import { changeTaskProject, changeTaskMembership } from '../core/task-organization';
+import { changeTaskCompletion, changeSubtasks, subtaskError } from '../core/task-subtasks';
+import type { SubtaskAction } from '../core/task-subtasks';
+import { setTaskRecurrenceSchema, undoRecurrenceCompletionSchema } from '../contracts/task-recurrence';
+import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, currentTimeZone, recurrenceError } from '../core/task-recurrence';
+
+import { attachmentLookupSchema, attachmentNameSchema, ATTACHMENT_MAX_BYTES, externalLinkSchema, getTaskNoteSchema, importAttachmentSchema,
+  NOTE_MAX_ATTACHMENTS, saveTaskNoteSchema, taskNoteSchema } from '../contracts/task-notes';
+import type { Attachment, TaskNote, TaskNotesClient } from '../contracts/task-notes';
+import { detectAttachmentMediaType } from '../core/attachment-content';
+
+export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient }
+export interface MockWorkspaceOptions {
+  initialTasks?: readonly Task[];
+  initialProjects?: readonly Project[];
+  initialLists?: readonly TaskList[];
+  latencyMs?: number;
+  failure?: 'STORAGE_UNAVAILABLE' | 'CORE_UNAVAILABLE';
+  now?: () => string;
+  timeZone?: () => string;
+  initialRecurrenceUndo?: readonly Task[];
+  initialNotes?: readonly TaskNote[];
+  initialAttachmentBytes?: Readonly<Record<string, Uint8Array>>;
+  attachmentFiles?: readonly { originalName: string; bytes: Uint8Array }[];
+  missingAttachmentIds?: readonly string[];
+  cleanupPending?: boolean;
+}
+type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent;
+const clone = <T>(value: T): T => structuredClone(value);
+const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
+const invalid = <T>(field: string, message: string): Result<T> => reject({ code: 'VALIDATION_ERROR',
+  writeOutcome: 'not_committed', message: '请检查输入内容。', issues: [{ field, message }] });
+const afterCursor = (item: { id: string; createdAt: string }, cursor?: { id: string; createdAt: string } | null) =>
+  !cursor || item.createdAt < cursor.createdAt || (item.createdAt === cursor.createdAt && item.id < cursor.id);
+const descending = (a: { id: string; createdAt: string }, b: { id: string; createdAt: string }) =>
+  a.createdAt === b.createdAt ? (a.id < b.id ? 1 : a.id === b.id ? 0 : -1) : (a.createdAt < b.createdAt ? 1 : -1);
+
+export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): WorkspaceClient {
+  const latency = options.latencyMs ?? 0;
+  if (!Number.isFinite(latency) || latency < 0 || latency > 60_000) throw new Error('Invalid mock latency.');
+  const now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());
+  const timeZone = options.timeZone ?? currentTimeZone;
+  let notes = new Map<string, { markdown: string; attachments: Attachment[] }>();
+  let attachmentBytes = new Map<string, Uint8Array>(Object.entries(options.initialAttachmentBytes ?? {}).map(([id, bytes]) => [id, new Uint8Array(bytes)]));
+  let selections = new Map<string, { originalName: string; bytes: Uint8Array }>();
+  const availableFiles = (options.attachmentFiles ?? []).map((file) => ({ originalName: attachmentNameSchema.parse(file.originalName), bytes: new Uint8Array(file.bytes) }));
+  let undo = new Map<string, Task>();
+  let tasks = new Map<string, Task>();
+  let projects = new Map<string, Project>();
+  let lists = new Map<string, TaskList>();
+  for (const candidate of options.initialProjects ?? []) {
+    const item = projectSchema.parse(candidate);
+    if (projects.has(item.id)) throw new Error('Duplicate mock project ID.');
+    projects.set(item.id, item);
+  }
+  for (const candidate of options.initialLists ?? []) {
+    const item = taskListSchema.parse(candidate);
+    if (lists.has(item.id) || (item.projectId !== null && !projects.has(item.projectId))) throw new Error('Invalid mock list.');
+    lists.set(item.id, item);
+  }
+  for (const candidate of options.initialTasks ?? []) {
+    const item = taskSchema.parse(candidate);
+    if (tasks.has(item.id) || (item.projectId !== null && !projects.has(item.projectId))
+      || item.listIds.some((id) => !lists.has(id) || (lists.get(id)!.projectId !== null && lists.get(id)!.projectId !== item.projectId)))
+      throw new Error('Invalid mock task or organization.');
+    const existingChildIds = new Set([...tasks.values()].flatMap((task) => task.subtasks.map((child) => child.id)));
+    if (item.subtasks.some((child) => existingChildIds.has(child.id))) throw new Error('Duplicate mock subtask ID.');
+    tasks.set(item.id, item);
+  }
+  for (const candidate of options.initialRecurrenceUndo ?? []) {
+    const item = taskSchema.parse(candidate); const current = tasks.get(item.id);
+    if (undo.has(item.id) || item.canUndoRecurrence || !current?.canUndoRecurrence || item.revision + 1 !== current.revision)
+      throw new Error('Invalid mock recurrence undo snapshot.');
+    undo.set(item.id, item);
+  }
+  if ([...tasks.values()].some((task) => task.canUndoRecurrence !== undo.has(task.id))) throw new Error('Missing mock undo snapshot.');
+  const assetIds = new Set<string>();
+  for (const candidate of options.initialNotes ?? []) {
+    const note = taskNoteSchema.parse(candidate);
+    if (notes.has(note.taskId) || tasks.get(note.taskId)?.revision !== note.revision || note.attachments.some((asset) => assetIds.has(asset.id)))
+      throw new Error('Invalid mock note ownership or revision.');
+    for (const asset of note.attachments) assetIds.add(asset.id);
+    notes.set(note.taskId, { markdown: note.markdown, attachments: note.attachments });
+  }
+  const listeners = new Set<{ type: Event['type']; listener: (event: Event) => void }>();
+  function subscribe<E extends Event>(type: E['type'], listener: (event: E) => void): () => void {
+    const subscription = { type, listener: listener as (event: Event) => void };
+    listeners.add(subscription); return () => { listeners.delete(subscription); };
+  }
+  function emit(events: Event[]): void {
+    const subscriptions = [...listeners];
+    queueMicrotask(() => {
+      for (const event of events) for (const subscription of subscriptions) {
+        if (!listeners.has(subscription) || subscription.type !== event.type) continue;
+        try { subscription.listener(clone(event)); } catch (error) { console.error('Mock subscriber failed:', error); }
+      }
+    });
+  }
+  // Inputs are parsed before latency. Writes stage events and restore state on any rejected/failed operation.
+  async function call<I, O>(schema: z.ZodType<I>, input: unknown, write: boolean,
+    operation: (value: I, events: Event[]) => Result<O>): Promise<Result<O>> {
+    const parsed = validate(schema, input);
+    if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
+    if (!parsed.ok) return parsed;
+    if (options.failure) return reject({ code: options.failure, writeOutcome: 'not_committed', message: '模拟核心或存储不可用。' });
+    const before = write ? { ...clone({ tasks, projects, lists, undo, notes }),
+      attachmentBytes: new Map(attachmentBytes), selections: new Map(selections) } : undefined;
+    const events: Event[] = [];
+    let result: Result<O>;
+    try { result = operation(parsed.value, events); }
+    catch { result = reject({ code: 'STORAGE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟存储不可用或修订号已达上限。' }); }
+    if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes; attachmentBytes = before.attachmentBytes; selections = before.selections; }
+    if (result.ok && events.length) emit(events);
+    return clone(result);
+  }
+  const nextRevision = (revision: number) => { if (revision === Number.MAX_SAFE_INTEGER) throw new Error('REVISION_LIMIT'); return revision + 1; };
+  function findTask(id: string, expectedRevision?: number): Result<Task> {
+    const item = tasks.get(id);
+    if (!item) return reject({ code: 'NOT_FOUND', taskId: id, writeOutcome: 'not_committed', message: '任务不存在。' });
+    if (expectedRevision !== undefined && item.revision !== expectedRevision) return reject({ code: 'CONFLICT', taskId: id,
+      expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '任务已发生变化，请重新读取。' });
+    return success(item);
+  }
+  function findProject(id: string, expectedRevision?: number): Result<Project> {
+    const item = projects.get(id);
+    if (!item) return reject({ code: 'PROJECT_NOT_FOUND', projectId: id, writeOutcome: 'not_committed', message: '项目不存在。' });
+    if (expectedRevision !== undefined && item.revision !== expectedRevision) return reject({ code: 'PROJECT_CONFLICT', projectId: id,
+      expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '项目已发生变化，请重新读取。' });
+    return success(item);
+  }
+  function findList(id: string, expectedRevision?: number): Result<TaskList> {
+    const item = lists.get(id);
+    if (!item) return reject({ code: 'LIST_NOT_FOUND', listId: id, writeOutcome: 'not_committed', message: '清单不存在。' });
+    if (expectedRevision !== undefined && item.revision !== expectedRevision) return reject({ code: 'LIST_CONFLICT', listId: id,
+      expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '清单或其成员已发生变化，请重新读取。' });
+    return success(item);
+  }
+  function resolveLists(ids: readonly string[]): Result<TaskList[]> {
+    const found: TaskList[] = [];
+    for (const id of [...ids].sort()) { const result = findList(id); if (!result.ok) return result; found.push(result.value); }
+    return success(found);
+  }
+  function touchLists(items: readonly TaskList[], timestamp: string, events: Event[]): void {
+    for (const item of items) {
+      const revision = nextRevision(item.revision);
+      lists.set(item.id, { ...item, revision, updatedAt: timestamp });
+      events.push({ type: 'task-list.changed', listId: item.id, revision, reason: 'membership' });
+    }
+  }
+  function saveTask(current: Task, next: Task, reason: TaskChangedEvent['reason'], events: Event[], timestamp?: string): Result<Task> {
+    if (JSON.stringify(current) === JSON.stringify(next)) return success(current);
+    const when = timestamp ?? now();
+    const transition = applyRecurrenceCompletion(current, next, when, timeZone()); if (!transition.ok) return transition;
+    next = { ...transition.value.task, revision: nextRevision(current.revision), updatedAt: when,
+      canUndoRecurrence: transition.value.undo !== null };
+    taskSchema.parse(next);
+    if (transition.value.undo) { undo.set(next.id, transition.value.undo); reason = 'recurrence'; }
+    else undo.delete(next.id);
+    tasks.set(next.id, next);
+    events.push({ type: 'task.changed', taskId: next.id, revision: next.revision, reason });
+    return success(next);
+  }
+  function readNote(taskId: string): Result<TaskNote> {
+    const task = findTask(taskId); if (!task.ok) return task;
+    const note = notes.get(taskId) ?? { markdown: '', attachments: [] };
+    return success({ taskId, revision: task.value.revision, ...note });
+  }
+  function touchNote(task: Task, events: Event[]): void {
+    const revision = nextRevision(task.revision);
+    tasks.set(task.id, { ...task, revision, updatedAt: now(), canUndoRecurrence: false }); undo.delete(task.id);
+    events.push({ type: 'task.changed', taskId: task.id, revision, reason: 'notes' });
+  }
+  function findAttachment(taskId: string, attachmentId: string): Result<Attachment> {
+    const note = readNote(taskId); if (!note.ok) return note;
+    const asset = note.value.attachments.find((item) => item.id === attachmentId);
+    return asset ? success(asset) : reject({ code: 'ATTACHMENT_NOT_FOUND', taskId, attachmentId, writeOutcome: 'not_committed', message: '此任务没有该附件。' });
+  }
+  function accessibleAttachment(taskId: string, attachmentId: string): Result<Attachment> {
+    const result = findAttachment(taskId, attachmentId); if (!result.ok) return result;
+    return options.missingAttachmentIds?.includes(attachmentId) || !attachmentBytes.has(attachmentId)
+      ? reject({ code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟内部附件副本缺失。' }) : result;
+  }
+  function saveOrganization(current: Task, organization: { projectId: string | null; listIds: string[] }, events: Event[]): Result<Task> {
+    if (current.projectId === organization.projectId && JSON.stringify(current.listIds) === JSON.stringify(organization.listIds)) return success(current);
+    const changed = [...current.listIds.filter((id) => !organization.listIds.includes(id)),
+      ...organization.listIds.filter((id) => !current.listIds.includes(id))];
+    const found = resolveLists(changed); if (!found.ok) return found;
+    const revision = nextRevision(current.revision); const timestamp = now();
+    touchLists(found.value, timestamp, events);
+    const next = { ...current, ...organization, revision, updatedAt: timestamp, canUndoRecurrence: false };
+    undo.delete(next.id);
+    tasks.set(next.id, next);
+    events.push({ type: 'task.changed', taskId: next.id, revision, reason: 'organized' });
+    return success(next);
+  }
+  function mutateSubtask<I extends { id: string; expectedRevision: number }>(schema: z.ZodType<I>, input: unknown,
+    actionFor: (value: I) => SubtaskAction): Promise<Result<Task>> {
+    return call(schema, input, true, (value, events) => {
+      const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+      const action = actionFor(value);
+      if (action.kind === 'create' && [...tasks.values()].some((task) => task.subtasks.some((child) => child.id === action.subtaskId)))
+        return subtaskError('SUBTASK_ALREADY_EXISTS', value.id, action.subtaskId);
+      const timestamp = now();
+      const next = changeSubtasks(found.value, action, timestamp); if (!next.ok) return next;
+      return saveTask(found.value, next.value, 'subtasks', events, timestamp);
+    });
+  }
+  return {
+    taskNotes: {
+      get: (input) => call(getTaskNoteSchema, input, false, (value) => readNote(value.taskId)),
+      save: (input) => call(saveTaskNoteSchema, input, true, (value, events) => {
+        const task = findTask(value.taskId, value.expectedRevision); if (!task.ok) return task;
+        const current = readNote(value.taskId); if (!current.ok) return current;
+        for (const attachmentId of value.removeAttachmentIds) { const asset = findAttachment(value.taskId, attachmentId); if (!asset.ok) return asset; }
+        if (current.value.markdown !== value.markdown || value.removeAttachmentIds.length) {
+          notes.set(value.taskId, { markdown: value.markdown, attachments: current.value.attachments.filter((asset) => !value.removeAttachmentIds.includes(asset.id)) });
+          for (const assetId of value.removeAttachmentIds) attachmentBytes.delete(assetId);
+          touchNote(task.value, events);
+        }
+        const result = readNote(value.taskId); return result.ok ? success({ note: result.value, cleanupPending: Boolean(options.cleanupPending && value.removeAttachmentIds.length) }) : result;
+      }),
+      chooseFiles: () => call(z.strictObject({}), {}, false, () => {
+        if (availableFiles.length > NOTE_MAX_ATTACHMENTS) return reject({ code: 'FILE_OPERATION_FAILED', writeOutcome: 'not_committed', message: '一次最多选择 50 个文件。' });
+        if (availableFiles.some((file) => file.bytes.length > ATTACHMENT_MAX_BYTES)) return reject({ code: 'FILE_TOO_LARGE', writeOutcome: 'not_committed', message: '单个附件不能超过 100 MiB。' });
+        selections.clear();
+        const files = availableFiles.map((file) => { const selectionId = crypto.randomUUID(); selections.set(selectionId, file);
+          return { selectionId, originalName: file.originalName, byteLength: file.bytes.length }; });
+        return success({ canceled: !files.length, files });
+      }),
+      importAttachment: async (input) => {
+        const parsed = validate(importAttachmentSchema, input); if (!parsed.ok) return parsed;
+        const selected = selections.get(parsed.value.selectionId);
+        if (!selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
+        const bytes = new Uint8Array(selected.bytes);
+        const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+        return call(importAttachmentSchema, parsed.value, true, (value, events) => {
+          if (selections.get(value.selectionId) !== selected) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请重新选择附件。' });
+          const task = findTask(value.taskId, value.expectedRevision); if (!task.ok) return task;
+          const current = readNote(value.taskId); if (!current.ok) return current;
+          if ([...notes.values()].some((note) => note.attachments.some((asset) => asset.id === value.attachmentId)))
+            return reject({ code: 'ATTACHMENT_ALREADY_EXISTS', taskId: value.taskId, attachmentId: value.attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在。' });
+          if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'ATTACHMENT_LIMIT', taskId: value.taskId, writeOutcome: 'not_committed', message: '每条备注最多 50 个附件。' });
+          const asset: Attachment = { id: value.attachmentId, originalName: selected.originalName, byteLength: bytes.length,
+            mediaType: detectAttachmentMediaType(bytes), sha256, createdAt: now() };
+          const attachments = [...current.value.attachments, asset].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+          notes.set(value.taskId, { markdown: current.value.markdown, attachments }); attachmentBytes.set(asset.id, bytes);
+          selections.delete(value.selectionId); touchNote(task.value, events);
+          const note = readNote(value.taskId); return note.ok ? success({ note: note.value, cleanupPending: false }) : note;
+        });
+      },
+      getPreview: (input) => call(attachmentLookupSchema, input, false, (value) => {
+        const asset = accessibleAttachment(value.taskId, value.attachmentId); if (!asset.ok) return asset;
+        if (!asset.value.mediaType.startsWith('image/')) return reject({ code: 'ATTACHMENT_PREVIEW_UNAVAILABLE', writeOutcome: 'not_committed', message: '此格式不提供图片预览。' });
+        const bytes = attachmentBytes.get(value.attachmentId)!; let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+        return success({ url: 'data:' + asset.value.mediaType + ';base64,' + btoa(binary), mediaType: asset.value.mediaType });
+      }),
+      revealAttachment: (input) => call(attachmentLookupSchema, input, false, (value) => {
+        const asset = accessibleAttachment(value.taskId, value.attachmentId); return asset.ok ? success({ done: true as const }) : asset;
+      }),
+      exportAttachment: (input) => call(attachmentLookupSchema, input, false, (value) => {
+        const asset = accessibleAttachment(value.taskId, value.attachmentId); return asset.ok ? success({ canceled: false }) : asset;
+      }),
+      openLink: (input) => call(externalLinkSchema, input, false, () => success({ done: true as const })),
+    },
+    tasks: {
+      create: (input) => call(createTaskSchema, input, true, (value, events) => {
+        if (tasks.has(value.id)) return reject({ code: 'ALREADY_EXISTS', taskId: value.id, writeOutcome: 'not_committed', message: '此任务 ID 已存在，请读取现有任务。' });
+        const related = resolveLists(value.listIds); if (!related.ok) return related;
+        const owners = [...new Set(related.value.map((list) => list.projectId).filter((id) => id !== null))];
+        if (owners.length > 1) return invalid('listIds', '初始清单必须属于同一个项目。');
+        const projectId = owners[0] ?? value.projectId ?? null;
+        if (owners.length && value.projectId !== undefined && value.projectId !== projectId)
+          return invalid('projectId', '显式项目必须与初始项目清单一致；也可以省略项目让核心推导。');
+        if (projectId !== null) { const found = findProject(projectId); if (!found.ok) return found; }
+        const timestamp = now();
+        const task: Task = { id: value.id, title: value.title, projectId, listIds: [...value.listIds].sort(), subtasks: [], recurrence: null, canUndoRecurrence: false,
+          planned: value.planned ?? null, due: value.due ?? null, status: 'open', completedAt: null,
+          revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        touchLists(related.value, timestamp, events); tasks.set(task.id, task);
+        events.push({ type: 'task.changed', taskId: task.id, revision: 1, reason: 'created' });
+        return success(task);
+      }),
+      get: (input) => call(getTaskSchema, input, false, (value) => findTask(value.id)),
+      list: (input = {}) => call(listTasksSchema, input, false, (value) => {
+        const { view, status, includeArchived, cursor, limit } = value;
+        if ((view.kind === 'project' || view.kind === 'inbox') && view.projectId !== null) {
+          const found = findProject(view.projectId); if (!found.ok) return found;
+        }
+        if (view.kind === 'list') { const found = findList(view.listId); if (!found.ok) return found; }
+        const rows = [...tasks.values()].filter((task) => (status === 'all' || task.status === status)
+          && (includeArchived || task.projectId === null || projects.get(task.projectId)!.status === 'active')
+          && (view.kind === 'all' || (view.kind === 'list' ? task.listIds.includes(view.listId)
+            : task.projectId === view.projectId && (view.kind !== 'inbox' || task.listIds.length === 0))))
+          .sort(descending).filter((task) => afterCursor(task, cursor));
+        const items = rows.slice(0, limit); const last = items.at(-1);
+        return success({ items, nextCursor: rows.length > limit && last
+          ? { filter: status, view, includeArchived, createdAt: last.createdAt, id: last.id } : null });
+      }),
+      update: (input) => call(updateTaskSchema, input, true, (value, events) => {
+        const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+        const next = changeTaskDetails(found.value, value.changes, value.recurrenceScope, timeZone()); if (!next.ok) return next;
+        return saveTask(found.value, next.value, 'updated', events);
+      }),
+      setCompleted: (input) => call(setTaskCompletedSchema, input, true, (value, events) => {
+        const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+        if ((found.value.status === 'completed') === value.completed) return found;
+        const timestamp = now();
+        return saveTask(found.value, changeTaskCompletion(found.value, value.completed, timestamp),
+          value.completed ? 'completed' : 'reopened', events, timestamp);
+      }),
+      setRecurrence: (input) => call(setTaskRecurrenceSchema, input, true, (value, events) => {
+        const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+        const next = changeRecurrence(found.value, value.rule, timeZone()); if (!next.ok) return next;
+        return saveTask(found.value, next.value, 'recurrence', events);
+      }),
+      undoRecurrenceCompletion: (input) => call(undoRecurrenceCompletionSchema, input, true, (value, events) => {
+        const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+        const previous = undo.get(value.id);
+        if (!previous || previous.revision + 1 !== found.value.revision
+          || [...tasks.values()].some((task) => task.id !== value.id && task.subtasks.some((child) => previous.subtasks.some((old) => old.id === child.id))))
+          return recurrenceError(value.id, 'RECURRENCE_UNDO_UNAVAILABLE');
+        return saveTask(found.value, { ...previous, revision: found.value.revision }, 'recurrence', events);
+      }),
+      createSubtask: (input) => mutateSubtask(createSubtaskSchema, input, (value) => ({ kind: 'create', subtaskId: value.subtaskId, title: value.title })),
+      updateSubtask: (input) => mutateSubtask(updateSubtaskSchema, input, (value) => ({ kind: 'update', subtaskId: value.subtaskId, title: value.title })),
+      setSubtaskCompleted: (input) => mutateSubtask(setSubtaskCompletedSchema, input, (value) => ({ kind: 'complete', subtaskId: value.subtaskId, completed: value.completed })),
+      deleteSubtask: (input) => mutateSubtask(deleteSubtaskSchema, input, (value) => ({ kind: 'delete', subtaskId: value.subtaskId })),
+      reorderSubtasks: (input) => mutateSubtask(reorderSubtasksSchema, input, (value) => ({ kind: 'reorder', subtaskIds: value.subtaskIds })),
+      setProject: (input) => call(setTaskProjectSchema, input, true, (value, events) => {
+        const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+        if (value.projectId !== null) { const project = findProject(value.projectId); if (!project.ok) return project; }
+        const related = resolveLists(found.value.listIds); if (!related.ok) return related;
+        return saveOrganization(found.value, changeTaskProject(found.value, value.projectId, related.value), events);
+      }),
+      setListMembership: (input) => call(setTaskListMembershipSchema, input, true, (value, events) => {
+        const found = findTask(value.id, value.expectedRevision); if (!found.ok) return found;
+        const target = findList(value.listId); if (!target.ok) return target;
+        const related = resolveLists(found.value.listIds); if (!related.ok) return related;
+        return saveOrganization(found.value, changeTaskMembership(found.value, target.value, value.member, related.value), events);
+      }),
+      subscribe: (listener) => subscribe<TaskChangedEvent>('task.changed', listener),
+    },
+    projects: {
+      create: (input) => call(createProjectSchema, input, true, (value, events) => {
+        if (projects.has(value.id)) return reject({ code: 'PROJECT_ALREADY_EXISTS', projectId: value.id, writeOutcome: 'not_committed', message: '项目 ID 已存在，请读取现有项目。' });
+        const timestamp = now();
+        const project: Project = { ...value, status: 'active', archivedAt: null, revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        projects.set(project.id, project);
+        events.push({ type: 'project.changed', projectId: project.id, revision: 1, reason: 'created' });
+        return success(project);
+      }),
+      get: (input) => call(entityLookupSchema, input, false, (value) => findProject(value.id)),
+      list: (input = {}) => call(listProjectsSchema, input, false, (value) => {
+        const rows = [...projects.values()].filter((project) => (value.status === 'all' || project.status === value.status)
+          && (value.category === null || project.category === value.category)).sort(descending).filter((item) => afterCursor(item, value.cursor));
+        const items = rows.slice(0, value.limit); const last = items.at(-1);
+        return success({ items, nextCursor: rows.length > value.limit && last
+          ? { status: value.status, category: value.category, createdAt: last.createdAt, id: last.id } : null });
+      }),
+      update: (input) => call(updateProjectSchema, input, true, (value, events) => {
+        const found = findProject(value.id, value.expectedRevision); if (!found.ok) return found;
+        const next = { ...found.value, ...Object.fromEntries(Object.entries(value.changes).filter(([, entry]) => entry !== undefined)) };
+        if (next.name === found.value.name && next.category === found.value.category) return found;
+        next.revision = nextRevision(next.revision); next.updatedAt = now(); projects.set(next.id, next);
+        events.push({ type: 'project.changed', projectId: next.id, revision: next.revision, reason: 'updated' });
+        return success(next);
+      }),
+      setArchived: (input) => call(setProjectArchivedSchema, input, true, (value, events) => {
+        const found = findProject(value.id, value.expectedRevision); if (!found.ok) return found;
+        if ((found.value.status === 'archived') === value.archived) return found;
+        const timestamp = now();
+        const next: Project = { ...found.value, revision: nextRevision(found.value.revision), updatedAt: timestamp,
+          ...(value.archived ? { status: 'archived', archivedAt: timestamp } : { status: 'active', archivedAt: null }) };
+        projects.set(next.id, next);
+        events.push({ type: 'project.changed', projectId: next.id, revision: next.revision, reason: value.archived ? 'archived' : 'restored' });
+        return success(next);
+      }),
+      subscribe: (listener) => subscribe<ProjectChangedEvent>('project.changed', listener),
+    },
+    taskLists: {
+      create: (input) => call(createTaskListSchema, input, true, (value, events) => {
+        if (lists.has(value.id)) return reject({ code: 'LIST_ALREADY_EXISTS', listId: value.id, writeOutcome: 'not_committed', message: '清单 ID 已存在，请读取现有清单。' });
+        if (value.projectId !== null) { const found = findProject(value.projectId); if (!found.ok) return found; }
+        const timestamp = now();
+        const list: TaskList = { ...value, revision: 1, createdAt: timestamp, updatedAt: timestamp }; lists.set(list.id, list);
+        events.push({ type: 'task-list.changed', listId: list.id, revision: 1, reason: 'created' }); return success(list);
+      }),
+      get: (input) => call(entityLookupSchema, input, false, (value) => findList(value.id)),
+      list: (input = {}) => call(listTaskListsSchema, input, false, (value) => {
+        if (value.projectId !== null) { const found = findProject(value.projectId); if (!found.ok) return found; }
+        const rows = [...lists.values()].filter((list) => list.projectId === value.projectId).sort(descending).filter((item) => afterCursor(item, value.cursor));
+        const items = rows.slice(0, value.limit); const last = items.at(-1);
+        return success({ items, nextCursor: rows.length > value.limit && last
+          ? { projectId: value.projectId, createdAt: last.createdAt, id: last.id } : null });
+      }),
+      update: (input) => call(updateTaskListSchema, input, true, (value, events) => {
+        const found = findList(value.id, value.expectedRevision); if (!found.ok) return found;
+        if (found.value.name === value.name) return found;
+        const next = { ...found.value, name: value.name, revision: nextRevision(found.value.revision), updatedAt: now() }; lists.set(next.id, next);
+        events.push({ type: 'task-list.changed', listId: next.id, revision: next.revision, reason: 'renamed' }); return success(next);
+      }),
+      delete: (input) => call(deleteTaskListSchema, input, true, (value, events) => {
+        const found = findList(value.id, value.expectedRevision); if (!found.ok) return found;
+        const revision = nextRevision(found.value.revision); const timestamp = now();
+        const related = [...tasks.values()].filter((task) => task.listIds.includes(value.id)).sort((a, b) => a.id.localeCompare(b.id));
+        for (const task of related) {
+          const next = { ...task, listIds: task.listIds.filter((id) => id !== value.id), revision: nextRevision(task.revision), updatedAt: timestamp, canUndoRecurrence: false };
+          undo.delete(next.id);
+          tasks.set(next.id, next); events.push({ type: 'task.changed', taskId: next.id, revision: next.revision, reason: 'organized' });
+        }
+        lists.delete(value.id);
+        events.push({ type: 'task-list.changed', listId: value.id, revision, reason: 'deleted' });
+        return success({ id: value.id, affectedTaskCount: related.length });
+      }),
+      subscribe: (listener) => subscribe<TaskListChangedEvent>('task-list.changed', listener),
+    },
+  };
+}

@@ -1,0 +1,13 @@
+import type { DiagnosticsClient } from './diagnostics';
+import type { TaskNotesClient } from './task-notes';
+import type { TasksClient } from './tasks';
+import type { Result } from './result';
+import type { TaskCoreInfo } from './task-wire';
+import type { TaskSmokeClient } from './task-smoke';
+import type { ProjectsClient, TaskListsClient } from './organization';
+
+export type ReiPanelBridge =
+  | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
+  | { mode: 'tasks'; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; taskLists: TaskListsClient;
+      core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
+declare global { interface Window { reiPanel: ReiPanelBridge } }

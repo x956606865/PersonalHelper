@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { revisionSchema, taskIdSchema } from './result';
+import type { Result } from './result';
+import { instantSchema } from './task-dates';
+
+export const ORGANIZATION_CONTRACT_VERSION = '0.1.0' as const;
+export const organizationNameSchema = z.string().trim().min(1, '名称不能为空。')
+  .refine((value) => [...value].length <= 200, '名称最多 200 个 Unicode 码点。')
+  .refine((value) => !value.includes('\0'), '名称不能包含 NUL。');
+export const projectCategorySchema = z.enum(['software', 'study', 'travel', 'other']);
+export const projectCategories = { software: '软件开发', study: '学习', travel: '旅行', other: '其他' } as const;
+const common = { id: taskIdSchema, name: organizationNameSchema, createdAt: instantSchema,
+  updatedAt: instantSchema, revision: revisionSchema };
+export const projectSchema = z.discriminatedUnion('status', [
+  z.strictObject({ ...common, category: projectCategorySchema, status: z.literal('active'), archivedAt: z.null() }),
+  z.strictObject({ ...common, category: projectCategorySchema, status: z.literal('archived'), archivedAt: instantSchema }),
+]);
+export type Project = z.infer<typeof projectSchema>;
+export const taskListSchema = z.strictObject({ ...common, projectId: taskIdSchema.nullable() });
+export type TaskList = z.infer<typeof taskListSchema>;
+export const entityLookupSchema = z.strictObject({ id: taskIdSchema });
+const guard = { id: taskIdSchema, expectedRevision: revisionSchema };
+export const createProjectSchema = z.strictObject({ id: taskIdSchema, name: organizationNameSchema,
+  category: projectCategorySchema.default('other') });
+export const updateProjectSchema = z.strictObject({ ...guard, changes: z.strictObject({
+  name: organizationNameSchema.optional(), category: projectCategorySchema.optional(),
+}).refine((value) => Object.values(value).some((entry) => entry !== undefined), '请提供待修改字段。') });
+export const setProjectArchivedSchema = z.strictObject({ ...guard, archived: z.boolean() });
+const projectStatusSchema = z.enum(['active', 'archived', 'all']);
+export const projectCursorSchema = z.strictObject({ status: projectStatusSchema, category: projectCategorySchema.nullable(),
+  createdAt: instantSchema, id: taskIdSchema });
+export const listProjectsSchema = z.strictObject({ status: projectStatusSchema.default('active'),
+  category: projectCategorySchema.nullable().default(null), limit: z.number().int().min(1).max(200).default(50),
+  cursor: projectCursorSchema.nullable().optional(),
+}).refine((value) => !value.cursor || (value.cursor.status === value.status && value.cursor.category === value.category),
+  '切换筛选条件后请从第一页查询。');
+export const projectPageSchema = z.strictObject({ items: z.array(projectSchema).max(200), nextCursor: projectCursorSchema.nullable() });
+export type ProjectPage = z.infer<typeof projectPageSchema>;
+export const createTaskListSchema = z.strictObject({ id: taskIdSchema, name: organizationNameSchema,
+  projectId: taskIdSchema.nullable().default(null) });
+export const updateTaskListSchema = z.strictObject({ ...guard, name: organizationNameSchema });
+export const deleteTaskListSchema = z.strictObject(guard);
+export const taskListCursorSchema = z.strictObject({ projectId: taskIdSchema.nullable(), createdAt: instantSchema, id: taskIdSchema });
+export const listTaskListsSchema = z.strictObject({ projectId: taskIdSchema.nullable().default(null),
+  limit: z.number().int().min(1).max(200).default(50), cursor: taskListCursorSchema.nullable().optional(),
+}).refine((value) => !value.cursor || value.cursor.projectId === value.projectId, '切换项目后请从第一页查询。');
+export const taskListPageSchema = z.strictObject({ items: z.array(taskListSchema).max(200), nextCursor: taskListCursorSchema.nullable() });
+export type TaskListPage = z.infer<typeof taskListPageSchema>;
+export const deletedTaskListSchema = z.strictObject({ id: taskIdSchema, affectedTaskCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
+export type DeletedTaskList = z.infer<typeof deletedTaskListSchema>;
+export const projectChangedEventSchema = z.strictObject({ type: z.literal('project.changed'), projectId: taskIdSchema,
+  revision: revisionSchema, reason: z.enum(['created', 'updated', 'archived', 'restored']) });
+export type ProjectChangedEvent = z.infer<typeof projectChangedEventSchema>;
+export const taskListChangedEventSchema = z.strictObject({ type: z.literal('task-list.changed'), listId: taskIdSchema,
+  revision: revisionSchema, reason: z.enum(['created', 'renamed', 'membership', 'deleted']) });
+export type TaskListChangedEvent = z.infer<typeof taskListChangedEventSchema>;
+
+export interface ProjectsClient {
+  create(input: z.input<typeof createProjectSchema>): Promise<Result<Project>>;
+  get(input: { id: string }): Promise<Result<Project>>;
+  list(input?: z.input<typeof listProjectsSchema>): Promise<Result<ProjectPage>>;
+  update(input: z.input<typeof updateProjectSchema>): Promise<Result<Project>>;
+  setArchived(input: z.input<typeof setProjectArchivedSchema>): Promise<Result<Project>>;
+  subscribe(listener: (event: ProjectChangedEvent) => void): () => void;
+}
+export interface TaskListsClient {
+  create(input: z.input<typeof createTaskListSchema>): Promise<Result<TaskList>>;
+  get(input: { id: string }): Promise<Result<TaskList>>;
+  list(input?: z.input<typeof listTaskListsSchema>): Promise<Result<TaskListPage>>;
+  update(input: z.input<typeof updateTaskListSchema>): Promise<Result<TaskList>>;
+  delete(input: z.input<typeof deleteTaskListSchema>): Promise<Result<DeletedTaskList>>;
+  subscribe(listener: (event: TaskListChangedEvent) => void): () => void;
+}
+
+export const newProjectId = (): string => crypto.randomUUID();
+export const newTaskListId = (): string => crypto.randomUUID();

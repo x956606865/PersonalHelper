@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile, stat, rm } from 'node:fs/promises';
+import path from 'node:path';
+import electron from 'electron';
+import { createHash } from 'node:crypto';
+
+const packaged = process.argv.includes('--packaged');
+const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+const executable = packaged
+  ? path.resolve(`out/${pkg.productName}-darwin-${process.arch}/${pkg.productName}.app/Contents/MacOS/${pkg.productName}`) : electron;
+await mkdir('.cache/desktop-tests', { recursive: true });
+const userData = await mkdtemp(path.resolve(`.cache/desktop-tests/${packaged ? 'packaged' : 'development'}-`));
+
+function launch(run) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(executable, [...(packaged ? [] : ['.']), `--task-smoke=${run}`, `--core-user-data=${userData}`],
+      { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    child.stdout.on('data', (chunk) => { log = (log + chunk).slice(-24000); });
+    child.stderr.on('data', (chunk) => { log = (log + chunk).slice(-24000); });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 40_000);
+    child.once('error', (error) => { clearTimeout(timer); reject(error); });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new Error(`Desktop test failed (${code ?? signal}) in ${userData}:\n${log}`));
+      else resolve(log);
+    });
+  });
+}
+
+const launches = [];
+for (const run of [1, 2]) {
+  const log = await launch(run);
+  await writeFile(path.join(userData, `launch-${run}.log`), log);
+  const report = JSON.parse(await readFile(path.join(userData, `task-smoke-${run}.json`), 'utf8'));
+  assert.equal(report.passed, true, JSON.stringify(report));
+  assert.equal(report.run, run);
+  assert.equal(report.rendererAcknowledged, true);
+  assert.equal(report.environment.packaged, packaged);
+  assert.equal(report.environment.userData, userData);
+  assert.equal(report.core.ok, true);
+  assert.equal(report.core.value.databasePath, path.join(userData, 'data', 'reipanel.sqlite'));
+  for (const role of ['driver', 'observer']) {
+    assert.equal(report.reports[role].passed, true);
+    assert.ok(report.reports[role].checks.length >= 3);
+  }
+  launches.push(report);
+  if (run === 1) await rm(path.join(userData, 'smoke-fixtures', 'image.png'));
+}
+assert.ok((await stat(path.join(userData, 'data', 'reipanel.sqlite'))).size > 0);
+const exported = await readFile(userData + '-attachment-export.png');
+assert.equal(exported.length, 70);
+assert.equal(createHash('sha256').update(exported).digest('hex'), '4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5');
+console.log(JSON.stringify({ attachmentEvidence: { originalRemovedBetweenLaunches: true, exportByteLength: exported.length }, passed: true, packaged, windowsPerLaunch: 2, processLaunches: 2,
+  checks: launches.map((report) => Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.length]))),
+  environment: launches[0].environment, sqlite: launches[0].core.value.sqliteVersion, evidenceDirectory: userData }, null, 2));

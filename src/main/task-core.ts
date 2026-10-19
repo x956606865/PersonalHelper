@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
+import { interruptedCore, parseCoreReply, taskWorkerMessageSchema, unavailable, validateCoreInput } from '../contracts/task-wire';
+import type { TaskCoreInfo, CoreOperation, CoreReply } from '../contracts/task-wire';
+import type { Result } from '../contracts/result';
+import type { TaskChangedEvent } from '../contracts/tasks';
+import type { OrganizationEvent } from '../contracts/organization-wire';
+
+interface Pending {
+  operation: CoreOperation;
+  resolve: (reply: CoreReply) => void;
+  timer: NodeJS.Timeout;
+}
+
+/** Main-process transport only: contains no database connection or business writes. */
+export class TaskCore {
+  private readonly worker: Worker;
+  private readonly pending = new Map<string, Pending>();
+  private readonly ready: Promise<Result<TaskCoreInfo>>;
+  private readonly exited: Promise<number>;
+  private failed = false;
+  private closing = false;
+  private resolveReady!: (info: Result<TaskCoreInfo>) => void;
+  private readonly startupTimer: NodeJS.Timeout;
+  private readonly requestTimeoutMs: number;
+
+  constructor(options: { workerPath: string; databasePath: string; onChanged: (event: TaskChangedEvent) => void;
+    onOrganizationChanged?: (event: OrganizationEvent) => void;
+    attachmentsRoot?: string; requestTimeoutMs?: number; startupTimeoutMs?: number }) {
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
+    this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
+    this.worker = new Worker(options.workerPath, { workerData: { databasePath: options.databasePath, attachmentsRoot: options.attachmentsRoot ?? options.databasePath + ".assets" } });
+    this.exited = new Promise((resolve) => this.worker.once('exit', resolve));
+    this.startupTimer = setTimeout(() => { this.fail(); void this.worker.terminate(); }, options.startupTimeoutMs ?? 15_000);
+    this.worker.on('error', (error) => { console.error('Task worker failed:', error.message); this.fail(); });
+    this.worker.on('exit', () => this.fail());
+    this.worker.on('message', (raw: unknown) => {
+      if (this.failed) return;
+      const parsed = taskWorkerMessageSchema.safeParse(raw);
+      if (!parsed.success) { this.fail(); void this.worker.terminate(); return; }
+      const message = parsed.data;
+      if (message.kind === 'ready') {
+        clearTimeout(this.startupTimer);
+        this.resolveReady({ ok: true, value: message.info });
+      } else if (message.kind === 'failed') {
+        this.fail();
+      } else if (message.kind === 'event') {
+        try { options.onChanged(message.event); } catch (error) { console.error('Task event forwarding failed:', error); }
+      } else if (message.kind === 'organization-event') {
+        try { options.onOrganizationChanged?.(message.event); } catch (error) { console.error('Organization event forwarding failed:', error); }
+      } else {
+        const request = this.pending.get(message.requestId);
+        if (!request) return; // A timed-out request may still commit; never replay it.
+        const reply = parseCoreReply(request.operation, message.result);
+        if (!reply) { this.fail(); void this.worker.terminate(); return; }
+        clearTimeout(request.timer);
+        this.pending.delete(message.requestId);
+        request.resolve(reply);
+      }
+    });
+  }
+
+  private fail(): void {
+    this.failed = true;
+    clearTimeout(this.startupTimer);
+    this.resolveReady(unavailable());
+    for (const request of this.pending.values()) {
+      clearTimeout(request.timer);
+      request.resolve(interruptedCore(request.operation));
+    }
+    this.pending.clear();
+  }
+
+  async info(): Promise<Result<TaskCoreInfo>> {
+    const ready = await this.ready;
+    return this.failed || this.closing ? unavailable() : ready;
+  }
+
+  async request(operation: CoreOperation, input: unknown): Promise<CoreReply> {
+    const parsed = validateCoreInput(operation, input);
+    if (!parsed.ok) return parsed;
+    if (this.failed || this.closing) return unavailable();
+    const ready = await this.ready;
+    if (!ready.ok || this.failed || this.closing) return unavailable();
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        resolve(interruptedCore(operation));
+      }, operation === 'taskNotes.importFile' ? Math.max(this.requestTimeoutMs, 120_000) : this.requestTimeoutMs);
+      this.pending.set(requestId, { operation, resolve, timer });
+      try { this.worker.postMessage({ kind: 'request', requestId, operation, input: parsed.value }); }
+      catch { this.fail(); }
+    });
+  }
+
+  async close(): Promise<boolean> {
+    if (!this.closing) {
+      this.closing = true;
+      this.worker.postMessage({ kind: 'close' });
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const code = await Promise.race([this.exited, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 4000); })]);
+    clearTimeout(timer);
+    if (code === null) { this.fail(); await this.worker.terminate(); return false; }
+    return code === 0;
+  }
+}

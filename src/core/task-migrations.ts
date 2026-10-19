@@ -1,0 +1,35 @@
+import { createHash } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import initialTasks from './schema/0001-tasks.sql';
+import organization from './schema/0002-organization.sql';
+import subtasks from './schema/0003-subtasks.sql';
+import recurrence from './schema/0004-recurrence.sql';
+import taskNotes from './schema/0005-task-notes.sql';
+
+export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes];
+const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
+
+/** Initial DDL, its checksum, and the version marker commit together. Never resets existing data. */
+export function migrateTaskDatabase(db: Database.Database, migrations = taskMigrations): void {
+  db.transaction(() => {
+    const current = Number(db.pragma('user_version', { simple: true }));
+    if (current > migrations.length) throw new Error('DATABASE_VERSION_TOO_NEW');
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[];
+    if (!tables.some((table) => table.name === 'schema_migrations')) {
+      if (current !== 0 || tables.length !== 0) throw new Error('DATABASE_NOT_MANAGED');
+      db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL) STRICT');
+    }
+    const applied = db.prepare('SELECT version, checksum FROM schema_migrations ORDER BY version').all() as { version: number; checksum: string }[];
+    if (applied.length !== current) throw new Error('DATABASE_MIGRATION_HISTORY_MISMATCH');
+    for (let i = 0; i < applied.length; i++) {
+      const row = applied[i]!;
+      if (row.version !== i + 1 || row.checksum !== digest(migrations[i]!)) throw new Error('DATABASE_MIGRATION_CHECKSUM_MISMATCH');
+    }
+    const record = db.prepare('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)');
+    for (let i = current; i < migrations.length; i++) {
+      db.exec(migrations[i]!);
+      record.run(i + 1, digest(migrations[i]!));
+      db.pragma(`user_version = ${i + 1}`);
+    }
+  }).immediate();
+}

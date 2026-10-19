@@ -1,0 +1,48 @@
+{
+  "name": "reipanel",
+  "productName": "reiPanel",
+  "version": "0.0.6",
+  "private": true,
+  "description": "Local macOS workspace with a typed Electron task core",
+  "main": "dist/main/index.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "example:tasks": "node scripts/task-example.mjs",
+    "test:contracts": "node scripts/test-contracts.mjs",
+    "test:task-schema": "node scripts/test-task-schema.mjs",
+    "test:core": "node scripts/test-core.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && node scripts/start.mjs",
+    "test:smoke": "npm run build && node scripts/smoke.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "test:packaged": "node scripts/smoke.mjs --packaged",
+    "start:spike": "npm run build && node scripts/start.mjs --storage-spike",
+    "test:desktop": "npm run build && node scripts/desktop-smoke.mjs",
+    "test:desktop:packaged": "node scripts/desktop-smoke.mjs --packaged",
+    "example:organization": "node scripts/organization-example.mjs",
+    "example:subtasks": "node scripts/subtasks-example.mjs",
+    "example:recurrence": "node scripts/recurrence-example.mjs",
+    "example:notes": "node scripts/task-notes-example.mjs"
+  },
+  "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
+    "better-sqlite3": "13.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "electron": "44.9.0",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2"
+  }
+}
