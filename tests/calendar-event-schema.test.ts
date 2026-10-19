@@ -19,7 +19,7 @@ test('migration seven preserves version six content, rolls back failures and pro
     assert.throws(() => migrateTaskDatabase(db, [...taskMigrations.slice(0, 6), 'CREATE TABLE temporary_probe(id); SELECT * FROM missing_probe;']));
     assert.equal(db.pragma('user_version', { simple: true }), 6);
     assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name='temporary_probe'").get(), undefined);
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 7));
     assert.equal(db.pragma('user_version', { simple: true }), 7);
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=6 ORDER BY version').all(), history);
     assert.deepEqual(db.prepare('SELECT markdown FROM project_notes').get(), { markdown: '保留项目内容' });

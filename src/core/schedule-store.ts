@@ -1,0 +1,131 @@
+import { calendarEventSummarySchema } from '../contracts/calendar-events';
+import type { CalendarEventSummary } from '../contracts/calendar-events';
+import { projectSchema } from '../contracts/organization';
+import type { Project } from '../contracts/organization';
+import { success, validate } from '../contracts/result';
+import type { Result } from '../contracts/result';
+import { calendarQuerySchema, todayQuerySchema, scheduleTaskSchema, scheduleMilestoneSchema } from '../contracts/schedule';
+import type { CalendarQuery, CalendarSnapshot, ScheduleTask, ScheduleMilestone, TodaySnapshot } from '../contracts/schedule';
+import type { ResourcePorts } from './project-resource-ports';
+import { projectCalendar, projectToday, scheduleUtcBounds } from './schedule-projection';
+import type { ScheduleSources } from './schedule-projection';
+
+interface SourceRow {
+  id: string; project_id: string | null; title: string; revision: number; created_at: string; updated_at: string;
+  p_id: string | null; p_name: string; p_category: Project['category']; p_archived_at: string | null;
+  p_revision: number; p_created_at: string; p_updated_at: string;
+}
+interface TaskRow extends SourceRow {
+  planned_kind: 'none' | 'date' | 'datetime'; planned_date: string | null; planned_instant: string | null; planned_time_zone: string | null;
+  due_kind: 'none' | 'date' | 'datetime'; due_date: string | null; due_instant: string | null; due_time_zone: string | null;
+  completed_at: string | null; state_json: string | null; can_undo: number;
+}
+interface EventRow extends SourceRow {
+  time_kind: 'all-day' | 'timed'; start_date: string | null; end_date: string | null;
+  start_instant: string | null; end_instant: string | null; time_zone: string | null;
+}
+interface MilestoneRow extends SourceRow { target_date: string | null; achieved_at: string | null }
+const sourceColumns = 's.id, s.project_id, s.title, s.revision, s.created_at, s.updated_at';
+const projectColumns = `p.id AS p_id, p.name AS p_name, p.category AS p_category, p.archived_at AS p_archived_at,
+  p.revision AS p_revision, p.created_at AS p_created_at, p.updated_at AS p_updated_at`;
+const sourceFields = (row: SourceRow) => ({ id: row.id, projectId: row.project_id, title: row.title,
+  revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at });
+const taskDate = (row: TaskRow, role: 'planned' | 'due') => row[`${role}_kind`] === 'none' ? null
+  : row[`${role}_kind`] === 'date' ? { kind: 'date', date: row[`${role}_date`] }
+    : { kind: 'datetime', instant: row[`${role}_instant`], timeZone: row[`${role}_time_zone`] };
+
+/** Lightweight source queries share one ResourcePorts.read transaction, including project metadata. */
+export class ScheduleStore {
+  constructor(private readonly ports: ResourcePorts) {}
+
+  calendar(input: unknown): Result<CalendarSnapshot> {
+    const parsed = validate(calendarQuerySchema, input); if (!parsed.ok) return parsed;
+    const query = parsed.value;
+    return this.ports.read(() => {
+      // A missing explicit project is an error even when no types were requested.
+      if (query.project.kind === 'project') {
+        const project = this.ports.findProject(query.project.projectId); if (!project.ok) return project;
+      }
+      return success(projectCalendar(this.sources(query, false), query));
+    });
+  }
+
+  today(input: unknown): Result<TodaySnapshot> {
+    const parsed = validate(todayQuerySchema, input); if (!parsed.ok) return parsed;
+    const query = parsed.value;
+    return this.ports.read(() => success(projectToday(this.sources({ startDate: query.date, endDate: query.date,
+      timeZone: query.timeZone, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false }, true), query)));
+  }
+
+  private sources(query: CalendarQuery, today: boolean): ScheduleSources {
+    const bounds = scheduleUtcBounds(query);
+    const params = { startDate: query.startDate, endDate: query.endDate, startInstant: bounds.startInstant,
+      endInstant: bounds.endInstant, projectId: query.project.kind === 'project' ? query.project.projectId : null };
+    const filters: string[] = [];
+    if (query.project.kind === 'project') filters.push('s.project_id = @projectId');
+    if (query.project.kind === 'unassigned') filters.push('s.project_id IS NULL');
+    if (!query.includeArchived) filters.push('p.archived_at IS NULL');
+    const where = (candidate: string) => [`(${candidate})`, ...filters].join(' AND ');
+    // Omit unbounded comparisons instead of comparing expanded-year strings lexically.
+    const instantRange = (column: string) => bounds.empty ? '0' : [
+      `${column} IS NOT NULL`, ...(bounds.startInstant === null ? [] : [`${column} >= @startInstant`]),
+      ...(bounds.endInstant === null ? [] : [`${column} < @endInstant`]),
+    ].join(' AND ');
+    const projects = new Map<string, Project>();
+    const rememberProject = (row: SourceRow) => {
+      if (row.p_id !== null && !projects.has(row.p_id)) projects.set(row.p_id, projectSchema.parse({
+        id: row.p_id, name: row.p_name, category: row.p_category, revision: row.p_revision,
+        createdAt: row.p_created_at, updatedAt: row.p_updated_at,
+        ...(row.p_archived_at === null ? { status: 'active', archivedAt: null } : { status: 'archived', archivedAt: row.p_archived_at }),
+      }));
+    };
+    let tasks: ScheduleTask[] = [], events: CalendarEventSummary[] = [], milestones: ScheduleMilestone[] = [];
+    if (query.types.includes('task')) {
+      const dated = ['planned', 'due'].flatMap((role) => today
+        ? [`s.${role}_date <= @endDate`, bounds.endInstant === null ? `s.${role}_instant IS NOT NULL` : `s.${role}_instant < @endInstant`]
+        : [`s.${role}_date BETWEEN @startDate AND @endDate`, `(${instantRange(`s.${role}_instant`)})`]).join(' OR ');
+      const candidate = today ? `(s.completed_at IS NULL AND (${dated})) OR
+        (r.task_id IS NULL AND (${instantRange('s.completed_at')}))` : dated;
+      const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.planned_kind, s.planned_date,
+        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,
+        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s
+        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id
+        WHERE ${where(candidate)}`).all(params) as TaskRow[];
+      tasks = rows.map((row) => {
+        rememberProject(row);
+        return scheduleTaskSchema.parse({ ...sourceFields(row), planned: taskDate(row, 'planned'), due: taskDate(row, 'due'),
+          recurrence: row.state_json === null ? null : JSON.parse(row.state_json), canUndoRecurrence: row.can_undo === 1,
+          ...(row.completed_at === null ? { status: 'open', completedAt: null } : { status: 'completed', completedAt: row.completed_at }) });
+      });
+    }
+    if (query.types.includes('event')) {
+      const overlap = bounds.empty ? '0' : ["s.time_kind = 'timed'",
+        ...(bounds.startInstant === null ? [] : ['s.end_instant > @startInstant']),
+        ...(bounds.endInstant === null ? [] : ['s.start_instant < @endInstant']),
+      ].join(' AND ');
+      const candidate = `(s.time_kind = 'all-day' AND s.end_date >= @startDate AND s.start_date <= @endDate) OR (${overlap})`;
+      const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.time_kind, s.start_date, s.end_date,
+        s.start_instant, s.end_instant, s.time_zone FROM calendar_events s LEFT JOIN projects p ON p.id = s.project_id
+        WHERE ${where(candidate)}`).all(params) as EventRow[];
+      events = rows.map((row) => {
+        rememberProject(row);
+        return calendarEventSummarySchema.parse({ ...sourceFields(row), time: row.time_kind === 'all-day'
+          ? { kind: 'all-day', startDate: row.start_date, endDate: row.end_date }
+          : { kind: 'timed', startInstant: row.start_instant, endInstant: row.end_instant, timeZone: row.time_zone } });
+      });
+    }
+    if (query.types.includes('milestone') && query.project.kind !== 'unassigned') {
+      const candidate = today ? `s.target_date <= @endDate AND
+        (s.target_date = @endDate OR s.achieved_at IS NULL OR (${instantRange('s.achieved_at')}))`
+        : 's.target_date BETWEEN @startDate AND @endDate';
+      const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.target_date, s.achieved_at
+        FROM milestones s JOIN projects p ON p.id = s.project_id WHERE ${where(candidate)}`).all(params) as MilestoneRow[];
+      milestones = rows.map((row) => {
+        rememberProject(row);
+        return scheduleMilestoneSchema.parse({ ...sourceFields(row), targetDate: row.target_date,
+          ...(row.achieved_at === null ? { status: 'open', achievedAt: null } : { status: 'achieved', achievedAt: row.achieved_at }) });
+      });
+    }
+    return { tasks, events, milestones, projects: [...projects.values()] };
+  }
+}

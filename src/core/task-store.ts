@@ -6,6 +6,7 @@ import { TaskNotesStore } from './task-notes-store';
 import { ProjectContentStore } from './project-content-store';
 import { MilestoneStore } from './milestone-store';
 import { CalendarEventStore } from './calendar-event-store';
+import { ScheduleStore } from './schedule-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
@@ -86,6 +87,7 @@ export class TaskStore {
   readonly projectContent: ProjectContentStore;
   readonly milestones: MilestoneStore;
   readonly calendarEvents: CalendarEventStore;
+  readonly schedule: ScheduleStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -112,6 +114,7 @@ export class TaskStore {
     this.projectContent = new ProjectContentStore(resources);
     this.milestones = new MilestoneStore(resources);
     this.calendarEvents = new CalendarEventStore(resources);
+    this.schedule = new ScheduleStore(resources);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);
