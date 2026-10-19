@@ -1,8 +1,8 @@
 # reiPanel 个人工作台需求总表
 
-更新日期：2026-10-19
+更新日期：2026-10-20
 
-本文持续记录项目的完整需求，以及后续逐项讨论得到的细节。目前已确认产品方向、主要模块规则、开发分工及 Electron + React + TypeScript 技术栈，已完成[最小技术验证](engineering/storage-spike.md)、[普通任务核心](engineering/task-core.md)、[项目／清单／Inbox](engineering/task-organization-core.md)、[子任务](engineering/task-subtasks-core.md)、[重复任务](engineering/task-recurrence-core.md)与[父任务备注附件](engineering/task-notes-core.md)；完整首版范围、其他模块与正式 UI 仍需逐项推进。
+本文持续记录项目的完整需求，以及后续逐项讨论得到的细节。目前已确认产品方向、主要模块规则、开发分工及 Electron + React + TypeScript 技术栈，已完成[最小技术验证](engineering/storage-spike.md)、[普通任务核心](engineering/task-core.md)、[项目／清单／Inbox](engineering/task-organization-core.md)、[子任务](engineering/task-subtasks-core.md)、[重复任务](engineering/task-recurrence-core.md)、[父任务备注附件](engineering/task-notes-core.md)、[项目资源](engineering/project-resources-core.md)、[手动日程](engineering/calendar-events-core.md)、[今日／日历聚合](engineering/schedule-queries-core.md)及[节假日核心](engineering/holidays-core.md)；完整首版范围、其他模块与正式 UI 仍需逐项推进。
 
 开发者可先阅读[项目设计与开发目标](engineering/project-design.md)，再查阅本表及模块需求。技术方案见[选型记录](engineering/desktop-stack-evaluation.md)、[核心架构](engineering/core-architecture.md)和[数据存储](engineering/data-storage.md)，功能交接见[核心与 UI 协作约定](engineering/core-ui-contract.md)及[逐功能对接索引](engineering/feature-index.md)。
 
@@ -28,7 +28,7 @@
 - 需要提供开发者能够读懂的项目设计、开发目标和完整需求资料。
 - UI 开发者熟悉不同技术，技术选型重点考虑 UI、交互与动效质量。
 
-以上要求编号为 [COLLAB-R1 至 COLLAB-R5](engineering/core-ui-contract.md)。建议采用的接口、状态、错误、示例及 Mock 交付标准见该文档；每项能力的文档位置见[功能索引](engineering/feature-index.md)，写法见[功能对接模板](engineering/feature-handoff-template.md)。Electron + React + TypeScript 已确认；当前 Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones 0.1.0 已有契约和真实桌面客户端，其余功能的签名和数据模型按功能推进。
+以上要求编号为 [COLLAB-R1 至 COLLAB-R5](engineering/core-ui-contract.md)。建议采用的接口、状态、错误、示例及 Mock 交付标准见该文档；每项能力的文档位置见[功能索引](engineering/feature-index.md)，写法见[功能对接模板](engineering/feature-handoff-template.md)。Electron + React + TypeScript 已确认；当前 Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones / CalendarEvents / Holidays 0.1.0、Schedule 0.2.0 已有契约和真实桌面客户端，应用 0.0.10／schema 9；其余功能的签名和数据模型按功能推进。
 
 ## 全量需求清单
 
@@ -42,7 +42,7 @@
 | R2 | 内置 Todo 任务管理 | 在 reiPanel 内自建 Todo，直接创建、修改和完成任务，支持自定义清单、项目关联、一层子任务、备注附件和重复任务；普通父任务在子任务全部完成后自动完成。顶层任务的计划日期与截止日期分别记录且均为选填，均支持仅日期或具体时刻，子任务不设置独立日期；承接作品发售自动生成的待办，详见 [内置 Todo 需求草案](modules/todo.md)。 |
 | R3 | 第三方记录接入 | 飞书聊天暂不接入，保留为后续可重新讨论的事项；其他第三方记录来源尚未明确。 |
 | R4 | RSS 订阅信息接入 | 汇总自己订阅的 RSS 内容；目前没有其他具体 RSS 来源需要补充，接入需求继续保留。Bell Alert 的 RSS 尚未验证，当前评估 Google 日历联动；相关说明见 [RSS 与作品发售信息需求草案](modules/rss.md)。 |
-| R5 | 节假日信息接入 | 覆盖中国，当前暂按中国大陆节假日安排细化；同时纳入调休补班日，标明需要上班的周末，并与放假日区分。节假日和补班信息在今日视图与日历中都显示，详见 [节假日信息需求草案](modules/holidays.md)。 |
+| R5 | 节假日信息接入 | 采用中国大陆国务院办公厅年度放假／调休公告，经 holiday-cn JSON 获取并缓存，纳入补班日且与放假日区分。内置核对过的 2025／2026 数据，启动后台检查并提供手动刷新；失败保留有效缓存，缺必要年度返回 unknown。今日／日历共享全局日期信息，不自动改期用户事项，详见 [HOLIDAY-R1 至 R8](modules/holidays.md)及[核心对接](engineering/features/holidays.md)。 |
 | R6 | 多来源信息汇总与处理 | 汇总大量来源的信息，并支持分配、安排和处理其中需要行动的事情；作品发售信息按 [RSS-R8 至 RSS-R11](modules/rss.md) 仅纳入电子版整卷、不限平台、过滤单话和纸质版，同一卷跨平台合并并采用最早明确日期、只生成一次待办；当前优先评估 Bell Alert 经 Google 日历接入，已读取同步事件样本，来源清单允许继续补充。 |
 
 ### 当日看板、日历与任务
@@ -93,7 +93,7 @@ Todo 已调整为 reiPanel 内置模块，支持自定义清单与项目关联�
 - 内置 Todo 的任务信息、组织方式、日期和状态规则，以及与外部信息生成待办的关系，集中在 [内置 Todo 需求草案](modules/todo.md) 中细化。
 - 飞书接入暂缓；如后续重新讨论，再明确会话范围、内容处理方式及接入可行性。
 - 通用 RSS 来源、Bell Alert 日历事件的来源更新行为，以及日期缺失、已有待办后的改期和取消后的展示细节，集中在 [RSS 与作品发售信息需求草案](modules/rss.md) 中细化；发售前明确改期自动更新、取消发售保留并标记的规则已确认。
-- 节假日已确认覆盖中国，当前暂按中国大陆节假日安排细化，同时包含调休补班日，并在今日视图和日历中都显示；具体展示及更新方式见 [节假日信息需求草案](modules/holidays.md)。
+- 节假日来源、缓存、更新和缺失边界已按 [HOLIDAY-R1 至 R8](modules/holidays.md)确认并实现：今日和日历共享中国大陆放假／补班数据，查询不联网，刷新失败保留有效缓存，unknown 不当作工作日。正式展示及后续重复交互仍需细化。
 - 还有哪些信息来源需要登记。
 - 各来源的接入范围、更新方式，以及在工作台中的处理和同步规则。
 
@@ -150,7 +150,7 @@ R14 已明确为本地服务管理，重点是执行自定义命令完成服务�
 
 退出 reiPanel 时，若仍有它启动的本地服务运行，先提示确认；确认后停止这些服务并退出，取消则保持应用及服务运行。此退出规则不作用于其他工具启动的进程。打开工作台后由用户手动启动服务，不自动恢复上次运行的服务。常规运行状态采用内置检查，暂不提供自定义状态检查命令；自定义操作按钮继续保留，见 [本地服务管理需求草案 SERVICE-R1 至 SERVICE-R14](modules/services.md)。尚未细化的本地服务边界继续保留在模块草案中。
 
-飞书接入已决定暂缓，保留需求记录供后续重新讨论。R5 的节假日信息已确认覆盖中国，当前暂按中国大陆节假日安排细化；同时纳入调休补班日，标明需要上班的周末，并与放假日区分。节假日和调休补班信息在今日视图与日历中都显示，见 [节假日信息需求草案 HOLIDAY-R1 至 HOLIDAY-R3](modules/holidays.md)。其余节假日边界继续保留在模块草案中。
+飞书接入已决定暂缓，保留需求记录供后续重新讨论。R5 的节假日信息已按 [HOLIDAY-R1 至 R8](modules/holidays.md)确认并实现：依据国务院办公厅公告，通过 holiday-cn 获取年度 JSON，内置已核对的 2025／2026 并保存本地缓存；启动检查当前年及相邻年，按年 24 小时节流，手动刷新可绕过间隔。12 月普通日期需要本年及次年覆盖（9999 年例外），明确记录优先且较新公告年度覆盖较早年度；缺资料返回 unknown，不直接认定工作日。来源失败保留旧内容，修订按年替换，用户任务／日程日期不变。Holidays 0.1.0 和 Schedule 0.2.0 已接入今日与日历：今日固定提供当天元数据，日历默认包含且可按类型隐藏，项目筛选与归档不隐藏全局节假日。完整字段、Mock、错误及升级说明见[功能对接](engineering/features/holidays.md)，当前验证见[节假日报告](engineering/holidays-core.md)；正式 UI 和仅工作日重复引擎仍未交付。
 
 R8 的日历已确认支持手动添加会议、约会等独立日程，同时支持全天、指定开始和结束时间及跨天安排。日程内容支持文字备注、图片和链接，可以选择关联一个项目，也可以独立存在；不提供开始前的主动提醒，并显示在对应日期的今日视图中，只按时间展示、不设置完成状态。重复日程支持每天、每周、每月、每年、自定义间隔，以及每周多个星期几、每月多个日期、每月第几个星期几、依据中国大陆节假日及调休的仅工作日重复；结束方式支持不设结束、到指定日期和达到指定次数，修改或删除时可选“仅本次”“本次及以后”“全部”。
 
@@ -166,4 +166,4 @@ R7 的今日页面已确认作为默认首页，分为今日日程、今日待�
 
 核心由 Codex、UI 与交互由其他开发者承担，每个功能交付完整对接说明的要求继续保留；[项目设计](engineering/project-design.md)、[协作约定](engineering/core-ui-contract.md)、[功能索引](engineering/feature-index.md)和[文档模板](engineering/feature-handoff-template.md)已同步。字段级契约将随功能设计和实现补齐，后续需要用户选择时继续按相关主题成组提问。
 
-用户已确认 SQLite 优先使用 better-sqlite3，出现明确阻碍再考虑回退 node:sqlite，并同意开始最小技术验证。本轮 Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 的安装、Worker、数据库及 `.app`／Finder 重启验证已通过；npm 干净安装问题已用项目内 setup 流程处理，详见[技术验证报告](engineering/storage-spike.md)。随后已交付普通任务的 0.1.0 契约、初始 SQL、Mock、夹具、示例及[完整对接说明](engineering/task-foundation.md)。真实 SQLite 服务、正式迁移和 IPC 也已实现，开发版／打包版均通过双窗口和重启验证，见[实际交付](engineering/task-core.md)。随后已确认 TODO-R39 至 TODO-R43、PROJECT-R22 和 PROJECT-R23，项目／清单／Inbox 已交付共享 Mock、契约、schema 2 与真实 IPC，并通过开发／打包双窗口重启验证，见[组织核心报告](engineering/task-organization-core.md)。随后已确认 TODO-R44 至 TODO-R48，并交付一层子任务、父子完成／恢复、删除和排序，见[子任务核心报告](engineering/task-subtasks-core.md)。随后已确认 TODO-R49 至 TODO-R59，并交付两种重复模式、日期推进和最近完成撤销，见[重复核心报告](engineering/task-recurrence-core.md)。重复阶段的 Tasks 0.4.0、共享 Mock、schema 4 与真实 IPC 均已通过开发／打包双窗口重启验证，可交给 UI 接入；父任务 Markdown 备注、100 MiB／50 个附件、四类图片预览、Finder／另存、移除与重复保留规则已按 TODO-R60 至 TODO-R65 确认；TaskNotes 0.1.0、Tasks 0.5.0 和 schema 5 的最新实现与验证见[备注附件报告](engineering/task-notes-core.md)。PROJECT-R24 至 PROJECT-R30 已确认，项目说明、独立文档、里程碑及当前概览已按 schema 6 交付并通过开发／打包验证，见[项目资源报告](engineering/project-resources-core.md)。手动日程已按 CALENDAR-R24 至 R27 确认全天含末日、实际时刻与 DST、Markdown／四类图片、直接删除与归档可编辑，CalendarEvents 0.1.0、schema 7 及完整对接见[日程报告](engineering/calendar-events-core.md)。今日／日历聚合和重复日程继续细化。
+用户已确认 SQLite 优先使用 better-sqlite3，出现明确阻碍再考虑回退 node:sqlite，并同意开始最小技术验证。本轮 Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 的安装、Worker、数据库及 `.app`／Finder 重启验证已通过；npm 干净安装问题已用项目内 setup 流程处理，详见[技术验证报告](engineering/storage-spike.md)。随后已交付普通任务的 0.1.0 契约、初始 SQL、Mock、夹具、示例及[完整对接说明](engineering/task-foundation.md)。真实 SQLite 服务、正式迁移和 IPC 也已实现，开发版／打包版均通过双窗口和重启验证，见[实际交付](engineering/task-core.md)。随后已确认 TODO-R39 至 TODO-R43、PROJECT-R22 和 PROJECT-R23，项目／清单／Inbox 已交付共享 Mock、契约、schema 2 与真实 IPC，并通过开发／打包双窗口重启验证，见[组织核心报告](engineering/task-organization-core.md)。随后已确认 TODO-R44 至 TODO-R48，并交付一层子任务、父子完成／恢复、删除和排序，见[子任务核心报告](engineering/task-subtasks-core.md)。随后已确认 TODO-R49 至 TODO-R59，并交付两种重复模式、日期推进和最近完成撤销，见[重复核心报告](engineering/task-recurrence-core.md)。重复阶段的 Tasks 0.4.0、共享 Mock、schema 4 与真实 IPC 均已通过开发／打包双窗口重启验证，可交给 UI 接入；父任务 Markdown 备注、100 MiB／50 个附件、四类图片预览、Finder／另存、移除与重复保留规则已按 TODO-R60 至 TODO-R65 确认；TaskNotes 0.1.0、Tasks 0.5.0 和 schema 5 的最新实现与验证见[备注附件报告](engineering/task-notes-core.md)。PROJECT-R24 至 PROJECT-R30 已确认，项目说明、独立文档、里程碑及当前概览已按 schema 6 交付并通过开发／打包验证，见[项目资源报告](engineering/project-resources-core.md)。手动日程已按 CALENDAR-R24 至 R27 确认全天含末日、实际时刻与 DST、Markdown／四类图片、直接删除与归档可编辑，CalendarEvents 0.1.0、schema 7 及完整对接见[日程报告](engineering/calendar-events-core.md)。随后已按 CALENDAR-R28、TODAY-R7／R12／R13 交付[今日／日历聚合](engineering/schedule-queries-core.md)，并按 HOLIDAY-R1 至 R8 交付[节假日核心](engineering/holidays-core.md)及 Schedule 0.2.0 接线。正式 UI、重复日程、拖动与其他来源继续推进。

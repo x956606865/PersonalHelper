@@ -1,9 +1,10 @@
 # 逐功能对接索引
 
-更新日期：2026-10-19  
-状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心及 F-D01／F-C03 三来源查询、F-D02 操作复用的本轮范围已交付契约、Mock、SQLite 和真实 IPC；开发壳联调通过，正式产品 UI 未实现，其他功能仍待编写契约。
+更新日期：2026-10-20
 
-基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)与[聚合查询](schedule-queries-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新和聚合接线已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.10／schema 9、Schedule 0.2.0／Holidays 0.1.0；本轮实际验证见[节假日报告](holidays-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
+
+基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
 本文件落实“每个功能都有完整对接说明”的要求。可点击文档已存在；代码样式的路径是**计划创建的文档**，不代表已经有相应 API。开发某项功能时按[模板](feature-handoff-template.md)补齐契约版本、真实代码／Mock 位置和验证结果。
 
@@ -28,7 +29,7 @@ TODO-R2 的来源待办由 F-R03 承接；TODO-R5、TODO-R6 的日期与今日�
 | --- | --- | --- | --- |
 | F-T01 手工任务标题／双日期／读取／编辑 | Tasks 0.6.0 已有，含日期工具、归属字段、夹具和示例 | SQLite、正式迁移、IPC 已实现；跨窗口及重启已测 | 可接 Mock 或真实核心；正式 UI 未实现 |
 | F-T06 普通任务手动完成／恢复及父子联动 | Tasks 0.6.0 已有 | 事务保存、版本保护、提交后事件已实现并验证 | 可接 Mock 或真实核心；正式 UI 未实现 |
-| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.6.0 已有，含夹具、共享 Mock 和示例 | schema 8 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.6.0 已有，含夹具、共享 Mock 和示例 | schema 9 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
 | F-T05 固定／完成间隔重复、双日期推进与单次撤销 | Tasks 0.6.0 已有，含共享规则、Mock、可撤销夹具和示例 | schema 4、原子推进和持久撤销；开发／打包双窗口重启通过 | 可接 Mock 或真实核心；正式 UI 未实现 |
 | F-T04 父任务 Markdown、图片与文件附件 | TaskNotes 0.1.0、Tasks 0.6.0，含共享 Mock、夹具和示例 | schema 5、内部副本与窗口文件桥接已实现；最新验证见[报告](task-notes-core.md) | 可接 Mock 或真实核心；正式 UI 未实现 |
 
@@ -101,9 +102,9 @@ RSS-R3、RSS-R12、RSS-R17 的今日显示、当天完成保留和不主动通�
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-H01 | 中国节假日、调休补班、日期查询、工作日判定、来源缺失及更新状态 | HOLIDAY-R1 至 HOLIDAY-R3、CALENDAR-R19 | `features/holidays.md` |
+| F-H01 | 中国节假日、调休补班、日期查询、工作日判定、来源缺失及更新状态 | HOLIDAY-R1 至 HOLIDAY-R8、CALENDAR-R19 | [holidays.md](features/holidays.md) |
 
-今日／日历消费同一份日期安排；不能在界面中把所有周末直接当休息日。
+Holidays 0.1.0、schema 9 已提供年度缓存、内置 2025／2026、启动与手动刷新、逐年失败保留、来源状态、独立和共享 Mock，以及可执行示例，见[交付报告](holidays-core.md)。今日／日历消费同一份日期安排；不能在界面中把所有周末直接当休息日或把 unknown 当工作日。正式标记／刷新 UI 和仅工作日重复引擎尚未实现。
 
 ## 日历
 
@@ -116,7 +117,7 @@ RSS-R3、RSS-R12、RSS-R17 的今日显示、当天完成保留和不主动通�
 | F-C03 | 月／日范围查询、类型／项目筛选、任务双日期和同日合并、里程碑、发售、节假日、归档切换 | CALENDAR-R6 至 CALENDAR-R10、CALENDAR-R12、CALENDAR-R20、CALENDAR-R21；RSS-R2；HOLIDAY-R3 | [calendar-query.md](features/calendar-query.md) |
 | F-C04 | 拖动日程／任务改期、目标字段、重复修改范围、失败恢复；合并条目行为待定 | CALENDAR-R11、CALENDAR-R18、CALENDAR-R20 | `features/calendar-rescheduling.md` |
 
-F-C01 的 CalendarEvents 0.1.0、共享 Mock、SQLite schema 7 与真实客户端已实现；开发／打包双窗口、重启及图片验证见[报告](calendar-events-core.md)。F-C03 已交付父任务／手动日程／里程碑三来源聚合；CALENDAR-R5 已由 F-D01 查询承接，见[聚合交付](schedule-queries-core.md)。正式 UI、F-C02 重复、F-C04 拖动、发售和节假日来源尚未实现。
+F-C01 的 CalendarEvents 0.1.0、共享 Mock、SQLite schema 7 与真实客户端已实现；开发／打包双窗口、重启及图片验证见[报告](calendar-events-core.md)。F-C03 已交付父任务／手动日程／里程碑三来源聚合；CALENDAR-R5 已由 F-D01 查询承接，见[原聚合交付](schedule-queries-core.md)。Schedule 0.2.0 追加独立 holidays 元数据与类型筛选，项目筛选不隐藏全局节假日，见[本轮交付](holidays-core.md)。正式 UI、F-C02 重复、F-C04 拖动和发售来源尚未实现。
 
 CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 
@@ -130,7 +131,7 @@ CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 | F-D02 | 今日页创建任务／日程、修改日期／编辑日程，复用原功能契约及刷新结果 | TODAY-R4、TODAY-R5 | [today-actions.md](features/today-actions.md) |
 | F-D03 | 今日任务拖动排序、顺序保存范围和插入位置；不改变任务日期 | TODAY-R3 | `features/today-ordering.md` |
 
-F-D01 已有五组只读快照与共享 Mock／真实客户端，F-D02 已提供来源写接口复用和刷新接线。正式首页、分区 UI、RSS／节假日接入及 F-D03 持久排序尚未实现。
+F-D01 已有五组只读快照、固定当天 holidays 元数据及共享 Mock／真实客户端，F-D02 已提供来源写接口复用和刷新接线。正式首页、分区 UI、RSS 接入及 F-D03 持久排序尚未实现。
 
 ## 桌面与持久化
 

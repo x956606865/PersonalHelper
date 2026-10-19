@@ -1,15 +1,15 @@
 # F-C03 日历聚合查询
 
-更新日期：2026-10-19。
+更新日期：2026-10-20。
 
 ## 1. 交付状态与入口
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档／核心状态 | 核心可联调；真实桌面验证与版本见[交付报告](../schedule-queries-core.md) |
+| 文档／核心状态 | 核心可联调；三来源初始验证见[原交付报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式月／日视图未实现；开发壳用于桥接验证 |
-| 契约 | Schedule 0.1.0；应用 0.0.9；SQLite schema 8 |
-| 对应需求 | [CALENDAR-R5–R10、R20、R21、R28](../../modules/calendar.md) |
+| 契约 | Schedule 0.2.0；Holidays 0.1.0；应用 0.0.10；SQLite schema 9 |
+| 对应需求 | [CALENDAR-R5–R10、R12、R20、R21、R28](../../modules/calendar.md)、[HOLIDAY-R3](../../modules/holidays.md) |
 | 公共接口 | [schedule.ts](../../../src/contracts/schedule.ts)、[客户端](../../../src/client/schedule-client.ts)；`window.reiPanel.schedule`，先确认 `mode === 'tasks'` |
 | 核心代码 | [只读存储](../../../src/core/schedule-store.ts)、[共享投影](../../../src/core/schedule-projection.ts) |
 | Mock／示例 | [共享工作区](../../../src/mocks/workspace.ts)、[混合来源夹具](../../../src/mocks/schedule-fixtures.ts)、[完整示例](../../../src/examples/schedule-client.ts) |
@@ -17,19 +17,20 @@
 
 ## 2. 功能目的与范围
 
-按日期范围统一读取父任务、手动日程和项目里程碑。输入显示时区后，核心负责归日、同日双日期合并、项目过滤和稳定排序。尚未接入 RSS 发售、节假日、重复日程、日历拖动改期和正式 UI。
+按日期范围统一读取父任务、手动日程和项目里程碑，并提供全局节假日／补班元数据。输入显示时区后，核心负责事项归日、同日双日期合并、项目过滤和稳定排序；节假日按民用日期原样匹配。尚未接入 RSS 发售、重复日程、日历拖动改期和正式 UI。
 
-页面先订阅变化，再查询当前日期窗口；成功后按 `kind` 展示条目，打开详情时调用来源的 `get`。改变月份或筛选即发起新查询；离开页面取消订阅并忽略旧请求。查询无写入副作用，退出不会修改来源。
+页面先订阅变化，再查询当前日期窗口；成功后按 `kind` 展示条目，并从独立 `holidays` 展示日期标记；打开事项详情时调用来源的 `get`。改变月份或筛选即发起新查询；离开页面取消订阅并忽略旧请求。查询无写入副作用，退出不会修改来源。
 
 ## 3. 数据对象与字段
 
-所有方法返回 `Promise<Result<T>>`：`{ok:true,value:T}` 或 `{ok:false,error:TaskError}`。ID 为小写 UUID v4；revision 为正安全整数。以下摘要都是只读，写入使用来源客户端。
+所有方法返回 `Promise<Result<T>>`：`{ok:true,value:T}` 或 `{ok:false,error:TaskError}`。事项来源 ID 为小写 UUID v4；revision 为正安全整数。以下摘要都是只读，写入使用来源客户端。节假日按 date／year 标识，没有来源 ID 或 revision。
 
 | CalendarSnapshot 字段 | 类型／含义 |
 | --- | --- |
 | `startDate,endDate,timeZone` | 回显查询日期范围和 IANA 时区 |
 | `types,project,includeArchived` | 回显补齐默认值后的筛选条件 |
-| `entries` | `CalendarEntry[]`，完整结果，空数组合法，无游标 |
+| `entries` | `CalendarEntry[]`，完整事项结果，空数组合法，无游标；不包含 holiday 条目 |
+| `holidays` | `HolidaySnapshot` 或 null；types 包含 holiday 时必有且覆盖相同范围，否则为 null；完整字段与 unknown 规则见[节假日](holidays.md#3-数据对象与字段) |
 
 | CalendarEntry 字段 | 类型／含义 |
 | --- | --- |
@@ -71,15 +72,15 @@ if (result.ok) console.log(result.value.entries);
 | --- | --- | --- |
 | `startDate,endDate` | 必填 | 真实 YYYY-MM-DD，0001–9999 年，首尾均包含；共 1–62 个民用日期，结束不早于开始 |
 | `timeZone` | 必填 | 有效 IANA 名称，如 Asia/Taipei、UTC；数字偏移不是时区名 |
-| `types` | 默认三类全部 | event/task/milestone 数组；不得重复；`[]` 表示不返回任何类型 |
+| `types` | 默认四类全部 | event/task/milestone/holiday 数组；不得重复；`[]` 返回空 entries 和 null holidays。holiday 只控制独立元数据，不扩展 CalendarEntry.kind |
 | `project` | 默认 `{kind:'all'}` | 也可 `{kind:'unassigned'}` 或 `{kind:'project',projectId}`；与类型、归档条件共同生效 |
 | `includeArchived` | 默认 false | true 包含归档项目；无项目来源不受归档影响 |
 
-拒绝未知字段；没有 limit、cursor 或数量上限。超过 62 天可分窗调用，各次调用是独立快照。每次查询在一个 SQLite 读事务中读取三类来源及项目元数据，无缓存，也不修改源日期、状态、修订或历史。
+拒绝未知字段；没有 limit、cursor 或事项数量截断。超过 62 天可分窗调用，各次调用是独立快照。每次查询在一个 SQLite 读事务中读取事项来源、项目元数据及节假日年度缓存，不复用旧聚合快照，也不修改源日期、状态、修订、检查时间或历史。节假日查询不联网；更新由独立[刷新接口](holidays.md#5-操作能力)触发。
 
 排序依次为显示日期、全天／仅日期在前、实际时刻、类型 event/task/milestone、来源 ID。同日双日期任务以该日匹配角色的最早排序值为准；跨日定时日程以当天可见起点排序。
 
-已完成普通任务仍按原计划／截止显示。重复任务只显示当前记录，包括已结束的当前记录；不生成未来期次或完成历史。里程碑按目标日显示并保留达成状态。无项目过滤不可能包含里程碑。不存在的指定项目返回 PROJECT_NOT_FOUND，即使 types 为空；存在但归档的项目在默认条件下返回空结果。
+已完成普通任务仍按原计划／截止显示。重复任务只显示当前记录，包括已结束的当前记录；不生成未来期次或完成历史。里程碑按目标日显示并保留达成状态。无项目过滤不可能包含里程碑。不存在的指定项目返回 PROJECT_NOT_FOUND，即使 types 为空；存在但归档的项目在默认条件下返回空 entries；若选中 holiday，仍返回全局节假日元数据。project 的 all／unassigned／指定项目及 includeArchived 均不隐藏节假日。
 
 DST 日界按真实当地日期计算，不假定一天 24 小时。少数历史午夜回拨会让同一日期对应多段时间，日程与任一段相交即在该日显示一次，按最早可见起点排序。被时区跳过的民用日不承载具体时刻，但仅日期事项仍可显示。有效源时刻转换到 0000／10000 年时不会生成非法日历日期。
 
@@ -94,7 +95,8 @@ Schedule 不提供写方法。条目携带来源 ID 和 revision，可复用[直
 | 首次加载 | 建立订阅，开始查询；显示加载状态 |
 | 成功空数组 | 显示该范围无匹配内容，不作为错误 |
 | 切换范围／筛选／时区 | 增加请求代次，重新查询，只接收最新代次 |
-| 外部变化 | 标记当前数据待刷新，发起新查询；项目移出时也必须刷新 |
+| 外部变化 | 标记当前数据待刷新，发起新查询；项目移出、节假日 updated／checked 都必须刷新 |
+| 节假日缺年／检查失败 | 显示 missing／unknown 或保留缓存并展示 lastError；空 entries 不代表没有节假日，unknown 不作为工作日 |
 | 失败 | 保留筛选与已有数据并标记陈旧，显示结构化错误和重试入口 |
 | 编辑未保存／冲突 | 保留本地草稿，读取来源最新版本，按来源功能说明处理 |
 | 卸载／重新进入 | 取消订阅并使在途代次失效；重进时重新订阅和读取 |
@@ -111,10 +113,11 @@ Schedule 不提供写方法。条目携带来源 ID 和 revision，可复用[直
 | `project.changed` | projectId、revision | created/updated/archived/restored/notes |
 | `calendar-event.changed` | eventId、projectId（可 null）、revision | created/updated/image/deleted |
 | `milestone.changed` | milestoneId、projectId、revision | created/updated/membership/achieved/reopened/deleted |
+| `holidays.changed` | year；没有 revision | updated/checked |
 
-通知表示来源已变化，不是完整快照或补丁。不提供全局序号、回放或跨来源总顺序；重订阅需重查。不要按载荷中的新 projectId 过滤通知，否则可能漏掉从当前项目移出的内容。项目改名或归档也会影响条目，而不改变来源 revision。
+通知表示来源已变化，不是完整快照或补丁。不提供全局序号、回放或跨来源总顺序；重订阅需重查。不要按载荷中的新 projectId 过滤通知，否则可能漏掉从当前项目移出的内容。项目改名或归档也会影响条目，而不改变来源 revision。节假日事件是全局年度失效，checked 也可能改变刷新错误状态；按 type 收窄后读取字段，不能假定全部事件都有 revision。
 
-先订阅再发首次查询；每次失效立即开始新代次，忽略较早请求的迟到结果。慢查询期间再次失效同样处理。恢复前台、当地午夜、系统时区变化时重新获取 Mac 日期上下文并查询。取消订阅移除四个来源监听，但不会终止在途读取。示例中的 `createScheduleExampleView` 展示全部生命周期接口。
+先订阅再发首次查询；每次失效立即开始新代次，忽略较早请求的迟到结果。慢查询期间再次失效同样处理。恢复前台、当地午夜、系统时区变化时重新获取 Mac 日期上下文并查询。取消订阅移除五种来源监听，但不会终止在途读取。示例中的 `createScheduleExampleView` 展示全部生命周期接口。
 
 ## 8. 错误与恢复
 
@@ -147,16 +150,17 @@ view.dispose();
 
 | 场景 | 实际入口 | 预期 |
 | --- | --- | --- |
-| 空工作区 | `createMockWorkspaceClient()` | 日历 entries 和今日五组均为空 |
+| 空工作区 | `createMockWorkspaceClient()` | 日历 entries 和今日五组均为空，默认仍有内置节假日元数据 |
 | 混合来源 | `sampleScheduleWorkspace()` + sampleScheduleContext | 同日双角色、跨日全天、午夜结束、普通完成、当前重复及里程碑 |
 | 归档 | 夹具内归档项目 + includeArchived 开关 | 默认隐藏；打开后参与日历 |
 | 延迟 | Mock options 的 latencyMs | 显示加载，只接收最新代次 |
 | 失败／恢复 | options.failure=`'STORAGE_UNAVAILABLE'`，随后 delete options.failure | 失败后可重试；校验错误优先于注入失败 |
 | 跨入口编辑 | 同一 workspace 的 tasks/projects/calendarEvents/milestones | 收到失效并读取最新投影；返回对象修改不污染 Mock |
+| 节假日缺失／修订／恢复 | workspace options.holidays；[场景与示例](holidays.md#9-调用示例与-mock-场景) | 与 holidays 客户端共享缓存，刷新后重读；项目筛选不隐藏全局元数据 |
 
 ## 10. 跨模块影响
 
-任务改日期、完成、重复推进／撤销、项目移动，以及日程编辑／删除、里程碑修改／达成、项目改名／归档均需重查。来源的独立列表与详情仍使用各自客户端。清单名或文档正文变化没有新增聚合字段；不需要把其他功能的资源分页拼成日历。
+任务改日期、完成、重复推进／撤销、项目移动，以及日程编辑／删除、里程碑修改／达成、项目改名／归档均需重查。来源的独立列表与详情仍使用各自客户端。节假日年度刷新使元数据及其来源状态失效，不自动改期用户事项。清单名或文档正文变化没有新增聚合字段；不需要把其他功能的资源分页拼成日历。
 
 ## 11. 验证与验收
 
@@ -168,7 +172,7 @@ view.dispose();
 | 超过 200 条完整返回、事务中并发写入 | 聚合一致性 | Store 测试通过，无来源详情加载 |
 | 只读中断恢复和真实桌面刷新 | 核心／UI 约定 | 证据、命令及限制见[交付报告](../schedule-queries-core.md) |
 
-正式 UI 的月网格、键盘、拖动、焦点和动效尚未验收。
+Schedule 0.2.0 新增节假日类型、项目筛选独立性、与 Today 一致性及修订失效验证，实际结果见[节假日报告](../holidays-core.md)。正式 UI 的月网格、键盘、拖动、焦点和动效尚未验收。
 
 ## 12. 已知限制与变更记录
 
@@ -177,3 +181,4 @@ view.dispose();
 | 日期／版本 | 变化 | UI 与迁移 |
 | --- | --- | --- |
 | 2026-10-19／Schedule 0.1.0 | 首次提供三类来源的日历与今日聚合 | 新增 workspace.schedule；schema 8 仅增加查询索引，自动升级 |
+| 2026-10-20／Schedule 0.2.0 | 默认 types 增加 holiday、独立 holidays 元数据及 holidays.changed | 更新严格快照／事件 schema；显式旧三类 types 会隐藏节假日；CalendarEntry 联合保持三类，事件不再全部含 revision；schema 9 自动升级 |

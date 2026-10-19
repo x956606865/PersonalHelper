@@ -1,14 +1,14 @@
 # F-D02 今日与日历条目的直接编辑
 
-更新日期：2026-10-19。
+更新日期：2026-10-20。
 
 ## 1. 交付状态与入口
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档／核心状态 | 既有写接口可直接复用，聚合接线已验证；[报告](../schedule-queries-core.md) |
+| 文档／核心状态 | 既有写接口可直接复用；原接线验证见[报告](../schedule-queries-core.md)，节假日加入后的本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式表单、行内编辑、确认交互与动效未实现 |
-| 契约 | Schedule 0.1.0、Tasks 0.6.0、CalendarEvents／Milestones 0.1.0 |
+| 契约 | Schedule 0.2.0、Holidays 0.1.0、Tasks 0.6.0、CalendarEvents／Milestones 0.1.0；应用 0.0.10／schema 9 |
 | 需求 | [TODAY-R4、R5](../../modules/today.md)，沿用各来源规则 |
 | 入口 | tasks、calendarEvents、milestones、projects，来自 `window.reiPanel` 的 tasks 模式或共享 WorkspaceClient |
 | 示例 | [schedule-client.ts](../../../src/examples/schedule-client.ts)，`npm run example:schedule` |
@@ -16,7 +16,7 @@
 
 ## 2. 功能目的与范围
 
-从聚合条目直接创建、编辑、完成或达成来源对象，并重新展示结果。没有 Schedule 写接口，不保存额外今日副本。重复日程、日历拖动字段选择和今日持久排序仍未实现。
+从聚合条目直接创建、编辑、完成或达成来源对象，并重新展示结果。没有 Schedule 写接口，不保存额外今日副本。节假日独立元数据只读，不是可编辑事项；其手动刷新使用[Holidays](holidays.md#5-操作能力)，没有完成、删除或拖动接口。重复日程、日历拖动字段选择和今日持久排序仍未实现。
 
 选择条目 → 必要时 get 完整详情 → 本地编辑 → 使用来源 id/revision 提交 → 收到成功或失效后重查。取消草稿没有持久副作用；已经提交的来源修改不会因页面关闭回滚。
 
@@ -71,13 +71,13 @@
 
 ## 7. 事件与流
 
-使用 `schedule.subscribe` 统一接收四类来源失效，协议见[事件与流](calendar-query.md#7-事件与流)。订阅必须在首次查询前建立，写操作后不要假设回复一定早于事件。刷新使用最新请求代次；项目移动、归档与改名必须重查。卸载取消全部监听；重进不回放事件，重新读取。
+使用 `schedule.subscribe` 统一接收五类来源失效，协议见[事件与流](calendar-query.md#7-事件与流)。订阅必须在首次查询前建立，写操作后不要假设回复一定早于事件。刷新使用最新请求代次；项目移动、归档与改名必须重查。holidays.changed 没有 revision，按 type 区分；updated／checked 均刷新独立节假日元数据，不用它覆盖草稿或用户日期。卸载取消全部监听；重进不回放事件，重新读取。
 
 ## 8. 错误与恢复
 
 来源写接口使用原有 TaskError：VALIDATION_ERROR 含 issues，CONFLICT 含来源最新版本相关信息，NOT_FOUND 类错误携带来源 ID；具体联合字段以[Result 契约](../../../src/contracts/result.ts)为准。先依据 code 和 writeOutcome 判定，不能只显示 message 后自动重试。
 
-not_committed 表示本次未提交，修正／刷新后可重试明确动作；OUTCOME_UNKNOWN 必须先核对原 ID、revision 和状态。重复完成可能已推进，不能自动再次完成。文件操作还需核对原 imageId 或目标文件；恢复规则详见来源文档。Schedule 查询本身失败不会变成写入结果未知。
+not_committed 表示本次未提交，修正／刷新后可重试明确动作；OUTCOME_UNKNOWN 必须先核对原 ID、revision 和状态。重复完成可能已推进，不能自动再次完成。文件操作还需核对原 imageId 或目标文件；恢复规则详见来源文档。Schedule 查询本身失败不会变成写入结果未知。holidays.refresh 是独立缓存写操作，需区分逐年 lastError 与整次 OUTCOME_UNKNOWN，按[节假日恢复说明](holidays.md#8-错误与恢复)处理。
 
 ## 9. 调用示例与 Mock 场景
 
@@ -109,7 +109,7 @@ if (before.ok && before.value.todayTasks[0]) {
 
 ## 10. 跨模块影响
 
-这些操作与 Todo、项目和日程入口操作相同，立即影响下一次来源查询与聚合。普通任务从任何入口当天完成都进入今日已完成；归档优先隐藏；重复只保留当前期次；里程碑达成保留依照目标日期。日期修改不会因为来自今日入口而暗改另一个字段。
+这些操作与 Todo、项目和日程入口操作相同，立即影响下一次来源查询与聚合。普通任务从任何入口当天完成都进入今日已完成；归档优先隐藏；重复只保留当前期次；里程碑达成保留依照目标日期。日期修改不会因为来自今日入口而暗改另一个字段。节假日缓存修订只改变日期标记与工作日判定，当前不会自动改期或生成重复日程。
 
 ## 11. 验证与验收
 
@@ -122,3 +122,4 @@ F-D02 的核心写接口复用与刷新接线已提供；UI 需要自行实现�
 | 日期／版本 | 变化 | 迁移 |
 | --- | --- | --- |
 | 2026-10-19／Schedule 0.1.0 | 新增从聚合摘要复用原写接口的接入说明 | 来源写契约不变；新增聚合刷新 |
+| 2026-10-20／Schedule 0.2.0 | 追加独立节假日元数据及事件 | 来源写接口不变；节假日标记不提供事项编辑菜单，事件按 type 收窄后读取 revision |

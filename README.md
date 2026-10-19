@@ -2,11 +2,11 @@
 
 供个人使用的 macOS 工作台：汇总信息、安排日常事务、管理广义项目，并处理项目的本机 env 和本地服务。
 
-Electron + React + TypeScript，SQLite 使用 better-sqlite3。当前已接通父任务 Markdown 备注、图片与文件附件，普通任务的创建、编辑、查询、完成和撤销，一层子任务、父子完成联动、固定／完成间隔重复及最近完成撤销、项目、清单、Inbox 和归档。项目说明、独立 Markdown 文档、里程碑、项目当前统计、手动日程及今日／日历三来源聚合也已接通。UI 使用 `window.reiPanel.tasks`（0.6.0）、`taskNotes`（0.1.0）、`projects` 与 `taskLists`（组织契约 0.2.0）、`projectContent`、`milestones`、`calendarEvents` 与 `schedule`（各 0.1.0），与共享 Mock 使用相同接口，包含真实持久化、版本冲突保护及跨窗口事件。
+Electron + React + TypeScript，SQLite 使用 better-sqlite3。当前已接通父任务 Markdown 备注、图片与文件附件，普通任务的创建、编辑、查询、完成和撤销，一层子任务、父子完成联动、固定／完成间隔重复及最近完成撤销、项目、清单、Inbox 和归档。项目说明、独立 Markdown 文档、里程碑、项目当前统计、手动日程、今日／日历聚合及中国大陆节假日、补班缓存也已接通。UI 使用 `window.reiPanel.tasks`（0.6.0）、`taskNotes`（0.1.0）、`projects` 与 `taskLists`（组织契约 0.2.0）、`projectContent`、`milestones`、`calendarEvents`、`holidays`（各 0.1.0）与 `schedule`（0.2.0），与共享 Mock 使用相同接口，包含真实持久化、版本冲突保护及跨窗口事件。
 
-当前窗口是核心开发诊断页，正式产品 UI 和其他模块仍待实现。范围、数据目录及实测结果见[当前核心交付](docs/engineering/schedule-queries-core.md)；具体调用见[创建与编辑](docs/engineering/features/todo-basics.md)和[完成与恢复](docs/engineering/features/todo-completion.md)。
+当前窗口是核心开发诊断页，正式产品 UI 和其他模块仍待实现。范围、数据目录及实测结果见[当前核心交付](docs/engineering/holidays-core.md)；具体调用见[创建与编辑](docs/engineering/features/todo-basics.md)和[完成与恢复](docs/engineering/features/todo-completion.md)。
 
-[项目、清单与 Inbox 规则](docs/engineering/task-organization-design.md)已确认并实现，完整接入与本轮验证见[组织核心交付](docs/engineering/task-organization-core.md)。随后已实现[子任务、删除、排序与父子联动](docs/engineering/features/todo-subtasks.md)。[重复规则、日期推进和单次撤销](docs/engineering/features/todo-recurrence.md)及[父任务备注附件](docs/engineering/features/todo-notes.md)也已接入。[项目说明、文档、里程碑与概览](docs/engineering/project-resources-core.md)提供四份独立对接说明。[手动日程](docs/engineering/features/calendar-events.md)已提供全天／定时／跨天、可选项目、Markdown 和受管理图片。[今日与日历查询](docs/engineering/schedule-queries-core.md)提供三类来源的日期投影、五组今日数据、归档筛选与来源编辑接线。应用 0.0.9 自动把旧任务库升级到 schema 8，保留原任务、项目、清单、归属及版本。
+[项目、清单与 Inbox 规则](docs/engineering/task-organization-design.md)已确认并实现，完整接入与本轮验证见[组织核心交付](docs/engineering/task-organization-core.md)。随后已实现[子任务、删除、排序与父子联动](docs/engineering/features/todo-subtasks.md)。[重复规则、日期推进和单次撤销](docs/engineering/features/todo-recurrence.md)及[父任务备注附件](docs/engineering/features/todo-notes.md)也已接入。[项目说明、文档、里程碑与概览](docs/engineering/project-resources-core.md)提供四份独立对接说明。[手动日程](docs/engineering/features/calendar-events.md)已提供全天／定时／跨天、可选项目、Markdown 和受管理图片。[今日与日历查询](docs/engineering/schedule-queries-core.md)提供三类来源的日期投影、五组今日数据、归档筛选与来源编辑接线。[节假日核心](docs/engineering/features/holidays.md)按国务院公告提供放假／补班判断，内置核对过的 2025／2026 年数据，联网更新失败保留本地缓存，覆盖不足明确返回未知。应用 0.0.10 自动把旧任务库升级到 schema 9，保留原任务、项目、清单、归属及版本。
 
 ## 安装与启动
 
@@ -29,15 +29,16 @@ npm run example:notes
 npm run example:projects
 npm run example:calendar
 npm run example:schedule
+npm run example:holidays
 npm run test:core
 npm run test:desktop
 npm run package
 npm run test:desktop:packaged
 ```
 
-打包产物为 `out/reiPanel-darwin-arm64/reiPanel.app`（0.0.9），开发版与打包版的双窗口、重启验证结果见[聚合交付报告](docs/engineering/schedule-queries-core.md)；Finder 手动观察记录属于上一版 0.0.2。真实桌面测试使用项目内独立目录，通过两个窗口、两次完整进程启动检查任务和事件，不向正常应用库写入测试任务。本机 arm64 已验证，其他架构与签名分发尚未验证。
+打包产物为 `out/reiPanel-darwin-arm64/reiPanel.app`（0.0.10），开发版与打包版的双窗口、重启验证结果见[节假日交付报告](docs/engineering/holidays-core.md)；Finder 手动观察记录属于上一版 0.0.2。真实桌面测试使用项目内独立目录，通过两个窗口、两次完整进程启动检查任务和事件，不向正常应用库写入测试任务。本机 arm64 已验证，其他架构与签名分发尚未验证。
 
-`npm run example:tasks`、`npm run example:organization` 与 `npm run example:subtasks`、`npm run example:recurrence`、`npm run example:notes`、`npm run example:projects`、`npm run example:calendar`、`npm run example:schedule` 运行内存 Mock 示例。打包优先复用项目缓存中匹配固定版本的 Electron ZIP，缺少缓存时再下载。`npm run test:smoke` 和 `npm run test:packaged` 保留原先的 8 项存储诊断回归，使用当前开发版／打包版的诊断模式。
+`npm run example:tasks`、`npm run example:organization` 与 `npm run example:subtasks`、`npm run example:recurrence`、`npm run example:notes`、`npm run example:projects`、`npm run example:calendar`、`npm run example:schedule`、`npm run example:holidays` 运行内存 Mock 示例。打包优先复用项目缓存中匹配固定版本的 Electron ZIP，缺少缓存时再下载。`npm run test:smoke` 和 `npm run test:packaged` 保留原先的 8 项存储诊断回归，使用当前开发版／打包版的诊断模式。
 
 ## 开发者阅读顺序
 
@@ -47,7 +48,7 @@ npm run test:desktop:packaged
 4. [核心架构](docs/engineering/core-architecture.md)与[数据存储](docs/engineering/data-storage.md)：完整设计及已实现子集。
 5. [核心与 UI 协作约定](docs/engineering/core-ui-contract.md)：职责、接口边界、独立开发和交付要求。
 6. [逐功能对接索引](docs/engineering/feature-index.md)：每项能力的需求、状态和对接文档。
-7. [普通任务基础契约](docs/engineering/task-foundation.md)、[组织核心接入](docs/engineering/task-organization-core.md)、[子任务核心接入](docs/engineering/task-subtasks-core.md)、[重复核心接入](docs/engineering/task-recurrence-core.md)、[备注附件接入](docs/engineering/task-notes-core.md)、[项目资源接入](docs/engineering/project-resources-core.md)、[手动日程接入](docs/engineering/calendar-events-core.md)与[聚合查询接入](docs/engineering/schedule-queries-core.md)：任务、子任务、重复、项目、清单、SQL、共享 Mock、preload 和实际验证。
+7. [普通任务基础契约](docs/engineering/task-foundation.md)、[组织核心接入](docs/engineering/task-organization-core.md)、[子任务核心接入](docs/engineering/task-subtasks-core.md)、[重复核心接入](docs/engineering/task-recurrence-core.md)、[备注附件接入](docs/engineering/task-notes-core.md)、[项目资源接入](docs/engineering/project-resources-core.md)、[手动日程接入](docs/engineering/calendar-events-core.md)、[聚合查询接入](docs/engineering/schedule-queries-core.md)与[节假日接入](docs/engineering/holidays-core.md)：任务、子任务、重复、项目、清单、SQL、共享 Mock、preload 和实际验证。
 8. [功能对接文档模板](docs/engineering/feature-handoff-template.md)：每个功能交付时需要补齐的说明。
 
 核心功能由 Codex 开发，UI、交互和动效由其他开发者负责。每个功能都提供完整对接说明，字段和方法以实际交付的契约为准。文档区分已确认需求、技术建议、待决定和已实现；新增业务规则先更新模块需求，再同步设计、契约、Mock 与验证。

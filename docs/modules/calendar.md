@@ -1,8 +1,8 @@
 # 日历需求草案
 
-更新日期：2026-10-19
+更新日期：2026-10-20
 
-关联需求：[需求总表 R8](../requirements.md)。本文记录日历的使用范围和操作需求，尚未形成实施计划。
+关联需求：[需求总表 R8](../requirements.md)。本文记录日历的使用范围和操作需求；基础日程、聚合查询和节假日核心已有实现，正式页面、重复与拖动继续推进。
 
 ## 已确认方向
 
@@ -45,7 +45,7 @@
 - CALENDAR-R16. 重复日程支持每天、每周、每月、每年，并支持自定义间隔（例如每两周）及 CALENDAR-R19 所列的自定义重复规则。
 - CALENDAR-R17. 重复日程同时支持“不设结束”“到指定日期”“达到指定次数”三种结束方式，由用户按日程选择。
 - CALENDAR-R18. 修改或删除重复日程时，提供“仅本次”“本次及以后”“全部”三种作用范围，由用户选择；此规则针对手动日程，不替代 Todo 模块的重复任务规则。
-- CALENDAR-R19. 自定义重复同时支持每周选择多个星期几（如周一、三、五）、每月选择多个日期、每月第几个星期几（如第二个周五），以及仅工作日重复；工作日依据中国大陆节假日和调休安排判断，纳入调休补班日并排除放假日。规则组合方式、节假日数据缺失时的处理等细节继续细化。
+- CALENDAR-R19. 自定义重复同时支持每周选择多个星期几（如周一、三、五）、每月选择多个日期、每月第几个星期几（如第二个周五），以及仅工作日重复；工作日依据中国大陆节假日和调休安排判断，纳入调休补班日并排除放假日。规则组合方式、节假日数据缺失时的编辑交互等细节继续细化；缺少必要年度时核心已按 HOLIDAY-R7 返回 unknown／isWorkday:null，不能直接认定为工作日。
 - CALENDAR-R20. 同一 Todo 的计划日和截止日是同一天时，在日历中合并显示一条，同时标明“计划”和“截止”；合并仅影响展示，保留两个日期字段及各自已设置的时刻。
 - CALENDAR-R21. 项目归档后，其任务、日程和里程碑在日历中默认隐藏，并提供切换查看已归档项目内容的入口；记录和原有状态保留。今日视图按 [TODAY-R8](today.md) 隐藏归档项目的所有内容。
 - CALENDAR-R22. 手动日程只按时间展示，不设置完成状态或勾选完成操作；Todo 和里程碑的既有状态规则保持独立。
@@ -62,17 +62,17 @@
 - 上传图片按 [PLATFORM-R13](platform.md) 复制管理；默认日期与重复上下文按 PLATFORM-R14 跟随 Mac 当前时区，具体时刻、跨时区及夏令时边界继续细化。
 
 - 作品发售信息按 [RSS-R2、RSS-R6、RSS-R8 至 RSS-R11](rss.md) 在日历中展示，使用电子版整卷的实际发售日期，同一卷跨平台合并；明确改期和取消的处理沿用 RSS-R15、RSS-R16。
-- 节假日和调休补班信息按 [HOLIDAY-R3](holidays.md) 显示在日历的对应日期。
+- 节假日和调休补班信息按 [HOLIDAY-R3 至 R8](holidays.md) 显示在日历的对应日期，使用同一份本地缓存。日历默认包含此类元数据，可通过类型筛选关闭；它是全局日期信息，不因项目筛选或归档消失。
 - 今日页面按 [TODAY-R4、TODAY-R5](today.md) 支持直接创建和编辑日程，继续遵循本模块已确认的日程及重复规则。
 - 跨天日程按 [TODAY-R9、TODAY-R10](today.md) 在持续期间每天的今日页显示，当天已结束的日程保留到当天结束；已归档项目日程按 TODAY-R8 隐藏。
 
 ## 当前讨论位置
 
-日历的主要展示、日程设置、重复安排与操作规则已记录。2026-10-19 已确认 CALENDAR-R24 至 R27，F-C01 基础核心已按[实施计划](../engineering/calendar-events-plan.md)交付 CalendarEvents 0.1.0、Mock、schema 7 和真实客户端，见[完整对接](../engineering/features/calendar-events.md)与[验证报告](../engineering/calendar-events-core.md)。随后按 CALENDAR-R28 交付三来源的[今日与日历聚合核心](../engineering/schedule-queries-core.md)。正式 UI、重复日程、发售与节假日接入仍为后续阶段。
+日历的主要展示、日程设置、重复安排与操作规则已记录。2026-10-19 已确认 CALENDAR-R24 至 R27，F-C01 基础核心已按[实施计划](../engineering/calendar-events-plan.md)交付 CalendarEvents 0.1.0、Mock、schema 7 和真实客户端，见[完整对接](../engineering/features/calendar-events.md)与[验证报告](../engineering/calendar-events-core.md)。随后按 CALENDAR-R28 交付三来源的[今日与日历聚合核心](../engineering/schedule-queries-core.md)。2026-10-20 新增 [Holidays 0.1.0](../engineering/features/holidays.md)，Schedule 0.2.0 默认 types 包含 holiday，在独立 holidays 字段提供全局日期元数据，原 entries 联合仍为三类事项；当前应用 0.0.10、schema 9，验证见[节假日报告](../engineering/holidays-core.md)。正式 UI、重复日程、拖动改期与发售接入仍为后续阶段。
 
 ## 后续待细化
 
-- 定时日程的具体呈现，以及自定义重复规则的组合、无对应日期和节假日数据缺失时的处理；全天含末日、定时实际时刻、DST 和相交边界已按 CALENDAR-R24、R25、R28 确认。跨天持续期间每日展示和当天结束后保留已按 TODAY-R9、TODAY-R10 确认，重复规则范围已按 CALENDAR-R16 至 CALENDAR-R19 确认。
+- 定时日程的具体呈现，以及自定义重复规则的组合、无对应日期和节假日数据缺失时的交互；缺资料必须保留 unknown 已按 HOLIDAY-R7 确认，全天含末日、定时实际时刻、DST 和相交边界已按 CALENDAR-R24、R25、R28 确认。跨天持续期间每日展示和当天结束后保留已按 TODAY-R9、TODAY-R10 确认，重复规则范围已按 CALENDAR-R16 至 CALENDAR-R19 确认。
 - 日程的正式内容编辑界面及与任务的联动；Markdown 和图片规则按 CALENDAR-R26 确认，可选项目关联按 CALENDAR-R15 确认，不设置完成状态按 CALENDAR-R22 确认，开始前的主动提醒按 CALENDAR-R4 不提供。
 - Todo 同日合并条目中两个时刻的呈现和拖动时调整哪个字段，以及已归档项目内容查看入口的具体交互；合并展示和归档隐藏规则已按 CALENDAR-R20、CALENDAR-R21 确认。
 - 月视图和日视图的具体布局、类型与项目筛选交互、拖动改期细节，以及不同来源事项的可编辑范围；视图类型、拖动能力和筛选维度已按 CALENDAR-R7、CALENDAR-R11、CALENDAR-R12 确认。

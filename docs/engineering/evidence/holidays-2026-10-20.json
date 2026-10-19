@@ -1,0 +1,454 @@
+{
+  "feature": "Mainland China holidays",
+  "date": "2026-10-20",
+  "appVersion": "0.0.10",
+  "holidaysContractVersion": "0.1.0",
+  "scheduleContractVersion": "0.2.0",
+  "schemaVersion": 9,
+  "baseCommit": "87d9d85",
+  "verification": {
+    "typecheck": "passed",
+    "contracts": {
+      "passed": 84,
+      "failed": 0,
+      "browserBundle": "passed"
+    },
+    "core": {
+      "passed": 228,
+      "failed": 0,
+      "priorAttempt": {
+        "passed": 227,
+        "failed": 1,
+        "case": "calendar timeout: a lost create reply is unknown and original ID recovers exactly one event",
+        "details": "Existing 30 ms fault-client follow-up read timed out during concurrent GUI verification. Isolated full rerun passed unchanged; no assertion or timeout widened."
+      }
+    },
+    "taskSchema": {
+      "passedGroups": 7
+    },
+    "holidaysExample": "passed",
+    "build": "passed",
+    "package": "passed",
+    "packagedHolidayLicense": {
+      "result": "passed",
+      "path": "dist/third-party/holiday-cn-LICENSE",
+      "byteLength": 1068
+    },
+    "lint": "not configured",
+    "documentationTypeScriptExamples": {
+      "count": 7,
+      "result": "passed",
+      "context": "Caller-provided ScheduleClient declared for the two query-only fragments."
+    },
+    "legacyStorageSmoke": {
+      "development": "passed: 2 process launches, 8 checks each",
+      "packaged": "passed: 2 process launches, 8 checks each"
+    }
+  },
+  "bundledSources": [
+    {
+      "year": 2025,
+      "sourceUrl": "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/2025.json",
+      "fetchedAndVerifiedAt": "2026-10-19T17:01:18.000Z",
+      "papers": [
+        "https://www.gov.cn/zhengce/zhengceku/202411/content_6986383.htm"
+      ],
+      "dayCount": 33,
+      "offDays": 28,
+      "makeupDays": 5,
+      "rawSha256": "33e3023d3af27e158d31196a3cc5096aa089ecd5cd33280fb0b92cd9c9d180c9",
+      "normalizedSha256": "eacc89522e4d354dc362edfc070ba9ab0c607717f51446d48e5074e7187e4022",
+      "verification": "Official holiday ranges and makeup dates expanded and compared date by date against downloaded snapshot."
+    },
+    {
+      "year": 2026,
+      "sourceUrl": "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/2026.json",
+      "fetchedAndVerifiedAt": "2026-10-19T17:01:18.000Z",
+      "papers": [
+        "https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm"
+      ],
+      "dayCount": 39,
+      "offDays": 33,
+      "makeupDays": 6,
+      "rawSha256": "0dcfd8004351e132ce15e8444de4df123265b3f490f7e2f8346631122cb5b709",
+      "normalizedSha256": "0bd4c7dc5d9d4ab7778068a989ec2698a21613803c2c59e81b89356036b05ad0",
+      "verification": "Official holiday ranges and makeup dates expanded and compared date by date against downloaded snapshot."
+    }
+  ],
+  "implementationEvidence": {
+    "U1": "Observed missing-module RED before implementation; independent classification, cross-year and missing-coverage expectations now pass; pinned normalized hashes verified.",
+    "U2": "Observed missing store/refresher RED and aggregate uncertain-outcome regression; migration, atomic replacement, failure preservation, coalescing, due checks, size/timeout and shutdown tests pass.",
+    "U3": "Client and Mock validation, cloning, event cleanup, failure/recovery and browser bundling pass.",
+    "U4": "Workspace holiday integration first failed 4/4 and Worker schema check failed 8 != 9. Registered migration, fixed IPC and integrated Schedule. Real Worker correction/reopen and lost-write reply recovery pass.",
+    "shutdownRegression": {
+      "before": "Real Electron Worker live-refresh probe returned close=false; desktop function assertions completed but shutdown failed.",
+      "after": "After aborting refreshes, draining files and closing SQLite/port, explicitly exit the current Worker. Real probe returned close=true; development and packaged 2-process desktop tests pass. Local real HTTP transport/keep-alive test adds coverage; it is not the original failing reproducer."
+    }
+  },
+  "desktop": {
+    "development": {
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": false,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 46,
+          "driver": 67
+        },
+        {
+          "observer": 49,
+          "driver": 61
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": false,
+        "userData": ".cache/desktop-tests/development-lE3LFf"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": ".cache/desktop-tests/development-lE3LFf",
+      "annualCacheAfterRestart": [
+        {
+          "year": 2024,
+          "origin": "remote",
+          "version": "71a40681893d8c2988d39d30818e19a708835f5683c92d204e84ca88b9be1c07",
+          "updated_at": "2026-10-19T17:30:20.707Z",
+          "last_checked_at": "2026-10-19T17:30:22.107Z",
+          "last_error": null
+        },
+        {
+          "year": 2025,
+          "origin": "bundled",
+          "version": "eacc89522e4d354dc362edfc070ba9ab0c607717f51446d48e5074e7187e4022",
+          "updated_at": "2026-10-19T17:01:18.000Z",
+          "last_checked_at": "2026-10-19T17:30:18.976Z",
+          "last_error": null
+        },
+        {
+          "year": 2026,
+          "origin": "bundled",
+          "version": "0bd4c7dc5d9d4ab7778068a989ec2698a21613803c2c59e81b89356036b05ad0",
+          "updated_at": "2026-10-19T17:01:18.000Z",
+          "last_checked_at": "2026-10-19T17:30:18.486Z",
+          "last_error": null
+        },
+        {
+          "year": 2027,
+          "origin": null,
+          "version": null,
+          "updated_at": null,
+          "last_checked_at": "2026-10-19T17:30:18.711Z",
+          "last_error": "invalid-data"
+        }
+      ]
+    },
+    "packaged": {
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 46,
+          "driver": 67
+        },
+        {
+          "observer": 49,
+          "driver": 61
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": ".cache/desktop-tests/packaged-8mKF0Y"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": ".cache/desktop-tests/packaged-8mKF0Y",
+      "annualCacheAfterRestart": [
+        {
+          "year": 2024,
+          "origin": "remote",
+          "version": "71a40681893d8c2988d39d30818e19a708835f5683c92d204e84ca88b9be1c07",
+          "updated_at": "2026-10-19T17:32:48.355Z",
+          "last_checked_at": "2026-10-19T17:32:49.504Z",
+          "last_error": null
+        },
+        {
+          "year": 2025,
+          "origin": "bundled",
+          "version": "eacc89522e4d354dc362edfc070ba9ab0c607717f51446d48e5074e7187e4022",
+          "updated_at": "2026-10-19T17:01:18.000Z",
+          "last_checked_at": "2026-10-19T17:32:47.520Z",
+          "last_error": null
+        },
+        {
+          "year": 2026,
+          "origin": "bundled",
+          "version": "0bd4c7dc5d9d4ab7778068a989ec2698a21613803c2c59e81b89356036b05ad0",
+          "updated_at": "2026-10-19T17:01:18.000Z",
+          "last_checked_at": "2026-10-19T17:32:49.036Z",
+          "last_error": null
+        },
+        {
+          "year": 2027,
+          "origin": null,
+          "version": null,
+          "updated_at": null,
+          "last_checked_at": "2026-10-19T17:32:49.038Z",
+          "last_error": "invalid-data"
+        }
+      ]
+    }
+  },
+  "review": {
+    "status": "complete",
+    "runId": "20261020-014253-5017f440",
+    "artifactPath": "/tmp/compound-engineering-501/ce-code-review/20261020-014253-5017f440",
+    "portableReceipt": "holidays-code-review-2026-10-20.json",
+    "appliedFindings": [
+      1
+    ],
+    "fixCommit": "2ce62b0",
+    "remainingActionableFindings": [],
+    "peer": {
+      "outcome": "in-process-fallback",
+      "coverage": "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared acpx/npm EPERM failure)"
+    },
+    "dateCorrelationProof": {
+      "calendarGuardRemoval": "4 passed, 1 expected failure",
+      "todayGuardRemoval": "4 passed, 1 expected failure",
+      "productionContracts": "84 passed, 0 failed"
+    }
+  },
+  "limits": [
+    "Formal UI, workday recurrence engine, RSS and automatic task rescheduling are out of scope.",
+    "Future remote snapshots receive structural/range validation, not an automatic re-audit against government notices.",
+    "Only this macOS arm64 build tested; no new Finder manual launch, signed distribution, or other architecture verification.",
+    "Production Worker close with both pending attachment publication and an unfinished holiday HTTP body is not directly tested; no defect was established in review."
+  ]
+}

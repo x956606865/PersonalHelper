@@ -1,7 +1,7 @@
 # 核心架构设计草案
 
-更新日期：2026-10-19  
-状态：Electron + React + TypeScript 已确认；宿主／preload／Worker／SQLite 已用于[普通任务与项目组织核心](task-organization-core.md)，并通过双窗口与重启验证。下述其他业务模块仍为设计，存储细节见[数据存储设计](data-storage.md)。
+更新日期：2026-10-20
+状态：Electron + React + TypeScript 已确认；宿主／preload／Worker／SQLite 已用于[任务、项目、日程、聚合与节假日核心](holidays-core.md)，并通过双窗口与重启验证。下述其他业务模块仍为设计，存储细节见[数据存储设计](data-storage.md)。
 
 ## 1. 决策与目标
 
@@ -11,11 +11,11 @@
 | TECH-002 | SQLite 优先使用 better-sqlite3；有明确阻碍再考虑 node:sqlite | 用户已确认；Electron 44.9.0 + better-sqlite3 13.0.3 在本机 arm64 验证通过 |
 | ARCH-001 | 单个桌面应用中的模块化核心；不增加独立 HTTP 后端 | 普通任务已采用 |
 | ARCH-002 | 主进程管理桌面和服务进程；一个 Node 工作线程运行核心业务及 SQLite | 普通任务 Worker／SQLite 已实现；服务管理待实现 |
-| ARCH-003 | UI 使用共享类型和具名能力，通过 preload 访问核心 | Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones / CalendarEvents 0.1.0 契约、共享 Mock、真实 IPC 已实现 |
+| ARCH-003 | UI 使用共享类型和具名能力，通过 preload 访问核心 | Tasks 0.6.0、Organization 0.2.0、TaskNotes / ProjectContent / Milestones / CalendarEvents / Holidays 0.1.0、Schedule 0.2.0 契约、共享 Mock、真实 IPC 已实现 |
 | ARCH-004 | 一个本机 SQLite 数据库为结构化数据的唯一来源，文件与运行态另行管理 | 任务、项目资源及受管理附件已采用；服务运行态待实现 |
 | DATA-001 | 上传的图片和附件复制到工作台内，不依赖原路径持续存在 | 用户已确认 |
 | DATA-002 | env 配置及原始备份在工作台内按明文保存 | 用户已确认 |
-| DATA-003 | “今天”、仅日期任务和重复安排默认跟随 Mac 当前时区 | 用户已确认；普通任务时刻转换及 DST 输入已确认，Todo 重复边界已按 R49–R59 实现，手动日程按 CALENDAR-R24–27 已交付，今日归属及三来源聚合已按 Schedule 0.1.0 实现，重复日程继续细化 |
+| DATA-003 | “今天”、仅日期任务和重复安排默认跟随 Mac 当前时区 | 用户已确认；普通任务时刻转换及 DST 输入已确认，Todo 重复边界已按 R49–R59 实现，手动日程按 CALENDAR-R24–27 已交付，今日归属及三来源聚合已按 Schedule 0.2.0 实现，重复日程继续细化 |
 
 设计目标是让 UI 可以独立开发，同时把跨页面一致性、持久化和本机副作用集中在核心。优先避免数据库、重复日期计算和大批来源处理占用界面线程；不为单机个人应用引入远程服务、消息队列或通用插件平台。
 
@@ -101,7 +101,7 @@ src/
 
 ## 5. UI 与核心通信
 
-当前已实现 `window.reiPanel.tasks`、`taskNotes`、`projects`、`taskLists`、`projectContent`、`milestones`、`calendarEvents`，签名见 [F-T01](features/todo-basics.md)、[F-T06](features/todo-completion.md)、[F-T03](features/todo-subtasks.md)、[F-T02](features/todo-organization.md)、[F-P01](features/project-lifecycle.md)、[项目资源四份对接文档](project-resources-core.md)及[手动日程](features/calendar-events.md)。env 等其他模块仍按此方式组织，具体名称和签名尚未实现。
+当前已实现 `window.reiPanel.tasks`、`taskNotes`、`projects`、`taskLists`、`projectContent`、`milestones`、`calendarEvents`、`schedule`、`holidays`，签名见 [F-T01](features/todo-basics.md)、[F-T06](features/todo-completion.md)、[F-T03](features/todo-subtasks.md)、[F-T02](features/todo-organization.md)、[F-P01](features/project-lifecycle.md)、[项目资源四份对接文档](project-resources-core.md)、[手动日程](features/calendar-events.md)及[节假日与聚合接入](holidays-core.md)。env 等其他模块仍按此方式组织，具体名称和签名尚未实现。
 
 一次普通操作的路径：UI 调用客户端 → preload 使用异步 IPC → 主进程核对发送窗口／能力和输入 → 核心工作线程验证并执行 → 返回类型明确的结果 → UI 更新展示。禁止把原始 `ipcRenderer`、任意 channel、SQL 或通用文件执行器暴露给页面。[Electron 上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[安全建议](https://www.electronjs.org/docs/latest/tutorial/security)。
 
@@ -176,9 +176,9 @@ UI 团队可以独立选择样式、组件和动画库，但涉及业务语义�
 
 ## 11. 下一步验证与首个核心功能
 
-以下顺序已由用户同意开始推进；第 1 至 3 步及第 4 步的项目／清单／Inbox、子任务与重复子集已完成，当前可交给 UI 开发者接入；备注附件、项目说明、独立文档、里程碑、概览及手动日程也已交付。今日／日历三来源查询也已交付；后续继续扩展来源等能力，不代表已经确定全部首版范围。
+以下顺序已由用户同意开始推进；第 1 至 3 步及第 4 步的项目／清单／Inbox、子任务与重复子集已完成，当前可交给 UI 开发者接入；备注附件、项目说明、独立文档、里程碑、概览及手动日程也已交付。今日／日历三来源查询及全局节假日元数据也已交付；后续继续扩展来源等能力，不代表已经确定全部首版范围。
 
-第 4 步的[组织规则](task-organization-design.md)、[子任务规则](features/todo-subtasks.md)与[重复规则](features/todo-recurrence.md)已确认；Tasks 0.6.0、共享 Mock、0002–0007 迁移与真实接口均已交付，当前验证见[最新报告](calendar-events-core.md)。
+第 4 步的[组织规则](task-organization-design.md)、[子任务规则](features/todo-subtasks.md)与[重复规则](features/todo-recurrence.md)已确认；Tasks 0.6.0、共享 Mock、0002–0009 迁移与真实接口均已交付，当前验证见[最新报告](holidays-core.md)。
 
 | 步骤 | 工作范围 | 交付及通过标准 |
 | --- | --- | --- |
@@ -192,3 +192,12 @@ UI 团队可以独立选择样式、组件和动画库，但涉及业务语义�
 优先在当前目标 Mac 架构验证，是否需要额外支持另一 CPU 架构属于分发范围决定。通过后记录版本、构建命令、测试结果及适用环境；未测过的架构或签名分发场景不列为已支持。
 
 遇到 better-sqlite3 问题先定位版本、原生库和打包配置；只有仍有明确阻碍时才比较回退方案。没有必要为回退预先实现两套数据库驱动，保持 UI 契约和数据库结构不依赖驱动即可。
+
+
+## 节假日接入的已实现边界
+
+Holidays 0.1.0 在核心线程中保存年度快照，固定从 holiday-cn 年度 JSON 获取，并保留中国政府网公告链接。查询只读 SQLite；本地 2025／2026 种子在迁移后填入缺失年度，启动完成通知不等待网络。启动检查当前年及相邻年，按逐年度 lastCheckedAt 的 24 小时间隔跳过；手动刷新可重新检查同年。
+
+网络最多读取 1 MiB、总期限 5 秒、禁止重定向，年度结构和日期范围校验通过后才短事务替换。并发同年合并；失败保留内容并更新检查状态。Schedule 0.2.0 在同一个读事务中读取来源摘要及节假日缓存，Today 必带当天信息，Calendar 由 holiday 类型控制独立元数据；项目归档和筛选不隐藏全局日期事实。
+
+退出先停止新请求，中止并等待刷新、排空附件队列，再关闭 SQLite 和消息端口，最后结束该 Worker，避免 HTTP 连接使线程滞留。Worker 内的 process.exit 只结束当前线程，主进程仍负责应用退出。[Node Worker 生命周期](https://nodejs.org/download/release/v24.20.0/docs/api/worker_threads.html)。完整字段、未知年度及正式 UI 的边界见[节假日对接](features/holidays.md)。

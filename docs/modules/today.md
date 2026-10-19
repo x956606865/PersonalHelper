@@ -1,8 +1,8 @@
 # 今日视图需求草案
 
-更新日期：2026-10-19
+更新日期：2026-10-20
 
-关联需求：[需求总表 R7](../requirements.md)。本文汇总其他模块已经确认的今日视图规则，并继续细化页面布局与操作，三来源聚合核心已按[计划](../plans/2026-10-19-2302-feat-today-calendar-queries-plan.md)实现，见[接入与验证](../engineering/schedule-queries-core.md)。
+关联需求：[需求总表 R7](../requirements.md)。本文汇总其他模块已经确认的今日视图规则，并继续细化页面布局与操作，三来源聚合核心已按[计划](../plans/2026-10-19-2302-feat-today-calendar-queries-plan.md)实现，见[原接入与验证](../engineering/schedule-queries-core.md)；节假日已按 Schedule 0.2.0 接入，当前验证见[节假日报告](../engineering/holidays-core.md)。
 
 ## 已确认方向
 
@@ -39,12 +39,12 @@
 - 普通非重复父任务从任意入口在当天完成后，按 [TODO-R34](todo.md) 与 TODAY-R7 当天保留在“今日已完成”区域并标记完成，次日移出今日页；重复任务仍遵循 Todo 模块已确认的生成及历史规则。
 - 作品发售事项按 [RSS-R3、RSS-R12、RSS-R17](rss.md) 仅在实际发售当天进入今日视图，当天完成后保留标记，跨天移出，发售当天不额外主动通知；整卷过滤、跨平台合并等来源规则继续沿用 RSS 模块。
 - 手动日程按 [CALENDAR-R5、CALENDAR-R22](calendar.md) 显示在对应日期，日程只按时间展示，不设置完成状态；跨天与当天结束后的展示遵循 TODAY-R9、TODAY-R10。
-- 节假日与调休补班信息按 [HOLIDAY-R3](holidays.md) 在对应日期显示。
+- 节假日与调休补班信息按 [HOLIDAY-R3 至 R8](holidays.md) 在对应日期显示。今日快照固定提供当天 holidays 元数据，使用本地缓存，不等待网络；该全局日期信息不受项目归档影响，缺资料必须显示 unknown 而不是猜测工作日。
 - 已归档项目的未完成任务按 [PROJECT-R8、PROJECT-R9](projects.md) 隐藏，取消归档后按原日期和来源规则恢复参与展示；今日页进一步按 TODAY-R8 隐藏归档项目的所有内容，日历的默认隐藏和切换查看入口仍按 CALENDAR-R21 处理。
 
 ## 当前讨论位置
 
-今日五组查询与来源操作复用已实现；正式页面、排序持久化及外部来源仍待实现，剩余细节保留在下节。运行与数据管理另见 [运行与数据管理需求草案](platform.md)。
+今日五组查询与来源操作复用已实现；2026-10-20 以 Schedule 0.2.0 追加当天固定 holidays 元数据，与日历共用 Holidays 0.1.0 缓存及更新事件，当前应用 0.0.10／schema 9。接入与升级见[今日对接](../engineering/features/today-query.md)及[节假日完整对接](../engineering/features/holidays.md)。正式页面、排序持久化及 RSS 仍待实现，剩余细节保留在下节。运行与数据管理另见 [运行与数据管理需求草案](platform.md)。
 
 ## 后续待细化
 

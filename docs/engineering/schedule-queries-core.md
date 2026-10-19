@@ -2,6 +2,8 @@
 
 更新日期：2026-10-20（本阶段开始于 10 月 19 日）。应用 0.0.9、Schedule 0.1.0、SQLite schema 8；计划见[实施计划](../plans/2026-10-19-2302-feat-today-calendar-queries-plan.md)。其他来源客户端版本不变。
 
+本文保留 Schedule 0.1.0 阶段的验证记录。后续应用 0.0.10／Schedule 0.2.0 已接入全局节假日元数据，当前状态与迁移指引见[节假日核心交付](holidays-core.md)。
+
 ## 已交付范围
 
 `window.reiPanel.schedule.calendar` 提供父任务、手动日程和项目里程碑的日期投影，支持类型、项目和归档筛选；`today` 提供今日日程、今日待办、未完成旧任务、今日已完成和里程碑五组。共享 Mock 与真实 Worker／preload 使用相同契约和纯投影。条目保留来源身份、修订和原日期，可调用既有来源写接口。

@@ -1,7 +1,7 @@
 # 本机数据存储设计草案
 
-更新日期：2026-10-19  
-状态：SQLite + better-sqlite3 已确认；[普通任务、子任务、重复与项目／清单／Inbox](task-recurrence-core.md)已接入应用，schema 4 的正式迁移、事务、IPC 与重启验证通过；[父任务备注与附件](task-notes-core.md)新增 schema 5 和实际受管理文件复制；[项目资源](project-resources-core.md)新增 schema 6，接入说明、独立文档、里程碑及当前统计。[手动日程](calendar-events-core.md)新增 schema 7 与第四类图片归属。[聚合查询](schedule-queries-core.md)新增 schema 8 只读查询索引，直接读取已有来源。其余业务表仍待相应功能实现；底层[安装验证](storage-spike.md)继续适用。
+更新日期：2026-10-20
+状态：SQLite + better-sqlite3 已确认；[普通任务、子任务、重复与项目／清单／Inbox](task-recurrence-core.md)已接入应用，schema 4 的正式迁移、事务、IPC 与重启验证通过；[父任务备注与附件](task-notes-core.md)新增 schema 5 和实际受管理文件复制；[项目资源](project-resources-core.md)新增 schema 6，接入说明、独立文档、里程碑及当前统计。[手动日程](calendar-events-core.md)新增 schema 7 与第四类图片归属。[聚合查询](schedule-queries-core.md)新增 schema 8 只读查询索引，直接读取已有来源。[节假日缓存](holidays-core.md)新增 schema 9 的年度数据与检查元数据。其余业务表仍待相应功能实现；底层[安装验证](storage-spike.md)继续适用。
 
 ## 1. 存储组合
 
@@ -112,7 +112,7 @@ WAL 并不消除所有忙锁；FULL 与 NORMAL 在断电后的耐久性有差异
 | `calendar_recurrences`、`calendar_exceptions` | 系列规则、结束条件、原实例标识、覆盖／取消内容 | 例外按原实例标识唯一，不用移动后的日期识别原实例 |
 | `source_connections`、`source_items` | 来源配置、首次接入日期、游标、外部标识、规范化内容 | 来源内外部条目标识唯一；获取时间与实际发售日期分开 |
 | `releases`、`release_sources` | 作品卷标识、各来源日期、有效日期、取消状态 | 同一卷合并，待办关联唯一；不能只靠标题文本做最终身份 |
-| `holiday_days`、来源状态 | 日期、放假／补班类型、名称和来源版本 | 覆盖不足时标为未知，不默认凭周末计算所有工作日 |
+| `holiday_years` | schema 9 已实现：年度日期安排 JSON、来源、内容版本、更新时间与检查结果 | 年度原子替换；覆盖不足时标为未知，不默认凭周末计算所有工作日 |
 | `env_targets`、`env_originals` | 项目、目标路径、原始备份路径／校验、初始化状态 | 每目标一个首次备份；同一实际目标避免被重复接管 |
 | `env_configs` | 目标、名称、明文源文本、修订号 | 文本是配置内容的唯一持久化来源，表格由解析结果产生 |
 | `service_definitions`、`service_actions` | 所属项目、命令、工作目录、检查及操作配置 | 不存 PID 作为持久服务身份，不支持无项目服务 |
@@ -148,7 +148,7 @@ Inbox 已根据项目归属和清单关联计算，不保存另一份任务副�
 | 重复安排 | Todo 已保存规则、原始民用日期／时刻模板、当前安排、次数、结束状态和单次撤销 | Todo 的月末和 DST 规则已实现，见 F-T05；日历重复独立细化 |
 | 实际创建／修改／完成时刻 | UTC 时刻；以核心时钟记录 | 今日完成区按查询时区判断完成日，TODAY-R7 已确认 |
 
-普通任务的双日期联合类型、时区显示和 DST 输入已落实到 [0.1.0 契约](features/todo-basics.md)；允许计划晚于截止。Todo 重复已按 [F-T05](features/todo-recurrence.md)使用独立的自动日期规则；手动日程端点已按 CALENDAR-R24／R25 实现，日程聚合及今日归属已按 [Schedule 0.1.0](schedule-queries-core.md) 实现。
+普通任务的双日期联合类型、时区显示和 DST 输入已落实到 [0.1.0 契约](features/todo-basics.md)；允许计划晚于截止。Todo 重复已按 [F-T05](features/todo-recurrence.md)使用独立的自动日期规则；手动日程端点已按 CALENDAR-R24／R25 实现，日程聚合及今日归属已按 [Schedule 0.2.0](holidays-core.md) 实现。
 
 任务重复维持当前待执行状态，完成后原子更新下一次日期并重置子任务，只保留计算下一次所需的信息和最近一次恢复快照，不生成可浏览的逐期历史。普通非重复任务保留当前完成时间供历史和今日展示。
 
@@ -254,3 +254,12 @@ env 配置明文放入数据库；原始备份保留原始字节，避免解析�
 ## 今日与日历聚合（schema 8）
 
 ScheduleStore 在一个 ResourcePorts.read 事务内直接读取任务、日程、里程碑与项目摘要。SQL 先筛候选，不调用有分页上限的来源列表，也不加载 Markdown、附件、子任务、清单成员或里程碑关联任务。Mock 与 SQLite 共用纯投影。schema 8 只添加八个候选查询索引，不修改旧迁移或来源字段；范围上限为 62 个民用日期，结果数量无截断。完整规则与性能样本见[聚合交付](schedule-queries-core.md)。
+
+
+## 节假日年度缓存（schema 9）
+
+`holiday_years` 以公告标题年份为主键，一行保存标准化年度 JSON、bundled／remote 来源、规范化内容的 SHA-256、内容更新时间、上次检查时间和检查错误。无可用内容的年度可单独保留失败检查记录。年度数据最多含本年及上年 12 月的 397 条唯一日期，原公告链接必须为中国政府网 HTTPS 地址；不保存未经校验的原始 HTTP 响应。
+
+内置 2025／2026 快照在迁移完成后幂等填充缺失内容，不能覆盖下载过的修订。远端通过完整校验后按年度一次替换，能够移除旧快照中的日期；内容相同仅更新检查状态，保留原 origin 和 updatedAt。网络、404 或无效数据均保留旧内容；没有旧内容仍保持 missing。事件在事务成功提交后发出，一次多年度刷新允许年度间部分成功。
+
+日期判定先应用明确放假／补班记录，同一天以较新年度文件为准；普通日期需要覆盖所需年度才能按星期推断。12 月需要本年与次年，缺失时返回 unknown／isWorkday:null，9999 年不请求超出契约的 10000 年。该缓存与任务、项目、日程无外键关系，刷新不修改用户安排；详情见[完整对接](features/holidays.md)。前八个迁移内容与校验和保持不变，schema 9 不改用户业务行。

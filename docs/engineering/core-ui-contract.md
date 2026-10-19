@@ -1,7 +1,7 @@
 # 核心与 UI 协作约定
 
-更新日期：2026-10-19  
-状态：人员分工和逐功能文档要求已确认；下述接口组织及交付流程为实施建议。[任务 0.6.0 契约](task-foundation.md)、[项目／清单 0.2.0、共享 Mock 与真实客户端](task-organization-core.md)、[子任务与父子联动](task-subtasks-core.md)、[重复与最近撤销](task-recurrence-core.md)、[TaskNotes 0.1.0 父任务备注附件](task-notes-core.md)、[ProjectContent / Milestones 0.1.0 与项目概览](project-resources-core.md)、[CalendarEvents 0.1.0 手动日程](calendar-events-core.md)及[Schedule 0.1.0 今日／日历查询](schedule-queries-core.md)均已可供 UI 开发；开发壳联调通过，正式产品 UI 尚未实现。
+更新日期：2026-10-20
+状态：人员分工和逐功能文档要求已确认；下述接口组织及交付流程为实施建议。[任务 0.6.0 契约](task-foundation.md)、[项目／清单 0.2.0、共享 Mock 与真实客户端](task-organization-core.md)、[子任务与父子联动](task-subtasks-core.md)、[重复与最近撤销](task-recurrence-core.md)、[TaskNotes 0.1.0 父任务备注附件](task-notes-core.md)、[ProjectContent / Milestones 0.1.0 与项目概览](project-resources-core.md)、[CalendarEvents 0.1.0 手动日程](calendar-events-core.md)及[Schedule 0.2.0 今日／日历查询与 Holidays 0.1.0 节假日](holidays-core.md)均已可供 UI 开发；开发壳联调通过，正式产品 UI 尚未实现。
 
 ## 1. 已确认的协作要求
 

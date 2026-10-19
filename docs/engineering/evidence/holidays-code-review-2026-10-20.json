@@ -1,0 +1,346 @@
+{
+  "status": "complete",
+  "verdict": "Ready with fixes",
+  "verdict_reason": "One confirmed P2 test gap remains: add valid wrong-date holiday snapshots to exercise Calendar and Today correlation guards (#1). No P0/P1 finding survived review. All planned requirements and implementation units have corresponding work; the combined pending-attachment/pending-fetch shutdown test is advisory.",
+  "scope": {
+    "base": "87d9d85e1db79043d4b3120a18ba367331b1942f",
+    "branch": "feature/holidays",
+    "head_sha": "9834d6f90218551162b1e4cd24aa2113ca0c001b",
+    "pr_url": null,
+    "files_changed": 77,
+    "mode": "standalone",
+    "reviewed_tree": "Base to working tree, including committed and staged changes."
+  },
+  "intent": "Implement mainland China public-holiday and makeup-workday data using government notices, fixed holiday-cn annual JSON, bundled audited 2025/2026 data, and a local SQLite annual cache. Queries are offline and expose explicit unknown coverage; bounded background/manual refreshes preserve valid cache, coalesce by year, and stop safely. Expose validated Holidays and Schedule clients with shared Mock parity, global Today/Calendar metadata, invalidation events, and delivery evidence.",
+  "intent_confidence": "explicit",
+  "reviewers": [
+    "correctness",
+    "testing",
+    "maintainability",
+    "security",
+    "api-contract",
+    "data-migration",
+    "reliability",
+    "adversarial"
+  ],
+  "findings": [
+    {
+      "#": 1,
+      "autofix_class": "gated_auto",
+      "confidence": 75,
+      "evidence": [
+        "tests/holiday-schedule.test.ts:24 --   assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, holidays: { ...direct, startDate: '2026-01-03' } }).success, false);",
+        "src/contracts/holidays.ts:64 --   if (snapshot.days.length !== count) return false;",
+        "src/contracts/schedule.ts:74 --     ? snapshot.holidays !== null && snapshot.holidays.startDate === snapshot.startDate && snapshot.holidays.endDate === snapshot.endDate",
+        "src/contracts/schedule.ts:85 --   if (snapshot.holidays.startDate !== snapshot.date || snapshot.holidays.endDate !== snapshot.date) return false;",
+        "Read-only in-memory esbuild probe constructed the exact nested candidate used by tests/holiday-schedule.test.ts:24; holidaySnapshotSchema.safeParse(candidate).success returned false without either aggregate schema."
+      ],
+      "file": "tests/holiday-schedule.test.ts",
+      "first_evidence": "tests/holiday-schedule.test.ts:24 --   assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, holidays: { ...direct, startDate: '2026-01-03' } }).success, false);",
+      "independent_reviewers": [
+        "testing"
+      ],
+      "line": 24,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "testing"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Retain the existing assertions and add a second valid one-day holiday snapshot for 2026-01-03, obtained through workspace.holidays.query. Assert that holidaySnapshotSchema accepts that snapshot on its own, then attach it to the existing 2026-01-04 Calendar and Today snapshots and assert both aggregate schemas reject it.",
+      "title": "Exercise date correlation with an independently valid holiday snapshot",
+      "why_it_matters": "A regression that accepts valid holiday metadata for a different Calendar or Today date would escape the new negative coverage. This assertion changes only startDate, leaving endDate and the one-day days array unchanged, so holidaySnapshotSchema already rejects the nested value independently of Calendar's new range-correlation guard. The Today assertion likewise checks null rather than a valid snapshot for another date, leaving its new date-correlation branch unproved.",
+      "validation_status": "confirmed",
+      "validation_reason": "The diff adds the date-correlation guards and tests, but tests/holiday-schedule.test.ts:24 supplies an independently invalid nested snapshot and line 25 supplies null; on the reviewed working tree under Node v22.20.0, a read-only esbuild probe confirmed that a separately queried 2026-01-03 snapshot is independently valid and rejected by both 2026-01-04 aggregates, while an in-memory mutation removing both correlation checks left all four holiday-schedule tests passing, proving the reachable wrong-date input is not covered."
+    }
+  ],
+  "actionable_findings": [
+    {
+      "#": 1,
+      "autofix_class": "gated_auto",
+      "confidence": 75,
+      "evidence": [
+        "tests/holiday-schedule.test.ts:24 --   assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, holidays: { ...direct, startDate: '2026-01-03' } }).success, false);",
+        "src/contracts/holidays.ts:64 --   if (snapshot.days.length !== count) return false;",
+        "src/contracts/schedule.ts:74 --     ? snapshot.holidays !== null && snapshot.holidays.startDate === snapshot.startDate && snapshot.holidays.endDate === snapshot.endDate",
+        "src/contracts/schedule.ts:85 --   if (snapshot.holidays.startDate !== snapshot.date || snapshot.holidays.endDate !== snapshot.date) return false;",
+        "Read-only in-memory esbuild probe constructed the exact nested candidate used by tests/holiday-schedule.test.ts:24; holidaySnapshotSchema.safeParse(candidate).success returned false without either aggregate schema."
+      ],
+      "file": "tests/holiday-schedule.test.ts",
+      "first_evidence": "tests/holiday-schedule.test.ts:24 --   assert.equal(calendarSnapshotSchema.safeParse({ ...calendar, holidays: { ...direct, startDate: '2026-01-03' } }).success, false);",
+      "independent_reviewers": [
+        "testing"
+      ],
+      "line": 24,
+      "owner": "downstream-resolver",
+      "pre_existing": false,
+      "requires_verification": true,
+      "reviewers": [
+        "testing"
+      ],
+      "severity": "P2",
+      "suggested_fix": "Retain the existing assertions and add a second valid one-day holiday snapshot for 2026-01-03, obtained through workspace.holidays.query. Assert that holidaySnapshotSchema accepts that snapshot on its own, then attach it to the existing 2026-01-04 Calendar and Today snapshots and assert both aggregate schemas reject it.",
+      "title": "Exercise date correlation with an independently valid holiday snapshot",
+      "why_it_matters": "A regression that accepts valid holiday metadata for a different Calendar or Today date would escape the new negative coverage. This assertion changes only startDate, leaving endDate and the one-day days array unchanged, so holidaySnapshotSchema already rejects the nested value independently of Calendar's new range-correlation guard. The Today assertion likewise checks null rather than a valid snapshot for another date, leaving its new date-correlation branch unproved.",
+      "validation_status": "confirmed",
+      "validation_reason": "The diff adds the date-correlation guards and tests, but tests/holiday-schedule.test.ts:24 supplies an independently invalid nested snapshot and line 25 supplies null; on the reviewed working tree under Node v22.20.0, a read-only esbuild probe confirmed that a separately queried 2026-01-03 snapshot is independently valid and rejected by both 2026-01-04 aggregates, while an in-memory mutation removing both correlation checks left all four holiday-schedule tests passing, proving the reachable wrong-date input is not covered."
+    }
+  ],
+  "triage_groups": [],
+  "pre_existing_findings": [],
+  "requirements_completeness": {
+    "plan_path": "docs/plans/2026-10-20-feat-holidays-plan.md",
+    "plan_source": "explicit",
+    "requirements": [
+      {
+        "id": "R1",
+        "status": "met",
+        "evidence": [
+          "src/core/holiday-data.ts",
+          "src/core/holiday-seeds.ts",
+          "src/core/holiday-seeds/README.md"
+        ],
+        "note": "Fixed annual source, notice URLs, normalized content versions, and bundled 2025/2026 snapshots with recorded audit evidence are present."
+      },
+      {
+        "id": "R2",
+        "status": "met",
+        "evidence": [
+          "src/core/holiday-projection.ts",
+          "tests/holiday-projection.test.ts"
+        ],
+        "note": "Explicit overrides take priority; incomplete ordinary-date coverage returns unknown/null; projection uses civil dates."
+      },
+      {
+        "id": "R3",
+        "status": "met",
+        "evidence": [
+          "src/contracts/holidays.ts",
+          "src/core/holiday-data.ts",
+          "src/core/holiday-projection.ts"
+        ],
+        "note": "December requires the next annual file, newer annual overrides win, and explicit records can confirm dates independently."
+      },
+      {
+        "id": "R4",
+        "status": "met",
+        "evidence": [
+          "src/core/holiday-refresh.ts",
+          "src/core/tasks-worker.ts",
+          "tests/holiday-refresh.test.ts"
+        ],
+        "note": "Startup checks the current and adjacent years with a 24-hour freshness rule; manual refresh bypasses age; queries read local data."
+      },
+      {
+        "id": "R5",
+        "status": "met",
+        "evidence": [
+          "src/core/holiday-store.ts",
+          "src/core/holiday-refresh.ts",
+          "src/core/tasks-worker.ts",
+          "tests/holiday-store.test.ts",
+          "tests/holiday-refresh.test.ts"
+        ],
+        "note": "Validated annual replacements are transactional, failures retain cached content, same-year requests coalesce, and shutdown aborts refreshes before closing SQLite. The combined shutdown scenario remains an advisory testing gap."
+      },
+      {
+        "id": "R6",
+        "status": "met",
+        "evidence": [
+          "src/core/schedule-projection.ts",
+          "src/core/schedule-store.ts",
+          "src/preload/index.ts",
+          "tests/holiday-schedule.test.ts"
+        ],
+        "note": "Today always includes holiday metadata; Calendar includes it by default and supports hiding it. Metadata remains global and holiday events invalidate both queries. Finding #1 concerns regression coverage of date correlation."
+      },
+      {
+        "id": "R7",
+        "status": "met",
+        "evidence": [
+          "src/client/holidays-client.ts",
+          "src/mocks/holidays.ts",
+          "src/examples/holidays-client.ts",
+          "tests/holiday-integration.test.ts",
+          "src/examples/holidays-desktop-smoke.ts",
+          "docs/engineering/features/holidays.md",
+          "docs/engineering/evidence/holidays-2026-10-20.json"
+        ],
+        "note": "Contracts, client, Mock, examples, Worker/IPC wiring, multi-window and restart checks, migration, and UI integration documentation are present. Recorded broad verification was supplied by the implementation and was not rerun by this report stage."
+      }
+    ],
+    "implementation_units": [
+      {
+        "id": "U1",
+        "status": "met",
+        "note": "Holiday contracts, decoding, bundled data, projection, and associated tests are in the diff."
+      },
+      {
+        "id": "U2",
+        "status": "met",
+        "note": "Annual SQLite cache, schema 9, refresh lifecycle, and persistence/failure tests are in the diff."
+      },
+      {
+        "id": "U3",
+        "status": "met",
+        "note": "Validated client, shared Mock projection, scenario fixtures, and executable example are in the diff."
+      },
+      {
+        "id": "U4",
+        "status": "met",
+        "note": "Today/Calendar, migration registration, Worker, main/preload, shared Mock, and desktop verification are wired."
+      },
+      {
+        "id": "U5",
+        "status": "met",
+        "note": "Delivery documents, version updates, build/test scripts, and verification evidence are present; review follow-up #1 remains."
+      }
+    ],
+    "unrequested_behavior_rules": [],
+    "reverse_check": "Compared the reviewed implementation with the complete plan, including its Planning Contract and Scope Boundaries. No unrequested product behavior rule was identified; formal UI, recurrence scheduling, RSS, and automatic task-date mutation remain outside this change."
+  },
+  "learnings": [],
+  "agent_native_gaps": [],
+  "deployment_notes": [],
+  "residual_risks": [],
+  "testing_gaps": [
+    "The new forced Worker exit is not exercised with both asynchronous attachment work and a holiday fetch pending. tests/holiday-integration.test.ts:106 awaits the refresh before close; tests/core.test.ts:202 covers a synchronous task create; tests/holiday-refresh.test.ts:137 exercises only the refresher. Add an independent production-Worker test that pauses attachment publication, leaves an HTTP response body unfinished, requests close, then releases publication and reopens the database to verify attachment bytes and metadata survived and the aborted holiday refresh made no late write. This would catch an early process.exit or a missed drain that the existing completed-refresh shutdown check could pass. No such defect was established in the current implementation."
+  ],
+  "coverage": {
+    "depth": "full",
+    "mode": "agent report-only",
+    "reviewer_selection": [
+      {
+        "reviewer": "correctness",
+        "tier": "session",
+        "reason": "always-on"
+      },
+      {
+        "reviewer": "testing",
+        "tier": "mid",
+        "reason": "Changed tests, mocks, fixtures, transport and desktop validation harnesses must prove runtime behavior."
+      },
+      {
+        "reviewer": "maintainability",
+        "tier": "mid",
+        "reason": "891 executable non-test changed lines add cache/client/aggregation boundaries."
+      },
+      {
+        "reviewer": "security",
+        "tier": "session",
+        "reason": "New remote annual JSON input and renderer IPC refresh/query boundaries require validation and trust checks."
+      },
+      {
+        "reviewer": "api-contract",
+        "tier": "mid",
+        "reason": "Public Holidays 0.1.0 and Schedule 0.2.0 request/reply/event contracts change."
+      },
+      {
+        "reviewer": "data-migration",
+        "tier": "mid",
+        "reason": "New SQLite schema 9 holiday_years migration and seed initialization."
+      },
+      {
+        "reviewer": "reliability",
+        "tier": "mid",
+        "reason": "Bounded fetch, partial annual writes, per-year coalescing, startup refresh, and Worker shutdown."
+      },
+      {
+        "reviewer": "adversarial",
+        "tier": "session",
+        "reason": "Required in-process fallback after shared pre-egress transport failure; external/persistence/concurrency/proof-harness risks."
+      }
+    ],
+    "suppressed_by_confidence": {},
+    "suppressed_count": 0,
+    "mode_aware_demotions": 0,
+    "first_evidence_backfilled": 0,
+    "missing_first_evidence_demotions": 0,
+    "malformed_findings": 0,
+    "malformed_returns": 0,
+    "settled_conflicts_discarded": 0,
+    "failed_reviewers": [],
+    "bound_exceeded": [],
+    "validation": {
+      "outcome": "verdicts",
+      "batch_count": 1,
+      "selected": 1,
+      "confirmed": 1,
+      "rejected": 0,
+      "unresolved": 0,
+      "malformed": 0,
+      "failed": 0,
+      "shortcut_skipped": 0,
+      "protected_subject_reclassifications": [],
+      "degraded_blockers": [],
+      "classification": [
+        {
+          "#": 1,
+          "protected_subject": null,
+          "reason": "The claim concerns a nondiscriminating regression test; it alleges no current public-contract compatibility defect or other protected failure."
+        }
+      ],
+      "results": [
+        {
+          "#": 1,
+          "status": "confirmed",
+          "protected_subject": null,
+          "reason": "The diff adds the date-correlation guards and tests, but tests/holiday-schedule.test.ts:24 supplies an independently invalid nested snapshot and line 25 supplies null; on the reviewed working tree under Node v22.20.0, a read-only esbuild probe confirmed that a separately queried 2026-01-03 snapshot is independently valid and rejected by both 2026-01-04 aggregates, while an in-memory mutation removing both correlation checks left all four holiday-schedule tests passing, proving the reachable wrong-date input is not covered."
+        }
+      ],
+      "note": "The single validator batch returned within its bound. No shortcut applied because no finding had verified cross-model corroboration. The validator confirmed #1 with valid wrong-date snapshots and an in-memory mutation that removed the correlation checks while all four existing holiday-schedule tests still passed."
+    },
+    "notes": [
+      "depth: full (891 executable non-test changed lines; scope helper hard floor).",
+      "scope: standalone; base-to-working-tree diff includes committed and staged changes. No untracked files excluded.",
+      "project standards: not run (no applicable standards files).",
+      "No learnings corpus or declared Compound Packs; no prior PR comments; no agent-native feature or iOS/meaningful async UI changes. Performance and deployment lenses not selected: bounded tiny annual datasets and purely additive schema do not establish material performance or destructive migration risk.",
+      "Parent-reported prior validation: typecheck, contracts 83/83/browser bundle, core 228/228, schema 7 groups, example, build/package, dev and packaged Electron 2 windows × 2 full starts, legacy storage both modes, seven docs TS snippets and packaged license passed; independent review does not substitute these claims for source evidence.",
+      "The parent corrected docs/engineering/data-storage.md from proposed holiday_days to actual holiday_years before the staged review diff and peer launch were frozen.",
+      "Requested Claude claude-opus-5-5 at high via claude/acpx; no model served and no external review occurred because shared transport failed before egress with npm EPERM.",
+      "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared acpx/npm EPERM failure)",
+      "Merge: all eight selected reviewer artifacts and returns loaded; one current P2 testing finding retained, zero pre-existing findings, zero semantic duplicates, zero settlement conflicts, zero admission drops, and zero mode-aware demotions.",
+      "Quote gate: zero high-confidence findings demoted for missing first_evidence; first_evidence_backfilled: 0. Confidence suppression: 0. Malformed findings: 0; malformed reviewer returns: 0.",
+      "Validator shortcut-skipped: 0; no finding has verified cross-model corroboration. One actionable P2 finding is selected for the single deterministic validator batch.",
+      "One additional shutdown testing gap is retained as advisory coverage: pending attachment publication together with an unfinished holiday fetch during production-Worker close. The current Worker awaits both drains before closing SQLite and exiting; no current shutdown defect was established.",
+      "No triage groups: the primary set contains only one finding. Product code, tests, fixtures, and repository state were not modified by synthesis.",
+      "Stage 5b result: confirmed 1 (#1), rejected 0, unresolved 0, malformed 0, failed 0, shortcut-skipped 0. No protected-subject reclassification or degraded blocker.",
+      "Stage 5c skipped: local apply was not authorized. Product source, tests, fixtures, commits, and repository state were left unchanged by this review.",
+      "Requirements completeness checks whether the planned work appears in the reviewed diff; it does not claim every branch is exhaustively tested. All R1-R7 and U1-U5 have corresponding work; #1 is a confirmed P2 coverage defect."
+    ]
+  },
+  "peer": {
+    "outcome": "in-process-fallback",
+    "coverage": "adversarial lens: in-process fallback (cross-model peer not run: transport unavailable before egress, shared acpx/npm EPERM failure)"
+  },
+  "artifact_path": "/tmp/compound-engineering-501/ce-code-review/20261020-014253-5017f440",
+  "run_id": "20261020-014253-5017f440",
+  "postReviewResolution": {
+    "date": "2026-10-20",
+    "commit": "2ce62b0",
+    "appliedInline": [
+      1
+    ],
+    "delegatedFixBatches": [],
+    "unappliedActionableFindings": [],
+    "findings": [
+      {
+        "number": 1,
+        "status": "fixed",
+        "implementation": "Retained malformed/null assertions and added a separately valid 2026-01-03 holiday snapshot; Calendar and Today queried for January 4 must each reject it.",
+        "proof": "The new test fails independently when either Calendar or Today date-correlation guard is removed in memory (4 pass, 1 expected failure per mutation). Production contracts pass 84/84."
+      }
+    ],
+    "verification": {
+      "typecheck": "passed",
+      "contracts": 84,
+      "browserBundle": "passed",
+      "calendarGuardRemoval": "caught",
+      "todayGuardRemoval": "caught",
+      "productionCodeChangedAfterReview": false
+    },
+    "advisoryDisposition": "The combined pending attachment publication plus unfinished HTTP body shutdown scenario is not directly tested. Current production code waits for both file drain and refresh close before SQLite close and process.exit; no defect was established. Existing tests and real desktop/HTTP evidence remain valid. This is recorded as a coverage limit, not an unresolved actionable finding.",
+    "reviewLimit": "The attempted external peer failed before egress. The completed review used eight in-process lenses including the required adversarial fallback; no cross-model review is claimed."
+  }
+}
