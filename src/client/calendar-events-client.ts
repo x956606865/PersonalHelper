@@ -14,7 +14,7 @@ export function createCalendarEventsClient(transport: {
       ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认操作结果，请重新读取事件或检查另存目标，不要直接重发。' } }
       : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '日历事件能力暂不可用。' } };
     try {
-      const result = parseCalendarEventsReply(operation, await transport.invoke(operation, parsed.value));
+      const result = parseCalendarEventsReply(operation, await transport.invoke(operation, structuredClone(parsed.value)), parsed.value);
       return result ? result as Result<T> : interrupted();
     } catch { return interrupted(); }
   }

@@ -8,6 +8,7 @@ import type { OrganizationEvent } from '../contracts/organization-wire';
 
 interface Pending {
   operation: CoreOperation;
+  input: unknown;
   resolve: (reply: CoreReply) => void;
   timer: NodeJS.Timeout;
 }
@@ -54,7 +55,7 @@ export class TaskCore {
       } else {
         const request = this.pending.get(message.requestId);
         if (!request) return; // A timed-out request may still commit; never replay it.
-        const reply = parseCoreReply(request.operation, message.result);
+        const reply = parseCoreReply(request.operation, message.result, request.input);
         if (!reply) { this.fail(); void this.worker.terminate(); return; }
         clearTimeout(request.timer);
         this.pending.delete(message.requestId);
@@ -91,7 +92,7 @@ export class TaskCore {
         this.pending.delete(requestId);
         resolve(interruptedCore(operation));
       }, operation.endsWith('.importFile') ? Math.max(this.requestTimeoutMs, 120_000) : this.requestTimeoutMs);
-      this.pending.set(requestId, { operation, resolve, timer });
+      this.pending.set(requestId, { operation, input: parsed.value, resolve, timer });
       try { this.worker.postMessage({ kind: 'request', requestId, operation, input: parsed.value }); }
       catch { this.fail(); }
     });

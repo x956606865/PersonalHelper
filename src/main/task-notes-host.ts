@@ -49,9 +49,9 @@ export class TaskNotesHost {
   }
   private async core(operation: NotesCoreOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation, input: unknown) {
     let reply: unknown;
-    try { reply = await this.ports.request(operation, input); } catch { /* A missing write reply cannot prove rollback. */ }
+    try { reply = await this.ports.request(operation, operation.startsWith('calendarEvents.') ? structuredClone(input) : input); } catch { /* A missing write reply cannot prove rollback. */ }
     const parsed = operation.startsWith('calendarEvents.')
-      ? parseCalendarEventsCoreReply(operation as CalendarEventsCoreOperation, reply)
+      ? parseCalendarEventsCoreReply(operation as CalendarEventsCoreOperation, reply, input)
       : operation.startsWith('projectContent.')
       ? parseProjectContentCoreReply(operation as ProjectContentCoreOperation, reply)
       : parseNotesCoreReply(operation as NotesCoreOperation, reply);
@@ -114,7 +114,8 @@ export class TaskNotesHost {
           if (!selected || selected.windowId !== windowId || selected.busy) return fileFailure<never>('SELECTION_EXPIRED', '文件选择已失效，请在当前窗口重新选择。');
           selected.busy = true;
           try {
-            const owner = 'eventId' in value ? { eventId: value.eventId, imageId: value.imageId }
+            const owner = 'eventId' in value ? { eventId: value.eventId, imageId: value.imageId,
+              ...(value.target === undefined ? {} : { target: value.target }) }
               : { ...('owner' in value ? { owner: value.owner } : { taskId: value.taskId }), attachmentId: value.attachmentId };
             const result = await this.core(calendar ? 'calendarEvents.importFile' : content ? 'projectContent.importFile' : 'taskNotes.importFile',
               { ...owner, expectedRevision: value.expectedRevision,

@@ -98,7 +98,7 @@ export function validateCoreInput(operation: CoreOperation, input: unknown): Res
   const notes = notesCoreOperationSchema.safeParse(operation);
   return notes.success ? validateNotesCoreInput(notes.data, input) : validateOrganizationInput(operation as OrganizationOperation, input);
 }
-export function parseCoreReply(operation: CoreOperation, input: unknown): CoreReply | undefined {
+export function parseCoreReply(operation: CoreOperation, input: unknown, request?: unknown): CoreReply | undefined {
   if (isTaskOperation(operation)) return parseTaskReply(operation, input);
   const holidays = holidayCoreOperationSchema.safeParse(operation);
   const schedule = scheduleCoreOperationSchema.safeParse(operation);
@@ -109,7 +109,7 @@ export function parseCoreReply(operation: CoreOperation, input: unknown): CoreRe
   const content = projectContentCoreOperationSchema.safeParse(operation);
   if (content.success) return parseProjectContentCoreReply(content.data, input);
   const calendar = calendarEventsCoreOperationSchema.safeParse(operation);
-  if (calendar.success) return parseCalendarEventsCoreReply(calendar.data, input);
+  if (calendar.success) return parseCalendarEventsCoreReply(calendar.data, input, request);
   const notes = notesCoreOperationSchema.safeParse(operation);
   return notes.success ? parseNotesCoreReply(notes.data, input) : parseOrganizationReply(operation as OrganizationOperation, input);
 }

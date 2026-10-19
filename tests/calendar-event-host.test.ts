@@ -19,7 +19,7 @@ const take = <T>(result: Result<T>): T => { assert.ok(result.ok, JSON.stringify(
 const code = (result: Result<unknown>) => result.ok ? undefined : result.error.code;
 const lookup = { eventId, imageId };
 async function setup(t: TestContext) {
-  const temporary = path.resolve('.cache/calendar-u3'); mkdirSync(temporary, { recursive: true });
+  const temporary = path.resolve('.cache/recurrence-u4a'); mkdirSync(temporary, { recursive: true });
   const dir = mkdtempSync(path.join(temporary, 'host-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = path.join(dir, 'assets'), filename = path.join(root, imageId, 'content'), source = path.join(dir, 'image.png');
   await mkdir(path.dirname(filename), { recursive: true }); await writeFile(filename, pixel); await writeFile(source, pixel);
@@ -157,4 +157,30 @@ test('calendar client validates change events and returns the transport unsubscr
   notify({ type: 'calendar-event.changed', eventId, revision: 2, reason: 'image' });
   notify({ type: 'task.changed', taskId: eventId, revision: 2, reason: 'notes' });
   assert.equal(seen.length, 1); unsubscribe(); assert.equal(unsubscribed, true);
+});
+
+for (const scope of ['all', 'this', 'future'] as const) test(`calendar image import forwards ${scope} target through file selection`, async (t) => {
+  const { client, requests } = await setup(t);
+  const calendar = client(), selected = await pick(calendar);
+  const target = scope === 'all' ? { scope } : { scope, occurrence: { segmentId: 3, originalDate: '2026-10-20' } };
+  take(await calendar.importImage({ ...selected, target }));
+  const imported = requests.find((request) => request.operation === 'calendarEvents.importFile');
+  assert.ok(imported); assert.deepEqual((imported.input as { target: unknown }).target, target);
+  assert.notEqual((imported.input as { target: unknown }).target, target);
+});
+
+test('calendar host independently rejects schema-valid occurrence writes and mismatched root reads', async (t) => {
+  const { host, client, ports } = await setup(t);
+  const event = take(await client().get({ id: eventId }));
+  const occurrence = { segmentId: 1, originalDate: '2026-10-20' };
+  const instance = { ...event, recurrence: { rule: null, occurrence, detached: true,
+    coverage: { missingYears: [], dateRangeExceeded: false } } };
+  ports.request = async () => success(instance);
+  assert.equal(code(await host.requestCalendarEvents(1, 'get', { id: eventId })), 'CORE_UNAVAILABLE');
+  ports.request = async () => success({ event: instance, cleanupPending: false });
+  assert.equal(code(await host.requestCalendarEvents(1, 'update', { id: eventId, expectedRevision: 1,
+    target: { scope: 'this', occurrence }, changes: { title: '修改' } })), 'OUTCOME_UNKNOWN');
+  const selected = await pick(client());
+  assert.equal(code(await host.requestCalendarEvents(1, 'importImage', { ...selected, target: { scope: 'this', occurrence } })), 'OUTCOME_UNKNOWN');
+  assert.equal(code(await client().importImage(selected)), 'SELECTION_EXPIRED');
 });

@@ -11,6 +11,7 @@ import { attachmentNameSchema, attachmentSelectionSchema, completedFileActionSch
 import type { AttachmentSelection } from './task-notes';
 import { sourceFingerprintSchema } from './task-notes-wire';
 import { calendarRecurrenceTargetSchema } from './calendar-event-recurrence';
+import type { CalendarOccurrenceRef } from './calendar-event-recurrence';
 
 export const calendarEventsOperationSchema = z.enum(['create', 'get', 'list', 'update', 'delete', 'chooseImages',
   'importImage', 'getPreview', 'revealImage', 'exportImage', 'openLink']);
@@ -44,8 +45,26 @@ const replySchemas = {
   getPreview: resultSchema(calendarImagePreviewSchema), revealImage: resultSchema(completedFileActionSchema),
   exportImage: resultSchema(exportedAttachmentSchema), openLink: resultSchema(completedFileActionSchema),
 };
-export function parseCalendarEventsReply(operation: CalendarEventsOperation, input: unknown): CalendarEventsReply | undefined {
-  const parsed = replySchemas[operation].safeParse(input); return parsed.success ? parsed.data : undefined;
+/** Validate successful payload identity against the original, validated request. */
+function matchesCalendarRequest(operation: CalendarEventsOperation | 'importFile' | 'resolveFile',
+  reply: CalendarEventsReply | CalendarEventsCoreReply, request: unknown): boolean {
+  if (!reply.ok) return true;
+  const context = request as { id?: string; eventId?: string; occurrence?: CalendarOccurrenceRef };
+  if (operation === 'delete') return (reply.value as DeletedCalendarEvent).id === context.id;
+  if (!['create', 'get', 'update', 'importImage', 'importFile'].includes(operation)) return true;
+  const event = operation === 'create' || operation === 'get' ? reply.value as CalendarEvent
+    : (reply.value as CalendarEventWrite).event;
+  const rootId = operation === 'importImage' || operation === 'importFile' ? context.eventId : context.id;
+  if (event.id !== rootId) return false;
+  const expected = operation === 'get' ? context.occurrence : undefined;
+  const actual = event.recurrence?.occurrence;
+  // Every write returns the canonical root, including this/future writes.
+  return expected ? actual?.segmentId === expected.segmentId && actual.originalDate === expected.originalDate : !actual;
+}
+export function parseCalendarEventsReply(operation: CalendarEventsOperation, input: unknown,
+  request?: unknown): CalendarEventsReply | undefined {
+  const parsed = replySchemas[operation].safeParse(input);
+  return parsed.success && (request === undefined || matchesCalendarRequest(operation, parsed.data, request)) ? parsed.data : undefined;
 }
 
 export const importCalendarImageFileSchema = z.strictObject({ eventId: taskIdSchema, expectedRevision: revisionSchema,
@@ -74,6 +93,9 @@ const coreReplySchemas = {
   'calendarEvents.delete': resultSchema(deletedCalendarEventSchema), 'calendarEvents.importFile': resultSchema(calendarEventWriteSchema),
   'calendarEvents.resolveFile': resultSchema(resolvedCalendarImageSchema),
 };
-export function parseCalendarEventsCoreReply(operation: CalendarEventsCoreOperation, input: unknown): CalendarEventsCoreReply | undefined {
-  const parsed = coreReplySchemas[operation].safeParse(input); return parsed.success ? parsed.data : undefined;
+export function parseCalendarEventsCoreReply(operation: CalendarEventsCoreOperation, input: unknown,
+  request?: unknown): CalendarEventsCoreReply | undefined {
+  const parsed = coreReplySchemas[operation].safeParse(input);
+  const action = operation.slice('calendarEvents.'.length) as CalendarEventsOperation | 'importFile' | 'resolveFile';
+  return parsed.success && (request === undefined || matchesCalendarRequest(action, parsed.data, request)) ? parsed.data : undefined;
 }
