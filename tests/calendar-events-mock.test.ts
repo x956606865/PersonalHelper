@@ -18,7 +18,7 @@ const project = (n: number, archived = false) => ({ id: id(n), name: `项目 ${n
   ...(archived ? { status: 'archived' as const, archivedAt: timestamp } : { status: 'active' as const, archivedAt: null }),
   revision: 1, createdAt: timestamp, updatedAt: timestamp });
 const event = (n: number, fields: Partial<CalendarEvent> = {}): CalendarEvent => ({ id: id(n), projectId: null,
-  title: `日程 ${n}`, time: allDay, markdown: '', images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp, ...fields });
+  title: `日程 ${n}`, recurrence: null, time: allDay, markdown: '', images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp, ...fields });
 const image = (n: number) => ({ id: id(n), originalName: '图片.png', byteLength: sampleNoteFiles()[0]!.bytes.length,
   mediaType: 'image/png' as const, sha256: '4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5', createdAt: timestamp });
 

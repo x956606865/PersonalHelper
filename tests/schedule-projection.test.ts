@@ -23,7 +23,7 @@ const milestone = (n: number, changes: Partial<ScheduleMilestone> = {}): Schedul
 const project = (archived = false): Project => ({ id: id(100), name: '项目', category: 'other', revision: 1, createdAt: now,
   updatedAt: now, ...(archived ? { status: 'archived', archivedAt: now } : { status: 'active', archivedAt: null }) });
 const event = (n: number, time: CalendarEventTime, projectId: string | null = null): CalendarEventSummary => ({
-  id: id(n), title: `日程 ${n}`, projectId, time, revision: 1, createdAt: now, updatedAt: now });
+  id: id(n), title: `日程 ${n}`, projectId, time, recurrence: null, revision: 1, createdAt: now, updatedAt: now });
 const allDay = (startDate = date, endDate = startDate): CalendarEventTime => ({ kind: 'all-day', startDate, endDate });
 const interval = (startInstant: string, endInstant: string): CalendarEventTime => ({ kind: 'timed', startInstant, endInstant, timeZone: 'UTC' });
 const sources = (changes: Partial<ScheduleSources> = {}): ScheduleSources => ({ tasks: [], events: [], milestones: [], projects: [project()], ...changes });

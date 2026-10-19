@@ -30,7 +30,7 @@ test('calendar time requires inclusive valid civil dates or an ordered pair of a
   assert.notEqual(repeated.value.choices[0].instant, repeated.value.choices[1].instant);
 });
 
-test('calendar CRUD accepts a project and Markdown, excludes completion/reminders/recurrence and binds list cursors', () => {
+test('calendar CRUD accepts a project and Markdown, excludes completion/reminders and binds list cursors', () => {
   const created = createCalendarEventSchema.parse({ id: id(1), title: '  会议  ', time: timed });
   assert.equal(created.title, '会议'); assert.equal(created.projectId, null); assert.equal(created.markdown, '');
   for (const extra of [{ completed: true }, { reminder: 10 }, { recurrence: {} }])
@@ -45,4 +45,16 @@ test('calendar CRUD accepts a project and Markdown, excludes completion/reminder
     sha256: 'a'.repeat(64), createdAt: '2026-10-19T01:00:00.000Z' };
   assert.equal(calendarImageSchema.safeParse(image).success, true);
   assert.equal(calendarImageSchema.safeParse({ ...image, mediaType: 'application/octet-stream' }).success, false);
+});
+
+test('calendar recurrence requests distinguish root/all from selected occurrence scopes', () => {
+  const recurrenceRule = { schedule: { unit: 'day', interval: 2 }, end: { kind: 'count', count: 5 } };
+  assert.equal(createCalendarEventSchema.safeParse({ id: id(1), title: 'Series', time: allDay, recurrenceRule }).success, true);
+  const occurrence = { segmentId: 1, originalDate: '2026-10-19' };
+  assert.equal(updateCalendarEventSchema.safeParse({ id: id(1), expectedRevision: 1,
+    target: { scope: 'this', occurrence }, changes: { title: 'One' } }).success, true);
+  assert.equal(updateCalendarEventSchema.safeParse({ id: id(1), expectedRevision: 1,
+    target: { scope: 'this', occurrence }, changes: { recurrenceRule } }).success, false);
+  assert.equal(updateCalendarEventSchema.safeParse({ id: id(1), expectedRevision: 1,
+    target: { scope: 'all', occurrence }, changes: { title: 'Invalid root context' } }).success, false);
 });

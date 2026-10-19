@@ -10,6 +10,7 @@ import { attachmentNameSchema, attachmentSelectionSchema, completedFileActionSch
   externalLinkSchema } from './task-notes';
 import type { AttachmentSelection } from './task-notes';
 import { sourceFingerprintSchema } from './task-notes-wire';
+import { calendarRecurrenceTargetSchema } from './calendar-event-recurrence';
 
 export const calendarEventsOperationSchema = z.enum(['create', 'get', 'list', 'update', 'delete', 'chooseImages',
   'importImage', 'getPreview', 'revealImage', 'exportImage', 'openLink']);
@@ -48,7 +49,8 @@ export function parseCalendarEventsReply(operation: CalendarEventsOperation, inp
 }
 
 export const importCalendarImageFileSchema = z.strictObject({ eventId: taskIdSchema, expectedRevision: revisionSchema,
-  imageId: taskIdSchema, originalName: attachmentNameSchema, sourcePath: z.string().startsWith('/'), fingerprint: sourceFingerprintSchema.optional() });
+  imageId: taskIdSchema, originalName: attachmentNameSchema, sourcePath: z.string().startsWith('/'), fingerprint: sourceFingerprintSchema.optional(),
+  target: calendarRecurrenceTargetSchema.optional() });
 export const resolvedCalendarImageSchema = z.strictObject({ path: z.string().startsWith('/'), attachment: calendarImageSchema });
 export const calendarEventsCoreOperationSchema = z.enum(['calendarEvents.create', 'calendarEvents.get', 'calendarEvents.list',
   'calendarEvents.update', 'calendarEvents.delete', 'calendarEvents.importFile', 'calendarEvents.resolveFile']);

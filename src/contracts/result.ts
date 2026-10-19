@@ -23,6 +23,9 @@ export type TaskError =
   | (Rejected & { code: 'MILESTONE_CONFLICT'; milestoneId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'CALENDAR_EVENT_NOT_FOUND' | 'CALENDAR_EVENT_ALREADY_EXISTS'; eventId: string })
   | (Rejected & { code: 'CALENDAR_EVENT_CONFLICT'; eventId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'CALENDAR_OCCURRENCE_NOT_FOUND' | 'CALENDAR_RECURRENCE_SCOPE' | 'CALENDAR_RECURRENCE_DATE_RANGE'; eventId: string })
+  | (Rejected & { code: 'CALENDAR_RECURRENCE_COVERAGE'; eventId: string; missingYears: number[] })
+  | (Rejected & { code: 'CALENDAR_RECURRENCE_CONFLICT'; eventId: string; occurrenceKeys: string[] })
   | (Rejected & { code: 'CALENDAR_IMAGE_NOT_FOUND' | 'CALENDAR_IMAGE_ALREADY_EXISTS'; eventId: string; imageId: string })
   | (Rejected & { code: 'CALENDAR_IMAGE_LIMIT'; eventId: string })
   | (Rejected & { code: 'NOT_FOUND'; taskId: string })
@@ -68,6 +71,13 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_NOT_FOUND'), eventId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_ALREADY_EXISTS'), eventId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_CONFLICT'), eventId: taskIdSchema, expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_OCCURRENCE_NOT_FOUND'), eventId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_RECURRENCE_SCOPE'), eventId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_RECURRENCE_DATE_RANGE'), eventId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_RECURRENCE_COVERAGE'), eventId: taskIdSchema,
+    missingYears: z.array(z.number().int().min(1).max(9999)).min(1).max(9999) }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_RECURRENCE_CONFLICT'), eventId: taskIdSchema,
+    occurrenceKeys: z.array(z.string().min(1)).min(2) }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_IMAGE_NOT_FOUND'), eventId: taskIdSchema, imageId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_IMAGE_ALREADY_EXISTS'), eventId: taskIdSchema, imageId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_IMAGE_LIMIT'), eventId: taskIdSchema }),

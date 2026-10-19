@@ -24,7 +24,7 @@ const eventId = id(1), imageId = id(2), now = '2026-10-19T05:00:00.000Z';
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64');
 const take = <T>(result: Result<T>): T => { assert.ok(result.ok, JSON.stringify(result)); return result.value; };
 const code = (result: Result<unknown>) => result.ok ? undefined : result.error.code;
-const initial = (): CalendarEvent => ({ id: eventId, title: '日历', projectId: null, revision: 1, markdown: '', images: [],
+const initial = (): CalendarEvent => ({ recurrence: null, id: eventId, title: '日历', projectId: null, revision: 1, markdown: '', images: [],
   time: { kind: 'all-day', startDate: '2026-10-19', endDate: '2026-10-19' }, createdAt: now, updatedAt: now });
 
 async function setup(t: TestContext) {

@@ -38,11 +38,11 @@ export function sampleScheduleWorkspace(): MockWorkspaceOptions {
       task(19, '无项目任务', { projectId: null, due: day(date) }),
     ],
     initialCalendarEvents: [
-      { ...common, id: id(21), projectId: null, title: '跨日全天日程', markdown: '全天包含末日。', images: [],
+      { ...common, recurrence: null, id: id(21), projectId: null, title: '跨日全天日程', markdown: '全天包含末日。', images: [],
         time: { kind: 'all-day', startDate: date, endDate: '2026-10-20' } },
-      { ...common, id: id(22), projectId: id(1), title: '午夜结束的日程', markdown: '终点不包含，因此只占 19 日。', images: [],
+      { ...common, recurrence: null, id: id(22), projectId: id(1), title: '午夜结束的日程', markdown: '终点不包含，因此只占 19 日。', images: [],
         time: { kind: 'timed', startInstant: `${date}T15:00:00.000Z`, endInstant: `${date}T16:00:00.000Z`, timeZone: 'Asia/Taipei' } },
-      { ...common, id: id(23), projectId: id(2), title: '归档项目日程', markdown: '', images: [],
+      { ...common, recurrence: null, id: id(23), projectId: id(2), title: '归档项目日程', markdown: '', images: [],
         time: { kind: 'all-day', startDate: date, endDate: date } },
     ],
     initialMilestones: [

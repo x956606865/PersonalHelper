@@ -73,7 +73,7 @@ test('calendar CRUD persists Markdown, inclusive all-day ranges and actual insta
   const markdown = '# 计划\n\n保留  空格、中文与[链接](https://example.com)\n';
   const created = take(calendar.create({ id: id(11), title: '  同名日程  ', time: allDay, markdown }));
   assert.deepEqual(created, { id: id(11), projectId: null, title: '同名日程', time: allDay,
-    markdown, images: [], revision: 1, createdAt: now, updatedAt: now });
+    markdown, images: [], recurrence: null, revision: 1, createdAt: now, updatedAt: now });
   take(calendar.create({ id: id(12), title: created.title, time: allDay }));
   assert.deepEqual(events[0], { type: 'calendar-event.changed', eventId: id(11), projectId: null, revision: 1, reason: 'created' });
   assert.equal(code(calendar.create({ id: id(11), title: '重复 ID', time: timed })), 'CALENDAR_EVENT_ALREADY_EXISTS');

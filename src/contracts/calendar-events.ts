@@ -5,8 +5,10 @@ import { civilDateSchema, instantSchema, timeZoneSchema, taskDateForDisplay } fr
 import { organizationNameSchema } from './organization';
 import { attachmentSchema, markdownSchema, NOTE_MAX_ATTACHMENTS } from './task-notes';
 import type { AttachmentSelection, TaskNotesClient } from './task-notes';
+import { calendarOccurrenceRefSchema, calendarRecurrenceMetadataSchema, calendarRecurrenceRuleSchema,
+  calendarRecurrenceTargetSchema } from './calendar-event-recurrence';
 
-export const CALENDAR_EVENTS_CONTRACT_VERSION = '0.1.0' as const;
+export const CALENDAR_EVENTS_CONTRACT_VERSION = '0.2.0' as const;
 export const calendarEventTimeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('all-day'), startDate: civilDateSchema, endDate: civilDateSchema })
     .refine((value) => value.endDate >= value.startDate, '结束日期不得早于开始日期。'),
@@ -18,22 +20,30 @@ export const calendarImageMediaTypeSchema = z.enum(['image/png', 'image/jpeg', '
 export const calendarImageSchema = attachmentSchema.extend({ mediaType: calendarImageMediaTypeSchema });
 export type CalendarImage = z.infer<typeof calendarImageSchema>;
 export const calendarEventSummarySchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema.nullable(),
-  title: organizationNameSchema, time: calendarEventTimeSchema, revision: revisionSchema, createdAt: instantSchema, updatedAt: instantSchema });
+  title: organizationNameSchema, time: calendarEventTimeSchema, recurrence: calendarRecurrenceMetadataSchema.nullable().default(null),
+  revision: revisionSchema, createdAt: instantSchema, updatedAt: instantSchema });
 export type CalendarEventSummary = z.infer<typeof calendarEventSummarySchema>;
 export const calendarEventSchema = calendarEventSummarySchema.extend({ markdown: markdownSchema,
   images: z.array(calendarImageSchema).max(NOTE_MAX_ATTACHMENTS)
     .refine((items) => new Set(items.map((item) => item.id)).size === items.length, '图片 ID 不能重复。') });
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
-export const getCalendarEventSchema = z.strictObject({ id: taskIdSchema });
+export const getCalendarEventSchema = z.strictObject({ id: taskIdSchema, occurrence: calendarOccurrenceRefSchema.optional() });
 export const createCalendarEventSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema.nullable().default(null),
-  title: organizationNameSchema, time: calendarEventTimeSchema, markdown: markdownSchema.default('') });
+  title: organizationNameSchema, time: calendarEventTimeSchema, markdown: markdownSchema.default(''),
+  recurrenceRule: calendarRecurrenceRuleSchema.nullable().default(null) });
 export const updateCalendarEventSchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema,
+  target: calendarRecurrenceTargetSchema.optional(),
   changes: z.strictObject({ title: organizationNameSchema.optional(), projectId: taskIdSchema.nullable().optional(),
     time: calendarEventTimeSchema.optional(), markdown: markdownSchema.optional(),
+    recurrenceRule: calendarRecurrenceRuleSchema.nullable().optional(),
     removeImageIds: z.array(taskIdSchema).max(NOTE_MAX_ATTACHMENTS)
       .refine((ids) => new Set(ids).size === ids.length, '移除列表不能重复。').optional(),
-  }).refine((value) => Object.values(value).some((entry) => entry !== undefined), '请提供待修改字段。') });
-export const deleteCalendarEventSchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema });
+  }).refine((value) => Object.values(value).some((entry) => entry !== undefined), '请提供待修改字段。') })
+  .refine((value) => value.target?.scope !== 'this' || value.changes.recurrenceRule === undefined,
+    '仅本次不能修改重复规则。');
+export type UpdateCalendarEventChanges = z.infer<typeof updateCalendarEventSchema>['changes'];
+export const deleteCalendarEventSchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema,
+  target: calendarRecurrenceTargetSchema.optional() });
 export const calendarEventWriteSchema = z.strictObject({ event: calendarEventSchema, cleanupPending: z.boolean() });
 export type CalendarEventWrite = z.infer<typeof calendarEventWriteSchema>;
 export const deletedCalendarEventSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema.nullable(), cleanupPending: z.boolean() });
@@ -51,7 +61,7 @@ export const calendarEventPageSchema = z.strictObject({ items: z.array(calendarE
 export type CalendarEventPage = z.infer<typeof calendarEventPageSchema>;
 export const calendarImageLookupSchema = z.strictObject({ eventId: taskIdSchema, imageId: taskIdSchema });
 export const importCalendarImageSchema = z.strictObject({ eventId: taskIdSchema, expectedRevision: revisionSchema,
-  imageId: taskIdSchema, selectionId: taskIdSchema });
+  imageId: taskIdSchema, selectionId: taskIdSchema, target: calendarRecurrenceTargetSchema.optional() });
 export const calendarImagePreviewSchema = z.strictObject({ url: z.string().min(1), mediaType: calendarImageMediaTypeSchema });
 export const calendarEventChangedEventSchema = z.strictObject({ type: z.literal('calendar-event.changed'), eventId: taskIdSchema,
   projectId: taskIdSchema.nullable(), revision: revisionSchema, reason: z.enum(['created', 'updated', 'image', 'deleted']) });

@@ -422,7 +422,8 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           writeOutcome: 'not_committed', message: '日程 ID 已存在。' });
         if (value.projectId !== null) { const project = findProject(value.projectId); if (!project.ok) return project; }
         const timestamp = now();
-        const event: CalendarEvent = { ...value, images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        const { recurrenceRule: _rule, ...fields } = value;
+        const event: CalendarEvent = { ...fields, recurrence: null, images: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
         calendarEvents.set(event.id, event);
         events.push({ type: 'calendar-event.changed', eventId: event.id, projectId: event.projectId, revision: 1, reason: 'created' });
         return success(event);

@@ -25,7 +25,7 @@ async function setup(t: TestContext) {
   await mkdir(path.dirname(filename), { recursive: true }); await writeFile(filename, pixel); await writeFile(source, pixel);
   const attachment = { id: imageId, originalName: 'image.png', byteLength: pixel.length, mediaType: 'image/png' as const,
     sha256: createHash('sha256').update(pixel).digest('hex'), createdAt: now };
-  const event: CalendarEvent = { id: eventId, projectId: null, title: '日历', revision: 2, createdAt: now, updatedAt: now,
+  const event: CalendarEvent = { recurrence: null, id: eventId, projectId: null, title: '日历', revision: 2, createdAt: now, updatedAt: now,
     time: { kind: 'all-day', startDate: '2026-10-19', endDate: '2026-10-19' }, markdown: '', images: [attachment] };
   const requests: { operation: string; input: unknown }[] = [], reveals: string[] = [], links: string[] = [];
   let clock = 0, selection: string[] | null = [source], exportPath: string | null = path.join(dir, 'export.png');
