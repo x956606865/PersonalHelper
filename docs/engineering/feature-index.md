@@ -1,0 +1,145 @@
+# 逐功能对接索引
+
+更新日期：2026-10-19  
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 的本轮范围已交付契约、Mock、SQLite 和真实 IPC；开发壳联调通过，正式产品 UI 未实现，其他功能仍待编写契约。
+
+基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)与[父任务备注附件](task-notes-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
+
+本文件落实“每个功能都有完整对接说明”的要求。可点击文档已存在；代码样式的路径是**计划创建的文档**，不代表已经有相应 API。开发某项功能时按[模板](feature-handoff-template.md)补齐契约版本、真实代码／Mock 位置和验证结果。
+
+所有计划路径均相对于 `docs/engineering/`。分组是对接范围，不是首版范围或开发顺序；复杂功能可以再拆分，不能漏掉原需求。总范围以[需求总表](../requirements.md)及模块文件为准。
+
+## Todo
+
+需求来源：[内置 Todo](../modules/todo.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-T01 | 创建／编辑任务、双日期与粒度、可空字段；不含优先级、标签和主动提醒 | TODO-R1、TODO-R3、TODO-R4、TODO-R14、TODO-R23、TODO-R24、TODO-R35 至 TODO-R38 | [todo-basics.md](features/todo-basics.md)（首批子集） |
+| F-T02 | 全局／项目 Inbox、自定义清单、多清单与单项目归属、移动后的查询结果 | TODO-R7、TODO-R8、TODO-R25 至 TODO-R32、TODO-R39 至 TODO-R43 | [todo-organization.md](features/todo-organization.md) |
+| F-T03 | 一层子任务、无独立日期、父任务自动完成和自动恢复；发售事项例外 | TODO-R9 至 TODO-R13、TODO-R44 至 TODO-R48 | [todo-subtasks.md](features/todo-subtasks.md) |
+| F-T04 | 备注、文字链接、图片与文件附件，保存及读取 | TODO-R15、TODO-R16、TODO-R60 至 TODO-R65 | [todo-notes.md](features/todo-notes.md) |
+| F-T05 | 两种重复方式、不积压、跳过错过期次、子任务重置、不保留逐期历史 | TODO-R17 至 TODO-R22、TODO-R49 至 TODO-R59 | [todo-recurrence.md](features/todo-recurrence.md) |
+| F-T06 | 完成／撤销完成、普通完成记录、跨入口更新与当天保留 | TODO-R1、TODO-R10、TODO-R11、TODO-R33、TODO-R34、TODO-R44、TODO-R45、TODO-R47 | [todo-completion.md](features/todo-completion.md)（首批子集） |
+
+TODO-R2 的来源待办由 F-R03 承接；TODO-R5、TODO-R6 的日期与今日规则由 F-D01 承接。它们不是普通任务接口可自由覆盖的默认值。
+
+| 当前交付 | 契约／Mock | 实际核心 | UI |
+| --- | --- | --- | --- |
+| F-T01 手工任务标题／双日期／读取／编辑 | Tasks 0.5.0 已有，含日期工具、归属字段、夹具和示例 | SQLite、正式迁移、IPC 已实现；跨窗口及重启已测 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T06 普通任务手动完成／恢复及父子联动 | Tasks 0.5.0 已有 | 事务保存、版本保护、提交后事件已实现并验证 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T03 一层子任务、删除／排序及父子联动 | Tasks 0.5.0 已有，含夹具、共享 Mock 和示例 | schema 5 下继续验证；接入重复推进与撤销 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T05 固定／完成间隔重复、双日期推进与单次撤销 | Tasks 0.5.0 已有，含共享规则、Mock、可撤销夹具和示例 | schema 4、原子推进和持久撤销；开发／打包双窗口重启通过 | 可接 Mock 或真实核心；正式 UI 未实现 |
+| F-T04 父任务 Markdown、图片与文件附件 | TaskNotes 0.1.0、Tasks 0.5.0，含共享 Mock、夹具和示例 | schema 5、内部副本与窗口文件桥接已实现；最新验证见[报告](task-notes-core.md) | 可接 Mock 或真实核心；正式 UI 未实现 |
+
+代码、表结构及验证见[普通任务基础说明](task-foundation.md)。F-T03 的一层子任务及 F-T06 的父子联动已交付，见[子任务核心报告](task-subtasks-core.md)。重复核心见 [F-T05](features/todo-recurrence.md)与[交付报告](task-recurrence-core.md)；最新备注附件及回归验证见 [F-T04](features/todo-notes.md)与[本轮报告](task-notes-core.md)。今日保留和其余功能未因上述子集交付而完成。
+
+F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现；Organization 0.1.0 契约、共享 Mock 与真实 IPC 已通过[组织阶段验证](task-organization-core.md)，并在 schema 4 的[重复交付](task-recurrence-core.md)中继续回归通过。两份功能文档已完整交付，正式 UI 尚未实现。
+
+## 项目与资料
+
+需求来源：[项目](../modules/projects.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-P01 | 广义项目、固定分类、手动归档／恢复、隐藏规则和关联视图刷新 | PROJECT-R1 至 PROJECT-R9、PROJECT-R22、PROJECT-R23 | [project-lifecycle.md](features/project-lifecycle.md) |
+| F-P02 | 里程碑、可选目标日期、关联任务、手动达成／恢复 | PROJECT-R10 至 PROJECT-R13 | `features/project-milestones.md` |
+| F-P03 | 项目概览统计、子任务和重复任务的计数口径 | PROJECT-R14 | `features/project-overview.md` |
+| F-P04 | 单篇 Markdown 项目说明、图片／文件、保存当前内容 | PROJECT-R15、PROJECT-R16、PROJECT-R20、PROJECT-R21 | `features/project-notes.md` |
+| F-P05 | 独立 Markdown 文档的新建／编辑／查看、扁平列表、附件、不保留版本 | PROJECT-R17 至 PROJECT-R21 | `features/project-documents.md` |
+
+F-T04 已实现父任务附件；F-P04、F-P05 和 F-C01 可后续接入文件存储能力，但每份功能文档都要说明该入口支持的内容范围；日程的图片支持不能自动扩展成任意文件附件需求。
+
+## env
+
+需求来源：[env](../modules/env.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-E01 | 多个本机目标路径、初始化、明文原始备份；目标不存在等边界 | ENV-R1 至 ENV-R3、ENV-R13、ENV-R14、ENV-R19 | `features/env-targets.md` |
+| F-E02 | 多套独立配置、文本／表格编辑与一致性、解析错误、明文保存 | ENV-R4、ENV-R15、ENV-R19 | `features/env-editing.md` |
+| F-E03 | 单选／组合应用、顺序、冲突选择、全局覆盖偏好、完整替换；不保存命名组合 | ENV-R5 至 ENV-R12 | `features/env-apply.md` |
+| F-E04 | 外部修改检测、用户选择导入、新建配置、自己的写入与外部变更区分 | ENV-R16、ENV-R17 | `features/env-external-changes.md` |
+| F-E05 | 原始备份读取与恢复、失败和写入冲突、原备份保留 | ENV-R3、ENV-R18 | `features/env-restore.md` |
+
+## 本地服务
+
+需求来源：[服务](../modules/services.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-S01 | 项目内服务配置、自定义命令与按钮、运行目录和执行方式 | SERVICE-R1、SERVICE-R2、SERVICE-R6、SERVICE-R7 | `features/service-definitions.md` |
+| F-S02 | 独立手动启停、重启／操作、运行实例和拥有关系；不自动启动、不提供项目批量操作 | SERVICE-R2、SERVICE-R7、SERVICE-R10 至 SERVICE-R13 | `features/service-execution.md` |
+| F-S03 | 内置端口／SSH 隧道状态、状态未知或检查失败；不提供自定义检查命令 | SERVICE-R3、SERVICE-R4、SERVICE-R14 | `features/service-status.md` |
+| F-S04 | 每项服务的 stdout／stderr 流、订阅清理、停止和重启后的日志清理 | SERVICE-R5、SERVICE-R8、SERVICE-R9、SERVICE-R13 | `features/service-logs.md` |
+
+退出协调由 F-A03 负责；状态检查不能授予对外部进程的停止权。
+
+## 来源与作品发售
+
+需求来源：[RSS／发售](../modules/rss.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-R01 | 通用 RSS 获取和内容结果、来源错误与更新状态；具体来源管理尚待细化 | RSS-R1 | `features/rss-ingestion.md` |
+| F-R02 | 作品发售来源适配、电子版整卷识别、跨平台合并、原来源追溯 | RSS-R2、RSS-R4、RSS-R8 至 RSS-R11 | `features/release-ingestion.md` |
+| F-R03 | 发售日生成唯一待办、首次接入起点、迟到补生成、手动完成且不重置状态 | TODO-R2、RSS-R4、RSS-R5、RSS-R7、RSS-R11 至 RSS-R14 | `features/release-tasks.md` |
+| F-R04 | 最早有效日期、明确改期、取消标记、待办计划更新与日期缺失边界 | RSS-R6、RSS-R11、RSS-R15、RSS-R16 | `features/release-updates.md` |
+
+RSS-R3、RSS-R12、RSS-R17 的今日显示、当天完成保留和不主动通知由 F-D01 统一说明；日历展示由 F-C03 对接。Bell Alert 经 Google 日历仍是接入研究路线，不表示 reiPanel 已有可调用的同步接口。
+
+## 节假日
+
+需求来源：[节假日](../modules/holidays.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-H01 | 中国节假日、调休补班、日期查询、工作日判定、来源缺失及更新状态 | HOLIDAY-R1 至 HOLIDAY-R3、CALENDAR-R19 | `features/holidays.md` |
+
+今日／日历消费同一份日期安排；不能在界面中把所有周末直接当休息日。
+
+## 日历
+
+需求来源：[日历](../modules/calendar.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-C01 | 手动日程创建／编辑、全天／定时／跨天、文字图片链接、可选项目、无完成状态或提前提醒 | CALENDAR-R1、CALENDAR-R2、CALENDAR-R4、CALENDAR-R5、CALENDAR-R13 至 CALENDAR-R15、CALENDAR-R22 | `features/calendar-events.md` |
+| F-C02 | 重复规则、结束条件、修改／删除的三种范围、工作日及例外 | CALENDAR-R3、CALENDAR-R16 至 CALENDAR-R19 | `features/calendar-recurrence.md` |
+| F-C03 | 月／日范围查询、类型／项目筛选、任务双日期和同日合并、里程碑、发售、节假日、归档切换 | CALENDAR-R6 至 CALENDAR-R10、CALENDAR-R12、CALENDAR-R20、CALENDAR-R21；RSS-R2；HOLIDAY-R3 | `features/calendar-query.md` |
+| F-C04 | 拖动日程／任务改期、目标字段、重复修改范围、失败恢复；合并条目行为待定 | CALENDAR-R11、CALENDAR-R18、CALENDAR-R20 | `features/calendar-rescheduling.md` |
+
+CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
+
+## 今日
+
+需求来源：[今日](../modules/today.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-D01 | 默认首页的分区查询、日期与归档优先级、旧任务、当天完成、日程和里程碑、跨天刷新 | TODAY-R1、TODAY-R2、TODAY-R6 至 TODAY-R12；TODO-R5、TODO-R6、TODO-R34；RSS-R3、RSS-R12、RSS-R17；HOLIDAY-R3 | `features/today-query.md` |
+| F-D02 | 今日页创建任务／日程、修改日期／编辑日程，复用原功能契约及刷新结果 | TODAY-R4、TODAY-R5 | `features/today-actions.md` |
+| F-D03 | 今日任务拖动排序、顺序保存范围和插入位置；不改变任务日期 | TODAY-R3 | `features/today-ordering.md` |
+
+## 桌面与持久化
+
+需求来源：[运行](../modules/platform.md)。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-A01 | macOS 单机本地数据、初始化、附件复制、系统时区上下文、持久化失败；无当前导出／整体恢复接口 | PLATFORM-R1 至 PLATFORM-R8、PLATFORM-R13、PLATFORM-R14 | `features/local-data.md` |
+| F-A02 | 主窗口、菜单栏呼出与退出入口、默认今日页、手动启动 | PLATFORM-R9 至 PLATFORM-R11、TODAY-R1 | `features/desktop-host.md` |
+| F-A03 | 所有正常退出入口的确认／取消、仅停止自有运行实例、失败及异常退出边界 | PLATFORM-R9、PLATFORM-R10、PLATFORM-R12、SERVICE-R10、SERVICE-R11 | `features/application-quit.md` |
+
+## 暂缓及尚未形成具体功能的范围
+
+- 需求总表 R3 的飞书接入、其他尚未明确的第三方记录来源：不生成假接口。
+- CALENDAR-R23 的个人外部日历、PLATFORM-R4 至 PLATFORM-R8 的多电脑／手机／完整离线／整体导出与恢复：按模块决定暂缓。
+- 通用来源转换成任务、日程或资料，以及“分配”的具体含义：继续细化，不由开发者自行扩成任意自动化系统。
+- 项目统计、时区特殊边界、env 语法、服务异常和来源更新等未定细节：在对应功能文档中列出，开发前补齐影响该功能的部分。默认跟随 Mac 时区、附件复制及 env 明文保存已确认，不重复当作待定问题。
+
+## 后续维护
+
+创建真实功能文档后，将计划路径改成可点击链接，并逐项记录契约状态、核心状态、UI 状态和验证结果。每个功能文档应引用这里的 ID 与原需求编号；一次代码交付涉及多个功能时，更新所有受影响文档。
+
+F-A01 中的父任务附件复制、失败处理与启动恢复已随 [F-T04](features/todo-notes.md) 实现；这不代表项目文档、日历内容、整体导出／备份或全部平台能力已完成。

@@ -1,0 +1,228 @@
+{
+  "verifiedOn": "2026-10-19",
+  "timezone": "Asia/Taipei",
+  "appVersion": "0.0.2",
+  "taskContractVersion": "0.1.0",
+  "checks": {
+    "typecheck": "passed",
+    "build": "passed",
+    "contractTests": 12,
+    "sqliteConstraintGroups": 7,
+    "coreTests": 12
+  },
+  "desktop": [
+    {
+      "mode": "development",
+      "launches": [
+        {
+          "passed": true,
+          "run": 1,
+          "rendererAcknowledged": true,
+          "reports": {
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications"
+              ]
+            },
+            "driver": {
+              "passed": true,
+              "checks": [
+                "initial database has no task rows",
+                "create validates, trims and saves independent task dates",
+                "same task ID cannot create a duplicate",
+                "IPC pagination returns both rows once",
+                "unknown fields are rejected at the bridge",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": "data/reipanel.sqlite (isolated test directory)",
+              "schemaVersion": 1,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": false
+          },
+          "sourceReport": ".cache/desktop-tests/development-25WUhg/task-smoke-1.json"
+        },
+        {
+          "passed": true,
+          "run": 2,
+          "rendererAcknowledged": true,
+          "reports": {
+            "driver": {
+              "passed": true,
+              "checks": [
+                "task survives a separate Electron process restart",
+                "restart preserves both tasks and both date shapes",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order"
+              ]
+            },
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": "data/reipanel.sqlite (isolated test directory)",
+              "schemaVersion": 1,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": false
+          },
+          "sourceReport": ".cache/desktop-tests/development-25WUhg/task-smoke-2.json"
+        }
+      ]
+    },
+    {
+      "mode": "packaged",
+      "launches": [
+        {
+          "passed": true,
+          "run": 1,
+          "rendererAcknowledged": true,
+          "reports": {
+            "driver": {
+              "passed": true,
+              "checks": [
+                "initial database has no task rows",
+                "create validates, trims and saves independent task dates",
+                "same task ID cannot create a duplicate",
+                "IPC pagination returns both rows once",
+                "unknown fields are rejected at the bridge",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order"
+              ]
+            },
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": "data/reipanel.sqlite (isolated test directory)",
+              "schemaVersion": 1,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": true
+          },
+          "sourceReport": ".cache/desktop-tests/packaged-dIWgBz/task-smoke-1.json"
+        },
+        {
+          "passed": true,
+          "run": 2,
+          "rendererAcknowledged": true,
+          "reports": {
+            "driver": {
+              "passed": true,
+              "checks": [
+                "task survives a separate Electron process restart",
+                "restart preserves both tasks and both date shapes",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order"
+              ]
+            },
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": "data/reipanel.sqlite (isolated test directory)",
+              "schemaVersion": 1,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": true
+          },
+          "sourceReport": ".cache/desktop-tests/packaged-dIWgBz/task-smoke-2.json"
+        }
+      ]
+    }
+  ],
+  "finder": {
+    "launch": "manual double-click",
+    "result": "core ready, schema 1, SQLite 3.53.4, 0 tasks",
+    "database": "~/Library/Application Support/reiPanel/data/reipanel.sqlite"
+  },
+  "storageSpikeRegression": {
+    "developmentEvidence": ".spike-data/development-nVhF8I",
+    "packagedEvidence": ".spike-data/packaged-Jw4Rza",
+    "launchesEach": 2,
+    "checksPerLaunch": 8
+  },
+  "limitations": [
+    "formal product UI not implemented",
+    "only current macOS arm64 validated",
+    "unsigned and not notarized",
+    "performance and power-loss durability not benchmarked"
+  ]
+}

@@ -1,0 +1,365 @@
+{
+  "date": "2026-10-19",
+  "appVersion": "0.0.4",
+  "taskContractVersion": "0.3.0",
+  "organizationContractVersion": "0.1.0",
+  "schemaVersion": 3,
+  "requirements": [
+    "TODO-R9",
+    "TODO-R10",
+    "TODO-R11",
+    "TODO-R12",
+    "TODO-R13",
+    "TODO-R44",
+    "TODO-R45",
+    "TODO-R46",
+    "TODO-R47",
+    "TODO-R48"
+  ],
+  "checks": {
+    "typecheck": "passed",
+    "coreTests": {
+      "passed": 55,
+      "newSubtaskTests": 20
+    },
+    "contractTests": {
+      "passed": 12,
+      "browserBundle": "passed"
+    },
+    "initialSchemaGroups": 7,
+    "exampleSubtasks": "passed",
+    "package": "passed"
+  },
+  "migrations": {
+    "0001-tasks.sql": "3e5c92ccfa63745c00e4e9a69c3983c31c16046a6ac5e48f4e99a7ed4f08fb7f",
+    "0002-organization.sql": "29a9df484c0482307ceec7b8c91a503620555cfdbbdf860c18d99db888489f19",
+    "0003-subtasks.sql": "d4a7d3af75325f56b3029d907e58726b11f699cdbc916924ef40e32e847a57cd"
+  },
+  "desktop": {
+    "development": {
+      "evidenceDirectory": ".cache/desktop-tests/development-h1GfnX",
+      "processLaunches": 2,
+      "windowsPerLaunch": 2,
+      "reports": [
+        {
+          "passed": true,
+          "run": 1,
+          "rendererAcknowledged": true,
+          "reports": {
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications",
+                "observer sees committed project/task relationships after project notification",
+                "observer receives list creation, membership and deletion invalidations",
+                "observer can query the derived project Inbox",
+                "organization subscriptions can be removed before a local write",
+                "observer reads a coherent parent and ordered child snapshot after notification",
+                "child changes refresh the parent in project Inbox",
+                "observer edits a child using the parent revision",
+                "child notifications stop after unsubscribe"
+              ]
+            },
+            "driver": {
+              "passed": true,
+              "checks": [
+                "initial database has no task rows",
+                "create validates, trims and saves independent task dates",
+                "same task ID cannot create a duplicate",
+                "IPC pagination returns both rows once",
+                "unknown fields are rejected at the bridge",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order",
+                "initial organization tables are empty",
+                "project defaults and normalization cross the sandboxed bridge",
+                "project IDs are unique across IPC",
+                "a scheduled task remains in global Inbox",
+                "joining another project list atomically changes project and retains global membership",
+                "old project list no longer contains the moved task",
+                "repeated membership does not change revision",
+                "organization commands reject stale task revisions",
+                "archive filters project tasks out of a global list",
+                "archived task remains directly readable and explicitly queryable",
+                "archived tasks still support completion, reopening and list changes",
+                "deleting a nonempty list preserves the task and returns it to project Inbox",
+                "list rename uses the revision after membership changes",
+                "driver receives and re-queries the observer project update",
+                "project restoration preserves original task date and open status",
+                "existing task starts with an empty checklist",
+                "child creation appends normalized steps without duplicating top-level tasks",
+                "parent completion commits all child states together",
+                "stale child deletion is rejected over IPC",
+                "parent undo resets all children",
+                "last child completion completes the parent over IPC",
+                "adding an unfinished child reopens the parent",
+                "deleting the only unfinished child completes the parent",
+                "partial child order cannot discard a step",
+                "driver receives the observer child edit",
+                "child operations preserve monotonic parent event revisions"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": ".cache/desktop-tests/development-h1GfnX/data/reipanel.sqlite",
+              "schemaVersion": 3,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": false,
+            "userData": ".cache/desktop-tests/development-h1GfnX"
+          }
+        },
+        {
+          "passed": true,
+          "run": 2,
+          "rendererAcknowledged": true,
+          "reports": {
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications",
+                "observer sees committed project/task relationships after project notification",
+                "observer receives list creation, membership and deletion invalidations",
+                "observer can query the derived project Inbox",
+                "organization subscriptions can be removed before a local write",
+                "observer reads a coherent parent and ordered child snapshot after notification",
+                "child changes refresh the parent in project Inbox",
+                "observer edits a child using the parent revision",
+                "child notifications stop after unsubscribe"
+              ]
+            },
+            "driver": {
+              "passed": true,
+              "checks": [
+                "task survives a separate Electron process restart",
+                "restart preserves both tasks and both date shapes",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order",
+                "projects and task relationships survive process restart",
+                "deleted lists stay deleted while renamed lists persist",
+                "unlinking an archived project keeps global lists and restores daily visibility",
+                "adding a project list can move an unassigned task into an archived project",
+                "unlinking the project removes its lists and returns the task to global Inbox",
+                "empty list deletion preserves task count",
+                "driver receives and re-queries the observer project update",
+                "project restoration preserves original task date and open status",
+                "child order, completion and observer edit survive a complete process restart",
+                "parent completion commits all child states together",
+                "stale child deletion is rejected over IPC",
+                "parent undo resets all children",
+                "last child completion completes the parent over IPC",
+                "adding an unfinished child reopens the parent",
+                "deleting the only unfinished child completes the parent",
+                "partial child order cannot discard a step",
+                "driver receives the observer child edit",
+                "child operations preserve monotonic parent event revisions"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": ".cache/desktop-tests/development-h1GfnX/data/reipanel.sqlite",
+              "schemaVersion": 3,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": false,
+            "userData": ".cache/desktop-tests/development-h1GfnX"
+          }
+        }
+      ]
+    },
+    "packaged": {
+      "evidenceDirectory": ".cache/desktop-tests/packaged-tHMPbZ",
+      "processLaunches": 2,
+      "windowsPerLaunch": 2,
+      "reports": [
+        {
+          "passed": true,
+          "run": 1,
+          "rendererAcknowledged": true,
+          "reports": {
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications",
+                "observer sees committed project/task relationships after project notification",
+                "observer receives list creation, membership and deletion invalidations",
+                "observer can query the derived project Inbox",
+                "organization subscriptions can be removed before a local write",
+                "observer reads a coherent parent and ordered child snapshot after notification",
+                "child changes refresh the parent in project Inbox",
+                "observer edits a child using the parent revision",
+                "child notifications stop after unsubscribe"
+              ]
+            },
+            "driver": {
+              "passed": true,
+              "checks": [
+                "initial database has no task rows",
+                "create validates, trims and saves independent task dates",
+                "same task ID cannot create a duplicate",
+                "IPC pagination returns both rows once",
+                "unknown fields are rejected at the bridge",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order",
+                "initial organization tables are empty",
+                "project defaults and normalization cross the sandboxed bridge",
+                "project IDs are unique across IPC",
+                "a scheduled task remains in global Inbox",
+                "joining another project list atomically changes project and retains global membership",
+                "old project list no longer contains the moved task",
+                "repeated membership does not change revision",
+                "organization commands reject stale task revisions",
+                "archive filters project tasks out of a global list",
+                "archived task remains directly readable and explicitly queryable",
+                "archived tasks still support completion, reopening and list changes",
+                "deleting a nonempty list preserves the task and returns it to project Inbox",
+                "list rename uses the revision after membership changes",
+                "driver receives and re-queries the observer project update",
+                "project restoration preserves original task date and open status",
+                "existing task starts with an empty checklist",
+                "child creation appends normalized steps without duplicating top-level tasks",
+                "parent completion commits all child states together",
+                "stale child deletion is rejected over IPC",
+                "parent undo resets all children",
+                "last child completion completes the parent over IPC",
+                "adding an unfinished child reopens the parent",
+                "deleting the only unfinished child completes the parent",
+                "partial child order cannot discard a step",
+                "driver receives the observer child edit",
+                "child operations preserve monotonic parent event revisions"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": ".cache/desktop-tests/packaged-tHMPbZ/data/reipanel.sqlite",
+              "schemaVersion": 3,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": true,
+            "userData": ".cache/desktop-tests/packaged-tHMPbZ"
+          }
+        },
+        {
+          "passed": true,
+          "run": 2,
+          "rendererAcknowledged": true,
+          "reports": {
+            "observer": {
+              "passed": true,
+              "checks": [
+                "observer re-queries the committed task after cross-window notification",
+                "observer can write through the same preload contract",
+                "unsubscribed renderer listener receives no later notifications",
+                "observer sees committed project/task relationships after project notification",
+                "observer receives list creation, membership and deletion invalidations",
+                "observer can query the derived project Inbox",
+                "organization subscriptions can be removed before a local write",
+                "observer reads a coherent parent and ordered child snapshot after notification",
+                "child changes refresh the parent in project Inbox",
+                "observer edits a child using the parent revision",
+                "child notifications stop after unsubscribe"
+              ]
+            },
+            "driver": {
+              "passed": true,
+              "checks": [
+                "task survives a separate Electron process restart",
+                "restart preserves both tasks and both date shapes",
+                "same-state completion preserves the first timestamp and revision",
+                "completed query returns the completed task",
+                "stale writes return CONFLICT",
+                "reopening clears completion and preserves planned date",
+                "driver observes and re-queries the other window write",
+                "task notifications preserve revision order",
+                "projects and task relationships survive process restart",
+                "deleted lists stay deleted while renamed lists persist",
+                "unlinking an archived project keeps global lists and restores daily visibility",
+                "adding a project list can move an unassigned task into an archived project",
+                "unlinking the project removes its lists and returns the task to global Inbox",
+                "empty list deletion preserves task count",
+                "driver receives and re-queries the observer project update",
+                "project restoration preserves original task date and open status",
+                "child order, completion and observer edit survive a complete process restart",
+                "parent completion commits all child states together",
+                "stale child deletion is rejected over IPC",
+                "parent undo resets all children",
+                "last child completion completes the parent over IPC",
+                "adding an unfinished child reopens the parent",
+                "deleting the only unfinished child completes the parent",
+                "partial child order cannot discard a step",
+                "driver receives the observer child edit",
+                "child operations preserve monotonic parent event revisions"
+              ]
+            }
+          },
+          "core": {
+            "ok": true,
+            "value": {
+              "databasePath": ".cache/desktop-tests/packaged-tHMPbZ/data/reipanel.sqlite",
+              "schemaVersion": 3,
+              "sqliteVersion": "3.53.4",
+              "threadId": 1,
+              "journalMode": "wal"
+            }
+          },
+          "environment": {
+            "electron": "44.9.0",
+            "node": "24.22.0",
+            "arch": "arm64",
+            "packaged": true,
+            "userData": ".cache/desktop-tests/packaged-tHMPbZ"
+          }
+        }
+      ]
+    }
+  },
+  "limits": [
+    "Formal product UI and drag/keyboard interactions are not implemented or accepted.",
+    "Tests use isolated data directories; no claim that the normal user database has been migrated.",
+    "Finder manual observation for 0.0.4, other CPU architectures, large checklists, signing and notarization are not verified."
+  ]
+}

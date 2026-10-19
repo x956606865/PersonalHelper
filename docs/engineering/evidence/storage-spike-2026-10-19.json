@@ -1,0 +1,242 @@
+{
+  "date": "2026-10-19",
+  "timezone": "Asia/Taipei",
+  "host": {
+    "os": "macOS 27.0",
+    "build": "26A428",
+    "arch": "arm64",
+    "developmentNode": "22.20.0",
+    "npm": "10.9.3"
+  },
+  "installation": {
+    "plainNpmCi": "failed: npm synthesized node-gyp rebuild; restricted global cache write failed",
+    "supportedCommand": "npm run setup",
+    "cleanLockfileInstall": true,
+    "nativeCompilation": false
+  },
+  "scenarios": [
+    {
+      "name": "development",
+      "passed": true,
+      "checkedAtUTC": [
+        "2026-10-18T19:06:02.476Z",
+        "2026-10-18T19:06:02.946Z"
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "chrome": "152.0.7977.167",
+        "platform": "darwin",
+        "arch": "arm64",
+        "packaged": false
+      },
+      "sqlite": "3.53.4",
+      "driver": "13.0.3",
+      "launchNumbers": [
+        1,
+        2
+      ],
+      "samePersistenceToken": true,
+      "rendererAcknowledged": true,
+      "threadId": 1,
+      "schemaVersion": 2,
+      "journalMode": "wal",
+      "userDataKind": "isolated project .spike-data directory",
+      "nativeAddon": "better-sqlite3/prebuilds/darwin-arm64.node",
+      "checks": [
+        {
+          "name": "核心线程",
+          "passed": true,
+          "detail": "SQLite 在工作线程 1 中运行"
+        },
+        {
+          "name": "数据库配置",
+          "passed": true,
+          "detail": "WAL / foreign_keys=ON / synchronous=FULL / busy_timeout=2000ms"
+        },
+        {
+          "name": "顺序迁移与重复启动",
+          "passed": true,
+          "detail": "两个迁移执行后再次运行无变化"
+        },
+        {
+          "name": "迁移失败回滚",
+          "passed": true,
+          "detail": "故意失败的第三次迁移不留下新表或版本变化"
+        },
+        {
+          "name": "较新数据库保护",
+          "passed": true,
+          "detail": "拒绝旧代码打开较新的 schema，不执行降级"
+        },
+        {
+          "name": "读写与约束",
+          "passed": true,
+          "detail": "插入/读取/更新/删除；外键、唯一、CHECK 约束均拒绝非法写入"
+        },
+        {
+          "name": "事务回滚",
+          "passed": true,
+          "detail": "同一事务中后续失败，前面的写入也撤销"
+        },
+        {
+          "name": "关闭后重开持久化",
+          "passed": true,
+          "detail": "已保存验证计数 2；跨应用重启另由 smoke 脚本核对"
+        }
+      ]
+    },
+    {
+      "name": "packaged-cli",
+      "passed": true,
+      "checkedAtUTC": [
+        "2026-10-18T19:06:05.593Z",
+        "2026-10-18T19:06:06.347Z"
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "chrome": "152.0.7977.167",
+        "platform": "darwin",
+        "arch": "arm64",
+        "packaged": true
+      },
+      "sqlite": "3.53.4",
+      "driver": "13.0.3",
+      "launchNumbers": [
+        1,
+        2
+      ],
+      "samePersistenceToken": true,
+      "rendererAcknowledged": true,
+      "threadId": 1,
+      "schemaVersion": 2,
+      "journalMode": "wal",
+      "userDataKind": "isolated project .spike-data directory",
+      "nativeAddon": "better-sqlite3/prebuilds/darwin-arm64.node",
+      "checks": [
+        {
+          "name": "核心线程",
+          "passed": true,
+          "detail": "SQLite 在工作线程 1 中运行"
+        },
+        {
+          "name": "数据库配置",
+          "passed": true,
+          "detail": "WAL / foreign_keys=ON / synchronous=FULL / busy_timeout=2000ms"
+        },
+        {
+          "name": "顺序迁移与重复启动",
+          "passed": true,
+          "detail": "两个迁移执行后再次运行无变化"
+        },
+        {
+          "name": "迁移失败回滚",
+          "passed": true,
+          "detail": "故意失败的第三次迁移不留下新表或版本变化"
+        },
+        {
+          "name": "较新数据库保护",
+          "passed": true,
+          "detail": "拒绝旧代码打开较新的 schema，不执行降级"
+        },
+        {
+          "name": "读写与约束",
+          "passed": true,
+          "detail": "插入/读取/更新/删除；外键、唯一、CHECK 约束均拒绝非法写入"
+        },
+        {
+          "name": "事务回滚",
+          "passed": true,
+          "detail": "同一事务中后续失败，前面的写入也撤销"
+        },
+        {
+          "name": "关闭后重开持久化",
+          "passed": true,
+          "detail": "已保存验证计数 2；跨应用重启另由 smoke 脚本核对"
+        }
+      ]
+    },
+    {
+      "name": "finder",
+      "passed": true,
+      "checkedAtUTC": [
+        "2026-10-18T19:06:50.451Z",
+        "2026-10-18T19:10:04.125Z"
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "chrome": "152.0.7977.167",
+        "platform": "darwin",
+        "arch": "arm64",
+        "packaged": true
+      },
+      "sqlite": "3.53.4",
+      "driver": "13.0.3",
+      "launchNumbers": [
+        1,
+        2
+      ],
+      "samePersistenceToken": true,
+      "rendererAcknowledged": true,
+      "threadId": 1,
+      "schemaVersion": 2,
+      "journalMode": "wal",
+      "userDataKind": "app.getPath(userData): Application Support/reiPanel Storage Spike",
+      "nativeAddon": "better-sqlite3/prebuilds/darwin-arm64.node",
+      "checks": [
+        {
+          "name": "核心线程",
+          "passed": true,
+          "detail": "SQLite 在工作线程 1 中运行"
+        },
+        {
+          "name": "数据库配置",
+          "passed": true,
+          "detail": "WAL / foreign_keys=ON / synchronous=FULL / busy_timeout=2000ms"
+        },
+        {
+          "name": "顺序迁移与重复启动",
+          "passed": true,
+          "detail": "两个迁移执行后再次运行无变化"
+        },
+        {
+          "name": "迁移失败回滚",
+          "passed": true,
+          "detail": "故意失败的第三次迁移不留下新表或版本变化"
+        },
+        {
+          "name": "较新数据库保护",
+          "passed": true,
+          "detail": "拒绝旧代码打开较新的 schema，不执行降级"
+        },
+        {
+          "name": "读写与约束",
+          "passed": true,
+          "detail": "插入/读取/更新/删除；外键、唯一、CHECK 约束均拒绝非法写入"
+        },
+        {
+          "name": "事务回滚",
+          "passed": true,
+          "detail": "同一事务中后续失败，前面的写入也撤销"
+        },
+        {
+          "name": "关闭后重开持久化",
+          "passed": true,
+          "detail": "已保存验证计数 2；跨应用重启另由 smoke 脚本核对"
+        }
+      ]
+    }
+  ],
+  "notValidated": [
+    "Intel/x64 runtime",
+    "other macOS versions",
+    "Developer ID signing and notarization",
+    "other-machine distribution",
+    "production domain schema",
+    "power-loss durability",
+    "service lifecycle",
+    "performance under load"
+  ]
+}
