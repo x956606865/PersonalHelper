@@ -60,5 +60,11 @@ test('migration seven preserves version six content, rolls back failures and pro
     addAsset(69); assert.throws(() => own.run(id(4), id(69)), /ATTACHMENT_LIMIT/);
     assert.throws(() => db.prepare('DELETE FROM calendar_events WHERE id=?').run(id(4)), /FOREIGN KEY/);
     assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(2)), /FOREIGN KEY/);
+    db.prepare('INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,?,?,?)')
+      .run(id(70), '仅有关联日程的项目', 'other', now, now);
+    insertEvent.run(id(71), id(70), '日程独立外键保护', '2026-10-19', '2026-10-19', now, now);
+    assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(70)), /FOREIGN KEY/);
+    assert.equal(db.prepare('DELETE FROM calendar_events WHERE id=?').run(id(71)).changes, 1);
+    assert.equal(db.prepare('DELETE FROM projects WHERE id=?').run(id(70)).changes, 1);
   } finally { db.close(); }
 });
