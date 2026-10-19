@@ -5,6 +5,7 @@ import electron from 'electron';
 await build({ entryPoints: {
   'schedule-integration.test': 'tests/schedule-integration.test.ts', 'schedule-parity.test': 'tests/schedule-parity.test.ts',
   'schedule-store.test': 'tests/schedule-store.test.ts', 'schedule-schema.test': 'tests/schedule-schema.test.ts',
+  'schedule-parity-worker': 'tests/fixtures/schedule-parity-worker.ts',
   'calendar-event-integration.test': 'tests/calendar-event-integration.test.ts',
   'calendar-event-store.test': 'tests/calendar-event-store.test.ts',
   'calendar-event-images.test': 'tests/calendar-event-images.test.ts',

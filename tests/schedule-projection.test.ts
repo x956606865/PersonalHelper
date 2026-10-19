@@ -136,6 +136,19 @@ test('skipped civil day carries only date-only content and has an empty UTC wind
     [`event:${id(3)}:2011-12-30`, `task:${id(1)}:2011-12-30`]);
 });
 
+test('midnight rollback assigns disjoint parts of a civil date once and excludes the intervening date', () => {
+  const timeZone = 'America/Goose_Bay', startDate = '1987-10-24', endDate = '1987-10-25';
+  const source = sources({ events: [event(1, interval('1987-10-25T03:30:00.000Z', '1987-10-25T03:40:00.000Z')),
+    event(2, interval('1987-10-25T03:00:00.000Z', '1987-10-25T03:01:00.000Z')),
+    event(3, interval('1987-10-25T02:59:00.000Z', '1987-10-25T04:01:00.000Z'))] });
+  assert.deepEqual(scheduleUtcBounds({ startDate, endDate: startDate, timeZone }),
+    { startInstant: '1987-10-24T03:00:00.000Z', endInstant: '1987-10-25T04:00:00.000Z', empty: false });
+  assert.deepEqual(keys(calendar(source, { startDate, endDate, timeZone })),
+    [`event:${id(3)}:${startDate}`, `event:${id(1)}:${startDate}`, `event:${id(2)}:${endDate}`, `event:${id(3)}:${endDate}`]);
+  assert.deepEqual(today(source, { date: startDate, timeZone }).events.map((entry) => entry.event.id), [id(3), id(1)]);
+  assert.deepEqual(today(source, { date: endDate, timeZone }).events.map((entry) => entry.event.id), [id(2), id(3)]);
+});
+
 test('year boundaries never emit expanded civil dates or compare expanded years lexically; UTC candidates remain SQL-safe', () => {
   assert.deepEqual(scheduleUtcBounds({ startDate: '0001-01-01', endDate: '0001-01-01', timeZone: 'Etc/GMT-14' }),
     { startInstant: null, endInstant: '0001-01-01T10:00:00.000Z', empty: false });

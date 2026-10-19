@@ -7,6 +7,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { TaskStore } from '../src/core/task-store';
 import { ScheduleStore } from '../src/core/schedule-store';
+import { createMockWorkspaceClient } from '../src/mocks/workspace';
 import type { CoreChangeEvent } from '../src/core/project-resource-ports';
 import type { Result } from '../src/contracts/result';
 import type { TaskDate } from '../src/contracts/task-dates';
@@ -211,4 +212,36 @@ test('schedule validates strict inputs before opening a read transaction', (t) =
   const { store } = setup(t); store.close();
   assert.equal(error(store.schedule.calendar({ ...calendarQuery, endDate: '2027-01-01' })).code, 'VALIDATION_ERROR');
   assert.equal(error(store.schedule.today({ ...todayQuery, extra: true })).code, 'VALIDATION_ERROR');
+});
+
+test('SQLite and Mock retain rollback tasks, completions and achievements only on their actual local date', async (t) => {
+  const { store, clock } = setup(t);
+  const timeZone = 'America/Goose_Bay', date = '1987-10-24', next = '1987-10-25';
+  const instant = '1987-10-25T03:30:00.000Z'; clock(instant);
+  const open = take(store.create({ id: id(10), title: '回拨后的截止', due: timed(instant) }));
+  let completed = take(store.create({ id: id(11), title: '回拨后的完成' }));
+  completed = take(store.setCompleted({ id: completed.id, expectedRevision: completed.revision, completed: true }));
+  let goal = take(store.milestones.create({ id: id(30), title: '旧目标', projectId: id(1), targetDate: '1987-10-23' }));
+  goal = take(store.milestones.setAchieved({ id: goal.id, expectedRevision: goal.revision, achieved: true }));
+  const rollback = take(store.calendarEvents.create({ id: id(20), title: '回拨后', time: { kind: 'timed',
+    startInstant: instant, endInstant: '1987-10-25T03:40:00.000Z', timeZone: 'UTC' } }));
+  const firstMidnight = take(store.calendarEvents.create({ id: id(21), title: '第一次午夜', time: { kind: 'timed',
+    startInstant: '1987-10-25T03:00:00.000Z', endInstant: '1987-10-25T03:01:00.000Z', timeZone: 'UTC' } }));
+  const mock = createMockWorkspaceClient({ initialTasks: [open, completed], initialMilestones: [goal],
+    initialProjects: [take(store.getProject({ id: id(1) }))], initialCalendarEvents: [rollback, firstMidnight] });
+  for (const [queryDate, expectedEvents, expectedTasks, expectedCompleted, expectedGoals] of [
+    [date, [id(20)], [id(10)], [id(11)], [id(30)]], [next, [id(21)], [], [], []],
+  ] as const) {
+    const query = { date: queryDate, timeZone };
+    const today = take(store.schedule.today(query));
+    assert.deepEqual(today.events.map((entry) => entry.event.id), expectedEvents);
+    assert.deepEqual(today.todayTasks.map((entry) => entry.task.id), expectedTasks);
+    assert.deepEqual(today.completedTasks.map((entry) => entry.task.id), expectedCompleted);
+    assert.deepEqual(today.milestones.map((entry) => entry.milestone.id), expectedGoals);
+    assert.deepEqual(await mock.schedule.today(query), { ok: true, value: today });
+    const calendarQuery = { startDate: queryDate, endDate: queryDate, timeZone };
+    const entries = take(store.schedule.calendar(calendarQuery));
+    assert.deepEqual(entries.entries.filter((entry) => entry.kind === 'task').map((entry) => entry.task.id), expectedTasks);
+    assert.deepEqual(await mock.schedule.calendar(calendarQuery), { ok: true, value: entries });
+  }
 });

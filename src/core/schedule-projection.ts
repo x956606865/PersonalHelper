@@ -22,27 +22,53 @@ export function toScheduleMilestone(milestone: Milestone): ScheduleMilestone {
   const { taskIds: _taskIds, ...summary } = milestone;
   return summary;
 }
-interface DayWindow { date: string; start: Temporal.Instant; end: Temporal.Instant }
-function dayWindow(date: Temporal.PlainDate, zone: string): DayWindow {
-  return { date: date.toString(), start: date.toZonedDateTime(zone).toInstant(),
-    end: date.add({ days: 1 }).toZonedDateTime(zone).toInstant() };
+interface InstantRange { start: Temporal.Instant; end: Temporal.Instant }
+interface OffsetRange extends InstantRange { offsetNanoseconds: number }
+interface DayWindow { date: string; ranges: InstantRange[] }
+const earlier = (a: Temporal.Instant, b: Temporal.Instant) => Temporal.Instant.compare(a, b) <= 0 ? a : b;
+const later = (a: Temporal.Instant, b: Temporal.Instant) => Temporal.Instant.compare(a, b) >= 0 ? a : b;
+const utcMidnight = (date: Temporal.PlainDate) => date.toZonedDateTime('UTC').toInstant();
+
+function offsetRanges(start: Temporal.PlainDate, end: Temporal.PlainDate, zone: string): OffsetRange[] {
+  // Temporal offsets are strictly within ±24 hours, including historical second offsets.
+  let cursor = utcMidnight(start).subtract({ hours: 24 }).toZonedDateTimeISO(zone);
+  const limit = utcMidnight(end).add({ hours: 24 }), ranges: OffsetRange[] = [];
+  while (Temporal.Instant.compare(cursor.toInstant(), limit) < 0) {
+    const transition = cursor.getTimeZoneTransition('next');
+    const boundary = transition === null ? limit : earlier(transition.toInstant(), limit);
+    ranges.push({ start: cursor.toInstant(), end: boundary, offsetNanoseconds: cursor.offsetNanoseconds });
+    cursor = boundary.toZonedDateTimeISO(zone);
+  }
+  return ranges;
+}
+function civilRanges(start: Temporal.PlainDate, end: Temporal.PlainDate, offsets: OffsetRange[]): InstantRange[] {
+  const from = utcMidnight(start), until = utcMidnight(end), ranges: InstantRange[] = [];
+  for (const offset of offsets) {
+    const startInstant = later(offset.start, from.subtract({ nanoseconds: offset.offsetNanoseconds }));
+    const endInstant = earlier(offset.end, until.subtract({ nanoseconds: offset.offsetNanoseconds }));
+    if (Temporal.Instant.compare(startInstant, endInstant) < 0) ranges.push({ start: startInstant, end: endInstant });
+  }
+  return ranges;
 }
 const validYear = (date: Temporal.PlainDate) => date.year >= 1 && date.year <= 9999;
 const sqlInstant = (instant: Temporal.Instant): string | null => validYear(instant.toZonedDateTimeISO('UTC').toPlainDate())
   ? instant.toString({ fractionalSecondDigits: 3 }) : null;
-/** UTC [startInstant, endInstant) candidates. Null means unbounded within the stored 0001–9999 range.
- * A wholly skipped civil window has empty=true. Never pass expanded-year strings to SQLite comparisons. */
+/** Enclosing UTC candidates; civil days can be disjoint after a midnight rollback.
+ * Null is unbounded within stored years 0001–9999; empty marks a wholly skipped window. */
 export function scheduleUtcBounds(query: { startDate: string; endDate: string; timeZone: string }): {
   startInstant: string | null; endInstant: string | null; empty: boolean;
 } {
-  const start = Temporal.PlainDate.from(query.startDate).toZonedDateTime(query.timeZone).toInstant();
-  const end = Temporal.PlainDate.from(query.endDate).add({ days: 1 }).toZonedDateTime(query.timeZone).toInstant();
-  return { startInstant: sqlInstant(start), endInstant: sqlInstant(end), empty: Temporal.Instant.compare(start, end) >= 0 };
+  const first = Temporal.PlainDate.from(query.startDate), after = Temporal.PlainDate.from(query.endDate).add({ days: 1 });
+  const ranges = civilRanges(first, after, offsetRanges(first, after, query.timeZone));
+  const start = ranges[0]?.start ?? first.toZonedDateTime(query.timeZone).toInstant();
+  const end = ranges.at(-1)?.end ?? after.toZonedDateTime(query.timeZone).toInstant();
+  return { startInstant: sqlInstant(start), endInstant: sqlInstant(end), empty: ranges.length === 0 };
 }
 function dateWindows(query: CalendarQuery): DayWindow[] {
-  const end = Temporal.PlainDate.from(query.endDate), windows: DayWindow[] = [];
-  for (let day = Temporal.PlainDate.from(query.startDate); Temporal.PlainDate.compare(day, end) <= 0; day = day.add({ days: 1 }))
-    windows.push(dayWindow(day, query.timeZone));
+  const first = Temporal.PlainDate.from(query.startDate), after = Temporal.PlainDate.from(query.endDate).add({ days: 1 });
+  const offsets = offsetRanges(first, after, query.timeZone), windows: DayWindow[] = [];
+  for (let day = first; Temporal.PlainDate.compare(day, after) < 0; day = day.add({ days: 1 }))
+    windows.push({ date: day.toString(), ranges: civilRanges(day, day.add({ days: 1 }), offsets) });
   return windows;
 }
 interface DatedRole { role: 'planned' | 'due'; date: Temporal.PlainDate; instant: Temporal.Instant | null }
@@ -89,10 +115,15 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
     const start = event.time.kind === 'timed' ? Temporal.Instant.from(event.time.startInstant) : null;
     const end = event.time.kind === 'timed' ? Temporal.Instant.from(event.time.endInstant) : null;
     for (const window of windows) {
-      if (event.time.kind === 'all-day' ? window.date < event.time.startDate || window.date > event.time.endDate
-        : Temporal.Instant.compare(window.start, window.end) >= 0 || Temporal.Instant.compare(start!, window.end) >= 0
-          || Temporal.Instant.compare(end!, window.start) <= 0) continue;
-      const time = start === null ? null : Temporal.Instant.compare(start, window.start) >= 0 ? start : window.start;
+      let time: Temporal.Instant | null = null;
+      if (event.time.kind === 'all-day') {
+        if (window.date < event.time.startDate || window.date > event.time.endDate) continue;
+      } else {
+        const overlap = window.ranges.find((range) => Temporal.Instant.compare(start!, range.end) < 0
+          && Temporal.Instant.compare(end!, range.start) > 0);
+        if (!overlap) continue;
+        time = later(start!, overlap.start);
+      }
       add({ kind: 'event', key: `event:${event.id}:${window.date}`, date: window.date, project, event }, time, event.id);
     }
   }

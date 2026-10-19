@@ -17,7 +17,7 @@ import type { Result } from '../src/contracts/result';
 import type { ScheduleChangedEvent, TodayTaskEntry } from '../src/contracts/schedule';
 
 const id = (n: number) => `98000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const date = new Date().toISOString().slice(0, 10), timeZone = 'UTC';
+const now = '2026-10-19T12:00:00.000Z', date = now.slice(0, 10), timeZone = 'UTC';
 const previous = Temporal.PlainDate.from(date).subtract({ days: 1 }).toString();
 const next = Temporal.PlainDate.from(date).add({ days: 1 }).toString();
 const query = { date, timeZone }, calendar = { startDate: date, endDate: date, timeZone };
@@ -26,12 +26,12 @@ const take = <T>(result: Result<T>): T => { assert.ok(result.ok, JSON.stringify(
 const taskIds = (entries: TodayTaskEntry[]) => entries.map((entry) => entry.task.id).sort();
 type Clients = Pick<WorkspaceClient, 'schedule' | 'tasks' | 'projects' | 'calendarEvents' | 'milestones'>;
 async function make(t: TestContext, backend: 'Mock' | 'Worker'): Promise<Clients> {
-  if (backend === 'Mock') return createMockWorkspaceClient();
+  if (backend === 'Mock') return createMockWorkspaceClient({ now: () => now, timeZone: () => timeZone });
   const root = await mkdtemp(path.join(os.tmpdir(), 'reipanel-schedule-parity-'));
   const listeners = new Set<(event: unknown) => void>();
   const emit = (event: unknown) => { for (const listener of listeners) listener(event); };
   const onChanged = (listener: (event: unknown) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-  const core = new TaskCore({ workerPath: path.join(__dirname, 'tasks-worker.cjs'), databasePath: path.join(root, 'data.sqlite'),
+  const core = new TaskCore({ workerPath: path.join(__dirname, 'schedule-parity-worker.cjs'), databasePath: path.join(root, 'data.sqlite'),
     onChanged: emit, onOrganizationChanged: emit, onResourceChanged: emit });
   t.after(async () => { await core.close(); await rm(root, { recursive: true, force: true }); });
   take(await core.info());
@@ -65,6 +65,7 @@ for (const backend of ['Mock', 'Worker'] as const) {
     take(await c.tasks.create({ id: id(13), title: '无日期' }));
     let completed = take(await c.tasks.create({ id: id(14), title: '无日期完成', projectId: project.id }));
     completed = take(await c.tasks.setCompleted({ id: completed.id, expectedRevision: completed.revision, completed: true }));
+    assert.equal(completed.completedAt, now);
     let futureDone = take(await c.tasks.create({ id: id(15), title: '提前完成', planned: day(next) }));
     futureDone = take(await c.tasks.setCompleted({ id: futureDone.id, expectedRevision: futureDone.revision, completed: true }));
     take(await c.calendarEvents.create({ id: id(20), title: '两天全天', projectId: project.id,
