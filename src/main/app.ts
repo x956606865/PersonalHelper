@@ -11,6 +11,7 @@ import { organizationChannels, organizationOperationSchema } from '../contracts/
 import { milestoneChannels, milestoneOperationSchema } from '../contracts/milestones-wire';
 import { projectContentChannels, projectContentOperationSchema } from '../contracts/project-content-wire';
 import { calendarEventsChannels, calendarEventsOperationSchema } from '../contracts/calendar-events-wire';
+import { scheduleChannels, scheduleOperationSchema } from '../contracts/schedule-wire';
 
 import { ATTACHMENT_SCHEME, TaskNotesHost } from './task-notes-host';
 import { NOTE_FIXTURE_PNG_BASE64 } from '../mocks/task-notes-fixtures';
@@ -181,6 +182,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(milestoneChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
         return core?.request(operation, args[0]) ?? unavailable();
+      });
+    }
+    for (const operation of scheduleOperationSchema.options) {
+      ipcMain.handle(scheduleChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(`schedule.${operation}`, args[0]) ?? unavailable();
       });
     }
     for (const operation of taskOperationSchema.options) {

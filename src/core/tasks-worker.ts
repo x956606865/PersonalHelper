@@ -33,6 +33,8 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'schedule.calendar': return store.schedule.calendar(input);
+        case 'schedule.today': return store.schedule.today(input);
         case 'calendarEvents.create': return calendar.create(input);
         case 'calendarEvents.get': return calendar.get(input);
         case 'calendarEvents.list': return calendar.list(input);

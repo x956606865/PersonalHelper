@@ -20,6 +20,8 @@ import { documentChangedEventSchema } from './project-content';
 import { calendarEventChangedEventSchema } from './calendar-events';
 import { calendarEventsCoreOperationSchema, parseCalendarEventsCoreReply, validateCalendarEventsCoreInput } from './calendar-events-wire';
 import type { CalendarEventsCoreOperation, CalendarEventsCoreReply } from './calendar-events-wire';
+import { scheduleCoreOperationSchema, parseScheduleCoreReply, validateScheduleCoreInput } from './schedule-wire';
+import type { ScheduleCoreOperation, ScheduleReply } from './schedule-wire';
 export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
@@ -73,13 +75,15 @@ export function interrupted(operation: TaskOperation): TaskReply {
     : unavailable();
 }
 
-export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation;
-export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply, { ok: true }>['value']>;
+export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation;
+export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply, { ok: true }>['value']>;
 export const coreOperationSchema = z.enum([...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
-  ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options]);
+  ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options, ...scheduleCoreOperationSchema.options]);
 const isTaskOperation = (operation: CoreOperation): operation is TaskOperation => taskOperationSchema.safeParse(operation).success;
 export function validateCoreInput(operation: CoreOperation, input: unknown): Result<unknown> {
   if (isTaskOperation(operation)) return validateTaskInput(operation, input);
+  const schedule = scheduleCoreOperationSchema.safeParse(operation);
+  if (schedule.success) return validateScheduleCoreInput(schedule.data, input);
   const milestones = milestoneOperationSchema.safeParse(operation);
   if (milestones.success) return validateMilestoneInput(milestones.data, input);
   const content = projectContentCoreOperationSchema.safeParse(operation);
@@ -91,6 +95,8 @@ export function validateCoreInput(operation: CoreOperation, input: unknown): Res
 }
 export function parseCoreReply(operation: CoreOperation, input: unknown): CoreReply | undefined {
   if (isTaskOperation(operation)) return parseTaskReply(operation, input);
+  const schedule = scheduleCoreOperationSchema.safeParse(operation);
+  if (schedule.success) return parseScheduleCoreReply(schedule.data, input);
   const milestones = milestoneOperationSchema.safeParse(operation);
   if (milestones.success) return parseMilestoneReply(milestones.data, input);
   const content = projectContentCoreOperationSchema.safeParse(operation);
@@ -103,6 +109,7 @@ export function parseCoreReply(operation: CoreOperation, input: unknown): CoreRe
 export function interruptedCore(operation: CoreOperation): CoreReply {
   const read = operation === 'get' || operation === 'list' || operation.endsWith('.get') || operation.endsWith('.list')
     || operation.endsWith('.resolveFile') || operation === 'projects.getOverview'
+    || operation === 'schedule.calendar' || operation === 'schedule.today'
     || operation === 'projectContent.getNote' || operation === 'projectContent.getDocument' || operation === 'projectContent.listDocuments';
   return read ? unavailable() : { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown',
     message: '未能确认保存结果，请按原 ID 重新读取，不要直接重发。' } };

@@ -1,6 +1,7 @@
 import type { ProjectContentClient } from './project-content';
 import type { MilestonesClient } from './milestones';
 import type { CalendarEventsClient } from './calendar-events';
+import type { ScheduleClient } from './schedule';
 import type { DiagnosticsClient } from './diagnostics';
 import type { TaskNotesClient } from './task-notes';
 import type { TasksClient } from './tasks';
@@ -11,6 +12,6 @@ import type { ProjectsClient, TaskListsClient } from './organization';
 
 export type ReiPanelBridge =
   | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
-  | { mode: 'tasks'; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; taskLists: TaskListsClient;
+  | { mode: 'tasks'; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; taskLists: TaskListsClient;
       core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
 declare global { interface Window { reiPanel: ReiPanelBridge } }

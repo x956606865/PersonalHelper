@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { createProjectContentClient } from '../client/project-content-client';
 import { createMilestonesClient } from '../client/milestones-client';
 import { createCalendarEventsClient } from '../client/calendar-events-client';
+import { createScheduleClient } from '../client/schedule-client';
+import { scheduleChannels } from '../contracts/schedule-wire';
 import { calendarEventsChannels } from '../contracts/calendar-events-wire';
 import { projectContentChannels } from '../contracts/project-content-wire';
 import { milestoneChannels } from '../contracts/milestones-wire';
@@ -38,6 +40,14 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  schedule: createScheduleClient({
+    invoke: (operation, input) => ipcRenderer.invoke(scheduleChannels[operation], input),
+    onChanged: (listener) => {
+      const unsubscribe = [taskChannels.changed, organizationChannels.projectChanged,
+        calendarEventsChannels.changed, milestoneChannels.changed].map((channel) => onChanged(channel, listener));
+      return () => { unsubscribe.forEach((off) => off()); };
+    },
+  }),
   calendarEvents: createCalendarEventsClient({
     invoke: (operation, input) => ipcRenderer.invoke(calendarEventsChannels[operation], input),
     onChanged: (listener) => onChanged(calendarEventsChannels.changed, listener),
