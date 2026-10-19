@@ -13,7 +13,7 @@ test('migration six preserves old notes and enforces project resource ownership'
     db.prepare('INSERT INTO tasks(id,title,created_at,updated_at) VALUES(?,?,?,?)').run(id(1), '父任务', now, now);
     db.prepare('INSERT INTO task_notes(task_id,markdown) VALUES(?,?)').run(id(1), '旧备注');
     migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 6);
+    assert.equal(db.pragma('user_version', { simple: true }), taskMigrations.length);
     assert.deepEqual(db.prepare('SELECT markdown FROM task_notes').get(), { markdown: '旧备注' });
     const project = db.prepare('INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,?,?,?)');
     project.run(id(2), '项目', 'other', now, now); project.run(id(3), '另一项目', 'other', now, now);

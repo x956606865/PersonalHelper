@@ -7,6 +7,7 @@ import { ProjectContentStore } from './project-content-store';
 import { MilestoneStore } from './milestone-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
+import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
 import type { MilestoneChangedEvent, ProjectOverview } from '../contracts/milestones';
 import { migrateTaskDatabase, taskMigrations } from './task-migrations';
 import { success, validate } from '../contracts/result';
@@ -29,7 +30,7 @@ import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, current
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
 type ChangeEvent = CoreChangeEvent;
-type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent;
 
 interface TaskRow {
   id: string; title: string; revision: number; project_id: string | null;

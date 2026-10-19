@@ -6,8 +6,8 @@ await build({ entryPoints: ['src/client/project-content-client.ts', 'src/client/
   'src/mocks/recurrence-fixtures.ts', 'src/examples/recurrence-client.ts', 'src/client/organization-client.ts', 'src/client/tasks-client.ts', 'src/mocks/subtask-fixtures.ts', 'src/examples/subtasks-client.ts', 'src/examples/task-client.ts', 'src/examples/organization-client.ts'], outdir: '.cache/contracts/browser',
   bundle: true, platform: 'browser', format: 'esm', target: 'es2022' });
 console.log('Browser bundle check passed (contracts, Mock and example).');
-await build({ entryPoints: ['tests/task-contract.test.ts', 'tests/project-resource-contract.test.ts'], outdir: '.cache/contracts', outExtension: { '.js': '.cjs' },
+await build({ entryPoints: ['tests/calendar-event-contract.test.ts', 'tests/task-contract.test.ts', 'tests/project-resource-contract.test.ts'], outdir: '.cache/contracts', outExtension: { '.js': '.cjs' },
   bundle: true, platform: 'node', format: 'cjs', target: 'node22' });
-const child = spawn(process.execPath, ['--test', '.cache/contracts/task-contract.test.cjs', '.cache/contracts/project-resource-contract.test.cjs'], { stdio: 'inherit' });
+const child = spawn(process.execPath, ['--test', '.cache/contracts/calendar-event-contract.test.cjs', '.cache/contracts/task-contract.test.cjs', '.cache/contracts/project-resource-contract.test.cjs'], { stdio: 'inherit' });
 child.once('error', (error) => { console.error(error); process.exitCode = 1; });
 child.once('exit', (code) => { process.exitCode = code ?? 1; });

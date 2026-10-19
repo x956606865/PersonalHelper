@@ -21,6 +21,10 @@ export type TaskError =
   | (Rejected & { code: 'DOCUMENT_CONFLICT'; documentId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'MILESTONE_NOT_FOUND' | 'MILESTONE_ALREADY_EXISTS'; milestoneId: string })
   | (Rejected & { code: 'MILESTONE_CONFLICT'; milestoneId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'CALENDAR_EVENT_NOT_FOUND' | 'CALENDAR_EVENT_ALREADY_EXISTS'; eventId: string })
+  | (Rejected & { code: 'CALENDAR_EVENT_CONFLICT'; eventId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'CALENDAR_IMAGE_NOT_FOUND' | 'CALENDAR_IMAGE_ALREADY_EXISTS'; eventId: string; imageId: string })
+  | (Rejected & { code: 'CALENDAR_IMAGE_LIMIT'; eventId: string })
   | (Rejected & { code: 'NOT_FOUND'; taskId: string })
   | (Rejected & { code: 'ALREADY_EXISTS'; taskId: string })
   | (Rejected & { code: 'SUBTASK_NOT_FOUND' | 'SUBTASK_ALREADY_EXISTS'; taskId: string; subtaskId: string })
@@ -61,6 +65,12 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
   z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_ALREADY_EXISTS'), milestoneId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_CONFLICT'), milestoneId: taskIdSchema,
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_NOT_FOUND'), eventId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_ALREADY_EXISTS'), eventId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_CONFLICT'), eventId: taskIdSchema, expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_IMAGE_NOT_FOUND'), eventId: taskIdSchema, imageId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_IMAGE_ALREADY_EXISTS'), eventId: taskIdSchema, imageId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_IMAGE_LIMIT'), eventId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('NOT_FOUND'), taskId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('ALREADY_EXISTS'), taskId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SUBTASK_NOT_FOUND'), taskId: taskIdSchema, subtaskId: taskIdSchema }),

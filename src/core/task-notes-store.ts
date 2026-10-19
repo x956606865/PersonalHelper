@@ -119,7 +119,8 @@ export class TaskNotesStore {
       const statement = this.db.prepare(`UPDATE assets SET state = 'deleting' WHERE state <> 'deleting'
         AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM project_note_attachments WHERE asset_id = assets.id)
-        AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)${filter}`);
+        AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM calendar_event_images WHERE asset_id = assets.id)${filter}`);
       if (recovery === 'startup') statement.run(); else statement.run(recovery.attachmentId);
       return candidates();
     });
@@ -130,7 +131,8 @@ export class TaskNotesStore {
       this.db.prepare(`DELETE FROM assets WHERE id = ? AND state = 'deleting'
         AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM project_note_attachments WHERE asset_id = assets.id)
-        AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)`).run(id);
+        AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM calendar_event_images WHERE asset_id = assets.id)`).run(id);
       return success(true);
     });
   }
