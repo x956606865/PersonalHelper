@@ -1,7 +1,7 @@
 # 核心架构设计草案
 
-更新日期：2026-10-20
-状态：Electron + React + TypeScript 已确认；宿主／preload／Worker／SQLite 已用于[任务、项目、日程、聚合与节假日核心](holidays-core.md)，并通过双窗口与重启验证。下述其他业务模块仍为设计，存储细节见[数据存储设计](data-storage.md)。
+更新日期：2026-10-21
+状态：Electron + React + TypeScript 已确认；宿主／preload／Worker／SQLite 已用于[任务、项目、日程、排序与 env 核心](env-core.md)，并通过双窗口与重启验证。下述其他业务模块仍为设计，存储细节见[数据存储设计](data-storage.md)。
 
 ## 1. 决策与目标
 
@@ -101,7 +101,7 @@ src/
 
 ## 5. UI 与核心通信
 
-当前已实现 `window.reiPanel.tasks`、`taskNotes`、`projects`、`taskLists`、`projectContent`、`milestones`、`calendarEvents`、`schedule`、`holidays`，签名见 [F-T01](features/todo-basics.md)、[F-T06](features/todo-completion.md)、[F-T03](features/todo-subtasks.md)、[F-T02](features/todo-organization.md)、[F-P01](features/project-lifecycle.md)、[项目资源四份对接文档](project-resources-core.md)、[手动日程](features/calendar-events.md)及[节假日与聚合接入](holidays-core.md)。env 等其他模块仍按此方式组织，具体名称和签名尚未实现。
+当前已实现 `window.reiPanel.tasks`、`taskNotes`、`projects`、`taskLists`、`projectContent`、`milestones`、`calendarEvents`、`schedule`、`holidays`、`todayOrdering`、`env`，签名见 [F-T01](features/todo-basics.md)、[F-T06](features/todo-completion.md)、[F-T03](features/todo-subtasks.md)、[F-T02](features/todo-organization.md)、[F-P01](features/project-lifecycle.md)、[项目资源四份对接文档](project-resources-core.md)、[手动日程](features/calendar-events.md)及[节假日与聚合接入](holidays-core.md)。[env 五项接口](env-core.md)与[今日排序](features/today-ordering.md)也已实现；本地服务和来源模块仍待交付。
 
 一次普通操作的路径：UI 调用客户端 → preload 使用异步 IPC → 主进程核对发送窗口／能力和输入 → 核心工作线程验证并执行 → 返回类型明确的结果 → UI 更新展示。禁止把原始 `ipcRenderer`、任意 channel、SQL 或通用文件执行器暴露给页面。[Electron 上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[安全建议](https://www.electronjs.org/docs/latest/tutorial/security)。
 
@@ -185,7 +185,7 @@ UI 团队可以独立选择样式、组件和动画库，但涉及业务语义�
 | 1. 最小技术验证（已完成） | Electron 44.9.0／better-sqlite3 13.0.3，TypeScript 宿主、preload、核心线程和 React 诊断页 | 本机 arm64 干净安装流程、线程内读写、重开持久化、事务／约束、迁移和 `.app`／Finder 验证通过；见[实际结果](storage-spike.md) |
 | 2. 基础契约与数据模型（已完成） | 普通独立任务 0.1.0 契约、错误／ID／日期规则、初始 SQL、Mock、夹具与示例；三项日期边界已确认 | 类型检查、12 项契约测试和 7 组真实 SQLite 检查通过；完整[对接与验证](task-foundation.md) |
 | 3. 第一个核心子集（已完成） | 独立普通任务创建、编辑、读取、完成／撤销，真实迁移、事务保存和桌面事件 | `window.reiPanel.tasks` 可用，12 项核心测试、开发／打包双窗口与重启验证通过；[完整说明](task-core.md)，正式产品 UI 未实现 |
-| 4. 逐项扩展（组织、子任务、重复、备注、项目资源及手动日程已完成） | 项目／清单／Inbox、子任务、重复推进与撤销已实现；备注附件、项目资源与手动日程也已实现；今日／日历三来源查询已实现，后续处理外部来源；env、服务另行细化 | [组织交付](task-organization-core.md)、[子任务交付](task-subtasks-core.md)与[重复交付](task-recurrence-core.md)已验证，其余每项继续按功能索引交付；具体顺序可调整 |
+| 4. 逐项扩展（组织、子任务、重复、备注、项目资源及手动日程已完成） | 项目／清单／Inbox、子任务、重复推进与撤销已实现；备注附件、项目资源与手动日程也已实现；今日／日历三来源查询已实现，后续处理外部来源；env 已完成五项核心交付，服务另行细化 | [组织交付](task-organization-core.md)、[子任务交付](task-subtasks-core.md)与[重复交付](task-recurrence-core.md)已验证，其余每项继续按功能索引交付；具体顺序可调整 |
 
 第一步只回答技术链路能否在目标 Mac 上安装、运行和分发，不制作正式产品 UI，不接入真实项目 env、附件、来源账号或服务。使用独立的验证数据目录与临时数据，不影响用户日常内容。
 
@@ -200,10 +200,20 @@ Holidays 0.1.0 在核心线程中保存年度快照，固定从 holiday-cn 年�
 
 网络最多读取 1 MiB、总期限 5 秒、禁止重定向，年度结构和日期范围校验通过后才短事务替换。并发同年合并；失败保留内容并更新检查状态。Schedule 0.2.0 在同一个读事务中读取来源摘要及节假日缓存，Today 必带当天信息，Calendar 由 holiday 类型控制独立元数据；项目归档和筛选不隐藏全局日期事实。
 
-退出先停止新请求，中止并等待刷新、排空附件队列，再关闭 SQLite 和消息端口，最后结束该 Worker，避免 HTTP 连接使线程滞留。Worker 内的 process.exit 只结束当前线程，主进程仍负责应用退出。[Node Worker 生命周期](https://nodejs.org/download/release/v24.20.0/docs/api/worker_threads.html)。完整字段、未知年度及正式 UI 的边界见[节假日对接](features/holidays.md)。
+退出先停止新请求，中止并等待刷新、停止 env 观察并排空 env 与附件队列，再关闭 SQLite 和消息端口，最后结束该 Worker，避免 HTTP 连接使线程滞留。Worker 内的 process.exit 只结束当前线程，主进程仍负责应用退出。[Node Worker 生命周期](https://nodejs.org/download/release/v24.20.0/docs/api/worker_threads.html)。完整字段、未知年度及正式 UI 的边界见[节假日对接](features/holidays.md)。
 
 ## 重复日程聚合
 
 CalendarEvents 0.2.0 的每个系列保留稳定 calendar_events 根、单一 revision 与物理图片池。schema 10 保存有序段及稀疏例外 JSON，并用关系表维护所有保留项目的 FK。纯浏览器引擎由 SQLite/Mock 共用；Worker 与主进程按请求目标校验回复身份，图片 target 跨检查、复制、发布完整传递。
 
 Schedule 0.3.0 在同一读事务获取普通来源、全部系列和所需缓存年，展开后按实际项目/时间筛选。移动例外独立收集，条目键包含不可变原位置，Today 按实例去重。读取不联网、不物化、不增加 revision；缺工作日前缀和日期越界作为覆盖状态，年度失效触发重查。完整语义及证据见 [F-C02](features/calendar-recurrence.md)和[报告](calendar-event-recurrence-core.md)。
+
+## env 接入的已实现边界
+
+Env 0.1.0 使用独立 EnvCoordinator，所有 env 查询、观察、配置／偏好修改、应用与恢复经过同一异步队列。EnvStore 复用 TaskStore 唯一连接完成短事务，EnvFiles 执行文件 I/O；数据库事务不跨 await。项目归档保留所有 env 数据并允许显式操作。
+
+Main 的原生选择结果换成窗口绑定、一次使用的 selectionId；renderer 后续只用 targetId，不能在 commit 中指定任意路径。原始文件独立保存在 env-originals，不进入 assets 的所有者清理。纯语法／合并代码为浏览器 Mock 和真实核心共用。
+
+prepare 只返回预览，commit 先持久化意图再发布文件；getOperation 同时返回历史结果和当前内容比较。超时、断连和进程终止不自动重发；重启不会恢复写目标。客户端 controller 以代次隔离迟到回复，分开保存写结果与读取失败。跨窗口事件仅含 ID、revision、reason，正文通过显式读取获得。
+
+macOS 目录监听在本机 Electron 测试中漏通知并阻塞 close，因此采用一秒定时提示、队列合并重读，显式暴露 observationDegraded。焦点、入口与写前检查不依赖该提示。关闭先停止观察源及新请求，再 drain 队列；原有超时终止边界由持久收据处理。完整规则、故障证明与限制见[env 交付](env-core.md)。

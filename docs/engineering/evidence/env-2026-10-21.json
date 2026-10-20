@@ -1,0 +1,533 @@
+{
+  "date": "2026-10-21",
+  "applicationVersion": "0.0.14",
+  "envContractVersion": "0.1.0",
+  "schemaVersion": 12,
+  "scope": "F-E01–F-E05 core, Mock, IPC and frontend handoff; formal UI not implemented",
+  "plan": "docs/plans/2026-10-20-2228-feat-project-env-management-plan.md",
+  "productionCommit": "e55d9e7",
+  "verification": {
+    "typecheck": "passed",
+    "lint": "not configured",
+    "contracts": {
+      "passed": 314,
+      "log": "/tmp/reipanel-env-complete-contracts.log",
+      "browserBundle": "passed",
+      "clientFlowPassed": 44
+    },
+    "core": {
+      "passed": 328,
+      "log": "/tmp/reipanel-env-review-core.log"
+    },
+    "schema": {
+      "passed": 3,
+      "detail": "2 env migration tests plus legacy task-schema entry containing 7 constraint groups",
+      "log": "/tmp/reipanel-env-schema-final.log"
+    },
+    "example": "npm run example:env passed; metadata-only output",
+    "package": "npm run package passed",
+    "storageSmokeDevelopment": {
+      "passed": true,
+      "checksPerLaunch": 8,
+      "launches": [
+        1,
+        2
+      ],
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.spike-data/development-iU1au1",
+      "log": "/tmp/reipanel-env-storage-development.log"
+    },
+    "storageSmokePackaged": {
+      "passed": true,
+      "checksPerLaunch": 8,
+      "launches": [
+        1,
+        2
+      ],
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.spike-data/packaged-Aq1uU8",
+      "log": "/tmp/reipanel-env-storage-packaged.log"
+    },
+    "typecheckLog": "/tmp/reipanel-env-complete-typecheck.log",
+    "packageLog": "/tmp/reipanel-env-complete-package.log",
+    "handoffs": {
+      "files": 5,
+      "sectionsEach": 12,
+      "links": "all changed Markdown local links resolve",
+      "examples": "all five section 9 TypeScript snippets browser-bundled and executed against synthetic Mock"
+    }
+  },
+  "desktop": {
+    "development": {
+      "passed": true,
+      "packaged": false,
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 82
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": false,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-HIM6Us"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-HIM6Us",
+      "envEvidence": {
+        "nativeSelection": false,
+        "originalByteLength": 35,
+        "originalDigest": "a21ff783c3fdd7b4af634a731bfdc6375253a16b7c23924b7e4278e4e53079b0",
+        "unknownTargetPreserved": true,
+        "launches": [
+          {
+            "run": 1,
+            "checks": {
+              "observer": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: observer reads registered target and original configuration",
+                "env: ordered multi-config application requires manual conflict choice",
+                "env: manual source choice prepares without modifying the target",
+                "env: observer stale configuration revision is rejected",
+                "env: configuration and preference changes invalidate prepared writes",
+                "env: observer stale global preference revision is rejected",
+                "env: observer sees full replacement remove target-only keys",
+                "env: external import adds a configuration and preserves first original",
+                "env: observer queries the committed receipt after reply loss",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: unknown receipt remains unchanged after normal-target writes"
+              ],
+              "driver": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: desktop chooser grants an existing local target",
+                "env: registration captures first original before configurations change",
+                "env: global preference respects explicit configuration order",
+                "env: apply fully replaces the local file",
+                "env: external file edit is observed before import",
+                "env: external import creates an additional configuration",
+                "env: lost successful commit reply carries the operation ID",
+                "env: query reconciles lost reply without resubmitting the write",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: unknown receipt remains unchanged after normal-target writes"
+              ]
+            }
+          },
+          {
+            "run": 2,
+            "checks": {
+              "observer": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: saved environment state survives full process restart"
+              ],
+              "driver": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: saved environment state survives full process restart",
+                "env: same client controller prepares restore over real IPC",
+                "env: restart restore recognizes exact original as a no-op",
+                "env: same client controller queries its receipt over real IPC"
+              ]
+            }
+          }
+        ]
+      },
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "log": "/tmp/reipanel-env-complete-dev.log",
+      "existingTaskProjectCalendarScheduleHolidayOrderingChecks": "passed by desktop runner"
+    },
+    "packaged": {
+      "passed": true,
+      "packaged": true,
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 82
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-yqKvkh"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-yqKvkh",
+      "envEvidence": {
+        "nativeSelection": false,
+        "originalByteLength": 35,
+        "originalDigest": "a21ff783c3fdd7b4af634a731bfdc6375253a16b7c23924b7e4278e4e53079b0",
+        "unknownTargetPreserved": true,
+        "launches": [
+          {
+            "run": 1,
+            "checks": {
+              "observer": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: observer reads registered target and original configuration",
+                "env: ordered multi-config application requires manual conflict choice",
+                "env: manual source choice prepares without modifying the target",
+                "env: observer stale configuration revision is rejected",
+                "env: configuration and preference changes invalidate prepared writes",
+                "env: observer stale global preference revision is rejected",
+                "env: observer sees full replacement remove target-only keys",
+                "env: external import adds a configuration and preserves first original",
+                "env: observer queries the committed receipt after reply loss",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: unknown receipt remains unchanged after normal-target writes"
+              ],
+              "driver": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: desktop chooser grants an existing local target",
+                "env: registration captures first original before configurations change",
+                "env: global preference respects explicit configuration order",
+                "env: apply fully replaces the local file",
+                "env: external file edit is observed before import",
+                "env: external import creates an additional configuration",
+                "env: lost successful commit reply carries the operation ID",
+                "env: query reconciles lost reply without resubmitting the write",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: unknown receipt remains unchanged after normal-target writes"
+              ]
+            }
+          },
+          {
+            "run": 2,
+            "checks": {
+              "observer": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: saved environment state survives full process restart"
+              ],
+              "driver": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: saved environment state survives full process restart",
+                "env: same client controller prepares restore over real IPC",
+                "env: restart restore recognizes exact original as a no-op",
+                "env: same client controller queries its receipt over real IPC"
+              ]
+            }
+          }
+        ]
+      },
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "log": "/tmp/reipanel-env-complete-packaged.log",
+      "existingTaskProjectCalendarScheduleHolidayOrderingChecks": "passed by desktop runner"
+    },
+    "nativeSelection": "macOS open panel displayed generated packaged-n4Sw6f-env-target; selected its row and Open; both launches passed",
+    "nativeSelectionProof": {
+      "passed": true,
+      "packaged": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 80
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-n4Sw6f"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-n4Sw6f",
+      "envEvidence": {
+        "nativeSelection": true,
+        "originalByteLength": 35,
+        "originalDigest": "a21ff783c3fdd7b4af634a731bfdc6375253a16b7c23924b7e4278e4e53079b0",
+        "unknownTargetPreserved": true,
+        "launches": [
+          {
+            "run": 1,
+            "checks": {
+              "observer": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: observer reads registered target and original configuration",
+                "env: ordered multi-config application requires manual conflict choice",
+                "env: manual source choice prepares without modifying the target",
+                "env: observer stale configuration revision is rejected",
+                "env: configuration and preference changes invalidate prepared writes",
+                "env: observer stale global preference revision is rejected",
+                "env: observer sees full replacement remove target-only keys",
+                "env: external import adds a configuration and preserves first original",
+                "env: observer queries the committed receipt after reply loss",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: unknown receipt remains unchanged after normal-target writes"
+              ],
+              "driver": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: desktop chooser grants an existing local target",
+                "env: registration captures first original before configurations change",
+                "env: global preference respects explicit configuration order",
+                "env: apply fully replaces the local file",
+                "env: external file edit is observed before import",
+                "env: external import creates an additional configuration",
+                "env: lost successful commit reply carries the operation ID",
+                "env: query reconciles lost reply without resubmitting the write",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: unknown receipt remains unchanged after normal-target writes"
+              ]
+            }
+          },
+          {
+            "run": 2,
+            "checks": {
+              "observer": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: saved environment state survives full process restart"
+              ],
+              "driver": [
+                "env: public contract version is 0.1.0",
+                "env: persisted unknown receipt stays unknown and query-only",
+                "env: first original and exact BOM CRLF contents remain recoverable",
+                "env: original, edited and imported configurations remain separate",
+                "env: global ordered overwrite preference persists",
+                "env: known operation receipts remain committed after later file changes",
+                "env: saved environment state survives full process restart",
+                "env: restart restore recognizes exact original as a no-op"
+              ]
+            }
+          }
+        ]
+      },
+      "log": "/tmp/reipanel-env-packaged-desktop.log",
+      "existingTaskProjectCalendarScheduleHolidayOrderingChecks": "passed by desktop runner",
+      "productionCommit": "de9c4ed"
+    }
+  },
+  "proof": {
+    "publicationFaults": [
+      "before-target-stage",
+      "target-stage-created",
+      "target-stage-written",
+      "target-stage-synced",
+      "before-target-rename",
+      "after-target-rename",
+      "before-target-directory-sync",
+      "after-target-directory-sync",
+      "database finalize failure"
+    ],
+    "processTerminationStates": [
+      "matchesBefore",
+      "matchesIntended",
+      "different",
+      "missing",
+      "unavailable"
+    ],
+    "backends": [
+      "Mock",
+      "SQLite/coordinator",
+      "Worker"
+    ],
+    "preservation": [
+      "immutable first original bytes",
+      "existing configurations on import",
+      "all previous schema checksums and task data",
+      "unrelated staged-file replacement on cleanup"
+    ],
+    "redEvidence": [
+      {
+        "unit": "U4",
+        "log": "/tmp/reipanel-env-u4-red.log",
+        "observed": "17 cases failed against not-yet-implemented methods"
+      },
+      {
+        "unit": "U4",
+        "log": "/tmp/reipanel-env-u4-stage-red.log",
+        "observed": "modified staged bytes classified unknown before validation fix"
+      },
+      {
+        "unit": "U5",
+        "log": "/tmp/reipanel-env-u5-red.log",
+        "observed": "7 missing import/ignore/observation cases failed"
+      },
+      {
+        "unit": "U5",
+        "log": "/tmp/reipanel-env-u5-id-red.log",
+        "observed": "deleted import ID could be reused before reservation guard"
+      },
+      {
+        "unit": "U6",
+        "source": "worker env_u6_client witnessed focused run",
+        "observed": "missing example module first; runtime cases then exposed stale rejection/readback and old receipt association"
+      },
+      {
+        "unit": "review #1–#3",
+        "log": "/tmp/env-client-review-20261021-a/red.log",
+        "observed": "23 existing passed; 13 added regressions failed before fixes"
+      },
+      {
+        "unit": "review #4",
+        "log": "/tmp/reipanel-env-review-observation-red.log",
+        "observed": "changed:true assertion failed against old no-op observation fixture"
+      },
+      {
+        "unit": "focused review F1",
+        "log": "/tmp/env-client-review-20261021-b/red.log",
+        "observed": "42 existing passed; 2 known import rejection ordering regressions failed before fix"
+      }
+    ],
+    "initializationAdditionalCoverage": [
+      "Atomic source replacement immediately after initial stable read preserves captured BOM/CRLF original through restart",
+      "Real exit 86 at after-initial-read and original-stage-written before seal leaves pending/no published original; permitted retry seals once; later restart never recaptures"
+    ]
+  },
+  "observation": {
+    "macOS": "one-second per-parent coalesced polling hints; observationDegraded true",
+    "reason": "native fs.watch emitted no events in isolated probes and Electron close blocked; sample showed uv__fsevents_close → uv_sem_wait",
+    "sample": "/tmp/reipanel-env-watch-sample.txt",
+    "fallbackProof": "real atomic replace, deletion and external edit after own write passed",
+    "guaranteedReadPoints": [
+      "startup",
+      "target entry",
+      "window focus",
+      "manual observe",
+      "prepare",
+      "commit"
+    ]
+  },
+  "simplification": {
+    "status": "complete",
+    "firstPass": {
+      "reuse": 1,
+      "quality": 1,
+      "efficiency": 3,
+      "comments": 3,
+      "tests": 0
+    },
+    "proofTests": "preserved",
+    "secondPass": {
+      "changes": [
+        "Reuse observed target results instead of a second list query",
+        "Replace nested operation-result conditionals with explicit branches",
+        "Remove redundant comments"
+      ],
+      "verification": "typecheck/contracts/core passed; subsequent review fixes passed final verification"
+    }
+  },
+  "review": {
+    "status": "complete",
+    "fullReviewArtifact": "/tmp/compound-engineering-501/ce-code-review/20261021-004843-9007794f",
+    "fullReviewVerdict": "Ready with fixes",
+    "reviewerCount": 10,
+    "reviewers": [
+      "correctness",
+      "security",
+      "adversarial",
+      "testing",
+      "maintainability",
+      "performance",
+      "api-contract",
+      "data-migration",
+      "reliability",
+      "julik-frontend-races"
+    ],
+    "externalModelsUsed": false,
+    "focusedReviewArtifact": "/tmp/reipanel-env-focused-review.json",
+    "finalVerdict": "Ready to merge",
+    "resolved": [
+      {
+        "id": "#1",
+        "summary": "Commit/query reconcile the displayed target and operation after A to B to A"
+      },
+      {
+        "id": "#2",
+        "summary": "Retain terminal query confirmation across failed reads and navigation"
+      },
+      {
+        "id": "#3",
+        "summary": "Allocate import receipt before dispatch; retain identity; recover by lookup without resend"
+      },
+      {
+        "id": "#4",
+        "summary": "Assert actual publication before immediate external edit"
+      },
+      {
+        "id": "F1",
+        "summary": "Known import rejection remains authoritative regardless of query/write reply ordering"
+      }
+    ],
+    "additionalCoverage": "Initial source replacement and two pre-seal process termination paths passed",
+    "openFindings": [],
+    "targetedClientTests": 44,
+    "greenLog": "/tmp/env-client-review-20261021-b/green.log"
+  },
+  "limitations": [
+    "Formal editor/table/order/confirmation UI is not implemented.",
+    "Same-directory rename is not cross-application compare-and-swap; another writer can race the final check.",
+    "Replaces inode; retains ordinary rwx only, not ACLs or extended attributes.",
+    "No claim for power-loss durability, malicious same-user interference, other architectures or signing/distribution.",
+    "Raw unsupported dotenv syntax can be stored/applied singly; table edits and multi-config merge require supported syntax.",
+    "Missing-at-registration targets never acquire a later first-original snapshot.",
+    "No target removal/path migration, config history, cross-target sharing or automatic service restart."
+  ],
+  "implementationCorrections": [
+    "Archived the synthetic recovery fixture project so the existing desktop default active-project query still starts empty; assertion renamed to match that query.",
+    "Native chooser was verified through the macOS UI; default automated runs continue to use injected chooser port."
+  ]
+}

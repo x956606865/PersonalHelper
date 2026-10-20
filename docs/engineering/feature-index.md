@@ -1,8 +1,8 @@
 # 逐功能对接索引
 
-更新日期：2026-10-20
+更新日期：2026-10-21
 
-状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.13／schema 11、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[排序报告](today-ordering-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序和 F-E01—F-E05 env 已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.14／schema 12／Env 0.1.0、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[env 报告](env-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
@@ -62,15 +62,15 @@ F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现
 
 需求来源：[env](../modules/env.md)。
 
-[env 实施计划](../plans/2026-10-20-2228-feat-project-env-management-plan.md)已覆盖 F-E01—F-E05，分目标接管与编辑、应用与恢复、外部变化与完整验证三批推进。当前尚未实现 env 契约、Mock 或真实核心，下面仍是计划创建的功能交接文档。
+F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调器、IPC 和可运行客户端示例；开发／打包双窗口、重启及原生选择验证见[交付报告](env-core.md)。正式编辑器、表格、排序和确认 UI 尚未实现。[实施计划](../plans/2026-10-20-2228-feat-project-env-management-plan.md)中的边界已用于本轮实现。
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-E01 | 多个本机目标路径、初始化、明文原始备份；目标不存在等边界 | ENV-R1 至 ENV-R3、ENV-R13、ENV-R14、ENV-R19 | `features/env-targets.md` |
-| F-E02 | 多套独立配置、文本／表格编辑与一致性、解析错误、明文保存 | ENV-R4、ENV-R15、ENV-R19 | `features/env-editing.md` |
-| F-E03 | 单选／组合应用、顺序、冲突选择、全局覆盖偏好、完整替换；不保存命名组合 | ENV-R5 至 ENV-R12 | `features/env-apply.md` |
-| F-E04 | 外部修改检测、用户选择导入、新建配置、自己的写入与外部变更区分 | ENV-R16、ENV-R17 | `features/env-external-changes.md` |
-| F-E05 | 原始备份读取与恢复、失败和写入冲突、原备份保留 | ENV-R3、ENV-R18 | `features/env-restore.md` |
+| F-E01 | 多个本机目标路径、初始化、明文原始备份；目标不存在等边界 | ENV-R1 至 ENV-R3、ENV-R13、ENV-R14、ENV-R19 | [env-targets.md](features/env-targets.md) |
+| F-E02 | 多套独立配置、文本／表格编辑与一致性、解析错误、明文保存 | ENV-R4、ENV-R15、ENV-R19 | [env-editing.md](features/env-editing.md) |
+| F-E03 | 单选／组合应用、顺序、冲突选择、全局覆盖偏好、完整替换；不保存命名组合 | ENV-R5 至 ENV-R12 | [env-apply.md](features/env-apply.md) |
+| F-E04 | 外部修改检测、用户选择导入、新建配置、自己的写入与外部变更区分 | ENV-R16、ENV-R17 | [env-external-changes.md](features/env-external-changes.md) |
+| F-E05 | 原始备份读取与恢复、失败和写入冲突、原备份保留 | ENV-R3、ENV-R18 | [env-restore.md](features/env-restore.md) |
 
 ## 本地服务
 
