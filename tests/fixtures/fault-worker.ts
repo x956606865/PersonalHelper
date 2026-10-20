@@ -11,7 +11,7 @@ port.postMessage({ kind: 'ready', info: { databasePath: workerData.databasePath,
 port.on('message', (message: unknown) => {
   if (message && typeof message === 'object' && 'kind' in message && message.kind === 'close') { store.close(); port.close(); return; }
   const { requestId, operation, input } = taskRequestSchema.parse(message);
-  const result = operation === 'schedule.calendar' ? store.schedule.calendar(input) : operation === 'schedule.today' ? store.schedule.today(input)
+  const result = operation === 'todayOrdering.reorder' ? store.todayOrdering.reorder(input) : operation === 'schedule.calendar' ? store.schedule.calendar(input) : operation === 'schedule.today' ? store.schedule.today(input)
     : operation === 'calendarEvents.create' ? store.calendarEvents.create(input) : operation === 'calendarEvents.get' ? store.calendarEvents.get(input)
     : operation === 'create' ? store.create(input) : operation === 'get' ? store.get(input)
     : operation === 'createSubtask' ? store.createSubtask(input)
@@ -24,7 +24,7 @@ port.on('message', (message: unknown) => {
     if (mode === 'read-crash.sqlite') process.exit(1);
     if (mode === 'read-malformed.sqlite') { port.postMessage({ kind: 'response', requestId, result: { ok: true, value: { bad: true } } }); return; }
     setTimeout(() => port.postMessage({ kind: 'response', requestId, result }), 150).unref();
-  } else if (operation === 'calendarEvents.create' || operation === 'create' || operation === 'undoRecurrenceCompletion' || operation === 'setCompleted' || operation === 'createSubtask' || operation === 'projects.create' || operation === 'taskLists.delete') {
+  } else if (operation === 'todayOrdering.reorder' || operation === 'calendarEvents.create' || operation === 'create' || operation === 'undoRecurrenceCompletion' || operation === 'setCompleted' || operation === 'createSubtask' || operation === 'projects.create' || operation === 'taskLists.delete') {
     const mode = path.basename(workerData.databasePath);
     if (mode === 'crash.sqlite') process.exit(1);
     if (mode === 'malformed.sqlite') { port.postMessage({ kind: 'response', requestId, result: { ok: true, value: { bad: true } } }); return; }

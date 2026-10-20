@@ -25,7 +25,11 @@ import { scheduleCoreOperationSchema, parseScheduleCoreReply, validateScheduleCo
 import type { ScheduleCoreOperation, ScheduleReply } from './schedule-wire';
 import { holidayCoreOperationSchema, validateHolidayCoreInput, parseHolidayCoreReply } from './holidays-wire';
 import type { HolidayCoreOperation, HolidayReply } from './holidays-wire';
-export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema]);
+import { todayOrderingChangedEventSchema } from './today-ordering';
+import type { TodayOrderingResult } from './today-ordering';
+import { todayOrderingOperationSchema, validateTodayOrderingInput, parseTodayOrderingReply } from './today-ordering-wire';
+import type { TodayOrderingOperation } from './today-ordering-wire';
+export const resourceEventSchema = z.union([milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
 // Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.
@@ -78,12 +82,13 @@ export function interrupted(operation: TaskOperation): TaskReply {
     : unavailable();
 }
 
-export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation | HolidayCoreOperation;
-export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply | HolidayReply, { ok: true }>['value']>;
+export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation | HolidayCoreOperation | TodayOrderingOperation;
+export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply | HolidayReply | Result<TodayOrderingResult>, { ok: true }>['value']>;
 export const coreOperationSchema = z.enum([...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
-  ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options, ...scheduleCoreOperationSchema.options, ...holidayCoreOperationSchema.options]);
+  ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options, ...scheduleCoreOperationSchema.options, ...holidayCoreOperationSchema.options, ...todayOrderingOperationSchema.options]);
 const isTaskOperation = (operation: CoreOperation): operation is TaskOperation => taskOperationSchema.safeParse(operation).success;
 export function validateCoreInput(operation: CoreOperation, input: unknown): Result<unknown> {
+  if (operation === 'todayOrdering.reorder') return validateTodayOrderingInput(operation, input);
   if (isTaskOperation(operation)) return validateTaskInput(operation, input);
   const holidays = holidayCoreOperationSchema.safeParse(operation);
   const schedule = scheduleCoreOperationSchema.safeParse(operation);
@@ -99,6 +104,7 @@ export function validateCoreInput(operation: CoreOperation, input: unknown): Res
   return notes.success ? validateNotesCoreInput(notes.data, input) : validateOrganizationInput(operation as OrganizationOperation, input);
 }
 export function parseCoreReply(operation: CoreOperation, input: unknown, request?: unknown): CoreReply | undefined {
+  if (operation === 'todayOrdering.reorder') return parseTodayOrderingReply(operation, input, request);
   if (isTaskOperation(operation)) return parseTaskReply(operation, input);
   const holidays = holidayCoreOperationSchema.safeParse(operation);
   const schedule = scheduleCoreOperationSchema.safeParse(operation);

@@ -5,9 +5,8 @@ import type { ReorderTodayTasksInput } from '../contracts/today-ordering';
 
 export interface TodayOrderingRecord { revision: number; taskIds: string[] }
 
-/** The input entries already have the default Today order. Missing saved IDs stay hidden. */
-export function orderTodayTasks(entries: TodayTaskEntry[], savedIds: readonly string[]): TodayTaskEntry[] {
-  const remaining = new Map(entries.map(entry => [entry.task.id, entry]));
+export function orderTodayTasks(defaultOrderedEntries: TodayTaskEntry[], savedIds: readonly string[]): TodayTaskEntry[] {
+  const remaining = new Map(defaultOrderedEntries.map(entry => [entry.task.id, entry]));
   const ordered: TodayTaskEntry[] = [];
   for (const id of savedIds) {
     const entry = remaining.get(id);
@@ -16,7 +15,6 @@ export function orderTodayTasks(entries: TodayTaskEntry[], savedIds: readonly st
   return [...ordered, ...remaining.values()];
 }
 
-/** Validated complete visible permutation replaces only visible slots, retaining every hidden slot. */
 export function mergeTodayTaskOrder(savedIds: readonly string[], taskIds: readonly string[]): string[] {
   const visible = new Set(taskIds), recorded = new Set(savedIds);
   const slots = [...savedIds, ...taskIds.filter(id => !recorded.has(id))];
@@ -24,7 +22,6 @@ export function mergeTodayTaskOrder(savedIds: readonly string[], taskIds: readon
   return slots.map(id => visible.has(id) ? taskIds[index++]! : id);
 }
 
-/** Both backends call this inside their transaction, after obtaining the current full Today list. */
 export function prepareTodayTaskOrder(input: ReorderTodayTasksInput, currentIds: string[], saved: TodayOrderingRecord):
 Result<{ changed: boolean; order: TodayOrderingRecord }> {
   const current = new Set(currentIds);

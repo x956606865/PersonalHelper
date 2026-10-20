@@ -32,7 +32,8 @@
     "example:schedule": "node scripts/schedule-example.mjs",
     "example:holidays": "node scripts/holidays-example.mjs",
     "example:calendar-recurrence": "node scripts/calendar-recurrence-example.mjs",
-    "example:calendar-rescheduling": "node scripts/calendar-rescheduling-example.mjs"
+    "example:calendar-rescheduling": "node scripts/calendar-rescheduling-example.mjs",
+    "example:today-ordering": "node scripts/today-ordering-example.mjs"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

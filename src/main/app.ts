@@ -1,3 +1,4 @@
+import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -132,6 +133,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }, onResourceChanged: (event) => {
         const channel = event.type === 'holidays.changed' ? holidayChannels.changed
+          : event.type === 'today-ordering.changed' ? todayOrderingChannels.changed
           : event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
           : event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;
         for (const window of windows.keys()) {
@@ -178,6 +180,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(calendarEventsChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
         return notesHost!.requestCalendarEvents(window.id, operation, args[0]);
+      });
+    }
+    for (const operation of todayOrderingOperationSchema.options) {
+      ipcMain.handle(todayOrderingChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(operation, args[0]) ?? unavailable();
       });
     }
     for (const operation of milestoneOperationSchema.options) {

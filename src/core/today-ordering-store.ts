@@ -8,7 +8,6 @@ import type { ScheduleStore } from './schedule-store';
 import { prepareTodayTaskOrder } from './today-ordering';
 import type { TodayOrderingRecord } from './today-ordering';
 
-/** Caller owns the read/write snapshot. Reads never create or prune preferences. */
 export function readTodayTaskOrder(db: Database.Database, context: TodayOrderingContext): TodayOrderingRecord {
   const row = db.prepare('SELECT task_ids_json,revision FROM today_task_orders WHERE date=? AND time_zone=?')
     .get(context.date, context.timeZone) as { task_ids_json: string; revision: number } | undefined;

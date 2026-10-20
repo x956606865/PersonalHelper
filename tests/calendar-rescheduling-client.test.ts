@@ -62,6 +62,23 @@ test('unrelated invalidations refresh without discarding choices; related edits 
   } finally { view.dispose(); }
 });
 
+test('a Today ordering save refreshes the calendar without invalidating its rescheduling draft', async () => {
+  const { workspace, view, task, writes } = await setup();
+  try {
+    take(await workspace.tasks.create({ id: id(2), title: 'Second task', planned: day('2026-10-20') }));
+    await view.whenIdle();
+    await view.begin({ ...intent(take(await workspace.schedule.calendar(query)), task.id, '2026-10-20', '2026-10-22'), taskRole: 'both' });
+    const context = { date: '2026-10-20', timeZone: 'UTC' };
+    const snapshot = take(await workspace.schedule.today(context));
+    take(await workspace.todayOrdering.reorder({ ...context, expectedRevision: 0,
+      taskIds: snapshot.todayTasks.map(entry => entry.task.id).reverse() }));
+    await view.whenIdle();
+    assert.equal(view.getState().phase, 'draft');
+    assert.equal(view.getState().input?.taskRole, 'both');
+    assert.equal(writes(), 0);
+  } finally { view.dispose(); }
+});
+
 test('a committed write with a lost reply reads back without replaying', async () => {
   const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
   const task = take(await workspace.tasks.create({ id: id(1), title: 'Lost reply', planned: day('2026-10-20') }));

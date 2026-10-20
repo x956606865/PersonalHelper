@@ -45,12 +45,20 @@ import type { HolidaysClient } from '../contracts/holidays';
 import { holidayYearsForRange } from '../core/holiday-projection';
 import { createMockHolidays } from './holidays';
 import type { MockHolidaysOptions } from './holidays';
+import { reorderTodayTasksSchema, todayOrderingResultSchema } from '../contracts/today-ordering';
+import type { TodayOrderingClient, TodayOrderingResult, TodayOrderingContext, TodayOrderingChangedEvent } from '../contracts/today-ordering';
+import { orderTodayTasks, prepareTodayTaskOrder } from '../core/today-ordering';
+import type { TodayOrderingRecord } from '../core/today-ordering';
+import type { TodaySnapshot } from '../contracts/schedule';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
-  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient }
+  projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient;
+  todayOrdering: TodayOrderingClient }
 export interface MockWorkspaceOptions {
   holidays?: MockHolidaysOptions;
   initialTasks?: readonly Task[];
+  /** Persisted full order including hidden task IDs; only positive revisions represent stored records. */
+  initialTodayOrders?: readonly TodayOrderingResult[];
   initialProjects?: readonly Project[];
   initialLists?: readonly TaskList[];
   latencyMs?: number;
@@ -70,7 +78,7 @@ export interface MockWorkspaceOptions {
   missingAttachmentIds?: readonly string[];
   cleanupPending?: boolean;
 }
-type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent;
+type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | TodayOrderingChangedEvent;
 const clone = <T>(value: T): T => structuredClone(value);
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const invalid = <T>(field: string, message: string): Result<T> => reject({ code: 'VALIDATION_ERROR',
@@ -104,6 +112,13 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   let tasks = new Map<string, Task>();
   let projects = new Map<string, Project>();
   let lists = new Map<string, TaskList>();
+  let todayOrders = new Map<string, TodayOrderingRecord>();
+  const orderKey = (context: TodayOrderingContext) => JSON.stringify([context.date, context.timeZone]);
+  for (const candidate of options.initialTodayOrders ?? []) {
+    const item = todayOrderingResultSchema.parse(candidate), key = orderKey(item);
+    if (item.revision === 0 || todayOrders.has(key)) throw new Error('Invalid mock Today ordering.');
+    todayOrders.set(key, { revision: item.revision, taskIds: item.taskIds });
+  }
   for (const candidate of options.initialProjects ?? []) {
     const item = projectSchema.parse(candidate);
     if (projects.has(item.id)) throw new Error('Duplicate mock project ID.');
@@ -200,7 +215,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
     if (!parsed.ok) return parsed;
     if (options.failure) return reject({ code: options.failure, writeOutcome: 'not_committed', message: '模拟核心或存储不可用。' });
-    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones, calendarEvents, calendarSeries, calendarImagePools }),
+    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones, calendarEvents, calendarSeries, calendarImagePools, todayOrders }),
       attachmentBytes: new Map(attachmentBytes), selections: new Map(selections) } : undefined;
     const events: Event[] = [];
     let result: Result<O>;
@@ -209,6 +224,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes;
       projectNotes = before.projectNotes; documents = before.documents; milestones = before.milestones; calendarEvents = before.calendarEvents;
       calendarSeries = before.calendarSeries; calendarImagePools = before.calendarImagePools;
+      todayOrders = before.todayOrders;
       attachmentBytes = before.attachmentBytes; selections = before.selections; }
     if (result.ok && events.length) emit(events);
     return clone(result);
@@ -451,21 +467,40 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       events: [...calendarEvents.values()].filter(event => !calendarSeries.has(event.id)).concat(expanded.flatMap(value => value.events))
         .map(({ markdown: _markdown, images: _images, ...summary }) => summary) });
   }
+  function readToday(context: TodayOrderingContext): Result<TodaySnapshot> {
+    const sources = scheduleSources({ startDate: context.date, endDate: context.date, timeZone: context.timeZone });
+    if (!sources.ok) return sources;
+    const snapshot = projectToday(sources.value, context);
+    const order = todayOrders.get(orderKey(context)) ?? { revision: 0, taskIds: [] };
+    return success({ ...snapshot, todayTasks: orderTodayTasks(snapshot.todayTasks, order.taskIds), taskOrder: { revision: order.revision } });
+  }
   const client: WorkspaceClient = {
     holidays: holidays.client,
+    todayOrdering: {
+      reorder: (input) => call(reorderTodayTasksSchema, input, true, (value, events) => {
+        const current = readToday(value); if (!current.ok) return current;
+        const key = orderKey(value), saved = todayOrders.get(key) ?? { revision: 0, taskIds: [] };
+        const prepared = prepareTodayTaskOrder(value, current.value.todayTasks.map(entry => entry.task.id), saved);
+        if (!prepared.ok) return prepared;
+        const { changed, order } = prepared.value;
+        if (changed) {
+          todayOrders.set(key, order);
+          events.push({ type: 'today-ordering.changed', date: value.date, timeZone: value.timeZone, revision: order.revision });
+        }
+        return success({ date: value.date, timeZone: value.timeZone, revision: order.revision, taskIds: value.taskIds });
+      }),
+    },
     schedule: {
       calendar: (input) => call(calendarQuerySchema, input, false, (value) => {
         if (value.project.kind === 'project') { const project = findProject(value.project.projectId); if (!project.ok) return project; }
         const sources = scheduleSources(value, value.types.includes('holiday'), value.types.includes('event'));
         return sources.ok ? success(projectCalendar(sources.value, value)) : sources;
       }),
-      today: (input) => call(todayQuerySchema, input, false, (value) => {
-        const sources = scheduleSources({ startDate: value.date, endDate: value.date, timeZone: value.timeZone });
-        return sources.ok ? success(projectToday(sources.value, value)) : sources;
-      }),
+      today: (input) => call(todayQuerySchema, input, false, readToday),
       subscribe: (listener) => {
         const unsubscribers = [subscribe<TaskChangedEvent>('task.changed', listener),
           subscribe<ProjectChangedEvent>('project.changed', listener),
+          subscribe<TodayOrderingChangedEvent>('today-ordering.changed', listener),
           subscribe<CalendarEventChangedEvent>('calendar-event.changed', listener),
           subscribe<MilestoneChangedEvent>('milestone.changed', listener), holidays.client.subscribe(listener)];
         return () => { unsubscribers.forEach((unsubscribe) => unsubscribe()); };

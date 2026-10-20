@@ -42,6 +42,7 @@ try {
         case 'holidays.query': return store.holidays.query(input);
         case 'holidays.refresh': return holidays.refresh(input);
         case 'schedule.calendar': return store.schedule.calendar(input);
+        case 'todayOrdering.reorder': return store.todayOrdering.reorder(input);
         case 'schedule.today': return store.schedule.today(input);
         case 'calendarEvents.create': return calendar.create(input);
         case 'calendarEvents.get': return calendar.get(input);
