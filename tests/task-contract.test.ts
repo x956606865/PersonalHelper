@@ -5,7 +5,7 @@ import test from 'node:test';
 import type { Result } from '../src/contracts/result';
 import { createMockTasksClient } from '../src/mocks/tasks';
 import { sampleTasks } from '../src/mocks/task-fixtures';
-import { resolveLocalTaskTime, taskDateForDisplay } from '../src/contracts/task-dates';
+import { resolveLocalTaskTime, resolvePreciseLocalTaskTime, taskDateForDisplay } from '../src/contracts/task-dates';
 import { createTaskSchema } from '../src/contracts/tasks';
 import type { TaskChangedEvent } from '../src/contracts/tasks';
 
@@ -199,4 +199,18 @@ test('notes public contract rejects paths, child targets, invalid limits and uns
   assert.equal(code(await client.openLink({ url: 'file:///private/data' })), 'VALIDATION_ERROR'); assert.equal(calls, 0);
   assert.equal(code(await client.get({ taskId: id(1) })), 'CORE_UNAVAILABLE');
   assert.equal(code(await client.save({ taskId: id(1), expectedRevision: 1, markdown: '' })), 'OUTCOME_UNKNOWN');
+});
+
+
+test('precise local resolver preserves milliseconds without broadening the minute API', () => {
+  const input = { localDateTime: '2026-11-01T01:30:17.123', timeZone: 'America/New_York' };
+  assert.equal(resolveLocalTaskTime(input).ok, false);
+  const resolution = take(resolvePreciseLocalTaskTime(input));
+  assert.equal(resolution.kind, 'ambiguous');
+  if (resolution.kind !== 'ambiguous') throw new Error('Expected overlap');
+  assert.deepEqual(resolution.choices.map((value) => value.instant), ['2026-11-01T05:30:17.123Z', '2026-11-01T06:30:17.123Z']);
+  for (const localDateTime of ['0001-01-01T00:00:00.000', '9999-12-31T23:59:59.999']) {
+    const result = resolvePreciseLocalTaskTime({ localDateTime, timeZone: localDateTime.startsWith('0001') ? 'Asia/Tokyo' : 'America/New_York' });
+    assert.equal(result.ok, false);
+  }
 });

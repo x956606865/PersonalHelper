@@ -39,6 +39,16 @@ const localTimeInputSchema = z.strictObject({
   timeZone: timeZoneSchema,
 });
 
+const preciseLocalTimeInputSchema = z.strictObject({
+  localDateTime: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$/).refine((value) => {
+    try {
+      return !value.startsWith('0000')
+        && Temporal.PlainDateTime.from(value).toString({ fractionalSecondDigits: 3 }) === value;
+    } catch { return false; }
+  }, '请输入有效的当地日期及完整时间。'),
+  timeZone: timeZoneSchema,
+});
+
 export type LocalTimeResolution =
   | { kind: 'resolved'; value: TimedTaskDate }
   | { kind: 'ambiguous'; choices: [TimedTaskDate, TimedTaskDate]; offsets: [string, string] }
@@ -48,7 +58,17 @@ export type LocalTimeResolution =
 export function resolveLocalTaskTime(input: z.input<typeof localTimeInputSchema>): Result<LocalTimeResolution> {
   const parsed = validate(localTimeInputSchema, input);
   if (!parsed.ok) return parsed;
-  const { localDateTime, timeZone } = parsed.value;
+  return resolveLocalTime(parsed.value);
+}
+
+/** Full precision companion for date moves; the minute-only input contract stays unchanged. */
+export function resolvePreciseLocalTaskTime(input: z.input<typeof preciseLocalTimeInputSchema>): Result<LocalTimeResolution> {
+  const parsed = validate(preciseLocalTimeInputSchema, input);
+  if (!parsed.ok) return parsed;
+  return resolveLocalTime(parsed.value);
+}
+
+function resolveLocalTime({ localDateTime, timeZone }: { localDateTime: string; timeZone: string }): Result<LocalTimeResolution> {
   const local = Temporal.PlainDateTime.from(localDateTime);
   const early = local.toZonedDateTime(timeZone, { disambiguation: 'earlier' });
   const late = local.toZonedDateTime(timeZone, { disambiguation: 'later' });
