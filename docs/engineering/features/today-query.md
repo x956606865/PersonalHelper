@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源验证见[原报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式今日首页、布局与动效未实现 |
-| 契约／版本 | Schedule 0.3.0；Holidays 0.1.0；应用 0.0.11；SQLite schema 10 |
+| 契约／版本 | Schedule 0.4.0；TodayOrdering 0.1.0；Holidays 0.1.0；应用 0.0.13；SQLite schema 11 |
 | 需求 | [TODAY-R2、R6–R13](../../modules/today.md)、TODO-R5、R6、R34、CALENDAR-R5、R28、[HOLIDAY-R3](../../modules/holidays.md) |
 | 代码／客户端 | [契约](../../../src/contracts/schedule.ts)、[投影](../../../src/core/schedule-projection.ts)、[SQLite](../../../src/core/schedule-store.ts)；`window.reiPanel.schedule`，mode 必须为 tasks |
 | Mock／示例 | [共享工作区](../../../src/mocks/workspace.ts)、[夹具](../../../src/mocks/schedule-fixtures.ts)、[示例](../../../src/examples/schedule-client.ts) |
@@ -16,7 +16,7 @@
 
 ## 2. 功能目的与范围
 
-一次获取当前显示日的日程、今日待办、未完成旧任务、今日已完成和里程碑。日期上下文由调用方明确传入，默认跟随 Mac 当前时区。事项来源包括已有父任务、手动日程和项目里程碑，另固定提供当天节假日／补班元数据。默认首页、作品发售、手动排序和正式页面尚未实现。
+一次获取当前显示日的日程、今日待办、未完成旧任务、今日已完成和里程碑。日期上下文由调用方明确传入，默认跟随 Mac 当前时区。事项来源包括已有父任务、手动日程和项目里程碑，另固定提供当天节假日／补班元数据。手动排序核心已由 [F-D03](today-ordering.md) 提供；默认首页、作品发售和正式页面尚未实现。
 
 进入时获取当前日期／时区 → 订阅失效 → today 查询 → 展示五组及日期标记 → 使用来源客户端操作 → 事件后重查。离开时取消订阅并忽略在途结果；无保存或撤销动作。
 
@@ -27,6 +27,7 @@
 | `date,timeZone` | 回显必填查询上下文；没有隐式默认 |
 | `events` | `CalendarEventEntry[]`，每项 kind/key/date/project/event，date 恒为查询日 |
 | `todayTasks` | `TodayTaskEntry[]`，每项 `{task:ScheduleTask,project:Project|null}` |
+| `taskOrder` | 必有 `{revision:number}`，非负安全整数；0 表示此 date/timeZone 尚无保存记录；写入使用独立 TodayOrdering 客户端 |
 | `overdueTasks` | 同上，未完成且日期早于查询日 |
 | `completedTasks` | 同上，当日完成的普通非重复父任务 |
 | `milestones` | `TodayMilestoneEntry[]`，每项 `{milestone:ScheduleMilestone,project:Project}` |
@@ -61,13 +62,13 @@ if (result.ok) console.log(result.value.todayTasks, result.value.overdueTasks);
 
 撤销普通完成后按当前两个日期重新分组；撤销里程碑达成后按目标日重判。归档隐藏优先于当天保留；恢复项目后按原记录和新查询上下文重新判断。
 
-日程使用日历顺序；todayTasks 按当日匹配字段排序，仅日期优先，再按具体时刻和 ID；overdueTasks 按最早过去字段日期、仅日期优先、时刻和 ID；completedTasks 按完成时刻倒序、ID 升序；milestones 按目标日期、ID 升序。这是默认顺序，不实现 F-D03 手动排序。
+日程使用日历顺序；todayTasks 按当日匹配字段排序，仅日期优先，再按具体时刻和 ID；overdueTasks 按最早过去字段日期、仅日期优先、时刻和 ID；completedTasks 按完成时刻倒序、ID 升序；milestones 按目标日期、ID 升序。todayTasks 在此默认顺序之上叠加 [F-D03](today-ordering.md) 的已保存排列，未记录成员仍按默认规则接在后面；其他组不变。
 
-每次调用使用同一读事务读取事项来源、项目和节假日年度缓存，返回完整当前快照，不写日期、状态、修订、检查时间或事件，也不联网刷新节假日。具体时刻按查询时区归日，仅日期不移动。DST、午夜和极限年份处理沿用[日历规则](calendar-query.md#4-查询能力)。节假日按查询 date 原样分类，不随时区换日；12 月需要本年和次年覆盖（9999 例外），缺资料返回 unknown 而非猜测工作日。指定历史日期不表示恢复历史版本。
+每次调用使用同一读事务读取事项来源、项目、节假日年度缓存和排序记录，返回完整当前快照，不写日期、状态、修订、检查时间或事件，也不联网刷新节假日。具体时刻按查询时区归日，仅日期不移动。DST、午夜和极限年份处理沿用[日历规则](calendar-query.md#4-查询能力)。节假日按查询 date 原样分类，不随时区换日；12 月需要本年和次年覆盖（9999 例外），缺资料返回 unknown 而非猜测工作日。指定历史日期不表示恢复历史版本。
 
 ## 5. 操作能力
 
-没有今日专属写接口；创建、修改、完成、撤销和里程碑达成使用[直接编辑接线](today-actions.md)。读取不需要确认，可安全重试。没有中止在途查询的方法，UI 用代次和卸载状态忽略晚到结果。
+Schedule 保持只读；独立 `todayOrdering.reorder` 保存完整今日待办排列，详见 [F-D03](today-ordering.md)。创建、修改、完成、撤销和里程碑达成使用[直接编辑接线](today-actions.md)。读取不需要确认，可安全重试。没有中止在途查询的方法，UI 用代次和卸载状态忽略晚到结果。
 
 ## 6. 状态与 UI 对应行为
 
@@ -87,7 +88,9 @@ if (result.ok) console.log(result.value.todayTasks, result.value.overdueTasks);
 
 ## 7. 事件与流
 
-调用 `schedule.subscribe(listener)`，返回取消函数。完整 `ScheduleChangedEvent` 五类载荷及 reason 见[事件协议](calendar-query.md#7-事件与流)。先订阅再查询；每次事件开始新代次，忽略较早回复。项目变化也要刷新全部分组，不按项目载荷过滤。holidays.changed 只含 year/reason，没有 revision；updated 和 checked 都需重查以更新分类或来源检查状态。不提供回放或全局事件序号，漏事件后通过重查恢复。
+调用 `schedule.subscribe(listener)`，返回取消函数。完整 `ScheduleChangedEvent` 六类载荷及 reason 见[事件协议](calendar-query.md#7-事件与流)。先订阅再查询；每次事件开始新代次，忽略较早回复。项目变化也要刷新全部分组，不按项目载荷过滤。holidays.changed 只含 year/reason，没有 revision；updated 和 checked 都需重查以更新分类或来源检查状态。不提供回放或全局事件序号，漏事件后通过重查恢复。
+
+today-ordering.changed 携带 date、timeZone、正整数 revision；同上下文排序保存后重查。草稿失效规则见 [F-D03](today-ordering.md#6-状态与-ui-对应行为)。
 
 日期／时区和恢复前台不一定触发来源事件，UI 必须主动重查。示例 `createScheduleExampleView` 提供 ready、refresh、whenIdle、setContext、dispose，正式 UI 负责连接系统／页面生命周期。
 
@@ -121,7 +124,7 @@ Todo、项目、日历入口使用同一来源对象，因此完成日期不依�
 | 归档优先、恢复、修改项目名 | TODAY-R8 | 来源事件与重查测试通过 |
 | 初始查询期间失效、旧上下文迟到、取消订阅 | 刷新约定 | Mock 生命周期测试通过 |
 
-原三来源命令、双窗口及重启证据见[报告](../schedule-queries-core.md)；Schedule 0.2.0 的当天节假日固定元数据、unknown 和修订事件验证见[本轮报告](../holidays-core.md)。正式 UI 布局、手动排序、焦点和动效未验收。
+原三来源命令、双窗口及重启证据见[报告](../schedule-queries-core.md)；Schedule 0.2.0 的当天节假日固定元数据、unknown 和修订事件验证见[本轮报告](../holidays-core.md)。持久排序核心与桌面验证见[排序报告](../today-ordering-core.md)；正式 UI 布局、拖动手势、焦点和动效未验收。
 
 ## 12. 已知限制与变更记录
 
@@ -133,3 +136,5 @@ Todo、项目、日历入口使用同一来源对象，因此完成日期不依�
 | 2026-10-20／Schedule 0.2.0 | 必有 holidays 当天元数据与 holidays.changed | 更新严格快照／夹具和事件分支；保留原五组，单独展示日期标记与 unknown；不要假定所有事件都有 revision；schema 9 自动迁移 |
 
 Schedule 0.3.0：events 按根加 occurrence 去重，同根不同实例可以在当天重叠。编辑保留 event.recurrence.occurrence；全部编辑先读根，单次/未来读实例。工作日资料不足与实际项目归档行为见 [F-C02](calendar-recurrence.md)，当前验证见[报告](../calendar-event-recurrence-core.md)。
+
+Schedule 0.4.0：Today 必有 taskOrder 排序修订（未保存为 0），todayTasks 返回最终排列；新增 today-ordering.changed。同步升级严格快照与事件消费者，schema 11 自动追加排序表；详细迁移见 [F-D03](today-ordering.md)。

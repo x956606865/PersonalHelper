@@ -2,7 +2,7 @@
 
 更新日期：2026-10-20
 
-状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.12／schema 10、CalendarEvents 0.2.1、Schedule 0.3.0／Holidays 0.1.0；本轮实际验证见[改期报告](calendar-rescheduling-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.13／schema 11、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[排序报告](today-ordering-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
@@ -129,9 +129,9 @@ CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 | --- | --- | --- | --- |
 | F-D01 | 默认首页的分区查询、日期与归档优先级、旧任务、当天完成、日程和里程碑、跨天刷新 | TODAY-R1、TODAY-R2、TODAY-R6 至 TODAY-R13；TODO-R5、TODO-R6、TODO-R34；RSS-R3、RSS-R12、RSS-R17；HOLIDAY-R3 | [today-query.md](features/today-query.md) |
 | F-D02 | 今日页创建任务／日程、修改日期／编辑日程，复用原功能契约及刷新结果 | TODAY-R4、TODAY-R5 | [today-actions.md](features/today-actions.md) |
-| F-D03 | 今日任务拖动排序、顺序保存范围和插入位置；不改变任务日期 | TODAY-R3 | `features/today-ordering.md` |
+| F-D03 | 今日任务拖动排序、顺序保存范围和插入位置；不改变任务日期 | TODAY-R3 | [today-ordering.md](features/today-ordering.md) |
 
-F-D01 已有五组只读快照、固定当天 holidays 元数据及共享 Mock／真实客户端，F-D02 已提供来源写接口复用和刷新接线。正式首页、分区 UI、RSS 接入及 F-D03 持久排序尚未实现。
+F-D01 已有五组只读快照、固定当天 holidays 元数据及共享 Mock／真实客户端，F-D02 已提供来源写接口复用和刷新接线。F-D03 已提供独立持久排序、冲突保护、事件及完整示例，见[报告](today-ordering-core.md)。正式首页、分区 UI、拖动／键盘／动效和 RSS 接入尚未实现。
 
 ## 桌面与持久化
 

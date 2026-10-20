@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源初始验证见[原交付报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式月／日视图未实现；开发壳用于桥接验证 |
-| 契约 | Schedule 0.3.0；Holidays 0.1.0；应用 0.0.12；SQLite schema 10 |
+| 契约 | Schedule 0.4.0；Holidays 0.1.0；应用 0.0.13；SQLite schema 11 |
 | 对应需求 | [CALENDAR-R5–R10、R12、R20、R21、R28](../../modules/calendar.md)、[HOLIDAY-R3](../../modules/holidays.md) |
 | 公共接口 | [schedule.ts](../../../src/contracts/schedule.ts)、[客户端](../../../src/client/schedule-client.ts)；`window.reiPanel.schedule`，先确认 `mode === 'tasks'` |
 | 核心代码 | [只读存储](../../../src/core/schedule-store.ts)、[共享投影](../../../src/core/schedule-projection.ts) |
@@ -115,10 +115,11 @@ Schedule 不提供写方法。条目携带来源 ID 和 revision，可复用[直
 | `calendar-event.changed` | eventId、projectId（可 null）、revision | created/updated/image/deleted |
 | `milestone.changed` | milestoneId、projectId、revision | created/updated/membership/achieved/reopened/deleted |
 | `holidays.changed` | year；没有 revision | updated/checked |
+| `today-ordering.changed` | date、timeZone、正整数 revision | 无 reason |
 
 通知表示来源已变化，不是完整快照或补丁。不提供全局序号、回放或跨来源总顺序；重订阅需重查。不要按载荷中的新 projectId 过滤通知，否则可能漏掉从当前项目移出的内容。项目改名或归档也会影响条目，而不改变来源 revision。节假日事件是全局年度失效，checked 也可能改变刷新错误状态；按 type 收窄后读取字段，不能假定全部事件都有 revision。
 
-先订阅再发首次查询；每次失效立即开始新代次，忽略较早请求的迟到结果。慢查询期间再次失效同样处理。恢复前台、当地午夜、系统时区变化时重新获取 Mac 日期上下文并查询。取消订阅移除五种来源监听，但不会终止在途读取。示例中的 `createScheduleExampleView` 展示全部生命周期接口。
+先订阅再发首次查询；每次失效立即开始新代次，忽略较早请求的迟到结果。慢查询期间再次失效同样处理。恢复前台、当地午夜、系统时区变化时重新获取 Mac 日期上下文并查询。取消订阅移除六种监听，但不会终止在途读取。示例中的 `createScheduleExampleView` 展示全部生命周期接口。
 
 ## 8. 错误与恢复
 
@@ -185,3 +186,5 @@ Schedule 0.2.0 新增节假日类型、项目筛选独立性、与 Today 一致�
 | 2026-10-20／Schedule 0.2.0 | 默认 types 增加 holiday、独立 holidays 元数据及 holidays.changed | 更新严格快照／事件 schema；显式旧三类 types 会隐藏节假日；CalendarEntry 联合保持三类，事件不再全部含 revision；schema 9 自动升级 |
 
 Schedule 0.3.0：重复日程按实际实例项目与时间筛选，先展开再过滤；同根同日可有多项，不能按 event.id 去重。查询显示区与 Mac 重复上下文独立；工作日缺资料通过 recurrenceCoverage 表达，即使 holiday 隐藏也必须处理。事件 projectId 是根项目，不能据此忽略单次跨项目的失效。详情与当前验证见 [F-C02](calendar-recurrence.md)和[报告](../calendar-event-recurrence-core.md)。
+
+Schedule 0.4.0 新增 today-ordering.changed 订阅和 Today 的 taskOrder 字段；CalendarSnapshot 和日历排序不变。日历改期草稿遇此事件只刷新，不失效。完整排序接入见 [F-D03](today-ordering.md)。

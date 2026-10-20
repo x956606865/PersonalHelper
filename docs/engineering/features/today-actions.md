@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 既有写接口可直接复用；原接线验证见[报告](../schedule-queries-core.md)，节假日加入后的本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式表单、行内编辑、确认交互与动效未实现 |
-| 契约 | Schedule 0.3.0、Holidays 0.1.0、Tasks 0.6.0、CalendarEvents 0.2.0／Milestones 0.1.0；应用 0.0.11／schema 10 |
+| 契约 | Schedule 0.4.0、TodayOrdering 0.1.0、Holidays 0.1.0、Tasks 0.6.0、CalendarEvents 0.2.1／Milestones 0.1.0；应用 0.0.13／schema 11 |
 | 需求 | [TODAY-R4、R5](../../modules/today.md)，沿用各来源规则 |
 | 入口 | tasks、calendarEvents、milestones、projects，来自 `window.reiPanel` 的 tasks 模式或共享 WorkspaceClient |
 | 示例 | [schedule-client.ts](../../../src/examples/schedule-client.ts)，`npm run example:schedule` |
@@ -16,7 +16,7 @@
 
 ## 2. 功能目的与范围
 
-从聚合条目直接创建、编辑、完成或达成来源对象，并重新展示结果。没有 Schedule 写接口，不保存额外今日副本。节假日独立元数据只读，不是可编辑事项；其手动刷新使用[Holidays](holidays.md#5-操作能力)，没有完成、删除或拖动接口。重复日程已按 [F-C02](calendar-recurrence.md) 支持三范围；日历拖动字段选择和今日持久排序仍未实现。
+从聚合条目直接创建、编辑、完成或达成来源对象，并重新展示结果。没有 Schedule 写接口，不保存额外今日副本。节假日独立元数据只读，不是可编辑事项；其手动刷新使用[Holidays](holidays.md#5-操作能力)，没有完成、删除或拖动接口。重复日程已按 [F-C02](calendar-recurrence.md) 支持三范围；[F-C04](calendar-rescheduling.md) 已提供日历改期准备，[F-D03](today-ordering.md) 已提供独立持久排序；正式拖动交互尚未实现。
 
 选择条目 → 必要时 get 完整详情 → 本地编辑 → 使用来源 id/revision 提交 → 收到成功或失效后重查。取消草稿没有持久副作用；已经提交的来源修改不会因页面关闭回滚。
 
@@ -71,7 +71,7 @@
 
 ## 7. 事件与流
 
-使用 `schedule.subscribe` 统一接收五类来源失效，协议见[事件与流](calendar-query.md#7-事件与流)。订阅必须在首次查询前建立，写操作后不要假设回复一定早于事件。刷新使用最新请求代次；项目移动、归档与改名必须重查。holidays.changed 没有 revision，按 type 区分；updated／checked 均刷新独立节假日元数据，不用它覆盖草稿或用户日期。卸载取消全部监听；重进不回放事件，重新读取。
+使用 `schedule.subscribe` 统一接收六类失效，协议见[事件与流](calendar-query.md#7-事件与流)。订阅必须在首次查询前建立，写操作后不要假设回复一定早于事件。刷新使用最新请求代次；项目移动、归档与改名必须重查。holidays.changed 没有 revision，按 type 区分；updated／checked 均刷新独立节假日元数据，不用它覆盖草稿或用户日期。卸载取消全部监听；重进不回放事件，重新读取。
 
 ## 8. 错误与恢复
 
@@ -117,7 +117,7 @@ Mock／真实 Worker 共享行为测试已覆盖条目 revision 写入、完成�
 
 ## 12. 已知限制与变更记录
 
-F-D02 的核心写接口复用与刷新接线已提供；UI 需要自行实现表单与草稿合并。F-C04 拖动改期和 F-D03 持久排序没有接口，不应由示例推断已完成。
+F-D02 的核心写接口复用与刷新接线已提供；UI 需要自行实现表单与草稿合并。F-C04 改期准备与 F-D03 持久排序核心和示例已交付，分别参见[改期](calendar-rescheduling.md)和[排序](today-ordering.md)；正式拖动、键盘和动效仍未实现。
 
 | 日期／版本 | 变化 | 迁移 |
 | --- | --- | --- |
@@ -125,3 +125,5 @@ F-D02 的核心写接口复用与刷新接线已提供；UI 需要自行实现�
 | 2026-10-20／Schedule 0.2.0 | 追加独立节假日元数据及事件 | 来源写接口不变；节假日标记不提供事项编辑菜单，事件按 type 收窄后读取 revision |
 
 重复日程选择实例后先保留 occurrence。this/future 使用它并读取该次详情；all 重新读取不带选择器的根。系列必须显式 target；update/importImage 的成功 event 为根模板，需重查 Schedule 与单次详情。范围删除返回 id 不等于根消失。参见 [F-C02](calendar-recurrence.md#5-操作能力)。
+
+2026-10-20／Schedule 0.4.0：排序使用独立 TodayOrdering 0.1.0，不调用 tasks.update。它不修改来源修订或清除重复完成撤销；新增 today-ordering.changed 只要求重查排序上下文。

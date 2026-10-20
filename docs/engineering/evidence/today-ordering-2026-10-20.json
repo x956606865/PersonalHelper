@@ -1,0 +1,615 @@
+{
+  "feature": "F-D03 Today task ordering",
+  "date": "2026-10-20",
+  "applicationVersion": "0.0.13",
+  "schemaVersion": 11,
+  "contracts": {
+    "TodayOrdering": "0.1.0",
+    "Schedule": "0.4.0",
+    "Tasks": "0.6.0",
+    "CalendarEvents": "0.2.1"
+  },
+  "plan": "docs/plans/2026-10-20-1918-feat-today-task-ordering-plan.md",
+  "base": "2c0940a",
+  "branch": "codex/today-task-ordering",
+  "verification": {
+    "typecheck": "passed",
+    "lint": "not configured",
+    "contracts": {
+      "passed": 235,
+      "failed": 0,
+      "browserBundle": "passed",
+      "log": "/tmp/today-ordering-contracts-reviewed.log"
+    },
+    "core": {
+      "passed": 276,
+      "failed": 0,
+      "log": "/tmp/today-ordering-core-final.log"
+    },
+    "taskSchema": {
+      "groups": 7,
+      "passed": true,
+      "log": "/tmp/today-ordering-schema-u5.log"
+    },
+    "example": {
+      "passed": true,
+      "command": "npm run example:today-ordering",
+      "log": "/tmp/today-ordering-example-reviewed.log"
+    },
+    "handoffSnippet": {
+      "passed": true,
+      "method": "second TypeScript block bundled with esbuild and executed with Node",
+      "log": "/tmp/today-ordering-handoff-reviewed.log"
+    },
+    "package": {
+      "passed": true,
+      "path": "out/reiPanel-darwin-arm64/reiPanel.app",
+      "log": "/tmp/today-ordering-package-reviewed.log"
+    },
+    "developmentDesktop": {
+      "todayOrderingEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "today ordering: observer receives ordering event and reads the committed permutation",
+              "today ordering: observer stale revision is rejected",
+              "today ordering: hidden task keeps its slot while visible tasks are reordered",
+              "today ordering: restored task returns to its retained position",
+              "today ordering: recurrence undo still works after actual ordering writes",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible"
+            ],
+            "driver": [
+              "today ordering: public client example saves through real preload",
+              "today ordering: ordering leaves every task and note byte-for-byte unchanged",
+              "today ordering: hidden-task sorting preserves source and recurrence undo state",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible",
+              "today ordering: driver reads the restored final order",
+              "today ordering: date and literal time-zone contexts remain independent"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "today ordering: saved order and hidden restoration survive full process restart",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible",
+              "today ordering: new membership rejects a stale complete permutation without changing the order",
+              "today ordering: archive membership conflict does not partially save",
+              "today ordering: restoration retains saved IDs and appends new tasks"
+            ],
+            "driver": [
+              "today ordering: saved order and hidden restoration survive full process restart",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible",
+              "today ordering: new task appends after persisted order without a sorting write"
+            ]
+          }
+        }
+      ],
+      "recurrenceEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: moved and future instances have distinct stable identities",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling invalidates task and event in the other window",
+              "calendar recurrence: scoped image belongs to the original occurrence after it moves",
+              "calendar recurrence: all scopes share the root optimistic revision"
+            ],
+            "driver": [
+              "calendar recurrence: scoped import returns canonical root and updated revision",
+              "calendar recurrence: public client example saves through real IPC",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: another window reads the committed repeated series"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: future deletion follows nominal order and retains an earlier moved instance"
+            ],
+            "driver": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: managed scoped image exports without original source",
+              "calendar recurrence: whole-series deletion removes the aggregate after cross-window acknowledgement"
+            ]
+          }
+        }
+      ],
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": false,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 61,
+          "driver": 80
+        },
+        {
+          "observer": 62,
+          "driver": 72
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": false,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-PIceik"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-PIceik",
+      "log": "/tmp/today-ordering-desktop-reviewed.log"
+    },
+    "packagedDesktop": {
+      "todayOrderingEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "today ordering: observer receives ordering event and reads the committed permutation",
+              "today ordering: observer stale revision is rejected",
+              "today ordering: hidden task keeps its slot while visible tasks are reordered",
+              "today ordering: restored task returns to its retained position",
+              "today ordering: recurrence undo still works after actual ordering writes",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible"
+            ],
+            "driver": [
+              "today ordering: public client example saves through real preload",
+              "today ordering: ordering leaves every task and note byte-for-byte unchanged",
+              "today ordering: hidden-task sorting preserves source and recurrence undo state",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible",
+              "today ordering: driver reads the restored final order",
+              "today ordering: date and literal time-zone contexts remain independent"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "today ordering: saved order and hidden restoration survive full process restart",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible",
+              "today ordering: new membership rejects a stale complete permutation without changing the order",
+              "today ordering: archive membership conflict does not partially save",
+              "today ordering: restoration retains saved IDs and appends new tasks"
+            ],
+            "driver": [
+              "today ordering: saved order and hidden restoration survive full process restart",
+              "today ordering: dates, completion, recurrence and attachment references are preserved",
+              "today ordering: managed attachment remains accessible",
+              "today ordering: new task appends after persisted order without a sorting write"
+            ]
+          }
+        }
+      ],
+      "recurrenceEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: moved and future instances have distinct stable identities",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling invalidates task and event in the other window",
+              "calendar recurrence: scoped image belongs to the original occurrence after it moves",
+              "calendar recurrence: all scopes share the root optimistic revision"
+            ],
+            "driver": [
+              "calendar recurrence: scoped import returns canonical root and updated revision",
+              "calendar recurrence: public client example saves through real IPC",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: another window reads the committed repeated series"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: future deletion follows nominal order and retains an earlier moved instance"
+            ],
+            "driver": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: managed scoped image exports without original source",
+              "calendar recurrence: whole-series deletion removes the aggregate after cross-window acknowledgement"
+            ]
+          }
+        }
+      ],
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 61,
+          "driver": 80
+        },
+        {
+          "observer": 62,
+          "driver": 72
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-FQJhlk"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-FQJhlk",
+      "log": "/tmp/today-ordering-packaged-reviewed.log"
+    },
+    "productionCommit": "8af28f3"
+  },
+  "proof": {
+    "parityMembers": 251,
+    "backends": [
+      "Mock",
+      "SQLite",
+      "Worker"
+    ],
+    "orderingFaults": [
+      "actual commit then timeout",
+      "actual commit then worker exit",
+      "actual commit then malformed reply"
+    ],
+    "preservation": [
+      "task dates and revisions",
+      "completion and recurrence state",
+      "recent recurrence completion undo",
+      "notes and managed attachment bytes",
+      "other Today groups and Calendar order"
+    ],
+    "migration": "schema 10 real tasks, recurrence and attachment references preserved on upgrade to 11; historical checksums unchanged",
+    "desktop": "two windows and two complete process launches in each build; event and phase barriers; no fixed sleep coordination"
+  },
+  "simplification": {
+    "passes": 2,
+    "applied": {
+      "reuse": 1,
+      "quality": 0,
+      "efficiency": 0,
+      "tests": 0,
+      "comments": 4
+    },
+    "skipped": 7,
+    "decisions": [
+      "Full Today read and Mock full transaction are pinned KTD4/KTD7; preserve unrelated-read failure semantics.",
+      "Two test comment deletions skipped because proof tests are protected.",
+      "Separate readback and refresh preserve independent query results and failure behavior; unrelated ordering events retain documented refresh semantics.",
+      "Keep the runnable example module pattern and public imports; splitting would require protected proof-test changes."
+    ],
+    "keptComments": "Public API and fixture doc comments define full-permutation, captured-context and hidden-slot semantics."
+  },
+  "review": {
+    "status": "complete",
+    "runId": "20261020-205000-70d2399c",
+    "artifactPath": "/tmp/compound-engineering-501/ce-code-review/20261020-205000-70d2399c",
+    "reviewedHead": "513d7debca841debca71c17ccc156ce86ca8188c",
+    "initialVerdict": "Ready with fixes",
+    "reviewers": [
+      "correctness",
+      "security",
+      "adversarial",
+      "testing",
+      "maintainability",
+      "api-contract",
+      "performance",
+      "data-migration",
+      "reliability",
+      "julik-frontend-races"
+    ],
+    "peer": {
+      "outcome": "in-process-fallback",
+      "coverage": "cross-model pass: not run (user prohibition on external Claude review); in-process adversarial reviewer covered the lens."
+    },
+    "findings": [
+      {
+        "number": 1,
+        "severity": "P2",
+        "title": "Concurrent refresh leaves rejected stale drafts editable",
+        "file": "src/examples/today-ordering-client.ts",
+        "validationStatus": "confirmed",
+        "resolution": "applied inline",
+        "commit": "8af28f3",
+        "fix": "In invalidate(), handle editable() first by publishing phase 'invalidated'; only otherwise defer invalidation into invalidatedDuringSave when pendingSave is present. Add a deferred-promise regression that resolves an ordinary rejected write and a changed-baseline refresh in the same turn, then verifies the phase is invalidated and another submit does not invoke reorder."
+      },
+      {
+        "number": 2,
+        "severity": "P2",
+        "title": "Pending refresh cannot stop stale draft submission",
+        "file": "src/examples/today-ordering-client.ts",
+        "validationStatus": "confirmed",
+        "resolution": "applied inline",
+        "commit": "8af28f3",
+        "fix": "Add state.loading to submit's early-return guard, matching begin's loading guard, and test a deferred refresh that reveals a changed task revision after preview but before submit."
+      }
+    ],
+    "verification": {
+      "regressionsFailedBeforeFix": 3,
+      "contractsPassedAfterFix": 235,
+      "typecheck": "passed",
+      "example": "passed",
+      "handoffSnippet": "passed",
+      "developmentDesktop": "passed on final production source",
+      "packagedDesktop": "passed after rebuilding final production source"
+    },
+    "unresolved": [],
+    "remainingRequirements": "R5/A7 and U4 closed by deferred-promise regressions; R1-R9 and U1-U6 complete after final handoff update."
+  },
+  "limitations": [
+    "Formal Today UI, drag gestures, keyboard, focus, accessibility and animation are not implemented.",
+    "251 members tested; no unlimited-scale performance claim.",
+    "No Finder manual observation, signing/distribution or other architecture verification.",
+    "Stored preferences do not reconstruct historical task state; no reset, cleanup-on-read or cross-day inheritance."
+  ],
+  "implementationCorrections": [
+    "Unified holiday check metadata across parity fixtures without dropping snapshot comparison.",
+    "Updated legacy exact desktop task count from 8 to 12 for the four new persistent test tasks.",
+    "Review #1: invalidate editable rejected drafts before deferring in-flight invalidation, preventing same-turn refresh/rejection from reviving stale input.",
+    "Review #2: pause submit while baseline refresh is pending; unchanged refresh permits a subsequent explicit submit, changed refresh invalidates it."
+  ]
+}
