@@ -16,7 +16,7 @@ const entry = { kind: 'task' as const, key: `task:${id(1)}:${date}`, date, proje
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);
 const recurrenceCoverage = { missingYears: [], dateRangeExceeded: false };
 const calendar = { ...request, recurrenceCoverage, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false, entries: [entry], holidays: null };
-const today = { date, recurrenceCoverage, timeZone: 'Asia/Shanghai', events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays };
+const today = { date, recurrenceCoverage, timeZone: 'Asia/Shanghai', taskOrder: { revision: 0 }, events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays };
 
 test('calendar requests normalize defaults, allow exactly 62 civil days, and distinguish omitted and empty types', () => {
   assert.deepEqual(calendarQuerySchema.parse(request), { ...request, types: ['event', 'task', 'milestone', 'holiday'],

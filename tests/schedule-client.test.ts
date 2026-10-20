@@ -8,7 +8,7 @@ const date = '2026-10-19', timeZone = 'Asia/Taipei';
 const query = { date, timeZone };
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);
 const recurrenceCoverage = { missingYears: [], dateRangeExceeded: false };
-const today = { ...query, recurrenceCoverage, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [], holidays };
+const today = { ...query, taskOrder: { revision: 0 }, recurrenceCoverage, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [], holidays };
 const calendar = { recurrenceCoverage, startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday'],
   project: { kind: 'all' }, includeArchived: false, entries: [], holidays };
 const id = '93000000-0000-4000-8000-000000000001';
@@ -44,7 +44,7 @@ test('schedule client classifies rejected transports and malformed replies as re
   assert.deepEqual(await rejected.calendar({ startDate: date, endDate: date, timeZone, project: { kind: 'project', projectId: id } }), missing);
 });
 
-test('schedule subscription accepts five source invalidations and contains listener failures', () => {
+test('schedule subscription accepts source and ordering invalidations and contains listener failures', () => {
   const handlers = new Set<(event: unknown) => void>();
   const client = createScheduleClient({ invoke: async () => undefined, onChanged: (listener) => {
     handlers.add(listener); return () => { handlers.delete(listener); };
@@ -62,16 +62,17 @@ test('schedule subscription accepts five source invalidations and contains liste
     { type: 'calendar-event.changed', eventId: id, projectId: null, revision: 1, reason: 'created' },
     { type: 'milestone.changed', milestoneId: id, projectId: id, revision: 1, reason: 'created' },
     { type: 'holidays.changed', year: 2026, reason: 'checked' },
+    { type: 'today-ordering.changed', ...query, revision: 1 },
   ];
   try {
     emit({ type: 'task-list.changed', listId: id, revision: 1, reason: 'created' });
     emit({ ...events[0], revision: 0 });
     for (const event of events) emit(event);
     assert.deepEqual(seen, events);
-    assert.equal(failures, 5);
+    assert.equal(failures, 6);
     off(); offThrowing();
     assert.equal(handlers.size, 0);
     emit(events[0]);
-    assert.equal(seen.length, 5);
+    assert.equal(seen.length, 6);
   } finally { off(); offThrowing(); console.error = originalError; }
 });

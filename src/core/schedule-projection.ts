@@ -166,7 +166,7 @@ export function projectToday(sources: ScheduleSources, query: TodayQuery): Today
   const date = Temporal.PlainDate.from(query.date), projects = projectLookup(sources);
   const result: TodaySnapshot = { ...query, recurrenceCoverage: sources.recurrenceCoverage ?? { missingYears: [], dateRangeExceeded: false }, events: projectCalendar(sources, { startDate: query.date, endDate: query.date,
     timeZone: query.timeZone, types: ['event'], project: { kind: 'all' }, includeArchived: false }).entries as CalendarEventEntry[],
-  todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
+  taskOrder: { revision: 0 }, todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
   holidays: projectHolidays({ startDate: query.date, endDate: query.date }, sources.holidays ?? []) };
   const today: { entry: TodayTaskEntry; role: DatedRole }[] = [], overdue: typeof today = [];
   for (const task of sources.tasks) {

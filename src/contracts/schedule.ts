@@ -8,8 +8,9 @@ import type { Result } from './result';
 import { civilDateSchema, timeZoneSchema } from './task-dates';
 import { taskSchema, taskChangedEventSchema } from './tasks';
 import { holidaySnapshotSchema, holidayChangedEventSchema } from './holidays';
+import { todayTaskOrderSchema, todayOrderingChangedEventSchema } from './today-ordering';
 
-export const SCHEDULE_CONTRACT_VERSION = '0.3.0' as const;
+export const SCHEDULE_CONTRACT_VERSION = '0.4.0' as const;
 export const SCHEDULE_MAX_CALENDAR_DAYS = 62;
 export const scheduleKindSchema = z.enum(['event', 'task', 'milestone', 'holiday']);
 export type ScheduleKind = z.infer<typeof scheduleKindSchema>;
@@ -81,6 +82,7 @@ export const calendarSnapshotSchema = z.strictObject({ ...calendarContext, entri
       && (snapshot.project.kind === 'all' || (snapshot.project.kind === 'unassigned' ? entry.project === null
         : entry.project?.id === snapshot.project.projectId))), '日历条目必须唯一且符合查询范围和筛选条件。');
 export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZone: timeZoneSchema,
+  taskOrder: todayTaskOrderSchema,
   events: z.array(calendarEventEntrySchema), recurrenceCoverage: calendarRecurrenceCoverageSchema, todayTasks: z.array(todayTaskEntrySchema), overdueTasks: z.array(todayTaskEntrySchema),
   completedTasks: z.array(todayTaskEntrySchema), milestones: z.array(todayMilestoneEntrySchema), holidays: holidaySnapshotSchema,
 }).refine((snapshot) => {
@@ -106,7 +108,7 @@ export const todaySnapshotSchema = z.strictObject({ date: civilDateSchema, timeZ
 export type CalendarSnapshot = z.infer<typeof calendarSnapshotSchema>;
 export type TodaySnapshot = z.infer<typeof todaySnapshotSchema>;
 export const scheduleChangedEventSchema = z.discriminatedUnion('type', [taskChangedEventSchema, projectChangedEventSchema,
-  calendarEventChangedEventSchema, milestoneChangedEventSchema, holidayChangedEventSchema]);
+  calendarEventChangedEventSchema, milestoneChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
 export type ScheduleChangedEvent = z.infer<typeof scheduleChangedEventSchema>;
 
 /** Full read-only snapshots. Subscribe before querying; any source invalidation warrants a refresh. */

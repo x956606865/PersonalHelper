@@ -21,6 +21,8 @@ export type TaskError =
   | (Rejected & { code: 'DOCUMENT_CONFLICT'; documentId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'MILESTONE_NOT_FOUND' | 'MILESTONE_ALREADY_EXISTS'; milestoneId: string })
   | (Rejected & { code: 'MILESTONE_CONFLICT'; milestoneId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'TODAY_ORDERING_CONFLICT'; date: string; timeZone: string;
+    expectedRevision: number; currentRevision: number; reason: 'revision' | 'membership' })
   | (Rejected & { code: 'CALENDAR_EVENT_NOT_FOUND' | 'CALENDAR_EVENT_ALREADY_EXISTS'; eventId: string })
   | (Rejected & { code: 'CALENDAR_EVENT_CONFLICT'; eventId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'CALENDAR_OCCURRENCE_NOT_FOUND' | 'CALENDAR_RECURRENCE_SCOPE' | 'CALENDAR_RECURRENCE_DATE_RANGE'; eventId: string })
@@ -68,6 +70,9 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
   z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_ALREADY_EXISTS'), milestoneId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('MILESTONE_CONFLICT'), milestoneId: taskIdSchema,
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('TODAY_ORDERING_CONFLICT'), date: z.string(), timeZone: z.string(),
+    expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    currentRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), reason: z.enum(['revision', 'membership']) }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_NOT_FOUND'), eventId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_ALREADY_EXISTS'), eventId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('CALENDAR_EVENT_CONFLICT'), eventId: taskIdSchema, expectedRevision: revisionSchema, currentRevision: revisionSchema }),
