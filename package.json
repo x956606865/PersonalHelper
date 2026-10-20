@@ -1,7 +1,7 @@
 {
   "name": "reipanel",
   "productName": "reiPanel",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "private": true,
   "description": "Local macOS workspace with a typed Electron task core",
   "main": "dist/main/index.cjs",

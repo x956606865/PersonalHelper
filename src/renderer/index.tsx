@@ -13,6 +13,7 @@ import { runCalendarEventsDesktopSmoke } from '../examples/calendar-events-deskt
 import { runScheduleDesktopSmoke } from '../examples/schedule-desktop-smoke';
 import { runHolidaysDesktopSmoke } from '../examples/holidays-desktop-smoke';
 import { runCalendarRecurrenceDesktopSmoke } from '../examples/calendar-recurrence-desktop-smoke';
+import { runTodayOrderingDesktopSmoke } from '../examples/today-ordering-desktop-smoke';
 import './style.css';
 
 const bridge = window.reiPanel;
@@ -63,7 +64,10 @@ function CoreDiagnostics() {
       const beforeRepeatedCalendar = [...beforeHolidays, ...holidays.checks];
       if (!holidays.passed) return { ...holidays, checks: beforeRepeatedCalendar };
       const repeatedCalendar = await runCalendarRecurrenceDesktopSmoke(taskBridge, testing);
-      return { ...repeatedCalendar, checks: [...beforeRepeatedCalendar, ...repeatedCalendar.checks] };
+      const beforeOrdering = [...beforeRepeatedCalendar, ...repeatedCalendar.checks];
+      if (!repeatedCalendar.passed) return { ...repeatedCalendar, checks: beforeOrdering };
+      const ordering = await runTodayOrderingDesktopSmoke(taskBridge, testing);
+      return { ...ordering, checks: [...beforeOrdering, ...ordering.checks] };
     })().then((value) => { if (active) setSmoke(value); });
     return () => { active = false; for (const unsubscribe of unsubscribes) unsubscribe(); };
   }, []);

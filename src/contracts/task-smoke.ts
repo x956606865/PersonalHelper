@@ -7,7 +7,8 @@ export const taskSmokeReportSchema = z.strictObject({
 });
 export type TaskSmokeReport = z.infer<typeof taskSmokeReportSchema>;
 export const taskSmokePhaseSchema = z.enum(['tasks', 'organization', 'subtasks', 'recurrence', 'notes', 'project-resources', 'calendar-events',
-  'schedule', 'schedule-sources', 'schedule-completed', 'schedule-archived', 'holidays', 'holidays-refreshed', 'calendar-recurrence', 'calendar-recurrence-read']);
+  'schedule', 'schedule-sources', 'schedule-completed', 'schedule-archived', 'holidays', 'holidays-refreshed', 'calendar-recurrence', 'calendar-recurrence-read',
+  'today-ordering', 'today-ordering-captured', 'today-ordering-saved', 'today-ordering-hidden', 'today-ordering-restored', 'today-ordering-final']);
 export type TaskSmokePhase = z.infer<typeof taskSmokePhaseSchema>;
 export interface TaskSmokeClient {
   run: 1 | 2;

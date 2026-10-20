@@ -47,6 +47,17 @@ for (const run of [1, 2]) {
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
     assert.ok(report.reports[role].checks.length >= 3);
+    assert.ok(report.reports[role].checks.includes('today ordering: dates, completion, recurrence and attachment references are preserved'));
+    if (run === 2) assert.ok(report.reports[role].checks.includes('today ordering: saved order and hidden restoration survive full process restart'));
+    if (role === 'observer' && run === 1) {
+      assert.ok(report.reports[role].checks.includes('today ordering: observer receives ordering event and reads the committed permutation'));
+      assert.ok(report.reports[role].checks.includes('today ordering: observer stale revision is rejected'));
+      assert.ok(report.reports[role].checks.includes('today ordering: recurrence undo still works after actual ordering writes'));
+    }
+    if (role === 'observer' && run === 2) {
+      assert.ok(report.reports[role].checks.includes('today ordering: new membership rejects a stale complete permutation without changing the order'));
+      assert.ok(report.reports[role].checks.includes('today ordering: archive membership conflict does not partially save'));
+    }
     assert.ok(report.reports[role].checks.includes('calendar recurrence: rescheduled completed task retains exact mixed dates'));
     if (run === 2) assert.ok(report.reports[role].checks.includes('calendar recurrence: rescheduling sources survive restart'));
     assert.ok(report.reports[role].checks.some((check) => check.startsWith('calendar recurrence: ')));
@@ -79,7 +90,9 @@ assert.deepEqual(await readFile(userData + '-recurrence-image-export.png'), expo
 await assert.rejects(stat(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000040', 'content')), { code: 'ENOENT' });
 assert.deepEqual(await readFile(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000041', 'content')), exported);
 await assert.rejects(stat(path.join(userData, 'assets', '94000000-0000-4000-8000-000000000002', 'content')), { code: 'ENOENT' });
-console.log(JSON.stringify({ recurrenceEvidence: launches.map((report) => ({ run: report.run,
+assert.deepEqual(await readFile(path.join(userData, 'assets', '98300000-0000-4000-8000-000000000020', 'content')), exported);
+console.log(JSON.stringify({ todayOrderingEvidence: launches.map((report) => ({ run: report.run,
+  checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('today ordering: '))])) })), recurrenceEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('calendar recurrence: '))])) })), holidayEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('holidays: '))])) })),
   scheduleEvidence: launches.map((report) => ({ run: report.run,
