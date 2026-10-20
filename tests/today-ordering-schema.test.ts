@@ -22,7 +22,7 @@ test('schema 10 upgrades without changing task, recurrence, attachment or migrat
     const original = tables.map(table => db.prepare(`SELECT * FROM ${table}`).all());
     const history = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 11);
+    assert.equal(db.pragma('user_version', { simple: true }), 12);
     assert.deepEqual(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all()), original);
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version <= 10 ORDER BY version').all(), history);
     assert.deepEqual(db.prepare('SELECT * FROM today_task_orders').all(), []);

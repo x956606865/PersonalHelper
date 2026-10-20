@@ -1,5 +1,4 @@
 import type { z } from 'zod';
-import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { TaskNotesStore } from './task-notes-store';
@@ -8,6 +7,9 @@ import { MilestoneStore } from './milestone-store';
 import { CalendarEventStore } from './calendar-event-store';
 import { ScheduleStore } from './schedule-store';
 import { TodayOrderingStore } from './today-ordering-store';
+import { EnvStore } from './env-store';
+import { secureDatabaseStorage } from './private-storage';
+import type { EnvChanged } from '../contracts/env';
 import { HolidayStore } from './holiday-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
@@ -36,7 +38,7 @@ import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, current
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
 type ChangeEvent = CoreChangeEvent;
-type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged;
 
 interface TaskRow {
   id: string; title: string; revision: number; project_id: string | null;
@@ -94,6 +96,7 @@ export class TaskStore {
   readonly schedule: ScheduleStore;
   readonly todayOrdering: TodayOrderingStore;
   readonly holidays: HolidayStore;
+  readonly env: EnvStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -107,7 +110,7 @@ export class TaskStore {
   constructor(options: { databasePath: string; now?: () => string; timeZone?: () => string; onChanged?: (event: TaskChangedEvent) => void;
     onOrganizationChanged?: (event: OrganizationEvent) => void; onResourceChanged?: (event: ResourceEvent) => void }) {
     if (!path.isAbsolute(options.databasePath)) throw new Error('Task database path must be absolute.');
-    mkdirSync(path.dirname(options.databasePath), { recursive: true });
+    secureDatabaseStorage(options.databasePath, true);
     this.db = new Database(options.databasePath);
     this.now = () => instantSchema.parse((options.now ?? (() => new Date().toISOString()))());
     this.timeZone = options.timeZone ?? currentTimeZone;
@@ -124,6 +127,7 @@ export class TaskStore {
     this.schedule = new ScheduleStore(resources, this.holidays, { timeZone: this.timeZone,
       calendarSeries: () => this.calendarEvents.series() });
     this.todayOrdering = new TodayOrderingStore(resources, this.schedule);
+    this.env = new EnvStore(resources, () => secureDatabaseStorage(options.databasePath));
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);
@@ -133,6 +137,7 @@ export class TaskStore {
       migrateTaskDatabase(this.db);
       if (this.db.pragma('journal_mode = WAL', { simple: true }) !== 'wal') throw new Error('WAL_UNAVAILABLE');
       this.db.pragma('synchronous = FULL');
+      secureDatabaseStorage(options.databasePath);
       const seeded = this.holidays.seed();
       if (!seeded.ok) throw new Error('HOLIDAY_SEED_FAILED');
       this.sqliteVersion = (this.db.prepare('SELECT sqlite_version() AS version').get() as { version: string }).version;

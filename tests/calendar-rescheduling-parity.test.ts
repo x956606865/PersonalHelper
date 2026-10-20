@@ -32,7 +32,7 @@ async function make(t: TestContext, backend: 'Mock' | 'SQLite' | 'Worker'): Prom
   const databasePath = path.join(directory, 'data.sqlite');
   if (backend === 'SQLite') {
     const open = () => new TaskStore({ databasePath, now: () => now, timeZone: () => 'UTC' });
-    let store = open(); assert.equal(store.schemaVersion, 11);
+    let store = open(); assert.equal(store.schemaVersion, 12);
     t.after(async () => { store.close(); await rm(directory, { recursive: true, force: true }); });
     return { tasks: { create: async input => store.create(input), get: async input => store.get(input),
       update: async input => store.update(input), setCompleted: async input => store.setCompleted(input) },
@@ -40,10 +40,10 @@ async function make(t: TestContext, backend: 'Mock' | 'SQLite' | 'Worker'): Prom
       update: async input => { const result = store.calendarEvents.update(input);
         return result.ok ? { ok: true, value: { event: result.value, cleanupPending: false } } : result; } },
     schedule: { calendar: async input => store.schedule.calendar(input), today: async input => store.schedule.today(input) },
-    reopen: async () => { store.close(); store = open(); assert.equal(store.schemaVersion, 11); } };
+    reopen: async () => { store.close(); store = open(); assert.equal(store.schemaVersion, 12); } };
   }
   const open = () => new TaskCore({ workerPath: path.join(__dirname, 'schedule-parity-worker.cjs'), databasePath, onChanged: () => {} });
-  let core = open(); assert.equal(take(await core.info()).schemaVersion, 11);
+  let core = open(); assert.equal(take(await core.info()).schemaVersion, 12);
   t.after(async () => { await core.close(); await rm(directory, { recursive: true, force: true }); });
   const onChanged = (_listener: (event: unknown) => void) => () => {};
   return { tasks: createTasksClient({ onChanged, invoke: (operation, input) => core.request(operation, input) }),
@@ -55,7 +55,7 @@ async function make(t: TestContext, backend: 'Mock' | 'SQLite' | 'Worker'): Prom
         default: throw new Error('Only metadata operations used.');
       }
     } }), schedule: createScheduleClient({ onChanged, invoke: (operation, input) => core.request(`schedule.${operation}`, input) }),
-    reopen: async () => { await core.close(); core = open(); assert.equal(take(await core.info()).schemaVersion, 11); } };
+    reopen: async () => { await core.close(); core = open(); assert.equal(take(await core.info()).schemaVersion, 12); } };
 }
 async function draft(c: Clients, sourceId: string, grabbedDate: string, targetDate: string,
   choices: Pick<CalendarRescheduleInput, 'taskRole' | 'eventScope'> = {}) {

@@ -9,8 +9,9 @@ import type { Attachment } from '../contracts/task-notes';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
 import type { HolidayChangedEvent } from '../contracts/holidays';
 import type { TodayOrderingChangedEvent } from '../contracts/today-ordering';
+import type { EnvChanged } from '../contracts/env';
 
-export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent;
+export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged;
 export interface ResourcePorts {
   db: Database.Database;
   now(): string;
