@@ -62,6 +62,8 @@ F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现
 
 需求来源：[env](../modules/env.md)。
 
+[env 实施计划](../plans/2026-10-20-2228-feat-project-env-management-plan.md)已覆盖 F-E01—F-E05，分目标接管与编辑、应用与恢复、外部变化与完整验证三批推进。当前尚未实现 env 契约、Mock 或真实核心，下面仍是计划创建的功能交接文档。
+
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
 | F-E01 | 多个本机目标路径、初始化、明文原始备份；目标不存在等边界 | ENV-R1 至 ENV-R3、ENV-R13、ENV-R14、ENV-R19 | `features/env-targets.md` |

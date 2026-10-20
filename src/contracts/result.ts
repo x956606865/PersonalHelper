@@ -11,6 +11,9 @@ export interface FieldIssue {
 
 type Rejected = { writeOutcome: 'not_committed'; message: string };
 export type TaskError =
+  | (Rejected & { code: 'ENV_NOT_FOUND' | 'ENV_ALREADY_EXISTS' | 'ENV_CONFLICT' | 'ENV_PREPARATION_STALE'
+    | 'ENV_OBSERVATION_STALE' | 'ENV_ORIGINAL_UNAVAILABLE' | 'ENV_PATH_UNSUPPORTED' | 'ENV_PATH_CHANGED'
+    | 'ENV_ENCODING' | 'ENV_OPERATION_MISMATCH'; targetId?: string })
   | (Rejected & { code: 'VALIDATION_ERROR'; issues: FieldIssue[] })
   | (Rejected & { code: 'FILE_UNAVAILABLE' | 'FILE_CHANGED' | 'FILE_TOO_LARGE' | 'FILE_OPERATION_FAILED' | 'SELECTION_EXPIRED' | 'ATTACHMENT_PREVIEW_UNAVAILABLE' })
   | (Rejected & { code: 'ATTACHMENT_NOT_FOUND' | 'ATTACHMENT_ALREADY_EXISTS'; taskId: string; attachmentId: string })
@@ -40,7 +43,7 @@ export type TaskError =
   | (Rejected & { code: 'PROJECT_CONFLICT'; projectId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'LIST_CONFLICT'; listId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'STORAGE_UNAVAILABLE' | 'CORE_UNAVAILABLE' })
-  | { code: 'OUTCOME_UNKNOWN'; writeOutcome: 'unknown'; message: string };
+  | { code: 'OUTCOME_UNKNOWN'; writeOutcome: 'unknown'; message: string; operationId?: string };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: TaskError };
 export const success = <T>(value: T): Result<T> => ({ ok: true, value });
@@ -50,6 +53,9 @@ const contentOwner = z.strictObject({ kind: z.enum(['project', 'document']), id:
 export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code', [
   z.strictObject({ ...rejectedFields, code: z.literal('VALIDATION_ERROR'),
     issues: z.array(z.strictObject({ field: z.string(), message: z.string() })) }),
+  ...(['ENV_NOT_FOUND', 'ENV_ALREADY_EXISTS', 'ENV_CONFLICT', 'ENV_PREPARATION_STALE', 'ENV_OBSERVATION_STALE',
+    'ENV_ORIGINAL_UNAVAILABLE', 'ENV_PATH_UNSUPPORTED', 'ENV_PATH_CHANGED', 'ENV_ENCODING', 'ENV_OPERATION_MISMATCH'] as const)
+    .map(code => z.strictObject({ ...rejectedFields, code: z.literal(code), targetId: taskIdSchema.optional() })),
   z.strictObject({ ...rejectedFields, code: z.literal('FILE_UNAVAILABLE') }),
   z.strictObject({ ...rejectedFields, code: z.literal('FILE_CHANGED') }),
   z.strictObject({ ...rejectedFields, code: z.literal('FILE_TOO_LARGE') }),
@@ -104,7 +110,7 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('STORAGE_UNAVAILABLE') }),
   z.strictObject({ ...rejectedFields, code: z.literal('CORE_UNAVAILABLE') }),
-  z.strictObject({ code: z.literal('OUTCOME_UNKNOWN'), writeOutcome: z.literal('unknown'), message: z.string() }),
+  z.strictObject({ code: z.literal('OUTCOME_UNKNOWN'), writeOutcome: z.literal('unknown'), message: z.string(), operationId: taskIdSchema.optional() }),
 ]);
 
 export const resultSchema = <T>(value: z.ZodType<T>): z.ZodType<Result<T>> => z.discriminatedUnion('ok', [

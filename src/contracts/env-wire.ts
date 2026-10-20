@@ -1,0 +1,104 @@
+import { z } from 'zod';
+import { resultSchema, taskIdSchema, validate } from './result';
+import type { Result } from './result';
+import * as env from './env';
+
+export const envInputSchemas = {
+  'env.chooseTarget': env.chooseEnvTargetSchema,
+  'env.registerTarget': env.registerEnvTargetSchema,
+  'env.listTargets': env.listEnvTargetsSchema,
+  'env.getTarget': env.envTargetLookupSchema,
+  'env.listConfigs': env.envTargetLookupSchema,
+  'env.createConfig': env.createEnvConfigSchema,
+  'env.updateConfig': env.updateEnvConfigSchema,
+  'env.deleteConfig': env.deleteEnvConfigSchema,
+  'env.getPreferences': z.strictObject({}),
+  'env.setPreferences': env.setEnvPreferencesSchema,
+  'env.prepareApply': env.prepareEnvApplySchema,
+  'env.prepareRestore': env.prepareEnvRestoreSchema,
+  'env.commit': env.commitEnvSchema,
+  'env.observe': env.envTargetLookupSchema,
+  'env.importObserved': env.importObservedEnvSchema,
+  'env.ignoreObserved': env.ignoreObservedEnvSchema,
+  'env.getOperation': z.strictObject({ operationId: taskIdSchema }),
+} as const;
+export const envOperationNames = Object.keys(envInputSchemas) as [keyof typeof envInputSchemas, ...(keyof typeof envInputSchemas)[]];
+export const envOperationNameSchema = z.enum(envOperationNames);
+export type EnvWireOperation = keyof typeof envInputSchemas;
+export const envChannels = Object.fromEntries(envOperationNames.map(name => [name, name.replace('env.', 'env:')])) as Record<EnvWireOperation, string>;
+export const ENV_CHANGED_CHANNEL = 'env:changed';
+export const envOutputSchemas = {
+  'env.chooseTarget': env.envSelectionSchema,
+  'env.registerTarget': env.envTargetSchema,
+  'env.listTargets': z.array(env.envTargetSchema),
+  'env.getTarget': env.envTargetSchema,
+  'env.listConfigs': z.array(env.envConfigSchema),
+  'env.createConfig': env.envConfigSchema,
+  'env.updateConfig': env.envConfigSchema,
+  'env.deleteConfig': z.strictObject({ id: taskIdSchema, targetId: taskIdSchema }),
+  'env.getPreferences': env.envPreferencesSchema,
+  'env.setPreferences': env.envPreferencesSchema,
+  'env.prepareApply': env.envPreparationSchema,
+  'env.prepareRestore': env.envPreparationSchema,
+  'env.commit': env.envOperationSchema,
+  'env.observe': env.envObservedSchema,
+  'env.importObserved': env.envConfigSchema,
+  'env.ignoreObserved': env.envTargetSchema,
+  'env.getOperation': env.envOperationSchema,
+} as const;
+export type EnvWireValue = z.infer<(typeof envOutputSchemas)[EnvWireOperation]>;
+export function validateEnvInput(operation: EnvWireOperation, input: unknown): Result<unknown> {
+  return validate(envInputSchemas[operation] as z.ZodType<unknown>, input);
+}
+export function parseEnvReply(operation: EnvWireOperation, input: unknown, request?: unknown): Result<EnvWireValue> | undefined {
+  const parsed = resultSchema(envOutputSchemas[operation] as z.ZodType<EnvWireValue>).safeParse(input);
+  if (!parsed.success) return undefined;
+  const reply = parsed.data;
+  if (request === undefined) return reply;
+  const checked = envInputSchemas[operation].safeParse(request);
+  if (!checked.success) return undefined;
+  const req = checked.data as Record<string, unknown>;
+  if (!reply.ok) {
+    if (reply.error.code === 'OUTCOME_UNKNOWN' && reply.error.operationId !== undefined && reply.error.operationId !== req.operationId)
+      return undefined;
+    if ('targetId' in reply.error && reply.error.targetId !== undefined && req.targetId !== undefined && reply.error.targetId !== req.targetId)
+      return undefined;
+    return reply;
+  }
+  const value = reply.value as unknown as Record<string, unknown>;
+  switch (operation) {
+    case 'env.listTargets': return (reply.value as env.EnvTarget[]).every(t => t.projectId === req.projectId)
+      && uniqueIds(reply.value as env.EnvTarget[]) ? reply : undefined;
+    case 'env.listConfigs': return (reply.value as env.EnvConfig[]).every(c => c.targetId === req.targetId)
+      && uniqueIds(reply.value as env.EnvConfig[]) ? reply : undefined;
+    // Registration may return an existing owner in another project.
+    case 'env.registerTarget': return reply;
+    case 'env.getTarget':
+    case 'env.ignoreObserved': if (value.id !== req.targetId) return undefined; break;
+    case 'env.observe': if ((reply.value as env.EnvObserved).target.id !== req.targetId) return undefined; break;
+    case 'env.createConfig':
+      if (value.id !== req.id || value.targetId !== req.targetId || value.name !== req.name || value.text !== req.text || value.revision !== 1) return undefined;
+      break;
+    case 'env.updateConfig': {
+      const changes = req.changes as Record<string, unknown>;
+      if (value.id !== req.id || (value.revision !== req.expectedRevision && value.revision !== Number(req.expectedRevision) + 1)
+        || Object.entries(changes).some(([key, v]) => value[key] !== v)) return undefined;
+      break;
+    }
+    case 'env.deleteConfig': if (value.id !== req.id) return undefined; break;
+    case 'env.setPreferences':
+      if (value.laterWins !== req.laterWins || (value.revision !== req.expectedRevision && value.revision !== Number(req.expectedRevision) + 1)) return undefined;
+      break;
+    case 'env.prepareApply':
+    case 'env.prepareRestore':
+      if (value.targetId !== req.targetId || value.kind !== (operation === 'env.prepareApply' ? 'apply' : 'restore')) return undefined;
+      break;
+    case 'env.commit':
+      if (value.id !== req.operationId || value.preparationId !== req.preparationId) return undefined;
+      break;
+    case 'env.getOperation': if (value.id !== req.operationId) return undefined; break;
+    case 'env.importObserved': if (value.id !== req.configId || value.targetId !== req.targetId) return undefined; break;
+  }
+  return reply;
+}
+function uniqueIds(items: { id: string }[]): boolean { return new Set(items.map(item => item.id)).size === items.length; }
