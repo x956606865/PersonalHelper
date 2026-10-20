@@ -14,6 +14,8 @@ import { projectCalendar, projectToday, scheduleUtcBounds } from './schedule-pro
 import type { ScheduleSources } from './schedule-projection';
 import type { HolidayRepository } from './holiday-data';
 import { holidayYearsForRange } from './holiday-projection';
+import { readTodayTaskOrder } from './today-ordering-store';
+import { orderTodayTasks } from './today-ordering';
 
 interface SourceRow {
   id: string; project_id: string | null; title: string; revision: number; created_at: string; updated_at: string;
@@ -61,7 +63,9 @@ export class ScheduleStore {
     return this.ports.read(() => {
       const sources = this.sources({ startDate: query.date, endDate: query.date,
         timeZone: query.timeZone, types: ['event', 'task', 'milestone', 'holiday'], project: { kind: 'all' }, includeArchived: false }, true);
-      return sources.ok ? success(projectToday(sources.value, query)) : sources;
+      if (!sources.ok) return sources;
+      const order = readTodayTaskOrder(this.ports.db, query), today = projectToday(sources.value, query);
+      return success({ ...today, taskOrder: { revision: order.revision }, todayTasks: orderTodayTasks(today.todayTasks, order.taskIds) });
     });
   }
 

@@ -44,7 +44,7 @@ test('actual bounded source queries use the date, overlap and completion indexes
       return { all(params: object) {
         plans.push((db.prepare('EXPLAIN QUERY PLAN ' + sql).all(params) as { detail: string }[]).map((row) => row.detail));
         return statement.all(params);
-      } };
+      }, get(...params: string[]) { return statement.get(...params); } };
     } } as Database.Database;
     const ports: ResourcePorts = { db, now: () => now,
       findProject: () => { throw new Error('Unused'); }, findTask: () => { throw new Error('Unused'); },

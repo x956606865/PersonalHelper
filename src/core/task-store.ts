@@ -7,11 +7,13 @@ import { ProjectContentStore } from './project-content-store';
 import { MilestoneStore } from './milestone-store';
 import { CalendarEventStore } from './calendar-event-store';
 import { ScheduleStore } from './schedule-store';
+import { TodayOrderingStore } from './today-ordering-store';
 import { HolidayStore } from './holiday-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
 import type { HolidayChangedEvent } from '../contracts/holidays';
+import type { TodayOrderingChangedEvent } from '../contracts/today-ordering';
 import type { MilestoneChangedEvent, ProjectOverview } from '../contracts/milestones';
 import { migrateTaskDatabase, taskMigrations } from './task-migrations';
 import { success, validate } from '../contracts/result';
@@ -34,7 +36,7 @@ import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, current
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
 type ChangeEvent = CoreChangeEvent;
-type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent;
 
 interface TaskRow {
   id: string; title: string; revision: number; project_id: string | null;
@@ -90,6 +92,7 @@ export class TaskStore {
   readonly milestones: MilestoneStore;
   readonly calendarEvents: CalendarEventStore;
   readonly schedule: ScheduleStore;
+  readonly todayOrdering: TodayOrderingStore;
   readonly holidays: HolidayStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
@@ -120,6 +123,7 @@ export class TaskStore {
     this.calendarEvents = new CalendarEventStore(resources, { timeZone: this.timeZone, holidays: this.holidays });
     this.schedule = new ScheduleStore(resources, this.holidays, { timeZone: this.timeZone,
       calendarSeries: () => this.calendarEvents.series() });
+    this.todayOrdering = new TodayOrderingStore(resources, this.schedule);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);

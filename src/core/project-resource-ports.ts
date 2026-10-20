@@ -8,8 +8,9 @@ import type { MilestoneChangedEvent } from '../contracts/milestones';
 import type { Attachment } from '../contracts/task-notes';
 import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
 import type { HolidayChangedEvent } from '../contracts/holidays';
+import type { TodayOrderingChangedEvent } from '../contracts/today-ordering';
 
-export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent;
+export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent;
 export interface ResourcePorts {
   db: Database.Database;
   now(): string;
