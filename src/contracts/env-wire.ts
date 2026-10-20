@@ -102,3 +102,29 @@ export function parseEnvReply(operation: EnvWireOperation, input: unknown, reque
   return reply;
 }
 function uniqueIds(items: { id: string }[]): boolean { return new Set(items.map(item => item.id)).size === items.length; }
+
+// Main grants native paths only after consuming a window-bound selection capability.
+export const registerEnvFileSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema, sourcePath: z.string().min(1) });
+export const envCoreOperationSchema = z.enum([
+  'env.registerFile', ...envOperationNames.filter(name => name !== 'env.chooseTarget' && name !== 'env.registerTarget'),
+]);
+export type EnvCoreOperation = z.infer<typeof envCoreOperationSchema>;
+export function validateEnvCoreInput(operation: EnvCoreOperation, input: unknown): Result<unknown> {
+  return operation === 'env.registerFile' ? validate(registerEnvFileSchema, input) : validateEnvInput(operation, input);
+}
+export function parseEnvCoreReply(operation: EnvCoreOperation, input: unknown, request?: unknown): Result<EnvWireValue> | undefined {
+  if (operation !== 'env.registerFile') return parseEnvReply(operation, input, request);
+  if (request !== undefined && !registerEnvFileSchema.safeParse(request).success) return undefined;
+  const parsed = resultSchema(env.envTargetSchema).safeParse(input);
+  return parsed.success ? parsed.data : undefined;
+}
+const writes: readonly string[] = ['env.registerFile', 'env.registerTarget', 'env.createConfig', 'env.updateConfig',
+    'env.deleteConfig', 'env.setPreferences', 'env.commit', 'env.importObserved', 'env.ignoreObserved'];
+export const isEnvMutation = (operation: EnvWireOperation | EnvCoreOperation): boolean => writes.includes(operation);
+export function interruptedEnv(operation: EnvWireOperation | EnvCoreOperation, request?: unknown): Result<never> {
+  const commit = operation === 'env.commit' ? env.commitEnvSchema.safeParse(request) : null;
+  return isEnvMutation(operation) ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown',
+    message: '无法确认 env 修改结果，请按原 ID 核对，不要自动重发。',
+    ...(commit?.success ? { operationId: commit.data.operationId } : {}) } }
+    : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: 'env 核心暂不可用。' } };
+}

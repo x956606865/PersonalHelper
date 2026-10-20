@@ -11,6 +11,7 @@ CREATE TABLE env_targets (
   observed_json TEXT NOT NULL CHECK (json_valid(observed_json)),
   accepted_json TEXT NOT NULL CHECK (json_valid(accepted_json)),
   initial_snapshot_json TEXT CHECK (initial_snapshot_json IS NULL OR json_valid(initial_snapshot_json)),
+  original_staging_json TEXT CHECK (original_staging_json IS NULL OR json_valid(original_staging_json)),
   ignored_observation_revision INTEGER,
   observation_degraded INTEGER NOT NULL DEFAULT 0 CHECK (observation_degraded IN (0,1))
 ) STRICT;

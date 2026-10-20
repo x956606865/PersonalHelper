@@ -42,15 +42,15 @@ export const envDiagnosticSchema = z.strictObject({
   end: z.number().int().nonnegative(), message: z.string(),
 });
 export type EnvDiagnostic = z.infer<typeof envDiagnosticSchema>;
+export const ENV_METADATA_NOTICE = 'Replaces inode; preserves rwx only, not ACLs or extended attributes.' as const;
 export const envPreparationSchema = z.strictObject({
   id: taskIdSchema, targetId: taskIdSchema, kind: z.enum(['apply', 'restore']), text: envTextSchema.nullable(),
   conflicts: z.array(envConflictSchema), diagnostics: z.array(envDiagnosticSchema), ready: z.boolean(),
   observationRevision: revisionSchema, snapshot: envSnapshotSchema,
   requiresOverwrite: z.boolean(),
-  metadataNotice: z.literal('Replaces inode; preserves rwx only, not ACLs or extended attributes.'),
+  metadataNotice: z.literal(ENV_METADATA_NOTICE),
 }).refine(value => !value.ready || (value.text !== null && !value.requiresOverwrite));
 export type EnvPreparation = z.infer<typeof envPreparationSchema>;
-export const ENV_METADATA_NOTICE = 'Replaces inode; preserves rwx only, not ACLs or extended attributes.' as const;
 export const envOperationSchema = z.strictObject({
   id: taskIdSchema, targetId: taskIdSchema, preparationId: taskIdSchema, kind: z.enum(['apply', 'restore']),
   outcome: z.enum(['pending', 'committed', 'not_committed', 'unknown']), changed: z.boolean().nullable(),

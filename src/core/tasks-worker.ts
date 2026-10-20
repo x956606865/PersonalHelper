@@ -1,11 +1,14 @@
 import { parentPort, workerData, threadId } from 'node:worker_threads';
+import path from 'node:path';
+import { EnvCoordinator } from './env-coordinator';
+import { EnvFiles } from './env-files';
 import { TaskStore } from './task-store';
 import { HolidayRefresh } from './holiday-refresh';
 import { TaskAttachments } from './task-attachments';
 import { AttachmentCoordinator } from './attachment-coordinator';
 import { ProjectContentAttachments } from './project-content-attachments';
 import { CalendarEventImages } from './calendar-event-images';
-import { taskRequestSchema } from '../contracts/task-wire';
+import { taskRequestSchema, unavailable } from '../contracts/task-wire';
 
 if (!parentPort) throw new Error('Task core requires a worker thread.');
 const port = parentPort;
@@ -20,13 +23,15 @@ try {
   const attachments = new TaskAttachments(store.notes, files);
   const content = new ProjectContentAttachments(store.projectContent, files);
   const calendar = new CalendarEventImages(store.calendarEvents, files);
+  const env = new EnvCoordinator(store.env, new EnvFiles(workerData.envDataRoot ?? path.dirname(databasePath)));
   await files.initialize();
+  await env.initialize();
   const holidays = new HolidayRefresh(store.holidays);
   let closing = false;
   port.on('message', (raw: unknown) => {
     if (raw && typeof raw === 'object' && Object.keys(raw).length === 1 && 'kind' in raw && raw.kind === 'close') {
       closing = true;
-      void Promise.all([files.drain(), holidays.close()]).then(() => {
+      void Promise.all([files.drain(), holidays.close(), env.close()]).then(() => {
         store.close(); port.close();
         // Fetch may retain connection handles after abort. All writes have drained and SQLite is closed.
         process.exit(0);
@@ -39,6 +44,18 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'env.registerFile': return env.registerFile(input);
+        case 'env.getTarget': return env.getTarget(input);
+        case 'env.listTargets': return env.listTargets(input);
+        case 'env.listConfigs': return env.listConfigs(input);
+        case 'env.createConfig': return env.createConfig(input);
+        case 'env.updateConfig': return env.updateConfig(input);
+        case 'env.deleteConfig': return env.deleteConfig(input);
+        case 'env.getPreferences': return env.getPreferences();
+        case 'env.setPreferences': return env.setPreferences(input);
+        case 'env.observe': return env.observe(input);
+        case 'env.prepareApply': case 'env.prepareRestore': case 'env.commit':
+        case 'env.importObserved': case 'env.ignoreObserved': case 'env.getOperation': return unavailable();
         case 'holidays.query': return store.holidays.query(input);
         case 'holidays.refresh': return holidays.refresh(input);
         case 'schedule.calendar': return store.schedule.calendar(input);

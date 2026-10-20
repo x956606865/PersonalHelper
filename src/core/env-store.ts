@@ -13,16 +13,19 @@ export const sameEnvSnapshot = (a: EnvSnapshot, b: EnvSnapshot): boolean => same
 export type EnvOriginal = Exclude<EnvTarget['original'], { state: 'pending' }>;
 export interface EnvTargetLocation { id: string; projectId: string; canonicalPath: string; locationKey: string; parentPath: string; parentIdentity: string }
 export interface EnvTargetRecord extends EnvTargetLocation {
-  target: EnvTarget; accepted: EnvSnapshot; initialSnapshot: EnvSnapshot | null;
+  target: EnvTarget; accepted: EnvSnapshot; initialSnapshot: EnvSnapshot | null; originalStaging: EnvTemporary | null;
 }
 interface TargetRow {
   id: string; project_id: string; canonical_path: string; location_key: string; parent_path: string; parent_identity: string;
   initialization: EnvTarget['initialization']; revision: number; observation_revision: number;
   observed_json: string; accepted_json: string; initial_snapshot_json: string | null;
+  original_staging_json: string | null;
+  original_state: EnvOriginal['state'] | null; original_digest: string | null; original_bytes: number | null;
   ignored_observation_revision: number | null; observation_degraded: number;
 }
 interface ConfigRow { id: string; target_id: string; name: string; text: string; revision: number }
 const tempSchema = z.strictObject({ path: z.string(), identity: z.string(), parentIdentity: z.string() });
+export type EnvTemporary = z.infer<typeof tempSchema>;
 const operationRecordSchema = z.strictObject({
   id: taskIdSchema, targetId: taskIdSchema, preparationId: taskIdSchema, kind: z.enum(['apply', 'restore']),
   requestDigest: env.envDigestSchema, before: env.envSnapshotSchema, intendedDigest: env.envDigestSchema,
@@ -37,6 +40,9 @@ interface OperationRow {
   changed: number | null; temp_json: string | null;
 }
 
+const targetSelect = `SELECT t.*,o.state AS original_state,o.digest AS original_digest,o.bytes AS original_bytes
+  FROM env_targets t LEFT JOIN env_originals o ON o.target_id=t.id`;
+
 /** Synchronous metadata only. EnvCoordinator is the sole runtime caller and owns all file I/O ordering. */
 export class EnvStore {
   constructor(private readonly ports: ResourcePorts, private readonly assertPrivateStorage: () => void) {}
@@ -44,22 +50,23 @@ export class EnvStore {
     return this.ports.transaction((mark, events) => { this.assertPrivateStorage(); return work(mark, events); });
   }
   private record(row: TargetRow): EnvTargetRecord {
-    const original = this.ports.db.prepare('SELECT state,digest,bytes FROM env_originals WHERE target_id=?').get(row.id) as EnvOriginal | undefined;
+    const original = row.original_state === 'present'
+      ? { state: row.original_state, digest: row.original_digest, bytes: row.original_bytes } : { state: row.original_state ?? 'pending' };
     const observed = env.envSnapshotSchema.parse(JSON.parse(row.observed_json));
     const accepted = env.envSnapshotSchema.parse(JSON.parse(row.accepted_json));
     const target = env.envTargetSchema.parse({
       id: row.id, projectId: row.project_id, displayPath: row.canonical_path, revision: row.revision,
-      initialization: row.initialization, original: original?.state === 'present' ? original
-        : { state: original?.state ?? 'pending' }, observationRevision: row.observation_revision, observed,
+      initialization: row.initialization, original, observationRevision: row.observation_revision, observed,
       externalChange: !sameEnvSnapshot(observed, accepted), ignoredObservationRevision: row.ignored_observation_revision,
       observationDegraded: Boolean(row.observation_degraded),
     });
     return { id: row.id, projectId: row.project_id, canonicalPath: row.canonical_path, locationKey: row.location_key,
       parentPath: row.parent_path, parentIdentity: row.parent_identity, target, accepted,
+      originalStaging: row.original_staging_json ? tempSchema.parse(JSON.parse(row.original_staging_json)) : null,
       initialSnapshot: row.initial_snapshot_json ? env.envSnapshotSchema.parse(JSON.parse(row.initial_snapshot_json)) : null };
   }
   private find(id: string): Result<EnvTargetRecord> {
-    const row = this.ports.db.prepare('SELECT * FROM env_targets WHERE id=?').get(id) as TargetRow | undefined;
+    const row = this.ports.db.prepare(`${targetSelect} WHERE t.id=?`).get(id) as TargetRow | undefined;
     return row ? success(this.record(row)) : envFailure('ENV_NOT_FOUND', '目标不存在。', id);
   }
   private ready(id: string): Result<EnvTargetRecord> {
@@ -80,7 +87,7 @@ export class EnvStore {
   }
   getRecord(id: string): Result<EnvTargetRecord> { return this.ports.read(() => this.find(id)); }
   listRecords(): Result<EnvTargetRecord[]> {
-    return this.ports.read(() => success((this.ports.db.prepare('SELECT * FROM env_targets ORDER BY id').all() as TargetRow[]).map(row => this.record(row))));
+    return this.ports.read(() => success((this.ports.db.prepare(`${targetSelect} ORDER BY t.id`).all() as TargetRow[]).map(row => this.record(row))));
   }
   getTarget(input: unknown): Result<EnvTarget> {
     const parsed = validate(env.envTargetLookupSchema, input); if (!parsed.ok) return parsed;
@@ -90,14 +97,14 @@ export class EnvStore {
     const parsed = validate(env.listEnvTargetsSchema, input); if (!parsed.ok) return parsed;
     return this.ports.read(() => {
       const owner = this.ports.findProject(parsed.value.projectId); if (!owner.ok) return owner;
-      return success((this.ports.db.prepare('SELECT * FROM env_targets WHERE project_id=? ORDER BY id')
+      return success((this.ports.db.prepare(`${targetSelect} WHERE t.project_id=? ORDER BY t.id`)
         .all(parsed.value.projectId) as TargetRow[]).map(row => this.record(row).target));
     });
   }
   reserveTarget(input: EnvTargetLocation): Result<EnvTarget> {
     return this.write((mark, events) => {
       const project = this.ports.findProject(input.projectId); if (!project.ok) return project;
-      const existing = this.ports.db.prepare('SELECT * FROM env_targets WHERE id=? OR location_key=? ORDER BY id')
+      const existing = this.ports.db.prepare(`${targetSelect} WHERE t.id=? OR t.location_key=? ORDER BY t.id`)
         .all(input.id, input.locationKey) as TargetRow[];
       const sameId = existing.find(r => r.id === input.id);
       if (sameId && (sameId.project_id !== input.projectId || sameId.location_key !== input.locationKey))
@@ -116,12 +123,30 @@ export class EnvStore {
   setInitialSnapshot(id: string, snapshot: EnvSnapshot): Result<EnvTarget> {
     return this.write(mark => {
       const found = this.find(id); if (!found.ok) return found;
-      if (found.value.target.initialization !== 'pending' || found.value.target.original.state !== 'pending')
+      if (found.value.target.initialization !== 'pending' || found.value.target.original.state !== 'pending' || found.value.originalStaging)
         return envFailure('ENV_CONFLICT', '首次初始化已结束。', id);
       if (snapshot.state === 'unavailable') return envFailure('ENV_ORIGINAL_UNAVAILABLE', '无法读取首次快照。', id);
       env.envSnapshotSchema.parse(snapshot); mark();
       this.ports.db.prepare('UPDATE env_targets SET initial_snapshot_json=? WHERE id=?').run(JSON.stringify(snapshot), id);
       return success(found.value.target);
+    });
+  }
+  sealOriginal(id: string, temporary: EnvTemporary): Result<EnvTargetRecord> {
+    return this.write(mark => {
+      const found = this.find(id); if (!found.ok) return found;
+      if (!found.value.initialSnapshot || found.value.target.original.state !== 'pending' || found.value.originalStaging)
+        return envFailure('ENV_CONFLICT', '首次快照已绑定或尚未读取。', id);
+      tempSchema.parse(temporary); mark();
+      this.ports.db.prepare('UPDATE env_targets SET original_staging_json=? WHERE id=?').run(JSON.stringify(temporary), id);
+      return this.find(id);
+    });
+  }
+  markInitializationFault(id: string): Result<EnvTarget> {
+    return this.write((mark, events) => {
+      const found = this.find(id); if (!found.ok) return found;
+      mark(); this.ports.db.prepare("UPDATE env_targets SET initialization='fault' WHERE id=?").run(id);
+      this.notify(id, 'registered', events);
+      const changed = this.find(id); return changed.ok ? success(changed.value.target) : changed;
     });
   }
   finishInitialization(id: string, original: EnvOriginal, text: string, snapshot: EnvSnapshot): Result<EnvTarget> {

@@ -1,4 +1,6 @@
 import { createTodayOrderingClient } from '../client/today-ordering-client';
+import { createEnvClient } from '../client/env-client';
+import { envChannels, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { todayOrderingChannels } from '../contracts/today-ordering-wire';
 import { contextBridge, ipcRenderer } from 'electron';
 import { createProjectContentClient } from '../client/project-content-client';
@@ -44,6 +46,8 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  env: createEnvClient({ invoke: (operation, input) => ipcRenderer.invoke(envChannels[operation], input),
+    onChanged: listener => onChanged(ENV_CHANGED_CHANNEL, listener) }),
   todayOrdering: createTodayOrderingClient({ invoke: (operation, input) => ipcRenderer.invoke(todayOrderingChannels[operation], input) }),
   holidays: createHolidaysClient({
     invoke: (operation, input) => ipcRenderer.invoke(holidayChannels[operation], input),

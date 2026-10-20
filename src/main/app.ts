@@ -1,4 +1,6 @@
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
+import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
+import { EnvHost } from './env-host';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -35,6 +37,7 @@ const htmlPath = path.join(__dirname, '../renderer/index.html');
 const trustedURL = pathToFileURL(htmlPath).href;
 let core: TaskCore | undefined;
 let notesHost: TaskNotesHost | undefined;
+let envHost: EnvHost | undefined;
 let closing = false;
 let exitCode = 0;
 
@@ -51,6 +54,7 @@ app.on('before-quit', (event) => {
   closing = true;
   void (async () => {
     if (notesHost) await notesHost.close();
+    if (envHost) await envHost.close();
     if (core && !await core.close()) exitCode = 1;
     app.exit(exitCode);
   })().catch((error) => { console.error(error); app.exit(1); });
@@ -73,7 +77,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
-  window.on('closed', () => { notesHost?.releaseWindow(window.id); windows.delete(window); });
+  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); windows.delete(window); });
   await window.loadFile(htmlPath);
 }
 
@@ -121,7 +125,7 @@ if (!app.requestSingleInstanceLock()) {
       await mkdir(path.dirname(smokeSource), { recursive: true });
       await writeFile(smokeSource, Buffer.from(NOTE_FIXTURE_PNG_BASE64, 'base64'));
     }
-    core = new TaskCore({ workerPath: path.join(__dirname, '../core/tasks-worker.cjs'), databasePath: path.join(userData, 'data', 'reipanel.sqlite'), attachmentsRoot: path.join(userData, 'assets'),
+    core = new TaskCore({ workerPath: path.join(__dirname, '../core/tasks-worker.cjs'), databasePath: path.join(userData, 'data', 'reipanel.sqlite'), attachmentsRoot: path.join(userData, 'assets'), envDataRoot: userData,
       onChanged: (event) => {
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(taskChannels.changed, event);
@@ -132,7 +136,7 @@ if (!app.requestSingleInstanceLock()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
       }, onResourceChanged: (event) => {
-        const channel = event.type === 'holidays.changed' ? holidayChannels.changed
+        const channel = event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
           : event.type === 'today-ordering.changed' ? todayOrderingChannels.changed
           : event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
           : event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;
@@ -141,6 +145,26 @@ if (!app.requestSingleInstanceLock()) {
         }
       } });
     const findWindow = (id: number) => [...windows.keys()].find((window) => window.id === id && !window.isDestroyed());
+    envHost = new EnvHost({
+      request: (operation, input) => core!.request(operation, input),
+      isWindowAlive: id => !closing && Boolean(findWindow(id)),
+      chooseTarget: async (id, mode) => {
+        const window = findWindow(id); if (!window) return null;
+        if (mode === 'existing') {
+          const selected = await dialog.showOpenDialog(window, { title: '选择 env 目标', properties: ['openFile', 'showHiddenFiles', 'dontAddToRecent'] });
+          return selected.canceled ? null : selected.filePaths[0] ?? null;
+        }
+        const selected = await dialog.showSaveDialog(window, { title: '选择 env 目标位置', defaultPath: '.env',
+          properties: ['showHiddenFiles', 'dontAddToRecent'] });
+        return selected.canceled ? null : selected.filePath ?? null;
+      },
+    });
+    for (const operation of envOperationNames) {
+      ipcMain.handle(envChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return envHost!.request(window.id, operation, args[0]);
+      });
+    }
     let smokeExportCount = 0;
     notesHost = new TaskNotesHost({
       request: (operation, input) => core!.request(operation, input),

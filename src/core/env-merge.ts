@@ -24,14 +24,16 @@ export function mergeEnvConfigs(configs: EnvConfig[], laterWins: boolean, choice
     .map(([key, items]) => ({ key, sources: items.map(({ key: _key, ...source }) => source) }));
   if (new Set(choices.map(c => c.key)).size !== choices.length || (laterWins && choices.length))
     return envInvalid('choices', '冲突选择重复或与后者覆盖偏好不符。');
+  const conflictsByKey = new Map(conflicts.map(c => [c.key, c]));
+  const choicesByKey = new Map(choices.map(c => [c.key, c]));
   for (const choice of choices) {
-    const conflict = conflicts.find(c => c.key === choice.key);
+    const conflict = conflictsByKey.get(choice.key);
     if (!conflict?.sources.some(s => s.configId === choice.configId && s.revision === choice.revision && s.occurrenceId === choice.occurrenceId))
       return envInvalid('choices', '冲突来源已过期或不存在。');
   }
   if (!laterWins && choices.length !== conflicts.length) return success({ text: null, conflicts, diagnostics });
   const winners = new Map<string, EnvChoice>();
-  for (const [key, items] of sources) winners.set(key, items.length === 1 || laterWins ? items.at(-1)! : choices.find(c => c.key === key)!);
+  for (const [key, items] of sources) winners.set(key, items.length === 1 || laterWins ? items.at(-1)! : choicesByKey.get(key)!);
   const pieces = docs.map((doc, index) => {
     let text = doc.text;
     for (const a of [...doc.assignments].reverse()) {

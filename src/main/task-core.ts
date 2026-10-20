@@ -28,10 +28,11 @@ export class TaskCore {
   constructor(options: { workerPath: string; databasePath: string; onChanged: (event: TaskChangedEvent) => void;
     onOrganizationChanged?: (event: OrganizationEvent) => void;
     onResourceChanged?: (event: ResourceEvent) => void;
-    attachmentsRoot?: string; requestTimeoutMs?: number; startupTimeoutMs?: number }) {
+    attachmentsRoot?: string; envDataRoot?: string; requestTimeoutMs?: number; startupTimeoutMs?: number }) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
-    this.worker = new Worker(options.workerPath, { workerData: { databasePath: options.databasePath, attachmentsRoot: options.attachmentsRoot ?? options.databasePath + ".assets" } });
+    this.worker = new Worker(options.workerPath, { workerData: { databasePath: options.databasePath, envDataRoot: options.envDataRoot,
+      attachmentsRoot: options.attachmentsRoot ?? options.databasePath + ".assets" } });
     this.exited = new Promise((resolve) => this.worker.once('exit', resolve));
     this.startupTimer = setTimeout(() => { this.fail(); void this.worker.terminate(); }, options.startupTimeoutMs ?? 15_000);
     this.worker.on('error', (error) => { console.error('Task worker failed:', error.message); this.fail(); });
@@ -70,7 +71,7 @@ export class TaskCore {
     this.resolveReady(unavailable());
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
-      request.resolve(interruptedCore(request.operation));
+      request.resolve(interruptedCore(request.operation, request.input));
     }
     this.pending.clear();
   }
@@ -90,7 +91,7 @@ export class TaskCore {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
-        resolve(interruptedCore(operation));
+        resolve(interruptedCore(operation, parsed.value));
       }, operation.endsWith('.importFile') ? Math.max(this.requestTimeoutMs, 120_000) : this.requestTimeoutMs);
       this.pending.set(requestId, { operation, input: parsed.value, resolve, timer });
       try { this.worker.postMessage({ kind: 'request', requestId, operation, input: parsed.value }); }

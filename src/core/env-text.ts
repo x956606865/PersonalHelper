@@ -21,12 +21,12 @@ export const envInvalid = <T>(field: string, message: string): Result<T> => ({
 export function parseEnvText(text: string): EnvDocument {
   const doc: EnvDocument = { text, bom: text.startsWith('\uFEFF'), newline: /\r?\n/.exec(text)?.[0] === '\r\n' ? '\r\n' : '\n',
     assignments: [], diagnostics: [] };
-  // Source-bound IDs do not embed values; config revisions remain the write authority.
   let fingerprint = 144066263297769815596495629667062367629n;
   for (let i = 0; i < text.length; i++) fingerprint = BigInt.asUintN(128, (fingerprint ^ BigInt(text.charCodeAt(i))) * 309485009821345068724781371n);
   const idPrefix = fingerprint.toString(16);
   let pos = doc.bom ? 1 : 0;
   let line = 1;
+  const assignedKeys = new Set<string>();
   const diagnostic = (start: number, end: number, message: string, severity: EnvDiagnostic['severity'] = 'error', atLine = line) =>
     doc.diagnostics.push({ severity, start, end, message, line: atLine });
   if (!envTextSchema.safeParse(text).success) diagnostic(0, text.length, '文本必须是有效 Unicode，且不含 NUL。');
@@ -57,7 +57,8 @@ export function parseEnvText(text: string): EnvDocument {
       if (text[cursor - 1] === '\\' || !/^[ \t]*(?:#.*)?(?:\r?\n)?$/.test(text.slice(valueEnd, end))) invalid = true;
     } else {
       const rawLineEnd = firstEnd < 0 ? text.length : firstEnd - (text[firstEnd - 1] === '\r' ? 1 : 0);
-      const hash = text.indexOf('#', valueStart);
+      const relativeHash = text.slice(valueStart, rawLineEnd).indexOf('#');
+      const hash = relativeHash < 0 ? -1 : valueStart + relativeHash;
       valueEnd = hash >= 0 && hash < rawLineEnd ? hash : rawLineEnd;
       while (valueEnd > valueStart && /[ \t]/.test(text[valueEnd - 1]!)) valueEnd--;
     }
@@ -65,7 +66,8 @@ export function parseEnvText(text: string): EnvDocument {
     if (rawValue.includes('`') || (!quote?.match(/['"]/) && /['"]/.test(rawValue))) invalid = true;
     if (invalid) diagnostic(start, end, '不支持此值写法；请保留原文或修正语法。');
     else {
-      if (doc.assignments.some(a => a.key === key)) diagnostic(start, end, '重复变量；合并时使用本配置最后一次赋值。', 'warning');
+      if (assignedKeys.has(key)) diagnostic(start, end, '重复变量；合并时使用本配置最后一次赋值。', 'warning');
+      assignedKeys.add(key);
       doc.assignments.push({ id: `${idPrefix}:${start}`, key, rawValue, start, end, keyStart,
         keyEnd: keyStart + key.length, valueStart, valueEnd, line });
     }
