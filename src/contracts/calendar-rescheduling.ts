@@ -134,7 +134,6 @@ function prepare(input: CalendarRescheduleInput): Result<CalendarReschedulePrepa
     if (resolution.kind === 'resolved') resolved = resolution.value;
     else if (resolution.kind === 'ambiguous' && choice !== undefined) resolved = resolution.choices[choice === 'earlier' ? 0 : 1];
     else { pending.push({ field, localDateTime, resolution }); return success(null); }
-    // Display zone controls the move; storage metadata is preserved.
     return validate(taskDateSchema, { ...resolved, timeZone: value.timeZone });
   }
   if (entry.kind === 'task') {
