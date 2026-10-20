@@ -47,6 +47,8 @@ for (const run of [1, 2]) {
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
     assert.ok(report.reports[role].checks.length >= 3);
+    assert.ok(report.reports[role].checks.includes('calendar recurrence: rescheduled completed task retains exact mixed dates'));
+    if (run === 2) assert.ok(report.reports[role].checks.includes('calendar recurrence: rescheduling sources survive restart'));
     assert.ok(report.reports[role].checks.some((check) => check.startsWith('calendar recurrence: ')));
     if (run === 2) assert.ok(report.reports[role].checks.includes('calendar recurrence: series, exception and scoped image survive restart'));
     assert.ok(report.reports[role].checks.includes('holidays: Today and Calendar expose identical global holiday days'));

@@ -72,7 +72,7 @@ export async function runRecurrenceDesktopSmoke(tasks: TasksClient, testing: Tas
       await arrived;
       const saved = take(await tasks.get({ id }));
       check('driver receives observer recurrence writes and reads the final snapshot', saved.revision === expected && saved.canUndoRecurrence);
-      check('recurrence produces no duplicate top-level tasks', take(await tasks.list({ status: 'all', includeArchived: true })).items.length === (testing.run === 1 ? 3 : 7));
+      check('recurrence produces no duplicate top-level tasks', take(await tasks.list({ status: 'all', includeArchived: true })).items.length === (testing.run === 1 ? 3 : 8));
       check('recurrence events have monotonically increasing task revisions', revisions.every((value, index) => index === 0 || value > revisions[index - 1]!));
     }
     return { passed: true, checks };

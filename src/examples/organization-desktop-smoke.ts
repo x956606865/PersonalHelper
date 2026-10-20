@@ -107,7 +107,7 @@ export async function runOrganizationDesktopSmoke(bridge: Extract<ReiPanelBridge
           && take(await tasks.list({ view: { kind: 'inbox', projectId: null } })).items.some((item) => item.id === taskId));
         const global = take(await taskLists.get({ id: secondGlobal }));
         check('empty list deletion preserves task count', take(await taskLists.delete({ id: secondGlobal, expectedRevision: global.revision })).affectedTaskCount === 0
-          && take(await tasks.list({ status: 'all', includeArchived: true })).items.length === 7);
+          && take(await tasks.list({ status: 'all', includeArchived: true })).items.length === 8);
         take(await projects.setArchived({ id: pB, expectedRevision: archived.revision, archived: false }));
         task = take(await tasks.setProject({ id: taskId, expectedRevision: task.revision, projectId: pB }));
       }
