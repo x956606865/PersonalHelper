@@ -2,7 +2,7 @@
 
 更新日期：2026-10-20
 
-状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程和聚合接线已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.11／schema 10、CalendarEvents 0.2.0、Schedule 0.3.0／Holidays 0.1.0；本轮实际验证见[重复日程报告](calendar-event-recurrence-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
+状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.12／schema 10、CalendarEvents 0.2.1、Schedule 0.3.0／Holidays 0.1.0；本轮实际验证见[改期报告](calendar-rescheduling-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
@@ -115,9 +115,9 @@ Holidays 0.1.0、schema 9 已提供年度缓存、内置 2025／2026、启动与
 | F-C01 | 手动日程创建／编辑、全天／定时／跨天、文字图片链接、可选项目、无完成状态或提前提醒 | CALENDAR-R1、CALENDAR-R2、CALENDAR-R4、CALENDAR-R5、CALENDAR-R13 至 CALENDAR-R15、CALENDAR-R22、CALENDAR-R24 至 CALENDAR-R27 | [calendar-events.md](features/calendar-events.md)（基础核心；今日呈现见 F-D01） |
 | F-C02 | 重复规则、结束条件、修改／删除的三种范围、工作日及例外 | CALENDAR-R3、CALENDAR-R16 至 CALENDAR-R19 | [calendar-recurrence.md](features/calendar-recurrence.md) |
 | F-C03 | 月／日范围查询、类型／项目筛选、任务双日期和同日合并、里程碑、发售、节假日、归档切换 | CALENDAR-R6 至 CALENDAR-R10、CALENDAR-R12、CALENDAR-R20、CALENDAR-R21；RSS-R2；HOLIDAY-R3 | [calendar-query.md](features/calendar-query.md) |
-| F-C04 | 拖动日程／任务改期、目标字段、重复修改范围、失败恢复；合并条目行为待定 | CALENDAR-R11、CALENDAR-R18、CALENDAR-R20 | `features/calendar-rescheduling.md` |
+| F-C04 | 拖动日程／任务改期、目标字段、重复修改范围、失败恢复；合并条目明确选择计划／截止／两者 | CALENDAR-R11、CALENDAR-R18、CALENDAR-R20 | [calendar-rescheduling.md](features/calendar-rescheduling.md)（核心已实现；正式拖动 UI 未实现） |
 
-F-C01 的 CalendarEvents 0.1.0、共享 Mock、SQLite schema 7 与真实客户端已实现；开发／打包双窗口、重启及图片验证见[报告](calendar-events-core.md)。F-C03 已交付父任务／手动日程／里程碑三来源聚合；CALENDAR-R5 已由 F-D01 查询承接，见[原聚合交付](schedule-queries-core.md)。Schedule 0.2.0 追加独立 holidays 元数据与类型筛选，项目筛选不隐藏全局节假日，见[本轮交付](holidays-core.md)。F-C02 已交付 CalendarEvents 0.2.0、Schedule 0.3.0 和 schema 10，见[重复日程报告](calendar-event-recurrence-core.md)。正式 UI、F-C04 拖动和发售来源尚未实现。
+F-C01 的 CalendarEvents 0.1.0、共享 Mock、SQLite schema 7 与真实客户端已实现；开发／打包双窗口、重启及图片验证见[报告](calendar-events-core.md)。F-C03 已交付父任务／手动日程／里程碑三来源聚合；CALENDAR-R5 已由 F-D01 查询承接，见[原聚合交付](schedule-queries-core.md)。Schedule 0.2.0 追加独立 holidays 元数据与类型筛选，项目筛选不隐藏全局节假日，见[本轮交付](holidays-core.md)。F-C02 已交付 CalendarEvents 0.2.0、Schedule 0.3.0 和 schema 10，见[重复日程报告](calendar-event-recurrence-core.md)。F-C04 已交付纯准备、保存恢复和真实客户端证明，见[改期报告](calendar-rescheduling-core.md)；正式日历与拖动 UI、发售来源尚未实现。
 
 CALENDAR-R23 的个人外部日历暂缓不产生当前接入接口。
 

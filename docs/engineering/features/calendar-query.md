@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源初始验证见[原交付报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式月／日视图未实现；开发壳用于桥接验证 |
-| 契约 | Schedule 0.3.0；Holidays 0.1.0；应用 0.0.11；SQLite schema 10 |
+| 契约 | Schedule 0.3.0；Holidays 0.1.0；应用 0.0.12；SQLite schema 10 |
 | 对应需求 | [CALENDAR-R5–R10、R12、R20、R21、R28](../../modules/calendar.md)、[HOLIDAY-R3](../../modules/holidays.md) |
 | 公共接口 | [schedule.ts](../../../src/contracts/schedule.ts)、[客户端](../../../src/client/schedule-client.ts)；`window.reiPanel.schedule`，先确认 `mode === 'tasks'` |
 | 核心代码 | [只读存储](../../../src/core/schedule-store.ts)、[共享投影](../../../src/core/schedule-projection.ts) |
@@ -17,7 +17,7 @@
 
 ## 2. 功能目的与范围
 
-按日期范围统一读取父任务、手动日程和项目里程碑，并提供全局节假日／补班元数据。输入显示时区后，核心负责事项归日、同日双日期合并、项目过滤和稳定排序；节假日按民用日期原样匹配。重复日程已按 [F-C02](calendar-recurrence.md) 展开；尚未接入 RSS 发售、日历拖动改期和正式 UI。
+按日期范围统一读取父任务、手动日程和项目里程碑，并提供全局节假日／补班元数据。输入显示时区后，核心负责事项归日、同日双日期合并、项目过滤和稳定排序；节假日按民用日期原样匹配。重复日程已按 [F-C02](calendar-recurrence.md) 展开；[F-C04](calendar-rescheduling.md)已提供日期格改期准备与来源保存示例；RSS 发售、正式日历和拖动 UI 尚未接入。
 
 页面先订阅变化，再查询当前日期窗口；成功后按 `kind` 展示条目，并从独立 `holidays` 展示日期标记；打开事项详情时调用来源的 `get`。改变月份或筛选即发起新查询；离开页面取消订阅并忽略旧请求。查询无写入副作用，退出不会修改来源。
 

@@ -1,0 +1,783 @@
+{
+  "feature": "F-C04",
+  "date": "2026-10-20",
+  "appVersion": "0.0.12",
+  "contracts": {
+    "CalendarRescheduling": "0.1.0",
+    "CalendarEvents": "0.2.1",
+    "Tasks": "0.6.0",
+    "Schedule": "0.3.0"
+  },
+  "schemaVersion": 10,
+  "plan": "docs/plans/2026-10-20-1532-feat-calendar-rescheduling-plan.md",
+  "verification": {
+    "typecheck": "passed",
+    "lint": "not configured",
+    "contracts": {
+      "passed": 198,
+      "failed": 0,
+      "browserBundle": "passed"
+    },
+    "core": {
+      "passed": 259,
+      "failed": 0,
+      "scopeNote": "Passed on U4; subsequent production changes only affect the example controller, revalidated through contracts and final desktop builds."
+    },
+    "taskSchema": {
+      "passed": 7
+    },
+    "example": "passed",
+    "package": "passed",
+    "storageSmoke": {
+      "development": "passed: 2 launches, 8 checks per launch",
+      "packaged": "passed: 2 launches, 8 checks per launch"
+    },
+    "handoff": {
+      "sections": 12,
+      "relativeLinks": "passed",
+      "typescriptExample": "bundled and executed successfully"
+    },
+    "finalProductionCommit": "e9eb4c8"
+  },
+  "implementation": {
+    "U1": {
+      "behavior_changed": true,
+      "existing_tests_inspected": [
+        "tests/task-contract.test.ts",
+        "tests/schedule-contract.test.ts",
+        "tests/schedule-projection.test.ts",
+        "tests/schedule-store.test.ts"
+      ],
+      "tests_changed": [
+        "tests/calendar-rescheduling.test.ts",
+        "tests/task-contract.test.ts"
+      ],
+      "worker_observed_red": [
+        "Missing new helper module/export",
+        "Ordinary-event recurrence input incorrectly returned ready",
+        "Historical Goose Bay rollback rejected genuine calendar entry"
+      ],
+      "worker_verification": "31 focused tests, browser write:false, focused strict tsc passed",
+      "authoritative_verification": [
+        "npm run typecheck passed",
+        "npm run test:contracts: 173/173 passed, browser bundle passed"
+      ]
+    },
+    "U2": {
+      "behavior_changed": true,
+      "existing_tests_inspected": [
+        "tests/calendar-event-recurrence.test.ts",
+        "tests/calendar-event-recurrence-store.test.ts",
+        "tests/calendar-event-recurrence-parity.test.ts"
+      ],
+      "tests_changed": [
+        "tests/calendar-event-recurrence.test.ts",
+        "tests/calendar-event-recurrence-store.test.ts",
+        "tests/calendar-event-recurrence-parity.test.ts"
+      ],
+      "worker_observed_red": [
+        "Moved selected exception returned 2026-10-25 after explicit future update to 2026-10-27; metadata-only control passed"
+      ],
+      "worker_verification": "22 pure recurrence tests passed",
+      "authoritative_verification": [
+        "npm run typecheck passed",
+        "npm run test:contracts: 173/173 passed",
+        "npm run test:core: 258/258 passed outside sandbox after loopback EPERM inside sandbox"
+      ]
+    },
+    "U3": {
+      "behavior_changed": true,
+      "existing_tests_inspected": [
+        "tests/calendar-event-recurrence-client.test.ts",
+        "tests/schedule-client.test.ts"
+      ],
+      "tests_changed": [
+        "tests/calendar-rescheduling-client.test.ts"
+      ],
+      "observed_red": [
+        "Missing new client module before implementation",
+        "In-flight rejection revived invalidated draft after context/source change: rejected instead of invalidated (2 failures)",
+        "Changing a rejected future rule edit to this-only retained recurrenceRule and could not prepare (1 failing regression)",
+        "Equivalent project filter property order invalidated begin/setContext drafts (2 failing regressions)"
+      ],
+      "authoritative_verification": [
+        "190/190 contracts and browser bundle passed",
+        "typecheck passed",
+        "example:calendar-rescheduling passed"
+      ],
+      "simplification": {
+        "applied": {
+          "reuse": 1,
+          "quality": 0,
+          "efficiency": 0,
+          "tests": 0,
+          "comments": 6
+        },
+        "skipped": 4,
+        "reason": "Keep post-write refresh ordering/fresh sample reads, avoid expanding shared offset refactor, protect proof test comment. No lint configured."
+      },
+      "post_review_verification": [
+        "25/25 client flow tests, included in 198/198 contracts; browser bundle passed",
+        "typecheck and example:calendar-rescheduling passed",
+        "Final development and packaged desktop proofs rebuilt and passed"
+      ],
+      "additional_characterization": [
+        "DST selection reset after task role, event scope and clock changes",
+        "Unknown result with no commit or failed source read never replays",
+        "Root and effective project changes invalidate; unrelated project changes retain choices"
+      ]
+    },
+    "U4": {
+      "behavior_changed": false,
+      "evidence_strategy": "Add cross-layer and desktop characterization for implemented U1-U3 behavior; no new production behavior.",
+      "existing_tests_inspected": [
+        "tests/calendar-event-recurrence-parity.test.ts",
+        "tests/schedule-parity.test.ts",
+        "src/examples/calendar-recurrence-desktop-smoke.ts"
+      ],
+      "tests_changed": [
+        "tests/calendar-rescheduling-parity.test.ts",
+        "src/examples/calendar-recurrence-desktop-smoke.ts",
+        "src/examples/task-desktop-smoke.ts",
+        "src/examples/organization-desktop-smoke.ts",
+        "src/examples/recurrence-desktop-smoke.ts",
+        "scripts/desktop-smoke.mjs"
+      ],
+      "authoritative_verification": [
+        "259/259 core passed",
+        "typecheck passed",
+        "7 task schema checks passed",
+        "development and packaged 0.0.12 desktop each 2 windows x 2 launches passed",
+        "package passed"
+      ],
+      "fixture_corrections": [
+        "Extended query end accidentally extended moved exception duration; corrected fixture end",
+        "Added persistent task changes total parent count 7 to 8; updated three legacy smoke assertions"
+      ],
+      "worker_fixture": "Existing frozen Date production-routing fixture reused unchanged"
+    }
+  },
+  "desktop": {
+    "development": {
+      "recurrenceEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: moved and future instances have distinct stable identities",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling invalidates task and event in the other window",
+              "calendar recurrence: scoped image belongs to the original occurrence after it moves",
+              "calendar recurrence: all scopes share the root optimistic revision"
+            ],
+            "driver": [
+              "calendar recurrence: scoped import returns canonical root and updated revision",
+              "calendar recurrence: public client example saves through real IPC",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: another window reads the committed repeated series"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: managed scoped image exports without original source",
+              "calendar recurrence: whole-series deletion removes the aggregate after cross-window acknowledgement"
+            ],
+            "observer": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: future deletion follows nominal order and retains an earlier moved instance"
+            ]
+          }
+        }
+      ],
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ],
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": false,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 54,
+          "driver": 73
+        },
+        {
+          "driver": 68,
+          "observer": 56
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": false,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-lVKlpj"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/development-lVKlpj"
+    },
+    "packaged": {
+      "recurrenceEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: moved and future instances have distinct stable identities",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling invalidates task and event in the other window",
+              "calendar recurrence: scoped image belongs to the original occurrence after it moves",
+              "calendar recurrence: all scopes share the root optimistic revision"
+            ],
+            "driver": [
+              "calendar recurrence: scoped import returns canonical root and updated revision",
+              "calendar recurrence: public client example saves through real IPC",
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: another window reads the committed repeated series"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: managed scoped image exports without original source",
+              "calendar recurrence: whole-series deletion removes the aggregate after cross-window acknowledgement"
+            ],
+            "observer": [
+              "calendar recurrence: rescheduled completed task retains exact mixed dates",
+              "calendar recurrence: middle-cell drag shifts the full range across month boundary",
+              "calendar recurrence: Today reads the rescheduled spanning event",
+              "calendar recurrence: rescheduling sources survive restart",
+              "calendar recurrence: series, exception and scoped image survive restart",
+              "calendar recurrence: both subscriptions invalidate across real windows",
+              "calendar recurrence: future deletion follows nominal order and retains an earlier moved instance"
+            ]
+          }
+        }
+      ],
+      "holidayEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ],
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: manual refresh returns an annual status even when the network fails",
+              "holidays: driver reads the exact committed refresh result"
+            ],
+            "observer": [
+              "holidays: bundled makeup workday is available through the real preload",
+              "holidays: national holiday overrides the weekday rule",
+              "holidays: Today and Calendar expose identical global holiday days",
+              "holidays: Calendar can hide holiday metadata",
+              "holidays: missing annual data remains unknown",
+              "holidays: annual check metadata survives a full process restart",
+              "holidays: observer receives holiday and schedule invalidations across windows",
+              "holidays: observer reads committed annual refresh metadata"
+            ]
+          }
+        }
+      ],
+      "scheduleEvidence": [
+        {
+          "run": 1,
+          "checks": {
+            "observer": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ],
+            "driver": [
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ]
+          }
+        },
+        {
+          "run": 2,
+          "checks": {
+            "driver": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: driver completes an ordinary task using its Today source revision",
+              "schedule: driver refreshes after the other window undoes completion"
+            ],
+            "observer": [
+              "schedule: all three sources survive a full process restart",
+              "schedule: Calendar and Today read all three committed sources",
+              "schedule: observer receives task.changed across windows",
+              "schedule: observer receives project.changed across windows",
+              "schedule: observer receives calendar-event.changed across windows",
+              "schedule: observer receives milestone.changed across windows",
+              "schedule: observer refreshes ordinary completion on its actual UTC date",
+              "schedule: ordinary completed task retains its original Calendar entry",
+              "schedule: project archive hides every Today group and default Calendar entry",
+              "schedule: Calendar includeArchived retains all three original sources",
+              "schedule: project restoration refreshes Calendar and completion-day Today",
+              "schedule: observer undoes completion using the aggregate source identity and revision"
+            ]
+          }
+        }
+      ],
+      "calendarEvidence": {
+        "exportByteLength": 70,
+        "deletedImageRemoved": true,
+        "unrelatedTaskImageRetained": true
+      },
+      "attachmentEvidence": {
+        "originalRemovedBetweenLaunches": true,
+        "exportByteLength": 70,
+        "projectExportByteLength": 70
+      },
+      "passed": true,
+      "packaged": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 54,
+          "driver": 73
+        },
+        {
+          "driver": 68,
+          "observer": 56
+        }
+      ],
+      "environment": {
+        "electron": "44.9.0",
+        "node": "24.22.0",
+        "arch": "arm64",
+        "packaged": true,
+        "userData": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-ADPRQE"
+      },
+      "sqlite": "3.53.4",
+      "evidenceDirectory": "/Users/natsurei/Documents/ChatGPT/reiPanel/.cache/desktop-tests/packaged-ADPRQE"
+    }
+  },
+  "review": {
+    "status": "complete",
+    "run_id": "20261020-181007-524a66eb",
+    "artifact_path": "/tmp/compound-engineering-501/ce-code-review/20261020-181007-524a66eb",
+    "scope": {
+      "base": "9e2674aef231b04fd3c9bd866b483af1e753400b",
+      "branch": "codex/calendar-rescheduling",
+      "head_sha": "4c9fc2349af67c1bc2ce3f427cd921b9683dbed5",
+      "pr_url": null,
+      "files_changed": 32
+    },
+    "reviewers": [
+      "correctness",
+      "testing",
+      "maintainability",
+      "api-contract",
+      "reliability",
+      "adversarial",
+      "julik-frontend-races",
+      "security"
+    ],
+    "verdict": "Ready with fixes",
+    "findings": [
+      {
+        "#": 1,
+        "title": "Reordered project filter keys disable rescheduling",
+        "severity": "P2",
+        "file": "src/examples/calendar-rescheduling-client.ts",
+        "line": 87,
+        "confidence": 100,
+        "autofix_class": "manual",
+        "owner": "downstream-resolver",
+        "requires_verification": true,
+        "pre_existing": false,
+        "suggested_fix": "Compare snapshot.project and the current filter by kind and, for kind='project', projectId rather than JSON.stringify. Apply the same semantic or schema-normalized comparison to setContext so equivalent objects do not invalidate active drafts. Add a regression using a valid project filter with projectId inserted before kind.",
+        "first_evidence": "src/examples/calendar-rescheduling-client.ts:87 -- && JSON.stringify(input.snapshot.project) === JSON.stringify(query.project ?? { kind: 'all' })",
+        "why_it_matters": "A valid project-filtered calendar rejects a fresh drag when the caller constructs the filter as { projectId, kind: 'project' }. Schema parsing returns the same filter with kind first, and JSON string comparison mistakes property order for a context change.",
+        "evidence": [
+          "src/examples/calendar-rescheduling-client.ts:29 stores structuredClone(initialQuery), preserving caller property order; src/contracts/schedule.ts:25-27 validates queries through calendarProjectFilterSchema, which declares kind before projectId in src/contracts/calendar-events.ts.",
+          "Focused in-memory esbuild/Mock probe created a project task, queried with project={projectId:'97000000-0000-4000-8000-000000000002',kind:'project'}, and passed that query's fresh snapshot to begin. Output showed snapshot.project={kind:'project',projectId:'97000000-0000-4000-8000-000000000002'}, phase='invalidated', and submit returned undefined."
+        ],
+        "reviewers": [
+          "adversarial"
+        ],
+        "independent_reviewers": [
+          "adversarial"
+        ],
+        "validation_status": "confirmed",
+        "validation_reason": "A valid projectId-first CalendarQueryInput is retained in caller order at src/examples/calendar-rescheduling-client.ts:29, while calendarQuerySchema parsing and Mock projection reorder the snapshot filter kind-first (src/contracts/schedule.ts:25-27; src/mocks/workspace.ts:457), so the JSON.stringify comparison at line 87 invalidates begin for that reachable input; the read-only Node probe reproduced the unequal strings, though incidence among real callers was not measured.",
+        "protected_subject": null
+      },
+      {
+        "#": 2,
+        "title": "Switching a rule-edited draft to this blocks saving",
+        "severity": "P2",
+        "file": "src/examples/calendar-rescheduling-client.ts",
+        "line": 98,
+        "confidence": 100,
+        "autofix_class": "manual",
+        "owner": "downstream-resolver",
+        "requires_verification": true,
+        "pre_existing": false,
+        "suggested_fix": "When choose changes eventScope to 'this', remove the previously retained input.recurrenceRule before merging the new choices and preparing. Continue rejecting an explicitly supplied recurrenceRule together with scope='this'. Add a flow regression that edits a future rule, switches to this, and saves one occurrence with no recurrenceRule in the update.",
+        "first_evidence": "src/examples/calendar-rescheduling-client.ts:98 -- delete input.timeChoices; delete input.timeOverrides;",
+        "why_it_matters": "After editing a future/all recurrence rule, choose({eventScope:'this'}) retains recurrenceRule. The helper correctly rejects that field for this scope, so the documented single-occurrence recovery cannot save until the caller explicitly clears the rule or restarts.",
+        "evidence": [
+          "src/examples/calendar-rescheduling-client.ts:106 -- await prepare({ ...input, ...next });",
+          "src/contracts/calendar-rescheduling.ts:178 -- if (input.eventScope === 'this' && input.recurrenceRule !== undefined) return invalid('recurrenceRule', '仅本次不能修改重复规则。');",
+          "docs/plans/2026-10-20-1532-feat-calendar-rescheduling-plan.md A6 explicitly offers choosing this as recovery from a future/all rule or end-boundary mismatch.",
+          "In-memory esbuild/Mock probe: begin future weekly Monday-to-Tuesday move; choose explicit Tuesday/count-3 rule; choose({eventScope:'this'}). Observed phase=draft, preparation.ok=false with recurrenceRule VALIDATION_ERROR, and submit() returned undefined."
+        ],
+        "reviewers": [
+          "adversarial",
+          "correctness"
+        ],
+        "independent_reviewers": [
+          "adversarial",
+          "correctness"
+        ],
+        "validation_status": "confirmed",
+        "validation_reason": "After a future/all draft receives recurrenceRule, choose({eventScope:'this'}) retains that field through the spread at src/examples/calendar-rescheduling-client.ts:95-106, so the guard at src/contracts/calendar-rescheduling.ts:178 returns VALIDATION_ERROR and submit at client line 118 cannot save; the read-only Node probe reproduced the retained field and triggering condition, though incidence among real callers was not measured.",
+        "protected_subject": null
+      }
+    ],
+    "testing_gaps": [
+      {
+        "title": "Unknown writes lack failed-readback coverage",
+        "severity": "P2",
+        "file": "src/examples/calendar-rescheduling-client.ts",
+        "line": 128,
+        "confidence": 75,
+        "autofix_class": "advisory",
+        "owner": "human",
+        "requires_verification": true,
+        "suggested_fix": "Extend the lost-reply test with an OUTCOME_UNKNOWN update that leaves the source unchanged, then with a source get returning an error Result. In each case assert phase remains unknown, readback reflects the actual old value or error, and update is called exactly once across repeated submit attempts.",
+        "why_it_matters": "After an unknown write outcome, the source read can fail or return unchanged values because the write never committed. Those are normal recovery states: the UI must keep the outcome unknown and avoid a second update. The only unknown-outcome client test simulates a committed write with successful readback, so it cannot catch a recovery path that falsely reports success or retries when readback provides no proof.",
+        "first_evidence": "src/examples/calendar-rescheduling-client.ts:128 --       const readback = await readSource(captured);",
+        "reviewers": [
+          "testing"
+        ],
+        "independent_reviewers": [
+          "testing"
+        ]
+      },
+      {
+        "title": "Associated project changes have no draft-invalidation test",
+        "severity": "P2",
+        "file": "src/examples/calendar-rescheduling-client.ts",
+        "line": 67,
+        "confidence": 75,
+        "autofix_class": "advisory",
+        "owner": "human",
+        "requires_verification": true,
+        "suggested_fix": "Add a client test that begins a draft for a task or event in a project, archives that project through the Mock client, waits for notification, and asserts phase invalidated and zero rescheduling writes. Pair it with an unrelated project update that retains the draft and its selected fields.",
+        "why_it_matters": "Archiving or otherwise changing the selected entry's project can remove it from the displayed calendar without changing the task or event revision. If this notification branch stops invalidating the draft, the user can submit a move based on an entry no longer in the original view and source optimistic locking may still accept it. The client tests cover an unrelated task and a source update, but do not exercise an associated project change after begin.",
+        "first_evidence": "src/examples/calendar-rescheduling-client.ts:67 --       case 'project.changed': return event.projectId === entry.project?.id || event.projectId === input.rootEvent?.projectId;",
+        "reviewers": [
+          "testing"
+        ],
+        "independent_reviewers": [
+          "testing"
+        ]
+      },
+      {
+        "title": "DST choices are untested after changing the choice context",
+        "severity": "P2",
+        "file": "src/examples/calendar-rescheduling-client.ts",
+        "line": 98,
+        "confidence": 75,
+        "autofix_class": "advisory",
+        "owner": "human",
+        "requires_verification": true,
+        "suggested_fix": "Extend tests/calendar-rescheduling-client.test.ts with a DST overlap case that selects earlier, switches taskRole or eventScope, and asserts the preparation again needs an explicit time choice with zero writes. Add a clock-override case that replaces an already chosen ambiguous clock and asserts the old timeChoice is cleared before submit.",
+        "why_it_matters": "A user can resolve an overlapping time and then change the selected task field, event scope, or clock. A regression in choice clearing would silently reuse the old earlier/later selection for the new intent, allowing a save without the explicit DST choice the flow promises. The current client tests resolve two fields once, but never revise the choice context after resolving either one.",
+        "first_evidence": "src/examples/calendar-rescheduling-client.ts:98 --       delete input.timeChoices; delete input.timeOverrides;",
+        "reviewers": [
+          "testing"
+        ],
+        "independent_reviewers": [
+          "testing"
+        ]
+      }
+    ],
+    "requirements_completeness": {
+      "plan": "docs/plans/2026-10-20-1532-feat-calendar-rescheduling-plan.md",
+      "source": "explicit",
+      "requirements": [
+        {
+          "id": "R1",
+          "status": "partially addressed",
+          "note": "Task/event preparation and source boundaries are implemented; project-filtered client starts remain affected by #1."
+        },
+        {
+          "id": "R2",
+          "status": "met",
+          "note": "Explicit task-role choice and one minimal update preserve the unselected field."
+        },
+        {
+          "id": "R3",
+          "status": "met",
+          "note": "Civil-day offsets preserve all-day spans and timed elapsed duration, including middle-cell drags."
+        },
+        {
+          "id": "R4",
+          "status": "met",
+          "note": "Range validation and per-field DST choices retain seconds and milliseconds."
+        },
+        {
+          "id": "R5",
+          "status": "partially addressed",
+          "note": "All three event scopes and selected-future correction are implemented; switching a rule-edited draft to this fails in #2."
+        },
+        {
+          "id": "R6",
+          "status": "met",
+          "note": "Task updates retain the existing current/series recurrence and completion model."
+        },
+        {
+          "id": "R7",
+          "status": "met",
+          "note": "Minimal updates preserve metadata and other exceptions; only the selected future time override is corrected."
+        },
+        {
+          "id": "R8",
+          "status": "met",
+          "note": "Captured revisions, source atomicity, one submission and readback-only unknown recovery are implemented."
+        },
+        {
+          "id": "R9",
+          "status": "partially addressed",
+          "note": "Browser helper, shared Mock/real-client example, cross-layer evidence and handoff exist; example defects #1 and #2 remain. Formal UI is explicitly excluded."
+        }
+      ],
+      "implementation_units": [
+        {
+          "id": "U1",
+          "status": "met",
+          "note": "Pure helper, precise time resolver, contract tests and browser bundle check are present."
+        },
+        {
+          "id": "U2",
+          "status": "met",
+          "note": "Selected future exception correction and aggregate/store/parity regression coverage are present."
+        },
+        {
+          "id": "U3",
+          "status": "partially addressed",
+          "note": "Client lifecycle, fixtures, runnable example and tests are present; confirmed defects #1 and #2 require fixes."
+        },
+        {
+          "id": "U4",
+          "status": "met",
+          "note": "Persistence parity and desktop restart/cross-window proof are present; execution results are supplied evidence, not independently rerun."
+        },
+        {
+          "id": "U5",
+          "status": "partially addressed",
+          "note": "All handoff documents and entry points are present; the intentional pending-review record awaits this receipt and subsequent finding resolution."
+        }
+      ],
+      "unaddressed": [],
+      "unrequested_behavior_rules": [],
+      "reverse_check": "No unrequested user-visible behavior rule identified against plan A1-A8 and KTD1-KTD6. Partial statuses reflect the two existing P2 defects and expected review closure, not omitted implementation units."
+    },
+    "peer": {
+      "outcome": "in-process-fallback",
+      "coverage": "cross-model pass: not run (explicit user prohibition on external review); adversarial lens covered by local in-process reviewer."
+    },
+    "resolution": {
+      "applied_inline": [
+        1,
+        2
+      ],
+      "delegated_fix_batches": [],
+      "skipped": [],
+      "unresolved": [],
+      "commit": "e9eb4c8",
+      "finding_1": "Use semantic query comparison for begin/setContext; 2 regression tests failed before the fix and now pass.",
+      "finding_2": "Discard retained recurrenceRule on switching to this; 1 regression failed before the fix and now passes.",
+      "testing_gaps": "All 3 addressed by 5 added characterization tests: unknown outcomes, related projects, changed DST choice context.",
+      "verification": [
+        "198 contracts passed including 25 client flows",
+        "typecheck passed",
+        "example passed",
+        "development and packaged desktop: 2 windows and 2 launches each passed"
+      ],
+      "final_requirements": "R1-R9 and U1-U5 complete after caller fixes and review documentation closure; formal UI remains excluded.",
+      "review_snapshot_note": "Receipt describes pre-fix HEAD 4c9fc23 plus reviewed documentation. Resolution is caller-owned and tested; no second review claimed."
+    }
+  },
+  "limitations": [
+    "Formal calendar drag UI is not implemented or accepted.",
+    "macOS arm64 tested; no other architecture or signed distribution proof.",
+    "No new schema migration or source write API."
+  ]
+}

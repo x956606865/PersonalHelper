@@ -8,7 +8,7 @@
 | --- | --- |
 | 核心状态 | 契约、纯引擎、SQLite、共享 Mock、IPC 与桌面接线已实现；实际验证见[报告](../calendar-event-recurrence-core.md) |
 | UI 状态 | 正式规则编辑、范围选择与日历页面尚未实现；开发壳用于验证 |
-| 版本 | CalendarEvents 0.2.0；Schedule 0.3.0；应用 0.0.11；SQLite schema 10 |
+| 版本 | CalendarEvents 0.2.1；Schedule 0.3.0；应用 0.0.12；SQLite schema 10 |
 | 需求 | [CALENDAR-R3、R16–R19](../../modules/calendar.md)，沿用 R24–R28 与 [PLATFORM-R14](../../modules/platform.md) |
 | 公共入口 | [CalendarEventsClient](../../../src/contracts/calendar-events.ts)、[规则与身份](../../../src/contracts/calendar-event-recurrence.ts)、[ScheduleClient](../../../src/contracts/schedule.ts)；桌面 `window.reiPanel.calendarEvents` 与 `schedule` |
 | 核心 | [范围转移与展开](../../../src/core/calendar-event-recurrence.ts)、[日期候选](../../../src/core/calendar-event-recurrence-dates.ts)、[存储](../../../src/core/calendar-event-store.ts) |
@@ -86,6 +86,8 @@
 仅本次编辑保存显式字段，时间视为整个联合对象；移动后仍以原选择器访问。仅本次删除保存取消标记，不追加一个替代次数。普通无变化写入不加版本、不发事件；再次使用旧 expectedRevision 会冲突，不能盲目双击重试。
 
 未来范围以选中位置的原定顺序划分，已经移到很晚的较早实例不被后续删除。仅改标题/项目/正文/图片时保留周期相位及原计次基准；修改时间或规则时生成新起点，未显式指定新次数则继承剩余次数，明确给出的次数从新段计数。删除未来留下的 truncatedBefore 在后续时间/规则编辑中继续生效；新起点达到或越过截止日返回 VALIDATION_ERROR，如需新排期请创建新日程。
+
+CalendarEvents 0.2.1：future 显式提交 time 时，选中且仍存活的已保存例外也采用新时间，保留原 occurrence、项目、正文、图片及其他非时间覆盖。其他例外、只改规则未传 time、all 的保留规则不变。日期格改期的完整准备与恢复见 [F-C04](calendar-rescheduling.md)。
 
 全部元数据修改传播到未覆盖字段，单次已改字段保留。全部结构重设（时间/规则）替代之前各未来段模板，按仍存在的原定日期重新绑定单次例外；已修改但无法绑定的实例保留为独立例外，取消项不会恢复为可见。多个旧例外映射到同一位置时原子拒绝，返回冲突身份；实际时间相交允许。
 

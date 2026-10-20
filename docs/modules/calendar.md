@@ -37,7 +37,7 @@
 - CALENDAR-R8. 同一 Todo 的计划日期和截止日期不同时，在两个日期分别显示，并明确标注“计划”和“截止”；两处展示对应同一任务。两个日期为同一天时，按 CALENDAR-R20 合并显示。
 - CALENDAR-R9. 设置了目标日期的项目里程碑显示在日历的对应日期；目标日期仍按 PROJECT-R12 为选填，达成状态仍按 PROJECT-R13 由用户手动切换。
 - CALENDAR-R10. 普通非重复 Todo 完成后，在日历中保留并标记完成；此规则不改变 TODO-R22 不保留重复任务每期独立完成历史的要求，已归档项目内容的日历展示遵循 CALENDAR-R21。
-- CALENDAR-R11. 支持直接拖动手动日程和 Todo 的日历条目来调整对应日期；Todo 的计划条目调整计划日期，截止条目调整截止日期。重复手动日程的修改范围遵循 CALENDAR-R18；跨天时长及重复 Todo 的拖动行为等交互细节继续细化。作品发售等来源事项仍遵循各来源的日期规则，可编辑范围另行明确。
+- CALENDAR-R11. 支持直接拖动手动日程和 Todo 的日历条目来调整对应日期；Todo 的计划条目调整计划日期，截止条目调整截止日期。重复手动日程的修改范围遵循 CALENDAR-R18；日期格改期已按用户授权采用 [F-C04](../engineering/features/calendar-rescheduling.md) 推荐边界：跨天按民用日差整体移动，重复 Todo 明确选择 current／series。作品发售等来源事项仍遵循各来源的日期规则，可编辑范围另行明确。
 - CALENDAR-R12. 日历支持按内容类型（日程、任务、里程碑、作品发售、节假日等）筛选，也支持按所属项目筛选；具体筛选交互及无项目事项的处理继续细化。
 - CALENDAR-R13. 手动日程支持跨天安排，例如连续多天的旅行或跨过午夜的活动；全天和指定起止时间两种形式继续保留。
 - CALENDAR-R14. 除标题和时间外，日程内容支持文字备注、图片和链接；当前选定的内容范围为这三类，具体编辑形式和图片处理方式继续细化。
@@ -68,14 +68,14 @@
 
 ## 当前讨论位置
 
-日历的主要展示、日程设置、重复安排与操作规则已记录。2026-10-19 已确认 CALENDAR-R24 至 R27，F-C01 基础核心已按[实施计划](../engineering/calendar-events-plan.md)交付 CalendarEvents 0.1.0、Mock、schema 7 和真实客户端，见[完整对接](../engineering/features/calendar-events.md)与[验证报告](../engineering/calendar-events-core.md)。随后按 CALENDAR-R28 交付三来源的[今日与日历聚合核心](../engineering/schedule-queries-core.md)。2026-10-20 新增 [Holidays 0.1.0](../engineering/features/holidays.md)，Schedule 0.2.0 默认 types 包含 holiday，在独立 holidays 字段提供全局日期元数据，原 entries 联合仍为三类事项；当前应用 0.0.10、schema 9，验证见[节假日报告](../engineering/holidays-core.md)。随后已按用户授权采用计划中的推荐边界，交付 [F-C02 重复日程](../engineering/features/calendar-recurrence.md)，当前 CalendarEvents 0.2.0、Schedule 0.3.0、应用 0.0.11／schema 10；验证见[报告](../engineering/calendar-event-recurrence-core.md)。正式 UI、拖动改期与发售接入仍为后续阶段。
+日历的主要展示、日程设置、重复安排与操作规则已记录。2026-10-19 已确认 CALENDAR-R24 至 R27，F-C01 基础核心已按[实施计划](../engineering/calendar-events-plan.md)交付 CalendarEvents 0.1.0、Mock、schema 7 和真实客户端，见[完整对接](../engineering/features/calendar-events.md)与[验证报告](../engineering/calendar-events-core.md)。随后按 CALENDAR-R28 交付三来源的[今日与日历聚合核心](../engineering/schedule-queries-core.md)。2026-10-20 新增 [Holidays 0.1.0](../engineering/features/holidays.md)，Schedule 0.2.0 默认 types 包含 holiday，在独立 holidays 字段提供全局日期元数据，原 entries 联合仍为三类事项；当前应用 0.0.10、schema 9，验证见[节假日报告](../engineering/holidays-core.md)。随后已按用户授权采用计划中的推荐边界，交付 [F-C02 重复日程](../engineering/features/calendar-recurrence.md)，当前 CalendarEvents 0.2.0、Schedule 0.3.0、应用 0.0.11／schema 10；验证见[报告](../engineering/calendar-event-recurrence-core.md)。随后按授权采用推荐方案交付 [F-C04 改期核心](../engineering/features/calendar-rescheduling.md)，当前 CalendarEvents 0.2.1、应用 0.0.12／schema 10；[验证报告](../engineering/calendar-rescheduling-core.md)。正式日历与拖动 UI、发售接入仍为后续阶段。
 
 ## 后续待细化
 
 - 定时日程的具体呈现及重复编辑交互；规则结构、无对应日期和缺失资料核心行为已按 F-C02 的推荐边界实现；缺资料必须保留 unknown 已按 HOLIDAY-R7 确认，全天含末日、定时实际时刻、DST 和相交边界已按 CALENDAR-R24、R25、R28 确认。跨天持续期间每日展示和当天结束后保留已按 TODAY-R9、TODAY-R10 确认，重复规则范围已按 CALENDAR-R16 至 CALENDAR-R19 确认。
 - 日程的正式内容编辑界面及与任务的联动；Markdown 和图片规则按 CALENDAR-R26 确认，可选项目关联按 CALENDAR-R15 确认，不设置完成状态按 CALENDAR-R22 确认，开始前的主动提醒按 CALENDAR-R4 不提供。
-- Todo 同日合并条目中两个时刻的呈现和拖动时调整哪个字段，以及已归档项目内容查看入口的具体交互；合并展示和归档隐藏规则已按 CALENDAR-R20、CALENDAR-R21 确认。
-- 月视图和日视图的具体布局、类型与项目筛选交互、拖动改期细节，以及不同来源事项的可编辑范围；视图类型、拖动能力和筛选维度已按 CALENDAR-R7、CALENDAR-R11、CALENDAR-R12 确认。
+- Todo 同日合并条目中两个时刻的呈现和字段选择界面（F-C04 核心已要求明确选择计划／截止／两者），以及已归档项目内容查看入口的具体交互；合并展示和归档隐藏规则已按 CALENDAR-R20、CALENDAR-R21 确认。
+- 月视图和日视图的具体布局、类型与项目筛选交互、拖动手势、键盘、焦点与动效，以及后续来源事项的可编辑范围；视图类型、拖动能力和筛选维度已按 CALENDAR-R7、CALENDAR-R11、CALENDAR-R12 确认。
 - 作品发售信息已有的 Bell Alert 联动研究沿用 RSS 模块记录；其他个人外部日历按 CALENDAR-R23 暂缓，仅在重新讨论接入时细化同步范围。
 
 以上是后续讨论方向，尚未确认的行为、页面布局、技术方案或开发顺序仍需继续细化。
@@ -83,3 +83,7 @@
 ## 重复核心采用的实现边界
 
 用户授权采用推荐方案后，F-C02 按[实施计划的 A1–A11](../plans/2026-10-20-0255-feat-calendar-event-recurrence-plan.md)落实：缺失月日跳过、取消占原次数、未来按原顺序分段、单次例外保留、根修订与图片池共享、未知工作日前缀停止推断。虚拟时刻随当前 Mac 上下文解释，保存的首次/显式单次时刻固定；生成 DST 使用 compatible 并保留经过时长。以上是授权下的实现选择，区别于用户逐条确认的原需求。
+
+## F-C04 日期格改期采用的推荐边界
+
+用户授权采用[改期计划 A1–A8](../plans/2026-10-20-1532-feat-calendar-rescheduling-plan.md)后落实：同格 no-op；跨天按日期格差移动；定时保留显示区完整钟点和原实际时长，秒／毫秒及存储时区不变。合并任务明确选择字段，重复任务明确 current／series，不恢复完成状态或重启计数。日程 all 移动匹配原版本的根模板，future 更新选中存活例外时间，其他覆盖按 F-C02 保留。规则、until 和删除未来的截止边界不自动平移；DST 缺口需编辑、重叠逐字段确认。来源或视图变化使未提交草稿失效，明确无关的来源通知仅刷新日历；冲突或结果未知只读回，不自动换版本重放。正式 UI 仍需接入这些核心约定。
