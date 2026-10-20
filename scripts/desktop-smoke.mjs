@@ -98,7 +98,11 @@ for (const run of [1, 2]) {
     for (const check of ['observer stale configuration revision is rejected', 'configuration and preference changes invalidate prepared writes',
       'observer stale global preference revision is rejected', 'external import adds a configuration and preserves first original'])
       assert.ok(report.reports.observer.checks.includes('env: ' + check));
-  } else assert.ok(report.reports.driver.checks.includes('env: restart restore recognizes exact original as a no-op'));
+  } else {
+    for (const check of ['restart restore recognizes exact original as a no-op',
+      'same client controller prepares restore over real IPC', 'same client controller queries its receipt over real IPC'])
+      assert.ok(report.reports.driver.checks.includes('env: ' + check));
+  }
   launches.push(report);
   if (run === 1) await rm(path.join(userData, 'smoke-fixtures', 'image.png'));
 }

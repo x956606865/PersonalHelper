@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, lstat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, lstat, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { TaskStore } from '../src/core/task-store';
@@ -58,5 +58,31 @@ test(`restart at ${point} completes from the saved backup even when target chang
   assert.equal(target.initialization, 'ready'); assert.equal(target.externalChange, true);
   assert.equal(take(await core.listConfigs({ targetId: id(2) }))[0]?.text, 'FIRST=1');
   assert.equal(await readFile(path.join(data, 'env-originals', id(2), 'original'), 'utf8'), 'FIRST=1');
+  assert.equal(await readFile(sourcePath, 'utf8'), 'LATER=2');
+});
+
+test('replacement after the initial stable read preserves captured bytes across restart', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'reipanel-env-init-replaced-')), data = path.join(dir, 'data');
+  const databasePath = path.join(data, 'tasks.sqlite'), sourcePath = path.join(dir, '.env');
+  const original = '\uFEFF# First\r\nVALUE=original\r\n';
+  await writeFile(sourcePath, original);
+  let store = new TaskStore({ databasePath }), replaced = false;
+  take(store.createProject({ id: id(1), name: 'Project' }));
+  let core = new EnvCoordinator(store.env, new EnvFiles(data, { fault: async point => {
+    if (point === 'after-initial-read' && !replaced) {
+      replaced = true;
+      await writeFile(path.join(dir, 'editor-save'), 'LATER=2');
+      await rename(path.join(dir, 'editor-save'), sourcePath);
+    }
+  } }));
+  t.after(async () => { await core.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
+  await core.initialize();
+  const registered = take(await core.registerFile({ id: id(2), projectId: id(1), sourcePath }));
+  assert.equal(replaced, true); assert.equal(registered.initialization, 'ready'); assert.equal(registered.externalChange, true);
+  await core.close(); store.close();
+  store = new TaskStore({ databasePath }); core = new EnvCoordinator(store.env, new EnvFiles(data)); await core.initialize();
+  assert.equal(take(await core.getTarget({ targetId: id(2) })).initialization, 'ready');
+  assert.equal(take(await core.listConfigs({ targetId: id(2) }))[0]?.text, original);
+  assert.deepEqual(await readFile(path.join(data, 'env-originals', id(2), 'original')), Buffer.from(original));
   assert.equal(await readFile(sourcePath, 'utf8'), 'LATER=2');
 });

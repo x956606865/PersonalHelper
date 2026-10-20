@@ -200,11 +200,13 @@ export class EnvCoordinator {
   listTargets(input: unknown): Promise<Result<EnvTarget[]>> {
     return this.run(async () => {
       const targets = this.store.listTargets(input); if (!targets.ok) return targets;
+      const refreshed: EnvTarget[] = [];
       for (const target of targets.value) {
         const record = this.store.getRecord(target.id); if (!record.ok) return record;
         const observed = await this.observeRecord(record.value); if (!observed.ok) return observed;
+        refreshed.push(observed.value.target);
       }
-      return this.store.listTargets(input);
+      return success(refreshed);
     });
   }
   listConfigs(input: unknown): Promise<Result<EnvConfig[]>> { return this.run(() => this.store.listConfigs(input)); }
@@ -330,7 +332,6 @@ export class EnvCoordinator {
         }));
       }
       const record = requireResult(this.store.getRecord(operation.targetId));
-      // Cleanup failure is retained in the receipt and surfaced by explicit operation queries.
       await this.cleanupOperation(operation, record).catch(() => {});
     }
   }
@@ -339,9 +340,11 @@ export class EnvCoordinator {
     await this.cleanupOperation(operation, record.value);
     const observed = await this.observeRecord(record.value); if (!observed.ok) return observed;
     const snapshot = observed.value.target.observed;
-    const current: EnvOperation['current'] = snapshot.state === 'missing' ? 'missing' : snapshot.state === 'unavailable' ? 'unavailable'
-      : snapshot.digest === operation.intendedDigest ? 'matchesIntended'
-        : operation.before.state === 'present' && snapshot.digest === operation.before.digest ? 'matchesBefore' : 'different';
+    let current: EnvOperation['current'];
+    if (snapshot.state !== 'present') current = snapshot.state;
+    else if (snapshot.digest === operation.intendedDigest) current = 'matchesIntended';
+    else if (operation.before.state === 'present' && snapshot.digest === operation.before.digest) current = 'matchesBefore';
+    else current = 'different';
     return success({ id: operation.id, targetId: operation.targetId, preparationId: operation.preparationId,
       kind: operation.kind, outcome: operation.outcome, changed: operation.changed, current });
   }

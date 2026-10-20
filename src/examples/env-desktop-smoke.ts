@@ -3,6 +3,7 @@ import { ENV_CONTRACT_VERSION } from '../contracts/env';
 import type { EnvChanged, EnvConfig } from '../contracts/env';
 import type { Result } from '../contracts/result';
 import type { TaskSmokeClient, TaskSmokeReport } from '../contracts/task-smoke';
+import { createEnvExample } from './env-client';
 
 type Bridge = Pick<Extract<ReiPanelBridge, { mode: 'tasks' }>, 'env' | 'projects'>;
 const id = (n: number) => `98400000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -63,9 +64,19 @@ export async function runEnvDesktopSmoke(c: Bridge, testing: TaskSmokeClient): P
       if (testing.role === 'observer') await testing.observerReady('env-restarted');
       else {
         await testing.waitForObserver('env-restarted');
-        const prepared = take(await c.env.prepareRestore({ targetId }));
-        const result = take(await c.env.commit({ operationId: id(14), preparationId: prepared.id }));
-        check('restart restore recognizes exact original as a no-op', result.outcome === 'committed' && result.changed === false);
+        const view = createEnvExample(c.env, targetId);
+        try {
+          await view.ready;
+          const prepared = await view.prepareRestore();
+          check('same client controller prepares restore over real IPC', !!prepared?.ok && prepared.value.ready);
+          const result = await view.commit();
+          check('restart restore recognizes exact original as a no-op',
+            !!result?.ok && result.value.outcome === 'committed' && result.value.changed === false);
+          const query = await view.queryOperation();
+          check('same client controller queries its receipt over real IPC',
+            !!query?.ok && query.value.outcome === 'committed' && query.value.changed === false
+            && view.getState().phase === 'saved');
+        } finally { view.dispose(); }
       }
     } else if (testing.role === 'observer') {
       await testing.observerReady('env');

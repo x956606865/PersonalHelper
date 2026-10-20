@@ -112,10 +112,11 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
     const record = find(operation.value.targetId)!;
     const { target } = await observeRecord(record);
     const current = target.observed;
-    const state: EnvOperation['current'] = current.state === 'present' && current.digest === operation.intendedDigest
-      ? 'matchesIntended'
-      : current.state === 'present' && operation.before.state === 'present' && current.digest === operation.before.digest
-        ? 'matchesBefore' : current.state === 'present' ? 'different' : current.state;
+    let state: EnvOperation['current'];
+    if (current.state !== 'present') state = current.state;
+    else if (current.digest === operation.intendedDigest) state = 'matchesIntended';
+    else if (operation.before.state === 'present' && current.digest === operation.before.digest) state = 'matchesBefore';
+    else state = 'different';
     return success({ ...operation.value, current: state });
   }
   function createClient(): EnvClient {

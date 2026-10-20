@@ -13,6 +13,12 @@ export interface EnvExampleDraft { id: string; name: string; text: string; revis
 export interface EnvExampleReceipt {
   targetId: string; operationId: string; preparationId: string;
   write: Result<EnvOperation> | null; query: Result<EnvOperation> | null;
+  resolvedQuery: EnvOperation | null;
+}
+export interface EnvExampleImportReceipt {
+  targetId: string; observationRevision: number; configId: string;
+  write: Result<EnvConfig> | null; query: Result<EnvConfig | null> | null;
+  outcome: 'pending' | 'committed' | 'not_committed' | 'unknown';
 }
 export interface EnvExampleState {
   targetId: string;
@@ -28,9 +34,10 @@ export interface EnvExampleState {
   write: Result<EnvOperation> | null;
   query: Result<EnvOperation> | null;
   mutation: Result<unknown> | null;
+  importReceipt: EnvExampleImportReceipt | null;
 }
 const initial = (targetId: string): EnvExampleState => ({ targetId, phase: 'idle', loading: false, snapshot: null,
-  selectedIds: [], choices: [], draft: null, preparation: null, observed: null, operationId: null, write: null, query: null, mutation: null });
+  selectedIds: [], choices: [], draft: null, preparation: null, observed: null, operationId: null, write: null, query: null, mutation: null, importReceipt: null });
 const fingerprint = (snapshot: EnvExampleSnapshot) => JSON.stringify([snapshot.target,
   snapshot.configs.map(config => [config.id, config.revision]), snapshot.preferences]);
 const unavailable = <T>(): Result<T> => ({ ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '无法读取 Env 状态，请重新查询。' } });
@@ -42,10 +49,17 @@ async function write<T>(action: () => Promise<Result<T>>, operationId?: string):
 const operationPhase = (result: Result<EnvOperation>): EnvExampleState['phase'] => result.ok
   ? result.value.outcome === 'committed' ? 'saved' : result.value.outcome === 'not_committed' ? 'rejected' : 'unknown'
   : result.error.writeOutcome === 'unknown' ? 'unknown' : 'rejected';
+const receiptPhase = (receipt: EnvExampleReceipt): EnvExampleState['phase'] => {
+  if (receipt.write && operationPhase(receipt.write) !== 'unknown') return operationPhase(receipt.write);
+  if (receipt.resolvedQuery) return operationPhase({ ok: true, value: receipt.resolvedQuery });
+  if (receipt.query?.ok) return operationPhase(receipt.query);
+  return receipt.write ? operationPhase(receipt.write) : 'submitting';
+};
 
 /** Browser-safe, UI-owned controller. Text is read explicitly by observe/listConfigs, never through events.
  * Preparation is disposable; each commit allocates one receipt before dispatch. Recovery only queries.
  * Receipt history is separate from the current pane so a target switch does not lose an in-flight write.
+ * Imports expose their own outcome through importReceipt; recovery never changes a newer draft's phase.
  */
 export function createEnvExample(client: EnvClient, initialTargetId: string,
   render: (state: EnvExampleState) => void = () => {}) {
@@ -54,6 +68,8 @@ export function createEnvExample(client: EnvClient, initialTargetId: string,
   let pendingRefresh = Promise.resolve();
   let pendingWrite: { kind: string; promise: Promise<unknown> } | undefined;
   const receipts = new Map<string, EnvExampleReceipt>();
+  const importReceipts = new Map<string, EnvExampleImportReceipt>();
+  const queryRequests = new WeakMap<EnvExampleReceipt | EnvExampleImportReceipt, number>();
   const getState = () => structuredClone(state);
   const current = (captured: number) => !disposed && captured === generation;
   function publish(changes: Partial<EnvExampleState>): void {
@@ -115,14 +131,14 @@ export function createEnvExample(client: EnvClient, initialTargetId: string,
     if (pendingWrite?.kind === 'commit') return pendingWrite.promise as Promise<Result<EnvOperation>>;
     if (!editable() || state.phase !== 'ready' || !state.preparation?.ok || !state.preparation.value.ready) return Promise.resolve(undefined);
     const captured = generation, version = epoch, preparation = structuredClone(state.preparation.value), operationId = newTaskId();
-    const receipt: EnvExampleReceipt = { targetId: state.targetId, operationId, preparationId: preparation.id, write: null, query: null };
+    const receipt: EnvExampleReceipt = { targetId: state.targetId, operationId, preparationId: preparation.id, write: null, query: null, resolvedQuery: null };
     receipts.set(receipt.targetId, receipt);
     const promise = Promise.resolve().then(async () => {
       const result = await write(() => client.commit({ operationId, preparationId: preparation.id }), operationId);
       receipt.write = result;
-      if (current(captured)) {
-        const phase = operationPhase(result);
-        publish({ write: result, phase: phase === 'rejected' && epoch !== version ? 'invalidated' : phase });
+      if (!disposed && state.targetId === receipt.targetId && state.operationId === operationId) {
+        const phase = receiptPhase(receipt);
+        publish({ write: result, phase: phase === 'rejected' && current(captured) && epoch !== version ? 'invalidated' : phase });
         await refresh(); await whenIdle();
       }
       return result;
@@ -134,14 +150,61 @@ export function createEnvExample(client: EnvClient, initialTargetId: string,
   }
   async function queryOperation(): Promise<Result<EnvOperation> | undefined> {
     const receipt = receipts.get(state.targetId);
-    if (disposed || !receipt || !receipt.write || state.operationId !== receipt.operationId) return;
-    const captured = generation, request = ++queryRequest, operationId = receipt.operationId;
-    const result = await read(() => client.getOperation({ operationId })); receipt.query = result;
-    if (current(captured) && request === queryRequest && state.operationId === operationId) {
-      // A failed read cannot erase a known write outcome or reinterpret an unknown as a rejection.
-      publish({ query: result, ...(result.ok && state.phase === 'unknown' ? { phase: operationPhase(result) } : {}) });
+    if (disposed || !receipt || state.operationId !== receipt.operationId) return;
+    const request = ++queryRequest, operationId = receipt.operationId;
+    queryRequests.set(receipt, request);
+    const result = await read(() => client.getOperation({ operationId }));
+    if (queryRequests.get(receipt) !== request) return result;
+    receipt.query = result;
+    if (result.ok && (result.value.outcome === 'committed' || result.value.outcome === 'not_committed')) receipt.resolvedQuery = result.value;
+    if (!disposed && state.targetId === receipt.targetId && state.operationId === operationId) {
+      publish({ query: result, ...(['submitting', 'unknown'].includes(state.phase) ? { phase: receiptPhase(receipt) } : {}) });
     }
     return result;
+  }
+  function publishImport(receipt: EnvExampleImportReceipt): boolean {
+    if (disposed || state.targetId !== receipt.targetId || importReceipts.get(receipt.targetId) !== receipt) return false;
+    publish({ importReceipt: structuredClone(receipt) }); return true;
+  }
+  function importObserved(configId?: string): Promise<Result<EnvConfig> | undefined> {
+    const previous = importReceipts.get(state.targetId);
+    if (pendingWrite?.kind === 'import' && previous?.write === null) return pendingWrite.promise as Promise<Result<EnvConfig>>;
+    if (!editable() || !state.observed?.ok) return Promise.resolve(undefined);
+    const { id: targetId, observationRevision } = state.observed.value.target;
+    // Repeated clicks retain the original action. A different explicit ID confirms a distinct import.
+    if (previous && (configId === previous.configId || (configId === undefined && previous.observationRevision === observationRevision))) {
+      return Promise.resolve(previous.write ?? undefined);
+    }
+    const receipt: EnvExampleImportReceipt = { targetId, observationRevision, configId: configId ?? newTaskId(),
+      write: null, query: null, outcome: 'pending' };
+    importReceipts.set(targetId, receipt); invalidate();
+    const promise = Promise.resolve().then(async () => {
+      const result = await write(() => client.importObserved({ targetId, observationRevision, configId: receipt.configId }));
+      receipt.write = result;
+      if (result.ok) receipt.outcome = 'committed';
+      else if (result.error.writeOutcome !== 'unknown') receipt.outcome = 'not_committed';
+      else if (receipt.outcome !== 'committed') receipt.outcome = 'unknown';
+      if (publishImport(receipt)) { await refresh(); await whenIdle(); }
+      return result;
+    });
+    pendingWrite = { kind: 'import', promise }; publishImport(receipt);
+    void promise.finally(() => { if (pendingWrite?.promise === promise) pendingWrite = undefined; });
+    return promise;
+  }
+  async function queryImport(): Promise<Result<EnvConfig | null> | undefined> {
+    const receipt = importReceipts.get(state.targetId);
+    if (disposed || !receipt) return;
+    const request = ++queryRequest; queryRequests.set(receipt, request);
+    const configs = await read(() => client.listConfigs({ targetId: receipt.targetId }));
+    const result: Result<EnvConfig | null> = configs.ok
+      ? { ok: true, value: configs.value.find(config => config.id === receipt.configId && config.targetId === receipt.targetId) ?? null } : configs;
+    if (queryRequests.get(receipt) !== request) return result;
+    receipt.query = result;
+    // Absence cannot prove rejection: the write may still run, or the config may have been deleted.
+    // A matching pre-existing config cannot override an explicit rejection of this import.
+    const rejected = receipt.write && !receipt.write.ok && receipt.write.error.writeOutcome !== 'unknown';
+    if (result.ok && result.value && !rejected) receipt.outcome = 'committed';
+    publishImport(receipt); return result;
   }
   function mutate<T>(kind: string, action: () => Promise<Result<T>>, accepted?: (value: T) => void): Promise<Result<T> | undefined> {
     if (pendingWrite?.kind === kind) return pendingWrite.promise as Promise<Result<T>>;
@@ -193,9 +256,10 @@ export function createEnvExample(client: EnvClient, initialTargetId: string,
     invalidate(); void refresh();
   });
   return {
-    getState, refresh, whenIdle, select, beginDraft, editDraft, saveDraft, commit, queryOperation, observe,
+    getState, refresh, whenIdle, select, beginDraft, editDraft, saveDraft, commit, queryOperation, observe, importObserved, queryImport,
     ready: refresh().then(whenIdle),
     getReceipt(targetId: string): EnvExampleReceipt | null { return structuredClone(receipts.get(targetId) ?? null); },
+    getImportReceipt(targetId: string): EnvExampleImportReceipt | null { return structuredClone(importReceipts.get(targetId) ?? null); },
     draftDocument() { return state.draft ? parseEnvText(state.draft.text) : null; },
     editAssignment(edit: EnvTextEdit): Result<string> | undefined {
       if (!editable() || !state.draft) return;
@@ -215,11 +279,6 @@ export function createEnvExample(client: EnvClient, initialTargetId: string,
       const expectedRevision = state.snapshot.value.preferences.revision;
       return mutate('preferences', () => client.setPreferences({ expectedRevision, laterWins }));
     },
-    importObserved(configId = newTaskId()) {
-      if (!state.observed?.ok) return Promise.resolve(undefined);
-      const { id: targetId, observationRevision } = state.observed.value.target;
-      return mutate('import', () => client.importObserved({ targetId, observationRevision, configId }));
-    },
     ignoreObserved() {
       if (!state.observed?.ok) return Promise.resolve(undefined);
       const { id: targetId, observationRevision } = state.observed.value.target;
@@ -228,10 +287,10 @@ export function createEnvExample(client: EnvClient, initialTargetId: string,
     setTarget(targetId: string): Promise<void> {
       if (disposed) return Promise.resolve();
       generation++; epoch++; prepareRequest++; observeRequest++; queryRequest++; preparing = false; preparedBaseline = null;
-      state = initial(targetId);
+      state = { ...initial(targetId), importReceipt: structuredClone(importReceipts.get(targetId) ?? null) };
       const receipt = receipts.get(targetId);
       if (receipt) state = { ...state, operationId: receipt.operationId, write: receipt.write, query: receipt.query,
-        phase: receipt.write ? operationPhase(receipt.write) : 'submitting' };
+        phase: receiptPhase(receipt) };
       return refresh();
     },
     cancel(): boolean {

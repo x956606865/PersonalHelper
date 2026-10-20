@@ -241,3 +241,218 @@ test('a failed operation query preserves a known write and its outcome', async (
     assert.deepEqual(view.getState().write, write); assert.equal(view.getState().phase, 'saved'); assert.equal(view.getState().query?.ok, false);
   } finally { view.dispose(); }
 });
+
+for (const recoverByQuery of [false, true]) test(`pending commit reconciles after A -> B -> A, query=${recoverByQuery}`, async () => {
+  const { env } = await setup(); const release = deferred<void>(), started = deferred<void>(); let writes = 0;
+  const view = await prepared({ ...env, commit: async input => {
+    writes++; const result = await env.commit(input); started.resolve(); await release.promise;
+    if (recoverByQuery) throw new Error('lost reply'); return result;
+  } });
+  try {
+    const pending = view.commit(); const operationId = view.getState().operationId; await started.promise;
+    await view.setTarget(id(3)); await view.setTarget(id(2));
+    if (recoverByQuery) { take((await view.queryOperation())!); assert.equal(view.getState().phase, 'saved'); }
+    release.resolve(); await pending; await view.whenIdle();
+    assert.equal(view.getState().phase, 'saved'); assert.equal(view.getState().operationId, operationId);
+    assert.equal(view.getState().write?.ok, !recoverByQuery); assert.equal(writes, 1);
+  } finally { release.resolve(); view.dispose(); }
+});
+
+for (const outcome of ['committed', 'not_committed'] as const) test(`queried ${outcome} survives navigation and subsequent failed reads`, async () => {
+  const { env } = await setup(); let operation!: EnvOperation, fail = false;
+  const view = await prepared({ ...env, commit: async input => {
+    operation = { ...take(await env.commit(input)), outcome, changed: outcome === 'committed' ? true : null };
+    throw new Error('lost reply');
+  }, getOperation: async () => fail ? unavailable : { ok: true, value: operation } });
+  try {
+    await view.commit(); await view.queryOperation(); const write = view.getState().write;
+    await view.setTarget(id(3)); await view.setTarget(id(2));
+    assert.equal(view.getState().phase, outcome === 'committed' ? 'saved' : 'rejected');
+    fail = true; await view.queryOperation(); await view.setTarget(id(3)); await view.setTarget(id(2));
+    assert.equal(view.getState().phase, outcome === 'committed' ? 'saved' : 'rejected');
+    assert.deepEqual(view.getState().write, write); assert.equal(view.getState().query?.ok, false);
+  } finally { view.dispose(); }
+});
+
+test('late operation query reconciles its receipt after navigation but cannot enter a newer draft', async () => {
+  const { env, a } = await setup(); const release = deferred<void>(), started = deferred<void>();
+  const view = await prepared({ ...env, commit: async input => { await env.commit(input); throw new Error('lost'); },
+    getOperation: async input => { const result = await env.getOperation(input); started.resolve(); await release.promise; return result; } });
+  try {
+    await view.commit(); const pending = view.queryOperation(); await started.promise;
+    await view.setTarget(id(3)); await view.setTarget(id(2)); release.resolve(); await pending;
+    assert.equal(view.getState().phase, 'saved');
+    view.beginDraft(a.id); view.editDraft({ text: 'X=draft\n' }); await view.queryOperation();
+    assert.equal(view.getState().phase, 'draft'); assert.equal(view.getState().draft?.text, 'X=draft\n');
+  } finally { release.resolve(); view.dispose(); }
+});
+
+test('older operation query cannot replace a newer confirmed query in the retained receipt', async () => {
+  const { env } = await setup(); const old = deferred<Result<EnvOperation>>(); let operation!: EnvOperation, calls = 0;
+  const view = await prepared({ ...env, commit: async input => { operation = take(await env.commit(input)); throw new Error('lost'); },
+    getOperation: async () => ++calls === 1 ? old.promise : { ok: true, value: operation } });
+  try {
+    await view.commit(); const pending = view.queryOperation(); await view.queryOperation();
+    old.resolve({ ok: true, value: { ...operation, outcome: 'unknown', changed: null } }); await pending;
+    await view.setTarget(id(3)); await view.setTarget(id(2));
+    assert.equal(view.getState().phase, 'saved'); assert.equal(take(view.getReceipt(id(2))!.query!).outcome, 'committed');
+  } finally { view.dispose(); }
+});
+
+test('lost import reply retains the allocated ID before dispatch and recovers without duplicate imports', async () => {
+  const { env } = await setup(); let calls = 0, dispatchedId = '', capturedId: string | undefined;
+  const view = createEnvExample({ ...env, importObserved: async input => {
+    calls++; dispatchedId = input.configId; capturedId = view.getImportReceipt(id(2))?.configId;
+    await env.importObserved(input); throw new Error('lost');
+  } }, id(2)); await view.ready;
+  try {
+    const observed = take((await view.observe())!); const before = take(await env.listConfigs({ targetId: id(2) })).length;
+    await view.importObserved(); await view.whenIdle();
+    assert.equal(capturedId, dispatchedId); const receipt = view.getImportReceipt(id(2))!;
+    assert.equal(receipt.targetId, id(2)); assert.equal(receipt.observationRevision, observed.target.observationRevision);
+    assert.equal(receipt.outcome, 'unknown'); assert.equal(receipt.write?.ok, false);
+    await view.importObserved(); await view.setTarget(id(3)); await view.setTarget(id(2));
+    assert.equal(view.getState().importReceipt?.configId, dispatchedId);
+    assert.equal(take((await view.queryImport())!)?.id, dispatchedId);
+    assert.equal(view.getState().importReceipt?.outcome, 'committed');
+    assert.equal(view.getImportReceipt(id(2))?.write?.ok, false);
+    take((await view.observe())!); await view.importObserved();
+    assert.equal(calls, 1); assert.equal(take(await env.listConfigs({ targetId: id(2) })).length, before + 1);
+  } finally { view.dispose(); }
+});
+
+test('an import query cannot prove absence or erase a previously confirmed import on failure', async () => {
+  const { env } = await setup(); let fail = false, persist = false;
+  const view = createEnvExample({ ...env, listConfigs: input => fail ? Promise.resolve(unavailable) : env.listConfigs(input),
+    importObserved: async input => { if (persist) await env.importObserved(input); throw new Error('lost'); } }, id(2)); await view.ready;
+  try {
+    await view.observe(); await view.importObserved(); await view.queryImport();
+    assert.equal(view.getImportReceipt(id(2))?.outcome, 'unknown');
+    persist = true; await view.importObserved(id(8)); await view.queryImport();
+    assert.equal(view.getImportReceipt(id(2))?.outcome, 'committed');
+    fail = true; await view.queryImport(); await view.setTarget(id(3)); await view.setTarget(id(2));
+    assert.equal(view.getState().importReceipt?.outcome, 'committed'); assert.equal(view.getState().importReceipt?.query?.ok, false);
+  } finally { view.dispose(); }
+});
+
+for (const phase of ['draft', 'unknown'] as const) test(`old import query preserves newer config ${phase}`, async () => {
+  const { env, a } = await setup(); const release = deferred<void>(), started = deferred<void>(); let delay = false;
+  const view = createEnvExample({ ...env, importObserved: async input => { await env.importObserved(input); throw new Error('lost'); },
+    updateConfig: async () => { throw new Error('lost config save'); }, listConfigs: async input => {
+      const result = await env.listConfigs(input); if (delay) { started.resolve(); await release.promise; } return result;
+    } }, id(2)); await view.ready;
+  try {
+    await view.observe(); await view.importObserved(); await view.whenIdle(); delay = true;
+    const pending = view.queryImport(); await started.promise; delay = false;
+    view.beginDraft(a.id); view.editDraft({ text: 'X=new-draft\n' }); if (phase === 'unknown') await view.saveDraft();
+    const mutation = view.getState().mutation; release.resolve(); await pending;
+    assert.equal(view.getState().phase, phase); assert.equal(view.getState().draft?.text, 'X=new-draft\n');
+    assert.deepEqual(view.getState().mutation, mutation); assert.equal(view.getState().importReceipt?.outcome, 'committed');
+  } finally { release.resolve(); view.dispose(); }
+});
+
+test('an older import query cannot overwrite a distinct import, and new snapshots permit new IDs', async () => {
+  const { env, mock } = await setup(); const release = deferred<void>(), started = deferred<void>(); let delay = false, calls = 0;
+  const view = createEnvExample({ ...env, importObserved: async input => { calls++; await env.importObserved(input); throw new Error('lost'); },
+    listConfigs: async input => { const result = await env.listConfigs(input); if (delay) { started.resolve(); await release.promise; } return result; }
+  }, id(2)); await view.ready;
+  try {
+    await view.observe(); await view.importObserved(); await view.whenIdle(); delay = true;
+    const oldQuery = view.queryImport(); await started.promise; delay = false;
+    await view.importObserved(id(8)); release.resolve(); await oldQuery;
+    assert.equal(view.getState().importReceipt?.configId, id(8)); assert.equal(view.getState().importReceipt?.outcome, 'unknown');
+    await mock.setFile({ displayPath: '/mock/one', state: 'present', text: 'X=new-snapshot\n' });
+    await view.observe(); await view.whenIdle(); await view.importObserved();
+    assert.notEqual(view.getImportReceipt(id(2))?.configId, id(8)); assert.equal(calls, 3);
+  } finally { release.resolve(); view.dispose(); }
+});
+
+for (const dispose of [false, true]) test(`late import recovery cannot publish into another pane, dispose=${dispose}`, async () => {
+  const { env } = await setup(); const release = deferred<void>(), started = deferred<void>(); let delay = false;
+  const view = createEnvExample({ ...env, importObserved: async input => { await env.importObserved(input); throw new Error('lost'); },
+    listConfigs: async input => { const result = await env.listConfigs(input); if (delay) { started.resolve(); await release.promise; } return result; }
+  }, id(2)); await view.ready;
+  try {
+    await view.observe(); await view.importObserved(); await view.whenIdle(); delay = true;
+    const pending = view.queryImport(); await started.promise; delay = false;
+    if (dispose) view.dispose(); else await view.setTarget(id(3));
+    const state = view.getState(); release.resolve(); await pending; assert.deepEqual(view.getState(), state);
+  } finally { release.resolve(); view.dispose(); }
+});
+
+test('repeated default imports after a lost reply never allocate or dispatch a second ID', async () => {
+  const { env } = await setup(); const dispatched: string[] = [];
+  const view = createEnvExample({ ...env, importObserved: async input => {
+    dispatched.push(input.configId); await env.importObserved(input); throw new Error('lost');
+  } }, id(2)); await view.ready;
+  try {
+    await view.observe(); const before = take(await env.listConfigs({ targetId: id(2) })).length;
+    await view.importObserved(); await view.importObserved();
+    assert.equal(dispatched.length, 1); assert.equal(take(await env.listConfigs({ targetId: id(2) })).length, before + 1);
+  } finally { view.dispose(); }
+});
+
+for (const destination of ['return', 'other', 'dispose'] as const) test(`late import write retains its receipt with destination=${destination}`, async () => {
+  const { env } = await setup(); const release = deferred<void>(), started = deferred<void>();
+  const view = createEnvExample({ ...env, importObserved: async input => {
+    const result = await env.importObserved(input); started.resolve(); await release.promise; return result;
+  } }, id(2)); await view.ready;
+  try {
+    await view.observe(); const pending = view.importObserved(); await started.promise; const configId = view.getImportReceipt(id(2))!.configId;
+    if (destination === 'dispose') view.dispose(); else { await view.setTarget(id(3)); if (destination === 'return') await view.setTarget(id(2)); }
+    const state = view.getState(); release.resolve(); await pending;
+    assert.equal(view.getImportReceipt(id(2))?.configId, configId); assert.equal(view.getImportReceipt(id(2))?.outcome, 'committed');
+    if (destination === 'return') assert.equal(view.getState().importReceipt?.outcome, 'committed');
+    else assert.deepEqual(view.getState(), state);
+  } finally { release.resolve(); view.dispose(); }
+});
+
+test('overlapping import queries keep the latest result and retain confirmation after deletion', async () => {
+  const { env } = await setup(); const release = deferred<void>(), started = deferred<void>(); let delay = false;
+  const view = createEnvExample({ ...env, importObserved: async input => { await env.importObserved(input); throw new Error('lost'); },
+    listConfigs: async input => { const result = await env.listConfigs(input); if (delay) { started.resolve(); await release.promise; return unavailable; } return result; }
+  }, id(2)); await view.ready;
+  try {
+    await view.observe(); await view.importObserved(); await view.whenIdle(); delay = true;
+    const pending = view.queryImport(); await started.promise; delay = false;
+    const config = take((await view.queryImport())!)!; release.resolve(); await pending;
+    assert.equal(view.getImportReceipt(id(2))?.query?.ok, true); assert.equal(view.getImportReceipt(id(2))?.outcome, 'committed');
+    take(await env.deleteConfig({ id: config.id, expectedRevision: config.revision })); await view.whenIdle();
+    assert.equal(take((await view.queryImport())!), null); assert.equal(view.getImportReceipt(id(2))?.outcome, 'committed');
+  } finally { release.resolve(); view.dispose(); }
+});
+
+test('querying a pending import can confirm it before its lost write reply without regressing that outcome', async () => {
+  const { env } = await setup(); const release = deferred<void>(), started = deferred<void>();
+  const view = createEnvExample({ ...env, importObserved: async input => {
+    await env.importObserved(input); started.resolve(); await release.promise; throw new Error('lost');
+  } }, id(2)); await view.ready;
+  try {
+    await view.observe(); const pending = view.importObserved(); await started.promise;
+    await view.setTarget(id(3)); await view.setTarget(id(2));
+    take((await view.queryImport())!); assert.equal(view.getState().importReceipt?.outcome, 'committed');
+    release.resolve(); await pending;
+    assert.equal(view.getState().importReceipt?.outcome, 'committed'); assert.equal(view.getState().importReceipt?.write?.ok, false);
+  } finally { release.resolve(); view.dispose(); }
+});
+
+for (const queryBeforeWrite of [false, true]) test(`matching config lookup cannot override a rejected import, queryBeforeWrite=${queryBeforeWrite}`, async () => {
+  const { env, a } = await setup(); const release = deferred<void>(), started = deferred<void>();
+  const view = createEnvExample({ ...env, importObserved: async input => {
+    const result = await env.importObserved(input); started.resolve();
+    if (queryBeforeWrite) await release.promise;
+    return result;
+  } }, id(2)); await view.ready;
+  try {
+    await view.observe(); const pending = view.importObserved(a.id); await started.promise;
+    if (queryBeforeWrite) assert.equal(take((await view.queryImport())!)?.id, a.id);
+    release.resolve(); const result = (await pending)!;
+    assert.equal(result.ok, false);
+    if (!result.ok) { assert.equal(result.error.code, 'ENV_ALREADY_EXISTS'); assert.equal(result.error.writeOutcome, 'not_committed'); }
+    assert.equal(view.getImportReceipt(id(2))?.outcome, 'not_committed');
+    assert.equal(take((await view.queryImport())!)?.id, a.id);
+    assert.equal(view.getState().importReceipt?.outcome, 'not_committed');
+    await view.setTarget(id(3)); await view.setTarget(id(2));
+    assert.equal(view.getState().importReceipt?.outcome, 'not_committed');
+  } finally { release.resolve(); view.dispose(); }
+});

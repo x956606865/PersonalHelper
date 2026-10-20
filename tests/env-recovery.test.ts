@@ -60,6 +60,32 @@ async function crashAt(directory: string, point: string): Promise<void> {
   assert.equal(code, 86, output);
 }
 
+for (const point of ['after-initial-read', 'original-stage-written'])
+test(`terminated initialization before sealing at ${point} may retry without replacing the user file`, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'env-initialization-terminated-')), data = path.join(dir, 'data');
+  const sourcePath = path.join(dir, '.env'), originalPath = path.join(data, 'env-originals', id(2), 'original');
+  await crashAt(dir, point);
+  assert.equal(await readFile(sourcePath, 'utf8'), 'FIRST=1');
+  await assert.rejects(readFile(originalPath), { code: 'ENOENT' });
+  let store = new TaskStore({ databasePath: path.join(data, 'tasks.sqlite') });
+  assert.equal(take(store.env.getTarget({ targetId: id(2) })).initialization, 'pending');
+  await writeFile(sourcePath, 'LATER=2');
+  let core = new EnvCoordinator(store.env, new EnvFiles(data));
+  t.after(async () => { await core.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
+  await core.initialize();
+  assert.equal(take(await core.getTarget({ targetId: id(2) })).initialization, 'ready');
+  assert.equal(take(await core.listConfigs({ targetId: id(2) }))[0]?.text, 'LATER=2');
+  assert.equal(await readFile(originalPath, 'utf8'), 'LATER=2');
+  assert.equal(await readFile(sourcePath, 'utf8'), 'LATER=2');
+  await core.close(); store.close();
+  await writeFile(sourcePath, 'THIRD=3');
+  store = new TaskStore({ databasePath: path.join(data, 'tasks.sqlite') });
+  core = new EnvCoordinator(store.env, new EnvFiles(data)); await core.initialize();
+  assert.equal(take(await core.getTarget({ targetId: id(2) })).externalChange, true);
+  assert.equal(await readFile(originalPath, 'utf8'), 'LATER=2');
+  assert.equal(await readFile(sourcePath, 'utf8'), 'THIRD=3');
+});
+
 for (const state of ['before', 'intended', 'third', 'missing', 'unavailable'] as const)
 test(`a terminated publisher remains historically unknown when current file is ${state}`, async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'env-terminated-')), data = path.join(dir, 'data');

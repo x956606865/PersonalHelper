@@ -48,9 +48,11 @@ test('real directory observation sees atomic replacement, deletion, and an exter
   await until(() => events.some(e => e.reason === 'observation'));
   let observed = take(await f.core.observe({ targetId: id(2) }));
   const imported = take(await f.core.importObserved({ targetId: id(2), observationRevision: observed.target.observationRevision, configId: id(3) }));
-  const prepared = take(await f.core.prepareApply({ targetId: id(2), configs: [{ id: imported.id, revision: imported.revision }],
+  const edited = take(await f.core.updateConfig({ id: imported.id, expectedRevision: imported.revision, changes: { text: 'OWN=applied' } }));
+  const prepared = take(await f.core.prepareApply({ targetId: id(2), configs: [{ id: edited.id, revision: edited.revision }],
     preferenceRevision: 1, choices: [] }));
-  take(await f.core.commit({ operationId: id(10), preparationId: prepared.id }));
+  const applied = take(await f.core.commit({ operationId: id(10), preparationId: prepared.id }));
+  assert.equal(applied.outcome, 'committed'); assert.equal(applied.changed, true);
   events.length = 0; await writeFile(f.sourcePath, 'IMMEDIATE=external');
   await until(() => events.some(e => e.reason === 'observation'));
   observed = take(await f.core.observe({ targetId: id(2) }));
