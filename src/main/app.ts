@@ -8,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TaskCore } from './task-core';
 import { taskChannels, taskOperationSchema, unavailable } from '../contracts/task-wire';
-import { taskSmokeChannels, taskSmokeReportSchema, taskSmokePhaseSchema } from '../contracts/task-smoke';
+import { taskSmokeChannels, taskSmokeReportSchema, taskSmokePhaseSchema, taskSmokeEnvActionSchema } from '../contracts/task-smoke';
 import type { TaskSmokeReport } from '../contracts/task-smoke';
 import { organizationChannels, organizationOperationSchema } from '../contracts/organization-wire';
 import { milestoneChannels, milestoneOperationSchema } from '../contracts/milestones-wire';
@@ -26,6 +26,7 @@ app.setName('reiPanel');
 const directoryArgument = process.argv.find((arg) => arg.startsWith('--core-user-data='));
 const smokeArgument = process.argv.find((arg) => arg.startsWith('--task-smoke='));
 const smokeRun = smokeArgument === '--task-smoke=1' ? 1 : smokeArgument === '--task-smoke=2' ? 2 : undefined;
+const nativeEnvSelection = Boolean(smokeRun && process.argv.includes('--env-native-selection'));
 if (smokeArgument && (!smokeRun || !directoryArgument)) throw new Error('Task smoke tests require run 1/2 and an explicit isolated data directory.');
 const userData = directoryArgument ? directoryArgument.slice('--core-user-data='.length)
   : app.isPackaged ? path.join(app.getPath('appData'), 'reiPanel') : path.join(app.getAppPath(), '.local-data', 'development');
@@ -40,6 +41,7 @@ let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
 let closing = false;
 let exitCode = 0;
+let loseNextEnvCommitReply = false;
 
 function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number): BrowserWindow {
   const window = [...windows.keys()].find((candidate) => candidate.webContents === event.sender);
@@ -63,7 +65,7 @@ app.on('before-quit', (event) => {
 async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   const window = new BrowserWindow({
     width: 1000, height: 740, minWidth: 700, minHeight: 500, title: 'reiPanel · 核心联调',
-    show: !smokeRun, backgroundColor: '#f5f6f8',
+    show: !smokeRun || (nativeEnvSelection && role === 'driver'), backgroundColor: '#f5f6f8',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, webSecurity: true,
@@ -83,6 +85,12 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
 }
 
 function installSmokeHandlers(): void {
+  ipcMain.handle(taskSmokeChannels.envAction, async (event, ...args: unknown[]) => {
+    if (windows.get(verifySender(event, args, 1)) !== 'driver') throw new Error('Driver only.');
+    const action = taskSmokeEnvActionSchema.parse(args[0]);
+    if (action === 'write-external') await writeFile(userData + '-env-target', 'EXTERNAL=imported\n');
+    else loseNextEnvCommitReply = true;
+  });
   const reports = new Map<'driver' | 'observer', TaskSmokeReport>();
   const barriers = new Map(taskSmokePhaseSchema.options.map((phase) => {
     let ready!: () => void;
@@ -112,7 +120,7 @@ function installSmokeHandlers(): void {
     exitCode = passed ? 0 : 1;
     setImmediate(() => app.quit());
   });
-  setTimeout(() => { console.error('Task smoke test timed out.'); exitCode = 1; app.quit(); }, 25_000).unref();
+  setTimeout(() => { console.error('Task smoke test timed out.'); exitCode = 1; app.quit(); }, nativeEnvSelection ? 120_000 : 25_000).unref();
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -151,8 +159,11 @@ if (!app.requestSingleInstanceLock()) {
       isWindowAlive: id => !closing && Boolean(findWindow(id)),
       chooseTarget: async (id, mode) => {
         const window = findWindow(id); if (!window) return null;
+        if (smokeRun && !nativeEnvSelection) return userData + '-env-target';
         if (mode === 'existing') {
-          const selected = await dialog.showOpenDialog(window, { title: '选择 env 目标', properties: ['openFile', 'showHiddenFiles', 'dontAddToRecent'] });
+          const selected = await dialog.showOpenDialog(window, { title: '选择 env 目标',
+            ...(nativeEnvSelection ? { defaultPath: userData + '-env-target' } : {}),
+            properties: ['openFile', 'showHiddenFiles', 'dontAddToRecent'] });
           return selected.canceled ? null : selected.filePaths[0] ?? null;
         }
         const selected = await dialog.showSaveDialog(window, { title: '选择 env 目标位置', defaultPath: '.env',
@@ -161,9 +172,14 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
     for (const operation of envOperationNames) {
-      ipcMain.handle(envChannels[operation], (event, ...args: unknown[]) => {
+      ipcMain.handle(envChannels[operation], async (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
-        return envHost!.request(window.id, operation, args[0]);
+        const result = await envHost!.request(window.id, operation, args[0]);
+        if (smokeRun && operation === 'env.commit' && result.ok && loseNextEnvCommitReply) {
+          loseNextEnvCommitReply = false;
+          throw new Error('Synthetic lost env commit response');
+        }
+        return result;
       });
     }
     let smokeExportCount = 0;

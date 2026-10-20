@@ -83,6 +83,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
 };
 const run = process.argv.includes('--reipanel-test-run=1') ? 1 : process.argv.includes('--reipanel-test-run=2') ? 2 : undefined;
 if (run) bridge.testing = {
+  envAction: action => ipcRenderer.invoke(taskSmokeChannels.envAction, action),
   run, role: process.argv.includes('--reipanel-test-role=observer') ? 'observer' : 'driver',
   observerReady: (phase = 'tasks') => ipcRenderer.invoke(taskSmokeChannels.observerReady, phase),
   waitForObserver: (phase = 'tasks') => ipcRenderer.invoke(taskSmokeChannels.waitForObserver, phase),

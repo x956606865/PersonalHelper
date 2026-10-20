@@ -4,24 +4,36 @@ import { mkdtemp, mkdir, readFile, writeFile, stat, rm } from 'node:fs/promises'
 import path from 'node:path';
 import electron from 'electron';
 import { createHash } from 'node:crypto';
+import { build } from 'esbuild';
 
 const packaged = process.argv.includes('--packaged');
+const nativeEnvSelection = process.argv.includes('--native-env-selection');
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 const executable = packaged
   ? path.resolve(`out/${pkg.productName}-darwin-${process.arch}/${pkg.productName}.app/Contents/MacOS/${pkg.productName}`) : electron;
 await mkdir('.cache/desktop-tests', { recursive: true });
 const userData = await mkdtemp(path.resolve(`.cache/desktop-tests/${packaged ? 'packaged' : 'development'}-`));
+await build({ entryPoints: ['scripts/env-smoke-fixture.ts'], outfile: '.cache/env-desktop-fixture.cjs',
+  bundle: true, platform: 'node', format: 'cjs', target: 'node24', loader: { '.sql': 'text' }, external: ['better-sqlite3'] });
+await new Promise((resolve, reject) => {
+  const child = spawn(electron, ['.cache/env-desktop-fixture.cjs', userData],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit' });
+  child.once('error', reject);
+  child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Env fixture failed (${code}).`)));
+});
+if (nativeEnvSelection) console.log(`Native env selection fixture: ${userData}-env-target`);
 
 function launch(run) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(executable, [...(packaged ? [] : ['.']), `--task-smoke=${run}`, `--core-user-data=${userData}`],
+    const child = spawn(executable, [...(packaged ? [] : ['.']), `--task-smoke=${run}`, `--core-user-data=${userData}`,
+      ...(nativeEnvSelection && run === 1 ? ['--env-native-selection'] : [])],
       { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     child.stdout.on('data', (chunk) => { log = (log + chunk).slice(-24000); });
     child.stderr.on('data', (chunk) => { log = (log + chunk).slice(-24000); });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 40_000);
+    const timer = setTimeout(() => child.kill('SIGKILL'), nativeEnvSelection && run === 1 ? 130_000 : 40_000);
     child.once('error', (error) => { clearTimeout(timer); reject(error); });
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
@@ -47,6 +59,11 @@ for (const run of [1, 2]) {
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
     assert.ok(report.reports[role].checks.length >= 3);
+    for (const check of ['first original and exact BOM CRLF contents remain recoverable',
+      'original, edited and imported configurations remain separate', 'global ordered overwrite preference persists',
+      'known operation receipts remain committed after later file changes', 'persisted unknown receipt stays unknown and query-only'])
+      assert.ok(report.reports[role].checks.includes('env: ' + check));
+    if (run === 2) assert.ok(report.reports[role].checks.includes('env: saved environment state survives full process restart'));
     assert.ok(report.reports[role].checks.includes('today ordering: dates, completion, recurrence and attachment references are preserved'));
     if (run === 2) assert.ok(report.reports[role].checks.includes('today ordering: saved order and hidden restoration survive full process restart'));
     if (role === 'observer' && run === 1) {
@@ -75,6 +92,13 @@ for (const run of [1, 2]) {
     assert.ok(report.reports.observer.checks.includes('schedule: ' + check));
   assert.ok(report.reports.driver.checks.includes('schedule: driver refreshes after the other window undoes completion'));
   assert.ok(report.reports.observer.checks.includes('holidays: observer receives holiday and schedule invalidations across windows'));
+  if (run === 1) {
+    for (const check of ['lost successful commit reply carries the operation ID', 'query reconciles lost reply without resubmitting the write'])
+      assert.ok(report.reports.driver.checks.includes('env: ' + check));
+    for (const check of ['observer stale configuration revision is rejected', 'configuration and preference changes invalidate prepared writes',
+      'observer stale global preference revision is rejected', 'external import adds a configuration and preserves first original'])
+      assert.ok(report.reports.observer.checks.includes('env: ' + check));
+  } else assert.ok(report.reports.driver.checks.includes('env: restart restore recognizes exact original as a no-op'));
   launches.push(report);
   if (run === 1) await rm(path.join(userData, 'smoke-fixtures', 'image.png'));
 }
@@ -91,7 +115,15 @@ await assert.rejects(stat(path.join(userData, 'assets', '90000000-0000-4000-8000
 assert.deepEqual(await readFile(path.join(userData, 'assets', '90000000-0000-4000-8000-000000000041', 'content')), exported);
 await assert.rejects(stat(path.join(userData, 'assets', '94000000-0000-4000-8000-000000000002', 'content')), { code: 'ENOENT' });
 assert.deepEqual(await readFile(path.join(userData, 'assets', '98300000-0000-4000-8000-000000000020', 'content')), exported);
-console.log(JSON.stringify({ todayOrderingEvidence: launches.map((report) => ({ run: report.run,
+const envOriginal = await readFile(path.join(userData, 'env-originals', '98400000-0000-4000-8000-000000000002', 'original'));
+assert.deepEqual(envOriginal, Buffer.from('\uFEFF# First env\r\nX=original\r\nY=old\r\n'));
+assert.deepEqual(await readFile(userData + '-env-target'), envOriginal);
+assert.equal(await readFile(userData + '-env-unknown-target', 'utf8'), 'THIRD=external\n');
+console.log(JSON.stringify({ envEvidence: { nativeSelection: nativeEnvSelection,
+  originalByteLength: envOriginal.length, originalDigest: createHash('sha256').update(envOriginal).digest('hex'),
+  unknownTargetPreserved: true, launches: launches.map(report => ({ run: report.run,
+    checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter(check => check.startsWith('env: '))])) })) },
+  todayOrderingEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('today ordering: '))])) })), recurrenceEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('calendar recurrence: '))])) })), holidayEvidence: launches.map((report) => ({ run: report.run,
   checks: Object.fromEntries(Object.entries(report.reports).map(([role, result]) => [role, result.checks.filter((check) => check.startsWith('holidays: '))])) })),

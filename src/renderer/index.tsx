@@ -14,6 +14,7 @@ import { runScheduleDesktopSmoke } from '../examples/schedule-desktop-smoke';
 import { runHolidaysDesktopSmoke } from '../examples/holidays-desktop-smoke';
 import { runCalendarRecurrenceDesktopSmoke } from '../examples/calendar-recurrence-desktop-smoke';
 import { runTodayOrderingDesktopSmoke } from '../examples/today-ordering-desktop-smoke';
+import { runEnvDesktopSmoke } from '../examples/env-desktop-smoke';
 import './style.css';
 
 const bridge = window.reiPanel;
@@ -67,7 +68,10 @@ function CoreDiagnostics() {
       const beforeOrdering = [...beforeRepeatedCalendar, ...repeatedCalendar.checks];
       if (!repeatedCalendar.passed) return { ...repeatedCalendar, checks: beforeOrdering };
       const ordering = await runTodayOrderingDesktopSmoke(taskBridge, testing);
-      return { ...ordering, checks: [...beforeOrdering, ...ordering.checks] };
+      const beforeEnv = [...beforeOrdering, ...ordering.checks];
+      if (!ordering.passed) return { ...ordering, checks: beforeEnv };
+      const env = await runEnvDesktopSmoke(taskBridge, testing);
+      return { ...env, checks: [...beforeEnv, ...env.checks] };
     })().then((value) => { if (active) setSmoke(value); });
     return () => { active = false; for (const unsubscribe of unsubscribes) unsubscribe(); };
   }, []);

@@ -50,7 +50,7 @@ export async function runOrganizationDesktopSmoke(bridge: Extract<ReiPanelBridge
       await testing.waitForObserver('organization');
       let task = take(await tasks.get({ id: taskId }));
       if (testing.run === 1) {
-        check('initial organization tables are empty', take(await projects.list()).items.length === 0 && take(await taskLists.list()).items.length === 0);
+        check('initial active projects and task lists are empty', take(await projects.list()).items.length === 0 && take(await taskLists.list()).items.length === 0);
         const a = take(await projects.create({ id: pA, name: '  项目 A  ' }));
         take(await projects.create({ id: pB, name: '项目 B', category: 'software' }));
         check('project defaults and normalization cross the sandboxed bridge', a.category === 'other' && a.name === '项目 A');
