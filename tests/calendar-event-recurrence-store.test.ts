@@ -11,6 +11,8 @@ import type { Result } from '../src/contracts/result';
 import { makeHolidayYear } from '../src/core/holiday-data';
 import type { HolidayRepository } from '../src/core/holiday-data';
 import type { CalendarRecurrenceTarget } from '../src/contracts/calendar-event-recurrence';
+import { expandCalendarAggregate } from '../src/core/calendar-event-recurrence';
+import type { UpdateCalendarEventChanges } from '../src/contracts/calendar-events';
 
 const id = (n: number) => `74000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const now = '2026-10-20T01:00:00.000Z';
@@ -53,6 +55,58 @@ test('series persists moved immutable occurrences and deletes by original positi
   assert.equal(code(reopened.calendar.get({ id: id(1), occurrence: target('2026-10-22').occurrence })), 'CALENDAR_OCCURRENCE_NOT_FOUND');
   assert.equal(take(reopened.calendar.series()).length, 1);
 });
+
+for (const moved of [true, false]) test(`future explicit time persists the selected ${moved ? 'moved' : 'metadata-only'} exception and its references across reopen`, t => {
+  const { calendar, db, events, close, connect } = setup(t, { timeZone: () => 'UTC' });
+  db.prepare('INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,?,?,?)').run(id(2), 'Selected project', 'other', now, now);
+  take(calendar.create({ id: id(1), title: 'Daily', time: time('2026-10-19'), recurrenceRule: rule }));
+  take(calendar.update({ id: id(1), expectedRevision: 1, target: target('2026-10-20'),
+    changes: { title: 'Selected', projectId: id(2), markdown: 'Selected body', ...(moved ? { time: time('2026-10-25') } : {}) } }));
+  const image = { id: id(10), originalName: 'selected.png', byteLength: 12, mediaType: 'image/png' as const, sha256: 'a'.repeat(64), createdAt: now };
+  take(calendar.stage(id(1), 2, image, target('2026-10-20')));
+  take(calendar.publish(id(1), 2, image.id, target('2026-10-20')));
+  const count = events.length;
+  const updated = take(calendar.update({ id: id(1), expectedRevision: 3, target: target('2026-10-20', 'future'), changes: { time: time('2026-10-27') } }));
+  assert.equal(updated.revision, 4); assert.equal(events.length, count + 1);
+  close(); const reopened = connect().calendar;
+  const selected = take(reopened.get({ id: id(1), occurrence: target('2026-10-20').occurrence }));
+  assert.deepEqual(selected.time, time('2026-10-27'));
+  assert.deepEqual(selected.recurrence?.occurrence, target('2026-10-20').occurrence);
+  assert.equal(selected.title, 'Selected'); assert.equal(selected.projectId, id(2)); assert.equal(selected.markdown, 'Selected body');
+  assert.deepEqual(selected.images, [image]);
+  assert.equal(take(reopened.resolve({ eventId: id(1), imageId: image.id })).id, image.id);
+  const expanded = expandCalendarAggregate(take(reopened.series())[0]!,
+    { startDate: '2026-10-19', endDate: '2026-10-31', timeZone: 'UTC' }, { timeZone: 'UTC', holidays: [] });
+  const selectedEntries = expanded.events.filter(event => event.recurrence?.occurrence?.segmentId === 1
+    && event.recurrence.occurrence.originalDate === '2026-10-20');
+  assert.deepEqual(selectedEntries, [selected]);
+  assert.equal(expanded.events.filter(event => event.time.kind === 'all-day' && event.time.startDate === '2026-10-27').length, 1);
+});
+
+for (const scenario of ['binding conflict', 'missing workdays', 'unmatched seed', 'deleted future bound'] as const)
+  test(`selected future time rejection preserves all stored state and notifications: ${scenario}`, t => {
+    const { calendar, db, events } = setup(t, { timeZone: () => 'UTC' });
+    take(calendar.create({ id: id(1), title: 'Daily', time: time('2026-10-20'), recurrenceRule: rule }));
+    take(calendar.update({ id: id(1), expectedRevision: 1, target: target('2026-10-21'), changes: { time: time('2026-10-25') } }));
+    let revision = 2;
+    if (scenario === 'binding conflict') {
+      take(calendar.update({ id: id(1), expectedRevision: revision++, target: target('2026-10-22'), changes: { title: 'Other exception' } }));
+    } else if (scenario === 'deleted future bound') {
+      take(calendar.delete({ id: id(1), expectedRevision: revision++, target: target('2026-10-23', 'future') }));
+    }
+    const changes: UpdateCalendarEventChanges = { time: time(scenario === 'binding conflict' ? '2026-10-22' : '2026-10-27') };
+    if (scenario === 'missing workdays') changes.recurrenceRule = { schedule: { unit: 'workday', interval: 1 }, end: { kind: 'count', count: 3 } };
+    if (scenario === 'unmatched seed') changes.recurrenceRule = { schedule: { unit: 'week', interval: 1, weekdays: [1] }, end: { kind: 'count', count: 3 } };
+    const snapshot = () => ['calendar_events', 'calendar_event_recurrences', 'calendar_event_recurrence_projects', 'calendar_event_images', 'assets']
+      .map(table => db.prepare(`SELECT * FROM ${table}`).all());
+    const before = snapshot(), count = events.length;
+    const rejected = calendar.update({ id: id(1), expectedRevision: revision, target: target('2026-10-21', 'future'), changes });
+    assert.equal(code(rejected), scenario === 'binding conflict' ? 'CALENDAR_RECURRENCE_CONFLICT'
+      : scenario === 'missing workdays' ? 'CALENDAR_RECURRENCE_COVERAGE' : 'VALIDATION_ERROR');
+    assert.deepEqual(snapshot(), before); assert.equal(events.length, count);
+    assert.equal(take(calendar.get({ id: id(1) })).revision, revision);
+    assert.deepEqual(take(calendar.get({ id: id(1), occurrence: target('2026-10-21').occurrence })).time, time('2026-10-25'));
+  });
 
 test('series no-op and stale writes preserve state and notifications; failed split rolls back every table', (t) => {
   const { calendar, db, events } = setup(t);

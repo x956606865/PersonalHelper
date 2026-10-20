@@ -95,6 +95,43 @@ test('future date resets inherit remaining count and explicit count starts anew'
   assert.deepEqual(dates(aggregate, '2026-11-01', '2026-11-20'), ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05']);
 });
 
+for (const moved of [true, false]) test(`future explicit time moves the selected ${moved ? 'moved' : 'metadata-only'} exception once and preserves other overrides`, () => {
+  let aggregate = build(day('2026-10-19'), { unit: 'day', interval: 1 }, { kind: 'count', count: 5 });
+  const occurrence = ref('2026-10-20');
+  const image = { id: '82000000-0000-4000-8000-000000000002', originalName: 'selected.png', mediaType: 'image/png' as const,
+    byteLength: 1, sha256: 'a'.repeat(64), createdAt: root.createdAt };
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'this', occurrence }, {
+    title: 'Selected title', projectId: '82000000-0000-4000-8000-000000000003', markdown: 'Selected body',
+    ...(moved ? { time: day('2026-10-25') } : {}),
+  }, context));
+  aggregate = unwrap(importCalendarAggregateImage(aggregate, { scope: 'this', occurrence }, image, context));
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'this', occurrence: ref('2026-10-19') }, { time: day('2026-11-10') }, context));
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'this', occurrence: ref('2026-10-21') }, { time: day('2026-10-01') }, context));
+  aggregate = unwrap(deleteCalendarAggregate(aggregate, { scope: 'this', occurrence: ref('2026-10-22') }, context))!;
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'future', occurrence }, { time: day('2026-10-27') }, context));
+  const selected = unwrap(readCalendarAggregate(aggregate, occurrence, context));
+  assert.deepEqual(selected.time, day('2026-10-27'));
+  assert.deepEqual(selected.recurrence!.occurrence, occurrence);
+  assert.equal(selected.recurrence!.detached, false);
+  assert.equal(selected.title, 'Selected title');
+  assert.equal(selected.projectId, '82000000-0000-4000-8000-000000000003');
+  assert.equal(selected.markdown, 'Selected body');
+  assert.deepEqual(selected.images, [image]);
+  const expanded = expandCalendarAggregate(aggregate, { ...query, startDate: '2026-10-01', endDate: '2026-11-30' }, context);
+  assert.equal(expanded.events.filter(event => JSON.stringify(event.recurrence!.occurrence) === JSON.stringify(occurrence)).length, 1);
+  assert.deepEqual(dates(aggregate, '2026-10-27', '2026-10-27'), ['2026-10-27']);
+  assert.deepEqual(unwrap(readCalendarAggregate(aggregate, ref('2026-10-19'), context)).time, day('2026-11-10'));
+  assert.deepEqual(unwrap(readCalendarAggregate(aggregate, ref('2026-10-21'), context)).time, day('2026-10-01'));
+  assert.equal(code(readCalendarAggregate(aggregate, ref('2026-10-22'), context)), 'CALENDAR_OCCURRENCE_NOT_FOUND');
+  assert.equal(code(readCalendarAggregate(aggregate, ref('2026-10-27', 2), context)), 'CALENDAR_OCCURRENCE_NOT_FOUND');
+  // A later template reset detaches the selected exception and must retain its updated snapshot.
+  aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'all' }, { time: day('2026-11-20') }, context));
+  const detached = unwrap(readCalendarAggregate(aggregate, occurrence, context));
+  assert.equal(detached.recurrence!.detached, true);
+  assert.deepEqual(detached.time, selected.time);
+  assert.deepEqual(detached.images, selected.images);
+});
+
 test('future deletion follows nominal membership even when instances cross the boundary', () => {
   let aggregate = build(day('2026-10-19'), { unit: 'day', interval: 1 }, { kind: 'count', count: 5 });
   aggregate = unwrap(updateCalendarAggregate(aggregate, { scope: 'this', occurrence: ref('2026-10-19') }, { time: day('2026-11-10') }, context));

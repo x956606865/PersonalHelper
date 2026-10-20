@@ -391,7 +391,13 @@ export function updateCalendarAggregate(source: CalendarAggregate, target: Calen
       for (const item of affected) if (!item.canceled) metadataPatch(item, metadata);
       if (scope === 'future') {
         const selectedException = [...affected].find((item) => sameRef(item.origin, target!.occurrence));
-        if (selectedException) selectedException.binding = { segmentId: segment.id, originalDate: segment.anchorDate };
+        if (selectedException) {
+          selectedException.binding = { segmentId: segment.id, originalDate: segment.anchorDate };
+          if (!selectedException.canceled && changes.time !== undefined) {
+            selectedException.patch.time = structuredClone(changes.time);
+            selectedException.snapshot.time = structuredClone(changes.time);
+          }
+        }
       }
       const rebound = rebind(aggregate, [...affected], segment, context); if (!rebound.ok) return rebound;
     } else if (scope === 'all') {

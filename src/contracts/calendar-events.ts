@@ -8,7 +8,7 @@ import type { AttachmentSelection, TaskNotesClient } from './task-notes';
 import { calendarOccurrenceRefSchema, calendarRecurrenceMetadataSchema, calendarRecurrenceRuleSchema,
   calendarRecurrenceTargetSchema } from './calendar-event-recurrence';
 
-export const CALENDAR_EVENTS_CONTRACT_VERSION = '0.2.0' as const;
+export const CALENDAR_EVENTS_CONTRACT_VERSION = '0.2.1' as const;
 export const calendarEventTimeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('all-day'), startDate: civilDateSchema, endDate: civilDateSchema })
     .refine((value) => value.endDate >= value.startDate, '结束日期不得早于开始日期。'),

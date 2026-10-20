@@ -93,3 +93,46 @@ test('SQLite and Worker execute the same recurrence script and return the same s
   const reference = await script(await make(t, 'Mock'));
   for (const backend of ['SQLite', 'Worker'] as const) assert.deepEqual(await script(await make(t, backend)), reference, backend);
 });
+
+async function rescheduleSelected(c: Clients, moved: boolean) {
+  const project = take(await c.projects.create({ id: id(1), name: 'Selected project' }));
+  let root = take(await c.calendarEvents.create({ id: id(2), title: 'Daily', time: time('2026-10-19'),
+    recurrenceRule: { ...daily, end: { kind: 'count', count: 5 } } }));
+  const occurrence = { segmentId: 1, originalDate: '2026-10-20' };
+  root = take(await c.calendarEvents.update({ id: root.id, expectedRevision: root.revision, target: { scope: 'this', occurrence },
+    changes: { title: 'Selected title', projectId: project.id, markdown: 'Selected body', ...(moved ? { time: time('2026-10-25') } : {}) } })).event;
+  for (const [originalDate, date] of [['2026-10-19', '2026-11-10'], ['2026-10-21', '2026-10-01']]) {
+    root = take(await c.calendarEvents.update({ id: root.id, expectedRevision: root.revision,
+      target: { scope: 'this', occurrence: { segmentId: 1, originalDate: originalDate! } }, changes: { time: time(date!) } })).event;
+  }
+  take(await c.calendarEvents.delete({ id: root.id, expectedRevision: root.revision,
+    target: { scope: 'this', occurrence: { segmentId: 1, originalDate: '2026-10-22' } } }));
+  root = take(await c.calendarEvents.get({ id: root.id }));
+  const revision = root.revision;
+  root = take(await c.calendarEvents.update({ id: root.id, expectedRevision: revision,
+    target: { scope: 'future', occurrence }, changes: { time: time('2026-10-27') } })).event;
+  assert.equal(root.revision, revision + 1);
+  const selected = take(await c.calendarEvents.get({ id: root.id, occurrence }));
+  assert.deepEqual(selected.time, time('2026-10-27'));
+  assert.deepEqual(selected.recurrence?.occurrence, occurrence);
+  assert.equal(selected.title, 'Selected title'); assert.equal(selected.projectId, project.id); assert.equal(selected.markdown, 'Selected body');
+  const calendar = take(await c.schedule.calendar({
+    startDate: '2026-10-01', endDate: '2026-11-30', timeZone: 'UTC', types: ['event'],
+  }));
+  const entries = calendar.entries.filter(entry => entry.kind === 'event' && entry.event.id === root.id);
+  assert.equal(entries.filter(entry => entry.kind === 'event' && entry.event.recurrence?.occurrence?.segmentId === occurrence.segmentId
+    && entry.event.recurrence.occurrence.originalDate === occurrence.originalDate).length, 1);
+  assert.equal(entries.filter(entry => entry.date === '2026-10-27').length, 1);
+  for (const [originalDate, date] of [['2026-10-19', '2026-11-10'], ['2026-10-21', '2026-10-01']]) {
+    assert.deepEqual(take(await c.calendarEvents.get({ id: root.id, occurrence: { segmentId: 1, originalDate: originalDate! } })).time, time(date!));
+  }
+  const canceled = await c.calendarEvents.get({ id: root.id, occurrence: { segmentId: 1, originalDate: '2026-10-22' } });
+  assert.equal(canceled.ok ? undefined : canceled.error.code, 'CALENDAR_OCCURRENCE_NOT_FOUND');
+  return { selected, calendar };
+}
+
+for (const moved of [true, false]) test(`Mock, SQLite and Worker agree on selected ${moved ? 'moved' : 'metadata-only'} future rescheduling`, async t => {
+  const reference = await rescheduleSelected(await make(t, 'Mock'), moved);
+  for (const backend of ['SQLite', 'Worker'] as const)
+    assert.deepEqual(await rescheduleSelected(await make(t, backend), moved), reference, backend);
+});
