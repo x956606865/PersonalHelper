@@ -96,6 +96,24 @@ for (const backend of ['Mock', 'Core', 'Worker'] as const) {
     assert.equal(operation.outcome, 'committed'); assert.equal(operation.current, 'matchesBefore');
     assert.equal(events.filter(e => e.reason === 'applied').length, 1);
     assert.equal(events.filter(e => e.reason === 'restored').length, 1);
+    await changeFile('IMPORT=1');
+    const external = take(await a.observe({ targetId: target.id }));
+    const ignore = { targetId: target.id, observationRevision: external.target.observationRevision };
+    const ignored = take(await a.ignoreObserved(ignore));
+    assert.deepEqual(take(await b.ignoreObserved(ignore)), ignored);
+    assert.equal(take(await a.prepareRestore({ targetId: target.id })).requiresOverwrite, true);
+    const imported = take(await b.importObserved({ ...ignore, configId: id(20) }));
+    assert.equal(imported.text, 'IMPORT=1');
+    assert.equal(take(await a.getTarget({ targetId: target.id })).externalChange, false);
+    await changeFile('IMPORT=2');
+    assert.deepEqual(take(await a.importObserved({ ...ignore, configId: id(20) })), imported);
+    const newer = take(await a.listTargets({ projectId: id(1) }))[0]!;
+    assert.equal(newer.externalChange, true);
+    take(await b.deleteConfig({ id: imported.id, expectedRevision: 1 }));
+    const replay = await a.importObserved({ ...ignore, configId: id(20) });
+    assert.equal(!replay.ok && replay.error.code, 'ENV_NOT_FOUND');
+    const reused = await a.createConfig({ id: id(20), targetId: target.id, name: 'replacement', text: '' });
+    assert.equal(!reused.ok && reused.error.code, 'ENV_ALREADY_EXISTS');
     assert.ok(events.every(e => !JSON.stringify(e).includes('X=')));
   });
 }

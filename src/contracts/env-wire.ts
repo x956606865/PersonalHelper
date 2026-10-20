@@ -106,13 +106,19 @@ function uniqueIds(items: { id: string }[]): boolean { return new Set(items.map(
 // Main grants native paths only after consuming a window-bound selection capability.
 export const registerEnvFileSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema, sourcePath: z.string().min(1) });
 export const envCoreOperationSchema = z.enum([
-  'env.registerFile', ...envOperationNames.filter(name => name !== 'env.chooseTarget' && name !== 'env.registerTarget'),
+  'env.registerFile', 'env.refresh', ...envOperationNames.filter(name => name !== 'env.chooseTarget' && name !== 'env.registerTarget'),
 ]);
 export type EnvCoreOperation = z.infer<typeof envCoreOperationSchema>;
 export function validateEnvCoreInput(operation: EnvCoreOperation, input: unknown): Result<unknown> {
+  if (operation === 'env.refresh') return validate(z.strictObject({}), input);
   return operation === 'env.registerFile' ? validate(registerEnvFileSchema, input) : validateEnvInput(operation, input);
 }
 export function parseEnvCoreReply(operation: EnvCoreOperation, input: unknown, request?: unknown): Result<EnvWireValue> | undefined {
+  if (operation === 'env.refresh') {
+    if (request !== undefined && !z.strictObject({}).safeParse(request).success) return undefined;
+    const parsed = resultSchema(z.array(env.envTargetSchema)).safeParse(input);
+    return parsed.success ? parsed.data : undefined;
+  }
   if (operation !== 'env.registerFile') return parseEnvReply(operation, input, request);
   if (request !== undefined && !registerEnvFileSchema.safeParse(request).success) return undefined;
   const parsed = resultSchema(env.envTargetSchema).safeParse(input);

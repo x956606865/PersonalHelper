@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, watch } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { lstat, realpath, open, mkdir, link, unlink, rename } from 'node:fs/promises';
@@ -19,6 +19,7 @@ export class EnvFileError extends Error {
 }
 export type EnvLocation = Omit<EnvTargetLocation, 'id' | 'projectId'>;
 export interface EnvRead { snapshot: EnvSnapshot; bytes: Buffer | null; text: string | null }
+export interface EnvWatch { close(): void; degraded?: boolean }
 export const envDigest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const identity = (info: BigIntStats) => `${info.dev}:${info.ino}`;
 const sameFile = (a: BigIntStats, b: BigIntStats) => identity(a) === identity(b) && a.size === b.size
@@ -39,6 +40,7 @@ export class EnvFiles {
   private originalsIdentity = '';
   constructor(private readonly dataDirectory: string, private readonly options: {
     fault?: (point: EnvFilePoint) => void | Promise<void>;
+    watch?: (directory: string, changed: (filename?: string | null) => void, failed: () => void) => EnvWatch;
   } = {}) {}
   async initialize(): Promise<void> {
     if (!path.isAbsolute(this.dataDirectory)) throw new EnvFileError('ENV_PATH_UNSUPPORTED', '数据目录必须是绝对路径。');
@@ -271,5 +273,18 @@ export class EnvFiles {
   async syncDirectory(directory: string): Promise<void> {
     const handle = await open(directory, constants.O_RDONLY | constants.O_NOFOLLOW);
     try { await handle.sync(); } finally { await handle.close(); }
+  }
+  async watchDirectory(location: EnvLocation, changed: (filename?: string | null) => void, failed: () => void): Promise<EnvWatch> {
+    await this.checkParent(location);
+    if (this.options.watch) return this.options.watch(location.parentPath, changed, failed);
+    // FSEvents can silently miss notifications and block close on the supported macOS runtime.
+    if (process.platform === 'darwin') {
+      const timer = setInterval(changed, 1000);
+      timer.unref();
+      return { close: () => clearInterval(timer), degraded: true };
+    }
+    const watcher = watch(location.parentPath, { persistent: false }, (_event, filename) => changed(filename));
+    watcher.on('error', failed);
+    return watcher;
   }
 }

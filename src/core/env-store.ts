@@ -110,6 +110,8 @@ export class EnvStore {
       if (sameId && (sameId.project_id !== input.projectId || sameId.location_key !== input.locationKey))
         return envFailure('ENV_ALREADY_EXISTS', '登记 ID 已用于另一个位置。');
       if (existing[0]) return success(this.record(existing[0]).target);
+      if (this.ports.db.prepare('SELECT 1 FROM env_configs WHERE id=? UNION ALL SELECT 1 FROM env_imports WHERE config_id=?')
+        .get(input.id, input.id)) return envFailure('ENV_ALREADY_EXISTS', '登记 ID 已用于配置或导入记录。');
       taskIdSchema.parse(input.id);
       mark();
       const unknown = JSON.stringify({ state: 'unavailable', reason: 'io' });
@@ -185,6 +187,8 @@ export class EnvStore {
       const target = this.ready(value.targetId); if (!target.ok) return target;
       const prior = this.findConfig(value.id);
       if (prior.ok) return same(prior.value, { ...value, revision: 1 }) ? prior : envFailure('ENV_ALREADY_EXISTS', '配置 ID 已存在。', value.targetId);
+      const imported = this.importRecord(value.id); if (!imported.ok) return imported;
+      if (imported.value) return envFailure('ENV_ALREADY_EXISTS', '此 ID 已保留为导入收据，不能重新使用。', value.targetId);
       if (this.ports.db.prepare('SELECT 1 FROM env_configs WHERE target_id=? AND name=?').get(value.targetId, value.name))
         return envFailure('ENV_ALREADY_EXISTS', '此目标已有同名配置。', value.targetId);
       mark();
@@ -259,6 +263,7 @@ export class EnvStore {
     return this.write((mark, events) => {
       const found = this.find(parsed.value.targetId); if (!found.ok) return found;
       if (found.value.target.observationRevision !== parsed.value.observationRevision) return envFailure('ENV_OBSERVATION_STALE', '外部文件状态已改变。', parsed.value.targetId);
+      if (found.value.target.ignoredObservationRevision === parsed.value.observationRevision) return success(found.value.target);
       mark(); this.ports.db.prepare('UPDATE env_targets SET ignored_observation_revision=? WHERE id=?')
         .run(parsed.value.observationRevision, parsed.value.targetId);
       this.notify(parsed.value.targetId, 'ignored', events);

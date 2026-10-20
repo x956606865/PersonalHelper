@@ -78,6 +78,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
   window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); windows.delete(window); });
+  window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
 }
 

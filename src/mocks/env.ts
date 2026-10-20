@@ -17,6 +17,7 @@ export interface MockEnvOptions {
   files?: readonly MockEnvFile[];
   /** Null models cancellation. No queued selection also models cancellation. */
   selections?: readonly (string | null)[];
+  now?: () => string;
 }
 type EnvErrorCode = Extract<TaskError, { targetId?: string }>['code'];
 const fail = <T>(code: EnvErrorCode | 'CORE_UNAVAILABLE' | 'SELECTION_EXPIRED' | 'FILE_UNAVAILABLE', message: string, targetId?: string): Result<T> =>
@@ -29,6 +30,7 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
   const targets = new Map<string, { target: EnvTarget; locationKey: string; accepted: EnvSnapshot }>();
   const originals = new Map<string, Uint8Array>();
   const configs = new Map<string, EnvConfig>();
+  const imports = new Map<string, { targetId: string; observationRevision: number }>();
   const preparations = new Map<string, { value: EnvPreparation; targetRevision: number; preferenceRevision: number }>();
   const operations = new Map<string, { value: EnvOperation; before: EnvSnapshot; intendedDigest: string }>();
   const selections = [...options.selections ?? []];
@@ -76,7 +78,6 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
   const find = (id: string) => targets.get(id);
   const notFound = <T>(targetId?: string) => fail<T>('ENV_NOT_FOUND', '目标或配置不存在。', targetId);
   const conflict = <T>(targetId?: string) => fail<T>('ENV_CONFLICT', '内容已改变，请重新读取。', targetId);
-  const unavailable = <T>() => fail<T>('CORE_UNAVAILABLE', '此 Mock 阶段尚未实现导入或忽略操作。');
   const stale = <T>(targetId?: string) => fail<T>('ENV_PREPARATION_STALE', '准备已过期，请重新预览。', targetId);
   async function observeRecord(record: NonNullable<ReturnType<typeof find>>) {
     const current = await snapshot(record.locationKey);
@@ -141,8 +142,8 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
         if (sameId && (sameId.locationKey !== key || sameId.target.projectId !== value.projectId))
           return fail('ENV_ALREADY_EXISTS', '登记 ID 已用于另一个位置。');
         const prior = [...targets.values()].find(record => record.locationKey === key);
-        if (prior) return success(prior.target);
-        if (configs.has(value.id)) return fail('ENV_ALREADY_EXISTS', '初始配置 ID 已存在。');
+        if (prior) return success((await observeRecord(prior)).target);
+        if (configs.has(value.id) || imports.has(value.id)) return fail('ENV_ALREADY_EXISTS', '初始配置 ID 已存在或保留为导入收据。');
         const initial = await snapshot(key);
         if (initial.snapshot.state === 'unavailable')
           return fail(initial.snapshot.reason === 'encoding' ? 'ENV_ENCODING' : 'ENV_ORIGINAL_UNAVAILABLE', '无法读取首次原始内容。', value.id);
@@ -158,10 +159,12 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
         notify(target, 'registered');
         return success(target);
       }),
-      listTargets: input => run(env.listEnvTargetsSchema, input, value => {
+      listTargets: input => run(env.listEnvTargetsSchema, input, async value => {
         const project = options.getProject(value.projectId); if (!project.ok) return project;
-        return success([...targets.values()].map(record => record.target).filter(target => target.projectId === value.projectId)
-          .sort((a, b) => a.id.localeCompare(b.id)));
+        const records = [...targets.values()].filter(record => record.target.projectId === value.projectId)
+          .sort((a, b) => a.target.id.localeCompare(b.target.id));
+        for (const record of records) await observeRecord(record);
+        return success(records.map(record => record.target));
       }),
       getTarget: input => run(env.envTargetLookupSchema, input, async value => {
         const record = find(value.targetId);
@@ -174,6 +177,7 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
         const record = find(value.targetId); if (!record) return notFound(value.targetId);
         const next = { ...value, revision: 1 }, prior = configs.get(value.id);
         if (prior) return same(prior, next) ? success(prior) : fail('ENV_ALREADY_EXISTS', '配置 ID 已存在。', value.targetId);
+        if (imports.has(value.id)) return fail('ENV_ALREADY_EXISTS', '此 ID 已保留为导入收据，不能重新使用。', value.targetId);
         if ([...configs.values()].some(config => config.targetId === value.targetId && config.name === value.name))
           return fail('ENV_ALREADY_EXISTS', '此目标已有同名配置。', value.targetId);
         configs.set(value.id, next); notify(record.target, 'config');
@@ -257,8 +261,44 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
         operations.set(value.operationId, operation);
         return operationResult(operation);
       }),
-      importObserved: input => run(env.importObservedEnvSchema, input, () => unavailable()),
-      ignoreObserved: input => run(env.ignoreObservedEnvSchema, input, () => unavailable()),
+      importObserved: input => run(env.importObservedEnvSchema, input, async value => {
+        const receipt = imports.get(value.configId);
+        if (receipt) {
+          if (receipt.targetId !== value.targetId || receipt.observationRevision !== value.observationRevision)
+            return fail('ENV_OPERATION_MISMATCH', '配置 ID 已用于另一次导入。', value.targetId);
+          const config = configs.get(value.configId);
+          return config ? success(config) : notFound(value.targetId);
+        }
+        if (configs.has(value.configId)) return fail('ENV_ALREADY_EXISTS', '配置 ID 已存在。', value.targetId);
+        const record = find(value.targetId); if (!record) return notFound(value.targetId);
+        const observed = await observeRecord(record);
+        if (observed.target.observationRevision !== value.observationRevision)
+          return fail('ENV_OBSERVATION_STALE', '文件观察已改变，请重新确认导入。', value.targetId);
+        if (observed.target.observed.state !== 'present' || observed.text === null)
+          return fail('FILE_UNAVAILABLE', '目标文件当前不可读取。');
+        const base = `导入 ${options.now?.() ?? new Date().toISOString()}`;
+        const names = new Set([...configs.values()].filter(config => config.targetId === value.targetId).map(config => config.name));
+        let name = base, suffix = 2;
+        while (names.has(name)) name = `${base} (${suffix++})`;
+        const config: EnvConfig = { id: value.configId, targetId: value.targetId, name, text: observed.text, revision: 1 };
+        configs.set(config.id, config);
+        imports.set(config.id, { targetId: value.targetId, observationRevision: value.observationRevision });
+        record.accepted = structuredClone(record.target.observed);
+        record.target.externalChange = false;
+        notify(record.target, 'imported');
+        return success(config);
+      }),
+      ignoreObserved: input => run(env.ignoreObservedEnvSchema, input, async value => {
+        const record = find(value.targetId); if (!record) return notFound(value.targetId);
+        const { target } = await observeRecord(record);
+        if (target.observationRevision !== value.observationRevision)
+          return fail('ENV_OBSERVATION_STALE', '文件观察已改变，请重新确认忽略。', value.targetId);
+        if (target.ignoredObservationRevision !== value.observationRevision) {
+          target.ignoredObservationRevision = value.observationRevision;
+          notify(target, 'ignored');
+        }
+        return success(target);
+      }),
       getOperation: input => run(envInputSchemas['env.getOperation'], input, value => {
         const operation = operations.get(value.operationId);
         return operation ? operationResult(operation) : notFound();

@@ -154,6 +154,6 @@ test('invalid original encoding is explicit and operation lookups report the rel
     client.ignoreObserved({ targetId: id(3), observationRevision: 1 }), client.getOperation({ operationId: id(4) }),
   ]);
   assert.deepEqual(missingResults.map(code), ['ENV_NOT_FOUND', 'ENV_NOT_FOUND', 'ENV_PREPARATION_STALE',
-    'CORE_UNAVAILABLE', 'CORE_UNAVAILABLE', 'ENV_NOT_FOUND']);
+    'ENV_NOT_FOUND', 'ENV_NOT_FOUND', 'ENV_NOT_FOUND']);
   assert.ok(sampleEnvFiles().every(file => file.displayPath.startsWith('/mock/')));
 });

@@ -54,11 +54,13 @@ try {
         case 'env.getPreferences': return env.getPreferences();
         case 'env.setPreferences': return env.setPreferences(input);
         case 'env.observe': return env.observe(input);
+        case 'env.refresh': return env.refresh();
         case 'env.prepareApply': return env.prepareApply(input);
         case 'env.prepareRestore': return env.prepareRestore(input);
         case 'env.commit': return env.commit(input);
         case 'env.getOperation': return env.getOperation(input);
-        case 'env.importObserved': case 'env.ignoreObserved': return unavailable();
+        case 'env.importObserved': return env.importObserved(input);
+        case 'env.ignoreObserved': return env.ignoreObserved(input);
         case 'holidays.query': return store.holidays.query(input);
         case 'holidays.refresh': return holidays.refresh(input);
         case 'schedule.calendar': return store.schedule.calendar(input);
