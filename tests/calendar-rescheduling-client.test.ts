@@ -290,3 +290,145 @@ for (const interruption of ['context', 'source'] as const) test(`a rejected in-f
     await view.choose({ taskRole: 'planned' }); await view.submit(); assert.equal(writes, 1);
   } finally { release(); view.dispose(); }
 });
+
+test('switching a rejected future rule edit to this-only discards the inapplicable rule', async () => {
+  const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
+  const event = take(await workspace.calendarEvents.create({ id: id(3), title: 'Monday', time: allDay('2026-10-19'),
+    recurrenceRule: { schedule: { unit: 'week', interval: 1, weekdays: [1] }, end: { kind: 'count', count: 3 } } }));
+  const calls: Parameters<typeof workspace.calendarEvents.update>[0][] = [];
+  const view = createCalendarReschedulingExample({ ...workspace, calendarEvents: { ...workspace.calendarEvents,
+    update: input => { calls.push(structuredClone(input)); return workspace.calendarEvents.update(input); } } }, query);
+  await view.ready;
+  try {
+    await view.begin({ ...intent(take(await workspace.schedule.calendar(query)), event.id, '2026-10-19', '2026-10-20'), eventScope: 'future' });
+    await view.choose({ recurrenceRule: { schedule: { unit: 'week', interval: 1, weekdays: [3] }, end: { kind: 'count', count: 2 } } });
+    const rejected = await view.submit(); assert.ok(rejected && !rejected.ok && rejected.error.code === 'VALIDATION_ERROR');
+    await view.choose({ eventScope: 'this' });
+    const prepared = view.getState().preparation; assert.ok(prepared?.ok && prepared.value.kind === 'ready');
+    take((await view.submit())!);
+    assert.equal(calls.length, 2); assert.equal(Object.hasOwn(calls[1]!.changes, 'recurrenceRule'), false);
+    assert.deepEqual(take(await workspace.calendarEvents.get({ id: event.id })).recurrence?.rule?.schedule,
+      { unit: 'week', interval: 1, weekdays: [1] });
+    assert.deepEqual(take(await workspace.calendarEvents.get({ id: event.id, occurrence: { segmentId: 1, originalDate: '2026-10-19' } })).time, allDay('2026-10-20'));
+  } finally { view.dispose(); }
+});
+
+for (const reorderAt of ['initial', 'update'] as const) test(`equivalent context property order at ${reorderAt} preserves an actionable draft`, async () => {
+  const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
+  const project = take(await workspace.projects.create({ id: id(4), name: 'Project' }));
+  const task = take(await workspace.tasks.create({ id: id(1), title: 'Task', projectId: project.id, planned: day('2026-10-20') }));
+  const canonical = { ...query, project: { kind: 'project' as const, projectId: project.id } };
+  const reordered = { ...query, project: { projectId: project.id, kind: 'project' as const } };
+  const view = createCalendarReschedulingExample(workspace, reorderAt === 'initial' ? reordered : canonical); await view.ready;
+  try {
+    await view.begin(intent(take(await workspace.schedule.calendar(canonical)), task.id, '2026-10-20', '2026-10-22'));
+    if (reorderAt === 'update') await view.setContext({ ...reordered, includeArchived: false, types: [...query.types!].reverse() });
+    assert.equal(view.getState().phase, 'draft');
+    take((await view.submit())!);
+    assert.deepEqual(take(await workspace.tasks.get({ id: task.id })).planned, day('2026-10-22'));
+  } finally { view.dispose(); }
+});
+
+test('changing task role requires a fresh DST choice for the remaining field', async () => {
+  const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
+  const task = take(await workspace.tasks.create({ id: id(1), title: 'Fold',
+    planned: { kind: 'datetime', instant: '2026-10-31T05:15:17.123Z', timeZone: 'UTC' },
+    due: { kind: 'datetime', instant: '2026-10-31T05:45:18.456Z', timeZone: 'UTC' } }));
+  let writes = 0;
+  const localQuery = { ...query, timeZone: 'America/New_York' };
+  const view = createCalendarReschedulingExample({ ...workspace, tasks: { ...workspace.tasks,
+    update: input => { writes++; return workspace.tasks.update(input); } } }, localQuery); await view.ready;
+  try {
+    await view.begin({ ...intent(take(await workspace.schedule.calendar(localQuery)), task.id, '2026-10-31', '2026-11-01'), taskRole: 'both' });
+    await view.choose({ timeChoices: { planned: 'earlier', due: 'later' } });
+    await view.choose({ taskRole: 'due' });
+    const prepared = view.getState().preparation; assert.ok(prepared?.ok && prepared.value.kind === 'needs-time');
+    assert.deepEqual(prepared.value.fields.map(field => field.field), ['due']);
+    await view.submit(); assert.equal(writes, 0);
+    await view.choose({ timeChoices: { due: 'earlier' } }); take((await view.submit())!);
+    const saved = take(await workspace.tasks.get({ id: task.id }));
+    assert.deepEqual(saved.planned, task.planned);
+    assert.deepEqual(saved.due, { kind: 'datetime', instant: '2026-11-01T05:45:18.456Z', timeZone: 'UTC' });
+    assert.equal(writes, 1);
+  } finally { view.dispose(); }
+});
+
+test('changing event clock and scope requires new DST choices for the new basis', async () => {
+  const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
+  const event = take(await workspace.calendarEvents.create({ id: id(3), title: 'Fold',
+    time: { kind: 'timed', startInstant: '2026-10-31T05:30:17.123Z', endInstant: '2026-10-31T06:00:17.123Z', timeZone: 'UTC' },
+    recurrenceRule: daily }));
+  let writes = 0;
+  const localQuery = { ...query, timeZone: 'America/New_York' };
+  const view = createCalendarReschedulingExample({ ...workspace, calendarEvents: { ...workspace.calendarEvents,
+    update: input => { writes++; return workspace.calendarEvents.update(input); } } }, localQuery); await view.ready;
+  try {
+    await view.begin({ ...intent(take(await workspace.schedule.calendar(localQuery)), event.id, '2026-10-31', '2026-11-01'), eventScope: 'this' });
+    await view.choose({ timeChoices: { start: 'earlier' } });
+    await view.choose({ timeOverrides: { start: '01:45:17.123' } });
+    let prepared = view.getState().preparation; assert.ok(prepared?.ok && prepared.value.kind === 'needs-time');
+    assert.equal(prepared.value.fields[0]?.localDateTime, '2026-11-01T01:45:17.123');
+    await view.submit(); assert.equal(writes, 0);
+    await view.choose({ timeChoices: { start: 'later' } });
+    await view.choose({ eventScope: 'all' });
+    prepared = view.getState().preparation; assert.ok(prepared?.ok && prepared.value.kind === 'needs-time');
+    assert.equal(prepared.value.fields[0]?.localDateTime, '2026-11-01T01:30:17.123');
+    await view.submit(); assert.equal(writes, 0);
+    await view.choose({ timeChoices: { start: 'earlier' } }); take((await view.submit())!);
+    assert.equal(writes, 1);
+    assert.deepEqual(take(await workspace.calendarEvents.get({ id: event.id })).time,
+      { kind: 'timed', startInstant: '2026-11-01T05:30:17.123Z', endInstant: '2026-11-01T06:00:17.123Z', timeZone: 'UTC' });
+  } finally { view.dispose(); }
+});
+
+for (const outcome of ['not-committed', 'read-unavailable'] as const) test(`unknown write with ${outcome} remains unknown and never replays`, async () => {
+  const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
+  const task = take(await workspace.tasks.create({ id: id(1), title: 'Unknown', planned: day('2026-10-20') }));
+  let writes = 0;
+  const view = createCalendarReschedulingExample({ ...workspace, tasks: { ...workspace.tasks,
+    update: async input => {
+      writes++; if (outcome === 'read-unavailable') take(await workspace.tasks.update(input));
+      return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: 'Lost reply' } };
+    }, get: async input => outcome === 'read-unavailable'
+      ? { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: 'Read unavailable' } }
+      : workspace.tasks.get(input),
+  } }, query); await view.ready;
+  try {
+    await view.begin(intent(take(await workspace.schedule.calendar(query)), task.id, '2026-10-20', '2026-10-22'));
+    await view.submit();
+    const state = view.getState(); assert.equal(state.phase, 'unknown'); assert.equal(state.write?.ok, false);
+    if (outcome === 'not-committed') {
+      assert.ok(state.readback?.ok); assert.deepEqual((state.readback.value as Task).planned, day('2026-10-20'));
+    } else assert.equal(state.readback?.ok, false);
+    await view.choose({ taskRole: 'planned' }); await view.submit(); assert.equal(writes, 1);
+    assert.deepEqual(take(await workspace.tasks.get({ id: task.id })).planned,
+      day(outcome === 'not-committed' ? '2026-10-20' : '2026-10-22'));
+  } finally { view.dispose(); }
+});
+
+test('all-event drafts retain choices for unrelated projects but invalidate for root and effective projects', async () => {
+  const workspace = createMockWorkspaceClient({ now: () => now, timeZone: () => 'UTC' });
+  const rootProject = take(await workspace.projects.create({ id: id(4), name: 'Root' }));
+  const actualProject = take(await workspace.projects.create({ id: id(5), name: 'Actual' }));
+  const unrelated = take(await workspace.projects.create({ id: id(6), name: 'Unrelated' }));
+  let event = take(await workspace.calendarEvents.create({ id: id(3), title: 'Daily', projectId: rootProject.id,
+    time: allDay('2026-10-19'), recurrenceRule: daily }));
+  event = take(await workspace.calendarEvents.update({ id: event.id, expectedRevision: event.revision,
+    target: { scope: 'this', occurrence: { segmentId: 1, originalDate: '2026-10-20' } }, changes: { projectId: actualProject.id } })).event;
+  let writes = 0;
+  const view = createCalendarReschedulingExample({ ...workspace, calendarEvents: { ...workspace.calendarEvents,
+    update: input => { writes++; return workspace.calendarEvents.update(input); } } }, query); await view.ready;
+  const begin = async () => view.begin({ ...intent(take(await workspace.schedule.calendar(query)), event.id, '2026-10-20', '2026-10-22'), eventScope: 'all' });
+  try {
+    await begin();
+    take(await workspace.projects.update({ id: unrelated.id, expectedRevision: unrelated.revision, changes: { name: 'Unrelated renamed' } }));
+    await view.whenIdle(); assert.equal(view.getState().phase, 'draft'); assert.equal(view.getState().input?.eventScope, 'all');
+    const ready = view.getState().preparation; assert.ok(ready?.ok && ready.value.kind === 'ready');
+    assert.equal(ready.value.update.expectedRevision, event.revision);
+    take(await workspace.projects.update({ id: rootProject.id, expectedRevision: rootProject.revision, changes: { name: 'Root renamed' } }));
+    await view.whenIdle(); assert.equal(view.getState().phase, 'invalidated'); await view.submit(); assert.equal(writes, 0);
+    await begin();
+    take(await workspace.projects.update({ id: actualProject.id, expectedRevision: actualProject.revision, changes: { name: 'Actual renamed' } }));
+    await view.whenIdle(); assert.equal(view.getState().phase, 'invalidated'); await view.submit(); assert.equal(writes, 0);
+  } finally { view.dispose(); }
+});

@@ -20,6 +20,17 @@ export interface CalendarReschedulingExampleState {
   readback: Result<Task | CalendarEvent> | null;
 }
 
+function sameQueryContext(left: CalendarQueryInput, right: CalendarQueryInput): boolean {
+  const leftProject = left.project ?? { kind: 'all' }, rightProject = right.project ?? { kind: 'all' };
+  const leftTypes = left.types ?? ['event', 'task', 'milestone', 'holiday'];
+  const rightTypes = right.types ?? ['event', 'task', 'milestone', 'holiday'];
+  return left.startDate === right.startDate && left.endDate === right.endDate && left.timeZone === right.timeZone
+    && (left.includeArchived ?? false) === (right.includeArchived ?? false)
+    && leftProject.kind === rightProject.kind
+    && (leftProject.kind !== 'project' || (rightProject.kind === 'project' && leftProject.projectId === rightProject.projectId))
+    && leftTypes.length === rightTypes.length && leftTypes.every(kind => rightTypes.includes(kind));
+}
+
 /** Example-owned UI state. Capture the full snapshot at drag start; pass it to begin at drop.
  * Await begin/choose for preparation, submit for the known outcome/readback, and whenIdle for query refreshes.
  * A cancelled or invalidated action must be explicitly begun again from a fresh snapshot.
@@ -82,11 +93,7 @@ export function createCalendarReschedulingExample(clients: CalendarReschedulingC
   }
   async function begin(input: CalendarRescheduleInput): Promise<void> {
     if (disposed || inFlight()) return;
-    const sameContext = input.snapshot.startDate === query.startDate && input.snapshot.endDate === query.endDate
-      && input.timeZone === query.timeZone
-      && JSON.stringify(input.snapshot.project) === JSON.stringify(query.project ?? { kind: 'all' })
-      && input.snapshot.includeArchived === (query.includeArchived ?? false)
-      && JSON.stringify(input.snapshot.types) === JSON.stringify(query.types ?? ['event', 'task', 'milestone', 'holiday']);
+    const sameContext = sameQueryContext(input.snapshot, query) && input.timeZone === query.timeZone;
     if (!sameContext) { generation++; publish({ phase: 'invalidated', input: structuredClone(input), preparation: null, write: null, readback: null }); return; }
     await prepare(structuredClone(input));
   }
@@ -97,6 +104,7 @@ export function createCalendarReschedulingExample(clients: CalendarReschedulingC
       || (next.taskRole !== undefined && next.taskRole !== input.taskRole)) {
       delete input.timeChoices; delete input.timeOverrides;
     }
+    if (next.eventScope === 'this') delete input.recurrenceRule;
     if (next.timeOverrides) {
       for (const field of Object.keys(next.timeOverrides) as (keyof NonNullable<typeof next.timeOverrides>)[])
         if (input.timeChoices) delete input.timeChoices[field];
@@ -144,7 +152,7 @@ export function createCalendarReschedulingExample(clients: CalendarReschedulingC
     getState, begin, choose, submit, refresh, whenIdle,
     ready: refresh().then(whenIdle),
     setContext(next: CalendarQueryInput): Promise<void> {
-      if (JSON.stringify(next) !== JSON.stringify(query)) invalidate();
+      if (!sameQueryContext(next, query)) invalidate();
       query = structuredClone(next); return refresh();
     },
     cancel(): boolean {
