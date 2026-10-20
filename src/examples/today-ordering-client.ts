@@ -47,8 +47,8 @@ export function createTodayOrderingExample(clients: TodayOrderingClients, initia
   const editable = () => state.phase === 'draft' || state.phase === 'rejected';
   function invalidate(): void {
     if (!state.captured) return;
-    if (pendingSave) { invalidatedDuringSave = true; return; }
     if (editable()) publish({ phase: 'invalidated' });
+    else if (pendingSave) invalidatedDuringSave = true;
   }
   async function read(captured: TodayOrderingContext): Promise<Result<TodaySnapshot>> {
     try { return await clients.schedule.today(captured); }
@@ -87,7 +87,7 @@ export function createTodayOrderingExample(clients: TodayOrderingClients, initia
   }
   function submit(): Promise<Result<TodayOrderingResult> | undefined> {
     if (pendingSave) return pendingSave;
-    if (disposed || !editable() || !state.input || !state.captured) return Promise.resolve(undefined);
+    if (disposed || state.loading || !editable() || !state.input || !state.captured) return Promise.resolve(undefined);
     const input = structuredClone(state.input), originalIds = taskIds(state.captured);
     if (input.taskIds.every((id, index) => id === originalIds[index])) {
       publish({ phase: 'idle', input: null, captured: null, write: null, readback: null });

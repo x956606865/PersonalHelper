@@ -210,3 +210,60 @@ test('executable fixture demonstrates save, stale conflict and query-only recove
   assert.ok(messages.includes('排序已保存，任务来源未改变'));
   assert.ok(messages.includes('旧排序被拒绝，重新读取后开始新操作'));
 });
+
+test('a rejected save settling with a changed refresh cannot revive the captured draft', async () => {
+  const { workspace } = await setup();
+  let finishWrite!: (result: Result<TodayOrderingResult>) => void;
+  let finishRead!: (result: Result<TodaySnapshot>) => void;
+  let deferRead = false, writes = 0;
+  const view = createTodayOrderingExample({ ...workspace,
+    schedule: { ...workspace.schedule, subscribe: () => () => {},
+      today: input => deferRead ? new Promise(resolve => { finishRead = resolve; }) : workspace.schedule.today(input) },
+    todayOrdering: { reorder: () => { writes++; return new Promise(resolve => { finishWrite = resolve; }); } },
+  }, context);
+  await view.ready;
+  try {
+    view.begin(); const captured = view.getState().captured!;
+    view.preview(ids(captured).reverse());
+    take(await workspace.tasks.update({ id: id(1), expectedRevision: 1, changes: { title: 'Changed' } }));
+    const changed = await workspace.schedule.today(context);
+    const save = view.submit(); await Promise.resolve();
+    deferRead = true; const refresh = view.refresh();
+    finishWrite(unavailable); finishRead(changed);
+    await Promise.all([save, refresh]);
+    assert.equal(view.getState().phase, 'invalidated');
+    assert.deepEqual(view.getState().captured, captured);
+    assert.equal(view.preview(ids(captured)), false);
+    assert.equal(await view.submit(), undefined);
+    assert.equal(writes, 1);
+    assert.equal(take(await workspace.schedule.today(context)).taskOrder.revision, 0);
+  } finally { view.dispose(); }
+});
+
+for (const changed of [false, true])
+  test(`submission waits for a pending baseline refresh, changed=${changed}`, async () => {
+    const { workspace, calls, todayOrdering } = await setup();
+    let finishRead!: (result: Result<TodaySnapshot>) => void;
+    let deferRead = false;
+    const view = createTodayOrderingExample({ ...workspace, todayOrdering,
+      schedule: { ...workspace.schedule, subscribe: () => () => {},
+        today: input => deferRead ? new Promise(resolve => { finishRead = resolve; }) : workspace.schedule.today(input) },
+    }, context);
+    await view.ready;
+    try {
+      view.begin(); view.preview(ids(view.getState().captured!).reverse());
+      if (changed) take(await workspace.tasks.update({ id: id(1), expectedRevision: 1, changes: { title: 'Changed' } }));
+      const snapshot = await workspace.schedule.today(context);
+      deferRead = true; const refresh = view.refresh();
+      const attempt = view.submit(); await Promise.resolve();
+      assert.equal(calls.length, 0);
+      assert.equal(await attempt, undefined);
+      deferRead = false; finishRead(snapshot); await refresh;
+      assert.equal(view.getState().phase, changed ? 'invalidated' : 'draft');
+      const result = await view.submit();
+      if (changed) assert.equal(result, undefined);
+      else assert.ok(result?.ok);
+      assert.equal(calls.length, changed ? 0 : 1);
+      assert.equal(take(await workspace.schedule.today(context)).taskOrder.revision, changed ? 0 : 1);
+    } finally { view.dispose(); }
+  });
