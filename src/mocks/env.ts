@@ -1,9 +1,10 @@
 import type { z } from 'zod';
 import * as env from '../contracts/env';
-import type { EnvChanged, EnvClient, EnvConfig, EnvPreferences, EnvSnapshot, EnvTarget } from '../contracts/env';
+import type { EnvChanged, EnvClient, EnvConfig, EnvOperation, EnvPreparation, EnvPreferences, EnvSnapshot, EnvTarget } from '../contracts/env';
 import { envInputSchemas } from '../contracts/env-wire';
 import { newTaskId, success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
+import { mergeEnvConfigs } from '../core/env-merge';
 
 /** Synthetic files only: these paths never reach the host filesystem. Equal location keys model aliases. */
 export type MockEnvFile = { displayPath: string; locationKey?: string } & (
@@ -18,7 +19,7 @@ export interface MockEnvOptions {
   selections?: readonly (string | null)[];
 }
 type EnvErrorCode = Extract<TaskError, { targetId?: string }>['code'];
-const fail = <T>(code: EnvErrorCode | 'CORE_UNAVAILABLE' | 'SELECTION_EXPIRED', message: string, targetId?: string): Result<T> =>
+const fail = <T>(code: EnvErrorCode | 'CORE_UNAVAILABLE' | 'SELECTION_EXPIRED' | 'FILE_UNAVAILABLE', message: string, targetId?: string): Result<T> =>
   ({ ok: false, error: { code, message, writeOutcome: 'not_committed', ...(targetId ? { targetId } : {}) } });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -28,6 +29,8 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
   const targets = new Map<string, { target: EnvTarget; locationKey: string; accepted: EnvSnapshot }>();
   const originals = new Map<string, Uint8Array>();
   const configs = new Map<string, EnvConfig>();
+  const preparations = new Map<string, { value: EnvPreparation; targetRevision: number; preferenceRevision: number }>();
+  const operations = new Map<string, { value: EnvOperation; before: EnvSnapshot; intendedDigest: string }>();
   const selections = [...options.selections ?? []];
   const listeners = new Set<(event: EnvChanged) => void>();
   let preferences: EnvPreferences = { laterWins: false, revision: 1 };
@@ -52,15 +55,17 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
     target.revision++;
     emit({ type: 'env.changed', targetId: target.id, revision: target.revision, reason });
   }
+  async function digest(bytes: Uint8Array): Promise<string> {
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes)))]
+      .map(byte => byte.toString(16).padStart(2, '0')).join('');
+  }
   async function snapshot(key: string): Promise<{ snapshot: EnvSnapshot; text: string | null }> {
     const file = files.get(key);
     if (!file || file.state === 'missing') return { snapshot: { state: 'missing' }, text: null };
     if (file.state === 'unavailable') return { snapshot: { state: 'unavailable', reason: file.reason }, text: null };
     if (!env.envTextSchema.safeParse(file.text).success) return { snapshot: { state: 'unavailable', reason: 'encoding' }, text: null };
     const bytes = new TextEncoder().encode(file.text);
-    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
-      .map(byte => byte.toString(16).padStart(2, '0')).join('');
-    return { snapshot: { state: 'present', digest, bytes: bytes.length, identity: file.identity ?? key, mode: file.mode ?? 0o600 }, text: file.text };
+    return { snapshot: { state: 'present', digest: await digest(bytes), bytes: bytes.length, identity: file.identity ?? key, mode: file.mode ?? 0o600 }, text: file.text };
   }
   function run<I, O>(schema: z.ZodType<I>, input: unknown, work: (input: I) => Result<O> | Promise<Result<O>>): Promise<Result<O>> {
     return enqueue(async () => {
@@ -71,7 +76,8 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
   const find = (id: string) => targets.get(id);
   const notFound = <T>(targetId?: string) => fail<T>('ENV_NOT_FOUND', '目标或配置不存在。', targetId);
   const conflict = <T>(targetId?: string) => fail<T>('ENV_CONFLICT', '内容已改变，请重新读取。', targetId);
-  const unavailable = <T>() => fail<T>('CORE_UNAVAILABLE', '此 Mock 阶段尚未实现应用、恢复或导入操作。');
+  const unavailable = <T>() => fail<T>('CORE_UNAVAILABLE', '此 Mock 阶段尚未实现导入或忽略操作。');
+  const stale = <T>(targetId?: string) => fail<T>('ENV_PREPARATION_STALE', '准备已过期，请重新预览。', targetId);
   async function observeRecord(record: NonNullable<ReturnType<typeof find>>) {
     const current = await snapshot(record.locationKey);
     if (!same(record.target.observed, current.snapshot)) {
@@ -81,6 +87,35 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
       notify(record.target, 'observation');
     }
     return { target: record.target, text: current.text };
+  }
+  async function prepareRecord(targetId: string, overwriteObservationRevision?: number): Promise<Result<NonNullable<ReturnType<typeof find>>>> {
+    preparations.delete(targetId);
+    const record = find(targetId); if (!record) return notFound(targetId);
+    const { target } = await observeRecord(record);
+    if (target.observed.state === 'unavailable') return fail('FILE_UNAVAILABLE', '目标文件当前不可读取。');
+    if (overwriteObservationRevision !== undefined && overwriteObservationRevision !== target.observationRevision)
+      return fail('ENV_OBSERVATION_STALE', '文件观察已改变，请重新确认覆盖。', target.id);
+    return success(record);
+  }
+  function prepare(record: NonNullable<ReturnType<typeof find>>, kind: EnvPreparation['kind'],
+    merge: Pick<EnvPreparation, 'text' | 'conflicts' | 'diagnostics'>, overwriteObservationRevision?: number): Result<EnvPreparation> {
+    const target = record.target;
+    const requiresOverwrite = target.externalChange && overwriteObservationRevision !== target.observationRevision;
+    const value: EnvPreparation = { id: newTaskId(), targetId: target.id, kind, ...merge,
+      ready: merge.text !== null && !requiresOverwrite, observationRevision: target.observationRevision,
+      snapshot: structuredClone(target.observed), requiresOverwrite, metadataNotice: env.ENV_METADATA_NOTICE };
+    preparations.set(target.id, { value, targetRevision: target.revision, preferenceRevision: preferences.revision });
+    return success(value);
+  }
+  async function operationResult(operation: NonNullable<ReturnType<typeof operations.get>>): Promise<Result<EnvOperation>> {
+    const record = find(operation.value.targetId)!;
+    const { target } = await observeRecord(record);
+    const current = target.observed;
+    const state: EnvOperation['current'] = current.state === 'present' && current.digest === operation.intendedDigest
+      ? 'matchesIntended'
+      : current.state === 'present' && operation.before.state === 'present' && current.digest === operation.before.digest
+        ? 'matchesBefore' : current.state === 'present' ? 'different' : current.state;
+    return success({ ...operation.value, current: state });
   }
   function createClient(): EnvClient {
     const tokens = new Map<string, { locationKey: string; displayPath: string }>();
@@ -172,12 +207,62 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
         const record = find(value.targetId); if (!record) return notFound(value.targetId);
         return success(await observeRecord(record));
       }),
-      prepareApply: input => run(env.prepareEnvApplySchema, input, () => unavailable()),
-      prepareRestore: input => run(env.prepareEnvRestoreSchema, input, () => unavailable()),
-      commit: input => run(env.commitEnvSchema, input, () => unavailable()),
+      prepareApply: input => run(env.prepareEnvApplySchema, input, async value => {
+        const record = await prepareRecord(value.targetId, value.overwriteObservationRevision); if (!record.ok) return record;
+        if (value.preferenceRevision !== preferences.revision) return conflict(value.targetId);
+        const selected: EnvConfig[] = [];
+        for (const ref of value.configs) {
+          const config = configs.get(ref.id);
+          if (!config) return notFound(value.targetId);
+          if (config.targetId !== value.targetId || config.revision !== ref.revision) return conflict(value.targetId);
+          selected.push(config);
+        }
+        const merged = mergeEnvConfigs(selected, preferences.laterWins, value.choices);
+        return merged.ok ? prepare(record.value, 'apply', merged.value, value.overwriteObservationRevision) : merged;
+      }),
+      prepareRestore: input => run(env.prepareEnvRestoreSchema, input, async value => {
+        const record = await prepareRecord(value.targetId, value.overwriteObservationRevision); if (!record.ok) return record;
+        const original = record.value.target.original, bytes = originals.get(value.targetId);
+        if (original.state !== 'present' || !bytes || bytes.length !== original.bytes || await digest(bytes) !== original.digest)
+          return fail('ENV_ORIGINAL_UNAVAILABLE', '首次原始内容不可用。', value.targetId);
+        return prepare(record.value, 'restore', { text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes),
+          conflicts: [], diagnostics: [] }, value.overwriteObservationRevision);
+      }),
+      commit: input => run(env.commitEnvSchema, input, async value => {
+        const prior = operations.get(value.operationId);
+        if (prior) return prior.value.preparationId === value.preparationId ? operationResult(prior)
+          : fail('ENV_OPERATION_MISMATCH', '操作 ID 已用于另一个准备。', prior.value.targetId);
+        const prepared = [...preparations.values()].find(item => item.value.id === value.preparationId);
+        if (!prepared || !prepared.value.ready || prepared.value.text === null) return stale();
+        const preparation = prepared.value;
+        const record = find(preparation.targetId)!;
+        const observed = await observeRecord(record);
+        if (record.target.revision !== prepared.targetRevision || preferences.revision !== prepared.preferenceRevision
+          || !same(record.target.observed, preparation.snapshot)) return stale(preparation.targetId);
+        preparations.delete(preparation.targetId);
+        const changed = observed.text !== preparation.text;
+        if (changed) {
+          putFile({ displayPath: record.target.displayPath, locationKey: record.locationKey, state: 'present',
+            text: preparation.text!, identity: newTaskId(), mode: preparation.snapshot.state === 'present' ? preparation.snapshot.mode & 0o777 : 0o600 });
+        }
+        const current = (await snapshot(record.locationKey)).snapshot;
+        if (!same(record.target.observed, current)) record.target.observationRevision++;
+        record.target.observed = current;
+        record.accepted = structuredClone(current);
+        record.target.externalChange = false;
+        notify(record.target, preparation.kind === 'apply' ? 'applied' : 'restored');
+        const operation = { value: { id: value.operationId, targetId: preparation.targetId, preparationId: preparation.id,
+          kind: preparation.kind, outcome: 'committed', changed, current: 'matchesIntended' } satisfies EnvOperation,
+          before: preparation.snapshot, intendedDigest: await digest(new TextEncoder().encode(preparation.text!)) };
+        operations.set(value.operationId, operation);
+        return operationResult(operation);
+      }),
       importObserved: input => run(env.importObservedEnvSchema, input, () => unavailable()),
       ignoreObserved: input => run(env.ignoreObservedEnvSchema, input, () => unavailable()),
-      getOperation: input => run(envInputSchemas['env.getOperation'], input, () => unavailable()),
+      getOperation: input => run(envInputSchemas['env.getOperation'], input, value => {
+        const operation = operations.get(value.operationId);
+        return operation ? operationResult(operation) : notFound();
+      }),
       subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };
   }

@@ -1,13 +1,31 @@
-import { success, validate } from '../contracts/result';
+import { newTaskId, success, validate } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import * as env from '../contracts/env';
-import type { EnvConfig, EnvObserved, EnvPreferences, EnvTarget } from '../contracts/env';
-import { EnvFiles, EnvFileError, decodeEnv } from './env-files';
-import { EnvStore, envFailure } from './env-store';
-import type { EnvOriginal, EnvTargetRecord } from './env-store';
-import { registerEnvFileSchema } from '../contracts/env-wire';
+import type { EnvConfig, EnvObserved, EnvOperation, EnvPreparation, EnvPreferences, EnvTarget } from '../contracts/env';
+import { EnvFiles, EnvFileError, decodeEnv, envDigest } from './env-files';
+import { EnvStore, envFailure, sameEnvSnapshot } from './env-store';
+import type { EnvOriginal, EnvTargetRecord, EnvOperationRecord } from './env-store';
+import { envInputSchemas, registerEnvFileSchema } from '../contracts/env-wire';
+import { mergeEnvConfigs } from './env-merge';
+import path from 'node:path';
+
+interface Prepared {
+  value: EnvPreparation; targetRevision: number; preferenceRevision: number;
+}
+class EnvResultError extends Error {
+  constructor(readonly result: Extract<Result<never>, { ok: false }>) { super(result.error.code); }
+}
+function requireResult<T>(result: Result<T>): T {
+  if (!result.ok) throw new EnvResultError(result);
+  return result.value;
+}
+function unknownOperation(operationId: string): Result<never> {
+  return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', operationId,
+    message: '文件操作可能已发布，请按 operationId 查询；不要自动重发。' } };
+}
 
 function fileFailure<T>(error: unknown): Result<T> {
+  if (error instanceof EnvResultError) return error.result;
   return { ok: false, error: { code: error instanceof EnvFileError ? error.code : 'FILE_OPERATION_FAILED',
     writeOutcome: 'not_committed', message: error instanceof EnvFileError ? error.message : 'env 文件操作失败，请刷新后检查状态。' } };
 }
@@ -16,6 +34,7 @@ function fileFailure<T>(error: unknown): Result<T> {
 export class EnvCoordinator {
   private tail: Promise<unknown> = Promise.resolve();
   private closing = false;
+  private readonly preparations = new Map<string, Prepared>();
   constructor(private readonly store: EnvStore, private readonly files: EnvFiles) {}
   private run<T>(work: () => Promise<Result<T>> | Result<T>): Promise<Result<T>> {
     if (this.closing) return Promise.resolve({ ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: 'env 核心正在关闭。' } });
@@ -41,8 +60,9 @@ export class EnvCoordinator {
         await this.observeRecord(current.value);
       }
     }
+    await this.recoverOperations();
   }
-  async close(): Promise<void> { this.closing = true; await this.tail; }
+  async close(): Promise<void> { this.closing = true; await this.tail; this.preparations.clear(); }
   private async observeRecord(record: EnvTargetRecord): Promise<Result<EnvObserved>> {
     const observed = await this.files.read(record);
     const stored = this.store.setObservation(record.id, observed.snapshot);
@@ -121,6 +141,162 @@ export class EnvCoordinator {
     const parsed = validate(env.envTargetLookupSchema, input); if (!parsed.ok) return Promise.resolve(parsed);
     return this.run(async () => {
       const record = this.store.getRecord(parsed.value.targetId); return record.ok ? this.observeRecord(record.value) : record;
+    });
+  }
+  private async prepareRecord(targetId: string, overwriteRevision?: number): Promise<Result<EnvTargetRecord>> {
+    for (const [id, prior] of this.preparations) if (prior.value.targetId === targetId) this.preparations.delete(id);
+    const record = this.store.getRecord(targetId); if (!record.ok) return record;
+    if (record.value.target.initialization !== 'ready')
+      return envFailure('ENV_ORIGINAL_UNAVAILABLE', '目标初始化未完成。', targetId);
+    const observed = await this.observeRecord(record.value); if (!observed.ok) return observed;
+    if (observed.value.target.observed.state === 'unavailable')
+      return fileFailure(new EnvFileError('FILE_UNAVAILABLE', '当前目标不可读，请检查位置后刷新。'));
+    if (overwriteRevision !== undefined && overwriteRevision !== observed.value.target.observationRevision)
+      return envFailure('ENV_OBSERVATION_STALE', '覆盖确认对应的文件状态已过期。', targetId);
+    return this.store.getRecord(targetId);
+  }
+  private savePreparation(record: EnvTargetRecord, preferenceRevision: number, kind: EnvPreparation['kind'],
+    text: string | null, overwriteRevision: number | undefined,
+    conflicts: EnvPreparation['conflicts'] = [], diagnostics: EnvPreparation['diagnostics'] = []): Result<EnvPreparation> {
+    const target = record.target;
+    const requiresOverwrite = target.externalChange && overwriteRevision !== target.observationRevision;
+    const value: EnvPreparation = { id: newTaskId(), targetId: target.id, kind, text, conflicts, diagnostics,
+      ready: text !== null && !requiresOverwrite, requiresOverwrite, observationRevision: target.observationRevision,
+      snapshot: target.observed, metadataNotice: env.ENV_METADATA_NOTICE };
+    this.preparations.set(value.id, { value, targetRevision: target.revision, preferenceRevision });
+    return success(structuredClone(value));
+  }
+  prepareApply(input: unknown): Promise<Result<EnvPreparation>> {
+    const parsed = validate(env.prepareEnvApplySchema, input); if (!parsed.ok) return Promise.resolve(parsed);
+    return this.run(async () => {
+      const value = parsed.value;
+      const record = await this.prepareRecord(value.targetId, value.overwriteObservationRevision); if (!record.ok) return record;
+      const preferences = this.store.getPreferences(); if (!preferences.ok) return preferences;
+      if (preferences.value.revision !== value.preferenceRevision) return envFailure('ENV_CONFLICT', '全局偏好已改变。');
+      const configs: EnvConfig[] = [];
+      for (const ref of value.configs) {
+        const config = this.store.getConfig(ref.id); if (!config.ok) return config;
+        if (config.value.targetId !== value.targetId || config.value.revision !== ref.revision)
+          return envFailure('ENV_CONFLICT', '所选配置已改变或属于另一目标。', value.targetId);
+        configs.push(config.value);
+      }
+      const merged = mergeEnvConfigs(configs, preferences.value.laterWins, value.choices); if (!merged.ok) return merged;
+      return this.savePreparation(record.value, preferences.value.revision, 'apply', merged.value.text,
+        value.overwriteObservationRevision, merged.value.conflicts, merged.value.diagnostics);
+    });
+  }
+  private async originalBytes(record: EnvTargetRecord): Promise<Buffer> {
+    if (record.target.original.state !== 'present') throw new EnvFileError('ENV_ORIGINAL_UNAVAILABLE', '目标没有有效首次备份。');
+    try { return await this.files.readOriginal(record.id, record.target.original); }
+    catch { throw new EnvFileError('ENV_ORIGINAL_UNAVAILABLE', '首次备份缺失或摘要不符。'); }
+  }
+  prepareRestore(input: unknown): Promise<Result<EnvPreparation>> {
+    const parsed = validate(env.prepareEnvRestoreSchema, input); if (!parsed.ok) return Promise.resolve(parsed);
+    return this.run(async () => {
+      const value = parsed.value;
+      const record = await this.prepareRecord(value.targetId, value.overwriteObservationRevision); if (!record.ok) return record;
+      const preferences = this.store.getPreferences(); if (!preferences.ok) return preferences;
+      const bytes = await this.originalBytes(record.value);
+      return this.savePreparation(record.value, preferences.value.revision, 'restore', decodeEnv(bytes), value.overwriteObservationRevision);
+    });
+  }
+  private async cleanupOperation(operation: EnvOperationRecord, record: EnvTargetRecord): Promise<void> {
+    const temp = operation.temp; if (!temp) return;
+    const prefix = `.reipanel-env-${operation.id}-`;
+    if (path.dirname(temp.path) !== record.parentPath || temp.parentIdentity !== record.parentIdentity
+      || !path.basename(temp.path).startsWith(prefix)
+      || !/^[a-f0-9-]{36}$/.test(path.basename(temp.path).slice(prefix.length)))
+      throw new EnvFileError('FILE_CHANGED', '操作临时记录不匹配，保留文件供核对。');
+    await this.files.removeTemporary(temp);
+    requireResult(this.store.updateOperation(operation.id, { temp: null }));
+  }
+  private async recoverOperations(): Promise<void> {
+    const pending = requireResult(this.store.listPendingOperations());
+    for (let operation of pending) {
+      if (operation.outcome === 'pending') {
+        operation = requireResult(this.store.updateOperation(operation.id, {
+          outcome: operation.phase === 'intent' || operation.phase === 'temporary' ? 'not_committed' : 'unknown', changed: null,
+        }));
+      }
+      const record = requireResult(this.store.getRecord(operation.targetId));
+      // Cleanup failure is retained in the receipt and surfaced by explicit operation queries.
+      await this.cleanupOperation(operation, record).catch(() => {});
+    }
+  }
+  private async operationView(operation: EnvOperationRecord): Promise<Result<EnvOperation>> {
+    const record = this.store.getRecord(operation.targetId); if (!record.ok) return record;
+    await this.cleanupOperation(operation, record.value);
+    const observed = await this.observeRecord(record.value); if (!observed.ok) return observed;
+    const snapshot = observed.value.target.observed;
+    const current: EnvOperation['current'] = snapshot.state === 'missing' ? 'missing' : snapshot.state === 'unavailable' ? 'unavailable'
+      : snapshot.digest === operation.intendedDigest ? 'matchesIntended'
+        : operation.before.state === 'present' && snapshot.digest === operation.before.digest ? 'matchesBefore' : 'different';
+    return success({ id: operation.id, targetId: operation.targetId, preparationId: operation.preparationId,
+      kind: operation.kind, outcome: operation.outcome, changed: operation.changed, current });
+  }
+  getOperation(input: unknown): Promise<Result<EnvOperation>> {
+    const parsed = validate(envInputSchemas['env.getOperation'], input); if (!parsed.ok) return Promise.resolve(parsed);
+    return this.run(async () => {
+      const operation = this.store.getOperationRecord(parsed.value.operationId);
+      return operation.ok ? this.operationView(operation.value) : operation;
+    });
+  }
+  commit(input: unknown): Promise<Result<EnvOperation>> {
+    const parsed = validate(env.commitEnvSchema, input); if (!parsed.ok) return Promise.resolve(parsed);
+    return this.run(async () => {
+      const { operationId, preparationId } = parsed.value;
+      const prior = this.store.getOperationRecord(operationId);
+      if (prior.ok) return prior.value.preparationId === preparationId ? this.operationView(prior.value)
+        : envFailure('ENV_OPERATION_MISMATCH', '操作 ID 已绑定另一准备结果。');
+      if (prior.error.code !== 'ENV_NOT_FOUND') return prior;
+      const prepared = this.preparations.get(preparationId);
+      if (!prepared?.value.ready || prepared.value.text === null)
+        return envFailure('ENV_PREPARATION_STALE', '准备结果已失效或尚未完成。');
+      const record = this.store.getRecord(prepared.value.targetId); if (!record.ok) return record;
+      const observed = await this.observeRecord(record.value); if (!observed.ok) return observed;
+      const preferences = this.store.getPreferences(); if (!preferences.ok) return preferences;
+      if (observed.value.target.revision !== prepared.targetRevision || preferences.value.revision !== prepared.preferenceRevision
+        || !sameEnvSnapshot(observed.value.target.observed, prepared.value.snapshot))
+        return envFailure('ENV_PREPARATION_STALE', '配置、偏好或目标已改变，请重新准备。', record.value.id);
+      const bytes = prepared.value.kind === 'restore' ? await this.originalBytes(record.value) : Buffer.from(prepared.value.text, 'utf8');
+      const intendedDigest = envDigest(bytes);
+      const begun = this.store.beginOperation({ id: operationId, targetId: record.value.id, preparationId,
+        kind: prepared.value.kind, requestDigest: envDigest(Buffer.from(JSON.stringify(prepared))),
+        before: prepared.value.snapshot, intendedDigest });
+      this.preparations.delete(preparationId);
+      if (!begun.ok) return begun.error.writeOutcome === 'unknown' ? unknownOperation(operationId) : begun;
+      let publicationStarted = false;
+      try {
+        let changed = true;
+        if (prepared.value.snapshot.state === 'present' && prepared.value.snapshot.digest === intendedDigest) {
+          const current = await this.files.readStrict(record.value);
+          if (!sameEnvSnapshot(current.snapshot, prepared.value.snapshot))
+            throw new EnvFileError('FILE_CHANGED', '目标在确认无变化前已改变。');
+          changed = false;
+        } else {
+          const mode = prepared.value.snapshot.state === 'present' ? prepared.value.snapshot.mode : 0o600;
+          const temp = await this.files.stageTarget(record.value, operationId, bytes, mode,
+            temporary => { requireResult(this.store.updateOperation(operationId, { phase: 'temporary', temp: temporary })); });
+          await this.files.publishTarget(record.value, temp, prepared.value.snapshot, intendedDigest, () => {
+            requireResult(this.store.updateOperation(operationId, { phase: 'publishing' }));
+            publicationStarted = true;
+          });
+          requireResult(this.store.updateOperation(operationId, { phase: 'published' }));
+        }
+        const current = await this.files.readStrict(record.value);
+        const finished = this.store.finishOperation(operationId, changed, current.snapshot);
+        if (!finished.ok) {
+          if (!changed) publicationStarted = true;
+          throw new EnvResultError(finished);
+        }
+        return success({ id: operationId, targetId: record.value.id, preparationId, kind: prepared.value.kind,
+          outcome: 'committed', changed, current: 'matchesIntended' });
+      } catch (error) {
+        const outcome = publicationStarted ? 'unknown' : 'not_committed';
+        const updated = this.store.updateOperation(operationId, { outcome, changed: null });
+        if (updated.ok) await this.cleanupOperation(updated.value, record.value).catch(() => {});
+        return publicationStarted ? unknownOperation(operationId) : fileFailure(error);
+      }
     });
   }
 }

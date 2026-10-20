@@ -140,18 +140,20 @@ test('preferences and observations are shared, revisions advance only on changes
   assert.equal(events.length, 3);
 });
 
-test('invalid original encoding is explicit, fixtures are synthetic and unfinished methods report unavailable', async () => {
+test('invalid original encoding is explicit and operation lookups report the relevant missing state', async () => {
   const invalid = { ...existing, text: 'A=\0' };
   const workspace = createMockEnvWorkspace({ getProject, files: [invalid], selections: [invalid.displayPath] });
   const client = workspace.createClient();
   const selection = take(await client.chooseTarget({ mode: 'existing' }));
   assert.equal(code(await client.registerTarget({ id: id(3), projectId: id(1), selectionId: selection.selectionId! })), 'ENV_ENCODING');
   assert.deepEqual(take(await client.listTargets({ projectId: id(1) })), []);
-  for (const result of await Promise.all([
+  const missingResults = await Promise.all([
     client.prepareApply({ targetId: id(3), configs: [{ id: id(3), revision: 1 }], preferenceRevision: 1, choices: [] }),
     client.prepareRestore({ targetId: id(3) }), client.commit({ operationId: id(4), preparationId: id(5) }),
     client.importObserved({ targetId: id(3), observationRevision: 1, configId: id(6) }),
     client.ignoreObserved({ targetId: id(3), observationRevision: 1 }), client.getOperation({ operationId: id(4) }),
-  ])) assert.equal(code(result), 'CORE_UNAVAILABLE');
+  ]);
+  assert.deepEqual(missingResults.map(code), ['ENV_NOT_FOUND', 'ENV_NOT_FOUND', 'ENV_PREPARATION_STALE',
+    'CORE_UNAVAILABLE', 'CORE_UNAVAILABLE', 'ENV_NOT_FOUND']);
   assert.ok(sampleEnvFiles().every(file => file.displayPath.startsWith('/mock/')));
 });

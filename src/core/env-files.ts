@@ -1,15 +1,18 @@
 import { constants } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { lstat, realpath, open, mkdir, link, unlink } from 'node:fs/promises';
+import { lstat, realpath, open, mkdir, link, unlink, rename } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { envTextSchema } from '../contracts/env';
 import type { EnvSnapshot } from '../contracts/env';
 import { taskIdSchema } from '../contracts/result';
 import type { EnvOriginal, EnvTargetLocation, EnvTemporary } from './env-store';
+import { sameEnvSnapshot } from './env-store';
 
-export type EnvFilePoint = 'after-initial-read' | 'original-stage-written' | 'before-original-publish' | 'after-original-publish';
+export type EnvFilePoint = 'after-initial-read' | 'original-stage-written' | 'before-original-publish' | 'after-original-publish'
+  | 'before-target-stage' | 'target-stage-created' | 'target-stage-written' | 'target-stage-synced'
+  | 'before-target-rename' | 'after-target-rename' | 'before-target-directory-sync' | 'after-target-directory-sync';
 export class EnvFileError extends Error {
   constructor(readonly code: 'ENV_PATH_UNSUPPORTED' | 'ENV_PATH_CHANGED' | 'ENV_ENCODING'
     | 'ENV_ORIGINAL_UNAVAILABLE' | 'FILE_CHANGED' | 'FILE_UNAVAILABLE' | 'FILE_OPERATION_FAILED', message: string) { super(message); }
@@ -225,6 +228,45 @@ export class EnvFiles {
   async removeTemporary(temp: EnvTemporary): Promise<boolean> {
     try { await this.checkTemporary(temp); await unlink(temp.path); return true; }
     catch (error) { if (errorCode(error) === 'ENOENT') return true; throw error; }
+  }
+  async stageTarget(location: EnvLocation, operationId: string, bytes: Buffer, mode: number,
+    created: (temporary: EnvTemporary) => void): Promise<EnvTemporary> {
+    taskIdSchema.parse(operationId);
+    await this.options.fault?.('before-target-stage');
+    await this.checkParent(location);
+    const filename = path.join(location.parentPath, `.reipanel-env-${operationId}-${randomUUID()}`);
+    const handle = await open(filename, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    let temp: EnvTemporary | undefined;
+    try {
+      temp = { path: filename, identity: identity(await handle.stat({ bigint: true })), parentIdentity: location.parentIdentity };
+      created(temp);
+      await this.options.fault?.('target-stage-created');
+      await handle.writeFile(bytes);
+      await this.options.fault?.('target-stage-written');
+      await handle.chmod(mode); await handle.sync();
+      await this.options.fault?.('target-stage-synced');
+      return temp;
+    } catch (error) {
+      if (temp) await this.removeTemporary(temp).catch(() => {});
+      throw error;
+    } finally { await handle.close(); }
+  }
+  async publishTarget(location: EnvLocation, temp: EnvTemporary, before: EnvSnapshot, intendedDigest: string,
+    publishing: () => void): Promise<void> {
+    await this.options.fault?.('before-target-rename');
+    await this.checkTemporary(temp);
+    const staged = await this.readStrict({ ...location, canonicalPath: temp.path });
+    if (staged.snapshot.state !== 'present' || staged.snapshot.identity !== temp.identity || staged.snapshot.digest !== intendedDigest)
+      throw new EnvFileError('FILE_CHANGED', '准备写入的临时内容已改变。');
+    const current = await this.readStrict(location);
+    if (!sameEnvSnapshot(before, current.snapshot)) throw new EnvFileError('FILE_CHANGED', '发布前目标已改变。');
+    publishing();
+    await rename(temp.path, location.canonicalPath);
+    await this.options.fault?.('after-target-rename');
+    await this.options.fault?.('before-target-directory-sync');
+    await this.checkParent(location);
+    await this.syncDirectory(location.parentPath);
+    await this.options.fault?.('after-target-directory-sync');
   }
   async syncDirectory(directory: string): Promise<void> {
     const handle = await open(directory, constants.O_RDONLY | constants.O_NOFOLLOW);
