@@ -83,12 +83,12 @@ execution: code
 
 ## Implementation Decision Record
 
-（实施时记录。）
+- **2026-10-21 — U1:** 结果类型与 UTF-8 工具放在 `src/tools/result.ts`；1 MB 上限按 UTF-8 字节计算。UUID v7 在同一批内同一毫秒的 id 取上一个随机字段加一（RFC 9562 方法 2），首个随机值清掉最高位留出余量，溢出时借用下一毫秒；时钟回拨时沿用批内最大毫秒，保证批内有序。WebCrypto 拒绝空的 HMAC 密钥，按 RFC 2104 用一个零字节代替（填充后等价）。Base64 解码同时接受标准与 URL 安全字母表、缺省填充与空白。TypeScript 5.9 区分 `Uint8Array` 的底层缓冲类型，相关返回值标注为 `Uint8Array<ArrayBuffer>` 以满足 WebCrypto。凭记忆写入的边界测试值（55／56／64 字节 MD5、空密钥 HMAC、SHA-256 的 Base64）已用系统 `md5` 与 `openssl` 独立核对。
 
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
-| U1 | 未开始 | — |
+| U1 | 完成，未提交 | UUID v4／v7 生成与解析、Base64（标准／URL 安全）／URL／Hex 编解码、MD5（自实现）／SHA-1／SHA-256／SHA-512 与 HMAC；RFC 4648、RFC 1321、FIPS 180、RFC 2202、RFC 4231 向量全部通过；新增 7 项测试，`test:contracts` 351 项全部通过，浏览器打包检查通过 |
 | U2 | 未开始 | — |
 | U3 | 未开始 | — |
