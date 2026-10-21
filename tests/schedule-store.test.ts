@@ -124,7 +124,7 @@ test('more than 200 matching sources are complete, summaries exclude details, re
   assert.deepEqual([today.events.length, today.todayTasks.length, today.milestones.length], [205, 205, 205]);
   assert.equal(JSON.stringify(calendar).includes('长'), false);
   for (const entry of calendar.entries) {
-    const source = entry.kind === 'event' ? entry.event : entry.kind === 'task' ? entry.task : entry.milestone;
+    const source = entry.kind === 'event' ? entry.event : entry.kind === 'task' ? entry.task : entry.kind === 'release' ? entry.release : entry.milestone;
     for (const field of ['subtasks', 'listIds', 'taskIds', 'markdown', 'images']) assert.equal(field in source, false);
     assert.equal(source.revision, 1);
   }
@@ -162,9 +162,10 @@ test('all source and project reads retain one SQLite snapshot while another conn
     read: (work) => db.transaction(work)(), transaction: () => { throw new Error('No writes'); } };
   const schedule = new ScheduleStore(ports, new HolidayStore(ports));
   const calendar = take(schedule.calendar(calendarQuery));
-  assert.equal(changed, true); assert.equal(reads.length, 4);
+  // Tasks, events, milestones, release volumes and holidays, all in one snapshot.
+  assert.equal(changed, true); assert.equal(reads.length, 5);
   assert.deepEqual(calendar.entries.map((entry) => entry.kind === 'task' ? entry.task.title
-    : entry.kind === 'event' ? entry.event.title : entry.milestone.title), ['旧日程', '旧任务', '旧目标']);
+    : entry.kind === 'event' ? entry.event.title : entry.kind === 'release' ? entry.release.title : entry.milestone.title), ['旧日程', '旧任务', '旧目标']);
   assert.ok(calendar.entries.every((entry) => entry.project?.status === 'active' && entry.project.revision === 1));
   assert.equal(reads.some((sql) => /\b(markdown|subtasks|task_list_items|milestone_tasks|calendar_event_images)\b/.test(sql)), false);
   assert.deepEqual(take(schedule.calendar(calendarQuery)).entries, []);

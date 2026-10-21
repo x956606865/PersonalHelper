@@ -16,6 +16,8 @@ import type { HolidayRepository } from './holiday-data';
 import { holidayYearsForRange } from './holiday-projection';
 import { readTodayTaskOrder } from './today-ordering-store';
 import { orderTodayTasks } from './today-ordering';
+import { readVisibleReleaseVolumes } from './release-store';
+import type { ReleaseVolume } from '../contracts/releases';
 
 interface SourceRow {
   id: string; project_id: string | null; title: string; revision: number; created_at: string; updated_at: string;
@@ -62,7 +64,7 @@ export class ScheduleStore {
     const query = parsed.value;
     return this.ports.read(() => {
       const sources = this.sources({ startDate: query.date, endDate: query.date,
-        timeZone: query.timeZone, types: ['event', 'task', 'milestone', 'holiday'], project: { kind: 'all' }, includeArchived: false }, true);
+        timeZone: query.timeZone, types: ['event', 'task', 'milestone', 'holiday', 'release'], project: { kind: 'all' }, includeArchived: false }, true);
       if (!sources.ok) return sources;
       const order = readTodayTaskOrder(this.ports.db, query), today = projectToday(sources.value, query);
       return success({ ...today, taskOrder: { revision: order.revision }, todayTasks: orderTodayTasks(today.todayTasks, order.taskIds) });
@@ -101,6 +103,17 @@ export class ScheduleStore {
         ...(row.p_archived_at === null ? { status: 'active', archivedAt: null } : { status: 'archived', archivedAt: row.p_archived_at }),
       }));
     };
+    const taskSelect = `SELECT ${sourceColumns}, ${projectColumns}, s.source_json, s.planned_kind, s.planned_date,
+        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,
+        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s
+        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id`;
+    const toTask = (row: TaskRow): ScheduleTask => {
+      rememberProject(row);
+      return scheduleTaskSchema.parse({ ...sourceFields(row), source: row.source_json === null ? null : JSON.parse(row.source_json),
+        planned: taskDate(row, 'planned'), due: taskDate(row, 'due'),
+        recurrence: row.state_json === null ? null : JSON.parse(row.state_json), canUndoRecurrence: row.can_undo === 1,
+        ...(row.completed_at === null ? { status: 'open', completedAt: null } : { status: 'completed', completedAt: row.completed_at }) });
+    };
     let tasks: ScheduleTask[] = [], events: CalendarEventSummary[] = [], milestones: ScheduleMilestone[] = [];
     if (query.types.includes('task')) {
       const dated = ['planned', 'due'].flatMap((role) => today
@@ -108,18 +121,7 @@ export class ScheduleStore {
         : [`s.${role}_date BETWEEN @startDate AND @endDate`, `(${instantRange(`s.${role}_instant`)})`]).join(' OR ');
       const candidate = today ? `(s.completed_at IS NULL AND (${dated})) OR
         (r.task_id IS NULL AND (${instantRange('s.completed_at')}))` : dated;
-      const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.source_json, s.planned_kind, s.planned_date,
-        s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,
-        r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s
-        LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id
-        WHERE ${where(candidate)}`).all(params) as TaskRow[];
-      tasks = rows.map((row) => {
-        rememberProject(row);
-        return scheduleTaskSchema.parse({ ...sourceFields(row), source: row.source_json === null ? null : JSON.parse(row.source_json),
-          planned: taskDate(row, 'planned'), due: taskDate(row, 'due'),
-          recurrence: row.state_json === null ? null : JSON.parse(row.state_json), canUndoRecurrence: row.can_undo === 1,
-          ...(row.completed_at === null ? { status: 'open', completedAt: null } : { status: 'completed', completedAt: row.completed_at }) });
-      });
+      tasks = (this.ports.db.prepare(`${taskSelect} WHERE ${where(candidate)}`).all(params) as TaskRow[]).map(toTask);
     }
     if (query.types.includes('event')) {
       const overlap = bounds.empty ? '0' : ["s.time_kind = 'timed'",
@@ -149,6 +151,15 @@ export class ScheduleStore {
           ...(row.achieved_at === null ? { status: 'open', achievedAt: null } : { status: 'achieved', achievedAt: row.achieved_at }) });
       });
     }
+    // RSS-R30: releases have no project; their tasks are read by id, whatever their dates or project now are.
+    let releases: { release: ReleaseVolume; task: ScheduleTask | null }[] = [];
+    if (query.types.includes('release') && query.project.kind !== 'project') {
+      const volumes = readVisibleReleaseVolumes(this.ports.db, query.startDate, query.endDate);
+      const ids = volumes.flatMap(volume => volume.taskId ?? []);
+      const linked = new Map(ids.length ? (this.ports.db.prepare(`${taskSelect} WHERE s.id IN (${ids.map(() => '?').join(',')})`)
+        .all(...ids) as TaskRow[]).map(row => { const task = toTask(row); return [task.id, task] as const; }) : []);
+      releases = volumes.map(release => ({ release, task: release.taskId === null ? null : linked.get(release.taskId) ?? null }));
+    }
     const recurrenceCoverage = { missingYears: [] as number[], dateRangeExceeded: false };
     const missingYears = new Set<number>();
     const context = { timeZone: (this.options.timeZone ?? currentTimeZone)(), holidays: holidays.value };
@@ -163,6 +174,6 @@ export class ScheduleStore {
       recurrenceCoverage.dateRangeExceeded ||= expanded.coverage.dateRangeExceeded;
     }
     recurrenceCoverage.missingYears = [...missingYears].sort((a, b) => a - b);
-    return success({ tasks, events, milestones, projects: [...projects.values()], holidays: holidays.value, recurrenceCoverage });
+    return success({ tasks, events, milestones, projects: [...projects.values()], holidays: holidays.value, recurrenceCoverage, releases });
   }
 }

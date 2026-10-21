@@ -16,10 +16,10 @@ const entry = { kind: 'task' as const, key: `task:${id(1)}:${date}`, date, proje
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);
 const recurrenceCoverage = { missingYears: [], dateRangeExceeded: false };
 const calendar = { ...request, recurrenceCoverage, types: ['event', 'task', 'milestone'], project: { kind: 'all' }, includeArchived: false, entries: [entry], holidays: null };
-const today = { date, recurrenceCoverage, timeZone: 'Asia/Shanghai', taskOrder: { revision: 0 }, events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays };
+const today = { date, recurrenceCoverage, timeZone: 'Asia/Shanghai', taskOrder: { revision: 0 }, events: [], todayTasks: [{ task, project: null }], overdueTasks: [], completedTasks: [], milestones: [], holidays, releases: [] };
 
 test('calendar requests normalize defaults, allow exactly 62 civil days, and distinguish omitted and empty types', () => {
-  assert.deepEqual(calendarQuerySchema.parse(request), { ...request, types: ['event', 'task', 'milestone', 'holiday'],
+  assert.deepEqual(calendarQuerySchema.parse(request), { ...request, types: ['event', 'task', 'milestone', 'holiday', 'release'],
     project: { kind: 'all' }, includeArchived: false });
   assert.deepEqual(calendarQuerySchema.parse({ ...request, types: [] }).types, []);
   assert.equal(calendarQuerySchema.safeParse({ ...request, startDate: '2026-01-01', endDate: '2026-03-03' }).success, true);

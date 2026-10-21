@@ -40,6 +40,12 @@ const publicVolume = (volume: ReleaseVolumeRecord): ReleaseVolume => releaseVolu
   volume: volume.volume, releaseDate: volume.releaseDate, state: volume.state, editionConfirmed: volume.editionConfirmed,
   excluded: volume.excluded, taskId: volume.taskId, taskGenerated: volume.taskGenerated, revision: volume.revision });
 
+/** Non-excluded volumes released within the range, for the schedule aggregation (RSS-R30). */
+export function readVisibleReleaseVolumes(db: ResourcePorts['db'], startDate: string, endDate: string): ReleaseVolume[] {
+  return (db.prepare(`SELECT * FROM release_volumes WHERE excluded = 0 AND release_date BETWEEN @startDate AND @endDate
+    ORDER BY release_date, volume_key`).all({ startDate, endDate }) as VolumeRow[]).map(row => publicVolume(toVolume(row)));
+}
+
 /** Release source, events and volumes plus the generated-task bookkeeping. Network I/O stays outside (U3). */
 export class ReleaseStore {
   constructor(private readonly ports: ResourcePorts, private readonly tasks: ReleaseTaskPort, private readonly newId: () => string) {}

@@ -8,8 +8,8 @@ const date = '2026-10-19', timeZone = 'Asia/Taipei';
 const query = { date, timeZone };
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);
 const recurrenceCoverage = { missingYears: [], dateRangeExceeded: false };
-const today = { ...query, taskOrder: { revision: 0 }, recurrenceCoverage, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [], holidays };
-const calendar = { recurrenceCoverage, startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday'],
+const today = { ...query, taskOrder: { revision: 0 }, recurrenceCoverage, events: [], todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [], holidays, releases: [] };
+const calendar = { recurrenceCoverage, startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday', 'release'],
   project: { kind: 'all' }, includeArchived: false, entries: [], holidays };
 const id = '93000000-0000-4000-8000-000000000001';
 
@@ -24,7 +24,7 @@ test('schedule client validates before transport and returns normalized full sna
   assert.deepEqual(await client.today(query), { ok: true, value: today });
   assert.deepEqual(await client.calendar({ startDate: date, endDate: date, timeZone }), { ok: true, value: calendar });
   assert.deepEqual(calls, [{ operation: 'today', input: query }, { operation: 'calendar', input: {
-    startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday'],
+    startDate: date, endDate: date, timeZone, types: ['event', 'task', 'milestone', 'holiday', 'release'],
     project: { kind: 'all' }, includeArchived: false,
   } }]);
 });

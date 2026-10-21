@@ -1,6 +1,7 @@
 import { createTodayOrderingClient } from '../client/today-ordering-client';
 import { createEnvClient } from '../client/env-client';
 import { createServicesClient } from '../client/services-client';
+import { RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
 import { servicesChannels, SERVICES_CHANGED_CHANNEL, SERVICES_LOG_CHANNEL } from '../contracts/services-wire';
 import { envChannels, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { todayOrderingChannels } from '../contracts/today-ordering-wire';
@@ -61,7 +62,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     invoke: (operation, input) => ipcRenderer.invoke(scheduleChannels[operation], input),
     onChanged: (listener) => {
       const unsubscribe = [taskChannels.changed, organizationChannels.projectChanged,
-        calendarEventsChannels.changed, milestoneChannels.changed, holidayChannels.changed, todayOrderingChannels.changed].map((channel) => onChanged(channel, listener));
+        calendarEventsChannels.changed, milestoneChannels.changed, holidayChannels.changed, todayOrderingChannels.changed, RELEASES_CHANGED_CHANNEL].map((channel) => onChanged(channel, listener));
       return () => { unsubscribe.forEach((off) => off()); };
     },
   }),

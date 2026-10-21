@@ -101,7 +101,8 @@ function prepare(input: CalendarRescheduleInput): Result<CalendarReschedulePrepa
   if (snapshot.timeZone !== timeZone) return invalid('timeZone', '显示时区已变化，请重新开始改期。');
   const entry = snapshot.entries.find((item) => item.key === input.entryKey);
   if (!entry || entry.date !== grabbedDate) return invalid('entryKey', '必须使用快照中的条目及其显示日期。');
-  if (entry.kind === 'milestone') return invalid('entryKey', '此来源不支持日历改期。');
+  // Release dates come from the source calendar (RSS-R30); they are never moved here.
+  if (entry.kind === 'milestone' || entry.kind === 'release') return invalid('entryKey', '此来源不支持日历改期。');
   if (entry.kind === 'task') {
     const actualRoles = (['planned', 'due'] as const).filter((role) => {
       const date = entry.task[role]; return date !== null && displayDate(date, timeZone) === grabbedDate;

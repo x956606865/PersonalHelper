@@ -15,7 +15,11 @@ import { EventDialog, useProjects } from '../components/forms';
 import { holidayBadge } from './today';
 
 type ProjectFilter = { kind: 'all' } | { kind: 'unassigned' } | { kind: 'project'; projectId: string };
-const typeLabels: Record<ScheduleKind, string> = { event: '日程', task: '任务', milestone: '里程碑', holiday: '节假日' };
+const typeLabels: Record<ScheduleKind, string> = { event: '日程', task: '任务', milestone: '里程碑', holiday: '节假日', release: '作品发售' };
+// Minimal release display added with Schedule 0.5.0; the designed treatment is left to the UI work.
+const releaseTitle = (r: { title: string; volume: string | null }) => r.volume === null ? r.title : `${r.title} ${r.volume}`;
+const releaseCaption = (r: { state: string; editionConfirmed: boolean }) =>
+  ['作品发售', r.state === 'canceled' ? '已取消' : r.state === 'removed' ? '来源已移除' : null, r.editionConfirmed ? null : '版本未确认'].filter(Boolean).join(' · ');
 const roleLabel = (roles: Array<'planned' | 'due'>) => roles.length === 2 ? '计划·截止' : roles[0] === 'planned' ? '计划' : '截止';
 
 function monthRange(anchor: string) {
@@ -181,6 +185,12 @@ function EntryChip({ entry, zone }: { entry: CalendarEntry; zone: string }) {
       <span className="ellipsis">{roleLabel(entry.roles)} · {entry.task.title}</span>
     </span>;
   }
+  if (entry.kind === 'release') {
+    const done = entry.task?.status === 'completed';
+    return <span className={`cal-chip${done || entry.release.state !== 'scheduled' ? ' done' : ''}`} title={releaseCaption(entry.release)}>
+      <Icon name="book" size={12} /><span className="ellipsis">{releaseTitle(entry.release)}</span>
+    </span>;
+  }
   const done = entry.milestone.status === 'achieved';
   return <span className={`cal-chip milestone${done ? ' done' : ''}`} title={entry.milestone.title}>
     <Icon name="flag" size={12} /><span className="ellipsis">{entry.milestone.title}</span>
@@ -218,6 +228,17 @@ function DayPanel({ date, today, zone, entries, holiday, onOpenEvent, onAdd, onR
             <button type="button" className="btn btn-xs btn-ghost" disabled={pending[task.id] || (done && task.recurrence !== null)}
               onClick={() => void run(task.id, () => api.tasks.setCompleted({ id: task.id, expectedRevision: task.revision, completed: !done }), { onFail: onReload })}>
               {done ? '撤销' : '完成'}</button>
+          </div>;
+        }
+        if (entry.kind === 'release') {
+          const task = entry.task, done = task?.status === 'completed';
+          return <div key={entry.key} className="day-item">
+            <span className="day-time"><Icon name="book" size={14} /></span>
+            <span className="grow"><span className={`row-title${done ? ' done' : ''}`} style={{ display: 'block' }}>{releaseTitle(entry.release)}</span>
+              <span className="caption muted">{releaseCaption(entry.release)}{done ? ' · 已完成' : ''}</span></span>
+            {task && <button type="button" className="btn btn-xs btn-ghost" disabled={pending[task.id]}
+              onClick={() => void run(task.id, () => api.tasks.setCompleted({ id: task.id, expectedRevision: task.revision, completed: !done }), { onFail: onReload })}>
+              {done ? '撤销' : '完成'}</button>}
           </div>;
         }
         const m = entry.milestone;

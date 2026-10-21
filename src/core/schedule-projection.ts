@@ -10,6 +10,7 @@ import type { CalendarEntry, CalendarEventEntry, CalendarQuery, CalendarSnapshot
   ScheduleTask, TodayQuery, TodaySnapshot, TodayTaskEntry } from '../contracts/schedule';
 import { projectHolidays } from './holiday-projection';
 import type { HolidayYearRecord } from './holiday-data';
+import type { ReleaseVolume } from '../contracts/releases';
 
 /** A single consistent snapshot of metadata; no details, history or source calls; events may include expanded occurrences. */
 export interface ScheduleSources {
@@ -19,7 +20,11 @@ export interface ScheduleSources {
   projects: readonly Project[];
   holidays?: readonly HolidayYearRecord[];
   recurrenceCoverage?: CalendarRecurrenceCoverage;
+  /** Non-excluded volumes in range, each with its generated task when one still exists. */
+  releases?: readonly { release: ReleaseVolume; task: ScheduleTask | null }[];
 }
+/** RSS-R30: release tasks appear only through their release entry, never as ordinary task entries. */
+const isReleaseTask = (task: ScheduleTask) => task.source?.kind === 'release';
 export function toScheduleTask(task: Task): ScheduleTask {
   const { subtasks: _subtasks, listIds: _listIds, ...summary } = task;
   return summary;
@@ -109,7 +114,7 @@ function visible(project: Project | null, query: CalendarQuery): boolean {
     || (query.project.kind === 'unassigned' ? project === null : project?.id === query.project.projectId));
 }
 interface OrderedEntry { entry: CalendarEntry; time: Temporal.Instant | null; id: string }
-const kindOrder: Record<CalendarEntry['kind'], number> = { event: 0, task: 1, milestone: 2 };
+const kindOrder: Record<CalendarEntry['kind'], number> = { event: 0, task: 1, milestone: 2, release: 3 };
 
 /** Query must already pass calendarQuerySchema. Iteration is bounded by the query's <=62 civil days. */
 export function projectCalendar(sources: ScheduleSources, query: CalendarQuery): CalendarSnapshot {
@@ -134,6 +139,7 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
     }
   }
   if (query.types.includes('task')) for (const task of sources.tasks) {
+    if (isReleaseTask(task)) continue;
     const project = projects(task.projectId);
     if (!visible(project, query)) continue;
     const byDate = new Map<string, DatedRole[]>();
@@ -153,6 +159,11 @@ export function projectCalendar(sources: ScheduleSources, query: CalendarQuery):
     if (visible(project, query)) add({ kind: 'milestone', key: `milestone:${milestone.id}:${milestone.targetDate}`,
       date: milestone.targetDate, project, milestone }, null, milestone.id);
   }
+  // Releases belong to no project: shown for "all" and "unassigned" filters only.
+  if (query.types.includes('release') && visible(null, query)) for (const { release, task } of sources.releases ?? []) {
+    if (release.excluded || release.releaseDate < query.startDate || release.releaseDate > query.endDate) continue;
+    add({ kind: 'release', key: `release:${release.id}:${release.releaseDate}`, date: release.releaseDate, project: null, release, task }, null, release.id);
+  }
   ordered.sort((a, b) => compareText(a.entry.date, b.entry.date) || compareTime(a.time, b.time)
     || kindOrder[a.entry.kind] - kindOrder[b.entry.kind] || compareText(a.id, b.id));
   return { ...query, recurrenceCoverage: sources.recurrenceCoverage ?? { missingYears: [], dateRangeExceeded: false }, entries: ordered.map((item) => item.entry), holidays: query.types.includes('holiday')
@@ -167,9 +178,12 @@ export function projectToday(sources: ScheduleSources, query: TodayQuery): Today
   const result: TodaySnapshot = { ...query, recurrenceCoverage: sources.recurrenceCoverage ?? { missingYears: [], dateRangeExceeded: false }, events: projectCalendar(sources, { startDate: query.date, endDate: query.date,
     timeZone: query.timeZone, types: ['event'], project: { kind: 'all' }, includeArchived: false }).entries as CalendarEventEntry[],
   taskOrder: { revision: 0 }, todayTasks: [], overdueTasks: [], completedTasks: [], milestones: [],
+  releases: (sources.releases ?? []).filter(({ release }) => !release.excluded && release.releaseDate === query.date)
+    .sort((a, b) => compareText(a.release.title, b.release.title) || compareText(a.release.id, b.release.id)).map(item => ({ ...item })),
   holidays: projectHolidays({ startDate: query.date, endDate: query.date }, sources.holidays ?? []) };
   const today: { entry: TodayTaskEntry; role: DatedRole }[] = [], overdue: typeof today = [];
   for (const task of sources.tasks) {
+    if (isReleaseTask(task)) continue;
     const project = projects(task.projectId);
     if (project?.status === 'archived') continue;
     const entry = { task, project };

@@ -22,8 +22,8 @@ export interface CalendarReschedulingExampleState {
 
 function sameQueryContext(left: CalendarQueryInput, right: CalendarQueryInput): boolean {
   const leftProject = left.project ?? { kind: 'all' }, rightProject = right.project ?? { kind: 'all' };
-  const leftTypes = left.types ?? ['event', 'task', 'milestone', 'holiday'];
-  const rightTypes = right.types ?? ['event', 'task', 'milestone', 'holiday'];
+  const leftTypes = left.types ?? ['event', 'task', 'milestone', 'holiday', 'release'];
+  const rightTypes = right.types ?? ['event', 'task', 'milestone', 'holiday', 'release'];
   return left.startDate === right.startDate && left.endDate === right.endDate && left.timeZone === right.timeZone
     && (left.includeArchived ?? false) === (right.includeArchived ?? false)
     && leftProject.kind === rightProject.kind
@@ -75,6 +75,7 @@ export function createCalendarReschedulingExample(clients: CalendarReschedulingC
       case 'task.changed': return entry.kind === 'task' && event.taskId === entry.task.id;
       case 'calendar-event.changed': return entry.kind === 'event' && event.eventId === entry.event.id;
       case 'milestone.changed': return false;
+      case 'releases.changed': return false;
       case 'today-ordering.changed': return false;
       case 'project.changed': return event.projectId === entry.project?.id || event.projectId === input.rootEvent?.projectId;
       case 'holidays.changed': return entry.kind === 'event' && entry.event.recurrence !== null;
