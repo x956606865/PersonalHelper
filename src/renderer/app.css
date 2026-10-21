@@ -419,3 +419,33 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .git-log { height: 220px; }
 .choice-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .git-command { word-break: break-all; white-space: pre-wrap; }
+
+/* Tools */
+.badge-danger { background: oklch(from var(--destructive) l c h / 16%); color: var(--destructive); }
+.tool-nav { flex: 1 1 200px; max-width: 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.tool-body { flex: 999 1 560px; min-width: 0; }
+.tool-body > [hidden] { display: none; }
+.tool-card { display: flex; flex-direction: column; gap: 14px; }
+.tool-output { min-height: 0; resize: vertical; }
+.tool-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.tool-pair .code-area { min-height: 180px; }
+.tool-pair-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.tool-outs { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.tool-out { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 12px; min-width: 0; }
+.tool-out + .tool-out { border-top: 1px solid var(--border); }
+.tool-out-label { flex: 0 0 104px; }
+.tool-out-value { flex: 1 1 auto; min-width: 0; font-size: 13px; word-break: break-all; }
+.tool-json { margin: 0; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--muted); font-family: var(--font-mono);
+  font-size: 12px; line-height: 20px; white-space: pre-wrap; word-break: break-all; max-height: 360px; overflow: auto; }
+.tool-zone { max-width: 220px; }
+.zone-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.zone-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 12px; }
+.zone-row + .zone-row { border-top: 1px solid var(--border); }
+.zone-time { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
+.zone-time .mono { font-size: 18px; font-weight: 500; }
+.zone-row .badge { height: 16px; padding: 0 6px; font-size: 11px; vertical-align: 1px; }
+@media (max-width: 880px) {
+  .tool-nav { max-width: none; flex-basis: 100%; flex-direction: row; flex-wrap: wrap; }
+  .tool-nav .target-btn { width: auto; padding: 6px 12px; }
+  .tool-nav .target-btn .caption { display: none; }
+}
