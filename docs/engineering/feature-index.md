@@ -78,6 +78,8 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 需求来源：[服务](../modules/services.md)。
 
+2026-10-21 已确认 SERVICE-R15—R37 及 PLATFORM-R15、R16；[实施计划](../plans/2026-10-21-1058-feat-local-services-plan.md)覆盖 F-S01—F-S04、F-A03 和 F-A02 的菜单栏子集，尚未开始实施，下表计划文档仍未创建。
+
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
 | F-S01 | 项目内服务配置、自定义命令与按钮、运行目录和执行方式 | SERVICE-R1、SERVICE-R2、SERVICE-R6、SERVICE-R7 | `features/service-definitions.md` |
