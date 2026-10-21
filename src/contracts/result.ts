@@ -19,6 +19,9 @@ export type TaskError =
   | (Rejected & { code: 'SERVICE_CONFLICT'; serviceId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'SERVICE_ORDER_CONFLICT'; projectId: string })
   | (Rejected & { code: 'RELEASE_SOURCE_MISSING' })
+  | (Rejected & { code: 'GIT_REPOSITORY_NOT_FOUND' | 'GIT_REPOSITORY_EXISTS'; repositoryId: string })
+  | (Rejected & { code: 'GIT_REPOSITORY_CONFLICT'; repositoryId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'GIT_NOT_A_REPOSITORY' })
   | (Rejected & { code: 'RELEASE_SOURCE_CONFLICT'; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'RELEASE_VOLUME_NOT_FOUND'; volumeId: string })
   | (Rejected & { code: 'RELEASE_VOLUME_CONFLICT'; volumeId: string; expectedRevision: number; currentRevision: number })
@@ -73,6 +76,11 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORDER_CONFLICT'), projectId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_SOURCE_MISSING') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_NOT_FOUND'), repositoryId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_EXISTS'), repositoryId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_CONFLICT'), repositoryId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('GIT_NOT_A_REPOSITORY') }),
   z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_SOURCE_CONFLICT'), expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_VOLUME_NOT_FOUND'), volumeId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_VOLUME_CONFLICT'), volumeId: taskIdSchema,

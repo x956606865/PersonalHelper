@@ -105,13 +105,15 @@ execution: code
 
 ## Implementation Decision Record
 
-（实施时记录。）
+- **2026-10-21 — U1:** 解析器的测试样本取自本机 git 2.54（Apple Git-157）在临时目录合成仓库中的真实输出（`LC_ALL=C`、隔离全局配置）：状态 v2（含重命名的附加路径、含空格的冲突路径、`(initial)`／`(detached)`）、`for-each-ref`、`log`、cherry-pick 冲突、`--ff-only` 分叉、推送被拒（`non-fast-forward`／`fetch first`）、无上游、切换时工作区不干净、非仓库。认证失败需要真实远端，样本使用 git 与 SSH 的标准提示文本；分类时认证先于网络判断，因为 SSH 拒绝密钥时也会出现“Could not read from remote repository”。写操作的结果（完成、需要选择、冲突、被拒绝）都作为成功返回值并附最新状态，只有校验、找不到仓库、修订冲突等才是错误码。分支名在契约层拒绝以 `-` 开头和 `..`、`~`、`^`、`@{` 等修订表达式，避免被当作参数或范围；cherry-pick 只接受完整哈希。最近一次输出超过 256 KB 时保留末尾（结论在末尾）。Worker 侧的内部操作（登记写入根目录）随 U2 定义。
+
+
 
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
-| U1 | 未开始 | — |
+| U1 | 完成，未提交 | `Git` 0.1.0 契约与 wire、4 个错误码、状态／分支／日志解析、报错分类、输出截断；以真实 git 输出样本测试，新增 4 项，`test:contracts` 360 项全部通过 |
 | U2 | 未开始 | — |
 | U3 | 未开始 | — |
 | U4 | 未开始 | — |

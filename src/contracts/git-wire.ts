@@ -1,0 +1,101 @@
+import { z } from 'zod';
+import { resultSchema, taskIdSchema, validate } from './result';
+import type { Result } from './result';
+import * as git from './git';
+
+export const gitInputSchemas = {
+  'git.chooseRepository': z.strictObject({}),
+  'git.register': git.registerGitRepositorySchema,
+  'git.rename': git.renameGitRepositorySchema,
+  'git.unregister': git.unregisterGitRepositorySchema,
+  'git.list': git.listGitRepositoriesSchema,
+  'git.status': git.gitRepositoryRefSchema,
+  'git.branches': git.gitRepositoryRefSchema,
+  'git.candidates': git.gitCandidatesSchema,
+  'git.fetch': git.gitRepositoryRefSchema,
+  'git.pull': git.gitPullSchema,
+  'git.push': git.gitPushSchema,
+  'git.switchBranch': git.gitSwitchSchema,
+  'git.cherryPick': git.gitCherryPickSchema,
+  'git.continueOperation': git.gitRepositoryRefSchema,
+  'git.abortOperation': git.gitRepositoryRefSchema,
+  'git.skipOperation': git.gitRepositoryRefSchema,
+  'git.lastOutput': git.gitRepositoryRefSchema,
+} as const;
+export type GitOperation = keyof typeof gitInputSchemas;
+export const gitOperationNames = Object.keys(gitInputSchemas) as [GitOperation, ...GitOperation[]];
+export const gitChannels = Object.fromEntries(gitOperationNames.map(name => [name, name.replace('git.', 'git:')])) as Record<GitOperation, string>;
+export const GIT_CHANGED_CHANNEL = 'git:changed';
+
+const operationResult = git.gitOperationResultSchema;
+export const gitOutputSchemas = {
+  'git.chooseRepository': git.gitSelectionSchema,
+  'git.register': git.gitRepositorySchema,
+  'git.rename': git.gitRepositorySchema,
+  'git.unregister': z.strictObject({ id: taskIdSchema, projectId: taskIdSchema }),
+  'git.list': z.array(git.gitRepositorySchema),
+  'git.status': git.gitStatusSchema,
+  'git.branches': z.array(git.gitBranchSchema),
+  'git.candidates': z.array(git.gitCommitSchema).max(git.GIT_CANDIDATE_LIMIT),
+  'git.fetch': operationResult,
+  'git.pull': operationResult,
+  'git.push': operationResult,
+  'git.switchBranch': operationResult,
+  'git.cherryPick': operationResult,
+  'git.continueOperation': operationResult,
+  'git.abortOperation': operationResult,
+  'git.skipOperation': operationResult,
+  'git.lastOutput': git.gitOutputSchema.nullable(),
+} as const;
+export type GitValue = z.infer<(typeof gitOutputSchemas)[GitOperation]>;
+
+export function validateGitInput(operation: GitOperation, input: unknown): Result<unknown> {
+  return validate(gitInputSchemas[operation] as z.ZodType<unknown>, input);
+}
+
+export function parseGitReply(operation: GitOperation, input: unknown, request?: unknown): Result<GitValue> | undefined {
+  const parsed = resultSchema(gitOutputSchemas[operation] as z.ZodType<GitValue>).safeParse(input);
+  if (!parsed.success) return undefined;
+  const reply = parsed.data;
+  if (request === undefined) return reply;
+  const checked = gitInputSchemas[operation].safeParse(request);
+  if (!checked.success) return undefined;
+  const req = checked.data as Record<string, unknown>;
+  const repositoryId = (req.repositoryId ?? req.id) as string | undefined;
+  if (!reply.ok) {
+    const error = reply.error as unknown as Record<string, unknown>;
+    return error.repositoryId === undefined || repositoryId === undefined || operation === 'git.register' || error.repositoryId === repositoryId
+      ? reply : undefined;
+  }
+  const value = reply.value as unknown;
+  switch (operation) {
+    case 'git.register': {
+      // An already registered repository is reported as an error, so a success is always the new id.
+      const repo = value as git.GitRepository;
+      return repo.id === req.id && repo.projectId === req.projectId && repo.revision === 1 ? reply : undefined;
+    }
+    case 'git.rename': {
+      const repo = value as git.GitRepository;
+      return repo.id === req.id && repo.name === req.name ? reply : undefined;
+    }
+    case 'git.unregister': return (value as { id: string }).id === req.id ? reply : undefined;
+    case 'git.list': {
+      const list = value as git.GitRepository[];
+      return list.every(repo => repo.projectId === req.projectId) && new Set(list.map(repo => repo.id)).size === list.length ? reply : undefined;
+    }
+    case 'git.status': return (value as git.GitStatus).repositoryId === repositoryId ? reply : undefined;
+    case 'git.fetch': case 'git.pull': case 'git.push': case 'git.switchBranch': case 'git.cherryPick':
+    case 'git.continueOperation': case 'git.abortOperation': case 'git.skipOperation':
+      return (value as git.GitOperationResult).status.repositoryId === repositoryId ? reply : undefined;
+    default: return reply;
+  }
+}
+
+const reads: readonly GitOperation[] = ['git.list', 'git.status', 'git.branches', 'git.candidates', 'git.lastOutput', 'git.chooseRepository'];
+export const isGitMutation = (operation: GitOperation): boolean => !reads.includes(operation);
+/** A lost reply after a git command may still have changed the repository: read status instead of repeating it. */
+export function interruptedGit(operation: GitOperation): Result<never> {
+  return isGitMutation(operation)
+    ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认 Git 操作结果，请重新读取仓库状态，不要自动重发。' } }
+    : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: 'Git 功能暂不可用。' } };
+}
