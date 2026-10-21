@@ -3,7 +3,7 @@ import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contract
 import { EnvHost } from './env-host';
 import { servicesChannels, servicesOperationNames, SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
 import { ServicesHost } from './services-host';
-import { RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
+import { releasesChannels, releasesOperationNames, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
 import { resolveUserShell, shellEnvironment } from './service-shell';
 import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator } from './quit-coordinator';
@@ -235,6 +235,8 @@ if (!app.requestSingleInstanceLock()) {
     powerMonitor.on('shutdown', ((event?: Electron.Event) => {
       event?.preventDefault(); quit.markSystemShutdown(); app.quit();
     }) as () => void);
+    // A6: a sleeping Mac may cross midnight; the Worker's minute check would also catch it, this is just sooner.
+    powerMonitor.on('resume', () => { if (core && !closing) void core.request('releases.checkDay', {}); });
     if (!smokeRun) tray = createTray({
       show: () => {
         const window = [...windows.keys()].find(item => !item.isDestroyed());
@@ -317,6 +319,13 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(holidayChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
         return core?.request(`holidays.${operation}`, args[0]) ?? unavailable();
+      });
+    }
+    // The secret address only flows renderer → core on setSource; replies carry its mask only.
+    for (const operation of releasesOperationNames) {
+      ipcMain.handle(releasesChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return core?.request(operation, args[0]) ?? unavailable();
       });
     }
     for (const operation of scheduleOperationSchema.options) {

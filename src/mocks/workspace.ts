@@ -6,7 +6,7 @@ import type { CalendarAggregate, CalendarSeriesState, CalendarRecurrenceContext 
 import type { UpdateCalendarEventChanges } from '../contracts/calendar-events';
 import type { CalendarOccurrenceRef } from '../contracts/calendar-event-recurrence';
 import { z } from 'zod';
-import { success, validate } from '../contracts/result';
+import { newTaskId, success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
 import { instantSchema } from '../contracts/task-dates';
 import { createTaskSchema, getTaskSchema, listTasksSchema, updateTaskSchema, setTaskCompletedSchema,
@@ -56,13 +56,22 @@ import type { EnvClient } from '../contracts/env';
 import { createMockServicesWorkspace } from './services';
 import type { MockServicesOptions } from './services';
 import type { ServicesClient } from '../contracts/services';
+import { Temporal } from '@js-temporal/polyfill';
+import { clearReleaseSourceSchema, listReleaseVolumesSchema, maskReleaseSourceUrl, releaseVolumeSchema, setReleaseExcludedSchema,
+  setReleaseSourceSchema } from '../contracts/releases';
+import type { ReleaseRefreshStatus, ReleaseSource, ReleasesChanged, ReleasesClient, ReleaseVolume } from '../contracts/releases';
+import { decideTasks, deriveVolumes, reconcileEvents } from '../core/release-rules';
+import type { ReleaseEventRecord, ReleaseTaskView, ReleaseVolumeRecord } from '../core/release-rules';
+import type { IcsEvent } from '../core/release-ics';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
   projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient;
-  todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient }
+  todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient; releases: ReleasesClient }
 export interface MockWorkspaceOptions {
   env?: Omit<MockEnvOptions, 'getProject'>;
   services?: Omit<MockServicesOptions, 'getProject'>;
+  /** No network: `feed` supplies each refresh's parsed events, or a failure kind; `today` overrides the local date. */
+  releases?: { feed?: () => readonly IcsEvent[] | Exclude<ReleaseRefreshStatus['outcome'], 'ok'>; today?: () => string };
   holidays?: MockHolidaysOptions;
   initialTasks?: readonly Task[];
   /** Persisted full order including hidden task IDs; only positive revisions represent stored records. */
@@ -86,7 +95,7 @@ export interface MockWorkspaceOptions {
   missingAttachmentIds?: readonly string[];
   cleanupPending?: boolean;
 }
-type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | TodayOrderingChangedEvent;
+type Event = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | TodayOrderingChangedEvent | ReleasesChanged;
 const clone = <T>(value: T): T => structuredClone(value);
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const invalid = <T>(field: string, message: string): Result<T> => reject({ code: 'VALIDATION_ERROR',
@@ -470,7 +479,10 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const expanded = series.map(value => expandCalendarAggregate(value, query, { timeZone: timeZone(), holidays: records.value }));
     const recurrenceCoverage = { missingYears: [...new Set(expanded.flatMap(value => value.coverage.missingYears))].sort((a, b) => a - b),
       dateRangeExceeded: expanded.some(value => value.coverage.dateRangeExceeded) };
-    return success({ holidays: records.value, recurrenceCoverage, tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
+    const releases = releaseVolumes.filter(volume => !volume.excluded && volume.releaseDate >= query.startDate && volume.releaseDate <= query.endDate)
+      .map(volume => { const task = volume.taskId === null ? undefined : tasks.get(volume.taskId);
+        return { release: publicVolume(volume), task: task ? toScheduleTask(task) : null }; });
+    return success({ holidays: records.value, recurrenceCoverage, releases, tasks: [...tasks.values()].map(toScheduleTask), projects: [...projects.values()],
       milestones: [...milestones.values()].map(toScheduleMilestone),
       events: [...calendarEvents.values()].filter(event => !calendarSeries.has(event.id)).concat(expanded.flatMap(value => value.events))
         .map(({ markdown: _markdown, images: _images, ...summary }) => summary) });
@@ -482,7 +494,109 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const order = todayOrders.get(orderKey(context)) ?? { revision: 0, taskIds: [] };
     return success({ ...snapshot, todayTasks: orderTodayTasks(snapshot.todayTasks, order.taskIds), taskOrder: { revision: order.revision } });
   }
+  // Releases: same pure rules as the core (RSS-R11—R32); the feed is synthetic and never fetched.
+  let releaseSource = { url: null as string | null, firstAccessDate: null as string | null, listId: null as string | null,
+    listCreated: false, lastRefresh: null as ReleaseRefreshStatus | null, revision: 1 };
+  let releaseEvents: ReleaseEventRecord[] = [], releaseVolumes: ReleaseVolumeRecord[] = [];
+  const releaseToday = () => options.releases?.today?.() ?? Temporal.Instant.from(now()).toZonedDateTimeISO(timeZone()).toPlainDate().toString();
+  const publicVolume = (volume: ReleaseVolumeRecord): ReleaseVolume => releaseVolumeSchema.parse({ id: volume.id, title: volume.title,
+    volume: volume.volume, releaseDate: volume.releaseDate, state: volume.state, editionConfirmed: volume.editionConfirmed,
+    excluded: volume.excluded, taskId: volume.taskId, taskGenerated: volume.taskGenerated, revision: volume.revision });
+  const sourceView = (): ReleaseSource => ({ configured: releaseSource.url !== null,
+    maskedUrl: releaseSource.url === null ? null : maskReleaseSourceUrl(releaseSource.url), firstAccessDate: releaseSource.firstAccessDate,
+    lastRefresh: releaseSource.lastRefresh, revision: releaseSource.revision });
+  const releaseFailure = <T>(code: 'RELEASE_SOURCE_MISSING'): Result<T> => reject({ code, writeOutcome: 'not_committed', message: '尚未设置 Google 日历私密地址。' });
+  function generateReleaseTasks(events: Event[]): number {
+    const views = new Map<string, ReleaseTaskView>();
+    for (const volume of releaseVolumes) { const task = volume.taskId === null ? undefined : tasks.get(volume.taskId);
+      if (task) views.set(task.id, { status: task.status, plannedDate: task.planned?.kind === 'date' ? task.planned.date : null,
+        canceled: task.source?.canceled === true }); }
+    let created = 0;
+    for (const action of decideTasks(releaseVolumes, views, releaseToday(), releaseSource.firstAccessDate)) {
+      const timestamp = now();
+      if (action.type !== 'create') {
+        const task = tasks.get(action.taskId)!;
+        const next: Task = action.type === 'reschedule' ? { ...task, planned: { kind: 'date', date: action.date } }
+          : { ...task, source: { kind: 'release', volumeId: action.volumeId, canceled: action.canceled } };
+        tasks.set(task.id, { ...next, revision: nextRevision(task.revision), updatedAt: timestamp, canUndoRecurrence: false });
+        undo.delete(task.id);
+        events.push({ type: 'task.changed', taskId: task.id, revision: task.revision + 1, reason: 'updated' });
+        continue;
+      }
+      if (!releaseSource.listCreated) {
+        const list: TaskList = { id: newTaskId(), name: '作品发售', projectId: null, revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        lists.set(list.id, list); releaseSource = { ...releaseSource, listId: list.id, listCreated: true };
+        events.push({ type: 'task-list.changed', listId: list.id, revision: 1, reason: 'created' });
+      }
+      const list = releaseSource.listId === null ? undefined : lists.get(releaseSource.listId);
+      if (list) touchLists([list], timestamp, events);
+      const task: Task = { id: newTaskId(), title: action.title, projectId: null, listIds: list ? [list.id] : [], subtasks: [], recurrence: null,
+        canUndoRecurrence: false, source: { kind: 'release', volumeId: action.volumeId, canceled: false }, planned: { kind: 'date', date: action.date },
+        due: null, status: 'open', completedAt: null, revision: 1, createdAt: timestamp, updatedAt: timestamp };
+      tasks.set(task.id, task);
+      events.push({ type: 'task.changed', taskId: task.id, revision: 1, reason: 'created' });
+      releaseVolumes = releaseVolumes.map(volume => volume.id === action.volumeId
+        ? { ...volume, taskId: task.id, taskGenerated: true, revision: volume.revision + 1 } : volume);
+      created++;
+    }
+    return created;
+  }
+  const releasesClient: ReleasesClient = {
+    getSource: () => call(z.strictObject({}), {}, false, () => success(sourceView())),
+    setSource: async (input) => {
+      const result = await call(setReleaseSourceSchema, input, true, (value, events): Result<ReleaseSource> => {
+        if (value.expectedRevision !== releaseSource.revision) return reject({ code: 'RELEASE_SOURCE_CONFLICT', writeOutcome: 'not_committed',
+          expectedRevision: value.expectedRevision, currentRevision: releaseSource.revision, message: '作品发售来源已发生变化，请重新读取。' });
+        if (releaseSource.url === value.url) return success(sourceView());
+        releaseSource = { ...releaseSource, url: value.url, revision: releaseSource.revision + 1 };
+        events.push({ type: 'releases.changed', reason: 'source' });
+        return success(sourceView());
+      });
+      // Like the core: a new address is refreshed right after the write, not inside it.
+      if (result.ok) setTimeout(() => { void releasesClient.refresh(); }, 0);
+      return result;
+    },
+    clearSource: (input) => call(clearReleaseSourceSchema, input, true, (value, events) => {
+      if (value.expectedRevision !== releaseSource.revision) return reject({ code: 'RELEASE_SOURCE_CONFLICT', writeOutcome: 'not_committed',
+        expectedRevision: value.expectedRevision, currentRevision: releaseSource.revision, message: '作品发售来源已发生变化，请重新读取。' });
+      if (releaseSource.url === null) return success(sourceView());
+      releaseSource = { ...releaseSource, url: null, revision: releaseSource.revision + 1 };
+      events.push({ type: 'releases.changed', reason: 'source' });
+      return success(sourceView());
+    }),
+    refresh: () => call(z.strictObject({}), {}, true, (_value, events) => {
+      if (releaseSource.url === null) return releaseFailure('RELEASE_SOURCE_MISSING');
+      const feed = options.releases?.feed?.() ?? [], at = now();
+      if (typeof feed === 'string') {
+        releaseSource = { ...releaseSource, lastRefresh: { at, outcome: feed, eventCount: null } };
+        events.push({ type: 'releases.changed', reason: 'refreshed' });
+        return success({ status: releaseSource.lastRefresh!, createdTasks: 0 });
+      }
+      releaseEvents = reconcileEvents(releaseEvents, feed, at);
+      releaseVolumes = deriveVolumes(releaseEvents, releaseVolumes, newTaskId);
+      releaseSource = { ...releaseSource, firstAccessDate: releaseSource.firstAccessDate ?? releaseToday(),
+        lastRefresh: { at, outcome: 'ok', eventCount: feed.length } };
+      const createdTasks = generateReleaseTasks(events);
+      events.push({ type: 'releases.changed', reason: 'refreshed' });
+      return success({ status: releaseSource.lastRefresh!, createdTasks });
+    }),
+    listVolumes: (input) => call(listReleaseVolumesSchema, input, false, (value) => success(releaseVolumes
+      .filter(volume => volume.releaseDate >= value.startDate && volume.releaseDate <= value.endDate).map(publicVolume))),
+    setExcluded: (input) => call(setReleaseExcludedSchema, input, true, (value, events) => {
+      const volume = releaseVolumes.find(item => item.id === value.volumeId);
+      if (!volume) return reject({ code: 'RELEASE_VOLUME_NOT_FOUND', writeOutcome: 'not_committed', volumeId: value.volumeId, message: '这一卷已不存在。' });
+      if (volume.revision !== value.expectedRevision) return reject({ code: 'RELEASE_VOLUME_CONFLICT', writeOutcome: 'not_committed',
+        volumeId: volume.id, expectedRevision: value.expectedRevision, currentRevision: volume.revision, message: '这一卷的信息已更新，请重新读取。' });
+      if (volume.excluded === value.excluded) return success(publicVolume(volume));
+      const next = { ...volume, excluded: value.excluded, revision: volume.revision + 1 };
+      releaseVolumes = releaseVolumes.map(item => item.id === next.id ? next : item);
+      events.push({ type: 'releases.changed', reason: 'volume' });
+      return success(publicVolume(next));
+    }),
+    subscribe: (listener) => subscribe<ReleasesChanged>('releases.changed', listener),
+  };
   const client: WorkspaceClient = {
+    releases: releasesClient,
     env: createMockEnvWorkspace({ ...options.env, getProject: id => findProject(id) }).createClient(),
     services: createMockServicesWorkspace({ now, ...options.services, getProject: id => findProject(id) }).createClient(),
     holidays: holidays.client,
@@ -512,7 +626,8 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           subscribe<ProjectChangedEvent>('project.changed', listener),
           subscribe<TodayOrderingChangedEvent>('today-ordering.changed', listener),
           subscribe<CalendarEventChangedEvent>('calendar-event.changed', listener),
-          subscribe<MilestoneChangedEvent>('milestone.changed', listener), holidays.client.subscribe(listener)];
+          subscribe<MilestoneChangedEvent>('milestone.changed', listener), subscribe<ReleasesChanged>('releases.changed', listener),
+          holidays.client.subscribe(listener)];
         return () => { unsubscribers.forEach((unsubscribe) => unsubscribe()); };
       },
     },
