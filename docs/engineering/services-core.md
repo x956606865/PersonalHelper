@@ -61,7 +61,12 @@
 | `npm run test:task-schema` | 5 项全部通过（含 schema 12→13 升级与回滚） |
 | `npm run example:services` | 通过，输出只有合成数据 |
 | `npm run build` | U4 期间运行一次，通过（运行前未征得同意，已向用户说明） |
+| `npm run test:desktop` | 通过：开发版双窗口、两次完整进程启动，检查数 observer／driver 为 77／95 与 69／82；断言 schema 13；证据目录 `.cache/desktop-tests/development-Yt2O1G` |
+| `npm run package` | 通过：`out/reiPanel-darwin-arm64/reiPanel.app`，版本 0.0.15 |
+| `npm run test:desktop:packaged` | 通过：打包版同一组检查，证据目录 `.cache/desktop-tests/packaged-xiR1Ah`；结束后无残留应用进程 |
 | KTD3 shell 探针 | 临时 HOME 中验证进程组与 PATH；用户本机真实配置启动约 2.1 秒 |
+
+现有 desktop smoke 只回归原有链路并证明无服务时的退出路径，不包含服务运行时的退出确认（smoke 中自动确认的扩展未实现）。为此 `scripts/desktop-smoke.mjs` 的 schema 断言由 12 改为 13。
 
 真实子进程测试覆盖：孙进程随组停止、shell 先退出、忽略 SIGTERM 时升级 SIGKILL、停止命令、退出码、重启隔离、操作并发、`stopAll` 截止时间；真实套接字覆盖 IPv4／IPv6 端口；用 SIGKILL 结束的宿主进程覆盖遗留识别、PID 复用不发信号、停止命令执行和“不再管理”。
 
@@ -69,7 +74,6 @@
 
 | 项目 | 原因 |
 | --- | --- |
-| `npm run test:desktop`、`npm run package`、`npm run test:desktop:packaged` | 端到端套件与打包须先获用户授权 |
 | 真实应用中的退出确认框、取消、菜单栏图标与菜单、启动遗留提示、关机路径 | 需要运行桌面应用观察 |
 | 打包应用中 `.zshrc` PATH 是否生效 | 需要打包后从 Finder 启动 |
 | 真实 SSH 隧道 | 需要远程主机 |

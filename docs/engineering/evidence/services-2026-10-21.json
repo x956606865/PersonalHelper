@@ -5,19 +5,73 @@
   "schemaVersion": 13,
   "scope": "F-S01–F-S04, F-A03 and the menu bar subset of F-A02: core, Mock, IPC and frontend handoff; formal UI not implemented",
   "plan": "docs/plans/2026-10-21-1058-feat-local-services-plan.md",
-  "commits": { "U1": "3847138", "U2": "8349f12", "U3": "dc0c193", "U4": "ceb9208", "U5": "2a264d0", "U6": "43c97ed" },
+  "commits": {
+    "U1": "3847138",
+    "U2": "8349f12",
+    "U3": "dc0c193",
+    "U4": "ceb9208",
+    "U5": "2a264d0",
+    "U6": "43c97ed",
+    "U7": "496036a"
+  },
   "verification": {
     "typecheck": "passed",
     "lint": "not configured",
-    "contracts": { "passed": 329, "browserBundle": "passed" },
-    "core": { "passed": 347, "repeatedRuns": "2 consecutive full runs after U6 without failures; no leftover processes" },
-    "schema": { "passed": 5, "detail": "includes schema 12→13 upgrade and rollback" },
+    "contracts": {
+      "passed": 329,
+      "browserBundle": "passed"
+    },
+    "core": {
+      "passed": 347,
+      "repeatedRuns": "2 consecutive full runs after U6 without failures; no leftover processes"
+    },
+    "schema": {
+      "passed": 5,
+      "detail": "includes schema 12→13 upgrade and rollback"
+    },
     "example": "npm run example:services passed; synthetic Mock output only",
     "shellProbe": "zsh -i -l -c without a terminal keeps pipelines, background jobs and subshells in the leader's process group; .zshrc PATH applies; user's real configuration starts in about 2.1 s",
-    "build": "npm run build ran once during U4 and passed",
-    "desktopDevelopment": "not run; requires user authorization",
-    "package": "not run; requires user authorization",
-    "desktopPackaged": "not run; requires user authorization",
+    "build": "npm run build ran once during U4 and again inside test:desktop and package; all passed",
+    "desktopDevelopment": {
+      "passed": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 82
+        }
+      ],
+      "schemaVersion": 13,
+      "evidenceDirectory": ".cache/desktop-tests/development-Yt2O1G",
+      "note": "existing smoke; no service-running quit path"
+    },
+    "package": {
+      "passed": true,
+      "output": "out/reiPanel-darwin-arm64/reiPanel.app",
+      "bundleVersion": "0.0.15"
+    },
+    "desktopPackaged": {
+      "passed": true,
+      "windowsPerLaunch": 2,
+      "processLaunches": 2,
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 82
+        }
+      ],
+      "evidenceDirectory": ".cache/desktop-tests/packaged-xiR1Ah",
+      "lingeringProcesses": "none"
+    },
     "manualObservation": "quit dialog, menu bar, startup orphan prompt and shutdown path not observed in the real app"
   },
   "privacy": "Tests use synthetic commands and temporary HOME directories; no output of the user's shell configuration was recorded."

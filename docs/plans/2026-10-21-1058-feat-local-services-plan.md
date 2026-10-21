@@ -378,7 +378,7 @@ flowchart TB
 
 - **2026-10-21 — U6 quit and tray:** `QuitCoordinator` 接管 `before-quit`：确认框一出现就拒绝新的启动，取消后恢复；确认后由 `ServiceRunner.stopAll(10 s)` 先等进行中的启动结束，再读取当时的运行集合，并行停止服务（含停止命令）、自定义操作和未处理的遗留进程，超时后对剩余进程组 SIGKILL，然后执行原有关闭顺序。原来 `before-quit` 一开始就置 `closing`，现在只在确认后的关闭阶段置位，取消时窗口和 IPC 保持可用。`launch` 在准备完成后再检查一次退出状态，防止与确认竞争。关机用 `powerMonitor` 的 `shutdown` 事件标记并跳过确认；Electron 44 文档说明该事件可 `preventDefault()` 延迟关机，但类型声明没有事件参数，代码按文档实现并注明。菜单栏图标在代码中绘制 template 位图（16 pt 与 @2x，仅 alpha 通道），不新增图片资源，也不改构建和打包脚本；smoke 运行不创建菜单栏图标。计划中 U6 的 desktop smoke 扩展需要运行端到端套件，按全局规则须先获授权，改到 U7 与桌面验证一并进行；本单元未在真实应用中观察确认框、菜单栏图标和退出流程。
 
-- **2026-10-21 — U7 handoff:** 六份十二节交接文档、`services-core.md` 交付报告（含影响范围、可能回归点、已执行验证与建议自测清单）、证据文件、索引／架构／存储／README 更新、`npm run example:services` 与客户端流程测试已完成；应用版本升到 0.0.15。desktop smoke 扩展、开发与打包桌面验证、真实应用中的确认框／菜单栏／遗留提示观察，按全局规则等待用户授权，尚未执行。
+- **2026-10-21 — U7 handoff:** 六份十二节交接文档、`services-core.md` 交付报告（含影响范围、可能回归点、已执行验证与建议自测清单）、证据文件、索引／架构／存储／README 更新、`npm run example:services` 与客户端流程测试已完成；应用版本升到 0.0.15。经用户授权后运行开发与打包桌面验证，均通过（schema 断言改为 13）；desktop smoke 中“服务运行时退出”的扩展未实现，真实应用中的确认框、菜单栏和遗留提示仍需人工观察。
 
 ## Implementation Progress
 
@@ -390,4 +390,4 @@ flowchart TB
 | U4 | 完成，ceb9208 | 端口检查（真实 IPv4／IPv6 套接字）、`ServicesHost`（目录选择令牌、定义缓存、关注与可见性调度、日志批量推送）、`ServicesClient`、共享 Mock、preload／桥接类型／主进程 IPC 接线；Mock 与真实 host 同一场景结果一致；`test:contracts` 326 项、`test:core` 340 项（连续 2 次）全部通过且无残留进程 |
 | U5 | 完成，2a264d0 | 启动时分类上次会话的运行记录（遗留／已结束／PID 复用）、遗留拦截启动、停止前重新核对身份、执行快照的停止命令、不再管理只删记录不发信号、启动原生提示、Mock 遗留模拟；真实崩溃宿主集成测试（SIGKILL 宿主后识别、复用 PID 不被信号、停止命令执行、处理后可重新启动）连续 3 次通过；`test:contracts` 327 项、`test:core` 341 项（连续 2 次）、`test:task-schema` 全部通过且无残留进程 |
 | U6 | 完成，43c97ed | 退出协调器（取消／再次退出重新询问／重复请求只弹一次／关机跳过确认／停止失败仍关闭）、`stopAll` 真实进程测试（服务、操作、忽略 SIGTERM 的进程在截止时间内全部结束，之后拒绝启动）、菜单栏两项、关机事件；`test:contracts` 327 项、`test:core` 347 项（连续 2 次）、`test:task-schema` 全部通过且无残留进程。**未验证：**真实应用中的确认框、菜单栏和退出流程（留到 U7 桌面验证） |
-| U7 | 文档与示例完成，未提交；桌面验证待授权 | 六份交接文档、交付报告与证据、示例 `example:services` 通过、客户端流程测试 2 项（主路径与回包丢失不重发）；`test:contracts` 329 项通过；文档内部链接全部有效。**未执行：**`test:desktop`、`package`、`test:desktop:packaged` 与真实应用观察 |
+| U7 | 完成，496036a；验证回填未提交 | 六份交接文档、交付报告与证据、示例 `example:services` 通过、客户端流程测试 2 项（主路径与回包丢失不重发）；`test:contracts` 329 项通过；文档内部链接全部有效。`test:desktop` 与 `test:desktop:packaged` 双窗口两次启动通过，`package` 产出 0.0.15。**未执行：**真实应用中的人工观察 |
