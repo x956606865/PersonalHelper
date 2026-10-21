@@ -85,10 +85,12 @@ execution: code
 
 - **2026-10-21 — U1:** 结果类型与 UTF-8 工具放在 `src/tools/result.ts`；1 MB 上限按 UTF-8 字节计算。UUID v7 在同一批内同一毫秒的 id 取上一个随机字段加一（RFC 9562 方法 2），首个随机值清掉最高位留出余量，溢出时借用下一毫秒；时钟回拨时沿用批内最大毫秒，保证批内有序。WebCrypto 拒绝空的 HMAC 密钥，按 RFC 2104 用一个零字节代替（填充后等价）。Base64 解码同时接受标准与 URL 安全字母表、缺省填充与空白。TypeScript 5.9 区分 `Uint8Array` 的底层缓冲类型，相关返回值标注为 `Uint8Array<ArrayBuffer>` 以满足 WebCrypto。凭记忆写入的边界测试值（55／56／64 字节 MD5、空密钥 HMAC、SHA-256 的 Base64）已用系统 `md5` 与 `openssl` 独立核对。
 
+- **2026-10-21 — U2:** JWT 解码接受前缀 `Bearer `，签名段原样返回、从不验证；`exp`／`nbf` 依据注入的当前时间判断。时间戳的“本地时间”输入支持 `YYYY-MM-DD`、`YYYY-MM-DD HH:mm[:ss[.SSS]]`（空格或 `T`），带 `Z` 或偏移的文本按精确时刻解析；落在夏令时缺口的本地时间向后移动、落在重叠中的取较早时刻（Temporal `compatible`），并在结果中以 `adjusted: 'gap' | 'overlap'` 说明，计划未写明此细节。时区缩写来自英文 `Intl`，没有通用缩写的时区显示为 `GMT+9` 这类形式。测试中的时区、夏令时与 DST 缺口／重叠期望值均先用 macOS `date` 独立计算，未用实现自身推导。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
-| U1 | 完成，未提交 | UUID v4／v7 生成与解析、Base64（标准／URL 安全）／URL／Hex 编解码、MD5（自实现）／SHA-1／SHA-256／SHA-512 与 HMAC；RFC 4648、RFC 1321、FIPS 180、RFC 2202、RFC 4231 向量全部通过；新增 7 项测试，`test:contracts` 351 项全部通过，浏览器打包检查通过 |
-| U2 | 未开始 | — |
+| U1 | 完成，c48587a | UUID v4／v7 生成与解析、Base64（标准／URL 安全）／URL／Hex 编解码、MD5（自实现）／SHA-1／SHA-256／SHA-512 与 HMAC；RFC 4648、RFC 1321、FIPS 180、RFC 2202、RFC 4231 向量全部通过；新增 7 项测试，`test:contracts` 351 项全部通过，浏览器打包检查通过 |
+| U2 | 完成，未提交 | JWT 解码（头部、载荷、`exp`／`iat`／`nbf`、错误说明）、时间戳秒／毫秒自动识别与 UTC／ISO／本地时间互转、DST 缺口与重叠标注、时区列表、多时区同一时刻、偏移与夏令时（南北半球、半小时时区）、本地时间跨时区换算；新增 4 项测试，`test:contracts` 355 项全部通过 |
 | U3 | 未开始 | — |
