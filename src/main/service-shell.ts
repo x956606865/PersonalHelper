@@ -59,3 +59,25 @@ export function processGroupAlive(pgid: number): boolean {
 export function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   try { process.kill(-pgid, signal); } catch { /* Already gone. */ }
 }
+
+const ENV_MARKER = '__REIPANEL_ENV__';
+/**
+ * The login shell's exported environment (Git KTD2), read once by the caller. `.zshrc` may print to stdout,
+ * so the `env -0` dump starts after a NUL-delimited marker. Falls back to the app's own environment.
+ */
+export function readLoginEnvironment(shell: string, base: NodeJS.ProcessEnv, timeoutMs = 10_000): Promise<NodeJS.ProcessEnv> {
+  const fallback = shellEnvironment(base, shell);
+  return new Promise(resolve => {
+    execFile(shell, ['-i', '-l', '-c', `printf '\\0${ENV_MARKER}\\0'; env -0`], { env: fallback, timeout: timeoutMs,
+      maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
+      const start = stdout?.indexOf(`\0${ENV_MARKER}\0`) ?? -1;
+      if (error || start < 0) { resolve(fallback); return; }
+      const read: NodeJS.ProcessEnv = {};
+      for (const entry of stdout.slice(start + ENV_MARKER.length + 2).split('\0')) {
+        const equals = entry.indexOf('=');
+        if (equals > 0) read[entry.slice(0, equals)] = entry.slice(equals + 1);
+      }
+      resolve(shellEnvironment(read, shell));
+    });
+  });
+}
