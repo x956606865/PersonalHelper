@@ -101,6 +101,27 @@ export class ServiceRunner {
     return runs;
   }
 
+  /**
+   * SERVICE-R37: stop everything this session owns, in parallel, within one deadline. Starts in flight
+   * settle first so the live set is read after quitting began; whatever survives the deadline is
+   * SIGKILLed. Orphans were identity-checked at startup and are stopped through the same re-check.
+   */
+  async stopAll(deadlineMs: number): Promise<void> {
+    this.quitting = true;
+    const deadline = Date.now() + deadlineMs;
+    await within(Promise.allSettled([...this.busy.values()]).then(() => undefined), deadlineMs);
+    const tracks = [...this.slots.values()].flatMap(slot => [slot.main, ...slot.actions.values()]).filter(live);
+    const work = Promise.allSettled([
+      ...tracks.map(track => this.halt(track, track.target.actionId === null)),
+      ...[...this.orphans.values()].filter(orphan => !orphan.stopping)
+        .map(orphan => this.stopOrphan(orphan.record.serviceId, orphan.record.runId)),
+    ]).then(() => undefined);
+    if (await within(work, Math.max(0, deadline - Date.now()))) return;
+    for (const track of tracks) if (track.owned) signalProcessGroup(track.owned.pid, 'SIGKILL');
+    // Give finish() a moment to drop records; any left behind are classified as ended next launch.
+    await within(Promise.allSettled(tracks.map(track => track.owned?.ended)).then(() => undefined), 1000);
+  }
+
   /** Orphans awaiting the user's decision; they still count as ours when quitting (A3). */
   orphanRuns(): { serviceId: string; projectId: string; actionId: string | null; runId: string; startedAt: string }[] {
     return [...this.orphans.values()].map(({ record, projectId }) =>
@@ -252,6 +273,8 @@ export class ServiceRunner {
     const planned = await this.ports.prepareRun({ serviceId, actionId, sessionId: this.ports.sessionId });
     if (!planned.ok) return planned;
     const plan = planned.value;
+    // Quit may have been confirmed while the plan was being prepared (KTD8).
+    if (this.quitting) return busy(serviceId, 'quitting', '应用正在退出，不能启动服务。');
     let slot = this.slots.get(serviceId);
     if (!slot) {
       slot = { serviceId, projectId: plan.projectId, main: newTrack(serviceId, null), actions: new Map() };

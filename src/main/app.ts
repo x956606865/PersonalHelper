@@ -5,7 +5,10 @@ import { servicesChannels, servicesOperationNames, SERVICES_CHANGED_CHANNEL } fr
 import { ServicesHost } from './services-host';
 import { resolveUserShell, shellEnvironment } from './service-shell';
 import { randomUUID } from 'node:crypto';
-import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
+import { describeOwned, QuitCoordinator } from './quit-coordinator';
+import { createTray } from './tray';
+import type { Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -55,17 +58,41 @@ function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number)
   return window;
 }
 
-app.on('before-quit', (event) => {
-  event.preventDefault();
-  if (closing) return;
-  closing = true;
-  void (async () => {
+let tray: Tray | undefined;
+const quit = new QuitCoordinator({
+  owned: async () => {
+    if (!servicesHost) return [];
+    const names = new Map<string, string>();
+    const owned = await servicesHost.ownedSummary();
+    for (const { projectId } of owned) if (!names.has(projectId) && core) {
+      const project = await core.request('projects.get', { id: projectId });
+      names.set(projectId, project.ok && 'name' in project.value ? String(project.value.name) : '未知项目');
+    }
+    return owned.map(item => ({ projectName: names.get(item.projectId) ?? '未知项目', name: item.name, orphan: item.orphan }));
+  },
+  confirm: async owned => {
+    const parent = BrowserWindow.getFocusedWindow() ?? [...windows.keys()].find(window => !window.isDestroyed() && window.isVisible());
+    const options = { type: 'warning' as const, message: `仍有 ${owned.length} 个由 reiPanel 启动的进程在运行`,
+      detail: `${describeOwned(owned)}\n\n退出前会停止这些进程。`, buttons: ['停止并退出', '取消'], defaultId: 0, cancelId: 1 };
+    const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    return response === 0;
+  },
+  setQuitting: quitting => servicesHost?.runner.setQuitting(quitting),
+  stopAll: async deadlineMs => { await servicesHost?.runner.stopAll(deadlineMs); },
+  close: async () => {
+    closing = true;
+    tray?.destroy();
     if (notesHost) await notesHost.close();
     if (envHost) await envHost.close();
     servicesHost?.close();
     if (core && !await core.close()) exitCode = 1;
-    app.exit(exitCode);
-  })().catch((error) => { console.error(error); app.exit(1); });
+    return exitCode;
+  },
+  exit: code => app.exit(code),
+});
+app.on('before-quit', (event) => {
+  event.preventDefault();
+  void quit.request();
 });
 
 async function createWindow(role: 'driver' | 'observer'): Promise<void> {
@@ -202,6 +229,19 @@ if (!app.requestSingleInstanceLock()) {
           properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'] });
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
+    });
+    // Electron's docs pass an event whose preventDefault() delays shutdown; its typings omit the parameter.
+    powerMonitor.on('shutdown', ((event?: Electron.Event) => {
+      event?.preventDefault(); quit.markSystemShutdown(); app.quit();
+    }) as () => void);
+    if (!smokeRun) tray = createTray({
+      show: () => {
+        const window = [...windows.keys()].find(item => !item.isDestroyed());
+        if (!window) { void createWindow('driver'); return; }
+        if (window.isMinimized()) window.restore();
+        window.show(); window.focus();
+      },
+      quit: () => app.quit(),
     });
     // A1: one prompt per launch when an earlier crash left recognizable service processes behind.
     void servicesHost.initialize().then(async () => {

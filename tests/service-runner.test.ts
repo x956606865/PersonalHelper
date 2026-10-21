@@ -165,3 +165,25 @@ test('stop commands, restarts and custom actions keep separate runs and logs', a
   const quitting = error(await runner.start(api.id));
   assert.deepEqual([quitting.code, 'reason' in quitting && quitting.reason], ['SERVICE_BUSY', 'quitting']);
 });
+
+test('stopAll stops services, actions and stubborn groups within one deadline and refuses later starts', async (t) => {
+  const { runner, service, state, logText } = setup(t);
+  const plain = service('sleep 300', { stopCommand: 'echo stop-command-ran', actions: [{ name: 'watch', command: 'sleep 300' }] });
+  const stubborn = service("trap '' TERM; echo ready; while true; do sleep 0.1; done");
+  take(await runner.start(plain.id));
+  take(await runner.runAction(plain.id, plain.actions[0]!.id));
+  take(await runner.start(stubborn.id));
+  await waitFor(() => logText(stubborn.id).includes('stdout:ready'), 'trap installed');
+  const pids = runner.liveRuns().length;
+  assert.equal(pids, 3);
+  const groups = [state(plain.id), state(stubborn.id)].map(run => run.state === 'running' ? run.pid : 0);
+  const begin = Date.now();
+  // The deadline is shorter than SIGTERM's grace period, so the stubborn group is SIGKILLed at the deadline.
+  await runner.stopAll(timings.termMs / 2);
+  assert.ok(Date.now() - begin < timings.termMs + 1500, 'stopAll overran its deadline');
+  for (const pgid of groups) assert.equal(processGroupAlive(pgid), false);
+  assert.deepEqual(runner.liveRuns(), []);
+  assert.ok(logText(plain.id).includes('stdout:stop-command-ran'));
+  const refused = error(await runner.start(plain.id));
+  assert.ok(refused.code === 'SERVICE_BUSY' && 'reason' in refused && refused.reason === 'quitting');
+});

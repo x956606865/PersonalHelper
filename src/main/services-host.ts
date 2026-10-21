@@ -75,13 +75,25 @@ export class ServicesHost {
   /** Names and start times for the one startup prompt about orphans (A1). */
   async orphanSummary(): Promise<{ serviceId: string; runId: string; name: string; startedAt: string }[]> {
     const summary = [];
-    for (const orphan of this.runner.orphanRuns()) {
-      const service = await this.core<ServiceDefinition>('services.get', { serviceId: orphan.serviceId });
-      const action = service.ok && orphan.actionId ? service.value.actions.find(item => item.id === orphan.actionId) : undefined;
-      const name = service.ok ? (action ? `${service.value.name} · ${action.name}` : service.value.name) : '未知服务';
-      summary.push({ serviceId: orphan.serviceId, runId: orphan.runId, name, startedAt: orphan.startedAt });
-    }
+    for (const orphan of this.runner.orphanRuns())
+      summary.push({ serviceId: orphan.serviceId, runId: orphan.runId, name: await this.label(orphan.serviceId, orphan.actionId), startedAt: orphan.startedAt });
     return summary;
+  }
+
+  /** Everything the quit confirmation must list (SERVICE-R35, A3), read at the moment quitting starts. */
+  async ownedSummary(): Promise<{ projectId: string; name: string; orphan: boolean }[]> {
+    const runs = [...this.runner.liveRuns().map(run => ({ ...run, orphan: false })), ...this.runner.orphanRuns().map(run => ({ ...run, orphan: true }))];
+    const summary = [];
+    for (const run of runs) summary.push({ projectId: run.projectId, name: await this.label(run.serviceId, run.actionId), orphan: run.orphan });
+    return summary;
+  }
+
+  private async label(serviceId: string, actionId: string | null): Promise<string> {
+    const cached = this.definitions.get(serviceId);
+    const service = cached ? { ok: true as const, value: cached } : await this.core<ServiceDefinition>('services.get', { serviceId });
+    if (!service.ok) return '未知服务';
+    const action = actionId ? service.value.actions.find(item => item.id === actionId) : undefined;
+    return action ? `${service.value.name} · ${action.name}` : service.value.name;
   }
 
   close(): void {
