@@ -1,7 +1,10 @@
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { EnvHost } from './env-host';
-import { SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
+import { servicesChannels, servicesOperationNames, SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
+import { ServicesHost } from './services-host';
+import { resolveUserShell, shellEnvironment } from './service-shell';
+import { randomUUID } from 'node:crypto';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -40,6 +43,7 @@ const trustedURL = pathToFileURL(htmlPath).href;
 let core: TaskCore | undefined;
 let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
+let servicesHost: ServicesHost | undefined;
 let closing = false;
 let exitCode = 0;
 let loseNextEnvCommitReply = false;
@@ -58,6 +62,7 @@ app.on('before-quit', (event) => {
   void (async () => {
     if (notesHost) await notesHost.close();
     if (envHost) await envHost.close();
+    servicesHost?.close();
     if (core && !await core.close()) exitCode = 1;
     app.exit(exitCode);
   })().catch((error) => { console.error(error); app.exit(1); });
@@ -80,7 +85,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
-  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); windows.delete(window); });
+  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); servicesHost?.releaseWindow(window.id); windows.delete(window); });
   window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
 }
@@ -181,6 +186,27 @@ if (!app.requestSingleInstanceLock()) {
           throw new Error('Synthetic lost env commit response');
         }
         return result;
+      });
+    }
+    const trusted = (window: BrowserWindow) => !window.isDestroyed() && window.webContents.getURL() === trustedURL;
+    servicesHost = new ServicesHost({
+      request: (operation, input) => core!.request(operation, input),
+      isWindowAlive: id => !closing && Boolean(findWindow(id)),
+      anyWindowVisible: () => [...windows.keys()].some(window => !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
+      send: (id, channel, payload) => { const window = findWindow(id); if (window && trusted(window)) window.webContents.send(channel, payload); },
+      broadcast: (channel, payload) => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload); },
+      sessionId: randomUUID(), shell: () => resolveUserShell(), environment: shell => shellEnvironment(process.env, shell),
+      chooseDirectory: async id => {
+        const window = findWindow(id); if (!window) return null;
+        const selected = await dialog.showOpenDialog(window, { title: '选择服务运行目录',
+          properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'] });
+        return selected.canceled ? null : selected.filePaths[0] ?? null;
+      },
+    });
+    for (const operation of servicesOperationNames) {
+      ipcMain.handle(servicesChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return servicesHost!.request(window.id, operation, args[0]);
       });
     }
     let smokeExportCount = 0;

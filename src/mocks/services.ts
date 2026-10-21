@@ -1,0 +1,228 @@
+import type { z } from 'zod';
+import { success, validate } from '../contracts/result';
+import type { Result, TaskError } from '../contracts/result';
+import * as services from '../contracts/services';
+import type { ServiceDefinition, ServiceLogBatch, ServiceLogEntry, ServiceLogTarget, ServiceRunState, ServiceRuntime,
+  ServicesChanged, ServiceRuntimeChanged, ServicesClient } from '../contracts/services';
+
+/**
+ * Browser-only stand-in: no process is spawned and every log line is synthetic. Running services report
+ * their ports as listening so UI states can be exercised; this proves nothing about real processes.
+ */
+export interface MockServicesOptions {
+  getProject: (id: string) => Result<{ status: 'active' | 'archived' }>;
+  /** Directory dialog answers in order; null or an empty queue models cancellation. */
+  directories?: readonly (string | null)[];
+  /** How long a custom action keeps running before exiting with code 0. */
+  actionMs?: number;
+  now?: () => string;
+}
+interface MockLog { runId: string; entries: ServiceLogEntry[]; nextSeq: number }
+interface MockTrack { state: ServiceRunState; log: MockLog | null; timer?: ReturnType<typeof setTimeout> }
+type Event = ServicesChanged | ServiceRuntimeChanged;
+
+const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
+const rejected = { writeOutcome: 'not_committed' as const };
+const notFound = <T>(serviceId: string): Result<T> => reject({ ...rejected, code: 'SERVICE_NOT_FOUND', serviceId, message: '服务不存在。' });
+const busy = <T>(serviceId: string, reason: 'running' | 'action_running', message: string): Result<T> =>
+  reject({ ...rejected, code: 'SERVICE_BUSY', serviceId, reason, message });
+const live = (track: MockTrack | undefined) => track?.state.state === 'running';
+
+export function createMockServicesWorkspace(options: MockServicesOptions) {
+  const now = options.now ?? (() => new Date().toISOString());
+  const definitions = new Map<string, ServiceDefinition>();
+  const mains = new Map<string, MockTrack>(), actions = new Map<string, Map<string, MockTrack>>();
+  const directories = [...options.directories ?? []];
+  const listeners = new Set<(event: Event) => void>();
+  const logListeners = new Set<{ target: ServiceLogTarget; listener: (batch: ServiceLogBatch) => void; subscriptionId: string }>();
+  let pid = 40000;
+
+  const emit = (event: Event) => { for (const listener of [...listeners]) try { listener(structuredClone(event)); } catch {} };
+  const ordered = (projectId: string) => [...definitions.values()].filter(item => item.projectId === projectId)
+    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  const main = (serviceId: string) => { let track = mains.get(serviceId); if (!track) mains.set(serviceId, track = { state: { state: 'idle' }, log: null }); return track; };
+  const actionTracks = (serviceId: string) => { let map = actions.get(serviceId); if (!map) actions.set(serviceId, map = new Map()); return map; };
+  function runtime(definition: ServiceDefinition): ServiceRuntime {
+    const running = live(mains.get(definition.id));
+    return { serviceId: definition.id, projectId: definition.projectId, run: structuredClone(main(definition.id).state),
+      actions: [...actionTracks(definition.id)].flatMap(([actionId, { state }]) => state.state === 'idle' ? [] : [{ actionId, run: structuredClone(state) }]),
+      orphans: [], ports: definition.ports.map(port => ({ port, state: running ? 'listening' : 'not_listening', checkedAt: now() })) };
+  }
+  const changed = (definition: ServiceDefinition) => emit({ type: 'services.runtime', runtime: runtime(definition) });
+  function log(target: ServiceLogTarget, track: MockTrack, lines: [ServiceLogEntry['stream'], string][], reset = false): void {
+    if (reset || !track.log) track.log = { runId: crypto.randomUUID(), entries: [], nextSeq: 1 };
+    const current = track.log;
+    const entries = lines.map(([stream, text]) => ({ seq: current.nextSeq++, stream, text, lineTruncated: false }));
+    current.entries.push(...entries);
+    for (const item of logListeners) if (item.target.serviceId === target.serviceId && item.target.actionId === target.actionId)
+      try { item.listener({ type: 'services.log', subscriptionId: item.subscriptionId, runId: current.runId, reset, entries: structuredClone(entries) }); } catch {}
+  }
+  function startable(definition: ServiceDefinition): Result<null> {
+    const project = options.getProject(definition.projectId); if (!project.ok) return project;
+    return project.value.status === 'archived' ? reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId: definition.id,
+      message: '项目已归档，不能启动其中的服务。' }) : success(null);
+  }
+  function stopTrack(definition: ServiceDefinition, track: MockTrack, target: ServiceLogTarget, useStopCommand: boolean): void {
+    if (track.state.state !== 'running') return;
+    clearTimeout(track.timer);
+    if (useStopCommand && definition.stopCommand) log(target, track, [['stdout', `[mock] $ ${definition.stopCommand}`]]);
+    log(target, track, [['stdout', '[mock] stopped']]);
+    track.state = { state: 'stopped', runId: track.state.runId, startedAt: track.state.startedAt, endedAt: now() };
+  }
+  function startTrack(definition: ServiceDefinition, track: MockTrack, target: ServiceLogTarget, command: string): void {
+    log(target, track, [['stdout', `[mock] $ ${command}`]], true);
+    track.state = { state: 'running', runId: track.log!.runId, pid: pid++, startedAt: now() };
+  }
+
+  function createClient(): ServicesClient {
+    const selections = new Map<string, string>();
+    const call = async <S extends z.ZodType, T>(schema: S, input: unknown, work: (value: z.output<S>) => Result<T>): Promise<Result<T>> => {
+      await Promise.resolve();
+      const parsed = validate(schema, input); if (!parsed.ok) return parsed;
+      return structuredClone(work(parsed.value as z.output<S>));
+    };
+    const withService = <S extends z.ZodType>(schema: S, work: (value: z.output<S>, definition: ServiceDefinition) => Result<ServiceRuntime>) =>
+      (input: unknown): Promise<Result<ServiceRuntime>> => call(schema, input, (value): Result<ServiceRuntime> => {
+        const definition = definitions.get((value as { serviceId: string }).serviceId);
+        return definition ? work(value, definition) : notFound((value as { serviceId: string }).serviceId);
+      });
+    const directoryOf = (selectionId: string): string | null => {
+      const directory = selections.get(selectionId) ?? null; selections.delete(selectionId); return directory;
+    };
+    const expired = <T>(): Result<T> => reject({ ...rejected, code: 'SELECTION_EXPIRED', message: '请在当前窗口重新选择运行目录。' });
+    const claimed = (serviceId: string, list: readonly services.ServiceAction[]) => list.some(action =>
+      [...definitions.values()].some(other => other.id !== serviceId && other.actions.some(item => item.id === action.id)));
+    const invalidActions = <T>(): Result<T> => reject({ ...rejected, code: 'VALIDATION_ERROR', message: '请检查输入内容。',
+      issues: [{ field: 'actions', message: '操作 ID 已属于其他服务。' }] });
+
+    return {
+      list: input => call(services.listServicesSchema, input, value => {
+        const project = options.getProject(value.projectId); if (!project.ok) return project;
+        return success(ordered(value.projectId));
+      }),
+      chooseDirectory: () => call(services.serviceRefSchema.partial(), {}, (): Result<services.ServiceDirectorySelection> => {
+        const directory = directories.shift() ?? null;
+        if (!directory) return success({ canceled: true, selectionId: null, displayPath: null });
+        selections.clear();
+        const selectionId = crypto.randomUUID(); selections.set(selectionId, directory);
+        return success({ canceled: false, selectionId, displayPath: directory });
+      }),
+      create: input => call(services.createServiceSchema, input, value => {
+        if (definitions.has(value.id)) return reject({ ...rejected, code: 'SERVICE_ALREADY_EXISTS', serviceId: value.id, message: '服务 ID 已存在。' });
+        const project = options.getProject(value.projectId); if (!project.ok) return project;
+        if (claimed(value.id, value.actions)) return invalidActions();
+        const directory = directoryOf(value.directorySelectionId); if (!directory) return expired();
+        const { directorySelectionId: _selection, ...fields } = value;
+        const definition: ServiceDefinition = { ...fields, directory, position: ordered(value.projectId).length
+          ? Math.max(...ordered(value.projectId).map(item => item.position)) + 1 : 0, revision: 1 };
+        definitions.set(definition.id, definition);
+        emit({ type: 'services.changed', projectId: definition.projectId, serviceId: definition.id, reason: 'created' });
+        return success(definition);
+      }),
+      update: input => call(services.updateServiceSchema, input, ({ id, expectedRevision, changes }) => {
+        const current = definitions.get(id); if (!current) return notFound(id);
+        if (current.revision !== expectedRevision) return reject({ ...rejected, code: 'SERVICE_CONFLICT', serviceId: id, expectedRevision,
+          currentRevision: current.revision, message: '服务配置已发生变化，请重新读取。' });
+        const { directorySelectionId, ...rest } = changes;
+        let directory = current.directory;
+        if (directorySelectionId !== undefined) { const chosen = directoryOf(directorySelectionId); if (!chosen) return expired(); directory = chosen; }
+        const next: ServiceDefinition = { ...current, ...Object.fromEntries(Object.entries(rest).filter(([, item]) => item !== undefined)), directory };
+        if (JSON.stringify(next) === JSON.stringify(current)) return success(current);
+        if (claimed(id, next.actions)) return invalidActions();
+        const kept = new Set(next.actions.map(action => action.id));
+        if ([...actionTracks(id)].some(([actionId, track]) => live(track) && !kept.has(actionId)))
+          return busy(id, 'action_running', '自定义操作仍在运行，请先停止后再删除。');
+        const saved = { ...next, revision: current.revision + 1 };
+        definitions.set(id, saved);
+        emit({ type: 'services.changed', projectId: saved.projectId, serviceId: id, reason: 'updated' });
+        return success(saved);
+      }),
+      delete: input => call(services.deleteServiceSchema, input, ({ id, expectedRevision }) => {
+        const current = definitions.get(id); if (!current) return notFound(id);
+        if (current.revision !== expectedRevision) return reject({ ...rejected, code: 'SERVICE_CONFLICT', serviceId: id, expectedRevision,
+          currentRevision: current.revision, message: '服务配置已发生变化，请重新读取。' });
+        if (live(mains.get(id))) return busy(id, 'running', '服务仍在运行，请先停止后再删除。');
+        if ([...actionTracks(id).values()].some(live)) return busy(id, 'action_running', '自定义操作仍在运行，请先停止后再删除。');
+        definitions.delete(id); mains.delete(id); actions.delete(id);
+        emit({ type: 'services.changed', projectId: current.projectId, serviceId: id, reason: 'deleted' });
+        return success({ id, projectId: current.projectId });
+      }),
+      reorder: input => call(services.reorderServicesSchema, input, ({ projectId, services: order }) => {
+        const project = options.getProject(projectId); if (!project.ok) return project;
+        const rows = ordered(projectId);
+        if (rows.length !== order.length || order.some(item => definitions.get(item.id)?.projectId !== projectId
+          || definitions.get(item.id)?.revision !== item.expectedRevision))
+          return reject({ ...rejected, code: 'SERVICE_ORDER_CONFLICT', projectId, message: '服务列表已发生变化，请重新读取后排序。' });
+        if (order.every((item, index) => rows[index]!.id === item.id)) return success(rows);
+        order.forEach((item, position) => { const current = definitions.get(item.id)!; definitions.set(item.id, { ...current, position, revision: current.revision + 1 }); });
+        emit({ type: 'services.changed', projectId, serviceId: null, reason: 'reordered' });
+        return success(ordered(projectId));
+      }),
+      getRuntime: input => call(services.listServicesSchema, input, value => {
+        const project = options.getProject(value.projectId); if (!project.ok) return project;
+        return success(ordered(value.projectId).map(runtime));
+      }),
+      start: withService(services.serviceRefSchema, (_value, definition) => {
+        const allowed = startable(definition); if (!allowed.ok) return allowed;
+        if (live(mains.get(definition.id))) return busy(definition.id, 'running', '服务已在运行。');
+        startTrack(definition, main(definition.id), { serviceId: definition.id, actionId: null }, definition.startCommand);
+        changed(definition); return success(runtime(definition));
+      }),
+      stop: withService(services.serviceRefSchema, (_value, definition) => {
+        if (!live(mains.get(definition.id))) return reject({ ...rejected, code: 'SERVICE_NOT_RUNNING', serviceId: definition.id, message: '没有正在运行的进程。' });
+        stopTrack(definition, main(definition.id), { serviceId: definition.id, actionId: null }, true);
+        changed(definition); return success(runtime(definition));
+      }),
+      restart: withService(services.serviceRefSchema, (_value, definition) => {
+        const allowed = startable(definition); if (!allowed.ok) return allowed;
+        const target = { serviceId: definition.id, actionId: null };
+        stopTrack(definition, main(definition.id), target, true);
+        startTrack(definition, main(definition.id), target, definition.startCommand);
+        changed(definition); return success(runtime(definition));
+      }),
+      runAction: withService(services.serviceActionRefSchema, ({ actionId }, definition) => {
+        const allowed = startable(definition); if (!allowed.ok) return allowed;
+        const action = definition.actions.find(item => item.id === actionId);
+        if (!action) return reject({ ...rejected, code: 'SERVICE_ACTION_NOT_FOUND', serviceId: definition.id, actionId, message: '自定义操作不存在。' });
+        const tracks = actionTracks(definition.id);
+        if ([...tracks.values()].some(live)) return busy(definition.id, 'action_running', '已有自定义操作正在运行。');
+        let track = tracks.get(actionId); if (!track) tracks.set(actionId, track = { state: { state: 'idle' }, log: null });
+        const target = { serviceId: definition.id, actionId }, current = track;
+        startTrack(definition, current, target, action.command);
+        current.timer = setTimeout(() => {
+          if (current.state.state !== 'running') return;
+          log(target, current, [['stdout', '[mock] done']]);
+          current.state = { state: 'exited', runId: current.state.runId, startedAt: current.state.startedAt, endedAt: now(), exitCode: 0, signal: null };
+          changed(definition);
+        }, options.actionMs ?? 0);
+        changed(definition); return success(runtime(definition));
+      }),
+      abortAction: withService(services.serviceActionRefSchema, ({ actionId }, definition) => {
+        const track = actionTracks(definition.id).get(actionId);
+        if (!track || !live(track)) return reject({ ...rejected, code: 'SERVICE_NOT_RUNNING', serviceId: definition.id, message: '没有正在运行的进程。' });
+        stopTrack(definition, track, { serviceId: definition.id, actionId }, false);
+        changed(definition); return success(runtime(definition));
+      }),
+      stopOrphan: input => call(services.serviceOrphanRefSchema, input, value => reject({ ...rejected, code: 'SERVICE_ORPHAN_NOT_FOUND',
+        serviceId: value.serviceId, runId: value.runId, message: '没有这条遗留进程记录。' })),
+      releaseOrphan: input => call(services.serviceOrphanRefSchema, input, value => reject({ ...rejected, code: 'SERVICE_ORPHAN_NOT_FOUND',
+        serviceId: value.serviceId, runId: value.runId, message: '没有这条遗留进程记录。' })),
+      async openLog(input, listener) {
+        const parsed = await call(services.serviceLogTargetSchema, input, value => success(value));
+        if (!parsed.ok) return parsed;
+        const target = parsed.value;
+        const track = target.actionId === null ? mains.get(target.serviceId) : actions.get(target.serviceId)?.get(target.actionId);
+        const item = { target, listener, subscriptionId: crypto.randomUUID() };
+        logListeners.add(item);
+        return success({ snapshot: track?.log ? { runId: track.log.runId, entries: structuredClone(track.log.entries), truncated: false } : null,
+          close: async () => { logListeners.delete(item); } });
+      },
+      watchStatus: async input => {
+        const parsed = await call(services.watchServiceStatusSchema, input, value => success(value));
+        return parsed.ok ? success({ close: async () => {} }) : parsed;
+      },
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+  }
+  return { createClient, queueDirectory: (directory: string | null) => { directories.push(directory); } };
+}

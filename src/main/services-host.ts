@@ -1,0 +1,265 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { success } from '../contracts/result';
+import type { Result } from '../contracts/result';
+import * as services from '../contracts/services';
+import type { ServiceDefinition, ServiceLogEntry, ServiceLogTarget, ServicePortStatus, ServiceRuntime } from '../contracts/services';
+import { interruptedServices, interruptedServicesCore, parseServicesCoreReply, SERVICES_CHANGED_CHANNEL, SERVICES_LOG_CHANNEL,
+  validateServicesInput } from '../contracts/services-wire';
+import type { ServicesCoreOperation, ServicesWireOperation, ServicesWireValue } from '../contracts/services-wire';
+import { ServiceRunner } from './service-runner';
+import type { ServiceTimings } from './service-runner';
+import { checkPort } from './service-ports';
+
+export const SERVICE_STATUS_INTERVAL_MS = 5000;
+export const SERVICE_LOG_BATCH_MS = 50;
+
+export interface ServicesHostPorts {
+  request(operation: ServicesCoreOperation, input: unknown): Promise<unknown>;
+  chooseDirectory(windowId: number): Promise<string | null>;
+  isWindowAlive(windowId: number): boolean;
+  /** SERVICE-R32: port checks pause while every window is hidden. */
+  anyWindowVisible(): boolean;
+  send(windowId: number, channel: string, payload: unknown): void;
+  broadcast(channel: string, payload: unknown): void;
+  sessionId: string;
+  shell(): string | null;
+  environment(shell: string): NodeJS.ProcessEnv;
+  checkPort?(port: number): Promise<ServicePortStatus['state']>;
+  now?(): string;
+  timings?: Partial<ServiceTimings> & { statusIntervalMs?: number; logBatchMs?: number };
+}
+interface LogSubscription {
+  windowId: number; target: ServiceLogTarget;
+  pending: { runId: string; reset: boolean; entries: ServiceLogEntry[] } | null; timer: NodeJS.Timeout | undefined;
+}
+
+const unavailable = <T>(): Result<T> =>
+  ({ ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '窗口已关闭或服务核心暂不可用。' } });
+const expired = <T>(): Result<T> =>
+  ({ ok: false, error: { code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请在当前窗口重新选择运行目录。' } });
+const sameStates = (a: readonly ServicePortStatus[], b: readonly ServicePortStatus[]) =>
+  a.length === b.length && a.every((item, index) => item.port === b[index]!.port && item.state === b[index]!.state);
+
+/** IPC boundary for services: window capabilities, definition cache, port checks and log fan-out around one ServiceRunner. */
+export class ServicesHost {
+  readonly runner: ServiceRunner;
+  private closing = false;
+  private readonly now: () => string;
+  private readonly definitions = new Map<string, ServiceDefinition>();
+  private readonly statuses = new Map<string, ServicePortStatus[]>();
+  private readonly selections = new Map<string, { windowId: number; directory: string }>();
+  private readonly subscriptions = new Map<string, LogSubscription>();
+  private readonly watches = new Map<string, { windowId: number; projectId: string }>();
+  private timer: NodeJS.Timeout | undefined;
+  private ticking = false;
+
+  constructor(private readonly ports: ServicesHostPorts) {
+    this.now = ports.now ?? (() => new Date().toISOString());
+    this.runner = new ServiceRunner({
+      sessionId: ports.sessionId, timings: ports.timings, shell: ports.shell, environment: ports.environment,
+      now: this.now, newId: randomUUID,
+      prepareRun: input => this.core('services.prepareRun', input),
+      recordRun: run => this.core('services.recordRun', run),
+      deleteRun: runId => this.core('services.deleteRun', { runId }),
+      onRuntime: (serviceId, projectId) => this.announce(serviceId, projectId),
+      onLog: (target, runId, entries, reset) => this.fanOut(target, runId, entries, reset),
+    });
+  }
+
+  close(): void {
+    this.closing = true;
+    clearInterval(this.timer); this.timer = undefined;
+    for (const subscription of this.subscriptions.values()) clearTimeout(subscription.timer);
+    this.subscriptions.clear(); this.watches.clear(); this.selections.clear();
+  }
+
+  releaseWindow(windowId: number): void {
+    for (const [id, selection] of this.selections) if (selection.windowId === windowId) this.selections.delete(id);
+    for (const [id, subscription] of this.subscriptions)
+      if (subscription.windowId === windowId) { clearTimeout(subscription.timer); this.subscriptions.delete(id); }
+    for (const [id, watch] of this.watches) if (watch.windowId === windowId) this.watches.delete(id);
+    this.schedule();
+  }
+
+  async request(windowId: number, operation: ServicesWireOperation, input: unknown): Promise<Result<ServicesWireValue>> {
+    const validated = validateServicesInput(operation, input); if (!validated.ok) return validated;
+    if (this.closing || !this.ports.isWindowAlive(windowId)) return unavailable();
+    const value = structuredClone(validated.value) as Record<string, unknown>;
+    try { return await this.handle(windowId, operation, value); }
+    catch (error) { console.error('Service request failed:', error); return interruptedServices(operation); }
+  }
+
+  private async handle(windowId: number, operation: ServicesWireOperation, value: Record<string, unknown>): Promise<Result<ServicesWireValue>> {
+    switch (operation) {
+      case 'services.chooseDirectory': return this.chooseDirectory(windowId);
+      case 'services.list': return this.refresh(value.projectId as string);
+      case 'services.create': {
+        const { directorySelectionId, ...rest } = value;
+        const directory = this.consume(windowId, directorySelectionId as string); if (!directory) return expired();
+        return this.remember(await this.core('services.create', { ...rest, directory }));
+      }
+      case 'services.update': {
+        const { directorySelectionId, ...changes } = value.changes as Record<string, unknown>;
+        let directory: string | null = null;
+        if (directorySelectionId !== undefined) { directory = this.consume(windowId, directorySelectionId as string); if (!directory) return expired(); }
+        return this.remember(await this.core('services.update', { ...value, changes: directory ? { ...changes, directory } : changes }));
+      }
+      case 'services.delete': {
+        const deleted = await this.core<{ id: string; projectId: string }>('services.delete', value);
+        if (deleted.ok) { this.definitions.delete(deleted.value.id); this.statuses.delete(deleted.value.id); }
+        return deleted;
+      }
+      case 'services.reorder': {
+        const reordered = await this.core<ServiceDefinition[]>('services.reorder', value);
+        if (reordered.ok) for (const definition of reordered.value) this.definitions.set(definition.id, definition);
+        return reordered;
+      }
+      case 'services.getRuntime': {
+        const listed = await this.refresh(value.projectId as string); if (!listed.ok) return listed;
+        return success(listed.value.map(definition => this.complete(definition)));
+      }
+      case 'services.start': return this.operate(await this.runner.start(value.serviceId as string));
+      case 'services.stop': return this.operate(await this.runner.stop(value.serviceId as string));
+      case 'services.restart': return this.operate(await this.runner.restart(value.serviceId as string));
+      case 'services.runAction': return this.operate(await this.runner.runAction(value.serviceId as string, value.actionId as string));
+      case 'services.abortAction': return this.operate(await this.runner.abortAction(value.serviceId as string, value.actionId as string));
+      case 'services.stopOrphan':
+      case 'services.releaseOrphan':
+        return { ok: false, error: { code: 'SERVICE_ORPHAN_NOT_FOUND', writeOutcome: 'not_committed',
+          serviceId: value.serviceId as string, runId: value.runId as string, message: '没有这条遗留进程记录。' } };
+      case 'services.subscribeLog': {
+        // Registering and snapshotting in the same tick means no batch can fall between them.
+        const target = services.serviceLogTargetSchema.parse(value), subscriptionId = randomUUID();
+        this.subscriptions.set(subscriptionId, { windowId, target, pending: null, timer: undefined });
+        return success({ subscriptionId, target, snapshot: this.runner.logSnapshot(target) });
+      }
+      case 'services.unsubscribeLog': {
+        const subscriptionId = value.subscriptionId as string, subscription = this.subscriptions.get(subscriptionId);
+        if (subscription?.windowId === windowId) { clearTimeout(subscription.timer); this.subscriptions.delete(subscriptionId); }
+        return success({ subscriptionId });
+      }
+      case 'services.watchStatus': {
+        const watchId = randomUUID();
+        this.watches.set(watchId, { windowId, projectId: value.projectId as string });
+        this.schedule();
+        void this.checkProject(value.projectId as string);
+        return success({ watchId });
+      }
+      case 'services.unwatchStatus': {
+        const watchId = value.watchId as string;
+        if (this.watches.get(watchId)?.windowId === windowId) this.watches.delete(watchId);
+        this.schedule();
+        return success({ watchId });
+      }
+    }
+  }
+
+  private async core<T>(operation: ServicesCoreOperation, input: unknown): Promise<Result<T>> {
+    try {
+      return (parseServicesCoreReply(operation, await this.ports.request(operation, structuredClone(input)), input)
+        ?? interruptedServicesCore(operation)) as Result<T>;
+    } catch { return interruptedServicesCore(operation); }
+  }
+
+  private async chooseDirectory(windowId: number): Promise<Result<services.ServiceDirectorySelection>> {
+    let directory: string | null;
+    try { directory = await this.ports.chooseDirectory(windowId); }
+    catch { return { ok: false, error: { code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '目录选择器不可用。' } }; }
+    if (!directory || !path.isAbsolute(directory) || this.closing || !this.ports.isWindowAlive(windowId))
+      return success({ canceled: true, selectionId: null, displayPath: null });
+    for (const [id, selection] of this.selections) if (selection.windowId === windowId) this.selections.delete(id);
+    const selectionId = randomUUID();
+    this.selections.set(selectionId, { windowId, directory });
+    return success({ canceled: false, selectionId, displayPath: directory });
+  }
+
+  /** Selections are single use and bound to the window that opened the dialog. */
+  private consume(windowId: number, selectionId: string): string | null {
+    const selection = this.selections.get(selectionId);
+    if (!selection || selection.windowId !== windowId) return null;
+    this.selections.delete(selectionId);
+    return selection.directory;
+  }
+
+  private remember(result: Result<ServiceDefinition>): Result<ServiceDefinition> {
+    if (result.ok) this.definitions.set(result.value.id, result.value);
+    return result;
+  }
+
+  private async refresh(projectId: string): Promise<Result<ServiceDefinition[]>> {
+    const listed = await this.core<ServiceDefinition[]>('services.list', { projectId });
+    if (!listed.ok) return listed;
+    const ids = new Set(listed.value.map(definition => definition.id));
+    for (const [id, definition] of this.definitions)
+      if (definition.projectId === projectId && !ids.has(id)) { this.definitions.delete(id); this.statuses.delete(id); }
+    for (const definition of listed.value) this.definitions.set(definition.id, definition);
+    return listed;
+  }
+
+  private complete(definition: ServiceDefinition): ServiceRuntime {
+    const known = this.statuses.get(definition.id) ?? [];
+    return { ...this.runner.runtime(definition.id, definition.projectId),
+      ports: definition.ports.map(port => known.find(item => item.port === port) ?? { port, state: 'unknown', checkedAt: null }) };
+  }
+
+  private async operate(result: Result<ServiceRuntime>): Promise<Result<ServiceRuntime>> {
+    if (!result.ok) return result;
+    let definition = this.definitions.get(result.value.serviceId);
+    if (!definition) { await this.refresh(result.value.projectId); definition = this.definitions.get(result.value.serviceId); }
+    if (!definition) return result;
+    void this.checkService(definition);
+    return success(this.complete(definition));
+  }
+
+  private announce(serviceId: string, projectId: string): void {
+    if (this.closing) return;
+    const definition = this.definitions.get(serviceId);
+    const runtime = definition ? this.complete(definition) : this.runner.runtime(serviceId, projectId);
+    this.ports.broadcast(SERVICES_CHANGED_CHANNEL, { type: 'services.runtime', runtime });
+  }
+
+  private fanOut(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean): void {
+    for (const [subscriptionId, subscription] of this.subscriptions) {
+      if (subscription.target.serviceId !== target.serviceId || subscription.target.actionId !== target.actionId) continue;
+      if (reset) subscription.pending = { runId, reset: true, entries: [...entries] };
+      else if (!subscription.pending) subscription.pending = { runId, reset: false, entries: [...entries] };
+      else if (subscription.pending.runId === runId) subscription.pending.entries.push(...entries);
+      else continue;
+      subscription.timer ??= setTimeout(() => {
+        subscription.timer = undefined;
+        const pending = subscription.pending; subscription.pending = null;
+        if (pending && this.subscriptions.get(subscriptionId) === subscription && this.ports.isWindowAlive(subscription.windowId))
+          this.ports.send(subscription.windowId, SERVICES_LOG_CHANNEL, { type: 'services.log', subscriptionId, ...pending });
+      }, this.ports.timings?.logBatchMs ?? SERVICE_LOG_BATCH_MS);
+    }
+  }
+
+  /** KTD7: poll only while some window watches a project and is visible. */
+  private schedule(): void {
+    if (this.closing || !this.watches.size) { clearInterval(this.timer); this.timer = undefined; return; }
+    this.timer ??= setInterval(() => void this.tick(), this.ports.timings?.statusIntervalMs ?? SERVICE_STATUS_INTERVAL_MS);
+  }
+
+  private async tick(): Promise<void> {
+    if (this.ticking || this.closing || !this.ports.anyWindowVisible()) return;
+    this.ticking = true;
+    try { for (const projectId of new Set([...this.watches.values()].map(watch => watch.projectId))) await this.checkProject(projectId); }
+    finally { this.ticking = false; }
+  }
+
+  private async checkProject(projectId: string): Promise<void> {
+    const listed = await this.refresh(projectId);
+    if (listed.ok) await Promise.all(listed.value.map(definition => this.checkService(definition)));
+  }
+
+  private async checkService(definition: ServiceDefinition): Promise<void> {
+    if (!definition.ports.length || this.closing) return;
+    const check = this.ports.checkPort ?? checkPort;
+    const checked: ServicePortStatus[] = await Promise.all(definition.ports.map(async port => ({
+      port, state: await check(port).catch(() => 'unknown' as const), checkedAt: this.now() })));
+    const previous = this.statuses.get(definition.id) ?? [];
+    this.statuses.set(definition.id, checked);
+    if (!sameStates(previous, checked)) this.announce(definition.id, definition.projectId);
+  }
+}

@@ -23,7 +23,7 @@ export interface ServiceRunnerPorts {
   environment(shell: string): NodeJS.ProcessEnv;
   now(): string;
   newId(): string;
-  onRuntime(serviceId: string): void;
+  onRuntime(serviceId: string, projectId: string): void;
   /** `reset` starts a new run for the target: drop entries of the previous runId. */
   onLog(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean): void;
   timings?: Partial<ServiceTimings>;
@@ -172,9 +172,14 @@ export class ServiceRunner {
     return success(this.runtime(serviceId, slot.projectId));
   }
 
+  private changed(track: Track): void {
+    const slot = this.slots.get(track.target.serviceId);
+    if (slot) this.ports.onRuntime(slot.serviceId, slot.projectId);
+  }
+
   private fail(track: Track, runId: string, reason: Failure, message: string): void {
     track.state = { state: 'start_failed', runId, endedAt: this.ports.now(), reason, message };
-    this.ports.onRuntime(track.target.serviceId);
+    this.changed(track);
   }
 
   private async spawn(track: Track, plan: ServiceRunPlan): Promise<void> {
@@ -191,7 +196,7 @@ export class ServiceRunner {
     const startedAt = this.ports.now(), pid = child.pid;
     const owned = this.own(track, child, { runId, pid, startedAt, directory: plan.directory, stopCommand: plan.stopCommand });
     track.state = { state: 'running', runId, pid, startedAt };
-    this.ports.onRuntime(track.target.serviceId);
+    this.changed(track);
     let settle!: () => void;
     owned.recorded = new Promise(resolve => { settle = resolve; });
     try {
@@ -240,7 +245,7 @@ export class ServiceRunner {
       track.state = { state: 'stopped', runId: owned.runId, startedAt: owned.startedAt, endedAt: this.ports.now() };
     const deleted = await this.ports.deleteRun(owned.runId);
     if (!deleted.ok) console.error('Service run record could not be removed:', deleted.error.code);
-    this.ports.onRuntime(track.target.serviceId);
+    this.changed(track);
   }
 
   private pipe(track: Track, runId: string, child: ShellProcess): void {
@@ -267,7 +272,7 @@ export class ServiceRunner {
     const owned = track.owned; if (!owned) return;
     const { runId, pid, startedAt } = owned;
     track.state = { state: 'stopping', runId, pid, startedAt };
-    this.ports.onRuntime(track.target.serviceId);
+    this.changed(track);
     await owned.recorded;
     if (useStopCommand && owned.stopCommand !== null && track.owned === owned) await this.runStopCommand(track, owned);
     if (!await within(owned.ended, 0)) {
@@ -276,7 +281,7 @@ export class ServiceRunner {
         signalProcessGroup(pid, 'SIGKILL');
         if (!await within(owned.ended, this.timings.killMs)) {
           track.state = { state: 'stop_failed', runId, pid, startedAt };
-          this.ports.onRuntime(track.target.serviceId);
+          this.changed(track);
           return;
         }
       }

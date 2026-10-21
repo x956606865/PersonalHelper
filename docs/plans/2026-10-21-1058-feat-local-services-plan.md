@@ -372,14 +372,16 @@ flowchart TB
 - **2026-10-21 — U3 KTD3 probe:** 在临时 HOME 中用含 `setopt monitor`、横幅输出和 PATH 修改的 `.zshrc` 运行 `/bin/zsh -i -l -c`（stdin 为空、无终端、detached）。结论：无终端时 zsh 报 `can't change option: monitor`，job control 无法开启，管道、`&` 后台作业和子 shell 全部留在组长进程组内；`NO_MONITOR` 前缀和 PPID 兜底均不需要，未实现。`.zshrc` 的 PATH 生效，横幅进入 stdout，警告进入 stderr——用户 rc 的输出会出现在每次运行的日志开头。用户本机真实配置启动约 2.1 秒，stderr 有十余行输出（内容未记录）。bash 的 `-i -l` 只读 profile 文件，`.bashrc` 需要由 profile 引入，写入交接说明。自行脱离进程组的命令（`setsid`、`docker compose up -d` 等守护化）不属于自有进程，需要配置停止命令。
 - **2026-10-21 — U3 runner details:** 停止命令作为不记录的辅助进程运行，退出或超时后对其进程组发 SIGKILL，防止留下无记录进程。读取启动时间失败而进程组仍存活、或运行记录保存失败时，立即 SIGKILL 并报告 `start_failed`／`spawn_failed`，不保留无法识别的进程。启动、停止和重启按服务串行；自定义操作每个服务一把锁。测试直接使用内联 shell 命令，未建 `tests/fixtures/service-scripts/`。另发现：带 command 列的全量 `ps` 输出超过 1 MB（Node `execFileSync` 默认缓冲会报 ENOBUFS），U5 读取快照时必须只取 `pid,pgid,lstart` 并放大缓冲。
 
+- **2026-10-21 — U4 host and client:** `ServicesHost` 持有 `ServiceRunner`，缓存服务定义以合并端口状态；端口检查结果只在状态变化时广播运行态事件（`checkedAt` 变化不单独广播，避免每 5 秒刷屏）。日志按订阅批量推送（50 ms），新实例的第一批带 `reset`；客户端先缓存在订阅回包之前到达的批次，再按订阅 ID、runId 和序号去重补发，保证“先订阅后取快照不丢条目”。共享 Mock 不启动任何进程，运行中的服务把端口报告为监听中，日志全部是 `[mock]` 合成行，仅供界面开发。`stopOrphan`／`releaseOrphan` 在 U5 之前固定返回 `SERVICE_ORPHAN_NOT_FOUND`。**过渡状态：** U6 之前退出应用不会停止服务，运行记录留在库中，下次启动会被 U5 识别为遗留进程。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
 | U1 | 完成，3847138 | 契约、wire、错误码、日志环形缓冲与遗留身份纯函数；typecheck 通过，`test:contracts` 323 项全部通过（新增 9 项） |
 | U2 | 完成，8349f12 | schema 13 及旧库升级／回滚、SQL 约束、ServiceStore（定义 CRUD、排序、运行记录、归档与遗留拦截）、Worker 分发；typecheck 通过，`test:task-schema` 新增 2 项通过，`test:core` 331 项全部通过（新增 3 项），`test:contracts` 323 项通过 |
-| U3 | 完成，未提交 | 用户 shell 解析与环境清理、交互登录 shell 执行、进程组停止状态机（停止命令→SIGTERM→SIGKILL→stop_failed）、重启、自定义操作与中止、运行记录写入；真实子进程测试 4 项（孙进程、组长先退、忽略 SIGTERM、退出码、目录缺失、shell 不支持、日志分离），`test:core` 335 项连续 3 次全部通过且无残留进程 |
-| U4 | 未开始 | — |
+| U3 | 完成，dc0c193 | 用户 shell 解析与环境清理、交互登录 shell 执行、进程组停止状态机（停止命令→SIGTERM→SIGKILL→stop_failed）、重启、自定义操作与中止、运行记录写入；真实子进程测试 4 项（孙进程、组长先退、忽略 SIGTERM、退出码、目录缺失、shell 不支持、日志分离），`test:core` 335 项连续 3 次全部通过且无残留进程 |
+| U4 | 完成，未提交 | 端口检查（真实 IPv4／IPv6 套接字）、`ServicesHost`（目录选择令牌、定义缓存、关注与可见性调度、日志批量推送）、`ServicesClient`、共享 Mock、preload／桥接类型／主进程 IPC 接线；Mock 与真实 host 同一场景结果一致；`test:contracts` 326 项、`test:core` 340 项（连续 2 次）全部通过且无残留进程 |
 | U5 | 未开始 | — |
 | U6 | 未开始 | — |
 | U7 | 未开始 | — |

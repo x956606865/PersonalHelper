@@ -53,12 +53,16 @@ import type { TodaySnapshot } from '../contracts/schedule';
 import { createMockEnvWorkspace } from './env';
 import type { MockEnvOptions } from './env';
 import type { EnvClient } from '../contracts/env';
+import { createMockServicesWorkspace } from './services';
+import type { MockServicesOptions } from './services';
+import type { ServicesClient } from '../contracts/services';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
   projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient;
-  todayOrdering: TodayOrderingClient; env: EnvClient }
+  todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient }
 export interface MockWorkspaceOptions {
   env?: Omit<MockEnvOptions, 'getProject'>;
+  services?: Omit<MockServicesOptions, 'getProject'>;
   holidays?: MockHolidaysOptions;
   initialTasks?: readonly Task[];
   /** Persisted full order including hidden task IDs; only positive revisions represent stored records. */
@@ -480,6 +484,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   }
   const client: WorkspaceClient = {
     env: createMockEnvWorkspace({ ...options.env, getProject: id => findProject(id) }).createClient(),
+    services: createMockServicesWorkspace({ now, ...options.services, getProject: id => findProject(id) }).createClient(),
     holidays: holidays.client,
     todayOrdering: {
       reorder: (input) => call(reorderTodayTasksSchema, input, true, (value, events) => {
