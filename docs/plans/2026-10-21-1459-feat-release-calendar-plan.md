@@ -159,13 +159,15 @@ U1—U2 规则与存储；U3—U4 刷新、生成与展示；U5—U6 接口、�
 
 - **2026-10-21 — U2 storage:** schema 14 用 `ALTER TABLE tasks ADD COLUMN source_json` 给任务加可空来源，并新增 `release_source`（单行）、`release_events`、`release_volumes`；`release_volumes.task_id` 外键 `ON DELETE SET NULL`，`task_generated` 保持 1，从数据层保证删除后不重生。当前 Tasks 契约没有删除任务的操作，测试用 SQL 删除来模拟。任务写入集中在 `TaskStore` 提供的 `ReleaseTaskPort`，由 `ReleaseStore` 在同一事务内调用，任务 SQL 不外泄。Tasks 契约升为 0.7.0，`scheduleTaskSchema` 由任务契约派生，因此日程存储同步读出 `source`；共享 Mock、5 个夹具文件与 5 个测试中的任务字面量补 `source: null`。迁移测试调整：env 与 services 两个迁移测试固定到各自版本（12、13）；recurrence、task-notes、subtasks、today-ordering 四个“迁到最新版本后旧数据不变”的测试，预期任务行多出 `source_json: null`，其余字段仍逐一比对。todo 功能文档中的 Tasks 版本号在 U6 统一更新。
 
+- **2026-10-21 — U3 refresh:** `ReleaseRefresh` 在 Worker 内运行：启动时先做一次日期检查，有地址时刷新一次，之后每 6 小时刷新、每分钟比较本地日期。设置新地址后立即刷新一次（计划未写明，属合理补充，避免用户等 6 小时）；同时中止旧地址的下载，旧下载既不应用也不记成失败。并发刷新共享同一次下载。下载失败只记录失败类型（`http`／`network`／`invalid-data`），日志不含地址；非 `BEGIN:VCALENDAR` 开头的响应（例如登录页）视为 `invalid-data`。新增 Worker 内部操作 `releases.checkDay`，供主进程在唤醒和时区变化时调用（U5 接线）。测试改用注入的 `fetch` 返回真实 `Response` 对象，未启动本地 HTTP 服务器，覆盖相同的流式读取与中止路径。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
 | U1 | 完成，23cf9cf | Releases 契约与 wire、4 个错误码、ICS 解析（折叠、转义、VALUE=DATE、UTC／TZID／浮动时间按日本日期、跳过无 UID／无日期／重复事件）、单话与版本分类、卷键、事件归并（改期、取消、3 次＋48 小时移除、恢复）、卷派生与待办决策；新增 9 项纯函数测试，`test:contracts` 338 项全部通过 |
-| U2 | 完成，未提交 | schema 13→14 升级与回滚（含新增列）、SQL 约束（地址前缀、来源 JSON、外键 SET NULL）、ReleaseStore（来源掩码与冲突、快照归并、首次接入日、同事务生成待办、“作品发售”清单只建一次、改期／完成不改／取消标记与恢复、删除后不重生、失败保留、按卷排除）、Tasks 0.7.0；`test:contracts` 338、`test:task-schema` 7、`test:core` 351 项全部通过 |
-| U3 | 未开始 | — |
+| U2 | 完成，c242308 | schema 13→14 升级与回滚（含新增列）、SQL 约束（地址前缀、来源 JSON、外键 SET NULL）、ReleaseStore（来源掩码与冲突、快照归并、首次接入日、同事务生成待办、“作品发售”清单只建一次、改期／完成不改／取消标记与恢复、删除后不重生、失败保留、按卷排除）、Tasks 0.7.0；`test:contracts` 338、`test:task-schema` 7、`test:core` 351 项全部通过 |
+| U3 | 完成，未提交 | 下载（15 秒超时、10 MB 上限、严格 UTF-8、日历格式检查）、失败保留上次结果、并发共享、换地址时作废旧下载、设置地址后立即刷新、6 小时定时与每分钟跨天检查、关闭停止计时与下载、Worker 分发与生命周期；新增 3 项集成测试，`test:contracts` 338、`test:core` 354 项（连续 2 次）全部通过；日志中不含地址 |
 | U4 | 未开始 | — |
 | U5 | 未开始 | — |
 | U6 | 未开始 | — |

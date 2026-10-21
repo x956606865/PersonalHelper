@@ -71,3 +71,20 @@ export function interruptedReleases(operation: ReleasesOperation): Result<never>
     ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认作品发售数据的保存结果，请重新读取。' } }
     : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '作品发售核心暂不可用。' } };
 }
+
+// Worker-only: main asks for an immediate local-date check after resume or a time-zone change (A6).
+export const releasesCoreOperationSchema = z.enum([...releasesOperationNames, 'releases.checkDay']);
+export type ReleasesCoreOperation = z.infer<typeof releasesCoreOperationSchema>;
+const checkDayResultSchema = z.strictObject({ createdTasks: z.number().int().nonnegative() });
+export type ReleasesCoreValue = ReleasesValue | z.infer<typeof checkDayResultSchema>;
+export function validateReleasesCoreInput(operation: ReleasesCoreOperation, input: unknown): Result<unknown> {
+  return operation === 'releases.checkDay' ? validate(z.strictObject({}), input) : validateReleasesInput(operation, input);
+}
+export function parseReleasesCoreReply(operation: ReleasesCoreOperation, input: unknown, request?: unknown): Result<ReleasesCoreValue> | undefined {
+  if (operation !== 'releases.checkDay') return parseReleasesReply(operation, input, request);
+  const parsed = resultSchema(checkDayResultSchema).safeParse(input);
+  return parsed.success ? parsed.data : undefined;
+}
+export function interruptedReleasesCore(operation: ReleasesCoreOperation): Result<never> {
+  return interruptedReleases(operation === 'releases.checkDay' ? 'releases.refresh' : operation);
+}

@@ -4,6 +4,7 @@ import { EnvCoordinator } from './env-coordinator';
 import { EnvFiles } from './env-files';
 import { TaskStore } from './task-store';
 import { HolidayRefresh } from './holiday-refresh';
+import { ReleaseRefresh } from './release-refresh';
 import { TaskAttachments } from './task-attachments';
 import { AttachmentCoordinator } from './attachment-coordinator';
 import { ProjectContentAttachments } from './project-content-attachments';
@@ -27,11 +28,12 @@ try {
   await files.initialize();
   await env.initialize();
   const holidays = new HolidayRefresh(store.holidays);
+  const releases = new ReleaseRefresh(store.releases);
   let closing = false;
   port.on('message', (raw: unknown) => {
     if (raw && typeof raw === 'object' && Object.keys(raw).length === 1 && 'kind' in raw && raw.kind === 'close') {
       closing = true;
-      void Promise.all([files.drain(), holidays.close(), env.close()]).then(() => {
+      void Promise.all([files.drain(), holidays.close(), env.close(), releases.close()]).then(() => {
         store.close(); port.close();
         // Fetch may retain connection handles after abort. All writes have drained and SQLite is closed.
         process.exit(0);
@@ -44,6 +46,13 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'releases.getSource': return store.releases.getSource(input);
+        case 'releases.setSource': return releases.setSource(input);
+        case 'releases.clearSource': return store.releases.clearSource(input);
+        case 'releases.refresh': return releases.refresh();
+        case 'releases.listVolumes': return store.releases.listVolumes(input);
+        case 'releases.setExcluded': return store.releases.setExcluded(input);
+        case 'releases.checkDay': return releases.checkDay(true) ?? { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '作品发售服务已关闭。' } };
         case 'services.list': return store.services.list(input);
         case 'services.get': return store.services.get(input);
         case 'services.create': return store.services.create(input);
@@ -136,6 +145,7 @@ try {
   });
   port.postMessage({ kind: 'ready', info: { databasePath, schemaVersion: store.schemaVersion,
     sqliteVersion: store.sqliteVersion, threadId, journalMode: 'wal' } });
+  releases.start();
   void holidays.refreshDue(new Date().getFullYear()).catch((error) => { console.error('Holiday startup refresh failed:', error); });
 } catch (error) {
   console.error('Task core initialization failed:', error);
