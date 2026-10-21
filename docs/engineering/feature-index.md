@@ -6,7 +6,7 @@
 
 状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序和 F-E01—F-E05 env 已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.14／schema 12／Env 0.1.0、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[env 报告](env-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
-2026-10-21 起，F-S01—F-S04、F-A03 及 F-A02 菜单栏子集也已实现：应用 0.0.15／schema 13／Services 0.1.0，见[服务交付报告](services-core.md)。随后 F-R02—F-R04 作品发售也已实现：应用 0.0.16／schema 14／Releases 0.1.0、Tasks 0.7.0、Schedule 0.5.0，见[发售交付报告](releases-core.md)；F-R01 通用 RSS 暂缓。
+2026-10-21 起，F-S01—F-S04、F-A03 及 F-A02 菜单栏子集也已实现：应用 0.0.15／schema 13／Services 0.1.0，见[服务交付报告](services-core.md)。随后 F-R02—F-R04 作品发售也已实现：应用 0.0.16／schema 14／Releases 0.1.0、Tasks 0.7.0、Schedule 0.5.0，见[发售交付报告](releases-core.md)；F-R01 通用 RSS 暂缓。F-G01—F-G03 Git 快捷操作也已实现：应用 0.0.17／schema 15／Git 0.1.0，见 [Git 交付报告](git-core.md)。
 
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
@@ -93,13 +93,13 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 ## Git
 
-需求来源：[项目 Git 快捷操作](../modules/git.md)。2026-10-21 已确认 GIT-R1—R14，[实施计划](../plans/2026-10-21-1734-feat-project-git-plan.md)尚未开始实施。
+需求来源：[项目 Git 快捷操作](../modules/git.md)。2026-10-21 已确认 GIT-R1—R14，并按[实施计划](../plans/2026-10-21-1734-feat-project-git-plan.md)交付核心、IPC、共享 Mock、示例与对接文档；项目内 Git 面板未实现。
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-G01 | 项目内登记本机仓库、状态（分支、未提交改动、领先／落后）、凭据与环境、排队与退出等待 | GIT-R1、GIT-R3、GIT-R4、GIT-R13、GIT-R14 | `features/git-repositories.md` |
-| F-G02 | fetch、pull（只快进／分叉时选择）、push（建立上游、无强制推送）、切换分支 | GIT-R2、GIT-R9—GIT-R12 | `features/git-sync.md` |
-| F-G03 | 从其他分支列出可选提交、按时间顺序 cherry-pick、冲突时中止／继续／跳过 | GIT-R5—GIT-R9、GIT-R12 | `features/git-cherry-pick.md` |
+| F-G01 | 项目内登记本机仓库、状态（分支、未提交改动、领先／落后）、凭据与环境、排队与退出等待 | GIT-R1、GIT-R3、GIT-R4、GIT-R13、GIT-R14 | [git-repositories.md](features/git-repositories.md) |
+| F-G02 | fetch、pull（只快进／分叉时选择）、push（建立上游、无强制推送）、切换分支 | GIT-R2、GIT-R9—GIT-R12 | [git-sync.md](features/git-sync.md) |
+| F-G03 | 从其他分支列出可选提交、按时间顺序 cherry-pick、冲突时中止／继续／跳过 | GIT-R5—GIT-R9、GIT-R12 | [git-cherry-pick.md](features/git-cherry-pick.md) |
 
 ## 开发工具
 

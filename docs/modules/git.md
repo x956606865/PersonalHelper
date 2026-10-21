@@ -2,7 +2,7 @@
 
 更新日期：2026-10-21
 
-关联需求：[需求总表 R15](../requirements.md)。实施计划见 [项目 Git 快捷操作计划](../plans/2026-10-21-1734-feat-project-git-plan.md)。
+关联需求：[需求总表 R15](../requirements.md)。实施计划见 [项目 Git 快捷操作计划](../plans/2026-10-21-1734-feat-project-git-plan.md)。核心已交付，见 [Git 交付记录](../engineering/git-core.md)。
 
 ## 使用场景
 

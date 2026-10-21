@@ -280,3 +280,6 @@ ScheduleStore 在一个 ResourcePorts.read 事务内直接读取任务、日程�
 
 `tasks.source_json` 为可空 JSON 对象，记录生成待办的来源（发售待办为 `{ kind: 'release', volumeId, canceled }`）。`release_source` 只有一行：私密地址（明文，同 env）、首次接入日、自动清单 ID 与是否已创建、最近刷新结果、修订。`release_events` 按事件 UID 保存每次见到的事件（日本日期、卷键、分类结果、最后出现时间、连续缺失次数、是否移除），不删除。`release_volumes` 每个卷键一行，保存派生出的有效日期与状态、用户排除、关联待办与“已生成”标记；`task_id` 外键 `ON DELETE SET NULL`，“已生成”标记保持，保证删除后不重生。快照归并与待办写入在同一事务内完成。详见[发售交付](releases-core.md)。
 
+## Git 仓库登记（schema 15）
+
+`git_repositories` 只保存登记：项目（外键 `ON DELETE RESTRICT`）、名称、仓库根目录（绝对路径，全库唯一，因此一个仓库只属于一个项目）与修订。分支、状态、提交历史每次从 git 实时读取，不入库；最近一次命令输出只在主进程内存。详见 [Git 交付](git-core.md)。
