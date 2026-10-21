@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Task, TaskView } from '../../contracts/tasks';
 import { newSubtaskId } from '../../contracts/tasks';
 import type { RecurrenceRule } from '../../contracts/task-recurrence';
@@ -69,6 +70,29 @@ export function TodoPage({ zone, initialView, initialTaskId }: { zone: string; i
   </div>;
 }
 
+/**
+ * The project page's "任务" tab: the same task column and detail as the 待办 page, scoped to one project,
+ * so reading or editing tasks never leaves the project.
+ */
+export function ProjectTasks({ projectId, projectName, zone }: { projectId: string; projectName: string; zone: string }) {
+  const projects = useProjects();
+  const lists = useLive(() => api.taskLists.list({ projectId: null, limit: 200 }), [(l) => api.taskLists.subscribe(l)], []);
+  const [status, setStatus] = useState<Status>('open');
+  const [selectedTask, setSelectedTask] = useState<string>();
+  const selection: Selection = { id: `${projectId}:${status}`, view: { kind: 'project', projectId }, status, name: projectName,
+    desc: status === 'open' ? '项目里的未完成任务' : '项目里已完成的任务' };
+  return <div className="project-tasks">
+    <TaskColumn key={selection.id} selection={selection} zone={zone} selectedTask={selectedTask} onSelect={setSelectedTask}
+      embedded={<div className="segmented" role="group" aria-label="任务状态">
+        <button type="button" aria-pressed={status === 'open'} onClick={() => setStatus('open')}>未完成</button>
+        <button type="button" aria-pressed={status === 'completed'} onClick={() => setStatus('completed')}>已完成</button>
+      </div>} />
+    {selectedTask
+      ? <TaskDetail key={selectedTask} taskId={selectedTask} zone={zone} projects={projects.data?.items ?? []} lists={lists.data?.items ?? []} onGone={() => setSelectedTask(undefined)} />
+      : <aside className="detail-col" aria-label="任务详情"><div className="empty" style={{ marginTop: 60 }}><Icon name="listChecks" size={40} /><p>选一个任务查看和编辑详情</p></div></aside>}
+  </div>;
+}
+
 export function NameDialog({ title, label, confirm, initial = '', onClose, onSubmit }: { title: string; label: string; confirm: string; initial?: string;
   onClose: () => void; onSubmit: (name: string) => Promise<{ ok: boolean; error?: Parameters<typeof errorText>[0] }> }) {
   const [name, setName] = useState(initial);
@@ -94,9 +118,11 @@ export function NameDialog({ title, label, confirm, initial = '', onClose, onSub
   </Dialog>;
 }
 
-function TaskColumn({ selection, zone, selectedTask, onSelect }: { selection: Selection; zone: string; selectedTask?: string; onSelect: (id: string) => void }) {
+/** `embedded` replaces the page title with the given controls, for use inside another page. */
+function TaskColumn({ selection, zone, selectedTask, onSelect, embedded }: { selection: Selection; zone: string; selectedTask?: string; onSelect: (id: string) => void; embedded?: ReactNode }) {
   const today = todayIn(zone);
-  const page = useLive(() => api.tasks.list({ status: selection.status, view: selection.view, limit: 200 }),
+  // Inside a project its tasks show even when the project is archived.
+  const page = useLive(() => api.tasks.list({ status: selection.status, view: selection.view, limit: 200, includeArchived: !!embedded }),
     [(l) => api.tasks.subscribe(l), (l) => api.projects.subscribe(l), (l) => api.taskLists.subscribe(l)], [JSON.stringify(selection.view), selection.status]);
   const [query, setQuery] = useState('');
   const [title, setTitle] = useState('');
@@ -113,12 +139,12 @@ function TaskColumn({ selection, zone, selectedTask, onSelect }: { selection: Se
   };
   const toggle = (t: Task) => void run(t.id, () => api.tasks.setCompleted({ id: t.id, expectedRevision: t.revision, completed: t.status === 'open' }),
     { onFail: page.reload });
-  return <main className="tasks-col">
+  return <main className={`tasks-col${embedded ? ' embedded' : ''}`}>
     <header className="page-head">
-      <div>
+      {embedded ?? <div>
         <h1 className="page-title">{selection.name}</h1>
         <p className="page-desc">{selection.desc}</p>
-      </div>
+      </div>}
       <label className="search"><Icon name="search" /><input className="input" aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
     </header>
     {selection.status === 'open' && <form className="quick-add" onSubmit={(e) => { e.preventDefault(); void add(); }}>

@@ -12,7 +12,7 @@ import { daysBetween, displayTaskDate, relativeDay, todayIn } from '../lib/time'
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 import { NotesEditor } from '../components/notes';
-import { NameDialog } from './todo';
+import { NameDialog, ProjectTasks } from './todo';
 import { EnvPanel } from './env';
 import { ServicesPanel } from './services';
 import { GitPanel } from './git';
@@ -116,7 +116,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
   if (!p) return <div className="page"><div className="page-inner narrow">{back}
     {project.error ? <LoadError message={errorText(project.error)} onRetry={project.reload} /> : <Skeleton rows={4} />}</div></div>;
   const archived = p.status === 'archived';
-  const tabs: Array<[ProjectTab | 'tasks', string]> = [['overview', '概览'], ['tasks', '任务'], ['docs', '文档'], ['env', 'env'], ['services', '服务'], ['git', 'Git']];
+  const tabs: Array<[ProjectTab, string]> = [['overview', '概览'], ['tasks', '任务'], ['docs', '文档'], ['env', 'env'], ['services', '服务'], ['git', 'Git']];
   return <div className="page">
     <div className="page-inner narrow">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -141,10 +141,11 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
       </div>
       <div className="tabs" role="tablist" aria-label="项目内容">
         {tabs.map(([id, label]) => <button key={id} type="button" role="tab" className="tab" aria-selected={tab === id}
-          onClick={() => id === 'tasks' ? navigate({ page: 'todo', view: { kind: 'project', projectId: p.id } }) : setTab(id)}>{label}</button>)}
+          onClick={() => setTab(id)}>{label}</button>)}
       </div>
       <div key={tab} className="swap-in stack">
         {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} />}
+        {tab === 'tasks' && <ProjectTasks projectId={p.id} projectName={p.name} zone={zone} />}
         {tab === 'docs' && <Documents projectId={p.id} zone={zone} />}
         {tab === 'env' && <EnvPanel projectId={p.id} />}
         {tab === 'services' && <ServicesPanel projectId={p.id} archived={archived} />}

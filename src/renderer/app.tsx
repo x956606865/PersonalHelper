@@ -13,7 +13,7 @@ import { TodoPage } from './pages/todo';
 import { ProjectsPage } from './pages/projects';
 import { ToolsPage } from './pages/tools';
 
-export type ProjectTab = 'overview' | 'docs' | 'env' | 'services' | 'git';
+export type ProjectTab = 'overview' | 'tasks' | 'docs' | 'env' | 'services' | 'git';
 export type Route =
   | { page: 'today' }
   | { page: 'calendar'; date?: string }

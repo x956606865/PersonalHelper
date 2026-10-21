@@ -449,3 +449,10 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
   .tool-nav .target-btn { width: auto; padding: 6px 12px; }
   .tool-nav .target-btn .caption { display: none; }
 }
+
+/* Project tasks tab: the 待办 columns inside a card */
+.project-tasks { display: flex; flex-wrap: wrap; min-height: 480px; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; background: var(--background); }
+.tasks-col.embedded { padding: 20px; overflow: visible; }
+.tasks-col.embedded .page-head { align-items: center; }
+.project-tasks .detail-col { max-width: none; }
+@media (max-width: 960px) { .project-tasks .detail-col { border-left: 0; border-top: 1px solid var(--border); flex-basis: 100%; } }
