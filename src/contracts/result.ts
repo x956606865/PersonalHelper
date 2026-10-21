@@ -15,6 +15,13 @@ export type TaskError =
     | 'ENV_OBSERVATION_STALE' | 'ENV_ORIGINAL_UNAVAILABLE' | 'ENV_PATH_UNSUPPORTED' | 'ENV_PATH_CHANGED'
     | 'ENV_ENCODING' | 'ENV_OPERATION_MISMATCH'; targetId?: string })
   | (Rejected & { code: 'VALIDATION_ERROR'; issues: FieldIssue[] })
+  | (Rejected & { code: 'SERVICE_NOT_FOUND' | 'SERVICE_ALREADY_EXISTS' | 'SERVICE_PROJECT_ARCHIVED' | 'SERVICE_NOT_RUNNING'; serviceId: string })
+  | (Rejected & { code: 'SERVICE_CONFLICT'; serviceId: string; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'SERVICE_ORDER_CONFLICT'; projectId: string })
+  | (Rejected & { code: 'SERVICE_ACTION_NOT_FOUND'; serviceId: string; actionId: string })
+  | (Rejected & { code: 'SERVICE_ORPHAN_NOT_FOUND'; serviceId: string; runId: string })
+  | (Rejected & { code: 'SERVICE_BUSY'; serviceId: string;
+    reason: 'running' | 'stopping' | 'action_running' | 'orphaned' | 'quitting' })
   | (Rejected & { code: 'FILE_UNAVAILABLE' | 'FILE_CHANGED' | 'FILE_TOO_LARGE' | 'FILE_OPERATION_FAILED' | 'SELECTION_EXPIRED' | 'ATTACHMENT_PREVIEW_UNAVAILABLE' })
   | (Rejected & { code: 'ATTACHMENT_NOT_FOUND' | 'ATTACHMENT_ALREADY_EXISTS'; taskId: string; attachmentId: string })
   | (Rejected & { code: 'ATTACHMENT_LIMIT'; taskId: string })
@@ -56,6 +63,15 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
   ...(['ENV_NOT_FOUND', 'ENV_ALREADY_EXISTS', 'ENV_CONFLICT', 'ENV_PREPARATION_STALE', 'ENV_OBSERVATION_STALE',
     'ENV_ORIGINAL_UNAVAILABLE', 'ENV_PATH_UNSUPPORTED', 'ENV_PATH_CHANGED', 'ENV_ENCODING', 'ENV_OPERATION_MISMATCH'] as const)
     .map(code => z.strictObject({ ...rejectedFields, code: z.literal(code), targetId: taskIdSchema.optional() })),
+  ...(['SERVICE_NOT_FOUND', 'SERVICE_ALREADY_EXISTS', 'SERVICE_PROJECT_ARCHIVED', 'SERVICE_NOT_RUNNING'] as const)
+    .map(code => z.strictObject({ ...rejectedFields, code: z.literal(code), serviceId: taskIdSchema })),
+  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_CONFLICT'), serviceId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORDER_CONFLICT'), projectId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ACTION_NOT_FOUND'), serviceId: taskIdSchema, actionId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORPHAN_NOT_FOUND'), serviceId: taskIdSchema, runId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_BUSY'), serviceId: taskIdSchema,
+    reason: z.enum(['running', 'stopping', 'action_running', 'orphaned', 'quitting']) }),
   z.strictObject({ ...rejectedFields, code: z.literal('FILE_UNAVAILABLE') }),
   z.strictObject({ ...rejectedFields, code: z.literal('FILE_CHANGED') }),
   z.strictObject({ ...rejectedFields, code: z.literal('FILE_TOO_LARGE') }),
