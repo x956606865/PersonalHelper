@@ -364,20 +364,21 @@ flowchart TB
 
 ## Implementation Decision Record
 
-（KTD3 探针结论在 U3 记录。）
-
 - **2026-10-21 — U1 contract shape:** 日志订阅按目标（服务或某个自定义操作）而不是按 runId 建立：重启后同一订阅继续收到新实例的输出，批次以 `reset: true` 和新 runId 通知界面清空，KTD5 的实例隔离不变。端口状态并入 `services.runtime` 事件，事件只有定义失效和运行态两类（另加日志批次），不再单设端口事件。启动失败（目录不存在、shell 不受支持、spawn 失败）作为运行态 `start_failed` 返回，不作为错误码。U1 的三组纯测试不依赖 Node API，放入 `test:contracts` 而非 `test:core`。
 - **2026-10-21 — U1 orphan identity:** `ps -o lstart=` 精度为 1 秒；同一秒内 PID 被回收并复用为新组长的情况无法区分，记为已知残余风险，写入 U7 交接。已用本机 `LC_ALL=C ps` 输出核对解析格式。
 
 - **2026-10-21 — U2 store boundary:** Worker 侧新增内部操作 `services.prepareRun`／`recordRun`／`deleteRun`／`listRuns`，与公开操作共用 `services-wire.ts`；公开的 `create`／`update` 在 Worker 侧用 `directory` 替代 `directorySelectionId`，由主进程解析选择令牌后转换（沿用 env 的选择能力模式）。每条运行记录带应用会话 ID：`prepareRun` 把其他会话留下的记录视为遗留并返回 `SERVICE_BUSY`／`orphaned`，本会话内的运行冲突由主进程判断。A4 完全由运行记录约束：有记录时不能删除服务，也不能删除对应的自定义操作；仍可编辑正在运行的操作（下次生效）。SERVICE-R16 的“不能启动”同样适用于归档项目里的自定义操作，因为它们也会新建进程。排序会给项目内每个服务的 revision 加一，与成员不符或 revision 过期时整体返回 `SERVICE_ORDER_CONFLICT`。服务定义不保存创建／修改时间，契约中没有这两个字段。
+
+- **2026-10-21 — U3 KTD3 probe:** 在临时 HOME 中用含 `setopt monitor`、横幅输出和 PATH 修改的 `.zshrc` 运行 `/bin/zsh -i -l -c`（stdin 为空、无终端、detached）。结论：无终端时 zsh 报 `can't change option: monitor`，job control 无法开启，管道、`&` 后台作业和子 shell 全部留在组长进程组内；`NO_MONITOR` 前缀和 PPID 兜底均不需要，未实现。`.zshrc` 的 PATH 生效，横幅进入 stdout，警告进入 stderr——用户 rc 的输出会出现在每次运行的日志开头。用户本机真实配置启动约 2.1 秒，stderr 有十余行输出（内容未记录）。bash 的 `-i -l` 只读 profile 文件，`.bashrc` 需要由 profile 引入，写入交接说明。自行脱离进程组的命令（`setsid`、`docker compose up -d` 等守护化）不属于自有进程，需要配置停止命令。
+- **2026-10-21 — U3 runner details:** 停止命令作为不记录的辅助进程运行，退出或超时后对其进程组发 SIGKILL，防止留下无记录进程。读取启动时间失败而进程组仍存活、或运行记录保存失败时，立即 SIGKILL 并报告 `start_failed`／`spawn_failed`，不保留无法识别的进程。启动、停止和重启按服务串行；自定义操作每个服务一把锁。测试直接使用内联 shell 命令，未建 `tests/fixtures/service-scripts/`。另发现：带 command 列的全量 `ps` 输出超过 1 MB（Node `execFileSync` 默认缓冲会报 ENOBUFS），U5 读取快照时必须只取 `pid,pgid,lstart` 并放大缓冲。
 
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
 | U1 | 完成，3847138 | 契约、wire、错误码、日志环形缓冲与遗留身份纯函数；typecheck 通过，`test:contracts` 323 项全部通过（新增 9 项） |
-| U2 | 完成，未提交 | schema 13 及旧库升级／回滚、SQL 约束、ServiceStore（定义 CRUD、排序、运行记录、归档与遗留拦截）、Worker 分发；typecheck 通过，`test:task-schema` 新增 2 项通过，`test:core` 331 项全部通过（新增 3 项），`test:contracts` 323 项通过 |
-| U3 | 未开始 | — |
+| U2 | 完成，8349f12 | schema 13 及旧库升级／回滚、SQL 约束、ServiceStore（定义 CRUD、排序、运行记录、归档与遗留拦截）、Worker 分发；typecheck 通过，`test:task-schema` 新增 2 项通过，`test:core` 331 项全部通过（新增 3 项），`test:contracts` 323 项通过 |
+| U3 | 完成，未提交 | 用户 shell 解析与环境清理、交互登录 shell 执行、进程组停止状态机（停止命令→SIGTERM→SIGKILL→stop_failed）、重启、自定义操作与中止、运行记录写入；真实子进程测试 4 项（孙进程、组长先退、忽略 SIGTERM、退出码、目录缺失、shell 不支持、日志分离），`test:core` 335 项连续 3 次全部通过且无残留进程 |
 | U4 | 未开始 | — |
 | U5 | 未开始 | — |
 | U6 | 未开始 | — |
