@@ -45,7 +45,7 @@ export function EnvPanel({ projectId }: { projectId: string }) {
     <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
       {!targets.data && !targets.error && <Skeleton rows={3} />}
       {targets.data && !current && <div className="empty card"><Icon name="key" size={40} /><p>这个项目还没有接管 env 文件</p></div>}
-      {current && <TargetView key={current.id} target={current} />}
+      {current && <div key={current.id} className="swap-in stack-16"><TargetView target={current} /></div>}
     </div>
   </div>;
 }

@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Result } from '../../contracts/result';
 import { errorText } from '../lib/bridge';
 import { Icon } from './icon';
 import type { IconName } from './icon';
 
-type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string };
+type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string; leaving?: boolean };
+const TOAST_EXIT_MS = 220;
 const ToastContext = createContext<(tone: Toast['tone'], text: string) => void>(() => undefined);
 export const useToast = () => useContext(ToastContext);
 
@@ -15,13 +16,17 @@ export function ToastHost({ children }: { children: ReactNode }) {
   const push = useCallback((tone: Toast['tone'], text: string) => {
     const id = next.current++;
     setToasts((list) => [...list.slice(-3), { id, tone, text }]);
-    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), tone === 'error' ? 7000 : 3500);
+    // Mark first so the exit animation can play, then drop it.
+    setTimeout(() => {
+      setToasts((list) => list.map((t) => t.id === id ? { ...t, leaving: true } : t));
+      setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), TOAST_EXIT_MS);
+    }, tone === 'error' ? 7000 : 3500);
   }, []);
   const icon: Record<Toast['tone'], IconName> = { error: 'octagonX', success: 'circleCheck', info: 'info' };
   return <ToastContext.Provider value={push}>
     {children}
     <div className="toasts" role="status" aria-live="polite">
-      {toasts.map((t) => <div key={t.id} className={`toast ${t.tone}`}><Icon name={icon[t.tone]} /><span>{t.text}</span></div>)}
+      {toasts.map((t) => <div key={t.id} className={`toast ${t.tone}${t.leaving ? ' leaving' : ''}`}><Icon name={icon[t.tone]} /><span>{t.text}</span></div>)}
     </div>
   </ToastContext.Provider>;
 }
@@ -57,6 +62,21 @@ export function Dialog({ title, description, children, footer, onClose, wide }: 
   title: string; description?: string; children?: ReactNode; footer: ReactNode; onClose: () => void; wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  // Callers unmount dialogs directly, so the exit plays on a detached snapshot rather than delaying every close path.
+  useLayoutEffect(() => () => {
+    const node = backdrop.current;
+    if (!node || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const ghost = node.cloneNode(true) as HTMLElement;
+    ghost.classList.add('leaving');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.removeAttribute('id');
+    ghost.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    document.body.appendChild(ghost);
+    const remove = () => ghost.remove();
+    ghost.addEventListener('animationend', (e) => { if (e.target === ghost) remove(); });
+    setTimeout(remove, 400);
+  }, []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>('input, textarea, select, button:not([data-close])');
@@ -65,7 +85,7 @@ export function Dialog({ title, description, children, footer, onClose, wide }: 
     window.addEventListener('keydown', onKey, true);
     return () => { window.removeEventListener('keydown', onKey, true); previous?.focus?.(); };
   }, [onClose]);
-  return <div className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+  return <div ref={backdrop} className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
     <div ref={ref} className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title">
       <div>
         <h2 id="dialog-title" className="dialog-title">{title}</h2>
@@ -90,7 +110,7 @@ export function Notice({ tone, children, actions }: { tone: 'warning' | 'error' 
 export function CheckButton({ done, pending, label, onClick }: { done: boolean; pending?: boolean; label: string; onClick: () => void }) {
   return <button type="button" className={`check${done ? ' done' : ''}${pending ? ' pending' : ''}`} aria-label={label}
     aria-pressed={done} disabled={pending} onClick={onClick}>
-    {done && <Icon name="check" size={12} strokeWidth={3} />}
+    <Icon name="check" size={12} strokeWidth={3} />
   </button>;
 }
 

@@ -142,10 +142,12 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
         {tabs.map(([id, label]) => <button key={id} type="button" role="tab" className="tab" aria-selected={tab === id}
           onClick={() => id === 'tasks' ? navigate({ page: 'todo', view: { kind: 'project', projectId: p.id } }) : setTab(id)}>{label}</button>)}
       </div>
-      {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} />}
-      {tab === 'docs' && <Documents projectId={p.id} zone={zone} />}
-      {tab === 'env' && <EnvPanel projectId={p.id} />}
-      {tab === 'services' && <ServicesPanel projectId={p.id} archived={archived} />}
+      <div key={tab} className="swap-in stack">
+        {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} />}
+        {tab === 'docs' && <Documents projectId={p.id} zone={zone} />}
+        {tab === 'env' && <EnvPanel projectId={p.id} />}
+        {tab === 'services' && <ServicesPanel projectId={p.id} archived={archived} />}
+      </div>
     </div>
     {dialog === 'rename' && <NameDialog title="项目改名" label="项目名称" confirm="保存" initial={p.name} onClose={() => setDialog(undefined)}
       onSubmit={(name) => api.projects.update({ id: p.id, expectedRevision: p.revision, changes: { name } })} />}

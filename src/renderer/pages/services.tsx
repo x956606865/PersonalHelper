@@ -117,8 +117,8 @@ export function ServicesPanel({ projectId, archived }: { projectId: string; arch
       {!defs.data && !defs.error && <Skeleton rows={3} />}
       {defs.data && !current && <div className="empty card"><Icon name="server" size={40} /><p>这个项目还没有本地服务</p>
         <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing('new')}><Icon name="plus" size={14} />新建服务</button></div>}
-      {current && <ServiceView key={current.id} def={current} rt={runtime.map.get(current.id)} archived={archived}
-        onEdit={() => setEditing(current)} onReload={() => { defs.reload(); runtime.reload(); }} />}
+      {current && <div key={current.id} className="swap-in stack-16"><ServiceView def={current} rt={runtime.map.get(current.id)} archived={archived}
+        onEdit={() => setEditing(current)} onReload={() => { defs.reload(); runtime.reload(); }} /></div>}
     </div>
     {editing && <ServiceDialog projectId={projectId} def={editing === 'new' ? undefined : list.find((d) => d.id === editing.id) ?? editing}
       running={editing !== 'new' && !!runtime.map.get(editing.id) && active(runtime.map.get(editing.id)!.run)}

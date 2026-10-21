@@ -111,7 +111,7 @@ export function CalendarPage({ zone, initialDate }: { zone: string; initialDate?
 
       {s && mode === 'month' && <div className="columns">
         <div className="cal-wrap">
-          <div className="cal" role="grid" aria-label={title}>
+          <div key={title} className="cal swap-in" role="grid" aria-label={title}>
             <div className="cal-head" role="row">{WEEKDAYS.map((w) => <div key={w} role="columnheader">{w}</div>)}</div>
             {weeks.map((week) => <div key={week[0]} className="cal-week" role="row">
               {week.map((date) => <DayCell key={date} date={date} today={today} zone={zone} inMonth={Temporal.PlainDate.from(date).month === range.first.month}
