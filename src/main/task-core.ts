@@ -5,6 +5,7 @@ import type { TaskCoreInfo, CoreOperation, CoreReply, ResourceEvent } from '../c
 import type { Result } from '../contracts/result';
 import type { TaskChangedEvent } from '../contracts/tasks';
 import type { OrganizationEvent } from '../contracts/organization-wire';
+import { NetFetchRelay } from './net-fetch-relay';
 
 interface Pending {
   operation: CoreOperation;
@@ -24,15 +25,19 @@ export class TaskCore {
   private resolveReady!: (info: Result<TaskCoreInfo>) => void;
   private readonly startupTimer: NodeJS.Timeout;
   private readonly requestTimeoutMs: number;
+  private readonly relay: NetFetchRelay | null;
 
   constructor(options: { workerPath: string; databasePath: string; onChanged: (event: TaskChangedEvent) => void;
     onOrganizationChanged?: (event: OrganizationEvent) => void;
     onResourceChanged?: (event: ResourceEvent) => void;
-    attachmentsRoot?: string; envDataRoot?: string; requestTimeoutMs?: number; startupTimeoutMs?: number }) {
+    attachmentsRoot?: string; envDataRoot?: string; requestTimeoutMs?: number; startupTimeoutMs?: number;
+    /** When set, the worker's outbound HTTPS goes through this (Electron's net.fetch in the app) instead of Node's fetch. */
+    fetch?: typeof fetch }) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
     this.worker = new Worker(options.workerPath, { workerData: { databasePath: options.databasePath, envDataRoot: options.envDataRoot,
-      attachmentsRoot: options.attachmentsRoot ?? options.databasePath + ".assets" } });
+      attachmentsRoot: options.attachmentsRoot ?? options.databasePath + ".assets", netFetch: options.fetch !== undefined } });
+    this.relay = options.fetch ? new NetFetchRelay((reply) => { if (!this.failed) this.worker.postMessage(reply); }, options.fetch) : null;
     this.exited = new Promise((resolve) => this.worker.once('exit', resolve));
     this.startupTimer = setTimeout(() => { this.fail(); void this.worker.terminate(); }, options.startupTimeoutMs ?? 15_000);
     this.worker.on('error', (error) => { console.error('Task worker failed:', error.message); this.fail(); });
@@ -51,6 +56,9 @@ export class TaskCore {
         try { options.onChanged(message.event); } catch (error) { console.error('Task event forwarding failed:', error); }
       } else if (message.kind === 'organization-event') {
         try { options.onOrganizationChanged?.(message.event); } catch (error) { console.error('Organization event forwarding failed:', error); }
+      } else if (message.kind === 'fetch' || message.kind === 'fetch-abort') {
+        if (!this.relay) { this.fail(); void this.worker.terminate(); return; }
+        if (message.kind === 'fetch') this.relay.start(message); else this.relay.abort(message.fetchId);
       } else if (message.kind === 'resource-event') {
         try { options.onResourceChanged?.(message.event); } catch (error) { console.error('Resource event forwarding failed:', error); }
       } else {
@@ -67,6 +75,7 @@ export class TaskCore {
 
   private fail(): void {
     this.failed = true;
+    this.relay?.closeAll();
     clearTimeout(this.startupTimer);
     this.resolveReady(unavailable());
     for (const request of this.pending.values()) {

@@ -1,3 +1,4 @@
+import { netFetchAbortSchema, netFetchRequestSchema } from './net-fetch-wire';
 import { z } from 'zod';
 import { resultSchema, taskIdSchema, validate } from './result';
 import type { Result } from './result';
@@ -170,4 +171,5 @@ export const taskWorkerMessageSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('event'), event: taskChangedEventSchema }),
   z.strictObject({ kind: z.literal('organization-event'), event: organizationEventSchema }),
   z.strictObject({ kind: z.literal('resource-event'), event: resourceEventSchema }),
+  netFetchRequestSchema, netFetchAbortSchema,
 ]);

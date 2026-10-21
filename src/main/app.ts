@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator } from './quit-coordinator';
 import { createTray } from './tray';
 import type { Tray } from 'electron';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -169,6 +169,8 @@ if (!app.requestSingleInstanceLock()) {
       await writeFile(smokeSource, Buffer.from(NOTE_FIXTURE_PNG_BASE64, 'base64'));
     }
     core = new TaskCore({ workerPath: path.join(__dirname, '../core/tasks-worker.cjs'), databasePath: path.join(userData, 'data', 'reipanel.sqlite'), attachmentsRoot: path.join(userData, 'assets'), envDataRoot: userData,
+      // Chromium's network stack honours the macOS system proxy; Node's fetch in the worker does not.
+      fetch: (input, init) => net.fetch(input as string, init),
       onChanged: (event) => {
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(taskChannels.changed, event);

@@ -5,6 +5,7 @@ import { EnvFiles } from './env-files';
 import { TaskStore } from './task-store';
 import { HolidayRefresh } from './holiday-refresh';
 import { ReleaseRefresh } from './release-refresh';
+import { createBridgedFetch } from './bridged-fetch';
 import { TaskAttachments } from './task-attachments';
 import { AttachmentCoordinator } from './attachment-coordinator';
 import { ProjectContentAttachments } from './project-content-attachments';
@@ -27,10 +28,14 @@ try {
   const env = new EnvCoordinator(store.env, new EnvFiles(workerData.envDataRoot ?? path.dirname(databasePath)));
   await files.initialize();
   await env.initialize();
-  const holidays = new HolidayRefresh(store.holidays);
-  const releases = new ReleaseRefresh(store.releases);
+  // In the app, downloads are relayed to the main process so they follow the system proxy.
+  const bridge = workerData.netFetch === true ? createBridgedFetch((message) => port.postMessage(message)) : null;
+  const fetcher = bridge?.fetch;
+  const holidays = new HolidayRefresh(store.holidays, fetcher ? { fetcher } : {});
+  const releases = new ReleaseRefresh(store.releases, fetcher ? { fetcher } : {});
   let closing = false;
   port.on('message', (raw: unknown) => {
+    if (bridge?.handle(raw)) return;
     if (raw && typeof raw === 'object' && Object.keys(raw).length === 1 && 'kind' in raw && raw.kind === 'close') {
       closing = true;
       void Promise.all([files.drain(), holidays.close(), env.close(), releases.close()]).then(() => {
