@@ -79,3 +79,20 @@ test('Mock models archive, action concurrency and per-run synthetic logs without
   const archived = await api.start({ serviceId: id(1) });
   assert.ok(!archived.ok && archived.error.code === 'SERVICE_PROJECT_ARCHIVED');
 });
+
+test('Mock orphans block starts and deletion until stopped or released', async () => {
+  const service = { id: id(1), projectId: id(2), name: 'API', startCommand: 'npm run dev', stopCommand: null, directory: '/mock/project',
+    ports: [], actions: [], position: 0, revision: 1 };
+  const mock = createMockServicesWorkspace({ getProject: () => ({ ok: true, value: { status: 'active' } }), initialServices: [service],
+    orphans: [{ serviceId: id(1), runId: id(3), actionId: null, pid: 4242, startedAt: '2026-10-21T01:00:00.000Z' }] });
+  const api = mock.createClient();
+  assert.deepEqual(take(await api.getRuntime({ projectId: id(2) }))[0]?.orphans.map(item => item.runId), [id(3)]);
+  const blocked = await api.start({ serviceId: id(1) });
+  assert.ok(!blocked.ok && blocked.error.code === 'SERVICE_BUSY' && blocked.error.reason === 'orphaned');
+  const deleting = await api.delete({ id: id(1), expectedRevision: 1 });
+  assert.ok(!deleting.ok && deleting.error.code === 'SERVICE_BUSY');
+  assert.deepEqual(take(await api.stopOrphan({ serviceId: id(1), runId: id(3) })).orphans, []);
+  const again = await api.releaseOrphan({ serviceId: id(1), runId: id(3) });
+  assert.ok(!again.ok && again.error.code === 'SERVICE_ORPHAN_NOT_FOUND');
+  assert.equal(take(await api.start({ serviceId: id(1) })).run.state, 'running');
+});

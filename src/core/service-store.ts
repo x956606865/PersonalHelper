@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { success, taskIdSchema, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
-import { deleteServiceSchema, listServicesSchema, reorderServicesSchema, serviceDefinitionSchema } from '../contracts/services';
+import { deleteServiceSchema, listServicesSchema, reorderServicesSchema, serviceDefinitionSchema, serviceRefSchema } from '../contracts/services';
 import type { ServiceAction, ServiceDefinition } from '../contracts/services';
 import { createServiceCoreSchema, prepareServiceRunSchema, serviceRunRecordSchema, updateServiceCoreSchema } from '../contracts/services-wire';
 import type { ServiceRunPlan, ServiceRunRecord } from '../contracts/services-wire';
@@ -87,6 +87,11 @@ export class ServiceStore {
       const project = this.ports.findProject(parsed.value.projectId); if (!project.ok) return project;
       return success(this.definitions(this.projectRows(parsed.value.projectId)));
     });
+  }
+
+  get(input: unknown): Result<ServiceDefinition> {
+    const parsed = validate(serviceRefSchema, input); if (!parsed.ok) return parsed;
+    return this.ports.read(() => this.find(parsed.value.serviceId));
   }
 
   create(input: unknown): Result<ServiceDefinition> {

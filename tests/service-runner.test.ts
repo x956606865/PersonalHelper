@@ -42,6 +42,8 @@ function setup(t: TestContext) {
     prepareRun: async input => store.services.prepareRun(input),
     recordRun: async run => store.services.recordRun(run),
     deleteRun: async runId => store.services.deleteRun({ runId }),
+    listRuns: async () => store.services.listRuns({}),
+    getService: async serviceId => store.services.get({ serviceId }),
     shell: () => shell,
     environment: () => ({ HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' }),
     now: () => new Date().toISOString(), newId: randomUUID,

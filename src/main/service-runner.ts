@@ -3,10 +3,12 @@ import { StringDecoder } from 'node:string_decoder';
 import { success } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
 import type { ServiceLogEntry, ServiceLogSnapshot, ServiceLogTarget, ServiceRunState, ServiceRuntime } from '../contracts/services';
+import type { ServiceDefinition } from '../contracts/services';
 import type { ServiceRunPlan, ServiceRunRecord } from '../contracts/services-wire';
+import { classifyRecordedRun, parseProcessSnapshot } from '../core/service-orphans';
 import { ServiceLineAssembler, ServiceLogBuffer } from '../core/service-log-buffer';
 import type { ServiceLogLine } from '../core/service-log-buffer';
-import { processGroupAlive, readStartMarker, signalProcessGroup, spawnShellCommand } from './service-shell';
+import { processGroupAlive, readProcessSnapshot, readStartMarker, signalProcessGroup, spawnShellCommand } from './service-shell';
 import type { ShellProcess } from './service-shell';
 
 // SERVICE-R23: stop command, then SIGTERM, then SIGKILL after 5 s; stop_failed if the group survives 2 s more.
@@ -18,6 +20,8 @@ export interface ServiceRunnerPorts {
   prepareRun(input: { serviceId: string; actionId: string | null; sessionId: string }): Promise<Result<ServiceRunPlan>>;
   recordRun(run: ServiceRunRecord): Promise<Result<{ runId: string }>>;
   deleteRun(runId: string): Promise<Result<{ runId: string }>>;
+  listRuns(): Promise<Result<ServiceRunRecord[]>>;
+  getService(serviceId: string): Promise<Result<ServiceDefinition>>;
   /** Null when the account's shell is not zsh or bash (A6). */
   shell(): string | null;
   environment(shell: string): NodeJS.ProcessEnv;
@@ -43,11 +47,15 @@ interface Track {
   owned: Owned | null;
 }
 interface Slot { serviceId: string; projectId: string; main: Track; actions: Map<string, Track> }
+/** A group recorded by an earlier session that still passed the KTD6 identity check at startup. */
+interface Orphan { record: ServiceRunRecord; projectId: string; directory: string; stopping: boolean }
 type Failure = Extract<ServiceRunState, { state: 'start_failed' }>['reason'];
 
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const busy = <T>(serviceId: string, reason: 'running' | 'stopping' | 'action_running' | 'quitting', message: string): Result<T> =>
   reject({ code: 'SERVICE_BUSY', writeOutcome: 'not_committed', serviceId, reason, message });
+const orphanNotFound = <T>(serviceId: string, runId: string): Result<T> =>
+  reject({ code: 'SERVICE_ORPHAN_NOT_FOUND', writeOutcome: 'not_committed', serviceId, runId, message: '没有这条遗留进程记录。' });
 const notRunning = <T>(serviceId: string): Result<T> =>
   reject({ code: 'SERVICE_NOT_RUNNING', writeOutcome: 'not_committed', serviceId, message: '没有正在运行的进程。' });
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -64,6 +72,7 @@ export class ServiceRunner {
   private readonly busy = new Map<string, Promise<unknown>>();
   private readonly timings: ServiceTimings;
   private quitting = false;
+  private readonly orphans = new Map<string, Orphan>();
   constructor(private readonly ports: ServiceRunnerPorts) { this.timings = { ...SERVICE_TIMINGS, ...ports.timings }; }
 
   /** SERVICE-R37: once quitting is confirmed no new process may start. */
@@ -71,9 +80,11 @@ export class ServiceRunner {
 
   runtime(serviceId: string, projectId: string): ServiceRuntime {
     const slot = this.slots.get(serviceId);
-    return { serviceId, projectId: slot?.projectId ?? projectId, run: slot?.main.state ?? { state: 'idle' },
+    const orphans = [...this.orphans.values()].filter(orphan => orphan.record.serviceId === serviceId);
+    return { serviceId, projectId: slot?.projectId ?? orphans[0]?.projectId ?? projectId, run: slot?.main.state ?? { state: 'idle' },
       actions: slot ? [...slot.actions].flatMap(([actionId, { state: run }]) => run.state === 'idle' ? [] : [{ actionId, run }]) : [],
-      orphans: [], ports: [] };
+      orphans: orphans.map(({ record }) => ({ runId: record.runId, actionId: record.actionId, pid: record.pid, startedAt: record.startedAt })),
+      ports: [] };
   }
 
   logSnapshot(target: ServiceLogTarget): ServiceLogSnapshot | null {
@@ -88,6 +99,84 @@ export class ServiceRunner {
     for (const slot of this.slots.values()) for (const track of [slot.main, ...slot.actions.values()])
       if (track.owned) runs.push({ serviceId: slot.serviceId, projectId: slot.projectId, actionId: track.target.actionId, runId: track.owned.runId });
     return runs;
+  }
+
+  /** Orphans awaiting the user's decision; they still count as ours when quitting (A3). */
+  orphanRuns(): { serviceId: string; projectId: string; actionId: string | null; runId: string; startedAt: string }[] {
+    return [...this.orphans.values()].map(({ record, projectId }) =>
+      ({ serviceId: record.serviceId, projectId, actionId: record.actionId, runId: record.runId, startedAt: record.startedAt }));
+  }
+
+  /**
+   * SERVICE-R28 / KTD6: sort records left by earlier sessions. Ended or PID-reused records are dropped
+   * without signalling anything; groups that pass the identity check become orphans. Without a process
+   * snapshot nothing can be proven, so records are kept and the services stay blocked.
+   */
+  async initialize(): Promise<void> {
+    const runs = await this.ports.listRuns();
+    if (!runs.ok) { console.error('Service run records could not be read:', runs.error.code); return; }
+    const previous = runs.value.filter(run => run.sessionId !== this.ports.sessionId);
+    if (!previous.length) return;
+    const output = await readProcessSnapshot();
+    const snapshot = output === null ? null : parseProcessSnapshot(output);
+    for (const record of previous) {
+      if (snapshot && classifyRecordedRun(record, snapshot) !== 'orphaned') { await this.ports.deleteRun(record.runId); continue; }
+      const service = await this.ports.getService(record.serviceId);
+      if (!service.ok) { console.error('Orphaned service could not be read:', service.error.code); continue; }
+      this.orphans.set(record.runId, { record, projectId: service.value.projectId, directory: service.value.directory, stopping: false });
+    }
+  }
+
+  /** A2: same order as a normal stop, after re-checking identity right before any signal. */
+  async stopOrphan(serviceId: string, runId: string): Promise<Result<ServiceRuntime>> {
+    const orphan = this.orphans.get(runId);
+    if (!orphan || orphan.record.serviceId !== serviceId) return orphanNotFound(serviceId, runId);
+    if (orphan.stopping) return busy(serviceId, 'stopping', '遗留进程正在停止。');
+    orphan.stopping = true;
+    try {
+      const output = await readProcessSnapshot();
+      if (output === null) return success(this.runtime(serviceId, orphan.projectId));
+      if (classifyRecordedRun(orphan.record, parseProcessSnapshot(output)) === 'orphaned') {
+        const { pid, actionId, stopCommand } = orphan.record;
+        if (actionId === null && stopCommand !== null) await this.runHelper(stopCommand, orphan.directory, null);
+        if (!await this.groupGone(pid, 0)) {
+          signalProcessGroup(pid, 'SIGTERM');
+          if (!await this.groupGone(pid, this.timings.termMs)) {
+            signalProcessGroup(pid, 'SIGKILL');
+            // Still alive: keep the orphan listed so the user can retry or stop managing it.
+            if (!await this.groupGone(pid, this.timings.killMs)) return success(this.runtime(serviceId, orphan.projectId));
+          }
+        }
+      }
+      await this.forget(orphan);
+      return success(this.runtime(serviceId, orphan.projectId));
+    } finally { orphan.stopping = false; }
+  }
+
+  /** "不再管理": drop the record and ownership; the process is left untouched. */
+  async releaseOrphan(serviceId: string, runId: string): Promise<Result<ServiceRuntime>> {
+    const orphan = this.orphans.get(runId);
+    if (!orphan || orphan.record.serviceId !== serviceId) return orphanNotFound(serviceId, runId);
+    if (orphan.stopping) return busy(serviceId, 'stopping', '遗留进程正在停止。');
+    await this.forget(orphan);
+    return success(this.runtime(serviceId, orphan.projectId));
+  }
+
+  private async forget(orphan: Orphan): Promise<void> {
+    const deleted = await this.ports.deleteRun(orphan.record.runId);
+    if (!deleted.ok) { console.error('Orphan record could not be removed:', deleted.error.code); return; }
+    this.orphans.delete(orphan.record.runId);
+    this.ports.onRuntime(orphan.record.serviceId, orphan.projectId);
+  }
+
+  /** Orphans are not our children, so there is no exit event to wait for. */
+  private async groupGone(pgid: number, ms: number): Promise<boolean> {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      if (!processGroupAlive(pgid)) return true;
+      if (Date.now() >= deadline) return false;
+      await delay(this.timings.pollMs);
+    }
   }
 
   start(serviceId: string): Promise<Result<ServiceRuntime>> {
@@ -274,7 +363,8 @@ export class ServiceRunner {
     track.state = { state: 'stopping', runId, pid, startedAt };
     this.changed(track);
     await owned.recorded;
-    if (useStopCommand && owned.stopCommand !== null && track.owned === owned) await this.runStopCommand(track, owned);
+    if (useStopCommand && owned.stopCommand !== null && track.owned === owned)
+      await this.runHelper(owned.stopCommand, owned.directory, { track, runId: owned.runId });
     if (!await within(owned.ended, 0)) {
       signalProcessGroup(pid, 'SIGTERM');
       if (!await within(owned.ended, this.timings.termMs)) {
@@ -290,17 +380,20 @@ export class ServiceRunner {
     while (track.owned === owned) await delay(this.timings.pollMs / 4);
   }
 
-  /** The stop command's output joins the run's log; its group is killed after it exits or times out. */
-  private async runStopCommand(track: Track, owned: Owned): Promise<void> {
-    const shell = this.ports.shell(); if (!shell || owned.stopCommand === null) return;
-    const child = spawnShellCommand(shell, owned.stopCommand, owned.directory, this.ports.environment(shell));
+  /**
+   * Runs a stop command as an unrecorded helper; its output joins the run's log when there is one.
+   * Its group is killed after it exits or times out, so nothing it leaves behind outlives this call.
+   */
+  private async runHelper(command: string, directory: string, log: { track: Track; runId: string } | null): Promise<void> {
+    const shell = this.ports.shell(); if (!shell) return;
+    const child = spawnShellCommand(shell, command, directory, this.ports.environment(shell));
     const spawned = await new Promise<boolean>(resolve => { child.once('spawn', () => resolve(true)); child.once('error', () => resolve(false)); });
     if (!spawned || child.pid === undefined) return;
     const helperPid = child.pid;
-    this.pipe(track, owned.runId, child);
+    if (log) this.pipe(log.track, log.runId, child);
+    else { child.stdout.resume(); child.stderr.resume(); }
     const done = new Promise<void>(resolve => child.once('exit', () => resolve()));
     await within(done, this.timings.stopCommandMs);
-    // The helper is never recorded, so nothing it leaves behind may outlive this call.
     signalProcessGroup(helperPid, 'SIGKILL');
   }
 }

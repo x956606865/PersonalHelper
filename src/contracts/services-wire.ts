@@ -156,6 +156,7 @@ const runRefSchema = z.strictObject({ runId: taskIdSchema });
 
 export const servicesCoreInputSchemas = {
   'services.list': services.listServicesSchema,
+  'services.get': services.serviceRefSchema,
   'services.create': createServiceCoreSchema,
   'services.update': updateServiceCoreSchema,
   'services.delete': services.deleteServiceSchema,
@@ -169,6 +170,7 @@ export type ServicesCoreOperation = keyof typeof servicesCoreInputSchemas;
 export const servicesCoreOperationSchema = z.enum(Object.keys(servicesCoreInputSchemas) as [ServicesCoreOperation, ...ServicesCoreOperation[]]);
 export const servicesCoreOutputSchemas = {
   'services.list': servicesOutputSchemas['services.list'],
+  'services.get': services.serviceDefinitionSchema,
   'services.create': servicesOutputSchemas['services.create'],
   'services.update': servicesOutputSchemas['services.update'],
   'services.delete': servicesOutputSchemas['services.delete'],
@@ -197,6 +199,7 @@ export function parseServicesCoreReply(operation: ServicesCoreOperation, input: 
     case 'services.create': return value.id === req.id && value.projectId === req.projectId && value.revision === 1 ? reply : undefined;
     case 'services.update': return value.id === req.id && (value.revision === req.expectedRevision
       || value.revision === Number(req.expectedRevision) + 1) ? reply : undefined;
+    case 'services.get': return value.id === req.serviceId ? reply : undefined;
     case 'services.prepareRun': return value.serviceId === req.serviceId && value.actionId === req.actionId ? reply : undefined;
     case 'services.recordRun':
     case 'services.deleteRun': return value.runId === req.runId ? reply : undefined;

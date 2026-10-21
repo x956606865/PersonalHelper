@@ -62,9 +62,26 @@ export class ServicesHost {
       prepareRun: input => this.core('services.prepareRun', input),
       recordRun: run => this.core('services.recordRun', run),
       deleteRun: runId => this.core('services.deleteRun', { runId }),
+      listRuns: () => this.core('services.listRuns', {}),
+      getService: serviceId => this.core('services.get', { serviceId }),
       onRuntime: (serviceId, projectId) => this.announce(serviceId, projectId),
       onLog: (target, runId, entries, reset) => this.fanOut(target, runId, entries, reset),
     });
+  }
+
+  /** Must finish before the first start request so earlier sessions' records are classified (KTD6). */
+  initialize(): Promise<void> { return this.runner.initialize(); }
+
+  /** Names and start times for the one startup prompt about orphans (A1). */
+  async orphanSummary(): Promise<{ serviceId: string; runId: string; name: string; startedAt: string }[]> {
+    const summary = [];
+    for (const orphan of this.runner.orphanRuns()) {
+      const service = await this.core<ServiceDefinition>('services.get', { serviceId: orphan.serviceId });
+      const action = service.ok && orphan.actionId ? service.value.actions.find(item => item.id === orphan.actionId) : undefined;
+      const name = service.ok ? (action ? `${service.value.name} · ${action.name}` : service.value.name) : '未知服务';
+      summary.push({ serviceId: orphan.serviceId, runId: orphan.runId, name, startedAt: orphan.startedAt });
+    }
+    return summary;
   }
 
   close(): void {
@@ -124,10 +141,8 @@ export class ServicesHost {
       case 'services.restart': return this.operate(await this.runner.restart(value.serviceId as string));
       case 'services.runAction': return this.operate(await this.runner.runAction(value.serviceId as string, value.actionId as string));
       case 'services.abortAction': return this.operate(await this.runner.abortAction(value.serviceId as string, value.actionId as string));
-      case 'services.stopOrphan':
-      case 'services.releaseOrphan':
-        return { ok: false, error: { code: 'SERVICE_ORPHAN_NOT_FOUND', writeOutcome: 'not_committed',
-          serviceId: value.serviceId as string, runId: value.runId as string, message: '没有这条遗留进程记录。' } };
+      case 'services.stopOrphan': return this.operate(await this.runner.stopOrphan(value.serviceId as string, value.runId as string));
+      case 'services.releaseOrphan': return this.operate(await this.runner.releaseOrphan(value.serviceId as string, value.runId as string));
       case 'services.subscribeLog': {
         // Registering and snapshotting in the same tick means no batch can fall between them.
         const target = services.serviceLogTargetSchema.parse(value), subscriptionId = randomUUID();

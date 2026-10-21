@@ -2,7 +2,7 @@ import type { z } from 'zod';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
 import * as services from '../contracts/services';
-import type { ServiceDefinition, ServiceLogBatch, ServiceLogEntry, ServiceLogTarget, ServiceRunState, ServiceRuntime,
+import type { ServiceDefinition, ServiceOrphan, ServiceLogBatch, ServiceLogEntry, ServiceLogTarget, ServiceRunState, ServiceRuntime,
   ServicesChanged, ServiceRuntimeChanged, ServicesClient } from '../contracts/services';
 
 /**
@@ -15,6 +15,10 @@ export interface MockServicesOptions {
   directories?: readonly (string | null)[];
   /** How long a custom action keeps running before exiting with code 0. */
   actionMs?: number;
+  /** Definitions present before the first client call, e.g. for orphan scenarios. */
+  initialServices?: readonly ServiceDefinition[];
+  /** Synthetic leftovers of an earlier session; they block starts until stopped or released. */
+  orphans?: readonly (ServiceOrphan & { serviceId: string })[];
   now?: () => string;
 }
 interface MockLog { runId: string; entries: ServiceLogEntry[]; nextSeq: number }
@@ -24,13 +28,15 @@ type Event = ServicesChanged | ServiceRuntimeChanged;
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const rejected = { writeOutcome: 'not_committed' as const };
 const notFound = <T>(serviceId: string): Result<T> => reject({ ...rejected, code: 'SERVICE_NOT_FOUND', serviceId, message: '服务不存在。' });
-const busy = <T>(serviceId: string, reason: 'running' | 'action_running', message: string): Result<T> =>
+const busy = <T>(serviceId: string, reason: 'running' | 'action_running' | 'orphaned', message: string): Result<T> =>
   reject({ ...rejected, code: 'SERVICE_BUSY', serviceId, reason, message });
 const live = (track: MockTrack | undefined) => track?.state.state === 'running';
 
 export function createMockServicesWorkspace(options: MockServicesOptions) {
   const now = options.now ?? (() => new Date().toISOString());
-  const definitions = new Map<string, ServiceDefinition>();
+  const definitions = new Map<string, ServiceDefinition>((options.initialServices ?? []).map(item => [item.id, structuredClone(item)]));
+  const orphans = new Map((options.orphans ?? []).map(item => [item.runId, structuredClone(item)]));
+  const orphansOf = (serviceId: string) => [...orphans.values()].filter(item => item.serviceId === serviceId);
   const mains = new Map<string, MockTrack>(), actions = new Map<string, Map<string, MockTrack>>();
   const directories = [...options.directories ?? []];
   const listeners = new Set<(event: Event) => void>();
@@ -46,7 +52,7 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
     const running = live(mains.get(definition.id));
     return { serviceId: definition.id, projectId: definition.projectId, run: structuredClone(main(definition.id).state),
       actions: [...actionTracks(definition.id)].flatMap(([actionId, { state }]) => state.state === 'idle' ? [] : [{ actionId, run: structuredClone(state) }]),
-      orphans: [], ports: definition.ports.map(port => ({ port, state: running ? 'listening' : 'not_listening', checkedAt: now() })) };
+      orphans: orphansOf(definition.id).map(({ serviceId: _service, ...orphan }) => orphan), ports: definition.ports.map(port => ({ port, state: running ? 'listening' : 'not_listening', checkedAt: now() })) };
   }
   const changed = (definition: ServiceDefinition) => emit({ type: 'services.runtime', runtime: runtime(definition) });
   function log(target: ServiceLogTarget, track: MockTrack, lines: [ServiceLogEntry['stream'], string][], reset = false): void {
@@ -59,8 +65,9 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
   }
   function startable(definition: ServiceDefinition): Result<null> {
     const project = options.getProject(definition.projectId); if (!project.ok) return project;
-    return project.value.status === 'archived' ? reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId: definition.id,
-      message: '项目已归档，不能启动其中的服务。' }) : success(null);
+    if (project.value.status === 'archived') return reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId: definition.id,
+      message: '项目已归档，不能启动其中的服务。' });
+    return orphansOf(definition.id).length ? busy(definition.id, 'orphaned', '上次运行遗留的进程尚未处理，请先停止或不再管理。') : success(null);
   }
   function stopTrack(definition: ServiceDefinition, track: MockTrack, target: ServiceLogTarget, useStopCommand: boolean): void {
     if (track.state.state !== 'running') return;
@@ -92,6 +99,13 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
     const expired = <T>(): Result<T> => reject({ ...rejected, code: 'SELECTION_EXPIRED', message: '请在当前窗口重新选择运行目录。' });
     const claimed = (serviceId: string, list: readonly services.ServiceAction[]) => list.some(action =>
       [...definitions.values()].some(other => other.id !== serviceId && other.actions.some(item => item.id === action.id)));
+    // Stopping and releasing look the same without real processes: the leftover disappears.
+    const resolveOrphan = (runId: string, definition: ServiceDefinition): Result<ServiceRuntime> => {
+      if (orphans.get(runId)?.serviceId !== definition.id) return reject({ ...rejected, code: 'SERVICE_ORPHAN_NOT_FOUND',
+        serviceId: definition.id, runId, message: '没有这条遗留进程记录。' });
+      orphans.delete(runId); changed(definition);
+      return success(runtime(definition));
+    };
     const invalidActions = <T>(): Result<T> => reject({ ...rejected, code: 'VALIDATION_ERROR', message: '请检查输入内容。',
       issues: [{ field: 'actions', message: '操作 ID 已属于其他服务。' }] });
 
@@ -141,7 +155,8 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         const current = definitions.get(id); if (!current) return notFound(id);
         if (current.revision !== expectedRevision) return reject({ ...rejected, code: 'SERVICE_CONFLICT', serviceId: id, expectedRevision,
           currentRevision: current.revision, message: '服务配置已发生变化，请重新读取。' });
-        if (live(mains.get(id))) return busy(id, 'running', '服务仍在运行，请先停止后再删除。');
+        if (live(mains.get(id)) || orphansOf(id).some(item => item.actionId === null)) return busy(id, 'running', '服务仍在运行，请先停止后再删除。');
+        if (orphansOf(id).length) return busy(id, 'action_running', '自定义操作仍有遗留进程，请先停止后再删除。');
         if ([...actionTracks(id).values()].some(live)) return busy(id, 'action_running', '自定义操作仍在运行，请先停止后再删除。');
         definitions.delete(id); mains.delete(id); actions.delete(id);
         emit({ type: 'services.changed', projectId: current.projectId, serviceId: id, reason: 'deleted' });
@@ -203,10 +218,8 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         stopTrack(definition, track, { serviceId: definition.id, actionId }, false);
         changed(definition); return success(runtime(definition));
       }),
-      stopOrphan: input => call(services.serviceOrphanRefSchema, input, value => reject({ ...rejected, code: 'SERVICE_ORPHAN_NOT_FOUND',
-        serviceId: value.serviceId, runId: value.runId, message: '没有这条遗留进程记录。' })),
-      releaseOrphan: input => call(services.serviceOrphanRefSchema, input, value => reject({ ...rejected, code: 'SERVICE_ORPHAN_NOT_FOUND',
-        serviceId: value.serviceId, runId: value.runId, message: '没有这条遗留进程记录。' })),
+      stopOrphan: withService(services.serviceOrphanRefSchema, (value, definition) => resolveOrphan(value.runId, definition)),
+      releaseOrphan: withService(services.serviceOrphanRefSchema, (value, definition) => resolveOrphan(value.runId, definition)),
       async openLog(input, listener) {
         const parsed = await call(services.serviceLogTargetSchema, input, value => success(value));
         if (!parsed.ok) return parsed;

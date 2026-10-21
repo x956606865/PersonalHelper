@@ -45,6 +45,7 @@ try {
     const result = (() => {
       switch (operation) {
         case 'services.list': return store.services.list(input);
+        case 'services.get': return store.services.get(input);
         case 'services.create': return store.services.create(input);
         case 'services.update': return store.services.update(input);
         case 'services.delete': return store.services.delete(input);

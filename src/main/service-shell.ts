@@ -39,6 +39,17 @@ export function readStartMarker(pid: number): Promise<string | null> {
   });
 }
 
+/**
+ * Whole-system `pid pgid lstart` snapshot for orphan checks. Only these columns: with the command column
+ * the output exceeds 1 MB on a normal Mac (U3 probe), so the buffer is sized well above that.
+ */
+export function readProcessSnapshot(): Promise<string | null> {
+  return new Promise(resolve => {
+    execFile('ps', ['-A', '-o', 'pid=,pgid=,lstart='], { env: { LC_ALL: 'C', PATH: '/bin:/usr/bin' }, timeout: 10_000,
+      maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : stdout));
+  });
+}
+
 /** True while any member of the group exists; EPERM still means it exists. */
 export function processGroupAlive(pgid: number): boolean {
   try { process.kill(-pgid, 0); return true; }

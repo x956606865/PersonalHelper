@@ -203,6 +203,16 @@ if (!app.requestSingleInstanceLock()) {
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
     });
+    // A1: one prompt per launch when an earlier crash left recognizable service processes behind.
+    void servicesHost.initialize().then(async () => {
+      const orphans = await servicesHost!.orphanSummary();
+      if (!orphans.length || smokeRun || closing) return;
+      const lines = orphans.map(item => `• ${item.name}（启动于 ${new Date(item.startedAt).toLocaleString()}）`);
+      const { response } = await dialog.showMessageBox({ type: 'warning', message: '发现上次运行遗留的服务进程',
+        detail: `reiPanel 上次没有正常退出，以下由它启动的进程仍在运行：\n${lines.join('\n')}`,
+        buttons: ['全部停止', '稍后处理'], defaultId: 0, cancelId: 1 });
+      if (response === 0) for (const item of orphans) await servicesHost!.runner.stopOrphan(item.serviceId, item.runId);
+    }).catch(error => console.error('Orphan check failed:', error));
     for (const operation of servicesOperationNames) {
       ipcMain.handle(servicesChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
