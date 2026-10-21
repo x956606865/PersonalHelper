@@ -95,6 +95,8 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 需求来源：[RSS／发售](../modules/rss.md)。
 
+2026-10-21 已确认 RSS-R18—R32：首版经 Google 日历 iCal 私密地址接入 Bell Alert，F-R01 通用 RSS 暂缓；[实施计划](../plans/2026-10-21-1459-feat-release-calendar-plan.md)覆盖 F-R02—F-R04，尚未开始实施。
+
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
 | F-R01 | 通用 RSS 获取和内容结果、来源错误与更新状态；具体来源管理尚待细化 | RSS-R1 | `features/rss-ingestion.md` |
