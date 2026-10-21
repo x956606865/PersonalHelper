@@ -10,8 +10,9 @@ import type { CalendarEventChangedEvent } from '../contracts/calendar-events';
 import type { HolidayChangedEvent } from '../contracts/holidays';
 import type { TodayOrderingChangedEvent } from '../contracts/today-ordering';
 import type { EnvChanged } from '../contracts/env';
+import type { ServicesChanged } from '../contracts/services';
 
-export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged;
+export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged;
 export interface ResourcePorts {
   db: Database.Database;
   now(): string;

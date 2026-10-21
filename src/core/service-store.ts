@@ -1,0 +1,228 @@
+import { z } from 'zod';
+import { success, taskIdSchema, validate } from '../contracts/result';
+import type { Result, TaskError } from '../contracts/result';
+import { deleteServiceSchema, listServicesSchema, reorderServicesSchema, serviceDefinitionSchema } from '../contracts/services';
+import type { ServiceAction, ServiceDefinition } from '../contracts/services';
+import { createServiceCoreSchema, prepareServiceRunSchema, serviceRunRecordSchema, updateServiceCoreSchema } from '../contracts/services-wire';
+import type { ServiceRunPlan, ServiceRunRecord } from '../contracts/services-wire';
+import type { ResourcePorts } from './project-resource-ports';
+
+interface ServiceRow {
+  id: string; project_id: string; name: string; start_command: string; stop_command: string | null;
+  directory: string; ports_json: string; position: number; revision: number;
+}
+interface ActionRow { id: string; service_id: string; name: string; command: string }
+interface RunRow {
+  run_id: string; service_id: string; action_id: string | null; session_id: string; pid: number; pgid: number;
+  start_marker: string; stop_command: string | null; started_at: string;
+}
+const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
+const rejected = { writeOutcome: 'not_committed' as const };
+const notFound = <T>(serviceId: string): Result<T> => reject({ ...rejected, code: 'SERVICE_NOT_FOUND', serviceId, message: '服务不存在。' });
+const busy = <T>(serviceId: string, reason: 'running' | 'action_running' | 'orphaned', message: string): Result<T> =>
+  reject({ ...rejected, code: 'SERVICE_BUSY', serviceId, reason, message });
+const invalid = <T>(field: string, message: string): Result<T> =>
+  reject({ ...rejected, code: 'VALIDATION_ERROR', message: '请检查输入内容。', issues: [{ field, message }] });
+function requireNextRevision(revision: number): void {
+  if (revision === Number.MAX_SAFE_INTEGER) throw new Error('REVISION_LIMIT');
+}
+const runRefSchema = z.strictObject({ runId: taskIdSchema });
+
+/** Definitions and spawned-process identities. Process control stays in the main process (ARCH-002). */
+export class ServiceStore {
+  constructor(private readonly ports: ResourcePorts) {}
+
+  private definitions(rows: ServiceRow[]): ServiceDefinition[] {
+    if (!rows.length) return [];
+    const actions = this.ports.db.prepare('SELECT id, service_id, name, command FROM service_actions WHERE service_id IN ('
+      + rows.map(() => '?').join(',') + ') ORDER BY service_id, position, id').all(...rows.map(row => row.id)) as ActionRow[];
+    const groups = new Map<string, ServiceAction[]>();
+    for (const action of actions) {
+      const list = groups.get(action.service_id) ?? []; list.push({ id: action.id, name: action.name, command: action.command });
+      groups.set(action.service_id, list);
+    }
+    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, name: row.name,
+      startCommand: row.start_command, stopCommand: row.stop_command, directory: row.directory,
+      ports: JSON.parse(row.ports_json), actions: groups.get(row.id) ?? [], position: row.position, revision: row.revision }));
+  }
+
+  private find(id: string, expectedRevision?: number): Result<ServiceDefinition> {
+    const row = this.ports.db.prepare('SELECT * FROM services WHERE id = ?').get(id) as ServiceRow | undefined;
+    if (!row) return notFound(id);
+    if (expectedRevision !== undefined && row.revision !== expectedRevision) return reject({ ...rejected, code: 'SERVICE_CONFLICT',
+      serviceId: id, expectedRevision, currentRevision: row.revision, message: '服务配置已发生变化，请重新读取。' });
+    return success(this.definitions([row])[0]!);
+  }
+
+  private projectRows(projectId: string): ServiceRow[] {
+    return this.ports.db.prepare('SELECT * FROM services WHERE project_id = ? ORDER BY position, id').all(projectId) as ServiceRow[];
+  }
+
+  private runs(serviceId: string): RunRow[] {
+    return this.ports.db.prepare('SELECT * FROM service_runs WHERE service_id = ?').all(serviceId) as RunRow[];
+  }
+
+  /** Action IDs are global; a reused ID must already belong to this service. */
+  private checkActionOwnership(serviceId: string, actions: readonly ServiceAction[]): Result<null> {
+    const owner = this.ports.db.prepare('SELECT service_id FROM service_actions WHERE id = ?');
+    for (const action of actions) {
+      const row = owner.get(action.id) as { service_id: string } | undefined;
+      if (row && row.service_id !== serviceId) return invalid('actions', '操作 ID 已属于其他服务。');
+    }
+    return success(null);
+  }
+
+  private writeActions(serviceId: string, actions: readonly ServiceAction[]): void {
+    const db = this.ports.db, keep = new Set(actions.map(action => action.id));
+    for (const { id } of db.prepare('SELECT id FROM service_actions WHERE service_id = ?').all(serviceId) as { id: string }[])
+      if (!keep.has(id)) db.prepare('DELETE FROM service_actions WHERE id = ?').run(id);
+    const upsert = db.prepare(`INSERT INTO service_actions (id, service_id, name, command, position) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, command = excluded.command, position = excluded.position`);
+    actions.forEach((action, position) => upsert.run(action.id, serviceId, action.name, action.command, position));
+  }
+
+  list(input: unknown): Result<ServiceDefinition[]> {
+    const parsed = validate(listServicesSchema, input); if (!parsed.ok) return parsed;
+    return this.ports.read(() => {
+      const project = this.ports.findProject(parsed.value.projectId); if (!project.ok) return project;
+      return success(this.definitions(this.projectRows(parsed.value.projectId)));
+    });
+  }
+
+  create(input: unknown): Result<ServiceDefinition> {
+    const parsed = validate(createServiceCoreSchema, input); if (!parsed.ok) return parsed;
+    const value = parsed.value;
+    return this.ports.transaction((markWrite, events) => {
+      if (this.ports.db.prepare('SELECT 1 FROM services WHERE id = ?').get(value.id)) return reject({ ...rejected,
+        code: 'SERVICE_ALREADY_EXISTS', serviceId: value.id, message: '服务 ID 已存在，请读取现有服务。' });
+      const project = this.ports.findProject(value.projectId); if (!project.ok) return project;
+      const owned = this.checkActionOwnership(value.id, value.actions); if (!owned.ok) return owned;
+      const { next } = this.ports.db.prepare('SELECT coalesce(max(position) + 1, 0) AS next FROM services WHERE project_id = ?')
+        .get(value.projectId) as { next: number };
+      markWrite();
+      this.ports.db.prepare(`INSERT INTO services (id, project_id, name, start_command, stop_command, directory, ports_json, position, revision)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name, value.startCommand, value.stopCommand,
+        value.directory, JSON.stringify(value.ports), next);
+      this.writeActions(value.id, value.actions);
+      events.push({ type: 'services.changed', projectId: value.projectId, serviceId: value.id, reason: 'created' });
+      return this.find(value.id);
+    });
+  }
+
+  update(input: unknown): Result<ServiceDefinition> {
+    const parsed = validate(updateServiceCoreSchema, input); if (!parsed.ok) return parsed;
+    const { id, expectedRevision, changes } = parsed.value;
+    return this.ports.transaction((markWrite, events) => {
+      const found = this.find(id, expectedRevision); if (!found.ok) return found;
+      const current = found.value;
+      const next = {
+        name: changes.name ?? current.name, startCommand: changes.startCommand ?? current.startCommand,
+        stopCommand: changes.stopCommand === undefined ? current.stopCommand : changes.stopCommand,
+        directory: changes.directory ?? current.directory, ports: changes.ports ?? current.ports, actions: changes.actions ?? current.actions,
+      };
+      if (JSON.stringify(next) === JSON.stringify({ name: current.name, startCommand: current.startCommand,
+        stopCommand: current.stopCommand, directory: current.directory, ports: current.ports, actions: current.actions })) return found;
+      const owned = this.checkActionOwnership(id, next.actions); if (!owned.ok) return owned;
+      // SERVICE-R20 / A4: definitions may change while running, but an action with a live or orphaned run cannot be removed.
+      const kept = new Set(next.actions.map(action => action.id));
+      if (this.runs(id).some(run => run.action_id !== null && !kept.has(run.action_id)))
+        return busy(id, 'action_running', '自定义操作仍在运行或有遗留进程，请先停止后再删除。');
+      requireNextRevision(current.revision); markWrite();
+      const saved = this.ports.db.prepare(`UPDATE services SET name = ?, start_command = ?, stop_command = ?, directory = ?, ports_json = ?,
+        revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.startCommand, next.stopCommand, next.directory,
+        JSON.stringify(next.ports), id, expectedRevision);
+      if (saved.changes !== 1) throw new Error('Service revision guard failed.');
+      this.writeActions(id, next.actions);
+      events.push({ type: 'services.changed', projectId: current.projectId, serviceId: id, reason: 'updated' });
+      return this.find(id);
+    });
+  }
+
+  delete(input: unknown): Result<{ id: string; projectId: string }> {
+    const parsed = validate(deleteServiceSchema, input); if (!parsed.ok) return parsed;
+    const { id, expectedRevision } = parsed.value;
+    return this.ports.transaction((markWrite, events) => {
+      const found = this.find(id, expectedRevision); if (!found.ok) return found;
+      const runs = this.runs(id);
+      if (runs.length) return busy(id, runs.some(run => run.action_id === null) ? 'running' : 'action_running',
+        '服务或其自定义操作仍在运行或有遗留进程，请先停止后再删除。');
+      markWrite();
+      this.ports.db.prepare('DELETE FROM service_actions WHERE service_id = ?').run(id);
+      this.ports.db.prepare('DELETE FROM services WHERE id = ?').run(id);
+      events.push({ type: 'services.changed', projectId: found.value.projectId, serviceId: id, reason: 'deleted' });
+      return success({ id, projectId: found.value.projectId });
+    });
+  }
+
+  reorder(input: unknown): Result<ServiceDefinition[]> {
+    const parsed = validate(reorderServicesSchema, input); if (!parsed.ok) return parsed;
+    const { projectId, services } = parsed.value;
+    return this.ports.transaction((markWrite, events) => {
+      const project = this.ports.findProject(projectId); if (!project.ok) return project;
+      const rows = this.projectRows(projectId), byId = new Map(rows.map(row => [row.id, row]));
+      if (rows.length !== services.length || services.some(item => byId.get(item.id)?.revision !== item.expectedRevision))
+        return reject({ ...rejected, code: 'SERVICE_ORDER_CONFLICT', projectId, message: '服务列表已发生变化，请重新读取后排序。' });
+      if (services.every((item, index) => rows[index]!.id === item.id)) return success(this.definitions(rows));
+      for (const row of rows) requireNextRevision(row.revision);
+      markWrite();
+      const move = this.ports.db.prepare('UPDATE services SET position = ?, revision = revision + 1 WHERE id = ?');
+      services.forEach((item, position) => move.run(position, item.id));
+      events.push({ type: 'services.changed', projectId, serviceId: null, reason: 'reordered' });
+      return success(this.definitions(this.projectRows(projectId)));
+    });
+  }
+
+  /** Snapshot for one spawn. Live runs of this session are tracked by main; persisted runs of earlier sessions are orphans. */
+  prepareRun(input: unknown): Result<ServiceRunPlan> {
+    const parsed = validate(prepareServiceRunSchema, input); if (!parsed.ok) return parsed;
+    const { serviceId, actionId, sessionId } = parsed.value;
+    return this.ports.read(() => {
+      const found = this.find(serviceId); if (!found.ok) return found;
+      const service = found.value;
+      const project = this.ports.findProject(service.projectId); if (!project.ok) return project;
+      if (project.value.status === 'archived') return reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId,
+        message: '项目已归档，不能启动其中的服务。' });
+      if (this.runs(serviceId).some(run => run.session_id !== sessionId))
+        return busy(serviceId, 'orphaned', '上次运行遗留的进程尚未处理，请先停止或不再管理。');
+      if (actionId === null) return success({ serviceId, projectId: service.projectId, actionId, command: service.startCommand,
+        stopCommand: service.stopCommand, directory: service.directory });
+      const action = service.actions.find(item => item.id === actionId);
+      if (!action) return reject({ ...rejected, code: 'SERVICE_ACTION_NOT_FOUND', serviceId, actionId, message: '自定义操作不存在。' });
+      return success({ serviceId, projectId: service.projectId, actionId, command: action.command, stopCommand: null,
+        directory: service.directory });
+    });
+  }
+
+  recordRun(input: unknown): Result<{ runId: string }> {
+    const parsed = validate(serviceRunRecordSchema, input); if (!parsed.ok) return parsed;
+    const run: ServiceRunRecord = parsed.value;
+    return this.ports.transaction((markWrite) => {
+      const found = this.find(run.serviceId); if (!found.ok) return found;
+      if (run.actionId !== null && !found.value.actions.some(action => action.id === run.actionId))
+        return reject({ ...rejected, code: 'SERVICE_ACTION_NOT_FOUND', serviceId: run.serviceId, actionId: run.actionId, message: '自定义操作不存在。' });
+      markWrite();
+      this.ports.db.prepare(`INSERT INTO service_runs (run_id, service_id, action_id, session_id, pid, pgid, start_marker, stop_command, started_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING`).run(run.runId, run.serviceId, run.actionId, run.sessionId,
+        run.pid, run.pgid, run.startMarker, run.stopCommand, run.startedAt);
+      return success({ runId: run.runId });
+    });
+  }
+
+  /** Idempotent: deleting a record that is already gone succeeds. */
+  deleteRun(input: unknown): Result<{ runId: string }> {
+    const parsed = validate(runRefSchema, input); if (!parsed.ok) return parsed;
+    return this.ports.transaction((markWrite) => {
+      markWrite();
+      this.ports.db.prepare('DELETE FROM service_runs WHERE run_id = ?').run(parsed.value.runId);
+      return success(parsed.value);
+    });
+  }
+
+  listRuns(input: unknown): Result<ServiceRunRecord[]> {
+    const parsed = validate(z.strictObject({}), input); if (!parsed.ok) return parsed;
+    return this.ports.read(() => success((this.ports.db.prepare('SELECT * FROM service_runs ORDER BY started_at, run_id').all() as RunRow[])
+      .map(row => serviceRunRecordSchema.parse({ runId: row.run_id, serviceId: row.service_id, actionId: row.action_id,
+        sessionId: row.session_id, pid: row.pid, pgid: row.pgid, startMarker: row.start_marker, stopCommand: row.stop_command,
+        startedAt: row.started_at }))));
+  }
+}

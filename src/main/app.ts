@@ -1,6 +1,7 @@
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { EnvHost } from './env-host';
+import { SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -145,7 +146,7 @@ if (!app.requestSingleInstanceLock()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
       }, onResourceChanged: (event) => {
-        const channel = event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
+        const channel = event.type === 'services.changed' ? SERVICES_CHANGED_CHANNEL : event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
           : event.type === 'today-ordering.changed' ? todayOrderingChannels.changed
           : event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
           : event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;

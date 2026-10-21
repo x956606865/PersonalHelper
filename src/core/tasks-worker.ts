@@ -44,6 +44,15 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'services.list': return store.services.list(input);
+        case 'services.create': return store.services.create(input);
+        case 'services.update': return store.services.update(input);
+        case 'services.delete': return store.services.delete(input);
+        case 'services.reorder': return store.services.reorder(input);
+        case 'services.prepareRun': return store.services.prepareRun(input);
+        case 'services.recordRun': return store.services.recordRun(input);
+        case 'services.deleteRun': return store.services.deleteRun(input);
+        case 'services.listRuns': return store.services.listRuns(input);
         case 'env.registerFile': return env.registerFile(input);
         case 'env.getTarget': return env.getTarget(input);
         case 'env.listTargets': return env.listTargets(input);

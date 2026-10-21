@@ -97,7 +97,8 @@ export function parseServicesReply(operation: ServicesWireOperation, input: unkn
       if (value.id !== req.id || value.projectId !== req.projectId || value.revision !== 1) return undefined;
       break;
     case 'services.update':
-      if (value.id !== req.id || value.revision !== Number(req.expectedRevision) + 1) return undefined;
+      // An update that changes nothing keeps the current revision.
+      if (value.id !== req.id || (value.revision !== req.expectedRevision && value.revision !== Number(req.expectedRevision) + 1)) return undefined;
       break;
     case 'services.delete': if (value.id !== req.id) return undefined; break;
     case 'services.subscribeLog': {
@@ -124,5 +125,88 @@ export function interruptedServices(operation: ServicesWireOperation): Result<ne
   return isServicesMutation(operation)
     ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown',
       message: '无法确认服务操作结果，请重新读取服务状态，不要自动重发。' } }
+    : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '服务核心暂不可用。' } };
+}
+
+// Main resolves directory selections and spawns processes; the Worker only stores definitions and run identities.
+const coreDefinitionFields = { directory: services.serviceDirectorySchema };
+export const createServiceCoreSchema = services.createServiceSchema.omit({ directorySelectionId: true }).extend(coreDefinitionFields);
+export const updateServiceCoreSchema = z.strictObject({
+  id: taskIdSchema, expectedRevision: services.updateServiceSchema.shape.expectedRevision,
+  changes: z.strictObject({
+    name: services.serviceNameSchema.optional(), startCommand: services.serviceCommandSchema.optional(),
+    stopCommand: services.serviceCommandSchema.nullable().optional(), directory: services.serviceDirectorySchema.optional(),
+    ports: services.servicePortsSchema.optional(), actions: services.serviceActionsSchema.optional(),
+  }).refine(changes => Object.values(changes).some(value => value !== undefined)),
+});
+export const prepareServiceRunSchema = z.strictObject({ serviceId: taskIdSchema, actionId: taskIdSchema.nullable(), sessionId: taskIdSchema });
+export const serviceRunPlanSchema = z.strictObject({
+  serviceId: taskIdSchema, projectId: taskIdSchema, actionId: taskIdSchema.nullable(), command: services.serviceCommandSchema,
+  stopCommand: services.serviceCommandSchema.nullable(), directory: services.serviceDirectorySchema,
+});
+export type ServiceRunPlan = z.infer<typeof serviceRunPlanSchema>;
+export const serviceRunRecordSchema = z.strictObject({
+  runId: taskIdSchema, serviceId: taskIdSchema, actionId: taskIdSchema.nullable(), sessionId: taskIdSchema,
+  pid: z.number().int().min(1), pgid: z.number().int().min(1), startMarker: z.string().trim().min(1),
+  stopCommand: services.serviceCommandSchema.nullable(), startedAt: services.serviceOrphanSchema.shape.startedAt,
+}).refine(run => run.pid === run.pgid, 'Runs are spawned as process group leaders.')
+  .refine(run => run.actionId === null || run.stopCommand === null, 'Actions have no stop command.');
+export type ServiceRunRecord = z.infer<typeof serviceRunRecordSchema>;
+const runRefSchema = z.strictObject({ runId: taskIdSchema });
+
+export const servicesCoreInputSchemas = {
+  'services.list': services.listServicesSchema,
+  'services.create': createServiceCoreSchema,
+  'services.update': updateServiceCoreSchema,
+  'services.delete': services.deleteServiceSchema,
+  'services.reorder': services.reorderServicesSchema,
+  'services.prepareRun': prepareServiceRunSchema,
+  'services.recordRun': serviceRunRecordSchema,
+  'services.deleteRun': runRefSchema,
+  'services.listRuns': z.strictObject({}),
+} as const;
+export type ServicesCoreOperation = keyof typeof servicesCoreInputSchemas;
+export const servicesCoreOperationSchema = z.enum(Object.keys(servicesCoreInputSchemas) as [ServicesCoreOperation, ...ServicesCoreOperation[]]);
+export const servicesCoreOutputSchemas = {
+  'services.list': servicesOutputSchemas['services.list'],
+  'services.create': servicesOutputSchemas['services.create'],
+  'services.update': servicesOutputSchemas['services.update'],
+  'services.delete': servicesOutputSchemas['services.delete'],
+  'services.reorder': servicesOutputSchemas['services.reorder'],
+  'services.prepareRun': serviceRunPlanSchema,
+  'services.recordRun': runRefSchema,
+  'services.deleteRun': runRefSchema,
+  'services.listRuns': z.array(serviceRunRecordSchema),
+} as const;
+export type ServicesCoreValue = z.infer<(typeof servicesCoreOutputSchemas)[ServicesCoreOperation]>;
+export function validateServicesCoreInput(operation: ServicesCoreOperation, input: unknown): Result<unknown> {
+  return validate(servicesCoreInputSchemas[operation] as z.ZodType<unknown>, input);
+}
+export function parseServicesCoreReply(operation: ServicesCoreOperation, input: unknown, request?: unknown): Result<ServicesCoreValue> | undefined {
+  if (operation in servicesInputSchemas && operation !== 'services.create' && operation !== 'services.update')
+    // list, delete and reorder share the wire input and output schemas.
+    return parseServicesReply(operation as ServicesWireOperation, input, request) as Result<ServicesCoreValue> | undefined;
+  const parsed = resultSchema(servicesCoreOutputSchemas[operation] as z.ZodType<ServicesCoreValue>).safeParse(input);
+  if (!parsed.success) return undefined;
+  const reply = parsed.data;
+  if (request === undefined || !reply.ok) return reply;
+  const checked = servicesCoreInputSchemas[operation].safeParse(request);
+  if (!checked.success) return undefined;
+  const req = checked.data as Record<string, unknown>, value = reply.value as Record<string, unknown>;
+  switch (operation) {
+    case 'services.create': return value.id === req.id && value.projectId === req.projectId && value.revision === 1 ? reply : undefined;
+    case 'services.update': return value.id === req.id && (value.revision === req.expectedRevision
+      || value.revision === Number(req.expectedRevision) + 1) ? reply : undefined;
+    case 'services.prepareRun': return value.serviceId === req.serviceId && value.actionId === req.actionId ? reply : undefined;
+    case 'services.recordRun':
+    case 'services.deleteRun': return value.runId === req.runId ? reply : undefined;
+    default: return reply;
+  }
+}
+const coreMutations: readonly ServicesCoreOperation[] = ['services.create', 'services.update', 'services.delete', 'services.reorder',
+  'services.recordRun', 'services.deleteRun'];
+export function interruptedServicesCore(operation: ServicesCoreOperation): Result<never> {
+  return coreMutations.includes(operation)
+    ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认服务数据保存结果，请重新读取。' } }
     : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '服务核心暂不可用。' } };
 }

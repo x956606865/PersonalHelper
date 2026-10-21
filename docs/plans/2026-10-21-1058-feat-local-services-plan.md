@@ -369,12 +369,14 @@ flowchart TB
 - **2026-10-21 — U1 contract shape:** 日志订阅按目标（服务或某个自定义操作）而不是按 runId 建立：重启后同一订阅继续收到新实例的输出，批次以 `reset: true` 和新 runId 通知界面清空，KTD5 的实例隔离不变。端口状态并入 `services.runtime` 事件，事件只有定义失效和运行态两类（另加日志批次），不再单设端口事件。启动失败（目录不存在、shell 不受支持、spawn 失败）作为运行态 `start_failed` 返回，不作为错误码。U1 的三组纯测试不依赖 Node API，放入 `test:contracts` 而非 `test:core`。
 - **2026-10-21 — U1 orphan identity:** `ps -o lstart=` 精度为 1 秒；同一秒内 PID 被回收并复用为新组长的情况无法区分，记为已知残余风险，写入 U7 交接。已用本机 `LC_ALL=C ps` 输出核对解析格式。
 
+- **2026-10-21 — U2 store boundary:** Worker 侧新增内部操作 `services.prepareRun`／`recordRun`／`deleteRun`／`listRuns`，与公开操作共用 `services-wire.ts`；公开的 `create`／`update` 在 Worker 侧用 `directory` 替代 `directorySelectionId`，由主进程解析选择令牌后转换（沿用 env 的选择能力模式）。每条运行记录带应用会话 ID：`prepareRun` 把其他会话留下的记录视为遗留并返回 `SERVICE_BUSY`／`orphaned`，本会话内的运行冲突由主进程判断。A4 完全由运行记录约束：有记录时不能删除服务，也不能删除对应的自定义操作；仍可编辑正在运行的操作（下次生效）。SERVICE-R16 的“不能启动”同样适用于归档项目里的自定义操作，因为它们也会新建进程。排序会给项目内每个服务的 revision 加一，与成员不符或 revision 过期时整体返回 `SERVICE_ORDER_CONFLICT`。服务定义不保存创建／修改时间，契约中没有这两个字段。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
-| U1 | 完成，未提交 | 契约、wire、错误码、日志环形缓冲与遗留身份纯函数；typecheck 通过，`test:contracts` 323 项全部通过（新增 9 项） |
-| U2 | 未开始 | — |
+| U1 | 完成，3847138 | 契约、wire、错误码、日志环形缓冲与遗留身份纯函数；typecheck 通过，`test:contracts` 323 项全部通过（新增 9 项） |
+| U2 | 完成，未提交 | schema 13 及旧库升级／回滚、SQL 约束、ServiceStore（定义 CRUD、排序、运行记录、归档与遗留拦截）、Worker 分发；typecheck 通过，`test:task-schema` 新增 2 项通过，`test:core` 331 项全部通过（新增 3 项），`test:contracts` 323 项通过 |
 | U3 | 未开始 | — |
 | U4 | 未开始 | — |
 | U5 | 未开始 | — |

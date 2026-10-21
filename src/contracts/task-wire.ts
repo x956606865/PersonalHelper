@@ -32,7 +32,10 @@ import type { TodayOrderingOperation } from './today-ordering-wire';
 import { envChangedSchema } from './env';
 import { envCoreOperationSchema, interruptedEnv, parseEnvCoreReply, validateEnvCoreInput } from './env-wire';
 import type { EnvCoreOperation, EnvWireValue } from './env-wire';
-export const resourceEventSchema = z.union([envChangedSchema, milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
+import { servicesChangedSchema } from './services';
+import { interruptedServicesCore, parseServicesCoreReply, servicesCoreOperationSchema, validateServicesCoreInput } from './services-wire';
+import type { ServicesCoreOperation, ServicesCoreValue } from './services-wire';
+export const resourceEventSchema = z.union([servicesChangedSchema, envChangedSchema, milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
 // Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.
@@ -85,12 +88,14 @@ export function interrupted(operation: TaskOperation): TaskReply {
     : unavailable();
 }
 
-export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation | HolidayCoreOperation | TodayOrderingOperation | EnvCoreOperation;
-export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply | HolidayReply | Result<TodayOrderingResult> | Result<EnvWireValue>, { ok: true }>['value']>;
-export const coreOperationSchema = z.enum([...envCoreOperationSchema.options, ...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
+export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation | HolidayCoreOperation | TodayOrderingOperation | EnvCoreOperation | ServicesCoreOperation;
+export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply | HolidayReply | Result<TodayOrderingResult> | Result<EnvWireValue> | Result<ServicesCoreValue>, { ok: true }>['value']>;
+export const coreOperationSchema = z.enum([...servicesCoreOperationSchema.options, ...envCoreOperationSchema.options, ...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
   ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options, ...scheduleCoreOperationSchema.options, ...holidayCoreOperationSchema.options, ...todayOrderingOperationSchema.options]);
 const isTaskOperation = (operation: CoreOperation): operation is TaskOperation => taskOperationSchema.safeParse(operation).success;
 export function validateCoreInput(operation: CoreOperation, input: unknown): Result<unknown> {
+  const services = servicesCoreOperationSchema.safeParse(operation);
+  if (services.success) return validateServicesCoreInput(services.data, input);
   const env = envCoreOperationSchema.safeParse(operation);
   if (env.success) return validateEnvCoreInput(env.data, input);
   if (operation === 'todayOrdering.reorder') return validateTodayOrderingInput(operation, input);
@@ -109,6 +114,8 @@ export function validateCoreInput(operation: CoreOperation, input: unknown): Res
   return notes.success ? validateNotesCoreInput(notes.data, input) : validateOrganizationInput(operation as OrganizationOperation, input);
 }
 export function parseCoreReply(operation: CoreOperation, input: unknown, request?: unknown): CoreReply | undefined {
+  const services = servicesCoreOperationSchema.safeParse(operation);
+  if (services.success) return parseServicesCoreReply(services.data, input, request);
   const env = envCoreOperationSchema.safeParse(operation);
   if (env.success) return parseEnvCoreReply(env.data, input, request);
   if (operation === 'todayOrdering.reorder') return parseTodayOrderingReply(operation, input, request);
@@ -127,6 +134,8 @@ export function parseCoreReply(operation: CoreOperation, input: unknown, request
   return notes.success ? parseNotesCoreReply(notes.data, input) : parseOrganizationReply(operation as OrganizationOperation, input);
 }
 export function interruptedCore(operation: CoreOperation, request?: unknown): CoreReply {
+  const services = servicesCoreOperationSchema.safeParse(operation);
+  if (services.success) return interruptedServicesCore(services.data);
   const env = envCoreOperationSchema.safeParse(operation);
   if (env.success) return interruptedEnv(env.data, request);
   const read = operation === 'get' || operation === 'list' || operation.endsWith('.get') || operation.endsWith('.list')

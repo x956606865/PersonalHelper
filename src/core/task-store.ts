@@ -8,8 +8,10 @@ import { CalendarEventStore } from './calendar-event-store';
 import { ScheduleStore } from './schedule-store';
 import { TodayOrderingStore } from './today-ordering-store';
 import { EnvStore } from './env-store';
+import { ServiceStore } from './service-store';
 import { secureDatabaseStorage } from './private-storage';
 import type { EnvChanged } from '../contracts/env';
+import type { ServicesChanged } from '../contracts/services';
 import { HolidayStore } from './holiday-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
@@ -38,7 +40,7 @@ import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, current
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
 type ChangeEvent = CoreChangeEvent;
-type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged;
 
 interface TaskRow {
   id: string; title: string; revision: number; project_id: string | null;
@@ -97,6 +99,7 @@ export class TaskStore {
   readonly todayOrdering: TodayOrderingStore;
   readonly holidays: HolidayStore;
   readonly env: EnvStore;
+  readonly services: ServiceStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -128,6 +131,7 @@ export class TaskStore {
       calendarSeries: () => this.calendarEvents.series() });
     this.todayOrdering = new TodayOrderingStore(resources, this.schedule);
     this.env = new EnvStore(resources, () => secureDatabaseStorage(options.databasePath));
+    this.services = new ServiceStore(resources);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);
