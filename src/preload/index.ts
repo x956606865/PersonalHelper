@@ -3,6 +3,8 @@ import { createEnvClient } from '../client/env-client';
 import { createServicesClient } from '../client/services-client';
 import { releasesChannels, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
 import { createReleasesClient } from '../client/releases-client';
+import { createGitClient } from '../client/git-client';
+import { gitChannels, GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
 import { servicesChannels, SERVICES_CHANGED_CHANNEL, SERVICES_LOG_CHANNEL } from '../contracts/services-wire';
 import { envChannels, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { todayOrderingChannels } from '../contracts/today-ordering-wire';
@@ -50,6 +52,8 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  git: createGitClient({ invoke: (operation, input) => ipcRenderer.invoke(gitChannels[operation], input),
+    onChanged: listener => onChanged(GIT_CHANGED_CHANNEL, listener) }),
   releases: createReleasesClient({ invoke: (operation, input) => ipcRenderer.invoke(releasesChannels[operation], input),
     onChanged: listener => onChanged(RELEASES_CHANGED_CHANNEL, listener) }),
   services: createServicesClient({ invoke: (operation, input) => ipcRenderer.invoke(servicesChannels[operation], input),

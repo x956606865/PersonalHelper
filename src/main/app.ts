@@ -4,10 +4,11 @@ import { EnvHost } from './env-host';
 import { servicesChannels, servicesOperationNames, SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
 import { ServicesHost } from './services-host';
 import { releasesChannels, releasesOperationNames, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
-import { GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
-import { resolveUserShell, shellEnvironment } from './service-shell';
+import { gitChannels, gitOperationNames, GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
+import { GitHost } from './git-host';
+import { readLoginEnvironment, resolveUserShell, shellEnvironment } from './service-shell';
 import { randomUUID } from 'node:crypto';
-import { describeOwned, QuitCoordinator } from './quit-coordinator';
+import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-coordinator';
 import { createTray } from './tray';
 import type { Tray } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron';
@@ -49,6 +50,7 @@ let core: TaskCore | undefined;
 let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
 let servicesHost: ServicesHost | undefined;
+let gitHost: GitHost | undefined;
 let closing = false;
 let exitCode = 0;
 let loseNextEnvCommitReply = false;
@@ -87,6 +89,9 @@ const quit = new QuitCoordinator({
     if (notesHost) await notesHost.close();
     if (envHost) await envHost.close();
     servicesHost?.close();
+    // GIT-R14: no confirmation, but a running git command gets up to 10 s before the Worker closes.
+    gitHost?.close();
+    if (gitHost && !await gitHost.runner.drain(QUIT_STOP_DEADLINE_MS)) console.error('Git operations were still running at quit.');
     if (core && !await core.close()) exitCode = 1;
     return exitCode;
   },
@@ -114,7 +119,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
-  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); servicesHost?.releaseWindow(window.id); windows.delete(window); });
+  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); servicesHost?.releaseWindow(window.id); gitHost?.releaseWindow(window.id); windows.delete(window); });
   window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
 }
@@ -234,6 +239,28 @@ if (!app.requestSingleInstanceLock()) {
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
     });
+    let gitEnvironment: Promise<NodeJS.ProcessEnv> | undefined;
+    gitHost = new GitHost({
+      request: (operation, input) => core!.request(operation, input),
+      isWindowAlive: id => !closing && Boolean(findWindow(id)),
+      broadcast: (channel, payload) => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload); },
+      // KTD2: read once, on first use, so launching never waits on the user's shell startup.
+      environment: () => gitEnvironment ??= (() => {
+        const userShell = resolveUserShell();
+        return userShell ? readLoginEnvironment(userShell, process.env) : Promise.resolve(shellEnvironment(process.env, process.env.SHELL ?? '/bin/sh'));
+      })(),
+      chooseDirectory: async id => {
+        const window = findWindow(id); if (!window) return null;
+        const selected = await dialog.showOpenDialog(window, { title: '选择 Git 仓库目录', properties: ['openDirectory', 'dontAddToRecent'] });
+        return selected.canceled ? null : selected.filePaths[0] ?? null;
+      },
+    });
+    for (const operation of gitOperationNames) {
+      ipcMain.handle(gitChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return gitHost!.request(window.id, operation, args[0]);
+      });
+    }
     // Electron's docs pass an event whose preventDefault() delays shutdown; its typings omit the parameter.
     powerMonitor.on('shutdown', ((event?: Electron.Event) => {
       event?.preventDefault(); quit.markSystemShutdown(); app.quit();

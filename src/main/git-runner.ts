@@ -5,7 +5,7 @@ import path from 'node:path';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import type { GitBranch, GitCommit, GitOperationResult, GitOutput, GitRejection, GitStatus } from '../contracts/git';
-import { GIT_CANDIDATE_LIMIT, GIT_OUTPUT_LIMIT_BYTES } from '../contracts/git';
+import { GIT_CANDIDATE_LIMIT, GIT_OUTPUT_LIMIT_BYTES, GIT_REJECTION_MESSAGES } from '../contracts/git';
 import { classifyGitFailure, GIT_BRANCH_FORMAT, GIT_LOG_FORMAT, limitGitOutput, parseGitBranches, parseGitCommits, parseGitStatus } from '../core/git-parse';
 import type { GitFailure } from '../core/git-parse';
 
@@ -33,23 +33,11 @@ export function gitEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-const REJECTION_MESSAGES: Record<GitRejection, string> = {
-  'dirty': '工作区有未提交的改动，请先自行提交或暂存。',
-  'auth': '认证失败。请在终端配置 SSH key 或凭据助手后重试。',
-  'network': '无法连接远端仓库，请检查网络。',
-  'non-fast-forward': '远端有本地没有的提交，请先 pull。',
-  'detached': '当前不在任何分支上（分离头指针）。',
-  'nothing-in-progress': '当前没有进行中的操作。',
-  'operation-in-progress': '仓库中有进行中的 cherry-pick、rebase 或合并，请先完成或中止。',
-  'timeout': 'Git 操作超时，已终止。请重新读取仓库状态。',
-  'unavailable': '仓库目录不存在或已不是 Git 仓库。',
-  'git-failed': 'Git 操作失败，请查看输出。',
-};
 const FAILURE_REJECTIONS: Partial<Record<GitFailure, GitRejection>> = {
   'not-repository': 'unavailable', 'dirty': 'dirty', 'non-fast-forward': 'non-fast-forward', 'auth': 'auth',
   'network': 'network', 'nothing-in-progress': 'nothing-in-progress',
 };
-const rejected = (reason: GitRejection, status: GitStatus, message = REJECTION_MESSAGES[reason]): GitOperationResult =>
+const rejected = (reason: GitRejection, status: GitStatus, message = GIT_REJECTION_MESSAGES[reason]): GitOperationResult =>
   ({ kind: 'rejected', reason, message, status });
 const notRepository = <T>(): Result<T> =>
   ({ ok: false, error: { code: 'GIT_NOT_A_REPOSITORY', writeOutcome: 'not_committed', message: '目录不存在或不是 Git 仓库。' } });

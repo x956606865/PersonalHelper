@@ -2,6 +2,7 @@ import type { TodayOrderingClient } from './today-ordering';
 import type { EnvClient } from './env';
 import type { ServicesClient } from './services';
 import type { ReleasesClient } from './releases';
+import type { GitClient } from './git';
 import type { ProjectContentClient } from './project-content';
 import type { MilestonesClient } from './milestones';
 import type { CalendarEventsClient } from './calendar-events';
@@ -17,6 +18,6 @@ import type { ProjectsClient, TaskListsClient } from './organization';
 
 export type ReiPanelBridge =
   | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
-  | { mode: 'tasks'; releases: ReleasesClient; services: ServicesClient; env: EnvClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; taskLists: TaskListsClient;
+  | { mode: 'tasks'; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; taskLists: TaskListsClient;
       core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
 declare global { interface Window { reiPanel: ReiPanelBridge } }

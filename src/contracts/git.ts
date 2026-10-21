@@ -61,6 +61,19 @@ export const gitRejectionSchema = z.enum([
   'timeout', 'unavailable', 'git-failed',
 ]);
 export type GitRejection = z.infer<typeof gitRejectionSchema>;
+/** Shared by the real runner and the Mock so both say the same thing for the same reason. */
+export const GIT_REJECTION_MESSAGES: Record<GitRejection, string> = {
+  'dirty': '工作区有未提交的改动，请先自行提交或暂存。',
+  'auth': '认证失败。请在终端配置 SSH key 或凭据助手后重试。',
+  'network': '无法连接远端仓库，请检查网络。',
+  'non-fast-forward': '远端有本地没有的提交，请先 pull。',
+  'detached': '当前不在任何分支上（分离头指针）。',
+  'nothing-in-progress': '当前没有进行中的操作。',
+  'operation-in-progress': '仓库中有进行中的 cherry-pick、rebase 或合并，请先完成或中止。',
+  'timeout': 'Git 操作超时，已终止。请重新读取仓库状态。',
+  'unavailable': '仓库目录不存在或已不是 Git 仓库。',
+  'git-failed': 'Git 操作失败，请查看输出。',
+};
 /** Every write ends in one of these; `status` is re-read after the command. */
 export const gitOperationResultSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('done'), status: gitStatusSchema }),

@@ -54,6 +54,9 @@ import { createMockEnvWorkspace } from './env';
 import type { MockEnvOptions } from './env';
 import type { EnvClient } from '../contracts/env';
 import { createMockServicesWorkspace } from './services';
+import { createMockGitWorkspace } from './git';
+import type { MockGitOptions } from './git';
+import type { GitClient } from '../contracts/git';
 import type { MockServicesOptions } from './services';
 import type { ServicesClient } from '../contracts/services';
 import { Temporal } from '@js-temporal/polyfill';
@@ -66,10 +69,11 @@ import type { IcsEvent } from '../core/release-ics';
 
 export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
   projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient;
-  todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient; releases: ReleasesClient }
+  todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient; releases: ReleasesClient; git: GitClient }
 export interface MockWorkspaceOptions {
   env?: Omit<MockEnvOptions, 'getProject'>;
   services?: Omit<MockServicesOptions, 'getProject'>;
+  git?: Omit<MockGitOptions, 'getProject'>;
   /** No network: `feed` supplies each refresh's parsed events, or a failure kind; `today` overrides the local date. */
   releases?: { feed?: () => readonly IcsEvent[] | Exclude<ReleaseRefreshStatus['outcome'], 'ok'>; today?: () => string };
   holidays?: MockHolidaysOptions;
@@ -597,6 +601,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   };
   const client: WorkspaceClient = {
     releases: releasesClient,
+    git: createMockGitWorkspace({ now, ...options.git, getProject: id => findProject(id) }).createClient(),
     env: createMockEnvWorkspace({ ...options.env, getProject: id => findProject(id) }).createClient(),
     services: createMockServicesWorkspace({ now, ...options.services, getProject: id => findProject(id) }).createClient(),
     holidays: holidays.client,
