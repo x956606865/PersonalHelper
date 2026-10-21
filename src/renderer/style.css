@@ -1,27 +1,27 @@
-:root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #202b38; background: #f5f6f8; font-synthesis: none; }
-* { box-sizing: border-box; }
-body { margin: 0; }
-main { max-width: 1000px; margin: auto; padding: 34px 40px; }
-.eyebrow { font-size: 11px; letter-spacing: .14em; color: #61758b; font-weight: 700; }
-h1 { margin: 12px 0; font-size: 30px; letter-spacing: -.04em; }
-.intro { color: #647387; font-size: 14px; margin-bottom: 24px; }
-.summary { display: flex; justify-content: space-between; gap: 16px; align-items: center; border-radius: 10px; padding: 20px; background: #e3efea; color: #20553e; }
-.summary strong { font-size: 20px; }
-.summary span { font-size: 13px; }
-.environment { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; padding: 22px 0; margin: 0; }
-dt { color: #647387; font-size: 12px; margin-bottom: 5px; }
-dd { font-size: 14px; margin: 0; }
-.checks { margin: 0; padding: 0; list-style: none; border: 1px solid #e0e5eb; border-radius: 10px; background: white; overflow: hidden; }
-.checks li { display: flex; gap: 14px; padding: 14px 18px; border-bottom: 1px solid #edf0f3; }
-.checks li:last-child { border-bottom: 0; }
-.checks strong { font-size: 14px; }
-.checks p { color: #647387; font-size: 12px; margin: 5px 0 0; line-height: 1.5; }
-.badge { flex-shrink: 0; height: 23px; padding: 4px 7px; border-radius: 4px; font-size: 11px; }
-.pass { color: #226445; background: #edf7ef; }
-.fail, .error { color: #a02d2d; background: #fceaea; }
-.error { padding: 18px; border-radius: 8px; overflow-wrap: anywhere; }
-.storage { margin-top: 22px; }
-h2 { font-size: 13px; }
-code { font-size: 12px; overflow-wrap: anywhere; }
-.storage p, footer { color: #647387; font-size: 12px; line-height: 1.6; }
-footer { margin-top: 24px; }
+.diag { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #202b38; background: #f5f6f8; font-synthesis: none; }
+.diag * { box-sizing: border-box; }
+.diag { margin: 0; }
+.diag main { max-width: 1000px; margin: auto; padding: 34px 40px; }
+.diag .eyebrow { font-size: 11px; letter-spacing: .14em; color: #61758b; font-weight: 700; }
+.diag h1 { margin: 12px 0; font-size: 30px; letter-spacing: -.04em; }
+.diag .intro { color: #647387; font-size: 14px; margin-bottom: 24px; }
+.diag .summary { display: flex; justify-content: space-between; gap: 16px; align-items: center; border-radius: 10px; padding: 20px; background: #e3efea; color: #20553e; }
+.diag .summary strong { font-size: 20px; }
+.diag .summary span { font-size: 13px; }
+.diag .environment { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; padding: 22px 0; margin: 0; }
+.diag dt { color: #647387; font-size: 12px; margin-bottom: 5px; }
+.diag dd { font-size: 14px; margin: 0; }
+.diag .checks { margin: 0; padding: 0; list-style: none; border: 1px solid #e0e5eb; border-radius: 10px; background: white; overflow: hidden; }
+.diag .checks li { display: flex; gap: 14px; padding: 14px 18px; border-bottom: 1px solid #edf0f3; }
+.diag .checks li:last-child { border-bottom: 0; }
+.diag .checks strong { font-size: 14px; }
+.diag .checks p { color: #647387; font-size: 12px; margin: 5px 0 0; line-height: 1.5; }
+.diag .badge { flex-shrink: 0; height: 23px; padding: 4px 7px; border-radius: 4px; font-size: 11px; }
+.diag .pass { color: #226445; background: #edf7ef; }
+.diag .fail, .diag .error { color: #a02d2d; background: #fceaea; }
+.diag .error { padding: 18px; border-radius: 8px; overflow-wrap: anywhere; }
+.diag .storage { margin-top: 22px; }
+.diag h2 { font-size: 13px; }
+.diag code { font-size: 12px; overflow-wrap: anywhere; }
+.diag .storage p, .diag footer { color: #647387; font-size: 12px; line-height: 1.6; }
+.diag footer { margin-top: 24px; }

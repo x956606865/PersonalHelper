@@ -64,8 +64,8 @@ app.on('before-quit', (event) => {
 
 async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   const window = new BrowserWindow({
-    width: 1000, height: 740, minWidth: 700, minHeight: 500, title: 'reiPanel · 核心联调',
-    show: !smokeRun || (nativeEnvSelection && role === 'driver'), backgroundColor: '#f5f6f8',
+    width: 1280, height: 820, minWidth: 960, minHeight: 600, title: 'reiPanel',
+    show: !smokeRun || (nativeEnvSelection && role === 'driver'), backgroundColor: '#fcfcfc',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, webSecurity: true,

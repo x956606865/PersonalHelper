@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { TaskView } from '../contracts/tasks';
+import { api, errorText } from './lib/bridge';
+import { useLive } from './lib/live';
+import { currentZone, todayIn } from './lib/time';
+import { Icon } from './components/icon';
+import type { IconName } from './components/icon';
+import { Dialog, Notice, Spinner, ToastHost, useAction } from './components/ui';
+import { TodayPage } from './pages/today';
+import { CalendarPage } from './pages/calendar';
+import { TodoPage } from './pages/todo';
+import { ProjectsPage } from './pages/projects';
+
+export type ProjectTab = 'overview' | 'docs' | 'env' | 'services';
+export type Route =
+  | { page: 'today' }
+  | { page: 'calendar'; date?: string }
+  | { page: 'todo'; view?: TaskView; taskId?: string }
+  | { page: 'projects'; projectId?: string; tab?: ProjectTab };
+export type Navigate = (route: Route) => void;
+
+const nav: Array<{ page: Route['page']; label: string; icon: IconName; key: string }> = [
+  { page: 'today', label: '今日', icon: 'sun', key: '1' },
+  { page: 'calendar', label: '日历', icon: 'calendar', key: '2' },
+  { page: 'todo', label: '待办', icon: 'listChecks', key: '3' },
+  { page: 'projects', label: '项目', icon: 'folder', key: '4' },
+];
+
+type Theme = 'system' | 'light' | 'dark';
+const THEME_KEY = 'reipanel.theme';
+function readTheme(): Theme {
+  try { const v = localStorage.getItem(THEME_KEY); return v === 'light' || v === 'dark' ? v : 'system'; } catch { return 'system'; }
+}
+function applyTheme(theme: Theme) {
+  const root = document.documentElement;
+  // Switching themes must not animate every colour across the screen.
+  root.classList.add('no-transitions');
+  if (theme === 'system') delete root.dataset.theme; else root.dataset.theme = theme;
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('no-transitions')));
+}
+
+export function App() {
+  const [route, setRoute] = useState<Route>({ page: 'today' });
+  const [zone, setZone] = useState(currentZone);
+  const [settings, setSettings] = useState(false);
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    // The Mac time zone can change while the app stays open (PLATFORM-R14 follows the Mac).
+    const id = setInterval(() => setZone((z) => { const next = currentZone(); return next === z ? z : next; }), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const navigate = useCallback<Navigate>((next) => setRoute(next), []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      const item = nav.find((n) => n.key === event.key);
+      if (item) { event.preventDefault(); setRoute({ page: item.page } as Route); }
+      if (event.key === ',') { event.preventDefault(); setSettings(true); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return <ToastHost>
+    <div className="shell">
+      <nav className="rail" aria-label="主导航">
+        <div className="rail-logo" role="img" aria-label="reiPanel"><Icon name="logo" size={20} /></div>
+        {nav.map((n) => <button key={n.page} type="button" className="rail-item" title={`${n.label}（⌘${n.key}）`}
+          aria-current={route.page === n.page ? 'page' : undefined} onClick={() => setRoute({ page: n.page } as Route)}>
+          <Icon name={n.icon} size={20} />{n.label}
+        </button>)}
+        <div className="rail-spacer" />
+        <button type="button" className="rail-icon" title="设置（⌘,）" aria-label="设置" onClick={() => setSettings(true)}><Icon name="settings" size={20} /></button>
+      </nav>
+      {route.page === 'today' && <TodayPage key="today" zone={zone} navigate={navigate} />}
+      {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
+      {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
+      {route.page === 'projects' && <ProjectsPage key={`projects:${route.projectId ?? ''}`} zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
+    </div>
+    {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
+      zone={zone} onClose={() => setSettings(false)} />}
+  </ToastHost>;
+}
+
+function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onTheme: (t: Theme) => void; zone: string; onClose: () => void }) {
+  const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
+  const year = Number(todayIn(zone).slice(0, 4));
+  const holidays = useLive(() => api.holidays.query({ startDate: `${year}-01-01`, endDate: `${year}-12-31` }), [(l) => api.holidays.subscribe(l)], [year]);
+  const { run, pending } = useAction();
+  const status = holidays.data?.years.find((y) => y.year === year);
+  return <Dialog title="设置" onClose={onClose} footer={<button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>}>
+    <div className="field">
+      <span className="field-label">外观</span>
+      <div className="segmented" role="group" aria-label="外观">
+        {(['system', 'light', 'dark'] as const).map((t) => <button key={t} type="button" aria-pressed={theme === t} onClick={() => onTheme(t)}>
+          {t === 'system' ? '跟随系统' : t === 'light' ? '浅色' : '深色'}</button>)}
+      </div>
+    </div>
+    <div className="field">
+      <span className="field-label">env 同名变量</span>
+      {prefs.data ? <label className="checkbox-label">
+        <input type="checkbox" checked={prefs.data.laterWins} disabled={pending.prefs}
+          onChange={(e) => void run('prefs', () => api.env.setPreferences({ expectedRevision: prefs.data!.revision, laterWins: e.target.checked }), { onFail: prefs.reload })} />
+        组合应用时总是用排在后面的值，不再逐个询问（对所有项目生效）
+      </label> : prefs.error ? <Notice tone="error">{errorText(prefs.error)}</Notice> : <Spinner />}
+    </div>
+    <div className="field">
+      <span className="field-label">节假日数据</span>
+      <p className="muted" style={{ fontSize: 13 }}>
+        {status ? status.availability === 'available'
+          ? `${year} 年数据已就绪（${status.origin === 'bundled' ? '内置' : '已联网更新'}）${status.lastError ? '，上次检查更新没成功，继续使用本地数据' : ''}。`
+          : `还没有 ${year} 年的放假安排，日期旁会显示“数据缺失”。` : '正在读取…'}
+      </p>
+      <div><button type="button" className="btn btn-sm btn-secondary" disabled={pending.holidays}
+        onClick={() => void run('holidays', () => api.holidays.refresh({ years: [year, year + 1] }), { success: '已检查节假日更新', onFail: holidays.reload })}>
+        {pending.holidays ? <Spinner /> : <Icon name="refresh" size={14} />}检查更新
+      </button></div>
+    </div>
+    <p className="caption muted">当前时区：{zone}</p>
+  </Dialog>;
+}

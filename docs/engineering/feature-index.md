@@ -2,6 +2,8 @@
 
 更新日期：2026-10-21
 
+正式 UI 第一版已接入下表中已实现核心的功能，范围、未覆盖项和验证结果见 [UI 交付说明](ui-first-release.md)；下表 UI 列的“正式 UI 未实现”以该说明为准逐项更新。
+
 状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序和 F-E01—F-E05 env 已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.14／schema 12／Env 0.1.0、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[env 报告](env-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
