@@ -6,6 +6,8 @@
 
 状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序和 F-E01—F-E05 env 已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.14／schema 12／Env 0.1.0、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[env 报告](env-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
+2026-10-21 起，F-S01—F-S04、F-A03 及 F-A02 菜单栏子集也已实现：应用 0.0.15／schema 13／Services 0.1.0，见[服务交付报告](services-core.md)。
+
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
 本文件落实“每个功能都有完整对接说明”的要求。可点击文档已存在；代码样式的路径是**计划创建的文档**，不代表已经有相应 API。开发某项功能时按[模板](feature-handoff-template.md)补齐契约版本、真实代码／Mock 位置和验证结果。
@@ -78,16 +80,16 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 需求来源：[服务](../modules/services.md)。
 
-2026-10-21 已确认 SERVICE-R15—R37 及 PLATFORM-R15、R16；[实施计划](../plans/2026-10-21-1058-feat-local-services-plan.md)覆盖 F-S01—F-S04、F-A03 和 F-A02 的菜单栏子集，尚未开始实施，下表计划文档仍未创建。
+2026-10-21 已确认 SERVICE-R15—R37 及 PLATFORM-R15、R16，并按[实施计划](../plans/2026-10-21-1058-feat-local-services-plan.md)交付 Services 0.1.0、schema 13、共享 Mock、真实进程管理、IPC 和可运行示例；验证与未验证项见[交付报告](services-core.md)。正式服务页面未实现。
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-S01 | 项目内服务配置、自定义命令与按钮、运行目录和执行方式 | SERVICE-R1、SERVICE-R2、SERVICE-R6、SERVICE-R7 | `features/service-definitions.md` |
-| F-S02 | 独立手动启停、重启／操作、运行实例和拥有关系；不自动启动、不提供项目批量操作 | SERVICE-R2、SERVICE-R7、SERVICE-R10 至 SERVICE-R13 | `features/service-execution.md` |
-| F-S03 | 内置端口／SSH 隧道状态、状态未知或检查失败；不提供自定义检查命令 | SERVICE-R3、SERVICE-R4、SERVICE-R14 | `features/service-status.md` |
-| F-S04 | 每项服务的 stdout／stderr 流、订阅清理、停止和重启后的日志清理 | SERVICE-R5、SERVICE-R8、SERVICE-R9、SERVICE-R13 | `features/service-logs.md` |
+| F-S01 | 项目内服务配置、自定义命令与按钮、运行目录和执行方式 | SERVICE-R1、SERVICE-R2、SERVICE-R6、SERVICE-R7 | [service-definitions.md](features/service-definitions.md) |
+| F-S02 | 独立手动启停、重启／操作、运行实例和拥有关系；不自动启动、不提供项目批量操作 | SERVICE-R2、SERVICE-R7、SERVICE-R10 至 SERVICE-R13 | [service-execution.md](features/service-execution.md) |
+| F-S03 | 内置端口／SSH 隧道状态、状态未知或检查失败；不提供自定义检查命令 | SERVICE-R3、SERVICE-R4、SERVICE-R14 | [service-status.md](features/service-status.md) |
+| F-S04 | 每项服务的 stdout／stderr 流、订阅清理、停止和重启后的日志清理 | SERVICE-R5、SERVICE-R8、SERVICE-R9、SERVICE-R13 | [service-logs.md](features/service-logs.md) |
 
-退出协调由 F-A03 负责；状态检查不能授予对外部进程的停止权。
+退出协调由 [F-A03](features/application-quit.md) 负责；状态检查不能授予对外部进程的停止权。
 
 ## 来源与作品发售
 
@@ -146,8 +148,8 @@ F-D01 已有五组只读快照、固定当天 holidays 元数据及共享 Mock�
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
 | F-A01 | macOS 单机本地数据、初始化、附件复制、系统时区上下文、持久化失败；无当前导出／整体恢复接口 | PLATFORM-R1 至 PLATFORM-R8、PLATFORM-R13、PLATFORM-R14 | `features/local-data.md` |
-| F-A02 | 主窗口、菜单栏呼出与退出入口、默认今日页、手动启动 | PLATFORM-R9 至 PLATFORM-R11、TODAY-R1 | `features/desktop-host.md` |
-| F-A03 | 所有正常退出入口的确认／取消、仅停止自有运行实例、失败及异常退出边界 | PLATFORM-R9、PLATFORM-R10、PLATFORM-R12、SERVICE-R10、SERVICE-R11 | `features/application-quit.md` |
+| F-A02 | 主窗口、菜单栏呼出与退出入口、默认今日页、手动启动 | PLATFORM-R9 至 PLATFORM-R11、TODAY-R1 | [desktop-host.md](features/desktop-host.md)（本次只交付菜单栏子集） |
+| F-A03 | 所有正常退出入口的确认／取消、仅停止自有运行实例、失败及异常退出边界 | PLATFORM-R9、PLATFORM-R10、PLATFORM-R12、SERVICE-R10、SERVICE-R11 | [application-quit.md](features/application-quit.md) |
 
 ## 暂缓及尚未形成具体功能的范围
 
