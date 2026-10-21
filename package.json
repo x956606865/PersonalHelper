@@ -36,7 +36,8 @@
     "example:today-ordering": "node scripts/today-ordering-example.mjs",
     "example:env": "node scripts/env-example.mjs",
     "example:services": "node scripts/services-example.mjs",
-    "example:releases": "node scripts/releases-example.mjs"
+    "example:releases": "node scripts/releases-example.mjs",
+    "example:tools": "node scripts/tools-example.mjs"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

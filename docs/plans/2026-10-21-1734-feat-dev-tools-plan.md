@@ -87,10 +87,27 @@ execution: code
 
 - **2026-10-21 — U2:** JWT 解码接受前缀 `Bearer `，签名段原样返回、从不验证；`exp`／`nbf` 依据注入的当前时间判断。时间戳的“本地时间”输入支持 `YYYY-MM-DD`、`YYYY-MM-DD HH:mm[:ss[.SSS]]`（空格或 `T`），带 `Z` 或偏移的文本按精确时刻解析；落在夏令时缺口的本地时间向后移动、落在重叠中的取较早时刻（Temporal `compatible`），并在结果中以 `adjusted: 'gap' | 'overlap'` 说明，计划未写明此细节。时区缩写来自英文 `Intl`，没有通用缩写的时区显示为 `GMT+9` 这类形式。测试中的时区、夏令时与 DST 缺口／重叠期望值均先用 macOS `date` 独立计算，未用实现自身推导。
 
+- **2026-10-21 — U3:** 增加统一入口 `src/tools/index.ts`，渲染端只需一个导入路径；示例 `example:tools` 与示例测试覆盖全部工具。伦敦夏令时缩写显示为 `GMT+1`（英文 `Intl` 数据），写入对接文档限制。
+
+## 实施结果
+
+**影响范围（Impact analysis）：** 新增 `src/tools/` 七个模块、示例与 5 个测试文件；`package.json` 新增 `example:tools`；`test:contracts` 增加浏览器打包与测试入口。没有修改数据库、IPC、主进程或已有模块，没有新增依赖。
+
+**可能回归点（Regression risks）：** 只有 `test:contracts` 运行时间略增；`src/tools/` 未被现有代码引用，不影响已有功能。UI 接入后需注意哈希是异步的、时区缩写可能为 `GMT+n`。
+
+**已执行验证：** `npm run typecheck` 通过；`npm run test:contracts` 356 项全部通过（本计划新增 12 项，含 RFC／FIPS 测试向量与系统 `date`、`md5`、`openssl` 独立核对的期望值）；`npm run example:tools` 通过。未运行桌面验证（无 IPC、无存储，计划中已注明不需要）。
+
+**建议自测（Test checklist）：**
+1. `npm run example:tools`，核对 SHA-256、HMAC 与 RFC 值一致。
+2. UI 接入后，在“工具”页粘贴含中文和 emoji 的文本做 Base64／Hex／URL 往返。
+3. 输入 `1700000000` 与 `1700000000000`，确认自动识别为秒和毫秒。
+4. 在纽约时区输入 `2026-03-08 02:30`，确认提示已因夏令时顺延到 03:30。
+5. 粘贴一个已过期的 JWT，确认显示“已过期”与“未验证签名”。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
 | U1 | 完成，c48587a | UUID v4／v7 生成与解析、Base64（标准／URL 安全）／URL／Hex 编解码、MD5（自实现）／SHA-1／SHA-256／SHA-512 与 HMAC；RFC 4648、RFC 1321、FIPS 180、RFC 2202、RFC 4231 向量全部通过；新增 7 项测试，`test:contracts` 351 项全部通过，浏览器打包检查通过 |
-| U2 | 完成，未提交 | JWT 解码（头部、载荷、`exp`／`iat`／`nbf`、错误说明）、时间戳秒／毫秒自动识别与 UTC／ISO／本地时间互转、DST 缺口与重叠标注、时区列表、多时区同一时刻、偏移与夏令时（南北半球、半小时时区）、本地时间跨时区换算；新增 4 项测试，`test:contracts` 355 项全部通过 |
-| U3 | 未开始 | — |
+| U2 | 完成，a228fcc | JWT 解码（头部、载荷、`exp`／`iat`／`nbf`、错误说明）、时间戳秒／毫秒自动识别与 UTC／ISO／本地时间互转、DST 缺口与重叠标注、时区列表、多时区同一时刻、偏移与夏令时（南北半球、半小时时区）、本地时间跨时区换算；新增 4 项测试，`test:contracts` 355 项全部通过 |
+| U3 | 完成，未提交 | 统一入口、`example:tools` 与示例测试、[F-X01 对接文档](../engineering/features/dev-tools.md)、索引与 README；`test:contracts` 356 项全部通过 |

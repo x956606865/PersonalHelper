@@ -2,7 +2,7 @@
 
 更新日期：2026-10-21
 
-关联需求：[需求总表 R16](../requirements.md)。实施计划见 [开发工具合集计划](../plans/2026-10-21-1734-feat-dev-tools-plan.md)。
+关联需求：[需求总表 R16](../requirements.md)。实施计划见 [开发工具合集计划](../plans/2026-10-21-1734-feat-dev-tools-plan.md)；函数库已交付，对接说明见 [F-X01](../engineering/features/dev-tools.md)。
 
 ## 使用场景
 

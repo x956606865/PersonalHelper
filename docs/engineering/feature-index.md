@@ -103,11 +103,11 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 ## 开发工具
 
-需求来源：[开发工具合集](../modules/devtools.md)。2026-10-21 已确认 TOOLS-R1—R5，[实施计划](../plans/2026-10-21-1734-feat-dev-tools-plan.md)尚未开始实施。
+需求来源：[开发工具合集](../modules/devtools.md)。2026-10-21 已确认 TOOLS-R1—R5，并按[实施计划](../plans/2026-10-21-1734-feat-dev-tools-plan.md)交付纯函数库、测试、示例与对接文档；全局“工具”页未实现。
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-X01 | UUID、编解码、哈希、JWT 解码、时间戳与时区的纯函数库；不联网、不保存 | TOOLS-R1—TOOLS-R5 | `features/dev-tools.md` |
+| F-X01 | UUID、编解码、哈希、JWT 解码、时间戳与时区的纯函数库；不联网、不保存 | TOOLS-R1—TOOLS-R5 | [dev-tools.md](features/dev-tools.md) |
 
 ## 来源与作品发售
 
