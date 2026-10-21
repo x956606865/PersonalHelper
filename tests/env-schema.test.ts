@@ -18,8 +18,8 @@ test('schema 11 upgrades transactionally without changing prior rows or checksum
     assert.equal(db.pragma('user_version', { simple: true }), 11);
     assert.deepEqual(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all()), before);
     assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='env_targets'").get(), undefined);
-    migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 13);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 12));
+    assert.equal(db.pragma('user_version', { simple: true }), 12);
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=11').all(), before[2]);
     assert.deepEqual(db.prepare('SELECT * FROM tasks').all(), before[0]);
     assert.deepEqual(db.prepare('SELECT * FROM today_task_orders').all(), before[1]);

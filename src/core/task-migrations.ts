@@ -13,8 +13,9 @@ import calendarEventRecurrence from './schema/0010-calendar-event-recurrence.sql
 import todayOrdering from './schema/0011-today-ordering.sql';
 import environments from './schema/0012-environments.sql';
 import services from './schema/0013-services.sql';
+import releases from './schema/0014-releases.sql';
 
-export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays, calendarEventRecurrence, todayOrdering, environments, services];
+export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays, calendarEventRecurrence, todayOrdering, environments, services, releases];
 const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
 
 /** Initial DDL, its checksum, and the version marker commit together. Never resets existing data. */

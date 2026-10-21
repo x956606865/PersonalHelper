@@ -22,8 +22,10 @@ test('schema 10 upgrades without changing task, recurrence, attachment or migrat
     const original = tables.map(table => db.prepare(`SELECT * FROM ${table}`).all());
     const history = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 13);
-    assert.deepEqual(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all()), original);
+    assert.equal(db.pragma('user_version', { simple: true }), 14);
+    // Schema 14 adds tasks.source_json, NULL for existing rows.
+    assert.deepEqual(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all()),
+      original.map((rows, n) => n === 0 ? rows.map(row => ({ ...(row as object), source_json: null })) : rows));
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version <= 10 ORDER BY version').all(), history);
     assert.deepEqual(db.prepare('SELECT * FROM today_task_orders').all(), []);
     const allHistory = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();

@@ -12,7 +12,7 @@ export function sampleScheduleWorkspace(): MockWorkspaceOptions {
   const day = (date: string) => ({ kind: 'date' as const, date });
   const task = (n: number, title: string, changes: Partial<Task> = {}): Task => ({ ...common, id: id(n), title,
     projectId: id(1), listIds: [], subtasks: [], planned: null, due: null, recurrence: null,
-    canUndoRecurrence: false, status: 'open', completedAt: null, ...changes } as Task);
+    canUndoRecurrence: false, source: null, status: 'open', completedAt: null, ...changes } as Task);
   const milestone = (n: number, title: string, changes: Partial<Milestone> = {}): Milestone => ({ ...common, id: id(n), title,
     projectId: id(1), taskIds: [], targetDate: date, status: 'open', achievedAt: null, ...changes } as Milestone);
   const recurrence: NonNullable<Task['recurrence']> = {

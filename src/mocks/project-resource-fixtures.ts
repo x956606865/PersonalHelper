@@ -10,7 +10,7 @@ export function sampleProjectResourcesWorkspace(): MockWorkspaceOptions {
   const attachmentId = '55000000-0000-4000-8000-000000000021';
   const createdAt = '2026-10-19T05:00:00.000Z', updatedAt = '2026-10-19T06:00:00.000Z';
   const common = { createdAt, updatedAt: createdAt, revision: 1 };
-  const taskFields = { ...common, planned: null, due: null, listIds: [], subtasks: [], recurrence: null, canUndoRecurrence: false };
+  const taskFields = { ...common, planned: null, due: null, listIds: [], subtasks: [], recurrence: null, canUndoRecurrence: false, source: null };
   const image = sampleNoteFiles()[0]!;
   return {
     initialProjects: [

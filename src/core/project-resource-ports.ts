@@ -11,8 +11,9 @@ import type { HolidayChangedEvent } from '../contracts/holidays';
 import type { TodayOrderingChangedEvent } from '../contracts/today-ordering';
 import type { EnvChanged } from '../contracts/env';
 import type { ServicesChanged } from '../contracts/services';
+import type { ReleasesChanged } from '../contracts/releases';
 
-export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged;
+export type CoreChangeEvent = TaskChangedEvent | ProjectChangedEvent | TaskListChangedEvent | DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged | ReleasesChanged;
 export interface ResourcePorts {
   db: Database.Database;
   now(): string;

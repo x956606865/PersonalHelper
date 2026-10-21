@@ -15,7 +15,7 @@ const timed = (instant: string) => ({ kind: 'datetime' as const, instant, timeZo
 function taskEntry(planned: ScheduleTask['planned'], due: ScheduleTask['due'], date: string, roles: ('planned' | 'due')[] = ['planned']): CalendarEntry {
   return { kind: 'task', key: `task:${id(1)}:${date}`, date, project: null, roles,
     task: { id: id(1), title: 'Task', projectId: null, planned, due, status: 'open', completedAt: null,
-      recurrence: null, canUndoRecurrence: false, revision: 7, createdAt: now, updatedAt: now } };
+      recurrence: null, canUndoRecurrence: false, source: null, revision: 7, createdAt: now, updatedAt: now } };
 }
 function eventEntry(time: CalendarEventTime, date: string, recurrence: CalendarEventSummary['recurrence'] = null): CalendarEntry {
   const event = { id: id(2), title: 'Travel', projectId: null, time, recurrence, revision: 8, createdAt: now, updatedAt: now };

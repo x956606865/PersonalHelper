@@ -12,7 +12,7 @@ export function sampleNotesWorkspace(): MockWorkspaceOptions {
   const taskId = '54000000-0000-4000-8000-000000000001', attachmentId = '54000000-0000-4000-8000-000000000002';
   const createdAt = '2026-10-19T05:00:00.000Z';
   const task: Task = { id: taskId, title: '带资料的任务', revision: 1, createdAt, updatedAt: createdAt,
-    status: 'open', completedAt: null, projectId: null, listIds: [], subtasks: [], recurrence: null, canUndoRecurrence: false, planned: null, due: null };
+    status: 'open', completedAt: null, projectId: null, listIds: [], subtasks: [], recurrence: null, canUndoRecurrence: false, source: null, planned: null, due: null };
   const file = sampleNoteFiles()[0]!;
   return { initialTasks: [task], initialNotes: [{ taskId, revision: 1, markdown: `# 参考资料\n\n[链接](https://example.com)\n\n![图片](attachment:${attachmentId})`,
     attachments: [{ id: attachmentId, originalName: file.originalName, byteLength: 70, mediaType: 'image/png',

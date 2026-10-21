@@ -129,7 +129,7 @@ test('schedule replies and pending inputs are detached, with validation before f
 test('schedule returns all 250 matching records without inheriting source list page limits', async () => {
   const workspace = createMockWorkspaceClient({ initialTasks: Array.from({ length: 250 }, (_, index) => ({
     id: id(index + 1), title: `任务 ${index}`, projectId: null, listIds: [], subtasks: [], planned: null, due: day,
-    status: 'open' as const, completedAt: null, recurrence: null, canUndoRecurrence: false,
+    status: 'open' as const, completedAt: null, recurrence: null, canUndoRecurrence: false, source: null,
     revision: 1, createdAt: timestamp, updatedAt: timestamp,
   })) });
   assert.equal(take(await workspace.schedule.today(query)).todayTasks.length, 250);

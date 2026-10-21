@@ -8,7 +8,7 @@ const id = (n: number) => `d1000000-0000-4000-8000-${String(n).padStart(12, '0')
 const context = { date: '2026-10-20', timeZone: 'Asia/Taipei' };
 const task = (n: number): ScheduleTask => ({ id: id(n), title: `Task ${n}`, projectId: null,
   planned: { kind: 'date', date: context.date }, due: null, status: 'open', completedAt: null,
-  revision: 1, recurrence: null, canUndoRecurrence: false, createdAt: '2026-10-20T00:00:00.000Z',
+  revision: 1, recurrence: null, canUndoRecurrence: false, source: null, createdAt: '2026-10-20T00:00:00.000Z',
   updatedAt: '2026-10-20T00:00:00.000Z' });
 const entries = [1, 2, 3, 4].map(n => ({ task: task(n), project: null }));
 const ids = (items: TodayTaskEntry[]) => items.map(item => item.task.id);

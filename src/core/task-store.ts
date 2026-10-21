@@ -12,6 +12,11 @@ import { ServiceStore } from './service-store';
 import { secureDatabaseStorage } from './private-storage';
 import type { EnvChanged } from '../contracts/env';
 import type { ServicesChanged } from '../contracts/services';
+import type { ReleasesChanged } from '../contracts/releases';
+import { ReleaseStore } from './release-store';
+import type { ReleaseTaskPort } from './release-store';
+import type { ReleaseTaskView } from './release-rules';
+import { randomUUID } from 'node:crypto';
 import { HolidayStore } from './holiday-store';
 import type { CoreChangeEvent, ResourcePorts } from './project-resource-ports';
 import type { DocumentChangedEvent } from '../contracts/project-content';
@@ -40,10 +45,10 @@ import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, current
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
 type ChangeEvent = CoreChangeEvent;
-type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged | ReleasesChanged;
 
 interface TaskRow {
-  id: string; title: string; revision: number; project_id: string | null;
+  id: string; title: string; revision: number; project_id: string | null; source_json: string | null;
   planned_kind: 'none' | 'date' | 'datetime'; planned_date: string | null; planned_instant: string | null; planned_time_zone: string | null;
   due_kind: 'none' | 'date' | 'datetime'; due_date: string | null; due_instant: string | null; due_time_zone: string | null;
   created_at: string; updated_at: string; completed_at: string | null;
@@ -58,7 +63,7 @@ const fromDateColumns = (kind: TaskRow['planned_kind'], date: string | null, ins
   kind === 'none' ? null : kind === 'date' ? { kind, date } : { kind, instant, timeZone };
 function fromRow(row: TaskRow, listIds: string[], subtasks: Subtask[], recurrence: { state_json: string; undo_json: string | null } | undefined): Task {
   return taskSchema.parse({ id: row.id, title: row.title, revision: row.revision,
-    projectId: row.project_id, listIds, subtasks,
+    projectId: row.project_id, listIds, subtasks, source: row.source_json === null ? null : JSON.parse(row.source_json),
     recurrence: recurrence ? JSON.parse(recurrence.state_json) : null, canUndoRecurrence: Boolean(recurrence?.undo_json),
     planned: fromDateColumns(row.planned_kind, row.planned_date, row.planned_instant, row.planned_time_zone),
     due: fromDateColumns(row.due_kind, row.due_date, row.due_instant, row.due_time_zone),
@@ -100,6 +105,7 @@ export class TaskStore {
   readonly holidays: HolidayStore;
   readonly env: EnvStore;
   readonly services: ServiceStore;
+  readonly releases: ReleaseStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -132,6 +138,7 @@ export class TaskStore {
     this.todayOrdering = new TodayOrderingStore(resources, this.schedule);
     this.env = new EnvStore(resources, () => secureDatabaseStorage(options.databasePath));
     this.services = new ServiceStore(resources);
+    this.releases = new ReleaseStore(resources, this.releaseTaskPort(), randomUUID);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),
       (work) => this.read(work), this.now);
@@ -240,7 +247,7 @@ export class TaskStore {
       if (projectId !== null) { const project = this.findProject(projectId); if (!project.ok) return { result: project }; }
       const timestamp = this.now();
       const task: Task = { id: value.id, title: value.title, planned: value.planned ?? null, due: value.due ?? null,
-        projectId, listIds: [...value.listIds].sort(), subtasks: [], recurrence: null, canUndoRecurrence: false,
+        projectId, listIds: [...value.listIds].sort(), subtasks: [], recurrence: null, canUndoRecurrence: false, source: null,
         status: 'open', completedAt: null, createdAt: timestamp, updatedAt: timestamp, revision: 1 };
       markWrite();
       this.db.prepare(`INSERT INTO tasks (id, title, revision, planned_kind, planned_date, planned_instant, planned_time_zone,
@@ -251,6 +258,60 @@ export class TaskStore {
       this.touchLists(lists.value, timestamp, events);
       return { result: this.find(task.id), reason: 'created' };
     });
+  }
+
+  /** RSS-R28 / A9: generated release tasks are ordinary tasks with a read-only source. Runs inside ReleaseStore transactions. */
+  private releaseTaskPort(): ReleaseTaskPort {
+    const changed = (taskId: string, reason: TaskChangedEvent['reason'], events: ChangeEvent[]) => {
+      const { revision } = this.db.prepare('SELECT revision FROM tasks WHERE id = ?').get(taskId) as { revision: number };
+      events.push({ type: 'task.changed', taskId, revision, reason });
+    };
+    return {
+      view: (taskIds) => {
+        const views = new Map<string, ReleaseTaskView>();
+        for (const id of taskIds) {
+          const row = this.db.prepare('SELECT completed_at, planned_kind, planned_date, source_json FROM tasks WHERE id = ?').get(id) as
+            { completed_at: string | null; planned_kind: string; planned_date: string | null; source_json: string | null } | undefined;
+          if (row) views.set(id, { status: row.completed_at === null ? 'open' : 'completed',
+            plannedDate: row.planned_kind === 'date' ? row.planned_date : null,
+            canceled: row.source_json !== null && (JSON.parse(row.source_json) as { canceled?: boolean }).canceled === true });
+        }
+        return views;
+      },
+      ensureList: (listId, create, timestamp, events) => {
+        if (!create) return listId !== null && this.db.prepare('SELECT 1 FROM task_lists WHERE id = ?').get(listId) ? listId : null;
+        const id = randomUUID();
+        this.db.prepare('INSERT INTO task_lists (id, name, project_id, created_at, updated_at) VALUES (?, ?, NULL, ?, ?)').run(id, '作品发售', timestamp, timestamp);
+        events.push({ type: 'task-list.changed', listId: id, revision: 1, reason: 'created' });
+        return id;
+      },
+      create: ({ title, date, volumeId, listId }, timestamp, events) => {
+        const task: Task = { id: randomUUID(), title, planned: { kind: 'date', date }, due: null, projectId: null, listIds: listId ? [listId] : [],
+          subtasks: [], recurrence: null, canUndoRecurrence: false, source: { kind: 'release', volumeId, canceled: false },
+          status: 'open', completedAt: null, createdAt: timestamp, updatedAt: timestamp, revision: 1 };
+        this.db.prepare(`INSERT INTO tasks (id, title, revision, planned_kind, planned_date, planned_instant, planned_time_zone,
+          due_kind, due_date, due_instant, due_time_zone, created_at, updated_at, completed_at, project_id, source_json)
+          VALUES (@id, @title, @revision, @planned_kind, @planned_date, @planned_instant, @planned_time_zone,
+          @due_kind, @due_date, @due_instant, @due_time_zone, @created_at, @updated_at, @completed_at, @project_id, @source_json)`)
+          .run({ ...columns(task), source_json: JSON.stringify(task.source) });
+        if (listId) {
+          this.db.prepare('INSERT INTO task_list_items (task_id, list_id) VALUES (?, ?)').run(task.id, listId);
+          const list = this.findList(listId); if (list.ok) this.touchLists([list.value], timestamp, events);
+        }
+        events.push({ type: 'task.changed', taskId: task.id, revision: 1, reason: 'created' });
+        return task.id;
+      },
+      reschedule: (taskId, date, timestamp, events) => {
+        this.db.prepare(`UPDATE tasks SET planned_kind = 'date', planned_date = ?, planned_instant = NULL, planned_time_zone = NULL,
+          updated_at = ?, revision = revision + 1 WHERE id = ?`).run(date, timestamp, taskId);
+        changed(taskId, 'updated', events);
+      },
+      setCanceled: (taskId, volumeId, canceled, timestamp, events) => {
+        this.db.prepare('UPDATE tasks SET source_json = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
+          .run(JSON.stringify({ kind: 'release', volumeId, canceled }), timestamp, taskId);
+        changed(taskId, 'updated', events);
+      },
+    };
   }
 
   get(input: unknown): Result<Task> {

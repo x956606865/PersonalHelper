@@ -157,12 +157,14 @@ U1—U2 规则与存储；U3—U4 刷新、生成与展示；U5—U6 接口、�
 
 - **2026-10-21 — U1 scope:** Tasks 的 `source` 字段（A9）与 Schedule 的发售类型一旦写进严格契约，现有存储与投影的输出会立即不符，因此分别移到 U2（随任务表迁移）与 U4（随投影）实施；U1 只交付 Releases 0.1.0、错误码、wire、ICS 解析与纯规则。卷在作品名变化后会形成新的卷键：旧卷转为“来源已移除”并保留其待办，新卷按规则重新判断，属已知边界。`setSource` 回包只允许掩码地址，客户端校验会拒绝回显完整地址的回包。
 
+- **2026-10-21 — U2 storage:** schema 14 用 `ALTER TABLE tasks ADD COLUMN source_json` 给任务加可空来源，并新增 `release_source`（单行）、`release_events`、`release_volumes`；`release_volumes.task_id` 外键 `ON DELETE SET NULL`，`task_generated` 保持 1，从数据层保证删除后不重生。当前 Tasks 契约没有删除任务的操作，测试用 SQL 删除来模拟。任务写入集中在 `TaskStore` 提供的 `ReleaseTaskPort`，由 `ReleaseStore` 在同一事务内调用，任务 SQL 不外泄。Tasks 契约升为 0.7.0，`scheduleTaskSchema` 由任务契约派生，因此日程存储同步读出 `source`；共享 Mock、5 个夹具文件与 5 个测试中的任务字面量补 `source: null`。迁移测试调整：env 与 services 两个迁移测试固定到各自版本（12、13）；recurrence、task-notes、subtasks、today-ordering 四个“迁到最新版本后旧数据不变”的测试，预期任务行多出 `source_json: null`，其余字段仍逐一比对。todo 功能文档中的 Tasks 版本号在 U6 统一更新。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
-| U1 | 完成，未提交 | Releases 契约与 wire、4 个错误码、ICS 解析（折叠、转义、VALUE=DATE、UTC／TZID／浮动时间按日本日期、跳过无 UID／无日期／重复事件）、单话与版本分类、卷键、事件归并（改期、取消、3 次＋48 小时移除、恢复）、卷派生与待办决策；新增 9 项纯函数测试，`test:contracts` 338 项全部通过 |
-| U2 | 未开始 | — |
+| U1 | 完成，23cf9cf | Releases 契约与 wire、4 个错误码、ICS 解析（折叠、转义、VALUE=DATE、UTC／TZID／浮动时间按日本日期、跳过无 UID／无日期／重复事件）、单话与版本分类、卷键、事件归并（改期、取消、3 次＋48 小时移除、恢复）、卷派生与待办决策；新增 9 项纯函数测试，`test:contracts` 338 项全部通过 |
+| U2 | 完成，未提交 | schema 13→14 升级与回滚（含新增列）、SQL 约束（地址前缀、来源 JSON、外键 SET NULL）、ReleaseStore（来源掩码与冲突、快照归并、首次接入日、同事务生成待办、“作品发售”清单只建一次、改期／完成不改／取消标记与恢复、删除后不重生、失败保留、按卷排除）、Tasks 0.7.0；`test:contracts` 338、`test:task-schema` 7、`test:core` 351 项全部通过 |
 | U3 | 未开始 | — |
 | U4 | 未开始 | — |
 | U5 | 未开始 | — |

@@ -183,7 +183,8 @@ test('schema 4 upgrade preserves existing records and a failed schema 5 upgrade 
   assert.equal(db.pragma('user_version', { simple: true }), 4); assert.deepEqual(db.prepare('SELECT * FROM tasks').all(), before);
   assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'task_notes'").get(), undefined);
   migrateTaskDatabase(db); assert.equal(db.pragma('user_version', { simple: true }), taskMigrations.length);
-  assert.deepEqual(db.prepare('SELECT * FROM tasks').all(), before);
+  // Schema 14 adds tasks.source_json, NULL for existing rows.
+  assert.deepEqual(db.prepare('SELECT * FROM tasks').all(), before.map((row) => ({ ...(row as object), source_json: null })));
   assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version <= 4').all(), history);
 });
 

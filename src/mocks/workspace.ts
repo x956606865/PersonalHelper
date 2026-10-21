@@ -780,7 +780,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           return invalid('projectId', '显式项目必须与初始项目清单一致；也可以省略项目让核心推导。');
         if (projectId !== null) { const found = findProject(projectId); if (!found.ok) return found; }
         const timestamp = now();
-        const task: Task = { id: value.id, title: value.title, projectId, listIds: [...value.listIds].sort(), subtasks: [], recurrence: null, canUndoRecurrence: false,
+        const task: Task = { id: value.id, title: value.title, projectId, listIds: [...value.listIds].sort(), subtasks: [], recurrence: null, canUndoRecurrence: false, source: null,
           planned: value.planned ?? null, due: value.due ?? null, status: 'open', completedAt: null,
           revision: 1, createdAt: timestamp, updatedAt: timestamp };
         touchLists(related.value, timestamp, events); tasks.set(task.id, task);

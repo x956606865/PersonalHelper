@@ -15,7 +15,7 @@ const date = '2026-10-19', now = `${date}T01:00:00.000Z`, zone = 'Asia/Shanghai'
 const day = (date: string): TaskDate => ({ kind: 'date', date });
 const timed = (instant: string): TaskDate => ({ kind: 'datetime', instant, timeZone: 'UTC' });
 const task = (n: number, changes: Partial<ScheduleTask> = {}): ScheduleTask => ({ id: id(n), title: `任务 ${n}`,
-  projectId: null, planned: null, due: null, recurrence: null, canUndoRecurrence: false, status: 'open', completedAt: null,
+  projectId: null, planned: null, due: null, recurrence: null, canUndoRecurrence: false, source: null, status: 'open', completedAt: null,
   revision: 1, createdAt: now, updatedAt: now, ...changes } as ScheduleTask);
 const milestone = (n: number, changes: Partial<ScheduleMilestone> = {}): ScheduleMilestone => ({ id: id(n), title: `目标 ${n}`,
   projectId: id(100), targetDate: date, status: 'open', achievedAt: null, revision: 1, createdAt: now, updatedAt: now,

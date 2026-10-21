@@ -10,7 +10,7 @@ const id = (n: number) => `91000000-0000-4000-8000-${String(n).padStart(12, '0')
 const date = '2026-10-19', now = `${date}T01:00:00.000Z`;
 const request = { startDate: date, endDate: date, timeZone: 'Asia/Shanghai' };
 const task = { id: id(1), title: '任务', projectId: null, planned: { kind: 'date' as const, date }, due: null,
-  status: 'open' as const, completedAt: null, recurrence: null, canUndoRecurrence: false,
+  status: 'open' as const, completedAt: null, recurrence: null, canUndoRecurrence: false, source: null,
   revision: 1, createdAt: now, updatedAt: now };
 const entry = { kind: 'task' as const, key: `task:${id(1)}:${date}`, date, project: null, task, roles: ['planned' as const] };
 const holidays = projectHolidays({ startDate: date, endDate: date }, []);

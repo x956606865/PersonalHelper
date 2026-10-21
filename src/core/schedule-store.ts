@@ -25,7 +25,7 @@ interface SourceRow {
 interface TaskRow extends SourceRow {
   planned_kind: 'none' | 'date' | 'datetime'; planned_date: string | null; planned_instant: string | null; planned_time_zone: string | null;
   due_kind: 'none' | 'date' | 'datetime'; due_date: string | null; due_instant: string | null; due_time_zone: string | null;
-  completed_at: string | null; state_json: string | null; can_undo: number;
+  completed_at: string | null; state_json: string | null; can_undo: number; source_json: string | null;
 }
 interface EventRow extends SourceRow {
   time_kind: 'all-day' | 'timed'; start_date: string | null; end_date: string | null;
@@ -108,14 +108,15 @@ export class ScheduleStore {
         : [`s.${role}_date BETWEEN @startDate AND @endDate`, `(${instantRange(`s.${role}_instant`)})`]).join(' OR ');
       const candidate = today ? `(s.completed_at IS NULL AND (${dated})) OR
         (r.task_id IS NULL AND (${instantRange('s.completed_at')}))` : dated;
-      const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.planned_kind, s.planned_date,
+      const rows = this.ports.db.prepare(`SELECT ${sourceColumns}, ${projectColumns}, s.source_json, s.planned_kind, s.planned_date,
         s.planned_instant, s.planned_time_zone, s.due_kind, s.due_date, s.due_instant, s.due_time_zone, s.completed_at,
         r.state_json, (r.undo_json IS NOT NULL) AS can_undo FROM tasks s
         LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN task_recurrences r ON r.task_id = s.id
         WHERE ${where(candidate)}`).all(params) as TaskRow[];
       tasks = rows.map((row) => {
         rememberProject(row);
-        return scheduleTaskSchema.parse({ ...sourceFields(row), planned: taskDate(row, 'planned'), due: taskDate(row, 'due'),
+        return scheduleTaskSchema.parse({ ...sourceFields(row), source: row.source_json === null ? null : JSON.parse(row.source_json),
+          planned: taskDate(row, 'planned'), due: taskDate(row, 'due'),
           recurrence: row.state_json === null ? null : JSON.parse(row.state_json), canUndoRecurrence: row.can_undo === 1,
           ...(row.completed_at === null ? { status: 'open', completedAt: null } : { status: 'completed', completedAt: row.completed_at }) });
       });

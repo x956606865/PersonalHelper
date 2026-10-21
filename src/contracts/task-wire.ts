@@ -33,9 +33,10 @@ import { envChangedSchema } from './env';
 import { envCoreOperationSchema, interruptedEnv, parseEnvCoreReply, validateEnvCoreInput } from './env-wire';
 import type { EnvCoreOperation, EnvWireValue } from './env-wire';
 import { servicesChangedSchema } from './services';
+import { releasesChangedSchema } from './releases';
 import { interruptedServicesCore, parseServicesCoreReply, servicesCoreOperationSchema, validateServicesCoreInput } from './services-wire';
 import type { ServicesCoreOperation, ServicesCoreValue } from './services-wire';
-export const resourceEventSchema = z.union([servicesChangedSchema, envChangedSchema, milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
+export const resourceEventSchema = z.union([releasesChangedSchema, servicesChangedSchema, envChangedSchema, milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
 // Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.

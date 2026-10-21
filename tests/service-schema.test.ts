@@ -20,7 +20,7 @@ test('schema 13 upgrades transactionally without changing tasks, env rows or pri
     assert.equal(db.pragma('user_version', { simple: true }), 12);
     assert.deepEqual(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all()), before);
     assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='services'").get(), undefined);
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 13));
     assert.equal(db.pragma('user_version', { simple: true }), 13);
     assert.deepEqual(tables.slice(0, 3).map(table => db.prepare(`SELECT * FROM ${table}`).all()), before.slice(0, 3));
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=12').all(), before[3]);
