@@ -15,6 +15,7 @@ import { NotesEditor } from '../components/notes';
 import { NameDialog } from './todo';
 import { EnvPanel } from './env';
 import { ServicesPanel } from './services';
+import { GitPanel } from './git';
 import type { Navigate, ProjectTab } from '../app';
 
 type Category = Project['category'];
@@ -115,7 +116,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
   if (!p) return <div className="page"><div className="page-inner narrow">{back}
     {project.error ? <LoadError message={errorText(project.error)} onRetry={project.reload} /> : <Skeleton rows={4} />}</div></div>;
   const archived = p.status === 'archived';
-  const tabs: Array<[ProjectTab | 'tasks', string]> = [['overview', '概览'], ['tasks', '任务'], ['docs', '文档'], ['env', 'env'], ['services', '服务']];
+  const tabs: Array<[ProjectTab | 'tasks', string]> = [['overview', '概览'], ['tasks', '任务'], ['docs', '文档'], ['env', 'env'], ['services', '服务'], ['git', 'Git']];
   return <div className="page">
     <div className="page-inner narrow">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -147,6 +148,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
         {tab === 'docs' && <Documents projectId={p.id} zone={zone} />}
         {tab === 'env' && <EnvPanel projectId={p.id} />}
         {tab === 'services' && <ServicesPanel projectId={p.id} archived={archived} />}
+        {tab === 'git' && <GitPanel projectId={p.id} />}
       </div>
     </div>
     {dialog === 'rename' && <NameDialog title="项目改名" label="项目名称" confirm="保存" initial={p.name} onClose={() => setDialog(undefined)}

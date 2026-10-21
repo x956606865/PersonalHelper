@@ -146,3 +146,33 @@
 已执行：`npx tsc --noEmit`、`npm run build` 通过；共享 Mock 中确认弹框进入和离场（快照播放后被移除）、提示条进入与移除、勾选弹跳、标签切换淡入，项目概览和服务页间距不变，控制台没有错误。
 
 建议自测：在真实窗口里打开、关闭几个弹框（取消按钮、Esc、点背景），连续切换项目标签和日历月份，勾选几条任务，感受节奏是否合适；如需更快或更慢，只调整 `--dur*` 三个值。
+
+## 10. Git 标签页补充（2026-10-21）
+
+后端交付 Git 0.1.0 后，项目页新增“Git”标签（`src/renderer/pages/git.tsx`），按 [F-G01](features/git-repositories.md)、[F-G02](features/git-sync.md)、[F-G03](features/git-cherry-pick.md) 接 `window.reiPanel.git`。
+
+页面结构：左侧是本项目登记的仓库（名称、当前分支、状态点），右侧依次是状态卡、进行中操作卡、cherry-pick 卡和“最近一次输出”卡。
+
+接入要点：
+- **状态只读实时值**：`git.changed` 中 `registered`／`renamed`／`unregistered` 重新 `list`，`operation` 重新读该仓库的 `status`；窗口重新获得焦点时重读列表和所有仓库的状态（核心不轮询，终端里的改动靠这个刷新）。每个仓库的状态读取按代次丢弃过期回包；写操作返回的 `status` 直接采用。
+- **写操作一次一个**：fetch、pull、push、切换分支、cherry-pick、继续／跳过／中止共用一个 `write` 键，执行时禁用所有写按钮。结果按 `kind` 处理：`done` 提示完成；`needs-choice` 弹框（分叉时选 rebase 或 merge，只对这一次生效；没有上游时确认后以 `setUpstream: true` 再推送）；`conflict` 由进行中操作卡接手；`rejected` 直接显示核心给的 `message`。`OUTCOME_UNKNOWN` 等错误只重读状态，不重发。每次写操作后重读 `lastOutput`。
+- **进行中操作**：只看 `status.inProgress` 和 `status.conflicted`，所以应用重启或在终端里开始的 cherry-pick／rebase／合并也会显示。列出冲突文件并提示“在编辑器里解决并暂存后继续”；merge 不显示“跳过”；没有冲突文件时说明提交可能已变为空；“中止”先确认。进行中时 fetch／pull／push／切换和 cherry-pick 按钮禁用。
+- **cherry-pick**：来源分支列表排除当前分支和它的上游；搜索 250ms 防抖后交给核心；HEAD 变化时重读候选，已选中但不再出现的提交自动取消勾选；`-x` 开关默认关闭；提示“按提交顺序从旧到新应用”。
+- **切换分支**：下拉框分“本地”和“远端”，已有本地跟踪分支的远端分支不重复列出；被拒绝时下拉框回到当前分支。
+- **登记**：选目录后直接登记（名称默认取根目录名，之后可改）。`GIT_REPOSITORY_EXISTS` 时，若是本项目的仓库就选中它，否则提示已登记在其他项目；结果未知时按 ID 重新 `list` 核对；`SELECTION_EXPIRED` 提示重新选择。移除登记前确认，说明不动磁盘。
+
+影响范围：新增 `pages/git.tsx` 和 `app.css` 末尾的 Git 样式；`projects.tsx` 增加标签，`app.tsx` 的 `ProjectTab` 增加 `'git'`，`icon.tsx` 增加 branch／download／upload 图标。没有改主进程、核心或契约。
+
+可能回归点：项目标签栏多了一项，窄窗口下标签更挤；`ProjectTab` 类型扩展后，其他按标签跳转的地方不受影响（只新增值）。
+
+已执行：`npx tsc --noEmit`、`npm run build` 通过。在内置浏览器中用共享 Mock（`createMockWorkspaceClient` 的 `git`，不运行 git、不碰 SQLite）逐项操作：两个仓库的状态与列表摘要；分叉时 pull 弹出选择，rebase 后落后数归零，输出卡显示 `git pull --rebase`；选 3 个提交 cherry-pick，在第 2 个冲突停下，列出冲突文件，“继续”后全部应用、候选清空；再次冲突后“中止”确认，状态和候选恢复；远端领先时 push 显示“请先 pull”；没有上游时 push 弹出确认，确认后建立上游；有未提交改动时切换分支被拒绝，下拉框回到原分支；登记子目录提示已在本项目并选中，登记非仓库目录提示错误；改名、移除登记。深色模式显示正常，控制台没有错误。
+
+未执行：真实 git 命令、原生目录对话框、SSH 和凭据助手，需要在 `npm run start` 的真实应用中验证（会迁移 SQLite 到 schema 15，按协作规则由用户执行）。
+
+建议自测（真实应用）：
+1. 项目 → Git → 登记仓库，选本仓库的 `src` 子目录，确认登记的是仓库根目录。
+2. 在终端里改一个已跟踪文件，切回窗口，状态应变为“有未提交改动”；此时 pull 和切换分支应被拒绝。
+3. fetch，然后看领先／落后数；在没有上游的新分支上 push，确认弹框后建立关联。
+4. 准备一个有冲突的分支，cherry-pick 其中几个提交：冲突时在编辑器解决并 `git add`，回到窗口点继续；另试一次中止和跳过。
+5. 冲突进行中退出并重新打开应用，进行中操作卡应仍然显示。
+6. 每次操作后查看“最近一次输出”，命令与终端写法一致。
