@@ -7,17 +7,70 @@
   "schemaVersion": 14,
   "scope": "F-R02–F-R04 core, Mock, IPC and frontend handoff; F-R01 generic RSS deferred (RSS-R21); formal settings page and today partition not implemented",
   "plan": "docs/plans/2026-10-21-1459-feat-release-calendar-plan.md",
-  "commits": { "docs": "c839744", "U1": "23cf9cf", "U2": "c242308", "U3": "ce4c1a5", "U4": "f66cef5", "U5": "5949706" },
+  "commits": {
+    "docs": "c839744",
+    "U1": "23cf9cf",
+    "U2": "c242308",
+    "U3": "ce4c1a5",
+    "U4": "f66cef5",
+    "U5": "5949706",
+    "U6": "736cb05"
+  },
   "verification": {
     "typecheck": "passed",
     "lint": "not configured",
-    "contracts": { "passed": 344, "browserBundle": "passed" },
-    "core": { "passed": 356 },
-    "schema": { "passed": 7, "detail": "includes schema 13→14 upgrade and rollback" },
+    "contracts": {
+      "passed": 344,
+      "browserBundle": "passed"
+    },
+    "core": {
+      "passed": 356
+    },
+    "schema": {
+      "passed": 7,
+      "detail": "includes schema 13→14 upgrade and rollback"
+    },
     "example": "npm run example:releases passed; synthetic Mock output only",
-    "desktopDevelopment": "not run; requires user authorization",
-    "package": "not run; requires user authorization",
-    "desktopPackaged": "not run; requires user authorization",
+    "desktopDevelopment": {
+      "runs": 9,
+      "passed": 8,
+      "failed": 1,
+      "failure": "run 1 of the first attempt timed out at 25 s after the intended lost env commit reply; not reproduced in 8 later runs; cause not identified",
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 82
+        }
+      ],
+      "schemaVersion": 14,
+      "evidenceDirectory": ".cache/desktop-tests/development-mTDTsm",
+      "note": "existing smoke; no release flow"
+    },
+    "package": {
+      "passed": true,
+      "output": "out/reiPanel-darwin-arm64/reiPanel.app",
+      "bundleVersion": "0.0.16"
+    },
+    "desktopPackaged": {
+      "runs": 2,
+      "passed": 2,
+      "checks": [
+        {
+          "observer": 77,
+          "driver": 95
+        },
+        {
+          "observer": 69,
+          "driver": 82
+        }
+      ],
+      "evidenceDirectory": ".cache/desktop-tests/packaged-z55uFu",
+      "lingeringProcesses": "none"
+    },
     "realSource": "not run; the user enters the secret address in the app"
   },
   "privacy": "All tests use synthetic addresses and events; no real calendar address, title or event detail is recorded."

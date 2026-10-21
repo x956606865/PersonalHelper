@@ -56,6 +56,11 @@
 | `npm run test:core` | 356 项全部通过，U2—U5 期间每次改动后运行，U3—U5 连续两次 |
 | `npm run test:task-schema` | 7 项全部通过（含 schema 13→14 升级与回滚） |
 | `npm run example:releases` | 通过，只有合成数据 |
+| `npm run test:desktop` | 共运行 9 次：8 次通过（双窗口、两次完整启动，检查数 observer／driver 为 77／95 与 69／82，迁移到 schema 14）；第 1 次在运行 1 中故意丢弃 env 提交回包之后等到 25 秒总时限而失败，随后 8 次（含 2 次完整构建后运行）均未复现，原因未查明，见下方说明。最终证据目录 `.cache/desktop-tests/development-mTDTsm` |
+| `npm run package` | 通过：`out/reiPanel-darwin-arm64/reiPanel.app`，版本 0.0.16 |
+| `npm run test:desktop:packaged` | 2 次均通过，检查数同上，证据目录 `.cache/desktop-tests/packaged-z55uFu`；结束后无残留应用进程 |
+
+**桌面偶发超时：** 失败日志只有 smoke 故意制造的“env 提交回包丢失”和“Task smoke test timed out.”两行，没有其他错误；运行 1 的报告已写出。之后连续 8 次通过，无法复现，也不能确定与本次改动有关或是已有的偶发问题。现有 smoke 不包含发售流程，桌面验证只证明原有链路没有回归、发售模块随 Worker 正常启动与关闭。
 
 覆盖：ICS 解析与日本日期；单话、纸质、电子与卷键；改期、取消、3 次＋48 小时移除与恢复；首次接入日、补生成、只生成一次、删除后不重生、清单只建一次；6 种下载失败保留结果且日志不含地址；共享下载与换地址；定时与跨天；日历与今日投影；Mock 与真实核心一致。
 
@@ -63,7 +68,6 @@
 
 | 项目 | 原因 |
 | --- | --- |
-| `npm run test:desktop`、`npm run package`、`npm run test:desktop:packaged` | 须先获用户授权 |
 | 用户真实 Google 日历的一次读取与分类统计 | 需要用户在应用内填写私密地址（地址不经过对话） |
 | 长期同步行为（改期、移除的实际时效） | 需要接入后观察 |
 | 正式设置页、今日“作品发售”分区 | UI 未实现 |
