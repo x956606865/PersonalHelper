@@ -359,3 +359,11 @@ body.rp-app { margin: 0; background: var(--background); color: var(--foreground)
   font-family: var(--font-mono); font-size: 12px; line-height: 18px; user-select: text; }
 .log-line { white-space: pre-wrap; word-break: break-all; }
 .log-line.stderr { color: var(--destructive); }
+
+/* Releases */
+.cal-chip.release { color: var(--primary); }
+.cal-chip.release.done { color: var(--muted-foreground); }
+.release-list { gap: 0; max-height: 320px; overflow: auto; }
+.release-row { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.release-row:last-child { border-bottom: 0; }
+.release-date { width: 44px; flex: 0 0 44px; font-size: 13px; }

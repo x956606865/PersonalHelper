@@ -12,6 +12,7 @@ import { buildTaskDate, displayTaskDate, taskDateLabel, taskRecurrenceLabel, tod
 import { Icon } from '../components/icon';
 import type { IconName } from '../components/icon';
 import { CheckButton, Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
+import { releaseTaskFlags } from './releases';
 import { ProjectSelect, useProjects } from '../components/forms';
 import { NotesEditor } from '../components/notes';
 
@@ -138,6 +139,7 @@ function TaskColumn({ selection, zone, selectedTask, onSelect }: { selection: Se
             <span className="row-main">
               <span className={`row-title${t.status === 'completed' ? ' done' : ''}`}>{t.title}</span>
               <span className="row-meta num">
+                {releaseTaskFlags(t.source).map((f) => <span key={f} className={f === '已取消' ? 'danger-text' : 'em'}>{f}</span>)}
                 {t.planned && <span>计划 {taskDateLabel(t.planned, zone, today)}</span>}
                 {t.due && <span className={displayTaskDate(t.due, zone).date < today && t.status === 'open' ? 'danger-text' : 'em'}>截止 {taskDateLabel(t.due, zone, today)}</span>}
                 {t.subtasks.length > 0 && <span>子任务 {subDone}/{t.subtasks.length}</span>}
@@ -214,6 +216,8 @@ function TaskDetail({ taskId, zone, projects, lists, onGone }: { taskId: string;
       <input className="detail-title" aria-label="任务标题" value={title} maxLength={500} onChange={(e) => setTitle(e.target.value)}
         onBlur={saveTitle} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
     </div>
+    {t.source?.kind === 'release' && <Notice tone={t.source.canceled ? 'warning' : 'info'}>
+      {t.source.canceled ? '这一卷的发售已经取消。待办保留着，需要时可以自己完成或留着。' : '这条待办由作品发售在发售当天自动生成。'}</Notice>}
     {t.canUndoRecurrence && <Notice tone="info" actions={<button type="button" className="btn btn-sm btn-ghost" disabled={pending.undo}
       onClick={() => void run('undo', () => api.tasks.undoRecurrenceCompletion({ id: t.id, expectedRevision: t.revision }), { onFail: task.reload, success: '已撤销上一期的完成' })}>撤销</button>}>
       刚完成了上一期，现在显示的是下一期。</Notice>}

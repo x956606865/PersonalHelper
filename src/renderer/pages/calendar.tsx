@@ -13,13 +13,11 @@ import { Icon } from '../components/icon';
 import { Dialog, LoadError, Skeleton, useAction, useToast } from '../components/ui';
 import { EventDialog, useProjects } from '../components/forms';
 import { holidayBadge } from './today';
+import { releaseFlags, releaseTitle } from './releases';
 
 type ProjectFilter = { kind: 'all' } | { kind: 'unassigned' } | { kind: 'project'; projectId: string };
 const typeLabels: Record<ScheduleKind, string> = { event: '日程', task: '任务', milestone: '里程碑', holiday: '节假日', release: '作品发售' };
-// Minimal release display added with Schedule 0.5.0; the designed treatment is left to the UI work.
-const releaseTitle = (r: { title: string; volume: string | null }) => r.volume === null ? r.title : `${r.title} ${r.volume}`;
-const releaseCaption = (r: { state: string; editionConfirmed: boolean }) =>
-  ['作品发售', r.state === 'canceled' ? '已取消' : r.state === 'removed' ? '来源已移除' : null, r.editionConfirmed ? null : '版本未确认'].filter(Boolean).join(' · ');
+const releaseCaption = (r: Parameters<typeof releaseFlags>[0]) => ['作品发售', ...releaseFlags(r)].join(' · ');
 const roleLabel = (roles: Array<'planned' | 'due'>) => roles.length === 2 ? '计划·截止' : roles[0] === 'planned' ? '计划' : '截止';
 
 function monthRange(anchor: string) {
@@ -36,7 +34,7 @@ export function CalendarPage({ zone, initialDate }: { zone: string; initialDate?
   const [mode, setMode] = useState<'month' | 'day'>('month');
   const [anchor, setAnchor] = useState(initialDate ?? today);
   const [selected, setSelected] = useState(initialDate ?? today);
-  const [types, setTypes] = useState<ScheduleKind[]>(['event', 'task', 'milestone', 'holiday']);
+  const [types, setTypes] = useState<ScheduleKind[]>(['event', 'task', 'milestone', 'holiday', 'release']);
   const [project, setProject] = useState<ProjectFilter>({ kind: 'all' });
   const [includeArchived, setIncludeArchived] = useState(false);
   const [dialog, setDialog] = useState<{ date: string; event?: CalendarEventSummary }>();
@@ -187,7 +185,7 @@ function EntryChip({ entry, zone }: { entry: CalendarEntry; zone: string }) {
   }
   if (entry.kind === 'release') {
     const done = entry.task?.status === 'completed';
-    return <span className={`cal-chip${done || entry.release.state !== 'scheduled' ? ' done' : ''}`} title={releaseCaption(entry.release)}>
+    return <span className={`cal-chip release${done || entry.release.state !== 'scheduled' ? ' done' : ''}`} title={`${releaseTitle(entry.release)} · ${releaseCaption(entry.release)}`}>
       <Icon name="book" size={12} /><span className="ellipsis">{releaseTitle(entry.release)}</span>
     </span>;
   }

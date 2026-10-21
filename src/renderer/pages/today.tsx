@@ -11,6 +11,7 @@ import { Icon } from '../components/icon';
 import { CheckButton, LoadError, Skeleton, useAction, useToast } from '../components/ui';
 import { EventDialog, TaskCreateDialog } from '../components/forms';
 import type { Navigate } from '../app';
+import { TodayReleases } from './releases';
 
 export function holidayBadge(day: HolidayDay | undefined): { text: string; tone: '' | ' badge-accent' | ' badge-warning' } | null {
   if (!day) return null;
@@ -56,10 +57,7 @@ export function TodayPage({ zone, navigate }: { zone: string; navigate: Navigate
         <div className="col-side">
           <TodayEvents snapshot={s} zone={zone} today={today} now={now} onOpen={(event) => setDialog({ kind: 'event', event })} />
           <TodayMilestones snapshot={s} today={today} onReload={snap.reload} navigate={navigate} />
-          <section className="card" aria-labelledby="h-release">
-            <h2 id="h-release" className="card-title" style={{ marginBottom: 8 }}>作品发售</h2>
-            <p className="muted" style={{ fontSize: 13 }}>作品发售的接入还没完成，接通后当天发售的电子版整卷会出现在这里。</p>
-          </section>
+          <TodayReleases entries={s.releases} onReload={snap.reload} />
         </div>
       </div>}
     </div>
