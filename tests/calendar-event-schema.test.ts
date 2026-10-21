@@ -78,7 +78,7 @@ test('schema ten upgrades version nine without rewriting data or checksums and e
     const before = db.prepare('SELECT * FROM calendar_events').all();
     const history = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     migrateTaskDatabase(db); migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 14);
+    assert.equal(db.pragma('user_version', { simple: true }), 15);
     assert.deepEqual(db.prepare('SELECT * FROM calendar_events').all(), before);
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=9 ORDER BY version').all(), history);
     assert.throws(() => migrateTaskDatabase(db, taskMigrations.map((sql, i) => i === 8 ? sql + '\n-- changed' : sql)), /CHECKSUM/);

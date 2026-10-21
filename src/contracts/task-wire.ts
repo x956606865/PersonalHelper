@@ -35,11 +35,14 @@ import { envCoreOperationSchema, interruptedEnv, parseEnvCoreReply, validateEnvC
 import type { EnvCoreOperation, EnvWireValue } from './env-wire';
 import { servicesChangedSchema } from './services';
 import { releasesChangedSchema } from './releases';
+import { gitChangedSchema } from './git';
+import { gitCoreOperationSchema, interruptedGitCore, parseGitCoreReply, validateGitCoreInput } from './git-wire';
+import type { GitCoreOperation, GitCoreValue } from './git-wire';
 import { interruptedReleasesCore, parseReleasesCoreReply, releasesCoreOperationSchema, validateReleasesCoreInput } from './releases-wire';
 import type { ReleasesCoreOperation, ReleasesCoreValue } from './releases-wire';
 import { interruptedServicesCore, parseServicesCoreReply, servicesCoreOperationSchema, validateServicesCoreInput } from './services-wire';
 import type { ServicesCoreOperation, ServicesCoreValue } from './services-wire';
-export const resourceEventSchema = z.union([releasesChangedSchema, servicesChangedSchema, envChangedSchema, milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
+export const resourceEventSchema = z.union([gitChangedSchema, releasesChangedSchema, servicesChangedSchema, envChangedSchema, milestoneChangedEventSchema, documentChangedEventSchema, calendarEventChangedEventSchema, holidayChangedEventSchema, todayOrderingChangedEventSchema]);
 export type ResourceEvent = z.infer<typeof resourceEventSchema>;
 
 // Internal transports have fixed operations; no SQL, file paths or arbitrary commands are exposed.
@@ -92,12 +95,14 @@ export function interrupted(operation: TaskOperation): TaskReply {
     : unavailable();
 }
 
-export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation | HolidayCoreOperation | TodayOrderingOperation | EnvCoreOperation | ServicesCoreOperation | ReleasesCoreOperation;
-export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply | HolidayReply | Result<TodayOrderingResult> | Result<EnvWireValue> | Result<ServicesCoreValue> | Result<ReleasesCoreValue>, { ok: true }>['value']>;
-export const coreOperationSchema = z.enum([...releasesCoreOperationSchema.options, ...servicesCoreOperationSchema.options, ...envCoreOperationSchema.options, ...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
+export type CoreOperation = TaskOperation | OrganizationOperation | NotesCoreOperation | MilestoneOperation | ProjectContentCoreOperation | CalendarEventsCoreOperation | ScheduleCoreOperation | HolidayCoreOperation | TodayOrderingOperation | EnvCoreOperation | ServicesCoreOperation | ReleasesCoreOperation | GitCoreOperation;
+export type CoreReply = Result<Extract<TaskReply | OrganizationReply | NotesCoreReply | MilestoneReply | ProjectContentCoreReply | CalendarEventsCoreReply | ScheduleReply | HolidayReply | Result<TodayOrderingResult> | Result<EnvWireValue> | Result<ServicesCoreValue> | Result<ReleasesCoreValue> | Result<GitCoreValue>, { ok: true }>['value']>;
+export const coreOperationSchema = z.enum([...gitCoreOperationSchema.options, ...releasesCoreOperationSchema.options, ...servicesCoreOperationSchema.options, ...envCoreOperationSchema.options, ...taskOperationSchema.options, ...organizationOperationSchema.options, ...notesCoreOperationSchema.options,
   ...milestoneOperationSchema.options, ...projectContentCoreOperationSchema.options, ...calendarEventsCoreOperationSchema.options, ...scheduleCoreOperationSchema.options, ...holidayCoreOperationSchema.options, ...todayOrderingOperationSchema.options]);
 const isTaskOperation = (operation: CoreOperation): operation is TaskOperation => taskOperationSchema.safeParse(operation).success;
 export function validateCoreInput(operation: CoreOperation, input: unknown): Result<unknown> {
+  const git = gitCoreOperationSchema.safeParse(operation);
+  if (git.success) return validateGitCoreInput(git.data, input);
   const releases = releasesCoreOperationSchema.safeParse(operation);
   if (releases.success) return validateReleasesCoreInput(releases.data, input);
   const services = servicesCoreOperationSchema.safeParse(operation);
@@ -120,6 +125,8 @@ export function validateCoreInput(operation: CoreOperation, input: unknown): Res
   return notes.success ? validateNotesCoreInput(notes.data, input) : validateOrganizationInput(operation as OrganizationOperation, input);
 }
 export function parseCoreReply(operation: CoreOperation, input: unknown, request?: unknown): CoreReply | undefined {
+  const git = gitCoreOperationSchema.safeParse(operation);
+  if (git.success) return parseGitCoreReply(git.data, input, request);
   const releases = releasesCoreOperationSchema.safeParse(operation);
   if (releases.success) return parseReleasesCoreReply(releases.data, input, request);
   const services = servicesCoreOperationSchema.safeParse(operation);
@@ -142,6 +149,8 @@ export function parseCoreReply(operation: CoreOperation, input: unknown, request
   return notes.success ? parseNotesCoreReply(notes.data, input) : parseOrganizationReply(operation as OrganizationOperation, input);
 }
 export function interruptedCore(operation: CoreOperation, request?: unknown): CoreReply {
+  const git = gitCoreOperationSchema.safeParse(operation);
+  if (git.success) return interruptedGitCore(git.data);
   const releases = releasesCoreOperationSchema.safeParse(operation);
   if (releases.success) return interruptedReleasesCore(releases.data);
   const services = servicesCoreOperationSchema.safeParse(operation);

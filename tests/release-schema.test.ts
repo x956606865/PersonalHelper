@@ -18,7 +18,7 @@ test('schema 14 adds task sources and release tables transactionally, leaving ex
     assert.equal(db.pragma('user_version', { simple: true }), 13);
     assert.deepEqual(db.prepare('SELECT * FROM tasks').all(), before, 'the added column must roll back too');
     assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='release_volumes'").get(), undefined);
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 14));
     assert.equal(db.pragma('user_version', { simple: true }), 14);
     assert.deepEqual(db.prepare('SELECT * FROM tasks').all(), before.map(row => ({ ...row, source_json: null })));
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=13').all(), history);

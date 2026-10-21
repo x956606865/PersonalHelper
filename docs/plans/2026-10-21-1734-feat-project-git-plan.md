@@ -106,15 +106,15 @@ execution: code
 ## Implementation Decision Record
 
 - **2026-10-21 — U1:** 解析器的测试样本取自本机 git 2.54（Apple Git-157）在临时目录合成仓库中的真实输出（`LC_ALL=C`、隔离全局配置）：状态 v2（含重命名的附加路径、含空格的冲突路径、`(initial)`／`(detached)`）、`for-each-ref`、`log`、cherry-pick 冲突、`--ff-only` 分叉、推送被拒（`non-fast-forward`／`fetch first`）、无上游、切换时工作区不干净、非仓库。认证失败需要真实远端，样本使用 git 与 SSH 的标准提示文本；分类时认证先于网络判断，因为 SSH 拒绝密钥时也会出现“Could not read from remote repository”。写操作的结果（完成、需要选择、冲突、被拒绝）都作为成功返回值并附最新状态，只有校验、找不到仓库、修订冲突等才是错误码。分支名在契约层拒绝以 `-` 开头和 `..`、`~`、`^`、`@{` 等修订表达式，避免被当作参数或范围；cherry-pick 只接受完整哈希。最近一次输出超过 256 KB 时保留末尾（结论在末尾）。Worker 侧的内部操作（登记写入根目录）随 U2 定义。
-
+- **2026-10-21 — U2:** 登记只存根目录（主进程解析选择后传入），Worker 不运行 git。同一根目录再次登记（无论哪个项目）返回 `GIT_REPOSITORY_EXISTS` 并带已有登记 id，实现“同一仓库只属于一个项目”；默认名称取根目录末段并截到 80 字。项目外键为 RESTRICT：有仓库登记的项目不能被物理删除（与现有项目只归档不删除一致）。改名与移除使用修订号并发保护，改名为相同名称不增加修订。移除只删登记，不动磁盘。`git.get` 与 `git.registerRoot` 只在 Worker 内部契约中，不进入公开 `Git` 0.1.0。
 
 
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
 | --- | --- | --- |
-| U1 | 完成，未提交 | `Git` 0.1.0 契约与 wire、4 个错误码、状态／分支／日志解析、报错分类、输出截断；以真实 git 输出样本测试，新增 4 项，`test:contracts` 360 项全部通过 |
-| U2 | 未开始 | — |
+| U1 | 完成，20c99e9 | `Git` 0.1.0 契约与 wire、4 个错误码、状态／分支／日志解析、报错分类、输出截断；以真实 git 输出样本测试，新增 4 项，`test:contracts` 360 项全部通过 |
+| U2 | 完成，未提交 | schema 15 `git_repositories`（项目外键 RESTRICT、根目录唯一且为绝对路径、名称去首尾空格、修订）；`GitStore` 列表／读取／登记根目录／改名／移除与 `git.changed` 事件；Worker 内部操作 `git.get`、`git.registerRoot`；新增 schema 测试 2 项（升级回滚、约束）与 store 测试 1 项；`test:task-schema` 9、`test:contracts` 360、`test:core` 359 项全部通过 |
 | U3 | 未开始 | — |
 | U4 | 未开始 | — |
 | U5 | 未开始 | — |

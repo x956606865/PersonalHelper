@@ -4,6 +4,7 @@ import { EnvHost } from './env-host';
 import { servicesChannels, servicesOperationNames, SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
 import { ServicesHost } from './services-host';
 import { releasesChannels, releasesOperationNames, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
+import { GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
 import { resolveUserShell, shellEnvironment } from './service-shell';
 import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator } from './quit-coordinator';
@@ -181,7 +182,7 @@ if (!app.requestSingleInstanceLock()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
       }, onResourceChanged: (event) => {
-        const channel = event.type === 'releases.changed' ? RELEASES_CHANGED_CHANNEL : event.type === 'services.changed' ? SERVICES_CHANGED_CHANNEL : event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
+        const channel = event.type === 'git.changed' ? GIT_CHANGED_CHANNEL : event.type === 'releases.changed' ? RELEASES_CHANGED_CHANNEL : event.type === 'services.changed' ? SERVICES_CHANGED_CHANNEL : event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
           : event.type === 'today-ordering.changed' ? todayOrderingChannels.changed
           : event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
           : event.type === 'milestone.changed' ? milestoneChannels.changed : projectContentChannels.changed;

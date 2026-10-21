@@ -99,3 +99,50 @@ export function interruptedGit(operation: GitOperation): Result<never> {
     ? { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认 Git 操作结果，请重新读取仓库状态，不要自动重发。' } }
     : { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: 'Git 功能暂不可用。' } };
 }
+
+// Worker-only: main resolves the dialog selection to the repository root before registering, and reads a
+// registration by id before running git in it. The Worker never runs git.
+export const registerGitRootSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema,
+  root: z.string().min(2).refine(root => root.startsWith('/') && !root.includes('\0')), name: git.gitNameSchema.optional() });
+export const gitCoreInputSchemas = {
+  'git.list': git.listGitRepositoriesSchema,
+  'git.get': git.gitRepositoryRefSchema,
+  'git.registerRoot': registerGitRootSchema,
+  'git.rename': git.renameGitRepositorySchema,
+  'git.unregister': git.unregisterGitRepositorySchema,
+} as const;
+export type GitCoreOperation = keyof typeof gitCoreInputSchemas;
+export const gitCoreOperationSchema = z.enum(Object.keys(gitCoreInputSchemas) as [GitCoreOperation, ...GitCoreOperation[]]);
+const gitCoreOutputSchemas = {
+  'git.list': gitOutputSchemas['git.list'],
+  'git.get': git.gitRepositorySchema,
+  'git.registerRoot': git.gitRepositorySchema,
+  'git.rename': gitOutputSchemas['git.rename'],
+  'git.unregister': gitOutputSchemas['git.unregister'],
+} as const;
+export type GitCoreValue = z.infer<(typeof gitCoreOutputSchemas)[GitCoreOperation]>;
+export function validateGitCoreInput(operation: GitCoreOperation, input: unknown): Result<unknown> {
+  return validate(gitCoreInputSchemas[operation] as z.ZodType<unknown>, input);
+}
+export function parseGitCoreReply(operation: GitCoreOperation, input: unknown, request?: unknown): Result<GitCoreValue> | undefined {
+  if (operation === 'git.list' || operation === 'git.rename' || operation === 'git.unregister')
+    return parseGitReply(operation, input, request) as Result<GitCoreValue> | undefined;
+  const parsed = resultSchema(gitCoreOutputSchemas[operation] as z.ZodType<GitCoreValue>).safeParse(input);
+  if (!parsed.success) return undefined;
+  const reply = parsed.data;
+  if (request === undefined) return reply;
+  const checked = gitCoreInputSchemas[operation].safeParse(request);
+  if (!checked.success) return undefined;
+  const req = checked.data as Record<string, unknown>;
+  if (!reply.ok) {
+    const error = reply.error as unknown as Record<string, unknown>;
+    // Registering an existing root names the existing registration, which differs from the requested id.
+    return operation === 'git.registerRoot' || error.repositoryId === undefined || error.repositoryId === req.repositoryId ? reply : undefined;
+  }
+  const repo = reply.value as git.GitRepository;
+  return operation === 'git.get' ? (repo.id === req.repositoryId ? reply : undefined)
+    : repo.id === req.id && repo.projectId === req.projectId && repo.root === req.root && repo.revision === 1 ? reply : undefined;
+}
+export function interruptedGitCore(operation: GitCoreOperation): Result<never> {
+  return operation === 'git.list' || operation === 'git.get' ? interruptedGit('git.list') : interruptedGit('git.register');
+}

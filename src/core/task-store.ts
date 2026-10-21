@@ -13,6 +13,8 @@ import { secureDatabaseStorage } from './private-storage';
 import type { EnvChanged } from '../contracts/env';
 import type { ServicesChanged } from '../contracts/services';
 import type { ReleasesChanged } from '../contracts/releases';
+import type { GitChanged } from '../contracts/git';
+import { GitStore } from './git-store';
 import { ReleaseStore } from './release-store';
 import type { ReleaseTaskPort } from './release-store';
 import type { ReleaseTaskView } from './release-rules';
@@ -45,7 +47,7 @@ import { applyRecurrenceCompletion, changeRecurrence, changeTaskDetails, current
 
 type OrganizationEvent = ProjectChangedEvent | TaskListChangedEvent;
 type ChangeEvent = CoreChangeEvent;
-type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged | ReleasesChanged;
+type ResourceEvent = DocumentChangedEvent | MilestoneChangedEvent | CalendarEventChangedEvent | HolidayChangedEvent | TodayOrderingChangedEvent | EnvChanged | ServicesChanged | ReleasesChanged | GitChanged;
 
 interface TaskRow {
   id: string; title: string; revision: number; project_id: string | null; source_json: string | null;
@@ -106,6 +108,7 @@ export class TaskStore {
   readonly env: EnvStore;
   readonly services: ServiceStore;
   readonly releases: ReleaseStore;
+  readonly git: GitStore;
   private readonly db: Database.Database;
   private readonly now: () => string;
   private readonly timeZone: () => string;
@@ -138,6 +141,7 @@ export class TaskStore {
     this.todayOrdering = new TodayOrderingStore(resources, this.schedule);
     this.env = new EnvStore(resources, () => secureDatabaseStorage(options.databasePath));
     this.services = new ServiceStore(resources);
+    this.git = new GitStore(resources);
     this.releases = new ReleaseStore(resources, this.releaseTaskPort(), randomUUID);
     this.notes = new TaskNotesStore(this.db, (id, revision) => this.find(id, revision),
       (work) => this.transaction((markWrite, events) => work(markWrite, events as TaskChangedEvent[])),

@@ -51,6 +51,11 @@ try {
     // Fixed dispatch; no caller-supplied property lookup or arbitrary SQL.
     const result = (() => {
       switch (operation) {
+        case 'git.list': return store.git.list(input);
+        case 'git.get': return store.git.get(input);
+        case 'git.registerRoot': return store.git.registerRoot(input);
+        case 'git.rename': return store.git.rename(input);
+        case 'git.unregister': return store.git.unregister(input);
         case 'releases.getSource': return store.releases.getSource(input);
         case 'releases.setSource': return releases.setSource(input);
         case 'releases.clearSource': return store.releases.clearSource(input);
