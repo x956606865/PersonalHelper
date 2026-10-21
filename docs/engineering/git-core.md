@@ -57,12 +57,14 @@
 | `npm run test:core` | 368 项全部通过（含 store 1 项、真实 git 6 项、Host 与 Mock 一致性 3 项） |
 | `npm run example:git` | 通过：登记、分叉 pull、冲突 cherry-pick、中止、继续、push |
 | Mock 与客户端按浏览器目标打包 | 通过（单独的 esbuild 检查） |
+| `npm run test:desktop` | 通过：双窗口、两次完整启动，检查数 observer／driver 为 77／95 与 69／82，迁移到 schema 15，证据目录 `.cache/desktop-tests/development-yBam2B` |
+| `npm run package` | 通过：`out/reiPanel-darwin-arm64/reiPanel.app`，版本 0.0.17 |
+| `npm run test:desktop:packaged` | 通过：检查数同上，证据目录 `.cache/desktop-tests/packaged-rUb0QH`；结束后无残留应用进程 |
 
-真实 git 测试全部在 `.cache/` 下的临时目录进行：以本地裸仓库作远端，隔离 HOME 与全局配置，禁用系统配置，并用 `GIT_CEILING_DIRECTORIES` 防止找到 reiPanel 自身的仓库；认证失败与远端无响应用本机 HTTP 服务模拟。测试不联网，不使用用户的仓库或凭据，结束后临时目录已清除。`git-runner` 测试单独连续运行 3 次均通过。本机 git 为 2.54.0（Apple Git-157）。
+桌面 smoke 没有 Git 专项检查：它证明 schema 15 在开发版与打包版中正常迁移、带 `git` 的桥接能加载且原有功能不受影响，不证明真实应用中的 Git 操作。真实 git 测试全部在 `.cache/` 下的临时目录进行：以本地裸仓库作远端，隔离 HOME 与全局配置，禁用系统配置，并用 `GIT_CEILING_DIRECTORIES` 防止找到 reiPanel 自身的仓库；认证失败与远端无响应用本机 HTTP 服务模拟。测试不联网，不使用用户的仓库或凭据，结束后临时目录已清除。`git-runner` 测试单独连续运行 3 次均通过。本机 git 为 2.54.0（Apple Git-157）。
 
-### 未执行（需要授权或用户操作）
+### 未执行（需要用户操作）
 
-- `npm run test:desktop`、`npm run package`、`npm run test:desktop:packaged`：需用户授权后运行。
 - 真实应用中的原生目录对话框、登录 shell 环境读取，以及对真实远端（GitHub 等）的 SSH／凭据助手：需用户在自己的仓库上手动确认。
 
 ## 自测清单（Test checklist）

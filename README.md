@@ -47,7 +47,7 @@ npm run package
 npm run test:desktop:packaged
 ```
 
-打包产物为 `out/reiPanel-darwin-arm64/reiPanel.app`（0.0.16），开发版与打包版的双窗口、重启验证结果见[发售交付报告](docs/engineering/releases-core.md)；Finder 手动观察记录属于上一版 0.0.2。真实桌面测试使用项目内独立目录，通过两个窗口、两次完整进程启动检查任务和事件，不向正常应用库写入测试任务。本机 arm64 已验证，其他架构与签名分发尚未验证。
+打包产物为 `out/reiPanel-darwin-arm64/reiPanel.app`（0.0.17），开发版与打包版的双窗口、重启验证结果见 [Git 交付报告](docs/engineering/git-core.md)；Finder 手动观察记录属于上一版 0.0.2。真实桌面测试使用项目内独立目录，通过两个窗口、两次完整进程启动检查任务和事件，不向正常应用库写入测试任务。本机 arm64 已验证，其他架构与签名分发尚未验证。
 
 `npm run example:tasks`、`npm run example:organization` 与 `npm run example:subtasks`、`npm run example:recurrence`、`npm run example:notes`、`npm run example:projects`、`npm run example:calendar`、`npm run example:schedule`、`npm run example:holidays`、`npm run example:calendar-recurrence`、`npm run example:calendar-rescheduling`、`npm run example:today-ordering`、`npm run example:env`、`npm run example:services`、`npm run example:releases`、`npm run example:git` 运行内存 Mock 示例；`npm run example:tools` 运行开发工具示例。打包优先复用项目缓存中匹配固定版本的 Electron ZIP，缺少缓存时再下载。`npm run test:smoke` 和 `npm run test:packaged` 保留原先的 8 项存储诊断回归，使用当前开发版／打包版的诊断模式。
 
