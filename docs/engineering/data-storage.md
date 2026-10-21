@@ -275,3 +275,8 @@ ScheduleStore 在一个 ResourcePorts.read 事务内直接读取任务、日程�
 ## 本地服务（schema 13）
 
 `services` 保存服务定义，`service_actions` 保存自定义操作（全局唯一 ID，按服务内顺序），`service_runs` 保存每个自有进程组的身份。服务进程句柄、运行态、端口状态与日志都在主进程内存，重启不恢复运行。新会话启动时，用一次 `ps -A -o pid=,pgid=,lstart=` 快照核对其他会话留下的记录：组长启动时间不符视为 PID 被复用并删除记录，组内无进程视为已结束并删除，其余作为遗留进程等待用户处理；核对通过前不发任何信号。详见[服务交付](services-core.md)。
+
+## 作品发售（schema 14）
+
+`tasks.source_json` 为可空 JSON 对象，记录生成待办的来源（发售待办为 `{ kind: 'release', volumeId, canceled }`）。`release_source` 只有一行：私密地址（明文，同 env）、首次接入日、自动清单 ID 与是否已创建、最近刷新结果、修订。`release_events` 按事件 UID 保存每次见到的事件（日本日期、卷键、分类结果、最后出现时间、连续缺失次数、是否移除），不删除。`release_volumes` 每个卷键一行，保存派生出的有效日期与状态、用户排除、关联待办与“已生成”标记；`task_id` 外键 `ON DELETE SET NULL`，“已生成”标记保持，保证删除后不重生。快照归并与待办写入在同一事务内完成。详见[发售交付](releases-core.md)。
+

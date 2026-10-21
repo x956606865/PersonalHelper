@@ -2,7 +2,7 @@
 
 更新日期：2026-10-21
 
-关联需求：[需求总表 R4、R6、R7、R8、R9](../requirements.md)。本文保留 RSS 接入需求及讨论中确定的作品发售流程；作品发售的实施计划见 [作品发售计划](../plans/2026-10-21-1459-feat-release-calendar-plan.md)。既有需求编号继续沿用，作品发售流程的编号不限定其信息必须来自 RSS。
+关联需求：[需求总表 R4、R6、R7、R8、R9](../requirements.md)。本文保留 RSS 接入需求及讨论中确定的作品发售流程；作品发售的实施计划见 [作品发售计划](../plans/2026-10-21-1459-feat-release-calendar-plan.md)。核心、契约、Mock 与功能交接已交付，见[发售交付报告](../engineering/releases-core.md)。既有需求编号继续沿用，作品发售流程的编号不限定其信息必须来自 RSS。
 
 用户已决定在 reiPanel 内自建 Todo；本文中的 Todo 待办由 [内置 Todo 模块](todo.md) 承接，既有发售事项的生成和处理规则保持有效。
 

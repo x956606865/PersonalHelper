@@ -6,7 +6,7 @@
 
 状态：F-T01、F-T03、F-T06 的任务子集及 F-T02、F-T04、F-T05、F-P01 至 F-P05、F-C01 基础核心、F-D01／F-C03 三来源查询、F-D02 操作复用，以及 F-H01 节假日缓存／刷新、F-C02 重复日程、F-C04 改期准备和聚合接线、F-D03 今日排序和 F-E01—F-E05 env 已实现契约、Mock、SQLite 和真实 IPC。当前应用 0.0.14／schema 12／Env 0.1.0、CalendarEvents 0.2.1、Schedule 0.4.0／TodayOrdering 0.1.0／Holidays 0.1.0；本轮实际验证见[env 报告](env-core.md)。正式产品 UI 未实现，其他功能仍待编写契约。
 
-2026-10-21 起，F-S01—F-S04、F-A03 及 F-A02 菜单栏子集也已实现：应用 0.0.15／schema 13／Services 0.1.0，见[服务交付报告](services-core.md)。
+2026-10-21 起，F-S01—F-S04、F-A03 及 F-A02 菜单栏子集也已实现：应用 0.0.15／schema 13／Services 0.1.0，见[服务交付报告](services-core.md)。随后 F-R02—F-R04 作品发售也已实现：应用 0.0.16／schema 14／Releases 0.1.0、Tasks 0.7.0、Schedule 0.5.0，见[发售交付报告](releases-core.md)；F-R01 通用 RSS 暂缓。
 
 基础[技术验证](storage-spike.md)、[普通任务核心](task-core.md)、[项目组织核心](task-organization-core.md)、[子任务核心](task-subtasks-core.md)、[重复核心](task-recurrence-core.md)、[父任务备注附件](task-notes-core.md)、[项目资源](project-resources-core.md)、[手动日程](calendar-events-core.md)、[聚合查询](schedule-queries-core.md)与[节假日核心](holidays-core.md)已实现；下面逐项区分当前可用子集与尚未交付范围。
 
@@ -95,14 +95,14 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 需求来源：[RSS／发售](../modules/rss.md)。
 
-2026-10-21 已确认 RSS-R18—R32：首版经 Google 日历 iCal 私密地址接入 Bell Alert，F-R01 通用 RSS 暂缓；[实施计划](../plans/2026-10-21-1459-feat-release-calendar-plan.md)覆盖 F-R02—F-R04，尚未开始实施。
+2026-10-21 已确认 RSS-R18—R32：首版经 Google 日历 iCal 私密地址接入 Bell Alert，F-R01 通用 RSS 暂缓。按[实施计划](../plans/2026-10-21-1459-feat-release-calendar-plan.md)已交付 F-R02—F-R04 的核心、契约、共享 Mock、IPC 与示例，验证与未验证项见[交付报告](releases-core.md)；正式设置页与今日“作品发售”分区未实现。
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |
-| F-R01 | 通用 RSS 获取和内容结果、来源错误与更新状态；具体来源管理尚待细化 | RSS-R1 | `features/rss-ingestion.md` |
-| F-R02 | 作品发售来源适配、电子版整卷识别、跨平台合并、原来源追溯 | RSS-R2、RSS-R4、RSS-R8 至 RSS-R11 | `features/release-ingestion.md` |
-| F-R03 | 发售日生成唯一待办、首次接入起点、迟到补生成、手动完成且不重置状态 | TODO-R2、RSS-R4、RSS-R5、RSS-R7、RSS-R11 至 RSS-R14 | `features/release-tasks.md` |
-| F-R04 | 最早有效日期、明确改期、取消标记、待办计划更新与日期缺失边界 | RSS-R6、RSS-R11、RSS-R15、RSS-R16 | `features/release-updates.md` |
+| F-R01 | 通用 RSS 获取和内容结果、来源错误与更新状态；具体来源管理尚待细化 | RSS-R1 | `features/rss-ingestion.md`（暂缓，RSS-R21） |
+| F-R02 | 作品发售来源适配、电子版整卷识别、跨平台合并、原来源追溯 | RSS-R2、RSS-R4、RSS-R8 至 RSS-R11 | [release-ingestion.md](features/release-ingestion.md) |
+| F-R03 | 发售日生成唯一待办、首次接入起点、迟到补生成、手动完成且不重置状态 | TODO-R2、RSS-R4、RSS-R5、RSS-R7、RSS-R11 至 RSS-R14 | [release-tasks.md](features/release-tasks.md) |
+| F-R04 | 最早有效日期、明确改期、取消标记、待办计划更新与日期缺失边界 | RSS-R6、RSS-R11、RSS-R15、RSS-R16 | [release-updates.md](features/release-updates.md) |
 
 RSS-R3、RSS-R12、RSS-R17 的今日显示、当天完成保留和不主动通知由 F-D01 统一说明；日历展示由 F-C03 对接。Bell Alert 经 Google 日历仍是接入研究路线，不表示 reiPanel 已有可调用的同步接口。
 

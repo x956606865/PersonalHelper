@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源验证见[原报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式今日首页、布局与动效未实现 |
-| 契约／版本 | Schedule 0.4.0；TodayOrdering 0.1.0；Holidays 0.1.0；应用 0.0.13；SQLite schema 11 |
+| 契约／版本 | Schedule 0.5.0（2026-10-21，见文末）；原交付 Schedule 0.4.0；TodayOrdering 0.1.0；Holidays 0.1.0；应用 0.0.13；SQLite schema 11 |
 | 需求 | [TODAY-R2、R6–R13](../../modules/today.md)、TODO-R5、R6、R34、CALENDAR-R5、R28、[HOLIDAY-R3](../../modules/holidays.md) |
 | 代码／客户端 | [契约](../../../src/contracts/schedule.ts)、[投影](../../../src/core/schedule-projection.ts)、[SQLite](../../../src/core/schedule-store.ts)；`window.reiPanel.schedule`，mode 必须为 tasks |
 | Mock／示例 | [共享工作区](../../../src/mocks/workspace.ts)、[夹具](../../../src/mocks/schedule-fixtures.ts)、[示例](../../../src/examples/schedule-client.ts) |
@@ -138,3 +138,7 @@ Todo、项目、日历入口使用同一来源对象，因此完成日期不依�
 Schedule 0.3.0：events 按根加 occurrence 去重，同根不同实例可以在当天重叠。编辑保留 event.recurrence.occurrence；全部编辑先读根，单次/未来读实例。工作日资料不足与实际项目归档行为见 [F-C02](calendar-recurrence.md)，当前验证见[报告](../calendar-event-recurrence-core.md)。
 
 Schedule 0.4.0：Today 必有 taskOrder 排序修订（未保存为 0），todayTasks 返回最终排列；新增 today-ordering.changed。同步升级严格快照与事件消费者，schema 11 自动追加排序表；详细迁移见 [F-D03](today-ordering.md)。
+
+## 2026-10-21 变更：Schedule 0.5.0
+
+今日快照新增 `releases`（TODAY-R2 的“作品发售”分区，当天发售的卷及其待办）。`source.kind === 'release'` 的任务不再出现在 `todayTasks`、`overdueTasks`、`completedTasks` 中。详见 [作品发售待办与展示](release-tasks.md)。

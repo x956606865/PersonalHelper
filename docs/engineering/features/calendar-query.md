@@ -8,7 +8,7 @@
 | --- | --- |
 | 文档／核心状态 | 核心可联调；三来源初始验证见[原交付报告](../schedule-queries-core.md)，节假日接线及本轮验证见[节假日报告](../holidays-core.md) |
 | UI 状态 | 正式月／日视图未实现；开发壳用于桥接验证 |
-| 契约 | Schedule 0.4.0；Holidays 0.1.0；应用 0.0.13；SQLite schema 11 |
+| 契约 | Schedule 0.5.0（2026-10-21，见文末）；原交付 Schedule 0.4.0；Holidays 0.1.0；应用 0.0.13；SQLite schema 11 |
 | 对应需求 | [CALENDAR-R5–R10、R12、R20、R21、R28](../../modules/calendar.md)、[HOLIDAY-R3](../../modules/holidays.md) |
 | 公共接口 | [schedule.ts](../../../src/contracts/schedule.ts)、[客户端](../../../src/client/schedule-client.ts)；`window.reiPanel.schedule`，先确认 `mode === 'tasks'` |
 | 核心代码 | [只读存储](../../../src/core/schedule-store.ts)、[共享投影](../../../src/core/schedule-projection.ts) |
@@ -188,3 +188,7 @@ Schedule 0.2.0 新增节假日类型、项目筛选独立性、与 Today 一致�
 Schedule 0.3.0：重复日程按实际实例项目与时间筛选，先展开再过滤；同根同日可有多项，不能按 event.id 去重。查询显示区与 Mac 重复上下文独立；工作日缺资料通过 recurrenceCoverage 表达，即使 holiday 隐藏也必须处理。事件 projectId 是根项目，不能据此忽略单次跨项目的失效。详情与当前验证见 [F-C02](calendar-recurrence.md)和[报告](../calendar-event-recurrence-core.md)。
 
 Schedule 0.4.0 新增 today-ordering.changed 订阅和 Today 的 taskOrder 字段；CalendarSnapshot 和日历排序不变。日历改期草稿遇此事件只刷新，不失效。完整排序接入见 [F-D03](today-ordering.md)。
+
+## 2026-10-21 变更：Schedule 0.5.0
+
+`types` 新增 `release` 并加入默认值；条目新增 `{ kind: 'release', project: null, release, task }`，键为 `release:<卷 ID>:<发售日>`，不可拖动改期。发售没有项目：项目筛选为“全部”或“未归属”时显示。发售待办不再作为 `task` 条目出现。按条目类型分支的代码需处理新类型。详见 [作品发售待办与展示](release-tasks.md)。

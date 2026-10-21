@@ -165,6 +165,8 @@ U1—U2 规则与存储；U3—U4 刷新、生成与展示；U5—U6 接口、�
 
 - **2026-10-21 — U5 IPC and Mock:** 主进程把 6 个公开操作原样转给 Worker（输入与回包仍由 TaskCore 校验）；地址只在 `setSource` 时从渲染端流向核心，回包只有掩码。系统唤醒时主进程调用 `releases.checkDay`。A6 中“时区变化时通知”未实现：主进程没有可靠的时区变化事件，Worker 每分钟的日期检查兜底。共享 Mock 的发售实现放在 `workspace.ts` 内，因为生成的待办与清单必须进入同一份任务数据；它复用 U1 的纯规则，`releases.feed` 提供每次刷新的合成事件或失败类型，不联网；与真实核心一样，新地址在写入后异步刷新。Mock 的日程查询同步带上发售条目。一致性测试用进程内的 `TaskStore`＋`ReleaseRefresh`（注入 fetch）对比 Mock，未经过 Worker；经由 Worker 与 preload 的完整链路留到 U6 的桌面验证。
 
+- **2026-10-21 — U6 handoff:** 三份十二节交接文档、`releases-core.md`（影响范围、回归点、已执行与未执行验证、自测清单，自测可在设置页实现前通过开发者工具控制台调用 `window.reiPanel.releases`）、证据文件、索引／存储／需求／README 更新；受行为变化影响的今日查询、日历查询、待办基础、完成四份旧文档补充版本变更说明，其余旧文档保留交付时的版本记录。应用升为 0.0.16。示例发现“版本已确认”按当前事件重新计算（来源去掉链接会变回未确认），已写入限制。桌面与打包验证等待用户授权。
+
 ## Implementation Progress
 
 | 单元 | 状态与提交 | 实际证明 |
@@ -173,5 +175,5 @@ U1—U2 规则与存储；U3—U4 刷新、生成与展示；U5—U6 接口、�
 | U2 | 完成，c242308 | schema 13→14 升级与回滚（含新增列）、SQL 约束（地址前缀、来源 JSON、外键 SET NULL）、ReleaseStore（来源掩码与冲突、快照归并、首次接入日、同事务生成待办、“作品发售”清单只建一次、改期／完成不改／取消标记与恢复、删除后不重生、失败保留、按卷排除）、Tasks 0.7.0；`test:contracts` 338、`test:task-schema` 7、`test:core` 351 项全部通过 |
 | U3 | 完成，ce4c1a5 | 下载（15 秒超时、10 MB 上限、严格 UTF-8、日历格式检查）、失败保留上次结果、并发共享、换地址时作废旧下载、设置地址后立即刷新、6 小时定时与每分钟跨天检查、关闭停止计时与下载、Worker 分发与生命周期；新增 3 项集成测试，`test:contracts` 338、`test:core` 354 项（连续 2 次）全部通过；日志中不含地址 |
 | U4 | 完成，f66cef5 | Schedule 0.5.0、投影与存储加入发售条目和今日分区、排除发售待办、发售不可改期、日历页最小显示；新增纯投影 2 项与存储集成 1 项；`test:contracts` 340、`test:task-schema` 7、`test:core` 355 项（连续 2 次）全部通过 |
-| U5 | 完成，未提交 | `ReleasesClient`、preload／桥接类型／主进程 IPC、唤醒触发日期检查、共享 Mock（来源、刷新、生成待办、清单、日程发售条目）；Mock 与真实核心同一场景 9 项结果一致；新增 3 项测试，`test:contracts` 342、`test:task-schema` 7、`test:core` 356 项（连续 2 次）全部通过 |
-| U6 | 未开始 | — |
+| U5 | 完成，5949706 | `ReleasesClient`、preload／桥接类型／主进程 IPC、唤醒触发日期检查、共享 Mock（来源、刷新、生成待办、清单、日程发售条目）；Mock 与真实核心同一场景 9 项结果一致；新增 3 项测试，`test:contracts` 342、`test:task-schema` 7、`test:core` 356 项（连续 2 次）全部通过 |
+| U6 | 文档与示例完成，未提交；桌面验证待授权 | 示例 `example:releases` 通过、客户端流程测试 2 项、三份交接文档与交付报告、证据、索引与 README；`test:contracts` 344、`test:task-schema` 7、`test:core` 356 项全部通过；13 份文档链接有效 |

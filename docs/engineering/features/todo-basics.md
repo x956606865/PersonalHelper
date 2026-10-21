@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档／契约 | 当前子集契约已定，版本 `0.6.0`，2026-10-19 |
+| 文档／契约 | 当前子集契约已定，版本 `0.7.0`（2026-10-21 新增只读 `source`，见文末；原交付 `0.6.0`），2026-10-19 |
 | 核心／UI | 真实 SQLite 服务、IPC、运行时校验和 Mock 已实现；开发壳联调通过，产品 UI 未实现 |
 | 需求 | [TODO-R1、R3、R4、R14、R23、R24、R35 至 R38](../../modules/todo.md) |
 | 公共代码 | [tasks.ts](../../../src/contracts/tasks.ts)、[result.ts](../../../src/contracts/result.ts)、[task-dates.ts](../../../src/contracts/task-dates.ts) |
@@ -208,3 +208,7 @@ UI 可选择 Mock 或真实 preload 客户端；开发诊断页已验证后者�
 | 2026-10-19 / Tasks 0.2.0，应用 0.0.3 | 增加项目／清单字段、组织查询与事件 | UI 同步类型、共享 Mock 和归档过滤，清空旧游标；0002 保留旧任务字段和版本 |
 | 2026-10-19 / Tasks 0.3.0，应用 0.0.4 | Task 增加 subtasks，新增步骤操作和父子完成联动 | UI 刷新旧快照、更新夹具和事件／错误分支；0003 保留全部旧任务及归属 |
 | 2026-10-19 / Tasks 0.4.0，应用 0.0.5 | Task 增加 recurrence、canUndoRecurrence；重复日期编辑增加 scope | 同步类型和夹具，普通夹具补 null／false；实际编辑清除旧推进撤销；0004 自动迁移 |
+
+## 2026-10-21 变更：Tasks 0.7.0
+
+任务新增只读字段 `source`：普通任务为 null，作品发售生成的待办为 `{ kind: 'release', volumeId, canceled }`。创建与修改接口不接受该字段；其余行为不变。详见 [作品发售待办与展示](release-tasks.md)。
