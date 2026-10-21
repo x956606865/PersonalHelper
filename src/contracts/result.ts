@@ -18,6 +18,10 @@ export type TaskError =
   | (Rejected & { code: 'SERVICE_NOT_FOUND' | 'SERVICE_ALREADY_EXISTS' | 'SERVICE_PROJECT_ARCHIVED' | 'SERVICE_NOT_RUNNING'; serviceId: string })
   | (Rejected & { code: 'SERVICE_CONFLICT'; serviceId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'SERVICE_ORDER_CONFLICT'; projectId: string })
+  | (Rejected & { code: 'RELEASE_SOURCE_MISSING' })
+  | (Rejected & { code: 'RELEASE_SOURCE_CONFLICT'; expectedRevision: number; currentRevision: number })
+  | (Rejected & { code: 'RELEASE_VOLUME_NOT_FOUND'; volumeId: string })
+  | (Rejected & { code: 'RELEASE_VOLUME_CONFLICT'; volumeId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'SERVICE_ACTION_NOT_FOUND'; serviceId: string; actionId: string })
   | (Rejected & { code: 'SERVICE_ORPHAN_NOT_FOUND'; serviceId: string; runId: string })
   | (Rejected & { code: 'SERVICE_BUSY'; serviceId: string;
@@ -68,6 +72,11 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_CONFLICT'), serviceId: taskIdSchema,
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORDER_CONFLICT'), projectId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_SOURCE_MISSING') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_SOURCE_CONFLICT'), expectedRevision: revisionSchema, currentRevision: revisionSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_VOLUME_NOT_FOUND'), volumeId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_VOLUME_CONFLICT'), volumeId: taskIdSchema,
+    expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ACTION_NOT_FOUND'), serviceId: taskIdSchema, actionId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORPHAN_NOT_FOUND'), serviceId: taskIdSchema, runId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_BUSY'), serviceId: taskIdSchema,
