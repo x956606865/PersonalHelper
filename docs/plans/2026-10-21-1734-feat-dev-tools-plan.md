@@ -1,0 +1,94 @@
+---
+title: Developer Tools - Plan
+type: feat
+date: 2026-10-21
+artifact_contract: ce-unified-plan/v1
+product_contract_source: ce-plan-bootstrap
+execution: code
+---
+
+# Developer Tools - Plan
+
+## Goal Capsule
+
+- **Objective:** 为全局“工具”页提供 UUID、编解码、哈希、JWT 解码、时间戳与时区转换的纯函数库，本机计算、不联网、不保存。
+- **Means:** 浏览器可运行的 TypeScript 模块（`src/tools/`），只依赖 Web 标准 API（`crypto`、`TextEncoder`、`Intl`）与已有的 Temporal polyfill；不经过核心 IPC、不入库（TOOLS-R4、R5）。
+- **Authority:** 用户明确指令优先；范围以 [开发工具需求](../modules/devtools.md) TOOLS-R1—R5 为准。
+- **Execution profile:** 交付函数库、测试、示例与对接文档；页面由 UI 实现。
+- **Stop conditions:** 需要新增依赖才能实现的功能（例如 MD5）改为自行实现；若某项无法在不加依赖的情况下可靠实现，停止并说明。
+- **Completion owner:** 实施者完成 U1—U3 与交接。
+
+---
+
+## Product Contract
+
+### Requirements
+
+- R1. UUID：v4（`crypto.randomUUID`）与 v7（RFC 9562：48 位毫秒时间戳＋随机数），批量 1—1000 个，可选大写、去连字符；另提供 UUID 解析（版本、v7 的时间）。
+- R2. 编码：Base64（标准与 URL 安全，可选是否补 `=`）、URL 组件编解码、Hex；文本一律按 UTF-8；非法输入返回明确错误与位置，不抛异常。
+- R3. 哈希：MD5（自行实现）、SHA-1、SHA-256、SHA-512（WebCrypto），以及对应的 HMAC；输出 hex 与 Base64。
+- R4. JWT 解码：拆分三段，Base64URL 解码头部与载荷为 JSON，识别 `exp`／`iat`／`nbf` 并给出对应时刻与是否已过期；明确标注“未验证签名”。
+- R5. 时间戳：输入数字自动识别秒或毫秒（10 位左右为秒，13 位左右为毫秒，可手动指定），与 ISO 8601（UTC 与带偏移）、指定时区的本地时间互转；ISO 字符串反向转为时间戳。
+- R6. 时区：列出系统支持的 IANA 时区；给定时刻求多个时区的本地时间、UTC 偏移、是否处于夏令时、缩写（若 `Intl` 提供）；时区之间换算同一时刻。
+- R7. 全部为纯函数（随机数与当前时间可注入），不联网、不写存储。
+
+### Assumptions
+
+以下为本计划补充的默认值，**未经用户逐项确认**，审阅时可修改。
+
+- A1. 输入长度上限 1 MB（文本类工具），超过时返回错误，避免界面卡死。
+- A2. Hex 输出小写；解码时忽略空白，接受大小写。
+- A3. 夏令时判断：比较该时区当年 1 月与 7 月的偏移，当前偏移较大者为夏令时；无季节变化的时区一律为否。
+- A4. 时间戳秒／毫秒自动识别：绝对值小于 10^11 视为秒，否则视为毫秒；可显式指定覆盖。
+
+### Acceptance Examples
+
+| ID | 场景与结果 |
+| --- | --- |
+| AE1 | v7 UUID 版本位与变体位正确，同一毫秒内批量生成仍按字典序递增；解析可还原时间。 |
+| AE2 | 中文与 emoji 的 Base64／URL／Hex 往返一致；非法 Base64 返回错误而非乱码。 |
+| AE3 | MD5、SHA、HMAC 与 RFC 测试向量一致。 |
+| AE4 | 过期的 JWT 显示已过期；非三段式或非 JSON 载荷返回明确错误。 |
+| AE5 | `1700000000` 识别为秒、`1700000000000` 识别为毫秒，转换为 ISO 与东京本地时间一致；夏令时切换前后偏移正确。 |
+
+---
+
+## Planning Contract
+
+### Key Technical Decisions
+
+- KTD1. **放在 `src/tools/`，不进入 core。** 没有存储与 IPC，渲染端直接导入；加入 `test:contracts` 的浏览器打包检查，保证不引入 Node API。
+- KTD2. **统一结果类型。** 沿用 `Result` 风格：`{ ok: true, value }`／`{ ok: false, error: { code, message, position? } }`，错误码为工具内枚举，不进入核心错误联合。
+- KTD3. **异步只用于 WebCrypto。** SHA／HMAC 为 async；MD5 与 HMAC-MD5 为同步自实现，对外仍统一为 async 接口。
+- KTD4. **时间统一用 Temporal。** 复用已有 polyfill，时区列表用 `Intl.supportedValuesOf('timeZone')`。
+
+---
+
+## Implementation Units
+
+- **U1. UUID、编码与哈希：** `src/tools/uuid.ts`、`encoding.ts`、`hash.ts`（含 MD5）及测试（RFC 4648、RFC 1321、RFC 4231 测试向量）。
+- **U2. JWT、时间戳与时区：** `src/tools/jwt.ts`、`time.ts`、`timezone.ts` 及测试（含夏令时边界）。
+- **U3. 示例与交接：** `src/examples/dev-tools.ts`、`npm run example:tools`、`features/dev-tools.md`；更新索引与 README。不需要桌面验证（无 IPC、无存储）。
+
+## Verification Contract
+
+| Gate | 完成条件 |
+| --- | --- |
+| `typecheck`、`test:contracts` | 函数库可浏览器打包；测试向量全部通过 |
+| 示例 | `example:tools` 输出与测试一致 |
+
+## Definition of Done
+
+- R1—R7、AE1—AE5 有测试证据；不新增依赖；交接文档列出每个函数的签名、错误与示例。
+
+## Implementation Decision Record
+
+（实施时记录。）
+
+## Implementation Progress
+
+| 单元 | 状态与提交 | 实际证明 |
+| --- | --- | --- |
+| U1 | 未开始 | — |
+| U2 | 未开始 | — |
+| U3 | 未开始 | — |

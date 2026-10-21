@@ -1,6 +1,6 @@
 # reiPanel 个人工作台需求总表
 
-更新日期：2026-10-20
+更新日期：2026-10-21
 
 本文持续记录项目的完整需求，以及后续逐项讨论得到的细节。目前已确认产品方向、主要模块规则、开发分工及 Electron + React + TypeScript 技术栈，已完成[最小技术验证](engineering/storage-spike.md)、[普通任务核心](engineering/task-core.md)、[项目／清单／Inbox](engineering/task-organization-core.md)、[子任务](engineering/task-subtasks-core.md)、[重复任务](engineering/task-recurrence-core.md)、[父任务备注附件](engineering/task-notes-core.md)、[项目资源](engineering/project-resources-core.md)、[手动日程](engineering/calendar-events-core.md)、[今日／日历聚合](engineering/schedule-queries-core.md)及[节假日核心](engineering/holidays-core.md)；完整首版范围、其他模块与正式 UI 仍需逐项推进。
 
@@ -67,6 +67,13 @@
 | --- | --- | --- |
 | R13 | 项目 env 管理 | 接管项目在本机的多个 env 文件，以目标位置区分，分别读取已有文件初始化并备份原始 env，支持一键恢复原始内容。用户可用原始文本或变量名／值表格编辑多套配置，单选一键应用或多选组合应用，支持手动调整合并顺序，不保存命名组合；应用时完整替换目标 `.env`，只保留本次所选配置的合并结果。同名变量默认提示选择，也可开启全局偏好，始终以后面的值覆盖前面的并跳过选择；支持检测外部修改并提示是否导入，导入时新建配置，详见 [项目 env 管理需求草案](modules/env.md)。 |
 | R14 | 本地服务管理 | 在项目内管理本机服务，不设置独立全局服务；每项服务各自拥有实时日志、启停控制和自定义操作按钮，日常操作分别手动执行，不提供项目级批量启停。内置检查指定端口是否监听、指定 SSH 隧道是否启动等状态，暂不提供自定义检查命令；日志使用命令实时输出，停止或重启后不保留历史日志，暂不读取指定日志文件。退出时若仍有 reiPanel 启动的服务运行，先确认，再停止这些服务并退出；重新打开后手动启动服务。不需要远程主机连接管理或 SSH 终端，详见 [本地服务管理需求草案](modules/services.md)。 |
+
+### 开发辅助
+
+| 编号 | 需求 | 当前已知内容 |
+| --- | --- | --- |
+| R15 | 项目 Git 快捷操作 | 在项目内登记本机 Git 仓库，查看分支与工作区状态，执行 fetch、pull（默认只快进，分叉时本次选择 rebase 或 merge）、push（无上游时确认后建立关联，不支持强制推送）、切换分支，以及从其他分支选择若干提交按时间顺序 cherry-pick；冲突时停下列出文件，可中止、外部解决后继续或跳过。调用本机 git，沿用用户现有凭据，详见 [项目 Git 快捷操作需求](modules/git.md)。 |
+| R16 | 开发工具合集 | 全局“工具”页提供 UUID（v4／v7）、Base64／URL／Hex 编解码、MD5／SHA／HMAC 哈希、JWT 解码、时间戳与时区转换等工具；全部本机计算、不联网、不保存输入，不另做加密解密，详见 [开发工具合集需求](modules/devtools.md)。 |
 
 ## 模块之间需要继续细化的关系
 

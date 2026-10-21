@@ -91,6 +91,24 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 退出协调由 [F-A03](features/application-quit.md) 负责；状态检查不能授予对外部进程的停止权。
 
+## Git
+
+需求来源：[项目 Git 快捷操作](../modules/git.md)。2026-10-21 已确认 GIT-R1—R14，[实施计划](../plans/2026-10-21-1734-feat-project-git-plan.md)尚未开始实施。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-G01 | 项目内登记本机仓库、状态（分支、未提交改动、领先／落后）、凭据与环境、排队与退出等待 | GIT-R1、GIT-R3、GIT-R4、GIT-R13、GIT-R14 | `features/git-repositories.md` |
+| F-G02 | fetch、pull（只快进／分叉时选择）、push（建立上游、无强制推送）、切换分支 | GIT-R2、GIT-R9—GIT-R12 | `features/git-sync.md` |
+| F-G03 | 从其他分支列出可选提交、按时间顺序 cherry-pick、冲突时中止／继续／跳过 | GIT-R5—GIT-R9、GIT-R12 | `features/git-cherry-pick.md` |
+
+## 开发工具
+
+需求来源：[开发工具合集](../modules/devtools.md)。2026-10-21 已确认 TOOLS-R1—R5，[实施计划](../plans/2026-10-21-1734-feat-dev-tools-plan.md)尚未开始实施。
+
+| ID | 功能及对接重点 | 需求依据 | 计划文档 |
+| --- | --- | --- | --- |
+| F-X01 | UUID、编解码、哈希、JWT 解码、时间戳与时区的纯函数库；不联网、不保存 | TOOLS-R1—TOOLS-R5 | `features/dev-tools.md` |
+
 ## 来源与作品发售
 
 需求来源：[RSS／发售](../modules/rss.md)。
