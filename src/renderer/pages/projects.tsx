@@ -14,6 +14,7 @@ import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } fro
 import { NotesEditor } from '../components/notes';
 import { NameDialog } from './todo';
 import { EnvPanel } from './env';
+import { ServicesPanel } from './services';
 import type { Navigate, ProjectTab } from '../app';
 
 type Category = Project['category'];
@@ -144,8 +145,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
       {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} />}
       {tab === 'docs' && <Documents projectId={p.id} zone={zone} />}
       {tab === 'env' && <EnvPanel projectId={p.id} />}
-      {tab === 'services' && <div className="placeholder-card"><span className="muted"><Icon name="server" size={20} /></span>
-        <div><h2 className="card-title">本地服务</h2><p className="muted" style={{ fontSize: 13, marginTop: 4 }}>启停、端口和 SSH 隧道状态、实时日志会放在这里。核心功能还在规划，暂时不能添加。</p></div></div>}
+      {tab === 'services' && <ServicesPanel projectId={p.id} archived={archived} />}
     </div>
     {dialog === 'rename' && <NameDialog title="项目改名" label="项目名称" confirm="保存" initial={p.name} onClose={() => setDialog(undefined)}
       onSubmit={(name) => api.projects.update({ id: p.id, expectedRevision: p.revision, changes: { name } })} />}
