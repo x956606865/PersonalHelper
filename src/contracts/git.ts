@@ -100,6 +100,8 @@ export type GitSelection = z.infer<typeof gitSelectionSchema>;
 
 const repositoryRef = { repositoryId: taskIdSchema };
 export const registerGitRepositorySchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema, selectionId: taskIdSchema, name: gitNameSchema.optional() });
+/** PROJECT-R33: registers the repository containing the project's home directory, resolved by main. */
+export const registerProjectDirectorySchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema });
 export const renameGitRepositorySchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema, name: gitNameSchema });
 export const unregisterGitRepositorySchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema });
 export const listGitRepositoriesSchema = z.strictObject({ projectId: taskIdSchema });
@@ -115,8 +117,13 @@ export const gitCherryPickSchema = z.strictObject({ ...repositoryRef,
   recordOrigin: z.boolean().default(false) });
 
 export interface GitClient {
-  chooseRepository(): Promise<Result<GitSelection>>;
+  chooseRepository(input?: { projectId?: string }): Promise<Result<GitSelection>>;
   register(input: z.input<typeof registerGitRepositorySchema>): Promise<Result<GitRepository>>;
+  /**
+   * PROJECT-R33: registers the repository holding the project's home directory. `GIT_NOT_A_REPOSITORY` when the project has
+   * no directory, it is gone, or it is not inside a work tree; `GIT_REPOSITORY_EXISTS` when that repository is already registered.
+   */
+  registerProjectDirectory(input: z.input<typeof registerProjectDirectorySchema>): Promise<Result<GitRepository>>;
   rename(input: z.input<typeof renameGitRepositorySchema>): Promise<Result<GitRepository>>;
   /** Removes the registration only; nothing on disk is touched. */
   unregister(input: z.input<typeof unregisterGitRepositorySchema>): Promise<Result<{ id: string; projectId: string }>>;

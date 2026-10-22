@@ -123,7 +123,7 @@ export const unwatchServiceStatusSchema = z.strictObject({ watchId: taskIdSchema
 
 export interface ServicesClient {
   list(input: z.input<typeof listServicesSchema>): Promise<Result<ServiceDefinition[]>>;
-  chooseDirectory(): Promise<Result<ServiceDirectorySelection>>;
+  chooseDirectory(input?: { projectId?: string }): Promise<Result<ServiceDirectorySelection>>;
   create(input: z.input<typeof createServiceSchema>): Promise<Result<ServiceDefinition>>;
   update(input: z.input<typeof updateServiceSchema>): Promise<Result<ServiceDefinition>>;
   delete(input: z.input<typeof deleteServiceSchema>): Promise<Result<{ id: string; projectId: string }>>;

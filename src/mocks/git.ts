@@ -28,6 +28,8 @@ export interface MockGitOptions {
   /** Directory dialog answers in order; null or an empty queue models cancellation. */
   directories?: readonly (string | null)[];
   repositories?: readonly MockGitRepositorySeed[];
+  /** PROJECT-R33: the project's home directory as main would report it (existing directories only). */
+  projectDirectory?: (projectId: string) => string | undefined;
   now?: () => string;
 }
 interface Picking { remaining: string[]; files: string[]; before: { ahead: number; candidates: Record<string, GitCommit[]> } }
@@ -66,6 +68,17 @@ export function createMockGitWorkspace(options: MockGitOptions) {
     ({ kind: 'rejected', reason, message, status: current });
   function record(repositoryId: string, args: string[], exitCode: number): void {
     outputs.set(repositoryId, { command: ['git', ...args].join(' '), output: 'Mock: no git command was run.\n', truncated: false, exitCode, at: now() });
+  }
+  /** AE1: a directory inside a seeded work tree resolves to its root. */
+  const rootOf = (directory: string) => [...states.keys()].find(item => directory === item || directory.startsWith(item + '/'));
+  function registerRoot(value: { id: string; projectId: string; name?: string }, root: string): Result<GitRepository> {
+    const existing = [...repositories.values()].find(item => item.root === root || item.id === value.id);
+    if (existing) return reject({ code: 'GIT_REPOSITORY_EXISTS', writeOutcome: 'not_committed', repositoryId: existing.id, message: '该仓库已经登记过。' });
+    const project = options.getProject(value.projectId); if (!project.ok) return project;
+    const repo: GitRepository = { id: value.id, projectId: value.projectId, name: value.name ?? root.split('/').filter(Boolean).at(-1)!.slice(0, 80), root, revision: 1 };
+    repositories.set(repo.id, repo);
+    emit({ type: 'git.changed', projectId: repo.projectId, repositoryId: repo.id, reason: 'registered' });
+    return success(structuredClone(repo));
   }
   const known = (state: State, name: string) => state.locals.some(item => item.name === name) || state.remoteBranches.includes(name);
 
@@ -111,23 +124,23 @@ export function createMockGitWorkspace(options: MockGitOptions) {
     'git.chooseRepository': () => {
       const directory = directories.shift() ?? null;
       if (!directory) return success({ canceled: true, selectionId: null, displayPath: null });
-      const root = [...states.keys()].find(item => directory === item || directory.startsWith(item + '/'));
+      const root = rootOf(directory);
       if (!root) return reject({ code: 'GIT_NOT_A_REPOSITORY', writeOutcome: 'not_committed', message: '目录不存在或不是 Git 仓库。' });
       selections.clear();
       const selectionId = crypto.randomUUID(); selections.set(selectionId, root);
       return success({ canceled: false, selectionId, displayPath: root });
     },
+    'git.registerProjectDirectory': value => {
+      const directory = options.projectDirectory?.(value.projectId);
+      const root = directory && rootOf(directory);
+      if (!root) return reject({ code: 'GIT_NOT_A_REPOSITORY', writeOutcome: 'not_committed', message: directory ? '目录不存在或不是 Git 仓库。' : '项目没有主目录，或主目录不存在。' });
+      return registerRoot(value, root);
+    },
     'git.register': value => {
       const root = selections.get(value.selectionId);
       if (!root) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请在当前窗口重新选择仓库目录。' });
       selections.delete(value.selectionId);
-      const existing = [...repositories.values()].find(item => item.root === root || item.id === value.id);
-      if (existing) return reject({ code: 'GIT_REPOSITORY_EXISTS', writeOutcome: 'not_committed', repositoryId: existing.id, message: '该仓库已经登记过。' });
-      const project = options.getProject(value.projectId); if (!project.ok) return project;
-      const repo: GitRepository = { id: value.id, projectId: value.projectId, name: value.name ?? root.split('/').filter(Boolean).at(-1)!.slice(0, 80), root, revision: 1 };
-      repositories.set(repo.id, repo);
-      emit({ type: 'git.changed', projectId: repo.projectId, repositoryId: repo.id, reason: 'registered' });
-      return success(structuredClone(repo));
+      return registerRoot(value, root);
     },
     'git.rename': value => {
       const repo = repositories.get(value.id); if (!repo) return notFound(value.id);
@@ -256,7 +269,8 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         return (handlers[operation] as (value: unknown) => Result<unknown>)(structuredClone(parsed.value)) as Result<T>;
       };
       return {
-        chooseRepository: () => call('git.chooseRepository', {}),
+        chooseRepository: (input = {}) => call('git.chooseRepository', input),
+        registerProjectDirectory: input => call('git.registerProjectDirectory', input),
         register: input => call('git.register', input), rename: input => call('git.rename', input),
         unregister: input => call('git.unregister', input), list: input => call('git.list', input),
         status: input => call('git.status', input), branches: input => call('git.branches', input),

@@ -5,7 +5,8 @@ import * as services from './services';
 
 export const servicesInputSchemas = {
   'services.list': services.listServicesSchema,
-  'services.chooseDirectory': z.strictObject({}),
+  /** `projectId` opens the dialog at that project's home directory (PROJECT-R32). */
+  'services.chooseDirectory': z.strictObject({ projectId: taskIdSchema.optional() }),
   'services.create': services.createServiceSchema,
   'services.update': services.updateServiceSchema,
   'services.delete': services.deleteServiceSchema,

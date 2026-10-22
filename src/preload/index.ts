@@ -28,6 +28,8 @@ import type { ReiPanelBridge } from '../contracts/desktop';
 import { taskSmokeChannels } from '../contracts/task-smoke';
 import { createOrganizationClients } from '../client/organization-client';
 import { organizationChannels } from '../contracts/organization-wire';
+import { createProjectDirectoryClient } from '../client/project-directory-client';
+import { projectDirectoryChannels } from '../contracts/project-directory-wire';
 
 function onChanged(channel: string, listener: (payload: unknown) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
@@ -52,6 +54,7 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  projectDirectory: createProjectDirectoryClient({ invoke: (operation, input) => ipcRenderer.invoke(projectDirectoryChannels[operation], input) }),
   git: createGitClient({ invoke: (operation, input) => ipcRenderer.invoke(gitChannels[operation], input),
     onChanged: listener => onChanged(GIT_CHANGED_CHANNEL, listener) }),
   releases: createReleasesClient({ invoke: (operation, input) => ipcRenderer.invoke(releasesChannels[operation], input),

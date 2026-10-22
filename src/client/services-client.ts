@@ -23,7 +23,7 @@ export function createServicesClient(transport: ServicesTransport): ServicesClie
   const quiet = async (operation: ServicesWireOperation, input: unknown) => { await request(operation, input); };
   return {
     list: input => request('services.list', input),
-    chooseDirectory: () => request('services.chooseDirectory', {}),
+    chooseDirectory: (input = {}) => request('services.chooseDirectory', input),
     create: input => request('services.create', input),
     update: input => request('services.update', input),
     delete: input => request('services.delete', input),

@@ -143,6 +143,8 @@ try {
         case 'projects.list': return store.listProjects(input);
         case 'projects.update': return store.updateProject(input);
         case 'projects.setArchived': return store.setProjectArchived(input);
+        case 'projects.readDirectory': return store.readProjectDirectory(input);
+        case 'projects.storeDirectory': return store.storeProjectDirectory(input);
         case 'taskLists.create': return store.createList(input);
         case 'taskLists.get': return store.getList(input);
         case 'taskLists.list': return store.listLists(input);

@@ -16,6 +16,8 @@ import { NameDialog, ProjectTasks } from './todo';
 import { EnvPanel } from './env';
 import { ServicesPanel } from './services';
 import { GitPanel } from './git';
+import { DirectoryPicker, ProjectDirectoryBar, applyNewProjectDirectory, directoryName } from './project-directory';
+import type { ChosenDirectory } from './project-directory';
 import type { Navigate, ProjectTab } from '../app';
 
 type Category = Project['category'];
@@ -78,13 +80,26 @@ function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCr
   const [category, setCategory] = useState<Category>('software');
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [directory, setDirectory] = useState<ChosenDirectory>();
   const [id] = useState(newProjectId);
+  const toast = useToast();
+  const pick = (value?: ChosenDirectory) => {
+    setDirectory(value);
+    // The folder name is the usual project name; a typed name is kept.
+    if (value && !name.trim()) setName(directoryName(value.displayPath));
+  };
   const submit = async () => {
     if (!name.trim()) { setError('请输入项目名称。'); return; }
     setSaving(true);
-    const r = await api.projects.create({ id, name: name.trim(), category });
+    let r = await api.projects.create({ id, name: name.trim(), category });
+    // A lost reply may still have created it; the id was generated once, so read it back instead of creating again.
+    if (!r.ok && (r.error.code === 'OUTCOME_UNKNOWN' || r.error.code === 'PROJECT_ALREADY_EXISTS')) {
+      const check = await api.projects.get({ id });
+      if (check.ok) r = check;
+    }
+    if (!r.ok) { setSaving(false); setError(errorText(r.error)); return; }
+    if (directory) await applyNewProjectDirectory(r.value.id, directory, toast);
     setSaving(false);
-    if (!r.ok) { setError(errorText(r.error)); return; }
     onClose(); onCreated(r.value.id);
   };
   return <Dialog title="新建项目" onClose={onClose} footer={<>
@@ -101,6 +116,7 @@ function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCr
         {categories.map(([c, label]) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}>{label}</button>)}
       </div>
     </div>
+    <DirectoryPicker key={category === 'software' ? 'open' : 'optional'} value={directory} onChange={pick} optional={category !== 'software'} />
     {error && <Notice tone="error">{error}</Notice>}
   </Dialog>;
 }
@@ -132,6 +148,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
               {archived && <span className="badge badge-outline">已归档</span>}
             </div>
             <p className="page-desc">{archived ? '已归档：任务、日程和里程碑不会出现在今日和日常列表里，资料仍可编辑。' : '项目的进度、资料和开发环境都在这里'}</p>
+            <ProjectDirectoryBar projectId={p.id} revision={p.revision} />
           </div>
           <div className="head-actions">
             <button type="button" className="btn btn-ghost subtle" onClick={() => setDialog('rename')}><Icon name="pencil" />改名</button>

@@ -17,7 +17,7 @@ test('schema 15 adds Git registrations transactionally and keeps earlier data an
     assert.throws(() => migrateTaskDatabase(db, failing));
     assert.equal(db.pragma('user_version', { simple: true }), 14);
     assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='git_repositories'").get(), undefined);
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 15));
     assert.equal(db.pragma('user_version', { simple: true }), 15);
     assert.deepEqual(tables.slice(0, 2).map(table => db.prepare(`SELECT * FROM ${table}`).all()), before.slice(0, 2));
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=14').all(), before[2]);

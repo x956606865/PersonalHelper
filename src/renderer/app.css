@@ -458,3 +458,9 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .tasks-col.embedded .page-head { align-items: center; }
 .project-tasks .detail-col { max-width: none; }
 @media (max-width: 960px) { .project-tasks .detail-col { border-left: 0; border-top: 1px solid var(--border); flex-basis: 100%; } }
+
+/* Project home directory (PROJECT-R31) */
+.project-dir { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; font-size: 13px; color: var(--muted-foreground); }
+.project-dir > svg { flex: none; }
+.project-dir .mono { min-width: 0; max-width: 520px; font-size: 12px; color: var(--foreground); }
+.project-dir .strike { text-decoration: line-through; color: var(--muted-foreground); }

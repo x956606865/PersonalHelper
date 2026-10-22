@@ -25,7 +25,7 @@ test('real Worker, host and client register, edit, notify two windows and retain
     onChanged: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   const a = client(1), b = client(2), off = b.subscribe(event => events.push(event));
   t.after(async () => { off(); await host.close(); await core.close(); await rm(dir, { recursive: true, force: true }); });
-  assert.equal(take(await core.info()).schemaVersion, 15);
+  assert.equal(take(await core.info()).schemaVersion, 16);
   take(await core.request('projects.create', { id: id(1), name: 'Env project' }));
   const chosen = take(await a.chooseTarget({ mode: 'existing' }));
   const target = take(await a.registerTarget({ id: id(2), projectId: id(1), selectionId: chosen.selectionId! }));

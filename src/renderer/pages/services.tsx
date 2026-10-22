@@ -329,7 +329,7 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
   const stale = def && openedRevision !== undefined && def.revision !== openedRevision;
 
   const choose = async () => {
-    const r = await run('choose', () => api.services.chooseDirectory());
+    const r = await run('choose', () => api.services.chooseDirectory({ projectId }));
     if (r && !r.canceled && r.selectionId && r.displayPath) setDir({ selectionId: r.selectionId, displayPath: r.displayPath });
   };
   const setAction = (i: number, patch: Partial<ActionDraft>) => setActions((list) => list.map((a, j) => j === i ? { ...a, ...patch } : a));

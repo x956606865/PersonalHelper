@@ -16,7 +16,7 @@ export const SERVICE_LOG_BATCH_MS = 50;
 
 export interface ServicesHostPorts {
   request(operation: ServicesCoreOperation, input: unknown): Promise<unknown>;
-  chooseDirectory(windowId: number): Promise<string | null>;
+  chooseDirectory(windowId: number, projectId: string | undefined): Promise<string | null>;
   isWindowAlive(windowId: number): boolean;
   /** SERVICE-R32: port checks pause while every window is hidden. */
   anyWindowVisible(): boolean;
@@ -121,7 +121,7 @@ export class ServicesHost {
 
   private async handle(windowId: number, operation: ServicesWireOperation, value: Record<string, unknown>): Promise<Result<ServicesWireValue>> {
     switch (operation) {
-      case 'services.chooseDirectory': return this.chooseDirectory(windowId);
+      case 'services.chooseDirectory': return this.chooseDirectory(windowId, value.projectId as string | undefined);
       case 'services.list': return this.refresh(value.projectId as string);
       case 'services.create': {
         const { directorySelectionId, ...rest } = value;
@@ -189,9 +189,9 @@ export class ServicesHost {
     } catch { return interruptedServicesCore(operation); }
   }
 
-  private async chooseDirectory(windowId: number): Promise<Result<services.ServiceDirectorySelection>> {
+  private async chooseDirectory(windowId: number, projectId: string | undefined): Promise<Result<services.ServiceDirectorySelection>> {
     let directory: string | null;
-    try { directory = await this.ports.chooseDirectory(windowId); }
+    try { directory = await this.ports.chooseDirectory(windowId, projectId); }
     catch { return { ok: false, error: { code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '目录选择器不可用。' } }; }
     if (!directory || !path.isAbsolute(directory) || this.closing || !this.ports.isWindowAlive(windowId))
       return success({ canceled: true, selectionId: null, displayPath: null });

@@ -4,8 +4,10 @@ import type { Result } from './result';
 import * as git from './git';
 
 export const gitInputSchemas = {
-  'git.chooseRepository': z.strictObject({}),
+  /** `projectId` opens the dialog at that project's home directory (PROJECT-R32). */
+  'git.chooseRepository': z.strictObject({ projectId: taskIdSchema.optional() }),
   'git.register': git.registerGitRepositorySchema,
+  'git.registerProjectDirectory': git.registerProjectDirectorySchema,
   'git.rename': git.renameGitRepositorySchema,
   'git.unregister': git.unregisterGitRepositorySchema,
   'git.list': git.listGitRepositoriesSchema,
@@ -31,6 +33,7 @@ const operationResult = git.gitOperationResultSchema;
 export const gitOutputSchemas = {
   'git.chooseRepository': git.gitSelectionSchema,
   'git.register': git.gitRepositorySchema,
+  'git.registerProjectDirectory': git.gitRepositorySchema,
   'git.rename': git.gitRepositorySchema,
   'git.unregister': z.strictObject({ id: taskIdSchema, projectId: taskIdSchema }),
   'git.list': z.array(git.gitRepositorySchema),
@@ -64,12 +67,12 @@ export function parseGitReply(operation: GitOperation, input: unknown, request?:
   const repositoryId = (req.repositoryId ?? req.id) as string | undefined;
   if (!reply.ok) {
     const error = reply.error as unknown as Record<string, unknown>;
-    return error.repositoryId === undefined || repositoryId === undefined || operation === 'git.register' || error.repositoryId === repositoryId
+    return error.repositoryId === undefined || repositoryId === undefined || operation === 'git.register' || operation === 'git.registerProjectDirectory' || error.repositoryId === repositoryId
       ? reply : undefined;
   }
   const value = reply.value as unknown;
   switch (operation) {
-    case 'git.register': {
+    case 'git.register': case 'git.registerProjectDirectory': {
       // An already registered repository is reported as an error, so a success is always the new id.
       const repo = value as git.GitRepository;
       return repo.id === req.id && repo.projectId === req.projectId && repo.revision === 1 ? reply : undefined;

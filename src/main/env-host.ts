@@ -7,7 +7,7 @@ import type { EnvCoreOperation, EnvWireOperation, EnvWireValue } from '../contra
 
 export interface EnvHostPorts {
   request(operation: EnvCoreOperation, input: unknown): Promise<unknown>;
-  chooseTarget(windowId: number, mode: 'existing' | 'new'): Promise<string | null>;
+  chooseTarget(windowId: number, mode: 'existing' | 'new', projectId: string | undefined): Promise<string | null>;
   isWindowAlive(windowId: number): boolean;
 }
 export class EnvHost {
@@ -24,9 +24,9 @@ export class EnvHost {
       return { ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '窗口已关闭。' } };
     const bound = structuredClone(validated.value);
     if (operation === 'env.chooseTarget') {
-      const mode = env.chooseEnvTargetSchema.parse(bound).mode;
+      const { mode, projectId } = env.chooseEnvTargetSchema.parse(bound);
       let filename: string | null;
-      try { filename = await this.ports.chooseTarget(windowId, mode); }
+      try { filename = await this.ports.chooseTarget(windowId, mode, projectId); }
       catch { return { ok: false, error: { code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '文件选择器不可用。' } }; }
       if (!filename || this.closing || !this.ports.isWindowAlive(windowId))
         return success({ canceled: true, selectionId: null, displayPath: null });

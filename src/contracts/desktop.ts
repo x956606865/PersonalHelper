@@ -14,10 +14,10 @@ import type { TasksClient } from './tasks';
 import type { Result } from './result';
 import type { TaskCoreInfo } from './task-wire';
 import type { TaskSmokeClient } from './task-smoke';
-import type { ProjectsClient, TaskListsClient } from './organization';
+import type { ProjectDirectoryClient, ProjectsClient, TaskListsClient } from './organization';
 
 export type ReiPanelBridge =
   | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
-  | { mode: 'tasks'; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; taskLists: TaskListsClient;
+  | { mode: 'tasks'; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient;
       core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
 declare global { interface Window { reiPanel: ReiPanelBridge } }

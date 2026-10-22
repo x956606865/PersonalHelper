@@ -10,7 +10,9 @@ import type { GitTarget, GitTimings } from './git-runner';
 
 export interface GitHostPorts {
   request(operation: GitCoreOperation, input: unknown): Promise<unknown>;
-  chooseDirectory(windowId: number): Promise<string | null>;
+  chooseDirectory(windowId: number, projectId: string | undefined): Promise<string | null>;
+  /** PROJECT-R33: the project's home directory when it exists on disk. */
+  projectDirectory?(projectId: string): Promise<string | undefined>;
   isWindowAlive(windowId: number): boolean;
   broadcast(channel: string, payload: unknown): void;
   /** The login shell environment, read once by the caller (KTD2). */
@@ -51,7 +53,14 @@ export class GitHost {
 
   private async handle(windowId: number, operation: GitOperation, value: Record<string, unknown>): Promise<Result<GitValue>> {
     switch (operation) {
-      case 'git.chooseRepository': return this.choose(windowId);
+      case 'git.chooseRepository': return this.choose(windowId, value.projectId as string | undefined);
+      case 'git.registerProjectDirectory': {
+        const directory = await this.ports.projectDirectory?.(value.projectId as string);
+        if (!directory) return { ok: false, error: { code: 'GIT_NOT_A_REPOSITORY', writeOutcome: 'not_committed', message: '项目没有主目录，或主目录不存在。' } };
+        const root = await this.runner.resolveRoot(directory); if (!root.ok) return root;
+        if (this.closing) return unavailable();
+        return this.core<GitRepository>('git.registerRoot', { id: value.id, projectId: value.projectId, root: root.value });
+      }
       case 'git.register': {
         const { selectionId, ...rest } = value;
         const selection = this.selections.get(selectionId as string);
@@ -85,9 +94,9 @@ export class GitHost {
   }
 
   /** AE1: the selection holds the work tree's top level, so a subdirectory registers the repository itself. */
-  private async choose(windowId: number): Promise<Result<GitSelection>> {
+  private async choose(windowId: number, projectId: string | undefined): Promise<Result<GitSelection>> {
     let directory: string | null;
-    try { directory = await this.ports.chooseDirectory(windowId); }
+    try { directory = await this.ports.chooseDirectory(windowId, projectId); }
     catch { return { ok: false, error: { code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '目录选择器不可用。' } }; }
     if (!directory || !path.isAbsolute(directory) || this.closing || !this.ports.isWindowAlive(windowId))
       return success({ canceled: true, selectionId: null, displayPath: null });

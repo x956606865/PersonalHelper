@@ -67,7 +67,8 @@ export const envSelectionSchema = z.strictObject({
 }).refine(value => value.canceled ? value.selectionId === null && value.displayPath === null
   : value.selectionId !== null && value.displayPath !== null);
 export type EnvSelection = z.infer<typeof envSelectionSchema>;
-export const chooseEnvTargetSchema = z.strictObject({ mode: z.enum(['existing', 'new']) });
+/** `projectId` opens the dialog at that project's home directory (PROJECT-R32). */
+export const chooseEnvTargetSchema = z.strictObject({ mode: z.enum(['existing', 'new']), projectId: taskIdSchema.optional() });
 export const registerEnvTargetSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema, selectionId: taskIdSchema });
 export const envTargetLookupSchema = z.strictObject({ targetId: taskIdSchema });
 export const listEnvTargetsSchema = z.strictObject({ projectId: taskIdSchema });

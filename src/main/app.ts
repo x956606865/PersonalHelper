@@ -6,6 +6,8 @@ import { ServicesHost } from './services-host';
 import { releasesChannels, releasesOperationNames, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
 import { gitChannels, gitOperationNames, GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
 import { GitHost } from './git-host';
+import { ProjectDirectoryHost } from './project-directory-host';
+import { projectDirectoryChannels, projectDirectoryOperationNames } from '../contracts/project-directory-wire';
 import { readLoginEnvironment, resolveUserShell, shellEnvironment } from './service-shell';
 import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-coordinator';
@@ -51,6 +53,7 @@ let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
 let servicesHost: ServicesHost | undefined;
 let gitHost: GitHost | undefined;
+let projectDirectoryHost: ProjectDirectoryHost | undefined;
 let closing = false;
 let exitCode = 0;
 let loseNextEnvCommitReply = false;
@@ -89,6 +92,7 @@ const quit = new QuitCoordinator({
     if (notesHost) await notesHost.close();
     if (envHost) await envHost.close();
     servicesHost?.close();
+    projectDirectoryHost?.close();
     // GIT-R14: no confirmation, but a running git command gets up to 10 s before the Worker closes.
     gitHost?.close();
     if (gitHost && !await gitHost.runner.drain(QUIT_STOP_DEADLINE_MS)) console.error('Git operations were still running at quit.');
@@ -119,7 +123,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
-  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); servicesHost?.releaseWindow(window.id); gitHost?.releaseWindow(window.id); windows.delete(window); });
+  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); servicesHost?.releaseWindow(window.id); projectDirectoryHost?.releaseWindow(window.id); gitHost?.releaseWindow(window.id); windows.delete(window); });
   window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
 }
@@ -196,19 +200,38 @@ if (!app.requestSingleInstanceLock()) {
         }
       } });
     const findWindow = (id: number) => [...windows.keys()].find((window) => window.id === id && !window.isDestroyed());
+    projectDirectoryHost = new ProjectDirectoryHost({
+      request: (operation, input) => core!.request(operation, input),
+      isWindowAlive: id => !closing && Boolean(findWindow(id)),
+      chooseDirectory: async (id, defaultPath) => {
+        const window = findWindow(id); if (!window) return null;
+        const selected = await dialog.showOpenDialog(window, { title: '选择项目目录', ...(defaultPath ? { defaultPath } : {}),
+          properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'] });
+        return selected.canceled ? null : selected.filePaths[0] ?? null;
+      },
+    });
+    for (const operation of projectDirectoryOperationNames) {
+      ipcMain.handle(projectDirectoryChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return projectDirectoryHost!.request(window.id, operation, args[0]);
+      });
+    }
+    // PROJECT-R32: dialogs opened from a project start at its home directory when it still exists.
+    const startAt = (projectId: string | undefined) => projectDirectoryHost!.startingPoint(projectId);
     envHost = new EnvHost({
       request: (operation, input) => core!.request(operation, input),
       isWindowAlive: id => !closing && Boolean(findWindow(id)),
-      chooseTarget: async (id, mode) => {
+      chooseTarget: async (id, mode, projectId) => {
         const window = findWindow(id); if (!window) return null;
         if (smokeRun && !nativeEnvSelection) return userData + '-env-target';
+        const home = nativeEnvSelection ? undefined : await startAt(projectId);
         if (mode === 'existing') {
           const selected = await dialog.showOpenDialog(window, { title: '选择 env 目标',
-            ...(nativeEnvSelection ? { defaultPath: userData + '-env-target' } : {}),
+            ...(nativeEnvSelection ? { defaultPath: userData + '-env-target' } : home ? { defaultPath: home } : {}),
             properties: ['openFile', 'showHiddenFiles', 'dontAddToRecent'] });
           return selected.canceled ? null : selected.filePaths[0] ?? null;
         }
-        const selected = await dialog.showSaveDialog(window, { title: '选择 env 目标位置', defaultPath: '.env',
+        const selected = await dialog.showSaveDialog(window, { title: '选择 env 目标位置', defaultPath: home ? path.join(home, '.env') : '.env',
           properties: ['showHiddenFiles', 'dontAddToRecent'] });
         return selected.canceled ? null : selected.filePath ?? null;
       },
@@ -232,9 +255,10 @@ if (!app.requestSingleInstanceLock()) {
       send: (id, channel, payload) => { const window = findWindow(id); if (window && trusted(window)) window.webContents.send(channel, payload); },
       broadcast: (channel, payload) => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload); },
       sessionId: randomUUID(), shell: () => resolveUserShell(), environment: shell => shellEnvironment(process.env, shell),
-      chooseDirectory: async id => {
+      chooseDirectory: async (id, projectId) => {
         const window = findWindow(id); if (!window) return null;
-        const selected = await dialog.showOpenDialog(window, { title: '选择服务运行目录',
+        const home = await startAt(projectId);
+        const selected = await dialog.showOpenDialog(window, { title: '选择服务运行目录', ...(home ? { defaultPath: home } : {}),
           properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'] });
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
@@ -249,11 +273,14 @@ if (!app.requestSingleInstanceLock()) {
         const userShell = resolveUserShell();
         return userShell ? readLoginEnvironment(userShell, process.env) : Promise.resolve(shellEnvironment(process.env, process.env.SHELL ?? '/bin/sh'));
       })(),
-      chooseDirectory: async id => {
+      chooseDirectory: async (id, projectId) => {
         const window = findWindow(id); if (!window) return null;
-        const selected = await dialog.showOpenDialog(window, { title: '选择 Git 仓库目录', properties: ['openDirectory', 'dontAddToRecent'] });
+        const home = await startAt(projectId);
+        const selected = await dialog.showOpenDialog(window, { title: '选择 Git 仓库目录', ...(home ? { defaultPath: home } : {}),
+          properties: ['openDirectory', 'dontAddToRecent'] });
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
+      projectDirectory: startAt,
     });
     for (const operation of gitOperationNames) {
       ipcMain.handle(gitChannels[operation], (event, ...args: unknown[]) => {

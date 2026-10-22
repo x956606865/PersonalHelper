@@ -23,7 +23,7 @@ export function EnvPanel({ projectId }: { projectId: string }) {
   const list = targets.data ?? [];
   const current = list.find((t) => t.id === selected) ?? list[0];
   const register = async (mode: 'existing' | 'new') => {
-    const choice = await run('choose', () => api.env.chooseTarget({ mode }));
+    const choice = await run('choose', () => api.env.chooseTarget({ mode, projectId }));
     if (!choice || choice.canceled || !choice.selectionId) return;
     const target = await run('register', () => api.env.registerTarget({ id: newTaskId(), projectId, selectionId: choice.selectionId! }),
       { success: '已接管，原始内容已备份', onFail: targets.reload });

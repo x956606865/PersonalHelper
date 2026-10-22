@@ -4,7 +4,7 @@ import type { Result } from './result';
 import type { ProjectOverview } from './milestones';
 import { instantSchema } from './task-dates';
 
-export const ORGANIZATION_CONTRACT_VERSION = '0.2.0' as const;
+export const ORGANIZATION_CONTRACT_VERSION = '0.3.0' as const;
 export const organizationNameSchema = z.string().trim().min(1, '名称不能为空。')
   .refine((value) => [...value].length <= 200, '名称最多 200 个 Unicode 码点。')
   .refine((value) => !value.includes('\0'), '名称不能包含 NUL。');
@@ -56,6 +56,20 @@ export const taskListChangedEventSchema = z.strictObject({ type: z.literal('task
   revision: revisionSchema, reason: z.enum(['created', 'renamed', 'membership', 'deleted']) });
 export type TaskListChangedEvent = z.infer<typeof taskListChangedEventSchema>;
 
+/** PROJECT-R31: absolute, resolved by main from the native dialog; never accepted from the renderer. */
+export const projectDirectoryPathSchema = z.string().min(2).max(4096).refine((value) => value.startsWith('/') && !value.includes('\0'), '需要绝对路径。');
+/** PROJECT-R34: `missing` keeps the setting; main checks the disk on every read. */
+export const projectDirectorySchema = z.strictObject({ projectId: taskIdSchema, directory: projectDirectoryPathSchema.nullable(),
+  state: z.enum(['none', 'ok', 'missing']) });
+export type ProjectDirectory = z.infer<typeof projectDirectorySchema>;
+export const projectDirectorySelectionSchema = z.strictObject({
+  canceled: z.boolean(), selectionId: taskIdSchema.nullable(), displayPath: z.string().nullable(),
+}).refine((value) => value.canceled ? value.selectionId === null && value.displayPath === null
+  : value.selectionId !== null && value.displayPath !== null);
+export type ProjectDirectorySelection = z.infer<typeof projectDirectorySelectionSchema>;
+/** `selectionId: null` clears the home directory. */
+export const setProjectDirectorySchema = z.strictObject({ ...guard, selectionId: taskIdSchema.nullable() });
+
 export interface ProjectsClient {
   create(input: z.input<typeof createProjectSchema>): Promise<Result<Project>>;
   get(input: { id: string }): Promise<Result<Project>>;
@@ -64,6 +78,14 @@ export interface ProjectsClient {
   update(input: z.input<typeof updateProjectSchema>): Promise<Result<Project>>;
   setArchived(input: z.input<typeof setProjectArchivedSchema>): Promise<Result<Project>>;
   subscribe(listener: (event: ProjectChangedEvent) => void): () => void;
+}
+/** PROJECT-R31—R34: `window.reiPanel.projectDirectory`. Changes arrive as `project.changed`/`updated` on `projects.subscribe`. */
+export interface ProjectDirectoryClient {
+  /** Opens the native directory dialog; the returned token is single use and bound to this window. */
+  choose(input?: { projectId?: string }): Promise<Result<ProjectDirectorySelection>>;
+  get(input: { id: string }): Promise<Result<ProjectDirectory>>;
+  /** Changes the project revision; `selectionId: null` clears the directory. */
+  set(input: z.input<typeof setProjectDirectorySchema>): Promise<Result<Project>>;
 }
 export interface TaskListsClient {
   create(input: z.input<typeof createTaskListSchema>): Promise<Result<TaskList>>;

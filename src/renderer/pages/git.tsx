@@ -77,7 +77,7 @@ export function GitPanel({ projectId }: { projectId: string }) {
   }, []);
 
   const register = async () => {
-    const selection = await run('choose', () => api.git.chooseRepository());
+    const selection = await run('choose', () => api.git.chooseRepository({ projectId }));
     if (!selection || selection.canceled || !selection.selectionId) return;
     const id = newTaskId();
     const r = await api.git.register({ id, projectId, selectionId: selection.selectionId });

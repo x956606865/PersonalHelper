@@ -15,7 +15,10 @@ import { createTaskSchema, getTaskSchema, listTasksSchema, updateTaskSchema, set
 import type { Task, TaskChangedEvent, TasksClient } from '../contracts/tasks';
 import { projectSchema, taskListSchema, createProjectSchema, updateProjectSchema, setProjectArchivedSchema,
   listProjectsSchema, entityLookupSchema, createTaskListSchema, updateTaskListSchema, deleteTaskListSchema, listTaskListsSchema } from '../contracts/organization';
-import type { Project, TaskList, ProjectChangedEvent, TaskListChangedEvent, ProjectsClient, TaskListsClient } from '../contracts/organization';
+import type { Project, TaskList, ProjectChangedEvent, TaskListChangedEvent, ProjectsClient, TaskListsClient, ProjectDirectory, ProjectDirectoryClient,
+  ProjectDirectorySelection } from '../contracts/organization';
+import { setProjectDirectorySchema } from '../contracts/organization';
+import { projectDirectoryInputSchemas } from '../contracts/project-directory-wire';
 import { changeTaskProject, changeTaskMembership } from '../core/task-organization';
 import { changeTaskCompletion, changeSubtasks, subtaskError } from '../core/task-subtasks';
 import type { SubtaskAction } from '../core/task-subtasks';
@@ -67,13 +70,15 @@ import { decideTasks, deriveVolumes, reconcileEvents } from '../core/release-rul
 import type { ReleaseEventRecord, ReleaseTaskView, ReleaseVolumeRecord } from '../core/release-rules';
 import type { IcsEvent } from '../core/release-ics';
 
-export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; taskLists: TaskListsClient;
+export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient;
   projectContent: ProjectContentClient; milestones: MilestonesClient; calendarEvents: CalendarEventsClient; schedule: ScheduleClient; holidays: HolidaysClient;
   todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient; releases: ReleasesClient; git: GitClient }
 export interface MockWorkspaceOptions {
   env?: Omit<MockEnvOptions, 'getProject'>;
   services?: Omit<MockServicesOptions, 'getProject'>;
-  git?: Omit<MockGitOptions, 'getProject'>;
+  git?: Omit<MockGitOptions, 'getProject' | 'projectDirectory'>;
+  /** Directory dialog answers in order (null cancels); `missing` paths read back as gone (PROJECT-R34). */
+  projectDirectory?: { directories?: readonly (string | null)[]; missing?: readonly string[]; initial?: Readonly<Record<string, string>> };
   /** No network: `feed` supplies each refresh's parsed events, or a failure kind; `today` overrides the local date. */
   releases?: { feed?: () => readonly IcsEvent[] | Exclude<ReleaseRefreshStatus['outcome'], 'ok'>; today?: () => string };
   holidays?: MockHolidaysOptions;
@@ -599,9 +604,48 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     }),
     subscribe: (listener) => subscribe<ReleasesChanged>('releases.changed', listener),
   };
+  // PROJECT-R31: paths stand in for what main resolves; no disk is touched.
+  const projectDirectories = new Map<string, string>(Object.entries(options.projectDirectory?.initial ?? {}));
+  const directoryAnswers = [...options.projectDirectory?.directories ?? []];
+  const missingDirectories = new Set(options.projectDirectory?.missing ?? []);
+  const directorySelections = new Map<string, string>();
+  const existingDirectory = (projectId: string) => {
+    const directory = projectDirectories.get(projectId);
+    return directory && !missingDirectories.has(directory) ? directory : undefined;
+  };
+  const projectDirectoryClient: ProjectDirectoryClient = {
+    choose: (input = {}) => call(projectDirectoryInputSchemas['projects.chooseDirectory'], input, false, (): Result<ProjectDirectorySelection> => {
+      const directory = directoryAnswers.shift() ?? null;
+      if (!directory) return success({ canceled: true, selectionId: null, displayPath: null });
+      directorySelections.clear();
+      const selectionId = crypto.randomUUID(); directorySelections.set(selectionId, directory);
+      return success({ canceled: false, selectionId, displayPath: directory });
+    }),
+    get: (input) => call(entityLookupSchema, input, false, (value): Result<ProjectDirectory> => {
+      const project = findProject(value.id); if (!project.ok) return project;
+      const directory = projectDirectories.get(value.id) ?? null;
+      return success({ projectId: value.id, directory, state: directory === null ? 'none' : missingDirectories.has(directory) ? 'missing' : 'ok' });
+    }),
+    set: (input) => call(setProjectDirectorySchema, input, true, (value, events) => {
+      let directory: string | null = null;
+      if (value.selectionId !== null) {
+        directory = directorySelections.get(value.selectionId) ?? null;
+        if (directory === null) return reject({ code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请在当前窗口重新选择项目目录。' });
+      }
+      const found = findProject(value.id, value.expectedRevision); if (!found.ok) return found;
+      if (value.selectionId !== null) directorySelections.delete(value.selectionId);
+      if ((projectDirectories.get(value.id) ?? null) === directory) return found;
+      if (directory === null) projectDirectories.delete(value.id); else projectDirectories.set(value.id, directory);
+      const next: Project = { ...found.value, revision: nextRevision(found.value.revision), updatedAt: now() };
+      projects.set(next.id, next);
+      events.push({ type: 'project.changed', projectId: next.id, revision: next.revision, reason: 'updated' });
+      return success(next);
+    }),
+  };
   const client: WorkspaceClient = {
     releases: releasesClient,
-    git: createMockGitWorkspace({ now, ...options.git, getProject: id => findProject(id) }).createClient(),
+    projectDirectory: projectDirectoryClient,
+    git: createMockGitWorkspace({ now, ...options.git, getProject: id => findProject(id), projectDirectory: existingDirectory }).createClient(),
     env: createMockEnvWorkspace({ ...options.env, getProject: id => findProject(id) }).createClient(),
     services: createMockServicesWorkspace({ now, ...options.services, getProject: id => findProject(id) }).createClient(),
     holidays: holidays.client,

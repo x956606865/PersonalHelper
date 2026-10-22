@@ -35,6 +35,8 @@ import { createTaskSchema, getTaskSchema, listTasksSchema, updateTaskSchema, set
   setTaskProjectSchema, setTaskListMembershipSchema,
   createSubtaskSchema, updateSubtaskSchema, setSubtaskCompletedSchema, deleteSubtaskSchema, reorderSubtasksSchema } from '../contracts/tasks';
 import type { Task, Subtask, TaskPage, TaskChangedEvent } from '../contracts/tasks';
+import { projectDirectoryCoreInputSchemas } from '../contracts/project-directory-wire';
+import type { StoredProjectDirectory } from '../contracts/project-directory-wire';
 import { projectSchema, taskListSchema, createProjectSchema, updateProjectSchema, setProjectArchivedSchema,
   listProjectsSchema, entityLookupSchema, createTaskListSchema, updateTaskListSchema, deleteTaskListSchema,
   listTaskListsSchema } from '../contracts/organization';
@@ -83,7 +85,7 @@ function columns(task: Task) {
 }
 
 interface OrganizationRow { id: string; name: string; created_at: string; updated_at: string; revision: number }
-interface ProjectRow extends OrganizationRow { category: Project['category']; archived_at: string | null }
+interface ProjectRow extends OrganizationRow { category: Project['category']; archived_at: string | null; directory: string | null }
 interface TaskListRow extends OrganizationRow { project_id: string | null }
 const organizationFields = (row: OrganizationRow) => ({ id: row.id, name: row.name,
   createdAt: row.created_at, updatedAt: row.updated_at, revision: row.revision });
@@ -615,6 +617,32 @@ export class TaskStore {
         .run(archived ? timestamp : null, timestamp, id, expectedRevision);
       if (saved.changes !== 1) throw new Error('Project revision guard failed.');
       events.push({ type: 'project.changed', projectId: id, revision: expectedRevision + 1, reason: archived ? 'archived' : 'restored' });
+      return this.findProject(id);
+    });
+  }
+
+  /** PROJECT-R31: the stored path only; main checks whether it still exists. */
+  readProjectDirectory(input: unknown): Result<StoredProjectDirectory> {
+    const parsed = validate(projectDirectoryCoreInputSchemas['projects.readDirectory'], input); if (!parsed.ok) return parsed;
+    return this.read(() => {
+      const row = this.db.prepare('SELECT id, directory FROM projects WHERE id = ?').get(parsed.value.id) as { id: string; directory: string | null } | undefined;
+      return row ? success({ projectId: row.id, directory: row.directory })
+        : reject({ code: 'PROJECT_NOT_FOUND', projectId: parsed.value.id, writeOutcome: 'not_committed', message: '项目不存在。' });
+    });
+  }
+
+  storeProjectDirectory(input: unknown): Result<Project> {
+    const parsed = validate(projectDirectoryCoreInputSchemas['projects.storeDirectory'], input); if (!parsed.ok) return parsed;
+    return this.transaction((markWrite, events) => {
+      const { id, expectedRevision, directory } = parsed.value;
+      const found = this.findProject(id, expectedRevision); if (!found.ok) return found;
+      const row = this.db.prepare('SELECT directory FROM projects WHERE id = ?').get(id) as { directory: string | null };
+      if (row.directory === directory) return found;
+      requireNextRevision(found.value.revision); markWrite();
+      const saved = this.db.prepare('UPDATE projects SET directory = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?')
+        .run(directory, this.now(), id, expectedRevision);
+      if (saved.changes !== 1) throw new Error('Project revision guard failed.');
+      events.push({ type: 'project.changed', projectId: id, revision: expectedRevision + 1, reason: 'updated' });
       return this.findProject(id);
     });
   }

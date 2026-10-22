@@ -18,8 +18,9 @@ export function createGitClient(transport: {
     } catch { return interruptedGit(operation); }
   }
   return {
-    chooseRepository: () => request('git.chooseRepository', {}),
+    chooseRepository: (input = {}) => request('git.chooseRepository', input),
     register: input => request('git.register', input),
+    registerProjectDirectory: input => request('git.registerProjectDirectory', input),
     rename: input => request('git.rename', input),
     unregister: input => request('git.unregister', input),
     list: input => request('git.list', input),
