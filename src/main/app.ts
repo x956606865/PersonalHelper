@@ -161,6 +161,15 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   await window.loadFile(htmlPath);
 }
 
+/** Tray, re-launch, Dock click and the edge dock all bring up the same main window, recreating it if needed. */
+async function showMainWindow(): Promise<BrowserWindow | undefined> {
+  if (!mainWindows().length) await createWindow('driver');
+  const window = mainWindows()[0]; if (!window) return undefined;
+  if (window.isMinimized()) window.restore();
+  window.show(); window.focus();
+  return window;
+}
+
 function installSmokeHandlers(): void {
   ipcMain.handle(taskSmokeChannels.envAction, async (event, ...args: unknown[]) => {
     if (windows.get(verifySender(event, args, 1)) !== 'driver') throw new Error('Driver only.');
@@ -204,7 +213,12 @@ function installSmokeHandlers(): void {
 if (!app.requestSingleInstanceLock()) {
   app.exit(1);
 } else {
-  app.on('second-instance', () => { const window = mainWindows()[0]; window?.show(); window?.focus(); });
+  // Both fire only after startup created the first window, and never while quitting or in smoke runs.
+  let started = false;
+  const reopen = () => { if (started && !closing && !smokeRun) void showMainWindow(); };
+  app.on('second-instance', reopen);
+  // macOS sends re-launches of a running app (Finder double-click, Dock icon) here rather than starting a second instance.
+  app.on('activate', reopen);
   void app.whenReady().then(async () => {
     await mkdir(userData, { recursive: true });
     const smokeSource = path.join(userData, 'smoke-fixtures', 'image.png');
@@ -331,12 +345,7 @@ if (!app.requestSingleInstanceLock()) {
     // A6: a sleeping Mac may cross midnight; the Worker's minute check would also catch it, this is just sooner.
     powerMonitor.on('resume', () => { if (core && !closing) void core.request('releases.checkDay', {}); });
     if (!smokeRun) tray = createTray({
-      show: () => {
-        const window = mainWindows()[0];
-        if (!window) { void createWindow('driver'); return; }
-        if (window.isMinimized()) window.restore();
-        window.show(); window.focus();
-      },
+      show: () => { void showMainWindow(); },
       quit: () => app.quit(),
     });
     // A1: one prompt per launch when an earlier crash left recognizable service processes behind.
@@ -460,11 +469,8 @@ if (!app.requestSingleInstanceLock()) {
       },
       openPath: directory => shell.openPath(directory),
       showProject: async (projectId) => {
-        if (!mainWindows().length) await createWindow('driver');
-        const window = mainWindows()[0]; if (!window) return;
-        if (window.isMinimized()) window.restore();
-        window.show(); window.focus();
-        window.webContents.send(DOCK_NAVIGATE_CHANNEL, { projectId });
+        const window = await showMainWindow();
+        window?.webContents.send(DOCK_NAVIGATE_CHANNEL, { projectId });
       },
     });
     for (const operation of dockOperationNames) {
@@ -488,6 +494,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     if (smokeRun) installSmokeHandlers();
     await createWindow('driver');
+    started = true;
     followPrimaryDisplay(() => dockWindow);
     void dockHost.initialize().catch(error => console.error('Dock initialization failed:', error));
     if (smokeRun) await createWindow('observer');

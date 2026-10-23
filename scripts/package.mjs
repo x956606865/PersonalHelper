@@ -1,6 +1,8 @@
 import { packager } from '@electron/packager';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 if (process.platform !== 'darwin') throw new Error('This app currently targets macOS only.');
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
@@ -21,8 +23,10 @@ async function cachedZipDirectory() {
 }
 const electronZipDir = await cachedZipDirectory();
 if (electronZipDir) console.log('Packaging with the cached pinned Electron distribution.');
+// Package into a staging folder: `overwrite` deletes and recreates its output, which leaves an open Finder
+// window pointing at the deleted bundle so double-clicking it silently does nothing.
 const paths = await packager({
-  dir: '.', out: 'out', overwrite: true,
+  dir: '.', out: '.cache/package-staging', overwrite: true,
   name: pkg.productName, executableName: pkg.productName,
   appBundleId: 'dev.reipanel.desktop',
   appVersion: pkg.version, electronVersion: pkg.devDependencies.electron,
@@ -35,4 +39,18 @@ const paths = await packager({
   download: { cacheRoot },
   osxSign: false,
 });
-console.log(paths.join('\n'));
+const run = promisify(execFile);
+const targets = [];
+for (const directory of paths) {
+  // Sync into the existing out/ folder so the app bundle's directory, and Finder's reference to it, survive.
+  const target = path.join('out', path.basename(directory));
+  await mkdir(target, { recursive: true });
+  await run('rsync', ['-a', '--delete', `${directory}/`, `${target}/`]);
+  // The packager renames Electron.app without re-signing, which leaves a broken bundle signature that
+  // LaunchServices may refuse. Ad-hoc sign the whole bundle (no hardened runtime) and fail if it does not verify.
+  const bundle = path.join(target, `${pkg.productName}.app`);
+  await run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
+  await run('codesign', ['--verify', '--deep', '--strict', bundle]);
+  targets.push(target);
+}
+console.log(targets.join('\n'));
