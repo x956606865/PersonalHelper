@@ -12,6 +12,9 @@ import { readLoginEnvironment, resolveUserShell, shellEnvironment } from './serv
 import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-coordinator';
 import { createTray } from './tray';
+import { DockHost } from './dock-host';
+import { createDockWindow } from './dock-window';
+import { dockChannels, dockOperationNames } from '../contracts/dock-wire';
 import type { Tray } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -45,7 +48,9 @@ const userData = directoryArgument ? directoryArgument.slice('--core-user-data='
 if (!path.isAbsolute(userData)) throw new Error('Core user data must be an absolute path.');
 app.setPath('userData', userData);
 
-const windows = new Map<BrowserWindow, 'driver' | 'observer'>();
+const windows = new Map<BrowserWindow, 'driver' | 'observer' | 'dock'>();
+/** The dock shares `windows` for IPC trust and broadcasts, but must never be what "show reiPanel" brings up. */
+const mainWindows = () => [...windows].filter(([window, role]) => role !== 'dock' && !window.isDestroyed()).map(([window]) => window);
 const htmlPath = path.join(__dirname, '../renderer/index.html');
 const trustedURL = pathToFileURL(htmlPath).href;
 let core: TaskCore | undefined;
@@ -54,6 +59,8 @@ let envHost: EnvHost | undefined;
 let servicesHost: ServicesHost | undefined;
 let gitHost: GitHost | undefined;
 let projectDirectoryHost: ProjectDirectoryHost | undefined;
+let dockHost: DockHost | undefined;
+let dockWindow: BrowserWindow | undefined;
 let closing = false;
 let exitCode = 0;
 let loseNextEnvCommitReply = false;
@@ -78,7 +85,8 @@ const quit = new QuitCoordinator({
     return owned.map(item => ({ projectName: names.get(item.projectId) ?? '未知项目', name: item.name, orphan: item.orphan }));
   },
   confirm: async owned => {
-    const parent = BrowserWindow.getFocusedWindow() ?? [...windows.keys()].find(window => !window.isDestroyed() && window.isVisible());
+    const focused = BrowserWindow.getFocusedWindow();
+    const parent = (focused && windows.get(focused) !== 'dock' ? focused : undefined) ?? mainWindows().find(window => window.isVisible());
     const options = { type: 'warning' as const, message: `仍有 ${owned.length} 个由 reiPanel 启动的进程在运行`,
       detail: `${describeOwned(owned)}\n\n退出前会停止这些进程。`, buttons: ['停止并退出', '取消'], defaultId: 0, cancelId: 1 };
     const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
@@ -89,6 +97,7 @@ const quit = new QuitCoordinator({
   close: async () => {
     closing = true;
     tray?.destroy();
+    dockWindow?.destroy();
     if (notesHost) await notesHost.close();
     if (envHost) await envHost.close();
     servicesHost?.close();
@@ -105,6 +114,27 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   void quit.request();
 });
+
+function releaseWindow(window: BrowserWindow): void {
+  const id = window.id;
+  notesHost?.releaseWindow(id); envHost?.releaseWindow(id); servicesHost?.releaseWindow(id); projectDirectoryHost?.releaseWindow(id); gitHost?.releaseWindow(id);
+  windows.delete(window);
+}
+
+/** PROJECT-R36: the dock window exists exactly while some active project is pinned; never during smoke runs. */
+function syncDockWindow(projectIds: string[]): void {
+  if (smokeRun || closing) return;
+  if (!projectIds.length) { dockWindow?.destroy(); return; }
+  if (dockWindow) return;
+  const window = createDockWindow({ preload: path.join(__dirname, '../preload/index.cjs'), trustedURL });
+  dockWindow = window;
+  windows.set(window, 'dock');
+  // Closing the main window quits (PLATFORM-R9); the dock only goes away by unpinning or with the app.
+  window.on('close', (event) => { if (!closing) event.preventDefault(); });
+  window.on('closed', () => { releaseWindow(window); if (dockWindow === window) dockWindow = undefined; });
+  window.webContents.on('render-process-gone', (_event, details) => { console.error('Dock renderer stopped:', details.reason); window.destroy(); });
+  void window.loadFile(htmlPath).catch(error => console.error('Dock failed to load:', error));
+}
 
 async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   const window = new BrowserWindow({
@@ -123,7 +153,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
-  window.on('closed', () => { notesHost?.releaseWindow(window.id); envHost?.releaseWindow(window.id); servicesHost?.releaseWindow(window.id); projectDirectoryHost?.releaseWindow(window.id); gitHost?.releaseWindow(window.id); windows.delete(window); });
+  window.on('closed', () => releaseWindow(window));
   window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
 }
@@ -151,6 +181,7 @@ function installSmokeHandlers(): void {
   });
   ipcMain.handle(taskSmokeChannels.report, async (event, ...args: unknown[]) => {
     const role = windows.get(verifySender(event, args, 1))!;
+    if (role === 'dock') throw new Error('Smoke windows only.');
     const report = taskSmokeReportSchema.parse(args[0]);
     if (reports.has(role)) return;
     reports.set(role, report);
@@ -170,7 +201,7 @@ function installSmokeHandlers(): void {
 if (!app.requestSingleInstanceLock()) {
   app.exit(1);
 } else {
-  app.on('second-instance', () => { const window = windows.keys().next().value; window?.show(); window?.focus(); });
+  app.on('second-instance', () => { const window = mainWindows()[0]; window?.show(); window?.focus(); });
   void app.whenReady().then(async () => {
     await mkdir(userData, { recursive: true });
     const smokeSource = path.join(userData, 'smoke-fixtures', 'image.png');
@@ -190,6 +221,8 @@ if (!app.requestSingleInstanceLock()) {
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
+        // Archiving or restoring a project hides or shows its pin.
+        if (event.type === 'project.changed') void dockHost?.refresh().catch(error => console.error('Dock refresh failed:', error));
       }, onResourceChanged: (event) => {
         const channel = event.type === 'git.changed' ? GIT_CHANGED_CHANNEL : event.type === 'releases.changed' ? RELEASES_CHANGED_CHANNEL : event.type === 'services.changed' ? SERVICES_CHANGED_CHANNEL : event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
           : event.type === 'today-ordering.changed' ? todayOrderingChannels.changed
@@ -296,7 +329,7 @@ if (!app.requestSingleInstanceLock()) {
     powerMonitor.on('resume', () => { if (core && !closing) void core.request('releases.checkDay', {}); });
     if (!smokeRun) tray = createTray({
       show: () => {
-        const window = [...windows.keys()].find(item => !item.isDestroyed());
+        const window = mainWindows()[0];
         if (!window) { void createWindow('driver'); return; }
         if (window.isMinimized()) window.restore();
         window.show(); window.focus();
@@ -404,8 +437,28 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     ipcMain.handle(taskChannels.info, (event, ...args: unknown[]) => { verifySender(event, args, 0); return core!.info(); });
+    dockHost = new DockHost({
+      file: path.join(userData, 'project-dock.json'),
+      isActiveProject: async (id) => {
+        const project = await core!.request('projects.get', { id });
+        return project.ok && (project.value as { status?: unknown }).status === 'active';
+      },
+      broadcast: (channel, payload) => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload); },
+      onPinsChanged: syncDockWindow,
+      setMouseThrough: (id, through) => {
+        const window = findWindow(id);
+        if (window && window === dockWindow) window.setIgnoreMouseEvents(through, through ? { forward: true } : undefined);
+      },
+    });
+    for (const operation of dockOperationNames) {
+      ipcMain.handle(dockChannels[operation], (event, ...args: unknown[]) => {
+        const window = verifySender(event, args, 1);
+        return dockHost!.request(window.id, windows.get(window) === 'dock', operation, args[0]);
+      });
+    }
     if (smokeRun) installSmokeHandlers();
     await createWindow('driver');
+    void dockHost.initialize().catch(error => console.error('Dock initialization failed:', error));
     if (smokeRun) await createWindow('observer');
   }).catch((error) => { console.error(error); exitCode = 1; app.quit(); });
 }

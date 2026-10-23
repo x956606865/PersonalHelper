@@ -30,12 +30,12 @@ const nav: Array<{ page: Route['page']; label: string; icon: IconName; key: stri
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
 ];
 
-type Theme = 'system' | 'light' | 'dark';
-const THEME_KEY = 'reipanel.theme';
-function readTheme(): Theme {
+export type Theme = 'system' | 'light' | 'dark';
+export const THEME_KEY = 'reipanel.theme';
+export function readTheme(): Theme {
   try { const v = localStorage.getItem(THEME_KEY); return v === 'light' || v === 'dark' ? v : 'system'; } catch { return 'system'; }
 }
-function applyTheme(theme: Theme) {
+export function applyTheme(theme: Theme) {
   const root = document.documentElement;
   // Switching themes must not animate every colour across the screen.
   root.classList.add('no-transitions');

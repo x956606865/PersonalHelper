@@ -1,0 +1,20 @@
+# 产品能力
+
+> 概要清单。权威需求在 `docs/modules/*.md`（带 TODO-R / PROJECT-R / SERVICE-R / PLATFORM-R 编号），交付说明在 `docs/engineering/`。
+
+## 能力清单
+
+| 能力 | 主要模块 | 需求文档 |
+|---|---|---|
+| 待办（任务、子任务、重复、备注附件、Inbox、清单） | `contracts/tasks.ts`、`renderer/pages/todo.tsx` | `docs/modules/todo.md` |
+| 今日与日历（日程、节假日、发售日、今日排序） | `schedule`、`calendarEvents`、`holidays`、`todayOrdering`、`releases` | `today.md`、`calendar.md` |
+| 项目（说明、文档、里程碑、主目录、项目内任务） | `organization`、`projectContent`、`milestones`、`projectDirectory` | `projects.md` |
+| 项目 env 管理 | `env`、`main/env-host.ts` | `env.md` |
+| 本地服务（启停、自定义操作、端口状态、日志、遗留进程） | `services`、`main/services-host.ts`、`main/service-runner.ts` | `services.md` |
+| Git 快捷操作 | `git`、`main/git-host.ts` | `git.md` |
+| 开发工具页 | `src/tools/`、`renderer/pages/tools.tsx` | `devtools.md` |
+| 平台（菜单栏、退出确认、关闭窗口即退出） | `main/tray.ts`、`main/quit-coordinator.ts` | `platform.md` |
+
+## 进行中
+
+- 项目边缘吸附面板：见 `workstreams/active/FTR-2026-10-23-project-dock/`。

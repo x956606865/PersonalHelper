@@ -30,6 +30,9 @@ import { createOrganizationClients } from '../client/organization-client';
 import { organizationChannels } from '../contracts/organization-wire';
 import { createProjectDirectoryClient } from '../client/project-directory-client';
 import { projectDirectoryChannels } from '../contracts/project-directory-wire';
+import { createDockClient } from '../client/dock-client';
+import { dockChannels, DOCK_CHANGED_CHANNEL } from '../contracts/dock-wire';
+import { DOCK_WINDOW_ARGUMENT } from '../contracts/dock';
 
 function onChanged(channel: string, listener: (payload: unknown) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
@@ -54,6 +57,9 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  windowKind: process.argv.includes(DOCK_WINDOW_ARGUMENT) ? 'dock' : 'main',
+  dock: createDockClient({ invoke: (operation, input) => ipcRenderer.invoke(dockChannels[operation], input),
+    onChanged: listener => onChanged(DOCK_CHANGED_CHANNEL, listener) }),
   projectDirectory: createProjectDirectoryClient({ invoke: (operation, input) => ipcRenderer.invoke(projectDirectoryChannels[operation], input) }),
   git: createGitClient({ invoke: (operation, input) => ipcRenderer.invoke(gitChannels[operation], input),
     onChanged: listener => onChanged(GIT_CHANGED_CHANNEL, listener) }),

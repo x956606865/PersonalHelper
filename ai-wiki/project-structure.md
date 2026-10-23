@@ -1,0 +1,33 @@
+# 项目结构
+
+> 只记录已核对过的结构。更完整的设计说明在 `docs/engineering/`（如 `core-architecture.md`、`core-ui-contract.md`）和需求文档 `docs/modules/`。
+
+## 目录概览
+
+```
+src/
+  main/       Electron 主进程：窗口、IPC 入口、各 Host（env/services/git/notes/project-directory）、托盘、退出协调
+  preload/    contextBridge，把各 client 组装成 window.reiPanel
+  client/     渲染端可用的 typed client（经 IPC 调主进程）
+  contracts/  zod schema + 类型；*-wire.ts 定义 IPC 通道与操作名
+  core/       Worker 内运行的任务核心（SQLite、业务规则）
+  renderer/   React UI：app.tsx（路由与主框架）、pages/、components/、lib/
+  mocks/      与真实接口同形的 Mock
+  tools/      开发工具函数（UUID、编码、哈希、JWT、时间）
+scripts/      构建、启动、测试、示例脚本（.mjs）
+tests/        node --test 测试（经 esbuild 打包后运行）
+docs/         需求（modules）、工程交付（engineering）、计划（plans）
+```
+
+## 关键入口
+
+- 主进程：`src/main/index.ts` → `src/main/app.ts`（`createWindow`、`verifySender`、各 Host 初始化、托盘）。
+- 预加载：`src/preload/index.ts`，导出 `ReiPanelBridge`（类型在 `src/contracts/desktop.ts`）。
+- 渲染端：`src/renderer/index.tsx` 挂载 `App`（smoke 测试时挂载 `CoreDiagnostics`）；`src/renderer/lib/bridge.ts` 导出 `api`。
+- 构建：`scripts/build.mjs`，主进程/preload/worker 一组 esbuild，渲染端一组（`index.tsx`、`spike.tsx`）。
+
+## 重要约定
+
+- 主窗口只加载 `dist/renderer/index.html`；`verifySender` 要求 `senderFrame.url === trustedURL`，广播也只发给 URL 等于 `trustedURL` 的窗口。新增窗口若需要用 IPC，必须加载同一个 HTML，并登记到 `windows` Map。
+- 渲染端路由是 `App` 内部 `useState<Route>`，没有 URL 路由。
+- 边缘面板（dock）窗口：`main/dock-window.ts` 创建，加载同一个 `index.html`，用 `--reipanel-window=dock` 启动参数区分；preload 暴露 `windowKind`，`renderer/index.tsx` 据此挂载 `DockApp`（`renderer/dock/`）。固定列表由 `main/dock-host.ts` + `main/dock-store.ts` 管理，存 `userData/project-dock.json`。

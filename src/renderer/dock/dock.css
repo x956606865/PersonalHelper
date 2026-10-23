@@ -1,0 +1,29 @@
+/* Edge dock (PROJECT-R36/R37). The window is fully transparent; only markers and the card paint. */
+body.rp-app.rp-dock { background: transparent; }
+.dock { height: 100%; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 8px 0; }
+
+.dock-markers { display: flex; flex-direction: column; gap: 6px; max-height: 100%; overflow-y: auto; scrollbar-width: none;
+  padding: 4px 0 4px 4px; }
+.dock-markers::-webkit-scrollbar { display: none; }
+.dock-marker { flex-shrink: 0; width: 28px; max-height: 160px; padding: 10px 0; border: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--card); color: var(--muted-foreground); box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline);
+  display: flex; justify-content: center; transition: width var(--dur-fast) var(--ease-out), color var(--dur-fast), background var(--dur-fast); }
+.dock-marker:hover, .dock-marker[aria-current="true"] { width: 34px; color: var(--foreground); }
+.dock-marker[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.dock-marker-label { writing-mode: vertical-rl; font-size: 12px; font-weight: 600; letter-spacing: .04em; line-height: 1;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: 140px; }
+
+.dock-card { width: 300px; max-height: calc(100% - 16px); overflow-y: auto; background: var(--popover); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  animation: dock-in var(--dur) var(--ease-out); }
+.dock-card.is-pinned { box-shadow: var(--shadow-soft), 0 0 0 1.5px var(--primary); }
+.dock-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dock-card-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-hint { flex-shrink: 0; font-size: 11px; color: var(--muted-foreground); }
+.dock-icon-btn { flex-shrink: 0; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
+.dock-icon-btn:hover { background: var(--muted); color: var(--foreground); }
+.dock-placeholder { font-size: 13px; }
+
+@keyframes dock-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dock-card { animation: none; } .dock-marker { transition: none; } }

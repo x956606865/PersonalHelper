@@ -121,6 +121,18 @@ function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCr
   </Dialog>;
 }
 
+/** PROJECT-R35: pins the project to the screen-edge dock; the list lives in a local file, not the database. */
+function DockPinButton({ projectId }: { projectId: string }) {
+  const pins = useLive(() => api.dock.getPins(), [(l) => api.dock.subscribe(l)], []);
+  const { run, pending } = useAction();
+  if (!pins.data) return null;
+  const pinned = pins.data.projectIds.includes(projectId);
+  return <button type="button" className="btn btn-ghost subtle" aria-pressed={pinned} disabled={pending.pin}
+    onClick={() => void run('pin', () => api.dock.setPinned({ projectId, pinned: !pinned }),
+      { success: pinned ? '已从屏幕边缘取消固定' : '已固定到屏幕边缘', onFail: pins.reload })}>
+    {pending.pin ? <Spinner /> : <Icon name="pin" />}{pinned ? '取消固定' : '固定到边缘'}</button>;
+}
+
 function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string; projectId: string; initialTab: ProjectTab; navigate: Navigate }) {
   const project = useLive(() => api.projects.get({ id: projectId }), [(l) => api.projects.subscribe(l)], [projectId]);
   const [tab, setTab] = useState<ProjectTab>(initialTab);
@@ -151,6 +163,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
             <ProjectDirectoryBar projectId={p.id} revision={p.revision} />
           </div>
           <div className="head-actions">
+            {!archived && <DockPinButton projectId={p.id} />}
             <button type="button" className="btn btn-ghost subtle" onClick={() => setDialog('rename')}><Icon name="pencil" />改名</button>
             <button type="button" className="btn btn-ghost subtle" onClick={() => setDialog('archive')}><Icon name="archive" />{archived ? '取消归档' : '归档项目'}</button>
           </div>

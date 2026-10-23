@@ -1,0 +1,26 @@
+# ai-wiki 索引
+
+AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/modules/`，工程交付在 `docs/engineering/`）。内容可能滞后，以代码为准。
+
+## 文件清单
+
+| 文件 | 用途 | 何时更新 |
+|---|---|---|
+| [project-structure.md](project-structure.md) | 目录结构、关键入口、窗口与 IPC 约定 | 新增模块、入口或改变窗口 / IPC 结构时 |
+| [project-capabilities.md](project-capabilities.md) | 能力清单与模块、需求文档映射 | 新增或下线能力时 |
+| [deploy-and-config.md](deploy-and-config.md) | 本地运行、数据目录、常用命令及授权要求 | 命令、数据目录或环境变量变化时 |
+| [external-apis.md](external-apis.md) | 第三方库 / 服务要点与已查证文档链接 | 引入新库、升级 Electron 或查证新 API 时 |
+| [conventions.md](conventions.md) | 业务约束、跨进程接口写法、常见坑 | 发现新的约束或踩坑时 |
+| [ddl/README.md](ddl/README.md) | 需用户执行的数据库变更建议 | 提出 schema 变更建议时 |
+| [feature/README.md](feature/README.md) | feature 总结目录说明 | 用户要求记录 feature 总结时 |
+| [fix/README.md](fix/README.md) | bug 起因与处理目录说明 | 用户要求记录 bug 处理时 |
+| [workstreams/WORKSTREAMS.md](workstreams/WORKSTREAMS.md) | 所有 workstream 的索引 | 新建、完成或归档 workstream 时 |
+| [workstreams/ACTIVE_WORKSTREAM.md](workstreams/ACTIVE_WORKSTREAM.md) | 当前 workstream 指针 | 切换 workstream 时 |
+| [workstreams/active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md) | 项目边缘吸附面板实施计划（M1–M3） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
+| [workstreams/active/FTR-2026-10-23-project-dock/NOTES.md](workstreams/active/FTR-2026-10-23-project-dock/NOTES.md) | 该 workstream 已核对的代码事实与笔记 | 实施中发现新的相关事实时 |
+
+## 维护规则
+
+- 开发前先读本索引和与任务相关的页面。
+- 以下情况必须更新 ai-wiki：新增或改变跨进程接口 / 窗口结构；新增第三方库或查证了新的外部 API；发现会反复踩的约束；workstream 阶段进度变化。
+- 新增或删除 ai-wiki 下的 Markdown 文件时，同步更新本索引。

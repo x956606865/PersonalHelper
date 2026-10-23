@@ -1,0 +1,21 @@
+# 约定
+
+## 业务约束
+
+- 需求编号写在 `docs/modules/*.md`（如 PROJECT-R31），代码注释引用编号说明出处。新增行为先补需求条目。
+- PLATFORM-R9：关闭主窗口即发起应用退出，不做后台常驻。新增的辅助窗口不能改变这一点。
+- 数据库 schema 变更与迁移只能由用户执行；能不用迁移的本地偏好，存 `userData` 下的配置文件。
+
+## 编码规范
+
+- 跨进程接口：`contracts/<name>.ts`（zod schema + 类型）+ `contracts/<name>-wire.ts`（通道、操作名、校验）+ `client/<name>-client.ts` + preload 组装 + 主进程 `ipcMain.handle`。
+- 主进程每个 handler 先调用 `verifySender(event, args, n)`。
+- 返回值统一用 `Result<T>`（`contracts/result.ts`），错误带 `code`、`writeOutcome`、`message`（中文）。
+- 渲染端不传入任意本机路径；目录选择走原生对话框和一次性 selection token（见 `main/project-directory-host.ts`）。
+- 代码注释、标识符用英文；面向用户的文案用中文。
+
+## 常见坑
+
+- 新窗口加载不同的 HTML 或 URL，会被 `verifySender` 拒绝，也收不到广播。
+- `windows` Map 同时含主窗口和 dock（角色 `'dock'`）。要找主窗口时用 `mainWindows()`，不要直接取 `windows` 的第一个；`anyWindowVisible` 有意把 dock 计入（PLATFORM-R17）。
+- smoke 测试依赖窗口数量与角色（driver / observer），smoke 运行时不要创建额外窗口。
