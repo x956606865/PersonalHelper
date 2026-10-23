@@ -6,15 +6,16 @@ import { ServicesHost } from './services-host';
 import { releasesChannels, releasesOperationNames, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
 import { gitChannels, gitOperationNames, GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
 import { GitHost } from './git-host';
-import { ProjectDirectoryHost } from './project-directory-host';
+import { isDirectory, ProjectDirectoryHost } from './project-directory-host';
 import { projectDirectoryChannels, projectDirectoryOperationNames } from '../contracts/project-directory-wire';
 import { readLoginEnvironment, resolveUserShell, shellEnvironment } from './service-shell';
 import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-coordinator';
 import { createTray } from './tray';
 import { DockHost } from './dock-host';
+import type { ServiceDefinition } from '../contracts/services';
 import { createDockWindow } from './dock-window';
-import { dockChannels, dockOperationNames } from '../contracts/dock-wire';
+import { dockChannels, dockOperationNames, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
 import type { Tray } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -448,6 +449,20 @@ if (!app.requestSingleInstanceLock()) {
       setMouseThrough: (id, through) => {
         const window = findWindow(id);
         if (window && window === dockWindow) window.setIgnoreMouseEvents(through, through ? { forward: true } : undefined);
+      },
+      directoryOf: async (id, target) => {
+        if (target.kind === 'project') return projectDirectoryHost!.startingPoint(target.projectId);
+        const services = await servicesHost!.request(id, 'services.list', { projectId: target.projectId });
+        const directory = services.ok ? (services.value as ServiceDefinition[]).find(item => item.id === target.serviceId)?.directory : undefined;
+        return directory && await isDirectory(directory) ? directory : undefined;
+      },
+      openPath: directory => shell.openPath(directory),
+      showProject: async (projectId) => {
+        if (!mainWindows().length) await createWindow('driver');
+        const window = mainWindows()[0]; if (!window) return;
+        if (window.isMinimized()) window.restore();
+        window.show(); window.focus();
+        window.webContents.send(DOCK_NAVIGATE_CHANNEL, { projectId });
       },
     });
     for (const operation of dockOperationNames) {

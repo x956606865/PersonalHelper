@@ -1,6 +1,6 @@
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
-import type { DockPins } from '../contracts/dock';
+import type { DockDirectoryTarget, DockPins } from '../contracts/dock';
 import { DOCK_CHANGED_CHANNEL, validateDockInput } from '../contracts/dock-wire';
 import type { DockOperation, DockValue } from '../contracts/dock-wire';
 import { readDockPins, writeDockPins } from './dock-store';
@@ -12,6 +12,11 @@ export interface DockHostPorts {
   /** Called with the narrowed pins after every change; main creates or destroys the dock window from it. */
   onPinsChanged(projectIds: string[]): void;
   setMouseThrough(windowId: number, through: boolean): void;
+  /** The target's directory when it is set and still exists on disk. */
+  directoryOf(windowId: number, target: DockDirectoryTarget): Promise<string | undefined>;
+  /** `shell.openPath`: resolves to an error message, or '' on success. */
+  openPath(directory: string): Promise<string>;
+  showProject(projectId: string): Promise<void>;
 }
 
 /** PROJECT-R35—R37: owns `project-dock.json`; pins of archived or missing projects stay on disk but are not shown. */
@@ -41,6 +46,16 @@ export class DockHost {
         this.ports.setMouseThrough(windowId, value.through as boolean);
         return success({ through: value.through as boolean });
       }
+      case 'dock.openDirectory': {
+        const directory = await this.ports.directoryOf(windowId, value as DockDirectoryTarget);
+        if (!directory) return { ok: false, error: { code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '目录不存在或还没有设置。' } };
+        const failure = await this.ports.openPath(directory);
+        if (failure) return { ok: false, error: { code: 'FILE_OPERATION_FAILED', writeOutcome: 'not_committed', message: `没能打开目录：${failure}` } };
+        return success({ opened: true as const });
+      }
+      case 'dock.openInMain':
+        await this.ports.showProject(value.projectId as string);
+        return success({ projectId: value.projectId as string });
     }
   }
 

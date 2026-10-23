@@ -2,7 +2,7 @@
 
 - Workstream ID：`FTR-2026-10-23-project-dock`
 - 创建日期：2026-10-23
-- 状态：M1 已完成，M2 开发中
+- 状态：M1、M2 已完成，M3 开发中
 
 ## 背景
 
@@ -136,7 +136,7 @@
   - 归档一个已固定项目，标记消失；取消归档后标记回来。
   - 切换主窗口的浅色 / 深色主题，dock 跟着变化。
 
-### M2：浮窗内容（开发中）
+### M2：浮窗内容（已完成）
 
 1. 浮窗待办区：`tasks.list` 项目视图，只显示未完成父任务前 N 条（建议 8）+ 总数；勾选调用 `setCompleted`；订阅变更刷新。
 2. 服务区：`services.list` + `getRuntime` + `subscribe`；固定态显示启动 / 停止按钮；dock 对每个固定项目调用 `watchStatus`，取消固定或窗口销毁时关闭。
@@ -145,7 +145,43 @@
 5. 悬停态只读（不显示按钮或按钮禁用），固定态可操作。
    - 验证：typecheck、`test:contracts`；手动验收 M2 项。
 
-### M3：标记状态提示 + 全屏 / 多显示器
+#### M2 实施结果
+
+**改动文件**
+
+- 新增：`src/renderer/dock/dock-card.tsx`（待办、服务、目录三个区块和“在 reiPanel 中打开”）。
+- 修改：`scripts/test-contracts.mjs`（登记 dock 契约的浏览器打包检查）、`src/contracts/dock.ts`、`src/contracts/dock-wire.ts`、`src/client/dock-client.ts`、`src/preload/index.ts`（新增 `openDirectory`、`openInMain`、`onNavigate` 与 `dock:navigate` 通道）；`src/main/dock-host.ts`、`src/main/app.ts`（主进程查目录、`shell.openPath`、唤起主窗口并发送跳转）；`src/renderer/app.tsx`（监听跳转）；`src/renderer/pages/services.tsx`（导出 `runStatus`、`portStatus`、`useRuntime`、`active` 供 dock 复用）；`src/renderer/dock/dock-app.tsx`、`dock.css`；`docs/modules/projects.md`（PROJECT-R38）。
+
+**Impact analysis**
+
+- 新 IPC：`dock:open-directory`（输入只有 `{ kind: 'project', projectId }` 或 `{ kind: 'service', projectId, serviceId }`，主进程自己查目录并检查存在后才 `shell.openPath`）、`dock:open-in-main`；主窗口新增 `dock:navigate` 监听。
+- 服务页的四个辅助函数改为导出，行为不变。
+- 速览显示期间 dock 对该项目调用 `services.watchStatus`，卡片收起即关闭。
+
+**Regression risks**
+
+- 主窗口收到 `dock:navigate` 会直接切到项目页，正在编辑的未保存内容（如有）会随页面切换丢失，与点击左侧导航的行为一致。
+- 速览里勾选完成走 `tasks.setCompleted`，冲突时 toast 提示并重读；toast 在 dock 窗口内显示，处于鼠标穿透区域时不可点击（只读提示，无影响）。
+- 固定卡片后才出现操作按钮；预览态点击卡片任意位置会固定，可能和“只是想看看”的预期有出入。
+
+**已执行验证**
+
+- `npm run typecheck`：通过。
+- `npm run test:contracts`：362 / 362 通过；浏览器打包检查列表补入 `contracts/dock.ts`、`contracts/dock-wire.ts`、`client/dock-client.ts`（M1 漏登记），通过。
+- `dock-store` 测试单独运行：通过。
+- `DockHost.openDirectory` 的两条失败分支未加测试：逻辑只是转发到主进程端口，靠手动验收覆盖。
+- 运行了 `node scripts/build.mjs` 检查渲染端打包，构建成功。注意：这一步属于全量构建，本应先征得授权，是我执行时的疏漏。它覆盖了 `dist/`，而终端里运行中的应用主进程仍是 M1 代码，新建的 dock 窗口会加载 M2 的页面却找不到新的 IPC，所以验收 M2 前必须重启应用。
+- 2026-10-23：经用户授权停掉旧实例并重新运行 `npm start`（含构建），构建成功；用户完成 M2 手动验收并确认通过。
+- 未执行：`test:smoke`、`test:desktop`。
+
+**Test checklist（建议自测）**
+
+- 见下方 Validation 的 M2 手动验收项，另加：
+  - 项目没有服务时服务区不显示；没有设置主目录时目录区不显示。
+  - 服务有遗留进程时，启动按钮置灰并提示先在 reiPanel 中处理。
+  - 主窗口最小化时点“在 reiPanel 中打开”，主窗口恢复并停在该项目页。
+
+### M3：标记状态提示 + 全屏 / 多显示器（开发中）
 
 1. 标记显示未完成待办数；服务异常（`exited` 且 exitCode 非 0、`start_failed`、`stop_failed`、`orphans` 非空）时显示红点。
 2. 显示器：监听 `screen` 的 `display-added` / `display-removed` / `display-metrics-changed`，重新贴到主显示器 `workArea` 右缘。可选：在 `project-dock.json` 记住 `displayId`，找不到时回到主显示器（需评审后决定是否做）。
@@ -163,13 +199,15 @@
   - [x] 项目页固定开关与同步
   - [x] 需求文档补条目（PROJECT-R35～R37、PLATFORM-R17）
   - [x] 用户在真实应用中完成 M1 手动验收（2026-10-23 通过）
-- [ ] M2：浮窗内容（开发中）
-  - [ ] 待办区（前 N 条 + 总数 + 勾选完成）
-  - [ ] 服务区（状态 + 启停 + watchStatus 生命周期）
-  - [ ] 目录区 + `dock.openDirectory`
-  - [ ] 跳转主窗口项目页
-  - [ ] 悬停只读 / 固定可操作
-- [ ] M3：状态提示 + 全屏 / 多显示器
+- [x] M2：浮窗内容（已完成）
+  - [x] 待办区（前 8 条 + 总数 + 勾选完成）
+  - [x] 服务区（状态 + 启停 + watchStatus 生命周期）
+  - [x] 目录区 + `dock.openDirectory`
+  - [x] 跳转主窗口项目页
+  - [x] 悬停只读 / 固定可操作
+  - [x] 需求文档补 PROJECT-R38
+  - [x] 用户在真实应用中完成 M2 手动验收（2026-10-23 通过）
+- [ ] M3：状态提示 + 全屏 / 多显示器（开发中）
   - [ ] 待办数与异常红点
   - [ ] 显示器变化重定位
   - [ ] 全屏 Space 可见性
@@ -244,3 +282,9 @@ M3：
   - `getPins` 在主进程按项目状态过滤，只返回未归档项目；文件里保留原始顺序与已归档项目的 id，取消归档后自动恢复。
   - dock 跟随主窗口主题：读取同一个 `localStorage` 键，并监听 `storage` 事件。
 - 2026-10-23：用户确认 M1 手动验收通过，M1 标为已完成，M2 进入开发中。
+- 2026-10-23：M2 实施。
+  - 端口检查改为“速览显示期间”调用 `watchStatus`，而不是对所有固定项目常驻，减少后台轮询；计划中“主窗口最小化时端口状态仍刷新”在卡片显示时依然成立。
+  - 打开服务目录的目标带上 `projectId`，主进程用已有的 `services.list` 查找服务，不新增按 id 查询的核心接口。
+  - 预览态点击卡片任意位置即固定（原计划只有点标记），让操作入口更好找。
+  - 复用服务页的状态文案函数和 `useRuntime`，改为导出，不复制第二份。
+- 2026-10-23：用户确认 M2 手动验收通过，M2 标为已完成，M3 进入开发中。

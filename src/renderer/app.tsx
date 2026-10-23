@@ -55,6 +55,8 @@ export function App() {
     return () => clearInterval(id);
   }, []);
   const navigate = useCallback<Navigate>((next) => setRoute(next), []);
+  // PROJECT-R38: "在 reiPanel 中打开" from the edge dock.
+  useEffect(() => api.dock.onNavigate((projectId) => setRoute({ page: 'projects', projectId })), []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;

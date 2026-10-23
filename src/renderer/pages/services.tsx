@@ -8,10 +8,10 @@ import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 
 type Tone = 'ok' | 'warn' | 'bad' | '';
-const active = (run: ServiceRunState) => run.state === 'running' || run.state === 'stopping' || run.state === 'stop_failed';
+export const active = (run: ServiceRunState) => run.state === 'running' || run.state === 'stopping' || run.state === 'stop_failed';
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
-function runStatus(run: ServiceRunState): { tone: Tone; text: string } {
+export function runStatus(run: ServiceRunState): { tone: Tone; text: string } {
   switch (run.state) {
     case 'idle': return { tone: '', text: '未启动' };
     case 'running': return { tone: 'ok', text: '运行中' };
@@ -31,7 +31,7 @@ const startFailure: Record<Extract<ServiceRunState, { state: 'start_failed' }>['
 };
 
 // Port state and run state are shown side by side and never inferred from each other (SERVICE-R32).
-function portStatus(port: ServicePortStatus, running: boolean): { tone: Tone; text: string } {
+export function portStatus(port: ServicePortStatus, running: boolean): { tone: Tone; text: string } {
   if (port.checkedAt === null) return { tone: '', text: '检查中' };
   if (port.state === 'unknown') return { tone: 'warn', text: '无法确认' };
   if (port.state === 'listening') return running ? { tone: 'ok', text: '监听中' } : { tone: 'warn', text: '被其他进程占用' };
@@ -39,7 +39,7 @@ function portStatus(port: ServicePortStatus, running: boolean): { tone: Tone; te
 }
 
 /** Runtime snapshots arrive whole, so each event simply replaces that service's copy. */
-function useRuntime(projectId: string) {
+export function useRuntime(projectId: string) {
   const [map, setMap] = useState<Map<string, ServiceRuntime>>(new Map());
   const generation = useRef(0);
   const reload = useRef(() => {});

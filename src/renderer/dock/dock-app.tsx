@@ -5,6 +5,8 @@ import { api } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { applyTheme, readTheme, THEME_KEY } from '../app';
 import { Icon } from '../components/icon';
+import { ToastHost } from '../components/ui';
+import { DockCard } from './dock-card';
 import './dock.css';
 
 /** Grace period so moving from a marker onto the card (or back) does not collapse the preview. */
@@ -22,6 +24,10 @@ async function pinnedProjects(): Promise<Result<Project[]>> {
  * clicking pins the card open until ✕, a second click on the marker, or Esc.
  */
 export function DockApp() {
+  return <ToastHost><Dock /></ToastHost>;
+}
+
+function Dock() {
   const projects = useLive(pinnedProjects, [l => api.dock.subscribe(l), l => api.projects.subscribe(l)], []);
   const [hovered, setHovered] = useState<string>();
   const [pinned, setPinned] = useState<string>();
@@ -56,14 +62,16 @@ export function DockApp() {
 
   return <div className="dock">
     {shown && <section className={`dock-card${pinned ? ' is-pinned' : ''}`} aria-label={`${shown.name} 速览`}
+      // A click anywhere on a preview pins it, which is what reveals the actions.
+      onClick={pinned ? undefined : () => setPinned(shown.id)}
       onMouseEnter={() => setOver(o => ({ ...o, card: true }))} onMouseLeave={() => setOver(o => ({ ...o, card: false }))}>
       <header className="dock-card-head">
         <h2 className="dock-card-title" title={shown.name}>{shown.name}</h2>
         {pinned
           ? <button type="button" className="dock-icon-btn" aria-label="收起" title="收起" onClick={() => { setPinned(undefined); setHovered(undefined); }}><Icon name="x" size={14} /></button>
-          : <span className="dock-hint">点击标记固定</span>}
+          : <span className="dock-hint">点击固定后可操作</span>}
       </header>
-      <p className="dock-placeholder muted">待办、服务和目录会显示在这里。</p>
+      <DockCard key={shown.id} project={shown} interactive={Boolean(pinned)} />
     </section>}
     <nav className="dock-markers" aria-label="固定的项目"
       onMouseEnter={() => setOver(o => ({ ...o, markers: true }))} onMouseLeave={() => setOver(o => ({ ...o, markers: false }))}>

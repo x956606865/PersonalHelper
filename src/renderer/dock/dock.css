@@ -23,7 +23,26 @@ body.rp-app.rp-dock { background: transparent; }
 .dock-icon-btn { flex-shrink: 0; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent;
   color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
 .dock-icon-btn:hover { background: var(--muted); color: var(--foreground); }
-.dock-placeholder { font-size: 13px; }
+.dock-icon-btn:disabled { opacity: .45; }
+.dock-card:not(.is-pinned) { cursor: pointer; }
+
+.dock-section { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.dock-section-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.dock-section-title .num { font-weight: 500; }
+.dock-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.dock-row { display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 13px; }
+.dock-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-row-meta { flex-shrink: 0; font-size: 11px; color: var(--muted-foreground); }
+.dock-bullet { flex: 0 0 18px; display: flex; justify-content: center; }
+.dock-bullet::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--input); }
+.dock-service { display: flex; flex-direction: column; }
+.dock-ports { display: flex; flex-wrap: wrap; gap: 4px 10px; padding-left: 16px; font-size: 11px; color: var(--muted-foreground); }
+.dock-port { display: inline-flex; align-items: center; gap: 4px; }
+.dock-more, .dock-empty, .dock-error { font-size: 12px; color: var(--muted-foreground); }
+.dock-error { color: var(--destructive); }
+.dock-open-main { align-self: flex-start; }
+/* Toasts would otherwise sit under the marker column. */
+body.rp-dock .toasts { right: 48px; left: 12px; max-width: none; }
 
 @keyframes dock-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .dock-card { animation: none; } .dock-marker { transition: none; } }
