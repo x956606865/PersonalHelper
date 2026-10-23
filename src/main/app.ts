@@ -1,6 +1,10 @@
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { EnvHost } from './env-host';
+import { EnvAppliedStore } from './env-applied-store';
+import { ENV_APPLIED_CHANNEL, getEnvAppliedSchema } from '../contracts/env-applied';
+import { envTargetSchema } from '../contracts/env';
+import { resultSchema, success, validate } from '../contracts/result';
 import { servicesChannels, servicesOperationNames, SERVICES_CHANGED_CHANNEL } from '../contracts/services-wire';
 import { ServicesHost } from './services-host';
 import { releasesChannels, releasesOperationNames, RELEASES_CHANGED_CHANNEL } from '../contracts/releases-wire';
@@ -268,9 +272,20 @@ if (!app.requestSingleInstanceLock()) {
     }
     // PROJECT-R32: dialogs opened from a project start at its home directory when it still exists.
     const startAt = (projectId: string | undefined) => projectDirectoryHost!.startingPoint(projectId);
+    const envApplied = new EnvAppliedStore(path.join(userData, 'env-applied.json'));
     envHost = new EnvHost({
       request: (operation, input) => core!.request(operation, input),
       isWindowAlive: id => !closing && Boolean(findWindow(id)),
+      written: async (targetId, written) => {
+        const target = resultSchema(envTargetSchema).safeParse(await core!.request('env.getTarget', { targetId }));
+        if (!target.success || !target.data.ok || target.data.value.observed.state !== 'present') return;
+        await envApplied.record(targetId, { ...written, digest: target.data.value.observed.digest, appliedAt: new Date().toISOString() });
+        // The core already announced the write before the record existed; announce again so views pick the record up.
+        const event = { type: 'env.changed', targetId, revision: target.data.value.revision, reason: written.kind === 'restore' ? 'restored' : 'applied' };
+        for (const window of windows.keys()) {
+          if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(ENV_CHANGED_CHANNEL, event);
+        }
+      },
       chooseTarget: async (id, mode, projectId) => {
         const window = findWindow(id); if (!window) return null;
         if (smokeRun && !nativeEnvSelection) return userData + '-env-target';
@@ -297,6 +312,11 @@ if (!app.requestSingleInstanceLock()) {
         return result;
       });
     }
+    ipcMain.handle(ENV_APPLIED_CHANNEL, async (event, ...args: unknown[]) => {
+      verifySender(event, args, 1);
+      const input = validate(getEnvAppliedSchema, args[0]); if (!input.ok) return input;
+      return success(await envApplied.get(input.value.targetId));
+    });
     const trusted = (window: BrowserWindow) => !window.isDestroyed() && window.webContents.getURL() === trustedURL;
     servicesHost = new ServicesHost({
       request: (operation, input) => core!.request(operation, input),

@@ -43,6 +43,7 @@ body.rp-app.rp-dock { background: transparent; }
 .dock-service { display: flex; flex-direction: column; }
 .dock-ports { display: flex; flex-wrap: wrap; gap: 4px 10px; padding-left: 16px; font-size: 11px; color: var(--muted-foreground); }
 .dock-port { display: inline-flex; align-items: center; gap: 4px; }
+.dock-note { margin: 0; padding-left: 16px; font-size: 11px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-more, .dock-empty, .dock-error { font-size: 12px; color: var(--muted-foreground); }
 .dock-error { color: var(--destructive); }
 .dock-open-main { align-self: flex-start; }

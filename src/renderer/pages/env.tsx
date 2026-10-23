@@ -1,19 +1,38 @@
 import { useEffect, useMemo, useState } from 'react';
 import { newTaskId } from '../../contracts/result';
 import type { EnvConfig, EnvConflict, EnvPreparation, EnvTarget } from '../../contracts/env';
+import type { EnvApplied } from '../../contracts/env-applied';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 import { NameDialog } from './todo';
 
-function targetStatus(t: EnvTarget, configs?: EnvConfig[]): { tone: 'ok' | 'warn' | 'bad' | ''; text: string } {
+export function targetStatus(t: EnvTarget, configs?: EnvConfig[]): { tone: 'ok' | 'warn' | 'bad' | ''; text: string } {
   if (t.initialization === 'fault') return { tone: 'bad', text: '接管时出错，请重新选择文件' };
   if (t.initialization === 'pending') return { tone: '', text: '正在读取原始内容…' };
   if (t.externalChange) return { tone: 'warn', text: '被其他工具改过，待处理' };
   if (t.observed.state === 'unavailable') return { tone: 'bad', text: t.observed.reason === 'permission' ? '没有读取权限' : '暂时读不到这个文件' };
   if (t.observed.state === 'missing') return { tone: '', text: '文件还不存在，应用后会创建' };
   return { tone: 'ok', text: configs ? `${configs.length} 套配置` : '已接管' };
+}
+
+export function useEnvApplied(targetId: string) {
+  return useLive(() => api.envApplied.get({ targetId }), [(l) => api.env.subscribe(l)], [targetId]);
+}
+
+/**
+ * ENV-R20: what the target holds now, judged by comparing the file with what reiPanel last wrote.
+ * `active` lists the config ids still in the file; it is empty when the file has drifted or was restored.
+ */
+export function appliedState(target: EnvTarget, applied: EnvApplied | null, configs: EnvConfig[] | undefined): { tone: 'ok' | 'warn' | ''; text: string; active: string[] } {
+  if (!applied) return { tone: '', text: '还没有通过 reiPanel 应用过', active: [] };
+  const holds = target.observed.state === 'present' && target.observed.digest === applied.digest;
+  const byId = new Map((configs ?? []).map((c) => [c.id, c]));
+  const names = applied.configs.map((ref) => { const c = byId.get(ref.id); return !c ? '已删除的配置' : c.revision === ref.revision ? c.name : `${c.name}（已改动）`; }).join(' + ');
+  const what = applied.kind === 'restore' ? '原始内容' : names;
+  if (holds) return { tone: 'ok', text: applied.kind === 'restore' ? '当前是原始内容' : `应用中：${names}`, active: applied.configs.map((ref) => ref.id) };
+  return { tone: 'warn', text: `上次应用：${what}，${target.observed.state === 'missing' ? '之后文件被删除了' : '之后已被外部修改'}`, active: [] };
 }
 
 export function EnvPanel({ projectId }: { projectId: string }) {
@@ -33,10 +52,7 @@ export function EnvPanel({ projectId }: { projectId: string }) {
     <aside aria-label="目标文件" style={{ flex: '1 1 220px', maxWidth: 260, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
       <h2 className="caption muted" style={{ fontWeight: 500, padding: '0 4px 6px' }}>目标文件</h2>
       {targets.error && <LoadError message={errorText(targets.error)} onRetry={targets.reload} />}
-      {list.map((t) => { const st = targetStatus(t); return <button key={t.id} type="button" className="target-btn" aria-current={current?.id === t.id} onClick={() => setSelected(t.id)}>
-        <span className="mono ellipsis" style={{ fontSize: 13, fontWeight: 500, maxWidth: '100%' }} title={t.displayPath}>{t.displayPath}</span>
-        <span className="caption muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className={`status-dot ${st.tone}`} />{st.text}</span>
-      </button>; })}
+      {list.map((t) => <TargetButton key={t.id} target={t} current={current?.id === t.id} onSelect={() => setSelected(t.id)} />)}
       <button type="button" className="btn btn-sm btn-secondary" style={{ marginTop: 8 }} disabled={pending.choose || pending.register} onClick={() => void register('existing')}>
         {pending.choose || pending.register ? <Spinner /> : <Icon name="plus" size={14} />}接管已有的 .env</button>
       <button type="button" className="btn btn-sm btn-ghost subtle" disabled={pending.choose || pending.register} onClick={() => void register('new')}>选一个还没有 .env 的位置</button>
@@ -50,6 +66,18 @@ export function EnvPanel({ projectId }: { projectId: string }) {
   </div>;
 }
 
+function TargetButton({ target, current, onSelect }: { target: EnvTarget; current: boolean; onSelect: () => void }) {
+  const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
+  const applied = useEnvApplied(target.id);
+  // File problems come first; otherwise say what the file holds.
+  const problem = targetStatus(target);
+  const st = problem.tone === 'ok' && applied.data !== undefined ? appliedState(target, applied.data, configs.data) : problem;
+  return <button type="button" className="target-btn" aria-current={current} onClick={onSelect}>
+    <span className="mono ellipsis" style={{ fontSize: 13, fontWeight: 500, maxWidth: '100%' }} title={target.displayPath}>{target.displayPath}</span>
+    <span className="caption muted" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><span className={`status-dot ${st.tone}`} /><span className="ellipsis" title={st.text}>{st.text}</span></span>
+  </button>;
+}
+
 type Step =
   | { kind: 'conflicts'; prep: EnvPreparation; choices: Record<string, string> }
   | { kind: 'overwrite'; prep: EnvPreparation; restore: boolean; choices: Record<string, string> }
@@ -59,6 +87,7 @@ type Step =
 function TargetView({ target }: { target: EnvTarget }) {
   const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
+  const applied = useEnvApplied(target.id);
   const { run, pending } = useAction();
   const toast = useToast();
   const [picked, setPicked] = useState<string[]>([]);
@@ -72,6 +101,7 @@ function TargetView({ target }: { target: EnvTarget }) {
   const ordered = [...picked.map((id) => byId.get(id)!).filter(Boolean), ...all.filter((c) => !picked.includes(c.id))];
   const focused = byId.get(focus ?? '') ?? ordered[0];
   const st = targetStatus(target, all);
+  const now = applied.data !== undefined ? appliedState(target, applied.data, configs.data) : undefined;
 
   const move = (id: string, d: -1 | 1) => setPicked((p) => { const i = p.indexOf(id), j = i + d; if (j < 0 || j >= p.length) return p; const n = [...p]; n[i] = n[j]!; n[j] = id; return n; });
   const choicesFor = (prep: EnvPreparation, chosen: Record<string, string>) => prep.conflicts.map((c) => {
@@ -138,6 +168,7 @@ function TargetView({ target }: { target: EnvTarget }) {
         <div>
           <h2 id="h-cfg" className="card-title">配置</h2>
           <p className="caption muted" style={{ marginTop: 2 }}>勾选一套或多套一起应用，多套时可以调整合并顺序 · <span className={`status-dot ${st.tone}`} style={{ display: 'inline-block', verticalAlign: 'middle' }} /> {st.text}</p>
+          {now && <p className="caption" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}><span className={`status-dot ${now.tone}`} />{now.text}</p>}
         </div>
         <button type="button" className="btn btn-sm btn-ghost subtle" onClick={() => setCreating(true)}><Icon name="plus" size={14} />新建配置</button>
       </div>
@@ -151,7 +182,8 @@ function TargetView({ target }: { target: EnvTarget }) {
               onChange={() => setPicked((p) => on ? p.filter((x) => x !== c.id) : [...p, c.id])} />
             {on && picked.length > 1 && <span className="order-num num">{picked.indexOf(c.id) + 1}</span>}
             <button type="button" className="row-button" onClick={() => setFocus(c.id)}>
-              <span className="row-main"><span className="row-title" style={{ fontWeight: 500 }}>{c.name}</span><span className="caption muted num">{vars} 个变量</span></span>
+              <span className="row-main"><span className="row-title" style={{ fontWeight: 500 }}>{c.name}</span><span className="caption muted num">{vars} 个变量</span>
+                {now?.active.includes(c.id) && <span className="badge badge-accent" style={{ alignSelf: 'flex-start' }}>应用中</span>}</span>
             </button>
             {on && picked.length > 1 && <span style={{ display: 'flex', gap: 2 }}>
               <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label={`${c.name} 往前排`} onClick={() => move(c.id, -1)}><Icon name="chevronUp" size={14} /></button>

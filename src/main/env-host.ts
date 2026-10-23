@@ -5,16 +5,21 @@ import * as env from '../contracts/env';
 import { interruptedEnv, parseEnvCoreReply, validateEnvInput } from '../contracts/env-wire';
 import type { EnvCoreOperation, EnvWireOperation, EnvWireValue } from '../contracts/env-wire';
 
+export interface EnvWritten { kind: 'apply' | 'restore'; configs: { id: string; revision: number }[] }
 export interface EnvHostPorts {
   request(operation: EnvCoreOperation, input: unknown): Promise<unknown>;
   chooseTarget(windowId: number, mode: 'existing' | 'new', projectId: string | undefined): Promise<string | null>;
   isWindowAlive(windowId: number): boolean;
+  /** ENV-R20: called once an apply or restore is committed and the target holds what was written. */
+  written?(targetId: string, written: EnvWritten): Promise<void>;
 }
 export class EnvHost {
   private closing = false;
   private readonly selections = new Map<string, { windowId: number; filename: string }>();
+  /** The core keeps no record of which configs a preparation merged, so remember them until it is committed. */
+  private readonly preparations = new Map<string, EnvWritten & { targetId: string }>();
   constructor(private readonly ports: EnvHostPorts) {}
-  async close(): Promise<void> { this.closing = true; this.selections.clear(); }
+  async close(): Promise<void> { this.closing = true; this.selections.clear(); this.preparations.clear(); }
   releaseWindow(windowId: number): void {
     for (const [id, selection] of this.selections) if (selection.windowId === windowId) this.selections.delete(id);
   }
@@ -44,9 +49,28 @@ export class EnvHost {
       coreOperation = 'env.registerFile';
       coreInput = { id: value.id, projectId: value.projectId, sourcePath: selection.filename };
     } else { coreOperation = operation; coreInput = bound; }
-    try {
-      const result = parseEnvCoreReply(coreOperation, await this.ports.request(coreOperation, structuredClone(coreInput)), coreInput);
-      return result ?? interruptedEnv(operation, bound);
-    } catch { return interruptedEnv(operation, bound); }
+    let result: Result<EnvWireValue> | undefined;
+    try { result = parseEnvCoreReply(coreOperation, await this.ports.request(coreOperation, structuredClone(coreInput)), coreInput); }
+    catch { return interruptedEnv(operation, bound); }
+    if (!result) return interruptedEnv(operation, bound);
+    if (result.ok) await this.track(operation, bound, result.value);
+    return result;
+  }
+
+  private async track(operation: EnvWireOperation, input: unknown, value: EnvWireValue): Promise<void> {
+    if (operation === 'env.prepareApply' || operation === 'env.prepareRestore') {
+      const preparation = value as env.EnvPreparation;
+      // A new preparation supersedes earlier ones for the same target, as it does in the core.
+      for (const [id, prior] of this.preparations) if (prior.targetId === preparation.targetId) this.preparations.delete(id);
+      const configs = operation === 'env.prepareApply' ? env.prepareEnvApplySchema.parse(input).configs : [];
+      this.preparations.set(preparation.id, { targetId: preparation.targetId, kind: preparation.kind, configs });
+    } else if (operation === 'env.commit' || operation === 'env.getOperation') {
+      const result = value as env.EnvOperation;
+      const prepared = this.preparations.get(result.preparationId);
+      if (!prepared || result.outcome !== 'committed' || result.current !== 'matchesIntended') return;
+      this.preparations.delete(result.preparationId);
+      try { await this.ports.written?.(prepared.targetId, { kind: prepared.kind, configs: prepared.configs }); }
+      catch (error) { console.error('Recording the applied env failed:', error); }
+    }
   }
 }

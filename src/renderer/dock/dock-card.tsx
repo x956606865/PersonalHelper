@@ -8,6 +8,8 @@ import { Icon } from '../components/icon';
 import { CheckButton, Spinner, useAction } from '../components/ui';
 import { directoryName } from '../pages/project-directory';
 import { active as serviceActive, portStatus, runStatus, useRuntime } from '../pages/services';
+import { appliedState, targetStatus, useEnvApplied } from '../pages/env';
+import type { EnvTarget } from '../../contracts/env';
 
 /** PROJECT-R38: the card shows at most this many open tasks; the rest are one click away in the main window. */
 const TASK_PREVIEW = 8;
@@ -19,6 +21,7 @@ export function DockCard({ project, interactive }: { project: Project; interacti
   return <>
     <TaskSection projectId={project.id} interactive={interactive} />
     <ServiceSection projectId={project.id} interactive={interactive} onOpen={open} pending={pending} />
+    <EnvSection projectId={project.id} />
     <DirectorySection projectId={project.id} interactive={interactive} onOpen={open} pending={pending} />
     {interactive && <button type="button" className="btn btn-sm btn-secondary dock-open-main" disabled={pending.main}
       onClick={() => void run('main', () => api.dock.openInMain({ projectId: project.id }))}>
@@ -110,6 +113,34 @@ function ServiceSection({ projectId, interactive, onOpen, pending: openPending }
       })}
     </ul>
   </section>;
+}
+
+/** PROJECT-R40: read-only; applying stays on the env page, where conflicts and overwrites can be confirmed. */
+function EnvSection({ projectId }: { projectId: string }) {
+  const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
+  const list = targets.data ?? [];
+  if (targets.data && !list.length) return null;
+  return <section className="dock-section" aria-label="env">
+    <h3 className="dock-section-title">env</h3>
+    {targets.error && <p className="dock-error">{errorText(targets.error)}</p>}
+    <ul className="dock-list">{list.map(target => <EnvRow key={target.id} target={target} />)}</ul>
+  </section>;
+}
+
+function EnvRow({ target }: { target: EnvTarget }) {
+  const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
+  const applied = useEnvApplied(target.id);
+  const problem = targetStatus(target);
+  const st = problem.tone === 'ok' && applied.data !== undefined ? appliedState(target, applied.data, configs.data) : problem;
+  // The last two path segments are enough to tell frontend/.env from backend/.env.
+  const short = target.displayPath.split('/').slice(-2).join('/');
+  return <li className="dock-service">
+    <div className="dock-row">
+      <span className={`status-dot ${st.tone}`} />
+      <span className="dock-row-title mono" title={target.displayPath}>{short}</span>
+    </div>
+    <p className="dock-note" title={st.text}>{st.text}</p>
+  </li>;
 }
 
 function DirectorySection({ projectId, interactive, onOpen, pending }: { projectId: string; interactive: boolean; onOpen: Opener; pending: Record<string, boolean> }) {

@@ -7,6 +7,8 @@ import { createGitClient } from '../client/git-client';
 import { gitChannels, GIT_CHANGED_CHANNEL } from '../contracts/git-wire';
 import { servicesChannels, SERVICES_CHANGED_CHANNEL, SERVICES_LOG_CHANNEL } from '../contracts/services-wire';
 import { envChannels, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
+import { createEnvAppliedClient } from '../client/env-applied-client';
+import { ENV_APPLIED_CHANNEL } from '../contracts/env-applied';
 import { todayOrderingChannels } from '../contracts/today-ordering-wire';
 import { contextBridge, ipcRenderer } from 'electron';
 import { createProjectContentClient } from '../client/project-content-client';
@@ -72,6 +74,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     onChanged: listener => onChanged(SERVICES_CHANGED_CHANNEL, listener), onLog: listener => onChanged(SERVICES_LOG_CHANNEL, listener) }),
   env: createEnvClient({ invoke: (operation, input) => ipcRenderer.invoke(envChannels[operation], input),
     onChanged: listener => onChanged(ENV_CHANGED_CHANNEL, listener) }),
+  envApplied: createEnvAppliedClient(input => ipcRenderer.invoke(ENV_APPLIED_CHANNEL, input)),
   todayOrdering: createTodayOrderingClient({ invoke: (operation, input) => ipcRenderer.invoke(todayOrderingChannels[operation], input) }),
   holidays: createHolidaysClient({
     invoke: (operation, input) => ipcRenderer.invoke(holidayChannels[operation], input),
