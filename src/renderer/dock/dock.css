@@ -3,15 +3,20 @@ body.rp-app.rp-dock { background: transparent; }
 .dock { height: 100%; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 8px 0; }
 
 .dock-markers { display: flex; flex-direction: column; gap: 6px; max-height: 100%; overflow-y: auto; scrollbar-width: none;
-  padding: 4px 0 4px 4px; }
+  padding: 6px 0 6px 6px; }
 .dock-markers::-webkit-scrollbar { display: none; }
-.dock-marker { flex-shrink: 0; width: 28px; max-height: 160px; padding: 10px 0; border: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+.dock-marker { position: relative; flex-shrink: 0; width: 28px; max-height: 160px; padding: 10px 0; border: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm);
   background: var(--card); color: var(--muted-foreground); box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline);
-  display: flex; justify-content: center; transition: width var(--dur-fast) var(--ease-out), color var(--dur-fast), background var(--dur-fast); }
+  display: flex; flex-direction: column; align-items: center; gap: 6px; transition: width var(--dur-fast) var(--ease-out), color var(--dur-fast), background var(--dur-fast); }
 .dock-marker:hover, .dock-marker[aria-current="true"] { width: 34px; color: var(--foreground); }
 .dock-marker[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.dock-marker-count { font-size: 10px; font-weight: 600; line-height: 14px; min-width: 16px; padding: 0 3px; border-radius: 7px;
+  background: var(--muted); color: var(--muted-foreground); text-align: center; }
+.dock-marker[aria-pressed="true"] .dock-marker-count { background: var(--card); }
+.dock-marker-alert { position: absolute; top: -3px; left: -3px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--destructive); box-shadow: 0 0 0 2px var(--card); }
 .dock-marker-label { writing-mode: vertical-rl; font-size: 12px; font-weight: 600; letter-spacing: .04em; line-height: 1;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: 140px; }
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: 120px; }
 
 .dock-card { width: 300px; max-height: calc(100% - 16px); overflow-y: auto; background: var(--popover); border-radius: var(--radius-xl);
   box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;

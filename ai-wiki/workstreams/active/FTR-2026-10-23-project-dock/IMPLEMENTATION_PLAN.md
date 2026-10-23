@@ -2,7 +2,7 @@
 
 - Workstream ID：`FTR-2026-10-23-project-dock`
 - 创建日期：2026-10-23
-- 状态：M1、M2 已完成，M3 开发中
+- 状态：M1、M2、M3 已完成，待归档
 
 ## 背景
 
@@ -181,13 +181,48 @@
   - 服务有遗留进程时，启动按钮置灰并提示先在 reiPanel 中处理。
   - 主窗口最小化时点“在 reiPanel 中打开”，主窗口恢复并停在该项目页。
 
-### M3：标记状态提示 + 全屏 / 多显示器（开发中）
+### M3：标记状态提示 + 全屏 / 多显示器（已完成）
 
 1. 标记显示未完成待办数；服务异常（`exited` 且 exitCode 非 0、`start_failed`、`stop_failed`、`orphans` 非空）时显示红点。
 2. 显示器：监听 `screen` 的 `display-added` / `display-removed` / `display-metrics-changed`，重新贴到主显示器 `workArea` 右缘。可选：在 `project-dock.json` 记住 `displayId`，找不到时回到主显示器（需评审后决定是否做）。
 3. 全屏与 Space：实测 `type: 'panel'` 在全屏应用上的表现；不够时补 `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })`。
 4. 标记过多时：标记列可滚动，或限制固定数量（评审决定）。
    - 验证：手动验收 M3 项。
+
+#### M3 实施结果
+
+**改动文件**
+
+- `src/renderer/dock/dock-app.tsx`：新增 `MarkerStatus`，用 `projects.getOverview` 取未完成数，用服务页的 `useRuntime` + `runStatus` 判断异常。
+- `src/renderer/dock/dock.css`：标记改为纵向排列数字和名称，新增数字徽标和红点样式。
+- `src/main/dock-window.ts`：抽出 `dockBounds()`，新增 `followPrimaryDisplay()` 监听显示器变化并 `setBounds`。
+- `src/main/app.ts`：初始化时调用 `followPrimaryDisplay(() => dockWindow)`。
+- `docs/modules/projects.md`：PROJECT-R39。
+
+**Impact analysis**
+
+- 每个标记各自订阅任务、项目、服务变更；固定项目多时订阅数随之增加，但都是事件驱动，不轮询。
+- 红点判断与服务页的状态文案共用 `runStatus`，“异常”的定义与服务页的红色状态一致，另加遗留进程。
+- 显示器监听在应用启动时注册一次，dock 不存在时不做任何事。
+
+**Regression risks**
+
+- 在 reiPanel 里停止服务会记为“已停止”，不亮红点；但在 reiPanel 之外结束进程（如终端里 kill）会记为被信号结束的“异常退出”，会亮红点（与服务页红色状态一致）。
+- 外接显示器设为主显示器后，dock 会跟着移到新的主显示器。
+- 其他应用全屏时 dock 是否可见没有改代码，完全依赖 `type: 'panel'`；若实测不可见，需要再评估 `setVisibleOnAllWorkspaces`（它默认会让窗口和 Dock 短暂消失）。
+
+**已执行验证**
+
+- `npm run typecheck`：通过。
+- `npm run test:contracts`：362 / 362 通过。
+- 2026-10-23：经用户授权停掉旧实例并重新运行 `npm start`（含构建），构建成功；用户完成 M3 手动验收并确认通过，其他应用全屏时边缘面板可见。
+- 未执行：`test:smoke`、`test:desktop`。
+
+**Test checklist（建议自测）**
+
+- 见下方 Validation 的 M3 手动验收项，另加：
+  - 把一个服务的启动命令改成必定失败的命令（如 `exit 1`）后启动，标记亮红点；改回并正常启动后红点消失。
+  - 完成或新增待办，标记上的数字同步变化；全部完成后数字消失。
 
 ## Progress Checklist
 
@@ -207,12 +242,14 @@
   - [x] 悬停只读 / 固定可操作
   - [x] 需求文档补 PROJECT-R38
   - [x] 用户在真实应用中完成 M2 手动验收（2026-10-23 通过）
-- [ ] M3：状态提示 + 全屏 / 多显示器（开发中）
-  - [ ] 待办数与异常红点
-  - [ ] 显示器变化重定位
-  - [ ] 全屏 Space 可见性
-  - [ ] 标记过多时的处理
-- [ ] 交付文档 `WALKTHROUGH.md`（Impact analysis / Regression risks / Test checklist）
+- [x] M3：状态提示 + 全屏 / 多显示器（已完成）
+  - [x] 待办数与异常红点
+  - [x] 显示器变化重定位
+  - [x] 全屏 Space 可见性（未改代码，依赖 `type: 'panel'`，2026-10-23 实测可见）
+  - [x] 标记过多时的处理（M1 已实现标记列滚动）
+  - [x] 需求文档补 PROJECT-R39
+  - [x] 用户在真实应用中完成 M3 手动验收（2026-10-23 通过）
+- [x] 交付文档 `WALKTHROUGH.md`（Impact analysis / Regression risks / Test checklist）
 
 ## Validation
 
@@ -288,3 +325,8 @@ M3：
   - 预览态点击卡片任意位置即固定（原计划只有点标记），让操作入口更好找。
   - 复用服务页的状态文案函数和 `useRuntime`，改为导出，不复制第二份。
 - 2026-10-23：用户确认 M2 手动验收通过，M2 标为已完成，M3 进入开发中。
+- 2026-10-23：M3 实施。
+  - 不做“记住显示器”，始终贴主显示器（评审结论）；显示器变化时重新贴边。
+  - 全屏可见性先不加代码，依赖 `type: 'panel'`（文档写明可浮在全屏应用之上）；`setVisibleOnAllWorkspaces` 默认会切换进程类型、让窗口和 Dock 短暂隐藏，仅在实测不够时再加。
+  - 标记过多已由 M1 的滚动处理，不限制数量（评审结论）。
+- 2026-10-23：用户确认 M3 手动验收通过（全屏时可见，无需 `setVisibleOnAllWorkspaces`），M3 标为已完成；三个阶段全部完成，补写 WALKTHROUGH.md，待归档。

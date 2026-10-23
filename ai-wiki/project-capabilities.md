@@ -15,6 +15,6 @@
 | 开发工具页 | `src/tools/`、`renderer/pages/tools.tsx` | `devtools.md` |
 | 平台（菜单栏、退出确认、关闭窗口即退出） | `main/tray.ts`、`main/quit-coordinator.ts` | `platform.md` |
 
-## 进行中
+## 项目边缘吸附面板
 
-- 项目边缘吸附面板：见 `workstreams/active/FTR-2026-10-23-project-dock/`。
+- 已完成（待归档）：固定项目在屏幕右边缘显示标记，悬停速览、点击操作待办 / 服务 / 目录。需求 PROJECT-R35～R39、PLATFORM-R17；说明见 `workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md`。

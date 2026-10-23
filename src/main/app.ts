@@ -14,7 +14,7 @@ import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-co
 import { createTray } from './tray';
 import { DockHost } from './dock-host';
 import type { ServiceDefinition } from '../contracts/services';
-import { createDockWindow } from './dock-window';
+import { createDockWindow, followPrimaryDisplay } from './dock-window';
 import { dockChannels, dockOperationNames, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
 import type { Tray } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron';
@@ -473,6 +473,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     if (smokeRun) installSmokeHandlers();
     await createWindow('driver');
+    followPrimaryDisplay(() => dockWindow);
     void dockHost.initialize().catch(error => console.error('Dock initialization failed:', error));
     if (smokeRun) await createWindow('observer');
   }).catch((error) => { console.error(error); exitCode = 1; app.quit(); });

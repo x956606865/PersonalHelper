@@ -7,6 +7,7 @@ import { applyTheme, readTheme, THEME_KEY } from '../app';
 import { Icon } from '../components/icon';
 import { ToastHost } from '../components/ui';
 import { DockCard } from './dock-card';
+import { runStatus, useRuntime } from '../pages/services';
 import './dock.css';
 
 /** Grace period so moving from a marker onto the card (or back) does not collapse the preview. */
@@ -79,8 +80,22 @@ function Dock() {
         aria-pressed={pinned === project.id} aria-current={shownId === project.id ? 'true' : undefined}
         onMouseEnter={() => setHovered(project.id)}
         onClick={() => setPinned(current => current === project.id ? undefined : project.id)}>
+        <MarkerStatus projectId={project.id} />
         <span className="dock-marker-label">{project.name}</span>
       </button>)}
     </nav>
   </div>;
+}
+
+/** PROJECT-R39: open-task count, plus a red dot when a service failed or left a process behind. */
+function MarkerStatus({ projectId }: { projectId: string }) {
+  const overview = useLive(() => api.projects.getOverview({ id: projectId }),
+    [l => api.tasks.subscribe(l), l => api.projects.subscribe(l)], [projectId]);
+  const runtime = useRuntime(projectId);
+  const failing = [...runtime.map.values()].some(rt => rt.orphans.length > 0 || runStatus(rt.run).tone === 'bad');
+  const open = overview.data?.tasks.open ?? 0;
+  return <>
+    {failing && <span className="dock-marker-alert" role="img" aria-label="有服务异常" />}
+    {open > 0 && <span className="dock-marker-count num" aria-label={`${open} 条未完成待办`}>{open > 99 ? '99+' : open}</span>}
+  </>;
 }
