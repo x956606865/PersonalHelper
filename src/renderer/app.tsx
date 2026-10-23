@@ -8,6 +8,7 @@ import type { IconName } from './components/icon';
 import { Dialog, Notice, Spinner, ToastHost, useAction } from './components/ui';
 import { TodayPage } from './pages/today';
 import { ReleaseManager, ReleaseSettings } from './pages/releases';
+import { DidaImportManager, DidaImportSettings } from './pages/dida-import';
 import { CalendarPage } from './pages/calendar';
 import { TodoPage } from './pages/todo';
 import { ProjectsPage } from './pages/projects';
@@ -97,7 +98,9 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
   const status = holidays.data?.years.find((y) => y.year === year);
   const [managing, setManaging] = useState(false);
   // The manager replaces the settings dialog so only one dialog handles Esc at a time.
+  const [importing, setImporting] = useState(false);
   if (managing) return <ReleaseManager onClose={() => setManaging(false)} />;
+  if (importing) return <DidaImportManager onClose={() => setImporting(false)} />;
   return <Dialog title="设置" onClose={onClose} footer={<button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>}>
     <div className="field">
       <span className="field-label">外观</span>
@@ -127,6 +130,7 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
       </button></div>
     </div>
     <ReleaseSettings onManage={() => setManaging(true)} />
+    <DidaImportSettings onManage={() => setImporting(true)} />
     <p className="caption muted">当前时区：{zone}</p>
   </Dialog>;
 }

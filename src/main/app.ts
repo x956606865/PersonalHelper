@@ -13,6 +13,8 @@ import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-coordinator';
 import { createTray } from './tray';
 import { DockHost } from './dock-host';
+import { DidaImportHost } from './dida-import-host';
+import { didaImportChannels, didaImportOperationNames } from '../contracts/dida-import-wire';
 import type { ServiceDefinition } from '../contracts/services';
 import { createDockWindow, followPrimaryDisplay } from './dock-window';
 import { dockChannels, dockOperationNames, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
@@ -469,6 +471,19 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(dockChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
         return dockHost!.request(window.id, windows.get(window) === 'dock', operation, args[0]);
+      });
+    }
+    // TODO-R70: Dida credentials stay in main; the renderer only ever sees status, lists and reports.
+    const didaImportHost = new DidaImportHost({
+      file: path.join(userData, 'dida-import.json'),
+      fetch: (input, init) => net.fetch(input as string, init),
+      openExternal: url => shell.openExternal(url),
+      core: async (operation, input) => core?.request(operation, input) ?? unavailable(),
+    });
+    for (const operation of didaImportOperationNames) {
+      ipcMain.handle(didaImportChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return didaImportHost.request(operation, args[0]);
       });
     }
     if (smokeRun) installSmokeHandlers();

@@ -84,9 +84,18 @@ export function taskRecurrenceLabel(recurrence: TaskRecurrence): string {
   const days = s.unit === 'week' && s.weekdays ? ' ' + s.weekdays.map((d) => WEEKDAYS[d - 1]).join('、') : '';
   return rule.mode === 'after_completion' ? `完成后${every.replace('每', '隔')}` : every + days;
 }
+/** CALENDAR-R31: 8, 29 → “八月廿九”. */
+function lunarMonthDay(month: number, day: number): string {
+  const digits = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  const months = ['正', '二', '三', '四', '五', '六', '七', '八', '九', '十', '冬', '腊'];
+  const days = day <= 10 ? `初${digits[day]}` : day < 20 ? `十${digits[day - 10]}` : day === 20 ? '二十'
+    : day < 30 ? `廿${digits[day - 20]}` : '三十';
+  return `${months[month - 1]}月${days}`;
+}
 export function eventRecurrenceLabel(rule: CalendarRecurrenceRule): string {
   const s = rule.schedule;
   if (s.unit === 'workday') return s.interval === 1 ? '每个工作日' : `每 ${s.interval} 个工作日`;
+  if (s.unit === 'lunar-year') return `${s.interval === 1 ? '每年' : `每 ${s.interval} 年`}农历${lunarMonthDay(s.month, s.day)}`;
   const every = s.interval === 1 ? (s.unit === 'day' ? '每天' : `每${unitName[s.unit]}`) : `每 ${s.interval} ${unitName[s.unit]}`;
   if (s.unit === 'week' && s.weekdays) return every + ' ' + s.weekdays.map((d) => WEEKDAYS[d - 1]).join('、');
   return every;

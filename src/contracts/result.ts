@@ -10,6 +10,9 @@ export interface FieldIssue {
 }
 
 type Rejected = { writeOutcome: 'not_committed'; message: string };
+/** TODO-R66: why a Dida import step could not run; the message says what to do next. */
+export const didaUnavailableReasons = ['not_configured', 'not_connected', 'expired', 'auth_failed', 'auth_timeout', 'port_in_use', 'busy', 'network'] as const;
+export type DidaUnavailableReason = typeof didaUnavailableReasons[number];
 export type TaskError =
   | (Rejected & { code: 'ENV_NOT_FOUND' | 'ENV_ALREADY_EXISTS' | 'ENV_CONFLICT' | 'ENV_PREPARATION_STALE'
     | 'ENV_OBSERVATION_STALE' | 'ENV_ORIGINAL_UNAVAILABLE' | 'ENV_PATH_UNSUPPORTED' | 'ENV_PATH_CHANGED'
@@ -19,6 +22,7 @@ export type TaskError =
   | (Rejected & { code: 'SERVICE_CONFLICT'; serviceId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'SERVICE_ORDER_CONFLICT'; projectId: string })
   | (Rejected & { code: 'RELEASE_SOURCE_MISSING' })
+  | (Rejected & { code: 'DIDA_UNAVAILABLE'; reason: DidaUnavailableReason })
   | (Rejected & { code: 'GIT_REPOSITORY_NOT_FOUND' | 'GIT_REPOSITORY_EXISTS'; repositoryId: string })
   | (Rejected & { code: 'GIT_REPOSITORY_CONFLICT'; repositoryId: string; expectedRevision: number; currentRevision: number })
   | (Rejected & { code: 'GIT_NOT_A_REPOSITORY' })
@@ -76,6 +80,7 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORDER_CONFLICT'), projectId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_SOURCE_MISSING') }),
+  z.strictObject({ ...rejectedFields, code: z.literal('DIDA_UNAVAILABLE'), reason: z.enum(didaUnavailableReasons) }),
   z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_NOT_FOUND'), repositoryId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_EXISTS'), repositoryId: taskIdSchema }),
   z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_CONFLICT'), repositoryId: taskIdSchema,

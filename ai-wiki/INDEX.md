@@ -19,6 +19,9 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [workstreams/active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md) | 项目边缘吸附面板实施计划（M1–M3） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md](workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md) | 项目边缘吸附面板完成说明：影响范围、回归风险、验证记录与回归自测清单 | 归档前补充或修正验证结果时 |
 | [workstreams/active/FTR-2026-10-23-project-dock/NOTES.md](workstreams/active/FTR-2026-10-23-project-dock/NOTES.md) | 该 workstream 已核对的代码事实与笔记 | 实施中发现新的相关事实时 |
+| [workstreams/active/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md) | 滴答清单单向导入实施计划（M1 公历导入、M2 农历重复） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
+| [workstreams/active/FTR-2026-10-23-dida-import/WALKTHROUGH.md](workstreams/active/FTR-2026-10-23-dida-import/WALKTHROUGH.md) | 滴答清单导入完成说明：影响范围、回归风险、验证记录、已知限制与自测清单 | 归档前补充或修正验证结果时 |
+| [workstreams/active/FTR-2026-10-23-dida-import/NOTES.md](workstreams/active/FTR-2026-10-23-dida-import/NOTES.md) | 滴答 Open API 实测要点与相关代码事实 | 实施中发现新的相关事实时 |
 
 ## 维护规则
 

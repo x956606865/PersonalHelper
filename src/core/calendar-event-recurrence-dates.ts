@@ -20,6 +20,36 @@ const daysInMonth = (year: number, month: number) => month === 2 ? (leap(year) ?
 const dateText = (year: number, month: number, day: number) =>
   `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
+/**
+ * CALENDAR-R29/R30: Chinese lunar dates come from `Intl` (ICU's Chinese calendar) rather than the Temporal polyfill,
+ * whose Chinese calendar throws under Electron 44's ICU ("Unexpected leap month suffix"). Leap months read as "5bis".
+ */
+const lunarFormat = new Intl.DateTimeFormat('en-u-ca-chinese', { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' });
+function lunarParts(date: Temporal.PlainDate): { year: number; month: string; day: number } {
+  const utc = new Date(0); utc.setUTCFullYear(date.year, date.month - 1, date.day);
+  const parts = Object.fromEntries(lunarFormat.formatToParts(utc).map((part) => [part.type, part.value]));
+  return { year: Number(parts.relatedYear), month: parts.month ?? '', day: Number(parts.day) };
+}
+const lunarCache = new Map<string, string | null>();
+/** The Gregorian date of a regular lunar month/day in lunar year `year`; a missing 30th falls back to the 29th. */
+function lunarDate(year: number, month: number, day: number): string | undefined {
+  const key = `${year}-${month}-${day}`;
+  if (!lunarCache.has(key)) {
+    let found: string | null = null;
+    if (year >= 1 && year <= 9998) {
+      // Lunar new year is 21 Jan – 20 Feb; a leap month can push a month ~30 days later than the plain estimate.
+      const estimate = Temporal.PlainDate.from({ year, month: 1, day: 21 }).add({ days: Math.round((month - 1) * 29.53) + day - 1 });
+      for (let offset = -10; offset <= 75 && found === null; offset++) {
+        const date = estimate.add({ days: offset }), parts = lunarParts(date);
+        if (parts.year === year && parts.month === String(month) && parts.day === day) found = date.toString();
+      }
+      if (found === null && day === 30) found = lunarDate(year, month, 29) ?? null;
+    }
+    lunarCache.set(key, found);
+  }
+  return lunarCache.get(key) ?? undefined;
+}
+
 function monthDates(anchor: Temporal.PlainDate, rule: CalendarRecurrenceRule, period: number): string[] {
   const schedule = rule.schedule;
   const absolute = anchor.year * 12 + anchor.month - 1 + period * schedule.interval * (schedule.unit === 'year' ? 12 : 1);
@@ -74,6 +104,19 @@ export function calendarSlots(anchorDate: string, rule: CalendarRecurrenceRule |
       for (const date of monthDates(anchor, rule, period)) if (date >= anchorDate) {
         ordinal++; add(date, ordinal);
       }
+    }
+  } else if (schedule.unit === 'lunar-year') {
+    // A lunar year's date falls in that Gregorian year or the next, so only these periods can reach [first, last].
+    const base = lunarParts(anchor).year;
+    const at = (period: number) => lunarDate(base + period * schedule.interval, schedule.month, schedule.day);
+    const beforeAnchor = (at(0) ?? anchorDate) < anchorDate ? 1 : 0;
+    const from = Math.max(0, Math.ceil((first.year - 1 - base) / schedule.interval));
+    const to = Math.floor((last.year - base) / schedule.interval);
+    for (let period = from; period <= to; period++) {
+      const ordinal = period + 1 - beforeAnchor;
+      if (ordinal > limit) break;
+      const date = at(period);
+      if (date && date >= anchorDate) add(date, ordinal);
     }
   } else {
     const needsPrefix = schedule.interval > 1 || rule.end.kind === 'count';

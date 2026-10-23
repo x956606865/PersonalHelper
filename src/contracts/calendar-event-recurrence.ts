@@ -16,6 +16,8 @@ export const calendarRecurrenceRuleSchema = z.strictObject({
     ]).optional() }),
     z.strictObject({ unit: z.literal('year'), interval }),
     z.strictObject({ unit: z.literal('workday'), interval }),
+    // CALENDAR-R29: a regular (non-leap) Chinese lunar month and day, every `interval` lunar years.
+    z.strictObject({ unit: z.literal('lunar-year'), interval, month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(30) }),
   ]),
   end: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('never') }),

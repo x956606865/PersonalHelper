@@ -20,3 +20,16 @@
 ## Google 日历 iCal（作品发售）
 
 见 `docs/engineering/releases-core.md`。
+
+## 滴答清单 Open API（国内版 dida365）
+
+- 用途：TODO-R66～R70 单向导入，代码在 `src/main/dida-import-host.ts`、`src/core/dida-import-rules.ts`。
+- 官方文档：https://developer.dida365.com/docs#/openapi（单页应用，WebFetch 读不到；Context7 未收录）。2026-10-23 的要点以真实接口返回为准，见 `workstreams/active/FTR-2026-10-23-dida-import/NOTES.md`。
+- 授权：`https://dida365.com/oauth/authorize` → POST `https://dida365.com/oauth/token`（form 编码，`grant_type=authorization_code`）。token 约 180 天，无 refresh token。
+- 接口：`GET https://api.dida365.com/open/v1/project`、`GET /open/v1/project/{id}/data`（只含未完成任务）。返回字段多于文档，解析时只取需要的字段。
+- `repeatFlag`：标准 `RRULE:...`，农历为私有的 `LUNAR:FREQ=YEARLY;BYMONTH=m;BYMONTHDAY=d`。`startDate` 为 UTC 时刻，需按任务 `timeZone` 换算。
+
+## 农历换算（ICU 中国历）
+
+- CALENDAR-R29 的农历每年重复用 `Intl.DateTimeFormat('en-u-ca-chinese')` 换算（`src/core/calendar-event-recurrence-dates.ts`）。
+- 不要用 `@js-temporal/polyfill` 0.5.1 的 `chinese` 日历：在 Electron 44（ICU 78.2）下会抛 `Unexpected leap month suffix`（2026-10-23 实测）。Node 下能跑通不代表 Electron 可用，相关测试需同时在 test:core（Electron）中运行。
