@@ -24,7 +24,7 @@
 ## 滴答清单 Open API（国内版 dida365）
 
 - 用途：TODO-R66～R70 单向导入，代码在 `src/main/dida-import-host.ts`、`src/core/dida-import-rules.ts`。
-- 官方文档：https://developer.dida365.com/docs#/openapi（单页应用，WebFetch 读不到；Context7 未收录）。2026-10-23 的要点以真实接口返回为准，见 `workstreams/active/FTR-2026-10-23-dida-import/NOTES.md`。
+- 官方文档：https://developer.dida365.com/docs#/openapi（单页应用，WebFetch 读不到；Context7 未收录）。2026-10-23 的要点以真实接口返回为准，见 `workstreams/archive/2026/FTR-2026-10-23-dida-import/NOTES.md`。
 - 授权：`https://dida365.com/oauth/authorize` → POST `https://dida365.com/oauth/token`（form 编码，`grant_type=authorization_code`）。token 约 180 天，无 refresh token。
 - 接口：`GET https://api.dida365.com/open/v1/project`、`GET /open/v1/project/{id}/data`（只含未完成任务）。返回字段多于文档，解析时只取需要的字段。
 - `repeatFlag`：标准 `RRULE:...`，农历为私有的 `LUNAR:FREQ=YEARLY;BYMONTH=m;BYMONTHDAY=d`。`startDate` 为 UTC 时刻，需按任务 `timeZone` 换算。
