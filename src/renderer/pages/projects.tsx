@@ -10,6 +10,7 @@ import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { daysBetween, displayTaskDate, relativeDay, todayIn } from '../lib/time';
 import { Icon } from '../components/icon';
+import type { IconName } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 import { NotesEditor } from '../components/notes';
 import { NameDialog, ProjectTasks } from './todo';
@@ -145,7 +146,8 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
   if (!p) return <div className="page"><div className="page-inner narrow">{back}
     {project.error ? <LoadError message={errorText(project.error)} onRetry={project.reload} /> : <Skeleton rows={4} />}</div></div>;
   const archived = p.status === 'archived';
-  const tabs: Array<[ProjectTab, string]> = [['overview', '概览'], ['tasks', '任务'], ['docs', '文档'], ['env', 'env'], ['services', '服务'], ['git', 'Git']];
+  const tabs: Array<[ProjectTab, string, IconName]> = [['overview', '概览', 'logo'], ['tasks', '任务', 'listChecks'], ['docs', '文档', 'book'],
+    ['env', 'env', 'key'], ['services', '服务', 'server'], ['git', 'Git', 'branch']];
   return <div className="page">
     <div className="page-inner narrow">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -160,7 +162,7 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
               </select>
               {archived && <span className="badge badge-outline">已归档</span>}
             </div>
-            <p className="page-desc">{archived ? '已归档：任务、日程和里程碑不会出现在今日和日常列表里，资料仍可编辑。' : '项目的进度、资料和开发环境都在这里'}</p>
+            {archived && <p className="page-desc">已归档：任务、日程和里程碑不会出现在今日和日常列表里，资料仍可编辑。</p>}
             <ProjectDirectoryBar projectId={p.id} revision={p.revision} />
           </div>
           <div className="head-actions">
@@ -170,9 +172,9 @@ function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string
           </div>
         </header>
       </div>
-      <div className="tabs" role="tablist" aria-label="项目内容">
-        {tabs.map(([id, label]) => <button key={id} type="button" role="tab" className="tab" aria-selected={tab === id}
-          onClick={() => setTab(id)}>{label}</button>)}
+      <div className="page-tabs" role="tablist" aria-label="项目内容">
+        {tabs.map(([id, label, icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id}
+          onClick={() => setTab(id)}><Icon name={icon} size={14} />{label}</button>)}
       </div>
       <div key={tab} className="swap-in stack">
         {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} />}

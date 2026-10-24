@@ -209,6 +209,17 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .tab:hover { color: var(--foreground); }
 .tab[aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--primary); }
 
+/* Page-level sections (project detail): a full-width segmented bar, more visible than the underline tabs. */
+.page-tabs { display: flex; gap: 2px; padding: 4px; border-radius: var(--radius-xl); background: var(--muted);
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.page-tabs::-webkit-scrollbar { display: none; }
+.page-tabs button { flex: 0 0 auto; height: 34px; padding: 0 16px; border: 0; border-radius: var(--radius-lg); background: transparent;
+  display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 500; color: var(--muted-foreground);
+  transition: background-color var(--dur) var(--ease-out), color var(--dur-fast), box-shadow var(--dur) var(--ease-out); }
+.page-tabs button:hover:not([aria-selected="true"]) { color: var(--foreground); background: color-mix(in oklch, var(--card) 50%, transparent); }
+.page-tabs button[aria-selected="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px oklch(0.3 0 0 / 10%), 0 0 0 1px var(--hairline); }
+.page-tabs button[aria-selected="true"] svg { color: var(--primary); }
+
 .progress { height: 4px; border-radius: 2px; background: var(--muted); overflow: hidden; }
 .progress > span { display: block; height: 100%; border-radius: 2px; background: var(--primary); transition: width .5s var(--ease-out); }
 

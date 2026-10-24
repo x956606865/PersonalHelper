@@ -24,6 +24,7 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [mini-plans/MINI-2026-10-24-service-background-env.md](mini-plans/MINI-2026-10-24-service-background-env.md) | 服务页优化：后台服务、服务环境变量、非交互执行消除 zsh 报错、日志渲染与上限、运行目录默认项目目录（schema 17） | 调整服务执行方式、后台服务或服务环境时 |
 | [mini-plans/MINI-2026-10-24-service-log-readability.md](mini-plans/MINI-2026-10-24-service-log-readability.md) | 服务日志可读性：ANSI 颜色（anser）、按级别筛选、JSON 行折叠 | 调整日志视图的解析或显示时 |
 | [mini-plans/MINI-2026-10-24-project-links.md](mini-plans/MINI-2026-10-24-project-links.md) | 项目的链接与信息（schema 18、`projects.getLinks/setLinks`）、边缘面板分“待办 / 服务 / 链接”标签 | 调整项目链接或边缘面板卡片结构时 |
+| [mini-plans/MINI-2026-10-24-project-tabs.md](mini-plans/MINI-2026-10-24-project-tabs.md) | 项目页标签栏改为带图标的分段胶囊（`.page-tabs`），去掉标题下的说明文字 | 调整项目页标题区或标签栏时 |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md) | 滴答清单单向导入实施计划（M1 公历导入、M2 农历重复） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/WALKTHROUGH.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/WALKTHROUGH.md) | 滴答清单导入完成说明：影响范围、回归风险、验证记录、已知限制与自测清单 | 归档前补充或修正验证结果时 |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/NOTES.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/NOTES.md) | 滴答 Open API 实测要点与相关代码事实 | 实施中发现新的相关事实时 |
