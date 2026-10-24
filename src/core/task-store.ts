@@ -37,10 +37,10 @@ import { createTaskSchema, getTaskSchema, listTasksSchema, updateTaskSchema, set
 import type { Task, Subtask, TaskPage, TaskChangedEvent } from '../contracts/tasks';
 import { projectDirectoryCoreInputSchemas } from '../contracts/project-directory-wire';
 import type { StoredProjectDirectory } from '../contracts/project-directory-wire';
-import { projectSchema, taskListSchema, createProjectSchema, updateProjectSchema, setProjectArchivedSchema,
+import { projectSchema, projectLinkItemsSchema, setProjectLinksSchema, taskListSchema, createProjectSchema, updateProjectSchema, setProjectArchivedSchema,
   listProjectsSchema, entityLookupSchema, createTaskListSchema, updateTaskListSchema, deleteTaskListSchema,
   listTaskListsSchema } from '../contracts/organization';
-import type { Project, ProjectPage, TaskList, TaskListPage, DeletedTaskList, ProjectChangedEvent, TaskListChangedEvent } from '../contracts/organization';
+import type { Project, ProjectLinks, ProjectPage, TaskList, TaskListPage, DeletedTaskList, ProjectChangedEvent, TaskListChangedEvent } from '../contracts/organization';
 import { changeTaskProject, changeTaskMembership } from './task-organization';
 import { changeTaskCompletion, changeSubtasks, subtaskError } from './task-subtasks';
 import type { SubtaskAction } from './task-subtasks';
@@ -641,6 +641,33 @@ export class TaskStore {
       requireNextRevision(found.value.revision); markWrite();
       const saved = this.db.prepare('UPDATE projects SET directory = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?')
         .run(directory, this.now(), id, expectedRevision);
+      if (saved.changes !== 1) throw new Error('Project revision guard failed.');
+      events.push({ type: 'project.changed', projectId: id, revision: expectedRevision + 1, reason: 'updated' });
+      return this.findProject(id);
+    });
+  }
+
+  /** PROJECT-R41: the list is stored whole, in display order. */
+  readProjectLinks(input: unknown): Result<ProjectLinks> {
+    const parsed = validate(entityLookupSchema, input); if (!parsed.ok) return parsed;
+    return this.read(() => {
+      const row = this.db.prepare('SELECT id, links_json FROM projects WHERE id = ?').get(parsed.value.id) as { id: string; links_json: string } | undefined;
+      return row ? success({ projectId: row.id, items: projectLinkItemsSchema.parse(JSON.parse(row.links_json)) })
+        : reject({ code: 'PROJECT_NOT_FOUND', projectId: parsed.value.id, writeOutcome: 'not_committed', message: '项目不存在。' });
+    });
+  }
+
+  storeProjectLinks(input: unknown): Result<Project> {
+    const parsed = validate(setProjectLinksSchema, input); if (!parsed.ok) return parsed;
+    return this.transaction((markWrite, events) => {
+      const { id, expectedRevision, items } = parsed.value;
+      const found = this.findProject(id, expectedRevision); if (!found.ok) return found;
+      const json = JSON.stringify(items);
+      const row = this.db.prepare('SELECT links_json FROM projects WHERE id = ?').get(id) as { links_json: string };
+      if (row.links_json === json) return found;
+      requireNextRevision(found.value.revision); markWrite();
+      const saved = this.db.prepare('UPDATE projects SET links_json = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?')
+        .run(json, this.now(), id, expectedRevision);
       if (saved.changes !== 1) throw new Error('Project revision guard failed.');
       events.push({ type: 'project.changed', projectId: id, revision: expectedRevision + 1, reason: 'updated' });
       return this.findProject(id);

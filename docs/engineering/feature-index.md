@@ -53,6 +53,7 @@ F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现
 | F-P04 | 单篇 Markdown 项目说明、图片／文件、保存当前内容 | PROJECT-R15、PROJECT-R16、PROJECT-R20、PROJECT-R21、PROJECT-R24、PROJECT-R27 | [project-notes.md](features/project-notes.md) |
 | F-P05 | 独立 Markdown 文档的新建／编辑／查看、扁平列表、附件、不保留版本 | PROJECT-R17 至 PROJECT-R21、PROJECT-R24 至 PROJECT-R27 | [project-documents.md](features/project-documents.md) |
 | F-P06 | 可选的项目主目录、选择器从主目录打开、新建时自动登记 Git、目录失效提示 | PROJECT-R31 至 PROJECT-R34 | [project-directory.md](features/project-directory.md) |
+| F-P07 | 项目的链接与信息：链接打开、文字复制、统一编辑排序；边缘面板分标签 | PROJECT-R41、PROJECT-R42 | [project-links.md](features/project-links.md) |
 
 | 当前交付 | 契约／Mock | 实际核心 | UI |
 | --- | --- | --- | --- |
@@ -61,6 +62,7 @@ F-T02 与 F-P01 的[组织规则](task-organization-design.md)已确认并实现
 | F-P04 项目说明 | ProjectContent 0.1.0 | Markdown 与受管理附件，共享项目修订 | 可接入；正式 UI 未实现 |
 | F-P05 独立文档 | ProjectContent 0.1.0 | 扁平列表、标题搜索、独立修订、删除及附件清理 | 可接入；正式 UI 未实现 |
 | F-P06 项目主目录 | Organization 0.3.0 `projectDirectory`、Git `registerProjectDirectory` | schema 16、主进程磁盘检查、选择器起始目录 | 已接入正式 UI；测试未运行 |
+| F-P07 链接与信息 | Organization 0.4.0 `projects.getLinks`、`projects.setLinks` | schema 18、整表保存、项目修订 | 已接入概览和边缘面板；测试未运行 |
 
 四项共用[夹具和示例](../../src/examples/project-resources-client.ts)，验证结果见[项目资源报告](project-resources-core.md)。F-T04、F-P04、F-P05 共用附件文件队列与启动恢复。F-C01 已新增[手动日程和图片](features/calendar-events.md)，四类内容共用队列；日程仅支持四种栅格图片，不接收其他文件。
 

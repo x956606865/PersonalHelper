@@ -16,6 +16,7 @@ import { NameDialog, ProjectTasks } from './todo';
 import { EnvPanel } from './env';
 import { ServicesPanel } from './services';
 import { GitPanel } from './git';
+import { ProjectLinksSection } from './project-links';
 import { DirectoryPicker, ProjectDirectoryBar, applyNewProjectDirectory, directoryName } from './project-directory';
 import type { ChosenDirectory } from './project-directory';
 import type { Navigate, ProjectTab } from '../app';
@@ -275,6 +276,7 @@ function Overview({ project, zone, onOpenDocs }: { project: Project; zone: strin
         </section>
       </div>
     </div>
+    <ProjectLinksSection project={project} />
     {adding && <MilestoneDialog projectId={project.id} onClose={() => setAdding(false)} />}
   </>;
 }

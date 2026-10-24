@@ -3,8 +3,9 @@ import { revisionSchema, taskIdSchema } from './result';
 import type { Result } from './result';
 import type { ProjectOverview } from './milestones';
 import { instantSchema } from './task-dates';
+import { externalLinkSchema } from './task-notes';
 
-export const ORGANIZATION_CONTRACT_VERSION = '0.3.0' as const;
+export const ORGANIZATION_CONTRACT_VERSION = '0.4.0' as const;
 export const organizationNameSchema = z.string().trim().min(1, '名称不能为空。')
   .refine((value) => [...value].length <= 200, '名称最多 200 个 Unicode 码点。')
   .refine((value) => !value.includes('\0'), '名称不能包含 NUL。');
@@ -70,6 +71,24 @@ export type ProjectDirectorySelection = z.infer<typeof projectDirectorySelection
 /** `selectionId: null` clears the home directory. */
 export const setProjectDirectorySchema = z.strictObject({ ...guard, selectionId: taskIdSchema.nullable() });
 
+/** PROJECT-R41: links open in the browser; text entries are copied. Text is stored in plain form, so it is not for secrets. */
+export const PROJECT_LINK_LIMITS = { items: 50, name: 60, text: 2000 } as const;
+const linkNameSchema = z.string().trim().min(1, '名称不能为空。').max(PROJECT_LINK_LIMITS.name, `名称最多 ${PROJECT_LINK_LIMITS.name} 个字符。`)
+  .refine((value) => !/[\0\r\n]/.test(value), '名称不能换行。');
+export const projectLinkSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ id: taskIdSchema, kind: z.literal('link'), name: linkNameSchema, url: externalLinkSchema.shape.url }),
+  z.strictObject({ id: taskIdSchema, kind: z.literal('text'), name: linkNameSchema,
+    value: z.string().min(1, '内容不能为空。').max(PROJECT_LINK_LIMITS.text, `内容最多 ${PROJECT_LINK_LIMITS.text} 个字符。`)
+      .refine((value) => !value.includes('\0') && value.trim().length > 0, '内容不能为空。') }),
+]);
+export type ProjectLink = z.infer<typeof projectLinkSchema>;
+export const projectLinkItemsSchema = z.array(projectLinkSchema).max(PROJECT_LINK_LIMITS.items, `每个项目最多 ${PROJECT_LINK_LIMITS.items} 条。`)
+  .refine((items) => new Set(items.map((item) => item.id)).size === items.length, '条目不能重复。');
+export const projectLinksSchema = z.strictObject({ projectId: taskIdSchema, items: projectLinkItemsSchema });
+export type ProjectLinks = z.infer<typeof projectLinksSchema>;
+/** Replaces the whole ordered list; changes the project revision. */
+export const setProjectLinksSchema = z.strictObject({ ...guard, items: projectLinkItemsSchema });
+
 export interface ProjectsClient {
   create(input: z.input<typeof createProjectSchema>): Promise<Result<Project>>;
   get(input: { id: string }): Promise<Result<Project>>;
@@ -77,6 +96,9 @@ export interface ProjectsClient {
   list(input?: z.input<typeof listProjectsSchema>): Promise<Result<ProjectPage>>;
   update(input: z.input<typeof updateProjectSchema>): Promise<Result<Project>>;
   setArchived(input: z.input<typeof setProjectArchivedSchema>): Promise<Result<Project>>;
+  /** PROJECT-R41. Changes arrive as `project.changed`/`updated`. */
+  getLinks(input: { id: string }): Promise<Result<ProjectLinks>>;
+  setLinks(input: z.input<typeof setProjectLinksSchema>): Promise<Result<Project>>;
   subscribe(listener: (event: ProjectChangedEvent) => void): () => void;
 }
 /** PROJECT-R31—R34: `window.reiPanel.projectDirectory`. Changes arrive as `project.changed`/`updated` on `projects.subscribe`. */
@@ -98,3 +120,4 @@ export interface TaskListsClient {
 
 export const newProjectId = (): string => crypto.randomUUID();
 export const newTaskListId = (): string => crypto.randomUUID();
+export const newProjectLinkId = (): string => crypto.randomUUID();

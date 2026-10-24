@@ -16,8 +16,8 @@ import type { Task, TaskChangedEvent, TasksClient } from '../contracts/tasks';
 import { projectSchema, taskListSchema, createProjectSchema, updateProjectSchema, setProjectArchivedSchema,
   listProjectsSchema, entityLookupSchema, createTaskListSchema, updateTaskListSchema, deleteTaskListSchema, listTaskListsSchema } from '../contracts/organization';
 import type { Project, TaskList, ProjectChangedEvent, TaskListChangedEvent, ProjectsClient, TaskListsClient, ProjectDirectory, ProjectDirectoryClient,
-  ProjectDirectorySelection } from '../contracts/organization';
-import { setProjectDirectorySchema } from '../contracts/organization';
+  ProjectDirectorySelection, ProjectLink, ProjectLinks } from '../contracts/organization';
+import { projectLinksSchema, setProjectDirectorySchema, setProjectLinksSchema } from '../contracts/organization';
 import { projectDirectoryInputSchemas } from '../contracts/project-directory-wire';
 import { changeTaskProject, changeTaskMembership } from '../core/task-organization';
 import { changeTaskCompletion, changeSubtasks, subtaskError } from '../core/task-subtasks';
@@ -86,6 +86,7 @@ export interface MockWorkspaceOptions {
   /** Persisted full order including hidden task IDs; only positive revisions represent stored records. */
   initialTodayOrders?: readonly TodayOrderingResult[];
   initialProjects?: readonly Project[];
+  initialProjectLinks?: readonly ProjectLinks[];
   initialLists?: readonly TaskList[];
   latencyMs?: number;
   failure?: 'STORAGE_UNAVAILABLE' | 'CORE_UNAVAILABLE';
@@ -149,6 +150,13 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const item = projectSchema.parse(candidate);
     if (projects.has(item.id)) throw new Error('Duplicate mock project ID.');
     projects.set(item.id, item);
+  }
+  // Every write validates before it changes anything, so links need no rollback snapshot.
+  const projectLinks = new Map<string, ProjectLink[]>();
+  for (const candidate of options.initialProjectLinks ?? []) {
+    const item = projectLinksSchema.parse(candidate);
+    if (!projects.has(item.projectId)) throw new Error('Invalid mock project links.');
+    projectLinks.set(item.projectId, item.items);
   }
   for (const candidate of options.initialLists ?? []) {
     const item = taskListSchema.parse(candidate);
@@ -1055,6 +1063,18 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
           ...(value.archived ? { status: 'archived', archivedAt: timestamp } : { status: 'active', archivedAt: null }) };
         projects.set(next.id, next);
         events.push({ type: 'project.changed', projectId: next.id, revision: next.revision, reason: value.archived ? 'archived' : 'restored' });
+        return success(next);
+      }),
+      getLinks: (input) => call(entityLookupSchema, input, false, (value) => {
+        const found = findProject(value.id); if (!found.ok) return found;
+        return success({ projectId: value.id, items: structuredClone(projectLinks.get(value.id) ?? []) });
+      }),
+      setLinks: (input) => call(setProjectLinksSchema, input, true, (value, events) => {
+        const found = findProject(value.id, value.expectedRevision); if (!found.ok) return found;
+        if (JSON.stringify(projectLinks.get(value.id) ?? []) === JSON.stringify(value.items)) return found;
+        const next: Project = { ...found.value, revision: nextRevision(found.value.revision), updatedAt: now() };
+        projects.set(next.id, next); projectLinks.set(next.id, structuredClone(value.items));
+        events.push({ type: 'project.changed', projectId: next.id, revision: next.revision, reason: 'updated' });
         return success(next);
       }),
       subscribe: (listener) => subscribe<ProjectChangedEvent>('project.changed', listener),

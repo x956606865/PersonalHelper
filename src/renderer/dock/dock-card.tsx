@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
-import type { Project } from '../../contracts/organization';
+import { useEffect, useState } from 'react';
+import type { Project, ProjectLink } from '../../contracts/organization';
+import type { ServiceDefinition } from '../../contracts/services';
 import type { DockDirectoryTarget } from '../../contracts/dock';
 import { api, errorText } from '../lib/bridge';
 import { useClock, useLive } from '../lib/live';
@@ -10,36 +11,67 @@ import { directoryName } from '../pages/project-directory';
 import { portStatus, serviceRunning, serviceStatus, useRuntime } from '../pages/services';
 import { appliedState, targetStatus, useEnvApplied } from '../pages/env';
 import type { EnvTarget } from '../../contracts/env';
+import { linkLabel, useLinkActions, useProjectLinks } from '../pages/project-links';
 
 /** PROJECT-R38: the card shows at most this many open tasks; the rest are one click away in the main window. */
 const TASK_PREVIEW = 8;
 
-/** Read-only while previewing; actions appear once the card is pinned (PROJECT-R37). */
+type DockTab = 'tasks' | 'services' | 'links';
+const tabKey = (projectId: string) => `reipanel.dock-tab.${projectId}`;
+function readTab(projectId: string): DockTab {
+  try { const value = localStorage.getItem(tabKey(projectId)); return value === 'services' || value === 'links' ? value : 'tasks'; } catch { return 'tasks'; }
+}
+
+/**
+ * Read-only while previewing; actions appear once the card is pinned (PROJECT-R37).
+ * PROJECT-R38: 待办 / 服务 (services and env) / 链接 tabs; a tab with nothing in it is hidden, and the last tab is remembered per project.
+ */
 export function DockCard({ project, interactive }: { project: Project; interactive: boolean }) {
   const { run, pending } = useAction();
   const open = (target: DockDirectoryTarget, key: string) => void run(key, () => api.dock.openDirectory(target));
+  const defs = useLive(() => api.services.list({ projectId: project.id }),
+    [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === project.id) l(); })], [project.id]);
+  const targets = useLive(() => api.env.listTargets({ projectId: project.id }), [(l) => api.env.subscribe(l)], [project.id]);
+  const links = useProjectLinks(project.id);
+  const overview = useLive(() => api.projects.getOverview({ id: project.id }),
+    [(l) => api.tasks.subscribe(l), (l) => api.projects.subscribe(l)], [project.id]);
+  const [chosen, setChosen] = useState(() => readTab(project.id));
+  // Only the remembered tab counts as present before its data arrives: it must not flash back to 待办, and the others must not flash in.
+  const shown: Record<DockTab, boolean> = {
+    tasks: true,
+    services: defs.data && targets.data ? defs.data.length > 0 || targets.data.length > 0 : chosen === 'services',
+    links: links.data ? links.data.items.length > 0 : chosen === 'links',
+  };
+  const tab = shown[chosen] ? chosen : 'tasks';
+  const choose = (next: DockTab) => { setChosen(next); try { localStorage.setItem(tabKey(project.id), next); } catch { /* preference only */ } };
+  const openCount = overview.data?.tasks.open;
+  const tabs = ([['tasks', '待办'], ['services', '服务'], ['links', '链接']] as const).filter(([id]) => shown[id]);
   return <>
-    <TaskSection projectId={project.id} interactive={interactive} />
-    <ServiceSection projectId={project.id} interactive={interactive} onOpen={open} pending={pending} />
-    <EnvSection projectId={project.id} />
-    <DirectorySection projectId={project.id} interactive={interactive} onOpen={open} pending={pending} />
+    {tabs.length > 1 && <div className="segmented dock-tabs" role="tablist" aria-label="内容">
+      {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} aria-pressed={tab === id}
+        onClick={() => choose(id)}>{label}{id === 'tasks' && openCount ? <span className="num dock-tab-count">{openCount}</span> : null}</button>)}
+    </div>}
+    {tab === 'tasks' && <TaskSection projectId={project.id} interactive={interactive} total={openCount} />}
+    {tab === 'services' && <>
+      <ServiceSection projectId={project.id} defs={defs} interactive={interactive} onOpen={open} pending={pending} />
+      <EnvSection targets={targets} />
+    </>}
+    {tab === 'links' && <LinkSection items={links.data?.items} error={links.error && errorText(links.error)} interactive={interactive} />}
     {interactive && <button type="button" className="btn btn-sm btn-secondary dock-open-main" disabled={pending.main}
       onClick={() => void run('main', () => api.dock.openInMain({ projectId: project.id }))}>
       {pending.main ? <Spinner /> : <Icon name="arrowLeft" size={14} />}在 reiPanel 中打开</button>}
   </>;
 }
 
-function TaskSection({ projectId, interactive }: { projectId: string; interactive: boolean }) {
+function TaskSection({ projectId, interactive, total: counted }: { projectId: string; interactive: boolean; total: number | undefined }) {
   const subscribe = [(l: () => void) => api.tasks.subscribe(l), (l: () => void) => api.projects.subscribe(l)];
   const tasks = useLive(() => api.tasks.list({ view: { kind: 'project', projectId }, status: 'open', limit: TASK_PREVIEW }), subscribe, [projectId]);
-  const overview = useLive(() => api.projects.getOverview({ id: projectId }), subscribe, [projectId]);
   const { run, pending } = useAction();
   useClock();
   const zone = currentZone(), today = todayIn(zone);
   const items = tasks.data?.items ?? [];
-  const total = overview.data?.tasks.open ?? items.length;
+  const total = counted ?? items.length;
   return <section className="dock-section" aria-label="待办">
-    <h3 className="dock-section-title">待办<span className="num">{total}</span></h3>
     {tasks.error && <p className="dock-error">{errorText(tasks.error)}</p>}
     {tasks.data && !items.length && <p className="dock-empty">没有未完成的待办</p>}
     <ul className="dock-list">
@@ -61,9 +93,10 @@ function TaskSection({ projectId, interactive }: { projectId: string; interactiv
 
 type Opener = (target: DockDirectoryTarget, key: string) => void;
 
-function ServiceSection({ projectId, interactive, onOpen, pending: openPending }: { projectId: string; interactive: boolean; onOpen: Opener; pending: Record<string, boolean> }) {
-  const defs = useLive(() => api.services.list({ projectId }),
-    [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
+type Loaded<T> = { data?: T; error?: Parameters<typeof errorText>[0] };
+
+function ServiceSection({ projectId, defs, interactive, onOpen, pending: openPending }: { projectId: string; defs: Loaded<ServiceDefinition[]>;
+  interactive: boolean; onOpen: Opener; pending: Record<string, boolean> }) {
   const runtime = useRuntime(projectId);
   const { run, pending } = useAction();
   // Port checks run while the card is on screen (SERVICE KTD7 counts the dock as a visible window).
@@ -75,7 +108,6 @@ function ServiceSection({ projectId, interactive, onOpen, pending: openPending }
   const list = defs.data ?? [];
   if (defs.data && !list.length) return null;
   return <section className="dock-section" aria-label="服务">
-    <h3 className="dock-section-title">服务</h3>
     {defs.error && <p className="dock-error">{errorText(defs.error)}</p>}
     <ul className="dock-list">
       {list.map(def => {
@@ -116,8 +148,7 @@ function ServiceSection({ projectId, interactive, onOpen, pending: openPending }
 }
 
 /** PROJECT-R40: read-only; applying stays on the env page, where conflicts and overwrites can be confirmed. */
-function EnvSection({ projectId }: { projectId: string }) {
-  const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
+function EnvSection({ targets }: { targets: Loaded<EnvTarget[]> }) {
   const list = targets.data ?? [];
   if (targets.data && !list.length) return null;
   return <section className="dock-section" aria-label="env">
@@ -143,19 +174,35 @@ function EnvRow({ target }: { target: EnvTarget }) {
   </li>;
 }
 
-function DirectorySection({ projectId, interactive, onOpen, pending }: { projectId: string; interactive: boolean; onOpen: Opener; pending: Record<string, boolean> }) {
+/** PROJECT-R38: the project home sits in the card header as a folder button. */
+export function DockDirectoryButton({ projectId }: { projectId: string }) {
   const home = useLive(() => api.projectDirectory.get({ id: projectId }), [(l) => api.projects.subscribe(l)], [projectId]);
+  const { run, pending } = useAction();
   const dir = home.data;
   if (!dir || dir.state === 'none' || !dir.directory) return null;
-  return <section className="dock-section" aria-label="项目目录">
-    <h3 className="dock-section-title">目录</h3>
-    <div className="dock-row">
-      <Icon name="folder" size={14} className="muted" />
-      <span className="dock-row-title mono" title={dir.directory}>{directoryName(dir.directory)}</span>
-      {dir.state === 'missing'
-        ? <span className="dock-row-meta danger-text">主目录不存在</span>
-        : interactive && <button type="button" className="btn btn-xs btn-ghost" disabled={pending.home}
-          onClick={() => onOpen({ kind: 'project', projectId }, 'home')}>{pending.home && <Spinner />}在 Finder 中打开</button>}
-    </div>
+  const missing = dir.state === 'missing';
+  return <button type="button" className={`dock-icon-btn${missing ? ' danger-text' : ''}`} disabled={missing || pending.home}
+    aria-label={missing ? '主目录不存在' : `在 Finder 中打开 ${directoryName(dir.directory)}`} title={missing ? `主目录不存在：${dir.directory}` : dir.directory}
+    onClick={() => void run('home', () => api.dock.openDirectory({ kind: 'project', projectId }))}>
+    {pending.home ? <Spinner /> : <Icon name="folder" size={14} />}</button>;
+}
+
+/** PROJECT-R41: links open in the browser, text is copied; rows only act once the card is pinned. */
+function LinkSection({ items, error, interactive }: { items?: ProjectLink[]; error?: string | false; interactive: boolean }) {
+  const activate = useLinkActions();
+  return <section className="dock-section" aria-label="链接">
+    {error && <p className="dock-error">{error}</p>}
+    <ul className="dock-list">
+      {(items ?? []).map(item => {
+        const body = <>
+          <Icon name={item.kind === 'link' ? 'link' : 'copy'} size={14} className="muted" />
+          <span className="dock-row-title" title={item.kind === 'link' ? item.url : item.value}>{item.name}</span>
+          <span className={`dock-row-meta dock-link-meta${item.kind === 'text' ? ' mono' : ''}`}>{item.kind === 'link' ? linkLabel(item.url) : item.value}</span>
+        </>;
+        return <li key={item.id}>{interactive
+          ? <button type="button" className="dock-row dock-link" onClick={() => activate(item)}>{body}</button>
+          : <div className="dock-row">{body}</div>}</li>;
+      })}
+    </ul>
   </section>;
 }

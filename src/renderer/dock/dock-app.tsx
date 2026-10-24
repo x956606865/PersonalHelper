@@ -6,7 +6,7 @@ import { useLive } from '../lib/live';
 import { applyTheme, readTheme, THEME_KEY } from '../app';
 import { Icon } from '../components/icon';
 import { ToastHost } from '../components/ui';
-import { DockCard } from './dock-card';
+import { DockCard, DockDirectoryButton } from './dock-card';
 import { serviceStatus, useRuntime } from '../pages/services';
 import './dock.css';
 
@@ -69,7 +69,8 @@ function Dock() {
       <header className="dock-card-head">
         <h2 className="dock-card-title" title={shown.name}>{shown.name}</h2>
         {pinned
-          ? <button type="button" className="dock-icon-btn" aria-label="收起" title="收起" onClick={() => { setPinned(undefined); setHovered(undefined); }}><Icon name="x" size={14} /></button>
+          ? <span className="dock-card-actions"><DockDirectoryButton projectId={shown.id} />
+            <button type="button" className="dock-icon-btn" aria-label="收起" title="收起" onClick={() => { setPinned(undefined); setHovered(undefined); }}><Icon name="x" size={14} /></button></span>
           : <span className="dock-hint">点击固定后可操作</span>}
       </header>
       <DockCard key={shown.id} project={shown} interactive={Boolean(pinned)} />

@@ -41,6 +41,7 @@ function sqliteClient(t: TestContext) {
       subscribe: (fn) => { taskListeners.add(fn); return () => { taskListeners.delete(fn); }; } },
     projects: { getOverview: async (x) => store.getProjectOverview(x), create: async (x) => store.createProject(x), get: async (x) => store.getProject(x), list: async (x) => store.listProjects(x),
       update: async (x) => store.updateProject(x), setArchived: async (x) => store.setProjectArchived(x),
+      getLinks: async (x) => store.readProjectLinks(x), setLinks: async (x) => store.storeProjectLinks(x),
       subscribe: (fn) => { const wrapped = (e: OrganizationEvent) => { if (e.type === 'project.changed') fn(e); };
         organizationListeners.add(wrapped); return () => { organizationListeners.delete(wrapped); }; } },
     taskLists: { create: async (x) => store.createList(x), get: async (x) => store.getList(x), list: async (x) => store.listLists(x),
@@ -157,6 +158,20 @@ for (const engine of ['Mock', 'SQLite'] as const) {
     assert.equal(code(await c.tasks.list({ view: { kind: 'project', projectId: id(1) }, includeArchived: true, cursor: tasks.nextCursor })), 'VALIDATION_ERROR');
     const more = take(await c.tasks.list({ view: { kind: 'project', projectId: id(1) }, cursor: tasks.nextCursor }));
     assert.deepEqual(more.items.map((task) => task.id), [id(22), id(21)]);
+  });
+  test(engine + ': project links save as one ordered list under the project revision and reject unsafe URLs', async (t) => {
+    const c = make(t); await seed(c);
+    assert.deepEqual(take(await c.projects.getLinks({ id: id(1) })), { projectId: id(1), items: [] });
+    const items = [{ id: id(31), kind: 'link' as const, name: 'Jira', url: 'https://example.atlassian.net/browse/RP' },
+      { id: id(32), kind: 'text' as const, name: '工单前缀', value: 'RP-' }];
+    const saved = take(await c.projects.setLinks({ id: id(1), expectedRevision: 1, items }));
+    assert.equal(saved.revision, 2);
+    assert.deepEqual(take(await c.projects.getLinks({ id: id(1) })).items, items);
+    assert.equal(take(await c.projects.setLinks({ id: id(1), expectedRevision: 2, items })).revision, 2);
+    assert.equal(code(await c.projects.setLinks({ id: id(1), expectedRevision: 1, items: [] })), 'PROJECT_CONFLICT');
+    assert.equal(code(await c.projects.setLinks({ id: id(1), expectedRevision: 2,
+      items: [{ id: id(33), kind: 'link', name: 'x', url: 'javascript:alert(1)' }] })), 'VALIDATION_ERROR');
+    assert.deepEqual(take(await c.projects.getLinks({ id: id(1) })).items, items);
   });
   test(engine + ': no-op operations emit no events, inputs/results are detached and unsubscribing is effective', async (t) => {
     const c = make(t); await seed(c);

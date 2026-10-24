@@ -17,8 +17,9 @@ import releases from './schema/0014-releases.sql';
 import gitRepositories from './schema/0015-git-repositories.sql';
 import projectDirectory from './schema/0016-project-directory.sql';
 import serviceBackgroundEnv from './schema/0017-service-background-env.sql';
+import projectLinks from './schema/0018-project-links.sql';
 
-export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays, calendarEventRecurrence, todayOrdering, environments, services, releases, gitRepositories, projectDirectory, serviceBackgroundEnv];
+export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays, calendarEventRecurrence, todayOrdering, environments, services, releases, gitRepositories, projectDirectory, serviceBackgroundEnv, projectLinks];
 const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
 
 /** Initial DDL, its checksum, and the version marker commit together. Never resets existing data. */

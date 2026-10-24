@@ -14,7 +14,7 @@ test('schema 17 keeps existing services as foreground and enforces the backgroun
     db.prepare(`INSERT INTO services(id,project_id,name,start_command,stop_command,directory,ports_json,position,revision)
       VALUES(?,?,'API','npm run dev',NULL,'/work/api','[3000]',0,1)`).run(id(2), id(1));
     const before = db.prepare('SELECT * FROM services').all();
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 17));
     assert.equal(db.pragma('user_version', { simple: true }), 17);
     assert.deepEqual(db.prepare('SELECT * FROM services').all(),
       before.map(row => ({ ...(row as object), kind: 'foreground', status_command: null, env_json: '{"variables":[],"path":[]}' })));
