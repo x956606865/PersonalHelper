@@ -17,6 +17,13 @@
 
 安装注意事项见 README 和 `docs/engineering/storage-spike.md`。
 
+## anser 2.3.5（服务日志 ANSI 颜色）
+
+- 文档：https://github.com/IonicaBizau/anser（Context7 `/ionicabizau/anser`）。devDependency，随渲染层一起打包。
+- 用 `Anser.ansiToJson(text, { use_classes: true, remove_empty: true })` 得到分段数据，再用 React 渲染，不用 `ansiToHtml`：页面 CSP 是 `style-src 'self'`，HTML 字符串里的 `style` 属性会被拦截。
+- 类名模式下 `fg`/`bg` 是 `ansi-red`、`ansi-bright-green`、`ansi-palette-208`、`ansi-truecolor`（实际颜色在 `fg_truecolor`）。类型声明写的是 `string`，没有颜色时运行时是 `null`。
+- 封装在 `src/renderer/lib/log-format.ts`。
+
 ## Google 日历 iCal（作品发售）
 
 见 `docs/engineering/releases-core.md`。

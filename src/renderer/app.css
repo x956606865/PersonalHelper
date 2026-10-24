@@ -386,6 +386,36 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 /* Off-screen rows skip layout and paint, so thousands of lines stay cheap while output streams in. */
 .log-line { white-space: pre-wrap; word-break: break-all; content-visibility: auto; contain-intrinsic-size: auto 20px; }
 .log-line.stderr { color: var(--destructive); }
+.log-line.level-warn, .log-line.level-error { margin-left: -8px; padding-left: 6px; border-left: 2px solid var(--warning); }
+.log-line.level-error { border-left-color: var(--destructive); }
+.log-line.json { padding-left: 16px; text-indent: -16px; }
+.log-line.level-warn.json, .log-line.level-error.json { padding-left: 22px; }
+.log-fold { width: 16px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted-foreground); text-indent: 0;
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: top; cursor: pointer; }
+.log-fold:hover { color: var(--foreground); }
+.log-msg { color: var(--foreground); }
+/* ANSI colours: mid lightness so the same hues read on both the light and dark log background. */
+.log-view { --ansi-red: oklch(0.62 0.2 27); --ansi-green: oklch(0.62 0.15 150); --ansi-yellow: oklch(0.68 0.14 85);
+  --ansi-blue: oklch(0.6 0.15 255); --ansi-magenta: oklch(0.62 0.18 330); --ansi-cyan: oklch(0.64 0.11 210);
+  --ansi-bright-red: oklch(0.68 0.2 27); --ansi-bright-green: oklch(0.7 0.16 150); --ansi-bright-yellow: oklch(0.76 0.15 90);
+  --ansi-bright-blue: oklch(0.68 0.14 255); --ansi-bright-magenta: oklch(0.7 0.17 330); --ansi-bright-cyan: oklch(0.72 0.11 210); }
+.ansi-black-fg, .ansi-bright-black-fg { color: var(--muted-foreground); }
+.ansi-white-fg, .ansi-bright-white-fg { color: var(--foreground); }
+.ansi-red-fg { color: var(--ansi-red); } .ansi-green-fg { color: var(--ansi-green); } .ansi-yellow-fg { color: var(--ansi-yellow); }
+.ansi-blue-fg { color: var(--ansi-blue); } .ansi-magenta-fg { color: var(--ansi-magenta); } .ansi-cyan-fg { color: var(--ansi-cyan); }
+.ansi-bright-red-fg { color: var(--ansi-bright-red); } .ansi-bright-green-fg { color: var(--ansi-bright-green); }
+.ansi-bright-yellow-fg { color: var(--ansi-bright-yellow); } .ansi-bright-blue-fg { color: var(--ansi-bright-blue); }
+.ansi-bright-magenta-fg { color: var(--ansi-bright-magenta); } .ansi-bright-cyan-fg { color: var(--ansi-bright-cyan); }
+.ansi-black-bg, .ansi-bright-black-bg { background: oklch(0.5 0 0 / 22%); }
+.ansi-white-bg, .ansi-bright-white-bg { background: oklch(0.85 0 0 / 30%); }
+.ansi-red-bg, .ansi-bright-red-bg { background: color-mix(in oklch, var(--ansi-red) 24%, transparent); }
+.ansi-green-bg, .ansi-bright-green-bg { background: color-mix(in oklch, var(--ansi-green) 24%, transparent); }
+.ansi-yellow-bg, .ansi-bright-yellow-bg { background: color-mix(in oklch, var(--ansi-yellow) 26%, transparent); }
+.ansi-blue-bg, .ansi-bright-blue-bg { background: color-mix(in oklch, var(--ansi-blue) 24%, transparent); }
+.ansi-magenta-bg, .ansi-bright-magenta-bg { background: color-mix(in oklch, var(--ansi-magenta) 24%, transparent); }
+.ansi-cyan-bg, .ansi-bright-cyan-bg { background: color-mix(in oklch, var(--ansi-cyan) 24%, transparent); }
+.ansi-bold { font-weight: 600; } .ansi-dim { opacity: 0.65; } .ansi-italic { font-style: italic; }
+.ansi-underline { text-decoration: underline; } .ansi-strikethrough { text-decoration: line-through; } .ansi-hidden { visibility: hidden; }
 
 /* Releases */
 .cal-chip.release { color: var(--primary); }

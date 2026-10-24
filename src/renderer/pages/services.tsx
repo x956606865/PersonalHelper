@@ -3,6 +3,8 @@ import { newTaskId } from '../../contracts/result';
 import type { Result } from '../../contracts/result';
 import type { ServiceAction, ServiceBackgroundState, ServiceDefinition, ServiceEnvironment, ServiceKind, ServiceLogEntry, ServicePortStatus, ServiceRunState, ServiceRuntime } from '../../contracts/services';
 import { api, errorText } from '../lib/bridge';
+import { ansiSpans, lineInfo } from '../lib/log-format';
+import type { LogLevel } from '../lib/log-format';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
@@ -277,13 +279,13 @@ function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefi
 }
 
 const MAX_LINES = 3000;
-// Colour codes are kept by the core; the view shows plain text.
-const plain = (text: string) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+const LEVELS: [LogLevel | null, string][] = [[null, '全部'], ['warn', '警告'], ['error', '错误']];
 
 function LogView({ serviceId, actionId }: { serviceId: string; actionId: string | null }) {
   const [log, setLog] = useState<{ runId: string | null; entries: ServiceLogEntry[]; truncated: boolean; failed?: string }>({ runId: null, entries: [], truncated: false });
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
+  const [level, setLevel] = useState<LogLevel | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -314,18 +316,26 @@ function LogView({ serviceId, actionId }: { serviceId: string; actionId: string 
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [log.entries]);
 
   const q = query.trim().toLowerCase();
-  const shown = useMemo(() => q ? log.entries.filter((e) => plain(e.text).toLowerCase().includes(q)) : log.entries, [log.entries, q]);
+  // "警告" keeps errors too: it means "warnings and worse".
+  const shown = useMemo(() => q || level ? log.entries.filter((e) => {
+    const info = lineInfo(e);
+    return (!level || info.level === 'error' || info.level === level) && (!q || info.plain.toLowerCase().includes(q));
+  }) : log.entries, [log.entries, q, level]);
+  const filtered = q !== '' || level !== null;
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
     <div className="field-row">
       <label className="search grow"><Icon name="search" size={14} /><input className="input" placeholder="在当前输出里查找" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="查找日志" /></label>
-      {log.entries.length > 0 && <span className="caption muted num" title={`最多显示最近 ${MAX_LINES} 行；每次运行在内存中最多保留 5000 行或 2 MB`}>{q ? `${shown.length} / ` : ''}{log.entries.length} 行{log.entries.length >= MAX_LINES ? `（最近 ${MAX_LINES} 行）` : ''}</span>}
+      <div className="segmented" role="group" aria-label="日志级别">
+        {LEVELS.map(([value, text]) => <button key={text} type="button" aria-pressed={level === value} onClick={() => setLevel(value)}>{text}</button>)}
+      </div>
+      {log.entries.length > 0 && <span className="caption muted num" title={`最多显示最近 ${MAX_LINES} 行；每次运行在内存中最多保留 5000 行或 2 MB`}>{filtered ? `${shown.length} / ` : ''}{log.entries.length} 行{log.entries.length >= MAX_LINES ? `（最近 ${MAX_LINES} 行）` : ''}</span>}
     </div>
     {log.failed && <Notice tone="error">{log.failed}</Notice>}
     {log.truncated && <p className="caption muted">较早的输出已丢弃，只显示最近的部分。</p>}
     <div ref={box} className="log-view" data-selectable onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
       {loading ? <span className="muted">读取中…</span>
         : !log.runId ? <span className="muted">尚无输出</span>
-        : shown.length === 0 ? <span className="muted">{q ? '没有匹配的行' : '还没有输出'}</span>
+        : shown.length === 0 ? <span className="muted">{filtered ? '没有匹配的行' : '还没有输出'}</span>
         : shown.map((e) => <LogLine key={e.seq} entry={e} />)}
     </div>
   </div>;
@@ -333,8 +343,22 @@ function LogView({ serviceId, actionId }: { serviceId: string; actionId: string 
 
 // Entries never change once received, so a new batch only renders its own rows.
 const LogLine = memo(function LogLine({ entry }: { entry: ServiceLogEntry }) {
-  return <div className={`log-line ${entry.stream}`}>{plain(entry.text) || ' '}
-    {entry.lineTruncated && <span className="badge badge-outline" style={{ marginLeft: 6 }}>已截断</span>}</div>;
+  const info = lineInfo(entry);
+  const [open, setOpen] = useState(false);
+  const cls = `log-line ${entry.stream}${info.level ? ` level-${info.level}` : ''}`;
+  const cut = entry.lineTruncated && <span className="badge badge-outline" style={{ marginLeft: 6 }}>已截断</span>;
+  if (info.json) {
+    const { msg, message, ...rest } = info.json;
+    const text = typeof msg === 'string' ? msg : typeof message === 'string' ? message : null;
+    return <div className={`${cls} json`}>
+      <button type="button" className="log-fold" aria-expanded={open} aria-label={open ? '收起' : '展开'} onClick={() => setOpen(!open)}>
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /></button>
+      {open ? JSON.stringify(info.json, null, 2)
+        : <>{text !== null && <span className="log-msg">{text} </span>}<span className="muted">{JSON.stringify(text === null ? info.json : rest)}</span></>}
+      {cut}</div>;
+  }
+  return <div className={cls}>{entry.text ? ansiSpans(entry.text).map((span, i) => span.className || span.style
+    ? <span key={i} className={span.className} style={span.style}>{span.text}</span> : span.text) : ' '}{cut}</div>;
 });
 
 function mergeBySeq(a: ServiceLogEntry[], b: ServiceLogEntry[]): ServiceLogEntry[] {
