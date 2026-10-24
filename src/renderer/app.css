@@ -281,7 +281,8 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .event-button:focus-visible { outline: 2px solid var(--ring); }
 
 /* Calendar */
-.cal-wrap { flex: 999 1 600px; min-width: 0; overflow-x: auto; }
+/* overflow-x makes overflow-y auto too; the grid's swap-in starts 4px low, which would flash a vertical scrollbar. */
+.cal-wrap { flex: 999 1 600px; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 .cal { min-width: 640px; background: var(--card); border-radius: var(--radius-xl); box-shadow: 0 0 0 1px var(--hairline); overflow: hidden; }
 .cal-head, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .cal-head { border-bottom: 1px solid var(--border); }
