@@ -2,17 +2,21 @@ import { stat } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { success } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
-import type { ServiceLogEntry, ServiceLogSnapshot, ServiceLogTarget, ServiceRunState, ServiceRuntime } from '../contracts/services';
+import type { ServiceBackgroundState, ServiceEnvironment, ServiceLogEntry, ServiceLogSnapshot, ServiceLogTarget, ServiceRunState, ServiceRuntime } from '../contracts/services';
 import type { ServiceDefinition } from '../contracts/services';
+import os from 'node:os';
+import path from 'node:path';
 import type { ServiceRunPlan, ServiceRunRecord } from '../contracts/services-wire';
 import { classifyRecordedRun, parseProcessSnapshot } from '../core/service-orphans';
 import { ServiceLineAssembler, ServiceLogBuffer } from '../core/service-log-buffer';
 import type { ServiceLogLine } from '../core/service-log-buffer';
-import { processGroupAlive, readProcessSnapshot, readStartMarker, signalProcessGroup, spawnShellCommand } from './service-shell';
+import { processGroupAlive, readLoginEnvironment, readProcessSnapshot, readStartMarker, signalProcessGroup, spawnShellCommand } from './service-shell';
 import type { ShellProcess } from './service-shell';
 
 // SERVICE-R23: stop command, then SIGTERM, then SIGKILL after 5 s; stop_failed if the group survives 2 s more.
-export const SERVICE_TIMINGS = { stopCommandMs: 5000, termMs: 5000, killMs: 2000, pollMs: 100, partialLineMs: 100 };
+export const SERVICE_TIMINGS = { stopCommandMs: 5000, termMs: 5000, killMs: 2000, pollMs: 100, partialLineMs: 100,
+  // SERVICE-R40: a background start hands off and exits; stop and status commands are short helpers.
+  backgroundStartMs: 60_000, backgroundStopMs: 30_000, statusCommandMs: 10_000 };
 export type ServiceTimings = typeof SERVICE_TIMINGS;
 
 export interface ServiceRunnerPorts {
@@ -35,7 +39,7 @@ export interface ServiceRunnerPorts {
 
 /** One spawned process group. The group, not the shell leader, defines when the run is over. */
 interface Owned {
-  runId: string; pid: number; startedAt: string; directory: string; stopCommand: string | null;
+  runId: string; pid: number; startedAt: string; directory: string; stopCommand: string | null; environment: ServiceEnvironment;
   leaderExit: { code: number | null; signal: string | null } | null;
   ended: Promise<void>;
   recorded: Promise<void>;
@@ -46,7 +50,20 @@ interface Track {
   buffer: ServiceLogBuffer | null;
   owned: Owned | null;
 }
-interface Slot { serviceId: string; projectId: string; main: Track; actions: Map<string, Track> }
+interface Slot { serviceId: string; projectId: string; main: Track; actions: Map<string, Track>; background: Background | null }
+/**
+ * SERVICE-R38: what reiPanel knows about a background service. Nothing here is owned: the daemon its start command left
+ * behind is never recorded, signalled or stopped at quit (SERVICE-R40).
+ */
+interface Background {
+  phase: ServiceBackgroundState['phase']; last: ServiceBackgroundState['last'];
+  /** Outcome of the latest status command; ports, when configured, take precedence in the host. */
+  check: { running: boolean | null; checkedAt: string } | null;
+  checking: Promise<void> | null;
+}
+type BackgroundCommand = 'start' | 'stop' | 'status';
+/** The parts of a definition a background command needs. */
+interface BackgroundTarget { serviceId: string; projectId: string; directory: string; environment: ServiceEnvironment }
 /** A group recorded by an earlier session that still passed the KTD6 identity check at startup. */
 interface Orphan { record: ServiceRunRecord; projectId: string; directory: string; stopping: boolean }
 type Failure = Extract<ServiceRunState, { state: 'start_failed' }>['reason'];
@@ -63,10 +80,13 @@ const within = (promise: Promise<void>, ms: number) => Promise.race([promise.the
 const live = (track: Track) => track.owned !== null;
 const key = (serviceId: string, actionId: string | null) => `${serviceId}:${actionId ?? 'service'}`;
 const actionKey = (serviceId: string) => `${serviceId}:action`;
+const targetOf = (definition: ServiceDefinition): BackgroundTarget =>
+  ({ serviceId: definition.id, projectId: definition.projectId, directory: definition.directory, environment: definition.environment });
 const newTrack = (serviceId: string, actionId: string | null): Track =>
   ({ target: { serviceId, actionId }, state: { state: 'idle' }, buffer: null, owned: null });
 
 export class ServiceRunner {
+  private readonly loginEnvironments = new Map<string, Promise<NodeJS.ProcessEnv>>();
   private readonly slots = new Map<string, Slot>();
   /** Start/stop in flight per service, and per service for its (single) running action. */
   private readonly busy = new Map<string, Promise<unknown>>();
@@ -84,7 +104,13 @@ export class ServiceRunner {
     return { serviceId, projectId: slot?.projectId ?? orphans[0]?.projectId ?? projectId, run: slot?.main.state ?? { state: 'idle' },
       actions: slot ? [...slot.actions].flatMap(([actionId, { state: run }]) => run.state === 'idle' ? [] : [{ actionId, run }]) : [],
       orphans: orphans.map(({ record }) => ({ runId: record.runId, actionId: record.actionId, pid: record.pid, startedAt: record.startedAt })),
-      ports: [] };
+      ports: [], background: null };
+  }
+
+  /** Phase, last command and status-command result; the host combines them with port checks. */
+  backgroundState(serviceId: string): Pick<Background, 'phase' | 'last' | 'check'> {
+    const background = this.slots.get(serviceId)?.background;
+    return { phase: background?.phase ?? 'idle', last: background?.last ?? null, check: background?.check ?? null };
   }
 
   logSnapshot(target: ServiceLogTarget): ServiceLogSnapshot | null {
@@ -209,7 +235,38 @@ export class ServiceRunner {
   }
 
   stop(serviceId: string): Promise<Result<ServiceRuntime>> {
-    return this.halting(serviceId, null, true);
+    const slot = this.slots.get(serviceId);
+    if (slot && live(slot.main)) return this.halting(serviceId, null, true);
+    return this.withBackground(serviceId, async (definition, target) => {
+      if (this.busy.has(key(serviceId, null))) return busy(serviceId, 'stopping', '服务正在启动或停止。');
+      return this.exclusive(key(serviceId, null), async () => {
+        const owner = this.slotFor(target);
+        await this.runBackground(owner, target, 'stop', definition.stopCommand!, false);
+        return success(this.runtime(serviceId, owner.projectId));
+      });
+    }, () => this.halting(serviceId, null, true));
+  }
+
+  /** SERVICE-R39: the explicit "查看状态" runs the status command with its output in the service log. */
+  checkStatus(serviceId: string): Promise<Result<ServiceRuntime>> {
+    return this.withBackground(serviceId, async (definition, target) => {
+      if (definition.statusCommand === null) return reject({ code: 'VALIDATION_ERROR', writeOutcome: 'not_committed', message: '请检查输入内容。',
+        issues: [{ field: 'statusCommand', message: '这个服务没有配置状态命令。' }] });
+      if (this.busy.has(key(serviceId, null))) return busy(serviceId, 'running', '服务正在启动或停止。');
+      const owner = this.slotFor(target);
+      await this.runBackground(owner, target, 'status', definition.statusCommand, false);
+      return success(this.runtime(serviceId, owner.projectId));
+    }, async () => reject({ code: 'VALIDATION_ERROR', writeOutcome: 'not_committed', message: '请检查输入内容。',
+      issues: [{ field: 'kind', message: '只有后台服务可以查看状态。' }] }));
+  }
+
+  /** Periodic status check for a background service without ports; output is discarded, and checks never overlap. */
+  async refreshStatus(definition: ServiceDefinition): Promise<void> {
+    if (definition.kind !== 'background' || definition.statusCommand === null || this.quitting) return;
+    const slot = this.slotFor(definition), background = this.background(slot);
+    if (background.checking || background.phase !== 'idle') return;
+    background.checking = this.quietStatus(slot, targetOf(definition), definition.statusCommand).finally(() => { background.checking = null; });
+    await background.checking;
   }
 
   /** SERVICE-R24: a built-in stop-then-start; a run that cannot be stopped is never doubled. */
@@ -222,6 +279,10 @@ export class ServiceRunner {
       if (slot && live(slot.main)) {
         await this.halt(slot.main, true);
         if (live(slot.main)) return success(this.runtime(serviceId, slot.projectId));
+      } else {
+        const definition = await this.ports.getService(serviceId);
+        if (definition.ok && definition.value.kind === 'background')
+          await this.runBackground(this.slotFor(definition.value), targetOf(definition.value), 'stop', definition.value.stopCommand!, false);
       }
       if (this.quitting) return busy(serviceId, 'quitting', '应用正在退出，不能启动服务。');
       return this.launch(serviceId, null);
@@ -277,10 +338,11 @@ export class ServiceRunner {
     if (this.quitting) return busy(serviceId, 'quitting', '应用正在退出，不能启动服务。');
     let slot = this.slots.get(serviceId);
     if (!slot) {
-      slot = { serviceId, projectId: plan.projectId, main: newTrack(serviceId, null), actions: new Map() };
+      slot = { serviceId, projectId: plan.projectId, main: newTrack(serviceId, null), actions: new Map(), background: null };
       this.slots.set(serviceId, slot);
     }
-    await this.spawn(this.track(slot, actionId), plan);
+    if (plan.kind === 'background' && actionId === null) await this.runBackground(slot, plan, 'start', plan.command, true);
+    else await this.spawn(this.track(slot, actionId), plan);
     return success(this.runtime(serviceId, slot.projectId));
   }
 
@@ -302,11 +364,11 @@ export class ServiceRunner {
     if (!directory) return this.fail(track, runId, 'directory_missing', `运行目录不存在：${plan.directory}`);
     const shell = this.ports.shell();
     if (!shell) return this.fail(track, runId, 'shell_unsupported', '只支持 zsh 或 bash 作为登录 shell。');
-    const child = spawnShellCommand(shell, plan.command, plan.directory, this.ports.environment(shell));
+    const child = spawnShellCommand(shell, plan.command, plan.directory, await this.commandEnvironment(shell, plan.environment, plan.directory));
     const spawned = await new Promise<boolean>(resolve => { child.once('spawn', () => resolve(true)); child.once('error', () => resolve(false)); });
     if (!spawned || child.pid === undefined) return this.fail(track, runId, 'spawn_failed', '无法启动 shell。');
     const startedAt = this.ports.now(), pid = child.pid;
-    const owned = this.own(track, child, { runId, pid, startedAt, directory: plan.directory, stopCommand: plan.stopCommand });
+    const owned = this.own(track, child, { runId, pid, startedAt, directory: plan.directory, stopCommand: plan.stopCommand, environment: plan.environment });
     track.state = { state: 'running', runId, pid, startedAt };
     this.changed(track);
     let settle!: () => void;
@@ -387,7 +449,7 @@ export class ServiceRunner {
     this.changed(track);
     await owned.recorded;
     if (useStopCommand && owned.stopCommand !== null && track.owned === owned)
-      await this.runHelper(owned.stopCommand, owned.directory, { track, runId: owned.runId });
+      await this.runHelper(owned.stopCommand, owned.directory, { track, runId: owned.runId }, owned.environment);
     if (!await within(owned.ended, 0)) {
       signalProcessGroup(pid, 'SIGTERM');
       if (!await within(owned.ended, this.timings.termMs)) {
@@ -403,13 +465,112 @@ export class ServiceRunner {
     while (track.owned === owned) await delay(this.timings.pollMs / 4);
   }
 
+  private slotFor(target: { serviceId?: string; id?: string; projectId: string }): Slot {
+    const serviceId = target.serviceId ?? target.id!;
+    let slot = this.slots.get(serviceId);
+    if (!slot) { slot = { serviceId, projectId: target.projectId, main: newTrack(serviceId, null), actions: new Map(), background: null }; this.slots.set(serviceId, slot); }
+    return slot;
+  }
+
+  private background(slot: Slot): Background {
+    return slot.background ??= { phase: 'idle', last: null, check: null, checking: null };
+  }
+
+  /** Reads the definition (no archive check: archived services can still be stopped) and branches on its kind. */
+  private async withBackground(serviceId: string, background: (definition: ServiceDefinition, target: BackgroundTarget) => Promise<Result<ServiceRuntime>>,
+    foreground: () => Promise<Result<ServiceRuntime>>): Promise<Result<ServiceRuntime>> {
+    const definition = await this.ports.getService(serviceId);
+    if (!definition.ok) return definition;
+    if (definition.value.kind !== 'background') return foreground();
+    return background(definition.value, targetOf(definition.value));
+  }
+
+  /**
+   * SERVICE-R40: runs a background start, stop or status command. Output goes to the service log (a start begins a new log);
+   * nothing is recorded as owned. After a start the group is left alone, since the daemon lives in it; stop and status
+   * helpers are cleaned up like any helper. A start that does not exit in time is reported, not killed.
+   */
+  private async runBackground(slot: Slot, target: BackgroundTarget, command: BackgroundCommand, text: string, newLog: boolean): Promise<void> {
+    const background = this.background(slot), track = slot.main;
+    background.phase = command === 'start' ? 'starting' : command === 'stop' ? 'stopping' : 'checking';
+    let runId: string;
+    if (newLog || !track.buffer) { runId = this.ports.newId(); track.buffer = new ServiceLogBuffer(runId); this.ports.onLog(track.target, runId, [], true); }
+    else runId = track.buffer.runId;
+    this.emit(track, runId, [{ stream: 'stdout', text: `$ ${text.split('\n')[0]}`, lineTruncated: false }]);
+    this.changed(track);
+    const finish = (exitCode: number | null, timedOut: boolean, note?: string) => {
+      if (note) this.emit(track, runId, [{ stream: 'stderr', text: note, lineTruncated: false }]);
+      background.last = { command, exitCode, timedOut, endedAt: this.ports.now() };
+      if (command === 'status') background.check = { running: timedOut ? null : exitCode === 0, checkedAt: this.ports.now() };
+      background.phase = 'idle';
+      this.changed(track);
+    };
+    if (!await stat(target.directory).then(info => info.isDirectory(), () => false)) return finish(null, false, `运行目录不存在：${target.directory}`);
+    const shell = this.ports.shell(); if (!shell) return finish(null, false, '只支持 zsh 或 bash 作为登录 shell。');
+    const child = spawnShellCommand(shell, text, target.directory, await this.commandEnvironment(shell, target.environment, target.directory));
+    const spawned = await new Promise<boolean>(resolve => { child.once('spawn', () => resolve(true)); child.once('error', () => resolve(false)); });
+    if (!spawned || child.pid === undefined) return finish(null, false, '无法启动 shell。');
+    const pid = child.pid;
+    this.pipe(track, runId, child);
+    const limit = command === 'start' ? this.timings.backgroundStartMs : command === 'stop' ? this.timings.backgroundStopMs : this.timings.statusCommandMs;
+    const exit = await new Promise<{ code: number | null } | null>(resolve => {
+      const timer = setTimeout(() => resolve(null), limit);
+      child.once('exit', code => { clearTimeout(timer); resolve({ code }); });
+    });
+    if (command !== 'start') signalProcessGroup(pid, 'SIGKILL');
+    if (exit) return finish(exit.code, false);
+    finish(null, true, command === 'start'
+      ? `启动命令 ${Math.round(limit / 1000)} 秒内没有结束，可能是一直在前台运行的命令；如果是，请把服务类型改为“前台”。`
+      : `${command === 'stop' ? '停止' : '状态'}命令 ${Math.round(limit / 1000)} 秒内没有结束，已终止。`);
+  }
+
+  /** Same as a status command run, but its output is discarded and the log is untouched. */
+  private async quietStatus(slot: Slot, target: BackgroundTarget, text: string): Promise<void> {
+    const background = this.background(slot);
+    const shell = this.ports.shell();
+    const ok = shell && await stat(target.directory).then(info => info.isDirectory(), () => false);
+    if (!shell || !ok) { background.check = { running: null, checkedAt: this.ports.now() }; this.changed(slot.main); return; }
+    const child = spawnShellCommand(shell, text, target.directory, await this.commandEnvironment(shell, target.environment, target.directory));
+    child.stdout.resume(); child.stderr.resume();
+    const exit = await new Promise<{ code: number | null } | null>(resolve => {
+      const timer = setTimeout(() => resolve(null), this.timings.statusCommandMs);
+      child.once('error', () => { clearTimeout(timer); resolve(null); });
+      child.once('exit', code => { clearTimeout(timer); resolve({ code }); });
+    });
+    if (child.pid !== undefined) signalProcessGroup(child.pid, 'SIGKILL');
+    const running = exit ? exit.code === 0 : null;
+    const changed = background.check?.running !== running;
+    background.check = { running, checkedAt: this.ports.now() };
+    if (changed) this.changed(slot.main);
+  }
+
+  /** SERVICE-R41: the login environment plus the service's own variables; `path` entries go in front of PATH. */
+  private async commandEnvironment(shell: string, environment: ServiceEnvironment, directory: string): Promise<NodeJS.ProcessEnv> {
+    const base = await this.loginEnvironment(shell);
+    if (!environment.variables.length && !environment.path.length) return base;
+    const env: NodeJS.ProcessEnv = { ...base };
+    for (const { name, value } of environment.variables) env[name] = value;
+    const home = base.HOME ?? os.homedir();
+    const extra = environment.path.map(entry => entry === '~' ? home : entry.startsWith('~/') ? path.join(home, entry.slice(2)) : path.resolve(directory, entry));
+    env.PATH = [...extra, ...(base.PATH ? [base.PATH] : [])].join(':');
+    return env;
+  }
+
+  /** Read once per shell (like Git KTD2); editing `.zshrc` takes effect after restarting the app. */
+  private loginEnvironment(shell: string): Promise<NodeJS.ProcessEnv> {
+    let env = this.loginEnvironments.get(shell);
+    if (!env) { env = readLoginEnvironment(shell, this.ports.environment(shell)); this.loginEnvironments.set(shell, env); }
+    return env;
+  }
+
   /**
    * Runs a stop command as an unrecorded helper; its output joins the run's log when there is one.
    * Its group is killed after it exits or times out, so nothing it leaves behind outlives this call.
    */
-  private async runHelper(command: string, directory: string, log: { track: Track; runId: string } | null): Promise<void> {
+  private async runHelper(command: string, directory: string, log: { track: Track; runId: string } | null,
+    environment: ServiceEnvironment = { variables: [], path: [] }): Promise<void> {
     const shell = this.ports.shell(); if (!shell) return;
-    const child = spawnShellCommand(shell, command, directory, this.ports.environment(shell));
+    const child = spawnShellCommand(shell, command, directory, await this.commandEnvironment(shell, environment, directory));
     const spawned = await new Promise<boolean>(resolve => { child.once('spawn', () => resolve(true)); child.once('error', () => resolve(false)); });
     if (!spawned || child.pid === undefined) return;
     const helperPid = child.pid;

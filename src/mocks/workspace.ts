@@ -75,7 +75,7 @@ export interface WorkspaceClient { taskNotes: TaskNotesClient; tasks: TasksClien
   todayOrdering: TodayOrderingClient; env: EnvClient; services: ServicesClient; releases: ReleasesClient; git: GitClient }
 export interface MockWorkspaceOptions {
   env?: Omit<MockEnvOptions, 'getProject'>;
-  services?: Omit<MockServicesOptions, 'getProject'>;
+  services?: Omit<MockServicesOptions, 'getProject' | 'projectDirectory'>;
   git?: Omit<MockGitOptions, 'getProject' | 'projectDirectory'>;
   /** Directory dialog answers in order (null cancels); `missing` paths read back as gone (PROJECT-R34). */
   projectDirectory?: { directories?: readonly (string | null)[]; missing?: readonly string[]; initial?: Readonly<Record<string, string>> };
@@ -647,7 +647,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     projectDirectory: projectDirectoryClient,
     git: createMockGitWorkspace({ now, ...options.git, getProject: id => findProject(id), projectDirectory: existingDirectory }).createClient(),
     env: createMockEnvWorkspace({ ...options.env, getProject: id => findProject(id) }).createClient(),
-    services: createMockServicesWorkspace({ now, ...options.services, getProject: id => findProject(id) }).createClient(),
+    services: createMockServicesWorkspace({ now, ...options.services, getProject: id => findProject(id), projectDirectory: existingDirectory }).createClient(),
     holidays: holidays.client,
     todayOrdering: {
       reorder: (input) => call(reorderTodayTasksSchema, input, true, (value, events) => {

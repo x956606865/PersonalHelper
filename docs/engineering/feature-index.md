@@ -82,7 +82,7 @@ F-E01—F-E05 已交付 Env 0.1.0、schema 12、共享 Mock、真实文件协调
 
 需求来源：[服务](../modules/services.md)。
 
-2026-10-21 已确认 SERVICE-R15—R37 及 PLATFORM-R15、R16，并按[实施计划](../plans/2026-10-21-1058-feat-local-services-plan.md)交付 Services 0.1.0、schema 13、共享 Mock、真实进程管理、IPC 和可运行示例；验证与未验证项见[交付报告](services-core.md)。正式服务页面未实现。
+2026-10-21 已确认 SERVICE-R15—R37 及 PLATFORM-R15、R16，并按[实施计划](../plans/2026-10-21-1058-feat-local-services-plan.md)交付 Services 0.1.0、schema 13、共享 Mock、真实进程管理、IPC 和可运行示例；验证与未验证项见[交付报告](services-core.md)。2026-10-24 按 SERVICE-R38—R41 升级为 Services 0.2.0／schema 17（后台服务、服务环境变量、非交互执行），见[服务页优化](../../ai-wiki/mini-plans/MINI-2026-10-24-service-background-env.md)。正式服务页面未实现。
 
 | ID | 功能及对接重点 | 需求依据 | 计划文档 |
 | --- | --- | --- | --- |

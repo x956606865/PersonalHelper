@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { TaskStore } from '../src/core/task-store';
@@ -59,9 +60,11 @@ function setup(t: TestContext) {
     for (const pgid of pgids) assert.equal(processGroupAlive(pgid), false, `process group ${pgid} survived`);
   });
   let next = 10;
-  const service = (startCommand: string, extra: { stopCommand?: string; directory?: string; actions?: { name: string; command: string }[] } = {}) => {
+  const service = (startCommand: string, extra: { stopCommand?: string; directory?: string; actions?: { name: string; command: string }[];
+    kind?: 'foreground' | 'background'; statusCommand?: string; environment?: { variables: { name: string; value: string }[]; path: string[] } } = {}) => {
     const serviceId = id(next++);
     take(store.services.create({ id: serviceId, projectId: id(1), name: 'svc', startCommand, stopCommand: extra.stopCommand ?? null,
+      kind: extra.kind, statusCommand: extra.statusCommand ?? null, environment: extra.environment,
       directory: extra.directory ?? project, ports: [], actions: (extra.actions ?? []).map(action => ({ id: id(next++), ...action })) }));
     return take(store.services.list({ projectId: id(1) })).find(item => item.id === serviceId)!;
   };
@@ -80,7 +83,7 @@ test('default stop timings match SERVICE-R23 and the shell environment drops Ele
   for (const shell of ['/opt/homebrew/bin/fish', 'zsh', '']) assert.equal(resolveUserShell(shell), null);
 });
 
-test('commands run through the interactive login shell and report exit codes, output streams and start failures', async (t) => {
+test('commands run with the login shell environment and report exit codes, output streams and start failures', async (t) => {
   const { runner, service, state, logText, logs, setShell, directory } = setup(t);
   const tool = service('probe-tool; echo "中文输出"; echo oops >&2; printf partial; exit 3');
   const started = take(await runner.start(tool.id));
@@ -186,4 +189,32 @@ test('stopAll stops services, actions and stubborn groups within one deadline an
   assert.ok(logText(plain.id).includes('stdout:stop-command-ran'));
   const refused = error(await runner.start(plain.id));
   assert.ok(refused.code === 'SERVICE_BUSY' && 'reason' in refused && refused.reason === 'quitting');
+});
+
+test('background services hand off to a daemon that is never recorded or signalled, and commands get the service environment', async (t) => {
+  const { store, runner, service, state, logText, project } = setup(t);
+  // SERVICE-R41: variables and PATH entries (relative to the service directory) reach every command.
+  mkdirSync(path.join(project, 'tools'));
+  writeFileSync(path.join(project, 'tools', 'local-tool'), '#!/bin/sh\necho local-tool-ok\n'); chmodSync(path.join(project, 'tools', 'local-tool'), 0o755);
+  const marker = `reipanel-bg-${randomUUID()}`;
+  // The bracket keeps pgrep/pkill from matching the shell that runs them, whose command line contains the pattern.
+  const pattern = `[${marker[0]}]${marker.slice(1)}`;
+  const daemon = service(`sh -c 'exec -a ${marker} sleep 300' >/dev/null 2>&1 & echo "started $GREETING"; local-tool`, {
+    kind: 'background', stopCommand: `pkill -f '${pattern}'`, statusCommand: `pgrep -f '${pattern}' >/dev/null`,
+    environment: { variables: [{ name: 'GREETING', value: 'hello' }], path: ['./tools'] } });
+  t.after(() => { try { execFileSync('pkill', ['-f', pattern]); } catch { /* already gone */ } });
+
+  take(await runner.start(daemon.id));
+  assert.equal(state(daemon.id).state, 'idle', 'a background service never has an owned run');
+  assert.deepEqual(runner.backgroundState(daemon.id).last && [runner.backgroundState(daemon.id).last!.command, runner.backgroundState(daemon.id).last!.exitCode], ['start', 0]);
+  assert.ok(logText(daemon.id).includes('stdout:started hello'));
+  assert.ok(logText(daemon.id).includes('stdout:local-tool-ok'));
+  assert.deepEqual(take(store.services.listRuns({})), [], 'SERVICE-R38: nothing is recorded, so no orphan after a crash');
+  assert.deepEqual(runner.liveRuns(), [], 'SERVICE-R40: quitting does not ask about or stop it');
+
+  take(await runner.checkStatus(daemon.id));
+  assert.equal(runner.backgroundState(daemon.id).check?.running, true);
+  take(await runner.stop(daemon.id));
+  take(await runner.checkStatus(daemon.id));
+  assert.equal(runner.backgroundState(daemon.id).check?.running, false, 'the stop command ended the daemon');
 });

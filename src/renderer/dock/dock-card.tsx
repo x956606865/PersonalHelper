@@ -7,7 +7,7 @@ import { currentZone, displayTaskDate, taskDateLabel, todayIn } from '../lib/tim
 import { Icon } from '../components/icon';
 import { CheckButton, Spinner, useAction } from '../components/ui';
 import { directoryName } from '../pages/project-directory';
-import { active as serviceActive, portStatus, runStatus, useRuntime } from '../pages/services';
+import { portStatus, serviceRunning, serviceStatus, useRuntime } from '../pages/services';
 import { appliedState, targetStatus, useEnvApplied } from '../pages/env';
 import type { EnvTarget } from '../../contracts/env';
 
@@ -80,9 +80,9 @@ function ServiceSection({ projectId, interactive, onOpen, pending: openPending }
     <ul className="dock-list">
       {list.map(def => {
         const rt = runtime.map.get(def.id);
-        const status = rt?.orphans.length ? { tone: 'warn', text: '上次运行遗留' } : rt ? runStatus(rt.run) : { tone: '', text: '…' };
-        const isActive = !!rt && serviceActive(rt.run);
-        const busy = pending[`start-${def.id}`] || pending[`stop-${def.id}`] || rt?.run.state === 'stopping';
+        const status = rt ? serviceStatus(rt) : { tone: '', text: '…' };
+        const isActive = !!rt && serviceRunning(rt);
+        const busy = pending[`start-${def.id}`] || pending[`stop-${def.id}`] || rt?.run.state === 'stopping' || (!!rt?.background && rt.background.phase !== 'idle');
         return <li key={def.id} className="dock-service">
           <div className="dock-row">
             <span className={`status-dot ${status.tone}`} />
@@ -105,7 +105,7 @@ function ServiceSection({ projectId, interactive, onOpen, pending: openPending }
           {def.ports.length > 0 && <div className="dock-ports">
             {def.ports.map(port => {
               const ps = rt?.ports.find(item => item.port === port);
-              const s = ps ? portStatus(ps, rt?.run.state === 'running') : { tone: '', text: '检查中' };
+              const s = ps ? portStatus(ps, !!rt && serviceRunning(rt)) : { tone: '', text: '检查中' };
               return <span key={port} className="dock-port" title={s.text}><span className={`status-dot ${s.tone}`} /><span className="mono">{port}</span></span>;
             })}
           </div>}

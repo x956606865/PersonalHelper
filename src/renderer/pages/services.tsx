@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { newTaskId } from '../../contracts/result';
 import type { Result } from '../../contracts/result';
-import type { ServiceAction, ServiceDefinition, ServiceLogEntry, ServicePortStatus, ServiceRunState, ServiceRuntime } from '../../contracts/services';
+import type { ServiceAction, ServiceBackgroundState, ServiceDefinition, ServiceEnvironment, ServiceKind, ServiceLogEntry, ServicePortStatus, ServiceRunState, ServiceRuntime } from '../../contracts/services';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
@@ -23,6 +23,30 @@ export function runStatus(run: ServiceRunState): { tone: Tone; text: string } {
     case 'start_failed': return { tone: 'bad', text: '启动失败' };
   }
 }
+
+/** SERVICE-R39: the command in flight first, then a failed last start/stop, then what the ports or status command say. */
+export function backgroundStatus(bg: ServiceBackgroundState): { tone: Tone; text: string } {
+  if (bg.phase !== 'idle') return { tone: 'warn', text: bg.phase === 'starting' ? '正在启动' : bg.phase === 'stopping' ? '正在停止' : '正在检查' };
+  const last = bg.last;
+  if (last && last.command !== 'status' && (last.timedOut || last.exitCode !== 0)) {
+    const what = last.command === 'start' ? '启动命令' : '停止命令';
+    return { tone: 'bad', text: last.timedOut ? `${what}未结束` : `${what}失败（退出码 ${last.exitCode ?? '未知'}）` };
+  }
+  switch (bg.status) {
+    case 'running': return { tone: 'ok', text: '运行中' };
+    case 'partial': return { tone: 'warn', text: '部分端口未监听' };
+    case 'stopped': return { tone: '', text: '未运行' };
+    case 'unknown': return { tone: '', text: bg.checkedAt ? '状态未知' : '检查中' };
+  }
+}
+/** One status line for any service, used by the list, the detail view and the dock. */
+export function serviceStatus(rt: ServiceRuntime): { tone: Tone; text: string } {
+  if (rt.orphans.length) return { tone: 'warn', text: '上次运行遗留' };
+  return rt.background ? backgroundStatus(rt.background) : runStatus(rt.run);
+}
+/** Whether the stop button applies: an owned foreground run, or a background service that looks up. */
+export const serviceRunning = (rt: ServiceRuntime) =>
+  rt.background ? rt.background.status === 'running' || rt.background.status === 'partial' : active(rt.run);
 
 const startFailure: Record<Extract<ServiceRunState, { state: 'start_failed' }>['reason'], string> = {
   directory_missing: '运行目录不存在了，请在编辑里重新选择目录。',
@@ -97,7 +121,7 @@ export function ServicesPanel({ projectId, archived }: { projectId: string; arch
       {defs.error && <LoadError message={errorText(defs.error)} onRetry={defs.reload} />}
       {list.map((d, i) => {
         const rt = runtime.map.get(d.id);
-        const st = rt?.orphans.length ? { tone: 'warn' as Tone, text: '上次运行遗留' } : rt ? runStatus(rt.run) : { tone: '' as Tone, text: '…' };
+        const st = rt ? serviceStatus(rt) : { tone: '' as Tone, text: '…' };
         return <div key={d.id} className="service-item">
           <button type="button" className="target-btn" aria-current={current?.id === d.id} onClick={() => setSelected(d.id)}>
             <span className="ellipsis" style={{ fontSize: 13, fontWeight: 500, maxWidth: '100%' }}>{d.name}</span>
@@ -111,7 +135,7 @@ export function ServicesPanel({ projectId, archived }: { projectId: string; arch
         </div>;
       })}
       <button type="button" className="btn btn-sm btn-secondary" style={{ marginTop: 8 }} onClick={() => setEditing('new')}><Icon name="plus" size={14} />新建服务</button>
-      <p className="caption muted" style={{ margin: '8px 4px 0' }}>命令用你的登录 shell（zsh／bash）运行，会读取 .zshrc。打开应用时不会自动启动任何服务。</p>
+      <p className="caption muted" style={{ margin: '8px 4px 0' }}>命令使用你登录 shell（zsh／bash）的环境，包括 .zshrc 里设置的 PATH；.zshrc 里的函数和别名不能直接用。打开应用时不会自动启动任何服务。</p>
     </aside>
     <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
       {!defs.data && !defs.error && <Skeleton rows={3} />}
@@ -131,13 +155,15 @@ function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefi
   const [confirm, setConfirm] = useState<{ kind: 'delete' } | { kind: 'release'; runId: string }>();
   const [logTab, setLogTab] = useState<string | null>(null);
   const r = rt?.run ?? { state: 'idle' as const };
-  const st = runStatus(r);
+  const bg = def.kind === 'background' ? rt?.background ?? null : null;
+  const st = rt ? serviceStatus(rt) : runStatus(r);
   const orphans = rt?.orphans ?? [];
   const isActive = active(r);
   const blocked = archived || orphans.length > 0;
+  const bgBusy = !!bg && bg.phase !== 'idle';
   const actionRuns = new Map((rt?.actions ?? []).map((a) => [a.actionId, a.run]));
   const actionBusy = [...actionRuns.values()].some(active);
-  const anyPending = pending.start || pending.stop || pending.restart;
+  const anyPending = pending.start || pending.stop || pending.restart || pending.status || bgBusy;
   const call = (key: string, action: () => Promise<Result<ServiceRuntime>>, success?: string) => run(key, action, { success, onFail: onReload });
   const svc = { serviceId: def.id };
   // Tabs only list actions that have output this session, plus the one just started.
@@ -152,9 +178,22 @@ function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefi
             <span className={`status-dot ${st.tone}`} />{st.text}
             {(r.state === 'running' || r.state === 'stopping' || r.state === 'stop_failed') && <span className="mono">· PID {r.pid} · {clock(r.startedAt)} 启动</span>}
             {(r.state === 'stopped' || r.state === 'exited') && <span>· {clock(r.endedAt)} 结束</span>}
+            {bg && <span>· 后台服务{bg.checkedAt ? ` · ${clock(bg.checkedAt)} 检查` : ''}</span>}
           </p>
         </div>
-        <div className="head-actions">
+        {bg ? <div className="head-actions">
+          <button type="button" className="btn btn-sm btn-primary" disabled={blocked || anyPending}
+            title={archived ? '项目已归档，不能启动' : bg.status === 'running' ? '已经在运行；仍可再次执行启动命令' : undefined}
+            onClick={() => void call('start', () => api.services.start(svc))}>{pending.start || bg.phase === 'starting' ? <Spinner /> : <Icon name="play" size={14} />}启动</button>
+          <button type="button" className="btn btn-sm btn-secondary" disabled={anyPending}
+            onClick={() => void call('stop', () => api.services.stop(svc))}>{pending.stop || bg.phase === 'stopping' ? <Spinner /> : <Icon name="square" size={14} />}停止</button>
+          <button type="button" className="btn btn-sm btn-secondary" disabled={anyPending || archived}
+            onClick={() => void call('restart', () => api.services.restart(svc))}>{pending.restart ? <Spinner /> : <Icon name="rotate" size={14} />}重启</button>
+          {def.statusCommand && <button type="button" className="btn btn-sm btn-ghost" disabled={anyPending}
+            onClick={() => void call('status', () => api.services.checkStatus(svc))}>{pending.status || bg.phase === 'checking' ? <Spinner /> : <Icon name="info" size={14} />}查看状态</button>}
+          <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="编辑服务" title="编辑" onClick={onEdit}><Icon name="pencil" size={14} /></button>
+          <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="删除服务" title="删除" onClick={() => setConfirm({ kind: 'delete' })}><Icon name="trash" size={14} /></button>
+        </div> : <div className="head-actions">
           {!isActive && <button type="button" className="btn btn-sm btn-primary" disabled={blocked || anyPending}
             title={archived ? '项目已归档，不能启动' : orphans.length ? '先处理上次运行遗留的进程' : undefined}
             onClick={() => void call('start', () => api.services.start(svc))}>{pending.start ? <Spinner /> : <Icon name="play" size={14} />}启动</button>}
@@ -164,7 +203,7 @@ function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefi
             onClick={() => void call('restart', () => api.services.restart(svc))}>{pending.restart ? <Spinner /> : <Icon name="rotate" size={14} />}重启</button>}
           <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="编辑服务" title="编辑" onClick={onEdit}><Icon name="pencil" size={14} /></button>
           <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="删除服务" title="删除" onClick={() => setConfirm({ kind: 'delete' })}><Icon name="trash" size={14} /></button>
-        </div>
+        </div>}
       </div>
 
       {archived && <Notice tone="info">项目已归档，服务不能启动；正在运行的仍可以停止。</Notice>}
@@ -179,13 +218,22 @@ function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefi
       </Notice>)}
       {r.state === 'start_failed' && <Notice tone="error">{startFailure[r.reason]}{r.message && <span className="mono" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>{r.message}</span>}</Notice>}
       {r.state === 'stop_failed' && <Notice tone="error">强制结束后仍有进程没有退出，可以再停止一次。</Notice>}
+      {bg?.last && bg.last.command !== 'status' && (bg.last.timedOut || bg.last.exitCode !== 0) && <Notice tone="error">
+        {bg.last.timedOut ? (bg.last.command === 'start' ? '启动命令 60 秒内没有结束。如果它是一直在前台运行的命令，请在编辑里把类型改为“前台”。' : '停止命令没有按时结束，已终止。')
+          : `${bg.last.command === 'start' ? '启动' : '停止'}命令以退出码 ${bg.last.exitCode ?? '未知'} 结束，输出见下方。`}</Notice>}
+      {bg && <p className="caption muted">后台服务由启动命令交给后台进程运行。reiPanel 只执行启动、停止和状态命令，不管理它留下的进程，退出 reiPanel 时也不会停止它。</p>}
 
       <dl className="props service-props">
         <dt>运行目录</dt><dd className="mono ellipsis" title={def.directory}>{def.directory}</dd>
         <dt>启动命令</dt><dd><pre className="cmd">{def.startCommand}</pre></dd>
         <dt>停止命令</dt><dd>{def.stopCommand ? <pre className="cmd">{def.stopCommand}</pre> : <span className="muted">未设置，直接发送停止信号</span>}</dd>
+        {def.kind === 'background' && <><dt>状态命令</dt><dd>{def.statusCommand ? <pre className="cmd">{def.statusCommand}</pre> : <span className="muted">未设置，按端口判断</span>}</dd></>}
+        {def.environment.variables.length > 0 && <><dt>环境变量</dt><dd className="field-row" style={{ gap: 6 }}>
+          {def.environment.variables.map((v) => <span key={v.name} className="badge badge-outline mono" title="值不在这里显示">{v.name}</span>)}</dd></>}
+        {def.environment.path.length > 0 && <><dt>PATH</dt><dd className="field-row" style={{ gap: 6 }}>
+          {def.environment.path.map((entry) => <span key={entry} className="badge badge-outline mono">{entry}</span>)}<span className="caption muted">加在前面</span></dd></>}
         <dt>端口</dt><dd>{def.ports.length === 0 ? <span className="muted">未设置</span> : <span className="field-row" style={{ gap: 6 }}>
-          {def.ports.map((p) => { const ps = rt?.ports.find((x) => x.port === p); const s = ps ? portStatus(ps, r.state === 'running') : { tone: '' as Tone, text: '检查中' };
+          {def.ports.map((p) => { const ps = rt?.ports.find((x) => x.port === p); const s = ps ? portStatus(ps, bg ? bg.status !== 'stopped' : r.state === 'running') : { tone: '' as Tone, text: '检查中' };
             return <span key={p} className="badge badge-outline port-badge"><span className={`status-dot ${s.tone}`} /><span className="mono">{p}</span>{s.text}</span>; })}
         </span>}</dd>
       </dl>
@@ -270,7 +318,7 @@ function LogView({ serviceId, actionId }: { serviceId: string; actionId: string 
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
     <div className="field-row">
       <label className="search grow"><Icon name="search" size={14} /><input className="input" placeholder="在当前输出里查找" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="查找日志" /></label>
-      {log.entries.length > 0 && <span className="caption muted num">{q ? `${shown.length} / ` : ''}{log.entries.length} 行</span>}
+      {log.entries.length > 0 && <span className="caption muted num" title={`最多显示最近 ${MAX_LINES} 行；每次运行在内存中最多保留 5000 行或 2 MB`}>{q ? `${shown.length} / ` : ''}{log.entries.length} 行{log.entries.length >= MAX_LINES ? `（最近 ${MAX_LINES} 行）` : ''}</span>}
     </div>
     {log.failed && <Notice tone="error">{log.failed}</Notice>}
     {log.truncated && <p className="caption muted">较早的输出已丢弃，只显示最近的部分。</p>}
@@ -278,10 +326,16 @@ function LogView({ serviceId, actionId }: { serviceId: string; actionId: string 
       {loading ? <span className="muted">读取中…</span>
         : !log.runId ? <span className="muted">尚无输出</span>
         : shown.length === 0 ? <span className="muted">{q ? '没有匹配的行' : '还没有输出'}</span>
-        : shown.map((e) => <div key={e.seq} className={`log-line ${e.stream}`}>{plain(e.text) || ' '}{e.lineTruncated && <span className="badge badge-outline" style={{ marginLeft: 6 }}>已截断</span>}</div>)}
+        : shown.map((e) => <LogLine key={e.seq} entry={e} />)}
     </div>
   </div>;
 }
+
+// Entries never change once received, so a new batch only renders its own rows.
+const LogLine = memo(function LogLine({ entry }: { entry: ServiceLogEntry }) {
+  return <div className={`log-line ${entry.stream}`}>{plain(entry.text) || ' '}
+    {entry.lineTruncated && <span className="badge badge-outline" style={{ marginLeft: 6 }}>已截断</span>}</div>;
+});
 
 function mergeBySeq(a: ServiceLogEntry[], b: ServiceLogEntry[]): ServiceLogEntry[] {
   const seen = new Map<number, ServiceLogEntry>();
@@ -301,6 +355,22 @@ function DeleteDialog({ def, running, onClose, onReload }: { def: ServiceDefinit
 }
 
 interface ActionDraft { id: string; name: string; command: string }
+interface VariableDraft { key: string; name: string; value: string }
+
+/** Mirrors `serviceEnvironmentSchema` so the dialog can point at the problem before saving. */
+function parseEnvironment(variables: VariableDraft[], pathText: string): ServiceEnvironment | string {
+  const filled = variables.filter((v) => v.name.trim() || v.value);
+  const names = filled.map((v) => v.name.trim());
+  const bad = names.find((n) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n));
+  if (bad !== undefined) return bad ? `变量名“${bad}”只能包含字母、数字和下划线，且不能以数字开头。` : '每个环境变量都需要名称。';
+  if (names.includes('PATH')) return '请在“加到 PATH 前面的目录”里添加 PATH 目录。';
+  if (names.some((n) => n.startsWith('ELECTRON_'))) return '不能设置 ELECTRON_ 开头的变量。';
+  if (new Set(names).size !== names.length) return '环境变量名不能重复。';
+  const path = pathText.split('\n').map((line) => line.trim()).filter(Boolean);
+  if (path.some((entry) => entry.includes(':'))) return 'PATH 目录不能包含冒号。';
+  if (path.length > 16) return '最多 16 个 PATH 目录。';
+  return { variables: filled.map((v) => ({ name: v.name.trim(), value: v.value })), path };
+}
 
 function parsePorts(text: string): number[] | string {
   const parts = text.split(/[\s,，]+/).filter(Boolean);
@@ -323,9 +393,21 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
   const [stop, setStop] = useState(def?.stopCommand ?? '');
   const [ports, setPorts] = useState(def?.ports.join(', ') ?? '');
   const [actions, setActions] = useState<ActionDraft[]>(def?.actions.map((a) => ({ ...a })) ?? []);
+  const [kind, setKind] = useState<ServiceKind>(def?.kind ?? 'foreground');
+  const [status, setStatus] = useState(def?.statusCommand ?? '');
+  const [variables, setVariables] = useState<VariableDraft[]>(def?.environment.variables.map((v) => ({ key: newTaskId(), ...v })) ?? []);
+  const [pathText, setPathText] = useState(def?.environment.path.join('\n') ?? '');
   const [dir, setDir] = useState<{ selectionId: string; displayPath: string }>();
   const [problem, setProblem] = useState<string>();
   const [creating, setCreating] = useState(false);
+  // PROJECT-R32: a new service runs in the project's home directory unless another one is chosen.
+  const [home, setHome] = useState<string>();
+  useEffect(() => {
+    if (def) return;
+    let gone = false;
+    void api.projectDirectory.get({ id: projectId }).then((r) => { if (!gone && r.ok && r.value.state === 'ok' && r.value.directory) setHome(r.value.directory); });
+    return () => { gone = true; };
+  }, [def, projectId]);
   const stale = def && openedRevision !== undefined && def.revision !== openedRevision;
 
   const choose = async () => {
@@ -337,19 +419,26 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
   const save = async () => {
     const parsed = parsePorts(ports);
     const cleanActions: ServiceAction[] = actions.filter((a) => a.name.trim() || a.command.trim()).map((a) => ({ id: a.id, name: a.name.trim(), command: a.command }));
-    const issue = !name.trim() ? '请填写服务名称。' : !start.trim() ? '请填写启动命令。' : !def && !dir ? '请选择运行目录。'
-      : typeof parsed === 'string' ? parsed : cleanActions.some((a) => !a.name || !a.command.trim()) ? '每个自定义操作都需要名称和命令。' : undefined;
+    const environment = parseEnvironment(variables, pathText);
+    const statusCommand = kind === 'background' && status.trim() ? status : null;
+    const issue = !name.trim() ? '请填写服务名称。' : !start.trim() ? '请填写启动命令。' : !def && !dir && !home ? '请选择运行目录。'
+      : typeof parsed === 'string' ? parsed : cleanActions.some((a) => !a.name || !a.command.trim()) ? '每个自定义操作都需要名称和命令。'
+      : kind === 'background' && !stop.trim() ? '后台服务需要停止命令。'
+      : kind === 'background' && !statusCommand && parsed.length === 0 ? '后台服务需要端口或状态命令，用来判断它是否在运行。'
+      : typeof environment === 'string' ? environment : undefined;
     setProblem(issue);
-    if (issue || typeof parsed === 'string') return;
+    if (issue || typeof parsed === 'string' || typeof environment === 'string') return;
     const stopCommand = stop.trim() ? stop : null;
 
     if (!def) {
       if (creating) return;
       setCreating(true);
-      const r = await api.services.create({ id, projectId, name: name.trim(), startCommand: start, stopCommand, directorySelectionId: dir!.selectionId, ports: parsed, actions: cleanActions });
+      const r = await api.services.create({ id, projectId, name: name.trim(), kind, startCommand: start, stopCommand, statusCommand,
+        directorySelectionId: dir?.selectionId ?? null, ports: parsed, environment, actions: cleanActions });
       setCreating(false);
       if (r.ok) { toast('success', '服务已创建'); onSaved(id); return; }
       if (r.error.code === 'SELECTION_EXPIRED') { setDir(undefined); setProblem('目录选择已失效，请重新选择运行目录。'); return; }
+      if (r.error.code === 'VALIDATION_ERROR' && !dir) { setHome(undefined); setProblem(errorText(r.error)); return; }
       // An unknown outcome is checked by id, never resent blindly.
       if (r.error.code === 'OUTCOME_UNKNOWN' || r.error.code === 'SERVICE_ALREADY_EXISTS') {
         const check = await api.services.list({ projectId });
@@ -362,6 +451,9 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
     if (name.trim() !== def.name) changes.name = name.trim();
     if (start !== def.startCommand) changes.startCommand = start;
     if (stopCommand !== def.stopCommand) changes.stopCommand = stopCommand;
+    if (kind !== def.kind) changes.kind = kind;
+    if (statusCommand !== def.statusCommand) changes.statusCommand = statusCommand;
+    if (JSON.stringify(environment) !== JSON.stringify(def.environment)) changes.environment = environment;
     if (dir) changes.directorySelectionId = dir.selectionId;
     if (parsed.join(',') !== def.ports.join(',')) changes.ports = parsed;
     if (JSON.stringify(cleanActions) !== JSON.stringify(def.actions)) changes.actions = cleanActions;
@@ -382,16 +474,40 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
         <input id="svc-name" className="input full" maxLength={80} placeholder="例如：前端开发服务器" value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="field"><span className="field-label">运行目录</span>
         <div className="field-row">
-          <span className="mono ellipsis grow" style={{ fontSize: 13, minWidth: 0 }} title={dir?.displayPath ?? def?.directory}>{dir?.displayPath ?? def?.directory ?? <span className="muted">还没有选择</span>}</span>
-          <button type="button" className="btn btn-sm btn-secondary" disabled={pending.choose} onClick={() => void choose()}>{pending.choose ? <Spinner /> : <Icon name="folder" size={14} />}{def || dir ? '更换' : '选择目录'}</button>
+          <span className="mono ellipsis grow" style={{ fontSize: 13, minWidth: 0 }} title={dir?.displayPath ?? def?.directory ?? home}>{dir?.displayPath ?? def?.directory ?? home ?? <span className="muted">还没有选择</span>}
+            {!def && !dir && home && <span className="caption muted" style={{ fontFamily: 'var(--font-sans)' }}>（项目目录）</span>}</span>
+          <button type="button" className="btn btn-sm btn-secondary" disabled={pending.choose} onClick={() => void choose()}>{pending.choose ? <Spinner /> : <Icon name="folder" size={14} />}{def || dir || home ? '更换' : '选择目录'}</button>
         </div></div>
+      <div className="field"><span className="field-label">类型</span>
+        <div className="segmented" role="group" aria-label="服务类型" style={{ alignSelf: 'flex-start' }}>
+          <button type="button" aria-pressed={kind === 'foreground'} disabled={running} onClick={() => setKind('foreground')}>前台</button>
+          <button type="button" aria-pressed={kind === 'background'} disabled={running} onClick={() => setKind('background')}>后台</button>
+        </div>
+        <span className="caption muted">{kind === 'foreground' ? '启动命令一直运行（如 npm run dev），由 reiPanel 管理进程，退出 reiPanel 时会停止。'
+          : '启动命令把服务交给后台进程后就结束（如 ./tunnels.sh start）。reiPanel 只执行启动、停止和状态命令，退出时不停止它。'}{running && '服务运行中，不能切换类型。'}</span></div>
       <div className="field"><label className="field-label" htmlFor="svc-start">启动命令</label>
         <textarea id="svc-start" className="textarea code-area cmd-input" placeholder="npm run dev" value={start} onChange={(e) => setStart(e.target.value)} spellCheck={false} /></div>
-      <div className="field"><label className="field-label" htmlFor="svc-stop">停止命令（可选）</label>
+      <div className="field"><label className="field-label" htmlFor="svc-stop">停止命令{kind === 'foreground' && '（可选）'}</label>
         <textarea id="svc-stop" className="textarea code-area cmd-input" placeholder="不填时直接发送停止信号；docker compose up -d 这类会脱离的命令需要填写" value={stop} onChange={(e) => setStop(e.target.value)} spellCheck={false} /></div>
-      <div className="field"><label className="field-label" htmlFor="svc-ports">端口（可选）</label>
+      {kind === 'background' && <div className="field"><label className="field-label" htmlFor="svc-status">状态命令（可选）</label>
+        <textarea id="svc-status" className="textarea code-area cmd-input" placeholder="./tunnels.sh status" value={status} onChange={(e) => setStatus(e.target.value)} spellCheck={false} />
+        <span className="caption muted">配置了端口时按端口判断是否在运行；没有端口时按这个命令的退出码判断（0 表示运行中）。“查看状态”会显示它的输出。</span></div>}
+      <div className="field"><label className="field-label" htmlFor="svc-ports">端口{kind === 'foreground' && '（可选）'}</label>
         <input id="svc-ports" className="input full mono" placeholder="3000, 5173" value={ports} onChange={(e) => setPorts(e.target.value)} />
         <span className="caption muted">只检查本机端口是否在监听。SSH 隧道填本地转发的端口。</span></div>
+      <div className="field"><span className="field-label">环境变量（可选）</span>
+        {variables.map((v, i) => <div key={v.key} className="field-row" style={{ flexWrap: 'nowrap' }}>
+          <input className="input mono" style={{ flex: '0 0 180px' }} aria-label="变量名" placeholder="NODE_ENV" value={v.name} spellCheck={false}
+            onChange={(e) => setVariables((list) => list.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+          <input className="input mono grow" style={{ minWidth: 0 }} aria-label="变量值" placeholder="development" value={v.value} spellCheck={false} autoComplete="off"
+            onChange={(e) => setVariables((list) => list.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} />
+          <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="删除这个变量" onClick={() => setVariables((list) => list.filter((_, j) => j !== i))}><Icon name="x" size={14} /></button>
+        </div>)}
+        <div><button type="button" className="btn btn-xs btn-ghost" disabled={variables.length >= 64} onClick={() => setVariables((list) => [...list, { key: newTaskId(), name: '', value: '' }])}><Icon name="plus" size={12} />添加变量</button></div>
+        <span className="caption muted">启动、停止、状态命令和自定义操作都会带上这些变量。值以明文保存在本机数据库里，密钥建议放在 env 文件中。</span></div>
+      <div className="field"><label className="field-label" htmlFor="svc-path">加到 PATH 前面的目录（可选）</label>
+        <textarea id="svc-path" className="textarea code-area cmd-input" placeholder={'./node_modules/.bin\n~/.local/bin'} value={pathText} onChange={(e) => setPathText(e.target.value)} spellCheck={false} />
+        <span className="caption muted">每行一个；相对路径按运行目录解析，~/ 表示主目录。</span></div>
       <div className="field"><span className="field-label">自定义操作</span>
         {actions.map((a, i) => <div key={a.id} className="field-row" style={{ flexWrap: 'nowrap' }}>
           <input className="input" style={{ flex: '0 0 140px' }} aria-label="操作名称" placeholder="名称" maxLength={80} value={a.name} onChange={(e) => setAction(i, { name: e.target.value })} />

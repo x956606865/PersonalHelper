@@ -15,6 +15,7 @@ export const servicesInputSchemas = {
   'services.start': services.serviceRefSchema,
   'services.stop': services.serviceRefSchema,
   'services.restart': services.serviceRefSchema,
+  'services.checkStatus': services.serviceRefSchema,
   'services.runAction': services.serviceActionRefSchema,
   'services.abortAction': services.serviceActionRefSchema,
   'services.stopOrphan': services.serviceOrphanRefSchema,
@@ -44,6 +45,7 @@ export const servicesOutputSchemas = {
   'services.start': services.serviceRuntimeSchema,
   'services.stop': services.serviceRuntimeSchema,
   'services.restart': services.serviceRuntimeSchema,
+  'services.checkStatus': services.serviceRuntimeSchema,
   'services.runAction': services.serviceRuntimeSchema,
   'services.abortAction': services.serviceRuntimeSchema,
   'services.stopOrphan': services.serviceRuntimeSchema,
@@ -118,7 +120,7 @@ export function parseServicesReply(operation: ServicesWireOperation, input: unkn
 function uniqueIds(ids: string[]): boolean { return new Set(ids).size === ids.length; }
 
 const mutations: readonly ServicesWireOperation[] = ['services.create', 'services.update', 'services.delete', 'services.reorder',
-  'services.start', 'services.stop', 'services.restart', 'services.runAction', 'services.abortAction',
+  'services.start', 'services.stop', 'services.restart', 'services.checkStatus', 'services.runAction', 'services.abortAction',
   'services.stopOrphan', 'services.releaseOrphan'];
 export const isServicesMutation = (operation: ServicesWireOperation): boolean => mutations.includes(operation);
 /** Process side effects may already have happened: callers re-read runtime instead of resending. */
@@ -131,19 +133,21 @@ export function interruptedServices(operation: ServicesWireOperation): Result<ne
 
 // Main resolves directory selections and spawns processes; the Worker only stores definitions and run identities.
 const coreDefinitionFields = { directory: services.serviceDirectorySchema };
-export const createServiceCoreSchema = services.createServiceSchema.omit({ directorySelectionId: true }).extend(coreDefinitionFields);
+export const createServiceCoreSchema = services.serviceBackgroundRules(services.createServiceFieldsSchema.extend(coreDefinitionFields));
 export const updateServiceCoreSchema = z.strictObject({
   id: taskIdSchema, expectedRevision: services.updateServiceSchema.shape.expectedRevision,
   changes: z.strictObject({
-    name: services.serviceNameSchema.optional(), startCommand: services.serviceCommandSchema.optional(),
-    stopCommand: services.serviceCommandSchema.nullable().optional(), directory: services.serviceDirectorySchema.optional(),
-    ports: services.servicePortsSchema.optional(), actions: services.serviceActionsSchema.optional(),
+    name: services.serviceNameSchema.optional(), kind: services.serviceKindSchema.optional(), startCommand: services.serviceCommandSchema.optional(),
+    stopCommand: services.serviceCommandSchema.nullable().optional(), statusCommand: services.serviceCommandSchema.nullable().optional(),
+    directory: services.serviceDirectorySchema.optional(), ports: services.servicePortsSchema.optional(),
+    environment: services.serviceEnvironmentSchema.optional(), actions: services.serviceActionsSchema.optional(),
   }).refine(changes => Object.values(changes).some(value => value !== undefined)),
 });
 export const prepareServiceRunSchema = z.strictObject({ serviceId: taskIdSchema, actionId: taskIdSchema.nullable(), sessionId: taskIdSchema });
 export const serviceRunPlanSchema = z.strictObject({
-  serviceId: taskIdSchema, projectId: taskIdSchema, actionId: taskIdSchema.nullable(), command: services.serviceCommandSchema,
-  stopCommand: services.serviceCommandSchema.nullable(), directory: services.serviceDirectorySchema,
+  serviceId: taskIdSchema, projectId: taskIdSchema, actionId: taskIdSchema.nullable(), kind: services.serviceKindSchema,
+  command: services.serviceCommandSchema, stopCommand: services.serviceCommandSchema.nullable(), directory: services.serviceDirectorySchema,
+  environment: services.serviceEnvironmentSchema,
 });
 export type ServiceRunPlan = z.infer<typeof serviceRunPlanSchema>;
 export const serviceRunRecordSchema = z.strictObject({

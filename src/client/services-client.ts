@@ -32,6 +32,7 @@ export function createServicesClient(transport: ServicesTransport): ServicesClie
     start: input => request('services.start', input),
     stop: input => request('services.stop', input),
     restart: input => request('services.restart', input),
+    checkStatus: input => request('services.checkStatus', input),
     runAction: input => request('services.runAction', input),
     abortAction: input => request('services.abortAction', input),
     stopOrphan: input => request('services.stopOrphan', input),

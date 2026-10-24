@@ -4,7 +4,8 @@ import type { Readable } from 'node:stream';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 
-// SERVICE-R18 / A6: the user's own zsh or bash, interactive + login so `.zshrc` PATH changes apply.
+// SERVICE-R18 / A6: the user's own zsh or bash. Its interactive login environment (so `.zshrc` PATH changes apply) is read
+// once; commands then run non-interactively, because interactive zsh without a terminal makes prompt frameworks print errors.
 const SUPPORTED_SHELLS = new Set(['zsh', 'bash']);
 
 /** Finder-launched apps may lack SHELL, so read the account record instead of the environment. */
@@ -24,11 +25,11 @@ export type ShellProcess = ChildProcessByStdio<null, Readable, Readable>;
 
 /**
  * Spawns the command as the leader of a new process group (detached = setsid on macOS), so stopping
- * the group reaches every descendant. Without a terminal, interactive zsh cannot enable job control,
- * which keeps pipelines and background jobs in this group (verified in the U3 probe).
+ * the group reaches every descendant. A non-interactive shell never enables job control, which keeps
+ * pipelines and background jobs in this group. `env` is the login environment from `readLoginEnvironment`.
  */
 export function spawnShellCommand(shell: string, command: string, cwd: string, env: NodeJS.ProcessEnv): ShellProcess {
-  return spawn(shell, ['-i', '-l', '-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  return spawn(shell, ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 /** `ps` start time of one process (1 s resolution), or null when it is already gone. */

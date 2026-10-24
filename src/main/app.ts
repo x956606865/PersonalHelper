@@ -332,6 +332,7 @@ if (!app.requestSingleInstanceLock()) {
           properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'] });
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
+      projectDirectory: startAt,
     });
     let gitEnvironment: Promise<NodeJS.ProcessEnv> | undefined;
     gitHost = new GitHost({

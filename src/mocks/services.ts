@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
 import * as services from '../contracts/services';
@@ -13,12 +13,16 @@ export interface MockServicesOptions {
   getProject: (id: string) => Result<{ status: 'active' | 'archived' }>;
   /** Directory dialog answers in order; null or an empty queue models cancellation. */
   directories?: readonly (string | null)[];
+  /** PROJECT-R32: the project's home directory as main would report it (existing directories only). */
+  projectDirectory?: (projectId: string) => string | undefined;
   /** How long a custom action keeps running before exiting with code 0. */
   actionMs?: number;
   /** Definitions present before the first client call, e.g. for orphan scenarios. */
   initialServices?: readonly ServiceDefinition[];
   /** Synthetic leftovers of an earlier session; they block starts until stopped or released. */
   orphans?: readonly (ServiceOrphan & { serviceId: string })[];
+  /** Background services whose daemon is already up (SERVICE-R38); starting and stopping toggle it. */
+  runningBackground?: readonly string[];
   now?: () => string;
 }
 interface MockLog { runId: string; entries: ServiceLogEntry[]; nextSeq: number }
@@ -42,6 +46,8 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
   const listeners = new Set<(event: Event) => void>();
   const logListeners = new Set<{ target: ServiceLogTarget; listener: (batch: ServiceLogBatch) => void; subscriptionId: string }>();
   let pid = 40000;
+  const daemons = new Set(options.runningBackground ?? []);
+  const lastCommand = new Map<string, NonNullable<ServiceRuntime['background']>['last']>();
 
   const emit = (event: Event) => { for (const listener of [...listeners]) try { listener(structuredClone(event)); } catch {} };
   const ordered = (projectId: string) => [...definitions.values()].filter(item => item.projectId === projectId)
@@ -49,10 +55,22 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
   const main = (serviceId: string) => { let track = mains.get(serviceId); if (!track) mains.set(serviceId, track = { state: { state: 'idle' }, log: null }); return track; };
   const actionTracks = (serviceId: string) => { let map = actions.get(serviceId); if (!map) actions.set(serviceId, map = new Map()); return map; };
   function runtime(definition: ServiceDefinition): ServiceRuntime {
-    const running = live(mains.get(definition.id));
+    const background = definition.kind === 'background';
+    const running = background ? daemons.has(definition.id) : live(mains.get(definition.id));
     return { serviceId: definition.id, projectId: definition.projectId, run: structuredClone(main(definition.id).state),
       actions: [...actionTracks(definition.id)].flatMap(([actionId, { state }]) => state.state === 'idle' ? [] : [{ actionId, run: structuredClone(state) }]),
-      orphans: orphansOf(definition.id).map(({ serviceId: _service, ...orphan }) => orphan), ports: definition.ports.map(port => ({ port, state: running ? 'listening' : 'not_listening', checkedAt: now() })) };
+      orphans: orphansOf(definition.id).map(({ serviceId: _service, ...orphan }) => orphan), ports: definition.ports.map(port => ({ port, state: running ? 'listening' : 'not_listening', checkedAt: now() })),
+      background: background ? { phase: 'idle', status: running ? 'running' : 'stopped', checkedAt: now(), last: structuredClone(lastCommand.get(definition.id) ?? null) } : null };
+  }
+  /** No processes: a background command just logs itself and flips the daemon flag. */
+  function backgroundCommand(definition: ServiceDefinition, command: 'start' | 'stop' | 'status'): void {
+    const text = command === 'start' ? definition.startCommand : command === 'stop' ? definition.stopCommand! : definition.statusCommand!;
+    const target = { serviceId: definition.id, actionId: null };
+    log(target, main(definition.id), [['stdout', `$ ${text}`]], command === 'start');
+    if (command === 'start') daemons.add(definition.id);
+    if (command === 'stop') daemons.delete(definition.id);
+    if (command === 'status') log(target, main(definition.id), [['stdout', daemons.has(definition.id) ? '[mock] running' : '[mock] stopped']]);
+    lastCommand.set(definition.id, { command, exitCode: command === 'status' && !daemons.has(definition.id) ? 1 : 0, timedOut: false, endedAt: now() });
   }
   const changed = (definition: ServiceDefinition) => emit({ type: 'services.runtime', runtime: runtime(definition) });
   function log(target: ServiceLogTarget, track: MockTrack, lines: [ServiceLogEntry['stream'], string][], reset = false): void {
@@ -125,7 +143,8 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         if (definitions.has(value.id)) return reject({ ...rejected, code: 'SERVICE_ALREADY_EXISTS', serviceId: value.id, message: '服务 ID 已存在。' });
         const project = options.getProject(value.projectId); if (!project.ok) return project;
         if (claimed(value.id, value.actions)) return invalidActions();
-        const directory = directoryOf(value.directorySelectionId); if (!directory) return expired();
+        const directory = value.directorySelectionId === null ? options.projectDirectory?.(value.projectId) : directoryOf(value.directorySelectionId);
+        if (!directory) return value.directorySelectionId === null ? reject({ ...rejected, code: 'VALIDATION_ERROR', message: '请检查输入内容。', issues: [{ field: 'directorySelectionId', message: '项目目录不存在，请选择运行目录。' }] }) : expired();
         const { directorySelectionId: _selection, ...fields } = value;
         const definition: ServiceDefinition = { ...fields, directory, position: ordered(value.projectId).length
           ? Math.max(...ordered(value.projectId).map(item => item.position)) + 1 : 0, revision: 1 };
@@ -142,6 +161,9 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         if (directorySelectionId !== undefined) { const chosen = directoryOf(directorySelectionId); if (!chosen) return expired(); directory = chosen; }
         const next: ServiceDefinition = { ...current, ...Object.fromEntries(Object.entries(rest).filter(([, item]) => item !== undefined)), directory };
         if (JSON.stringify(next) === JSON.stringify(current)) return success(current);
+        // Same rules as the store: SERVICE-R39 on the merged definition, and no kind switch while a foreground run is live.
+        const rules = validate(services.serviceBackgroundRules(z.custom<ServiceDefinition>()), next); if (!rules.ok) return rules;
+        if (next.kind !== current.kind && live(mains.get(id))) return busy(id, 'running', '服务正在运行，请先停止后再切换类型。');
         if (claimed(id, next.actions)) return invalidActions();
         const kept = new Set(next.actions.map(action => action.id));
         if ([...actionTracks(id)].some(([actionId, track]) => live(track) && !kept.has(actionId)))
@@ -179,21 +201,32 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
       }),
       start: withService(services.serviceRefSchema, (_value, definition) => {
         const allowed = startable(definition); if (!allowed.ok) return allowed;
+        if (definition.kind === 'background') { backgroundCommand(definition, 'start'); changed(definition); return success(runtime(definition)); }
         if (live(mains.get(definition.id))) return busy(definition.id, 'running', '服务已在运行。');
         startTrack(definition, main(definition.id), { serviceId: definition.id, actionId: null }, definition.startCommand);
         changed(definition); return success(runtime(definition));
       }),
       stop: withService(services.serviceRefSchema, (_value, definition) => {
+        if (definition.kind === 'background') { backgroundCommand(definition, 'stop'); changed(definition); return success(runtime(definition)); }
         if (!live(mains.get(definition.id))) return reject({ ...rejected, code: 'SERVICE_NOT_RUNNING', serviceId: definition.id, message: '没有正在运行的进程。' });
         stopTrack(definition, main(definition.id), { serviceId: definition.id, actionId: null }, true);
         changed(definition); return success(runtime(definition));
       }),
       restart: withService(services.serviceRefSchema, (_value, definition) => {
         const allowed = startable(definition); if (!allowed.ok) return allowed;
+        if (definition.kind === 'background') {
+          backgroundCommand(definition, 'stop'); backgroundCommand(definition, 'start');
+          changed(definition); return success(runtime(definition));
+        }
         const target = { serviceId: definition.id, actionId: null };
         stopTrack(definition, main(definition.id), target, true);
         startTrack(definition, main(definition.id), target, definition.startCommand);
         changed(definition); return success(runtime(definition));
+      }),
+      checkStatus: withService(services.serviceRefSchema, (_value, definition) => {
+        if (definition.kind !== 'background' || definition.statusCommand === null) return reject({ ...rejected, code: 'VALIDATION_ERROR',
+          message: '请检查输入内容。', issues: [{ field: 'statusCommand', message: '这个服务没有配置状态命令。' }] });
+        backgroundCommand(definition, 'status'); changed(definition); return success(runtime(definition));
       }),
       runAction: withService(services.serviceActionRefSchema, ({ actionId }, definition) => {
         const allowed = startable(definition); if (!allowed.ok) return allowed;

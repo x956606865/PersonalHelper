@@ -383,7 +383,8 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .port-badge { gap: 6px; }
 .log-view { height: 340px; overflow: auto; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--muted);
   font-family: var(--font-mono); font-size: 12px; line-height: 18px; user-select: text; }
-.log-line { white-space: pre-wrap; word-break: break-all; }
+/* Off-screen rows skip layout and paint, so thousands of lines stay cheap while output streams in. */
+.log-line { white-space: pre-wrap; word-break: break-all; content-visibility: auto; contain-intrinsic-size: auto 20px; }
 .log-line.stderr { color: var(--destructive); }
 
 /* Releases */

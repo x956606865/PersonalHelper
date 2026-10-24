@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { success, taskIdSchema, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
-import { deleteServiceSchema, listServicesSchema, reorderServicesSchema, serviceDefinitionSchema, serviceRefSchema } from '../contracts/services';
+import { deleteServiceSchema, listServicesSchema, reorderServicesSchema, serviceBackgroundRules, serviceDefinitionSchema, serviceRefSchema } from '../contracts/services';
 import type { ServiceAction, ServiceDefinition } from '../contracts/services';
 import { createServiceCoreSchema, prepareServiceRunSchema, serviceRunRecordSchema, updateServiceCoreSchema } from '../contracts/services-wire';
 import type { ServiceRunPlan, ServiceRunRecord } from '../contracts/services-wire';
@@ -10,6 +10,7 @@ import type { ResourcePorts } from './project-resource-ports';
 interface ServiceRow {
   id: string; project_id: string; name: string; start_command: string; stop_command: string | null;
   directory: string; ports_json: string; position: number; revision: number;
+  kind: string; status_command: string | null; env_json: string;
 }
 interface ActionRow { id: string; service_id: string; name: string; command: string }
 interface RunRow {
@@ -41,9 +42,10 @@ export class ServiceStore {
       const list = groups.get(action.service_id) ?? []; list.push({ id: action.id, name: action.name, command: action.command });
       groups.set(action.service_id, list);
     }
-    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, name: row.name,
-      startCommand: row.start_command, stopCommand: row.stop_command, directory: row.directory,
-      ports: JSON.parse(row.ports_json), actions: groups.get(row.id) ?? [], position: row.position, revision: row.revision }));
+    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, name: row.name, kind: row.kind,
+      startCommand: row.start_command, stopCommand: row.stop_command, statusCommand: row.status_command, directory: row.directory,
+      ports: JSON.parse(row.ports_json), environment: JSON.parse(row.env_json), actions: groups.get(row.id) ?? [],
+      position: row.position, revision: row.revision }));
   }
 
   private find(id: string, expectedRevision?: number): Result<ServiceDefinition> {
@@ -105,9 +107,10 @@ export class ServiceStore {
       const { next } = this.ports.db.prepare('SELECT coalesce(max(position) + 1, 0) AS next FROM services WHERE project_id = ?')
         .get(value.projectId) as { next: number };
       markWrite();
-      this.ports.db.prepare(`INSERT INTO services (id, project_id, name, start_command, stop_command, directory, ports_json, position, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name, value.startCommand, value.stopCommand,
-        value.directory, JSON.stringify(value.ports), next);
+      this.ports.db.prepare(`INSERT INTO services (id, project_id, name, kind, start_command, stop_command, status_command, directory,
+        ports_json, env_json, position, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name,
+        value.kind, value.startCommand, value.stopCommand, value.statusCommand, value.directory, JSON.stringify(value.ports),
+        JSON.stringify(value.environment), next);
       this.writeActions(value.id, value.actions);
       events.push({ type: 'services.changed', projectId: value.projectId, serviceId: value.id, reason: 'created' });
       return this.find(value.id);
@@ -121,21 +124,31 @@ export class ServiceStore {
       const found = this.find(id, expectedRevision); if (!found.ok) return found;
       const current = found.value;
       const next = {
-        name: changes.name ?? current.name, startCommand: changes.startCommand ?? current.startCommand,
+        name: changes.name ?? current.name, kind: changes.kind ?? current.kind, startCommand: changes.startCommand ?? current.startCommand,
         stopCommand: changes.stopCommand === undefined ? current.stopCommand : changes.stopCommand,
-        directory: changes.directory ?? current.directory, ports: changes.ports ?? current.ports, actions: changes.actions ?? current.actions,
+        statusCommand: changes.statusCommand === undefined ? current.statusCommand : changes.statusCommand,
+        directory: changes.directory ?? current.directory, ports: changes.ports ?? current.ports,
+        environment: changes.environment ?? current.environment, actions: changes.actions ?? current.actions,
       };
-      if (JSON.stringify(next) === JSON.stringify({ name: current.name, startCommand: current.startCommand,
-        stopCommand: current.stopCommand, directory: current.directory, ports: current.ports, actions: current.actions })) return found;
+      const { id: _id, projectId: _project, position: _position, revision: _revision, ...unchanged } = current;
+      if (JSON.stringify(next) === JSON.stringify({ name: unchanged.name, kind: unchanged.kind, startCommand: unchanged.startCommand,
+        stopCommand: unchanged.stopCommand, statusCommand: unchanged.statusCommand, directory: unchanged.directory, ports: unchanged.ports,
+        environment: unchanged.environment, actions: unchanged.actions })) return found;
+      // SERVICE-R39 applies to the merged definition, not just the fields that changed.
+      const rules = validate(serviceBackgroundRules(z.custom<typeof next>()), next); if (!rules.ok) return rules;
+      // A running foreground service cannot switch kind: its process group would lose its owner.
+      if (next.kind !== current.kind && this.runs(id).some(run => run.action_id === null))
+        return busy(id, 'running', '服务正在运行或有遗留进程，请先停止后再切换类型。');
       const owned = this.checkActionOwnership(id, next.actions); if (!owned.ok) return owned;
       // SERVICE-R20 / A4: definitions may change while running, but an action with a live or orphaned run cannot be removed.
       const kept = new Set(next.actions.map(action => action.id));
       if (this.runs(id).some(run => run.action_id !== null && !kept.has(run.action_id)))
         return busy(id, 'action_running', '自定义操作仍在运行或有遗留进程，请先停止后再删除。');
       requireNextRevision(current.revision); markWrite();
-      const saved = this.ports.db.prepare(`UPDATE services SET name = ?, start_command = ?, stop_command = ?, directory = ?, ports_json = ?,
-        revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.startCommand, next.stopCommand, next.directory,
-        JSON.stringify(next.ports), id, expectedRevision);
+      const saved = this.ports.db.prepare(`UPDATE services SET name = ?, kind = ?, start_command = ?, stop_command = ?, status_command = ?,
+        directory = ?, ports_json = ?, env_json = ?, revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.kind,
+        next.startCommand, next.stopCommand, next.statusCommand, next.directory, JSON.stringify(next.ports), JSON.stringify(next.environment),
+        id, expectedRevision);
       if (saved.changes !== 1) throw new Error('Service revision guard failed.');
       this.writeActions(id, next.actions);
       events.push({ type: 'services.changed', projectId: current.projectId, serviceId: id, reason: 'updated' });
@@ -189,12 +202,12 @@ export class ServiceStore {
         message: '项目已归档，不能启动其中的服务。' });
       if (this.runs(serviceId).some(run => run.session_id !== sessionId))
         return busy(serviceId, 'orphaned', '上次运行遗留的进程尚未处理，请先停止或不再管理。');
-      if (actionId === null) return success({ serviceId, projectId: service.projectId, actionId, command: service.startCommand,
-        stopCommand: service.stopCommand, directory: service.directory });
+      if (actionId === null) return success({ serviceId, projectId: service.projectId, actionId, kind: service.kind, command: service.startCommand,
+        stopCommand: service.stopCommand, directory: service.directory, environment: service.environment });
       const action = service.actions.find(item => item.id === actionId);
       if (!action) return reject({ ...rejected, code: 'SERVICE_ACTION_NOT_FOUND', serviceId, actionId, message: '自定义操作不存在。' });
-      return success({ serviceId, projectId: service.projectId, actionId, command: action.command, stopCommand: null,
-        directory: service.directory });
+      return success({ serviceId, projectId: service.projectId, actionId, kind: service.kind, command: action.command, stopCommand: null,
+        directory: service.directory, environment: service.environment });
     });
   }
 

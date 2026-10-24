@@ -23,7 +23,7 @@ test('the example runs the main path: create, start, restart, stop, action log a
 
 test('a lost start reply is settled by re-reading runtime, and start is never sent twice', async () => {
   const workspace = createMockServicesWorkspace({ getProject: () => ({ ok: true, value: { status: 'active' } }),
-    initialServices: [{ id: id(1), projectId: id(2), name: 'API', startCommand: 'npm run dev', stopCommand: null,
+    initialServices: [{ id: id(1), projectId: id(2), name: 'API', kind: 'foreground' as const, statusCommand: null, environment: { variables: [], path: [] }, startCommand: 'npm run dev', stopCommand: null,
       directory: '/synthetic', ports: [], actions: [], position: 0, revision: 1 }] });
   const mock = workspace.createClient();
   let starts = 0;

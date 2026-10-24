@@ -150,3 +150,4 @@ Mock 的目录只是字符串，不访问文件系统。
 | 日期／版本 | 变化 | 对 UI 的影响 |
 | --- | --- | --- |
 | 2026-10-21 / Services 0.1.0 | 首次交付 | 新接口 |
+| 2026-10-24 / Services 0.2.0、schema 17 | 定义新增 `kind`、`statusCommand`、`environment`（创建时有默认值）；`create` 的 `directorySelectionId: null` 表示项目目录；新增 `checkStatus`；运行时新增 `background`；命令改为非交互执行，环境来自登录 shell。见 [服务页优化](../../../ai-wiki/mini-plans/MINI-2026-10-24-service-background-env.md) | 后台服务、环境变量和项目目录默认值已接入服务页 |

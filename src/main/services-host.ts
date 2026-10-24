@@ -12,6 +12,8 @@ import type { ServiceTimings } from './service-runner';
 import { checkPort } from './service-ports';
 
 export const SERVICE_STATUS_INTERVAL_MS = 5000;
+/** SERVICE-R39: status commands of background services without ports. */
+export const SERVICE_STATUS_COMMAND_INTERVAL_MS = 15_000;
 export const SERVICE_LOG_BATCH_MS = 50;
 
 export interface ServicesHostPorts {
@@ -26,8 +28,10 @@ export interface ServicesHostPorts {
   shell(): string | null;
   environment(shell: string): NodeJS.ProcessEnv;
   checkPort?(port: number): Promise<ServicePortStatus['state']>;
+  /** PROJECT-R32: the project's home directory when it exists on disk. */
+  projectDirectory?(projectId: string): Promise<string | undefined>;
   now?(): string;
-  timings?: Partial<ServiceTimings> & { statusIntervalMs?: number; logBatchMs?: number };
+  timings?: Partial<ServiceTimings> & { statusIntervalMs?: number; statusCommandIntervalMs?: number; logBatchMs?: number };
 }
 interface LogSubscription {
   windowId: number; target: ServiceLogTarget;
@@ -38,6 +42,8 @@ const unavailable = <T>(): Result<T> =>
   ({ ok: false, error: { code: 'CORE_UNAVAILABLE', writeOutcome: 'not_committed', message: '窗口已关闭或服务核心暂不可用。' } });
 const expired = <T>(): Result<T> =>
   ({ ok: false, error: { code: 'SELECTION_EXPIRED', writeOutcome: 'not_committed', message: '请在当前窗口重新选择运行目录。' } });
+const noProjectDirectory = <T>(): Result<T> => ({ ok: false, error: { code: 'VALIDATION_ERROR', writeOutcome: 'not_committed',
+  message: '请检查输入内容。', issues: [{ field: 'directorySelectionId', message: '项目目录不存在，请选择运行目录。' }] } });
 const sameStates = (a: readonly ServicePortStatus[], b: readonly ServicePortStatus[]) =>
   a.length === b.length && a.every((item, index) => item.port === b[index]!.port && item.state === b[index]!.state);
 
@@ -48,6 +54,7 @@ export class ServicesHost {
   private readonly now: () => string;
   private readonly definitions = new Map<string, ServiceDefinition>();
   private readonly statuses = new Map<string, ServicePortStatus[]>();
+  private readonly statusChecks = new Map<string, number>();
   private readonly selections = new Map<string, { windowId: number; directory: string }>();
   private readonly subscriptions = new Map<string, LogSubscription>();
   private readonly watches = new Map<string, { windowId: number; projectId: string }>();
@@ -125,7 +132,9 @@ export class ServicesHost {
       case 'services.list': return this.refresh(value.projectId as string);
       case 'services.create': {
         const { directorySelectionId, ...rest } = value;
-        const directory = this.consume(windowId, directorySelectionId as string); if (!directory) return expired();
+        const directory = directorySelectionId === null ? await this.ports.projectDirectory?.(value.projectId as string)
+          : this.consume(windowId, directorySelectionId as string);
+        if (!directory) return directorySelectionId === null ? noProjectDirectory() : expired();
         return this.remember(await this.core('services.create', { ...rest, directory }));
       }
       case 'services.update': {
@@ -151,6 +160,7 @@ export class ServicesHost {
       case 'services.start': return this.operate(await this.runner.start(value.serviceId as string));
       case 'services.stop': return this.operate(await this.runner.stop(value.serviceId as string));
       case 'services.restart': return this.operate(await this.runner.restart(value.serviceId as string));
+      case 'services.checkStatus': return this.operate(await this.runner.checkStatus(value.serviceId as string), false);
       case 'services.runAction': return this.operate(await this.runner.runAction(value.serviceId as string, value.actionId as string));
       case 'services.abortAction': return this.operate(await this.runner.abortAction(value.serviceId as string, value.actionId as string));
       case 'services.stopOrphan': return this.operate(await this.runner.stopOrphan(value.serviceId as string, value.runId as string));
@@ -226,16 +236,30 @@ export class ServicesHost {
 
   private complete(definition: ServiceDefinition): ServiceRuntime {
     const known = this.statuses.get(definition.id) ?? [];
-    return { ...this.runner.runtime(definition.id, definition.projectId),
-      ports: definition.ports.map(port => known.find(item => item.port === port) ?? { port, state: 'unknown', checkedAt: null }) };
+    const ports = definition.ports.map(port => known.find(item => item.port === port) ?? { port, state: 'unknown' as const, checkedAt: null });
+    return { ...this.runner.runtime(definition.id, definition.projectId), ports,
+      background: definition.kind === 'background' ? this.backgroundStatus(definition, ports) : null };
   }
 
-  private async operate(result: Result<ServiceRuntime>): Promise<Result<ServiceRuntime>> {
+  /** SERVICE-R39: ports decide when configured (all listening = running, some = partial); otherwise the status command. */
+  private backgroundStatus(definition: ServiceDefinition, ports: ServicePortStatus[]): services.ServiceBackgroundState {
+    const { phase, last, check } = this.runner.backgroundState(definition.id);
+    if (ports.length) {
+      const listening = ports.filter(port => port.state === 'listening').length;
+      const unchecked = ports.some(port => port.checkedAt === null || port.state === 'unknown');
+      const status = listening === ports.length ? 'running' : listening > 0 ? 'partial' : unchecked ? 'unknown' : 'stopped';
+      const times = ports.flatMap(port => port.checkedAt === null ? [] : [port.checkedAt]).sort();
+      return { phase, last, status, checkedAt: times[0] ?? null };
+    }
+    return { phase, last, status: check?.running === true ? 'running' : check?.running === false ? 'stopped' : 'unknown', checkedAt: check?.checkedAt ?? null };
+  }
+
+  private async operate(result: Result<ServiceRuntime>, recheck = true): Promise<Result<ServiceRuntime>> {
     if (!result.ok) return result;
     let definition = this.definitions.get(result.value.serviceId);
     if (!definition) { await this.refresh(result.value.projectId); definition = this.definitions.get(result.value.serviceId); }
     if (!definition) return result;
-    void this.checkService(definition);
+    void this.checkService(definition, recheck);
     return success(this.complete(definition));
   }
 
@@ -280,8 +304,17 @@ export class ServicesHost {
     if (listed.ok) await Promise.all(listed.value.map(definition => this.checkService(definition)));
   }
 
-  private async checkService(definition: ServiceDefinition): Promise<void> {
-    if (!definition.ports.length || this.closing) return;
+  private async checkService(definition: ServiceDefinition, force = false): Promise<void> {
+    if (this.closing) return;
+    if (definition.kind === 'background' && !definition.ports.length) {
+      // A status command spawns a shell, so it runs less often than port checks.
+      const last = this.statusChecks.get(definition.id) ?? 0;
+      if (!force && Date.now() - last < (this.ports.timings?.statusCommandIntervalMs ?? SERVICE_STATUS_COMMAND_INTERVAL_MS)) return;
+      this.statusChecks.set(definition.id, Date.now());
+      await this.runner.refreshStatus(definition);
+      return;
+    }
+    if (!definition.ports.length) return;
     const check = this.ports.checkPort ?? checkPort;
     const checked: ServicePortStatus[] = await Promise.all(definition.ports.map(async port => ({
       port, state: await check(port).catch(() => 'unknown' as const), checkedAt: this.now() })));

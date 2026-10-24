@@ -30,7 +30,7 @@ test('service definitions validate A5 limits and never accept a directory path o
 });
 
 test('runtime states carry only the fields their state allows', () => {
-  const runtime = { serviceId: id(1), projectId: id(2), run: { state: 'idle' }, actions: [], orphans: [], ports: [] };
+  const runtime = { serviceId: id(1), projectId: id(2), run: { state: 'idle' }, actions: [], orphans: [], ports: [], background: null };
   assert.equal(serviceRuntimeSchema.safeParse(runtime).success, true);
   assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'running', runId: id(5), pid: 42, startedAt: at } }).success, true);
   assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'idle', pid: 42 } }).success, false);
@@ -44,14 +44,14 @@ test('runtime states carry only the fields their state allows', () => {
 
 test('replies must belong to the originating request and interrupted writes are never reported as not committed', () => {
   const runtime = { serviceId: id(1), projectId: id(2), run: { state: 'running', runId: id(5), pid: 42, startedAt: at },
-    actions: [], orphans: [], ports: [] };
+    actions: [], orphans: [], ports: [], background: null };
   assert.ok(parseServicesReply('services.start', { ok: true, value: runtime }, { serviceId: id(1) }));
   assert.equal(parseServicesReply('services.start', { ok: true, value: { ...runtime, serviceId: id(9) } }, { serviceId: id(1) }), undefined);
   const busy = { code: 'SERVICE_BUSY', writeOutcome: 'not_committed', message: 'busy', serviceId: id(1), reason: 'orphaned' };
   assert.equal(taskErrorSchema.safeParse(busy).success, true);
   assert.ok(parseServicesReply('services.start', { ok: false, error: busy }, { serviceId: id(1) }));
   assert.equal(parseServicesReply('services.start', { ok: false, error: { ...busy, serviceId: id(9) } }, { serviceId: id(1) }), undefined);
-  const definition = { id: id(1), projectId: id(2), name: 'API', startCommand: 'npm run dev', stopCommand: null,
+  const definition = { id: id(1), projectId: id(2), name: 'API', kind: 'foreground' as const, statusCommand: null, environment: { variables: [], path: [] }, startCommand: 'npm run dev', stopCommand: null,
     directory: '/tmp/project', ports: [], actions: [], position: 0, revision: 1 };
   assert.ok(parseServicesReply('services.create', { ok: true, value: definition }, create));
   assert.equal(parseServicesReply('services.create', { ok: true, value: { ...definition, revision: 2 } }, create), undefined);

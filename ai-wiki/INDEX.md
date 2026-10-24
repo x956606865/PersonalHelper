@@ -21,6 +21,7 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [workstreams/active/FTR-2026-10-23-project-dock/NOTES.md](workstreams/active/FTR-2026-10-23-project-dock/NOTES.md) | 该 workstream 已核对的代码事实与笔记 | 实施中发现新的相关事实时 |
 | [mini-plans/MINI-2026-10-23-packaged-launch.md](mini-plans/MINI-2026-10-23-packaged-launch.md) | 打包版双击没反应的根因、修复（ad-hoc 签名、activate 唤起主窗口）与自测清单 | 打包或启动行为再调整时 |
 | [mini-plans/MINI-2026-10-23-env-applied-state.md](mini-plans/MINI-2026-10-23-env-applied-state.md) | env 当前应用配置的记录方式（userData/env-applied.json）、显示规则与自测清单 | 调整 env 应用状态或记录方式时 |
+| [mini-plans/MINI-2026-10-24-service-background-env.md](mini-plans/MINI-2026-10-24-service-background-env.md) | 服务页优化：后台服务、服务环境变量、非交互执行消除 zsh 报错、日志渲染与上限、运行目录默认项目目录（schema 17） | 调整服务执行方式、后台服务或服务环境时 |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md) | 滴答清单单向导入实施计划（M1 公历导入、M2 农历重复） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/WALKTHROUGH.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/WALKTHROUGH.md) | 滴答清单导入完成说明：影响范围、回归风险、验证记录、已知限制与自测清单 | 归档前补充或修正验证结果时 |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/NOTES.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/NOTES.md) | 滴答 Open API 实测要点与相关代码事实 | 实施中发现新的相关事实时 |

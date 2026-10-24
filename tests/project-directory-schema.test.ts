@@ -13,7 +13,7 @@ test('schema 16 adds an optional absolute project directory and keeps existing p
     db.prepare("INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,'software',?,?)").run(id(1), 'Panel', now, now);
     const before = db.prepare('SELECT * FROM projects').all();
     const history = db.prepare('SELECT * FROM schema_migrations').all();
-    migrateTaskDatabase(db);
+    migrateTaskDatabase(db, taskMigrations.slice(0, 16));
     assert.equal(db.pragma('user_version', { simple: true }), 16);
     assert.deepEqual(db.prepare('SELECT * FROM projects').all(), before.map(row => ({ ...(row as object), directory: null })));
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version <= 15').all(), history);
