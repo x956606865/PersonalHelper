@@ -81,7 +81,13 @@ export function Dialog({ title, description, children, footer, onClose, wide }: 
     const previous = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>('input, textarea, select, button:not([data-close])');
     first?.focus();
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      // Dialogs can stack (the env dialog opens its own confirmations); Esc closes only the topmost.
+      const open = document.querySelectorAll('.dialog-backdrop:not(.leaving)');
+      if (open[open.length - 1] !== backdrop.current) return;
+      event.stopPropagation(); onClose();
+    };
     window.addEventListener('keydown', onKey, true);
     return () => { window.removeEventListener('keydown', onKey, true); previous?.focus?.(); };
   }, [onClose]);

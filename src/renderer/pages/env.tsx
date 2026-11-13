@@ -84,7 +84,8 @@ type Step =
   | { kind: 'preview'; prep: EnvPreparation; restore: boolean }
   | { kind: 'diagnostics'; prep: EnvPreparation };
 
-function TargetView({ target }: { target: EnvTarget }) {
+/** Also shown in a dialog from the project overview (PROJECT-R44). */
+export function TargetView({ target }: { target: EnvTarget }) {
   const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
   const applied = useEnvApplied(target.id);

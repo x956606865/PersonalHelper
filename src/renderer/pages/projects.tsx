@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
 import { newProjectId, projectCategories } from '../../contracts/organization';
 import type { Project } from '../../contracts/organization';
+import type { EnvTarget } from '../../contracts/env';
 import { newMilestoneId } from '../../contracts/milestones';
 import { newProjectDocumentId } from '../../contracts/project-content';
 import type { ContentOwner, ProjectDocumentSummary } from '../../contracts/project-content';
@@ -14,8 +15,8 @@ import type { IconName } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 import { NotesEditor } from '../components/notes';
 import { NameDialog, ProjectTasks } from './todo';
-import { EnvPanel } from './env';
-import { ServicesPanel } from './services';
+import { EnvPanel, TargetView, appliedState, targetStatus, useEnvApplied } from './env';
+import { ServicesPanel, serviceRunning, serviceStatus, useRuntime, useStatusWatch } from './services';
 import { GitPanel } from './git';
 import { ProjectLinksSection } from './project-links';
 import { DirectoryPicker, ProjectDirectoryBar, applyNewProjectDirectory, directoryName } from './project-directory';
@@ -25,9 +26,45 @@ import type { Navigate, ProjectTab } from '../app';
 type Category = Project['category'];
 const categories = Object.entries(projectCategories) as Array<[Category, string]>;
 
-export function ProjectsPage({ zone, projectId, tab, navigate }: { zone: string; projectId?: string; tab?: ProjectTab; navigate: Navigate }) {
-  return projectId ? <ProjectDetail zone={zone} projectId={projectId} initialTab={tab ?? 'overview'} navigate={navigate} />
-    : <ProjectList navigate={navigate} />;
+const SIDEBAR_KEY = 'reipanel.projects.sidebar';
+function readSidebar(): boolean {
+  try { return localStorage.getItem(SIDEBAR_KEY) !== 'closed'; } catch { return true; }
+}
+
+export function ProjectsPage({ zone, projectId, tab = 'overview', navigate }: { zone: string; projectId?: string; tab?: ProjectTab; navigate: Navigate }) {
+  const [sidebar, setSidebar] = useState(readSidebar);
+  const toggle = (open: boolean) => { setSidebar(open); try { localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'closed'); } catch { /* per-viewer convenience only */ } };
+  if (!projectId) return <ProjectList navigate={navigate} />;
+  return <>
+    {sidebar && <ProjectSidebar current={projectId} tab={tab} navigate={navigate} onCollapse={() => toggle(false)} />}
+    <ProjectDetail key={projectId} zone={zone} projectId={projectId} tab={tab} navigate={navigate} onExpand={sidebar ? undefined : () => toggle(true)} />
+  </>;
+}
+
+/** PROJECT-R43: switches between active projects without leaving the current tab. */
+function ProjectSidebar({ current, tab, navigate, onCollapse }: { current: string; tab: ProjectTab; navigate: Navigate; onCollapse: () => void }) {
+  const page = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
+  return <aside className="project-side" aria-label="项目">
+    <div className="project-side-head">
+      <button type="button" className="project-side-item grow" onClick={() => navigate({ page: 'projects' })}><Icon name="logo" size={14} />全部项目</button>
+      <button type="button" className="btn btn-sm btn-ghost subtle" aria-label="收起项目列表" title="收起项目列表" onClick={onCollapse}><Icon name="chevronLeft" /></button>
+    </div>
+    {page.error && <p className="caption muted" style={{ padding: '0 10px' }}>{errorText(page.error)}</p>}
+    <nav className="project-side-list" aria-label="进行中的项目">
+      {(page.data?.items ?? []).map((p) => <button key={p.id} type="button" className="project-side-item" title={p.name}
+        aria-current={p.id === current ? 'page' : undefined} onClick={() => navigate({ page: 'projects', projectId: p.id, tab })}>
+        <span className="grow ellipsis">{p.name}</span><ServiceDot projectId={p.id} />
+      </button>)}
+    </nav>
+  </aside>;
+}
+
+/** Last known state only: the sidebar does not start port or status checks for every project. */
+function ServiceDot({ projectId }: { projectId: string }) {
+  const runtimes = [...useRuntime(projectId).map.values()];
+  if (runtimes.some((rt) => rt.orphans.length > 0 || serviceStatus(rt).tone === 'bad')) return <span className="status-dot bad" role="img" aria-label="有服务异常" />;
+  if (runtimes.some(serviceRunning)) return <span className="status-dot ok" role="img" aria-label="有服务在运行" />;
+  return null;
 }
 
 function ProjectList({ navigate }: { navigate: Navigate }) {
@@ -57,7 +94,7 @@ function ProjectList({ navigate }: { navigate: Navigate }) {
       {page.error && <LoadError message={errorText(page.error)} onRetry={page.reload} />}
       {!page.data && !page.error && <Skeleton rows={3} />}
       {page.data && <div className="project-grid">
-        {page.data.items.map((p) => <ProjectCard key={p.id} project={p} onOpen={() => navigate({ page: 'projects', projectId: p.id })} />)}
+        {page.data.items.map((p) => <ProjectCard key={p.id} project={p} onOpen={(tab) => navigate({ page: 'projects', projectId: p.id, tab })} />)}
       </div>}
       {page.data && !page.data.items.length && <div className="empty"><Icon name="folder" size={40} />
         <p>{status === 'archived' ? '没有已归档的项目' : '还没有项目，新建一个开始吧'}</p></div>}
@@ -66,15 +103,85 @@ function ProjectList({ navigate }: { navigate: Navigate }) {
   </div>;
 }
 
-function ProjectCard({ project, onOpen }: { project: Project; onOpen: () => void }) {
+function ProjectCard({ project, onOpen }: { project: Project; onOpen: (tab?: ProjectTab) => void }) {
   const overview = useLive(() => api.projects.getOverview({ id: project.id }),
     [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l)], [project.id]);
   const o = overview.data;
-  return <button type="button" className="project-card" onClick={onOpen}>
-    <span className="title-row"><span className="card-title grow ellipsis" style={{ fontSize: 16 }}>{project.name}</span><span className="badge">{projectCategories[project.category]}</span></span>
-    <span className="caption muted num">{o ? `${o.tasks.open} 项未完成 · ${o.milestones.achieved}/${o.milestones.total} 个里程碑达成` : '…'}</span>
-    {o && o.tasks.total > 0 && <span className="progress"><span style={{ width: `${Math.round(o.tasks.completed / o.tasks.total * 100)}%` }} /></span>}
-  </button>;
+  return <article className="project-card">
+    <button type="button" className="project-card-head" onClick={() => onOpen()}>
+      <span className="title-row"><span className="card-title grow ellipsis" style={{ fontSize: 16 }}>{project.name}</span><span className="badge">{projectCategories[project.category]}</span></span>
+      <span className="caption muted num">{o ? `${o.tasks.open} 项未完成 · ${o.milestones.achieved}/${o.milestones.total} 个里程碑达成` : '…'}</span>
+      {o && o.tasks.total > 0 && <span className="progress"><span style={{ width: `${Math.round(o.tasks.completed / o.tasks.total * 100)}%` }} /></span>}
+    </button>
+    {project.status === 'active' && <ProjectStatus projectId={project.id} onOpen={onOpen} />}
+  </article>;
+}
+
+/** PROJECT-R44: services start and stop in place and open their tab; env files open a dialog with the full env controls. */
+function ProjectStatus({ projectId, onOpen }: { projectId: string; onOpen: (tab: ProjectTab) => void }) {
+  const defs = useLive(() => api.services.list({ projectId }),
+    [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
+  const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
+  const runtime = useRuntime(projectId);
+  const { run, pending } = useAction();
+  useStatusWatch(projectId);
+  const error = defs.error ?? targets.error;
+  if (!error && !defs.data?.length && !targets.data?.length) return null;
+  return <div className="project-status">
+    {error && <span className="caption muted">{errorText(error)}</span>}
+    {(defs.data ?? []).map((def) => {
+      const rt = runtime.map.get(def.id);
+      const st = rt ? serviceStatus(rt) : { tone: '', text: '…' };
+      const up = !!rt && serviceRunning(rt);
+      const busy = pending[def.id] || rt?.run.state === 'stopping' || (!!rt?.background && rt.background.phase !== 'idle');
+      const call = (action: 'start' | 'stop' | 'restart') => void run(def.id, () => api.services[action]({ serviceId: def.id }), { onFail: runtime.reload });
+      return <div key={def.id} className="project-status-row">
+        <button type="button" className="project-status-main" onClick={() => onOpen('services')}>
+          <span className={`project-status-icon ${st.tone}`}><Icon name="server" size={14} /></span>
+          <span className="project-status-text">
+            <span className="ellipsis" title={def.name}>{def.name}</span>
+            <span className="caption muted ellipsis">{st.text}{def.ports.length > 0 && <span className="mono"> · {def.ports.join(', ')}</span>}</span>
+          </span>
+        </button>
+        {up && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`重启 ${def.name}`} title="重启" disabled={busy} onClick={() => call('restart')}><Icon name="rotate" size={14} /></button>}
+        {up
+          ? <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`停止 ${def.name}`} title="停止" disabled={busy} onClick={() => call('stop')}>
+            {busy ? <Spinner /> : <Icon name="square" size={14} />}</button>
+          : <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`启动 ${def.name}`} title={rt?.orphans.length ? '先在服务页处理遗留进程' : '启动'}
+            disabled={busy || !rt || rt.orphans.length > 0} onClick={() => call('start')}>{busy ? <Spinner /> : <Icon name="play" size={14} />}</button>}
+      </div>;
+    })}
+    {(targets.data ?? []).map((target) => <EnvStatusRow key={target.id} target={target} />)}
+  </div>;
+}
+
+/** The row shows what the file holds; every env operation happens in the dialog, which is the env tab's own view of this file. */
+function EnvStatusRow({ target }: { target: EnvTarget }) {
+  const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
+  const applied = useEnvApplied(target.id);
+  const [open, setOpen] = useState(false);
+  // File problems come first; otherwise say what the file holds.
+  const problem = targetStatus(target);
+  const now = applied.data !== undefined ? appliedState(target, applied.data, configs.data) : undefined;
+  const st = problem.tone === 'ok' && now ? now : problem;
+  const active = st === now ? now.active : [];
+  // The last two path segments are enough to tell frontend/.env from backend/.env.
+  const short = target.displayPath.split('/').slice(-2).join('/');
+  return <div className="project-status-row">
+    <button type="button" className="project-status-main" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <span className={`project-status-icon ${st.tone}`}><Icon name="key" size={14} /></span>
+      <span className="project-status-text">
+        <span className="mono ellipsis" title={target.displayPath}>{short}</span>
+        {active.length > 0
+          ? <span className="project-status-chips" title={st.text}>{active.map((id) => <span key={id} className="badge badge-accent">{configs.data?.find((c) => c.id === id)?.name ?? '已删除的配置'}</span>)}</span>
+          : <span className="caption muted ellipsis" title={st.text}>{st.text}</span>}
+      </span>
+    </button>
+    {open && <Dialog wide title={short} description={target.displayPath} onClose={() => setOpen(false)}
+      footer={<button type="button" className="btn btn-secondary" data-close onClick={() => setOpen(false)}>完成</button>}>
+      <div className="stack-16"><TargetView target={target} /></div>
+    </Dialog>}
+  </div>;
 }
 
 function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
@@ -135,14 +242,18 @@ function DockPinButton({ projectId }: { projectId: string }) {
     {pending.pin ? <Spinner /> : <Icon name="pin" />}{pinned ? '取消固定' : '固定到边缘'}</button>;
 }
 
-function ProjectDetail({ zone, projectId, initialTab, navigate }: { zone: string; projectId: string; initialTab: ProjectTab; navigate: Navigate }) {
+function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: string; projectId: string; tab: ProjectTab; navigate: Navigate; onExpand?: () => void }) {
   const project = useLive(() => api.projects.get({ id: projectId }), [(l) => api.projects.subscribe(l)], [projectId]);
-  const [tab, setTab] = useState<ProjectTab>(initialTab);
+  // The tab lives in the route so switching projects from the sidebar keeps it (PROJECT-R43).
+  const setTab = (next: ProjectTab) => navigate({ page: 'projects', projectId, tab: next });
   const [dialog, setDialog] = useState<'rename' | 'archive'>();
   const { run, pending } = useAction();
   const p = project.data;
-  const back = <button type="button" className="btn btn-sm btn-ghost subtle" style={{ marginLeft: -8, alignSelf: 'flex-start' }} onClick={() => navigate({ page: 'projects' })}>
-    <Icon name="arrowLeft" />全部项目</button>;
+  // The sidebar carries “全部项目” while it is open.
+  const back = onExpand && <div style={{ display: 'flex', gap: 4, marginLeft: -8 }}>
+    <button type="button" className="btn btn-sm btn-ghost subtle" aria-label="展开项目列表" title="展开项目列表" onClick={onExpand}><Icon name="chevronRight" /></button>
+    <button type="button" className="btn btn-sm btn-ghost subtle" onClick={() => navigate({ page: 'projects' })}><Icon name="arrowLeft" />全部项目</button>
+  </div>;
   if (!p) return <div className="page"><div className="page-inner narrow">{back}
     {project.error ? <LoadError message={errorText(project.error)} onRetry={project.reload} /> : <Skeleton rows={4} />}</div></div>;
   const archived = p.status === 'archived';

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Project, ProjectLink } from '../../contracts/organization';
 import type { ServiceDefinition } from '../../contracts/services';
 import type { DockDirectoryTarget } from '../../contracts/dock';
@@ -8,7 +8,7 @@ import { currentZone, displayTaskDate, taskDateLabel, todayIn } from '../lib/tim
 import { Icon } from '../components/icon';
 import { CheckButton, Spinner, useAction } from '../components/ui';
 import { directoryName } from '../pages/project-directory';
-import { portStatus, serviceRunning, serviceStatus, useRuntime } from '../pages/services';
+import { portStatus, serviceRunning, serviceStatus, useRuntime, useStatusWatch } from '../pages/services';
 import { appliedState, targetStatus, useEnvApplied } from '../pages/env';
 import type { EnvTarget } from '../../contracts/env';
 import { linkLabel, useLinkActions, useProjectLinks } from '../pages/project-links';
@@ -100,11 +100,7 @@ function ServiceSection({ projectId, defs, interactive, onOpen, pending: openPen
   const runtime = useRuntime(projectId);
   const { run, pending } = useAction();
   // Port checks run while the card is on screen (SERVICE KTD7 counts the dock as a visible window).
-  useEffect(() => {
-    let close: (() => Promise<void>) | undefined, gone = false;
-    void api.services.watchStatus({ projectId }).then((r) => { if (!r.ok) return; if (gone) void r.value.close(); else close = r.value.close; });
-    return () => { gone = true; void close?.(); };
-  }, [projectId]);
+  useStatusWatch(projectId);
   const list = defs.data ?? [];
   if (defs.data && !list.length) return null;
   return <section className="dock-section" aria-label="服务">

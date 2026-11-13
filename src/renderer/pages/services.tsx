@@ -87,6 +87,15 @@ export function useRuntime(projectId: string) {
   return { map, reload: () => reload.current() };
 }
 
+/** KTD7: port and status checks only run while a visible window watches the project. */
+export function useStatusWatch(projectId: string) {
+  useEffect(() => {
+    let close: (() => Promise<void>) | undefined, gone = false;
+    void api.services.watchStatus({ projectId }).then((r) => { if (!r.ok) return; if (gone) void r.value.close(); else close = r.value.close; });
+    return () => { gone = true; void close?.(); };
+  }, [projectId]);
+}
+
 export function ServicesPanel({ projectId, archived }: { projectId: string; archived: boolean }) {
   const defs = useLive(() => api.services.list({ projectId }),
     [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
@@ -97,12 +106,7 @@ export function ServicesPanel({ projectId, archived }: { projectId: string; arch
   const list = defs.data ?? [];
   const current = list.find((d) => d.id === selected) ?? list[0];
 
-  // Port checks only run while this page watches the project.
-  useEffect(() => {
-    let close: (() => Promise<void>) | undefined, gone = false;
-    void api.services.watchStatus({ projectId }).then((r) => { if (!r.ok) return; if (gone) void r.value.close(); else close = r.value.close; });
-    return () => { gone = true; void close?.(); };
-  }, [projectId]);
+  useStatusWatch(projectId);
   // A missed event is recovered whenever the window comes back.
   useEffect(() => {
     const onFocus = () => { defs.reload(); runtime.reload(); };
