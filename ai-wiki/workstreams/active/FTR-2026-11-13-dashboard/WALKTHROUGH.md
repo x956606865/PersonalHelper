@@ -256,3 +256,57 @@
 - 已执行：`npx tsc --noEmit` 通过。Mock 预览里：打开手动选择的 Docker 卡片，弹框显示当前勾选（含一个不存在的容器）；再勾一个后保存的名单更新；切到 compose 项目、全部后保存的范围和卡片内容随之变化；项目服务卡片换项目后标题和保存的项目更新；今日待办的弹框没有配置项；添加对话框里项目默认选中第一个、手动选择未勾选时不能添加并有提示；控制台没有错误。
 - 未执行：没有在真实应用里验证。
 - 建议自测：把一张 Docker 卡片从“全部”改成手动选择几个容器；把一张项目服务卡片换到另一个项目。
+
+---
+
+# M4：Git、端口占用、Homebrew、自定义命令（2026-11-13）
+
+## 做了什么
+
+- 项目 Git 卡片：每个登记的仓库一行（分支、↑↓ 提交数、有改动 / 有冲突），可 fetch、pull、push。
+- 端口占用卡片：每个关注的端口一行（占用进程和 PID，或空闲），可结束占用进程（先确认）。
+- Homebrew 服务卡片：每个服务一行，可启动、停止、重启；可选全部或手动勾选。
+- 自定义命令卡片：显示命令输出的末尾几行、退出码和时间，可手动或按间隔刷新。
+- 添加和设置弹框按卡片类型显示对应的配置项。
+
+## Impact analysis
+
+- 新增跨进程接口 `localTools`（`listPorts`、`endPortProcess`、`listBrewServices`、`brewAction`、`runCommand`）：`src/contracts/local-tools.ts`、`local-tools-wire.ts`、`src/client/local-tools-client.ts`、`src/main/local-tools-host.ts`；在 `app.ts` 注册，`preload/index.ts` 组装，`contracts/desktop.ts` 增加一项。`app.ts` 里读取登录 shell 环境的逻辑改为 Docker 与本机工具共用。
+- `src/contracts/dashboard.ts`：卡片联合类型增加 `project-git`、`ports`、`brew`、`command`。
+- `src/renderer/dashboard/cards.tsx`：四张卡片，以及共用的 `usePolling`、`StatusRow`、`RowButton`。
+- `src/renderer/pages/dashboard.tsx`：`ConfigFields`、`PortsField`、`BrewField`、`CommandFields`、`DockerConfig`，添加与设置弹框改为基于配置草稿。
+- 测试：新增 `tests/local-tools-host.test.ts`，登记到 `scripts/test-core.mjs`。
+- 没有数据库变更，没有新增依赖。
+
+## Regression risks
+
+- **自定义命令能执行任意命令**，权限等同于你在终端里手动执行。命令只来自你在弹框里填写的内容；设了刷新间隔的卡片会在看板打开且卡片可见时反复执行。
+- 结束端口进程不可撤销。主进程会核对 PID 仍在监听该端口，但核对和发信号之间仍有极短的间隔。
+- `brew services start` 会把服务登记为登录时自启，这是 Homebrew 的行为，不是只启动一次。
+- 命令超时只中止 shell 本身；命令自己拉起的后台子进程可能继续运行。
+- 端口卡片只能看到当前用户的进程。
+- 添加对话框现在有九种卡片，类型按钮排成两列共五行；添加和设置弹框的表单是重写的，之前的 Docker 范围、项目选择也在其中。
+- 旧版本读到含这些新卡片的 `dashboard.json` 会按损坏处理，显示空看板。
+
+## Test checklist
+
+已执行：
+
+- `npx tsc --noEmit` 通过；`npm run test:contracts` 373 项通过。
+- `tests/local-tools-host.test.ts` 单独运行通过（与另外两个看板测试一起）：解析 `lsof` 输出并按进程去重；PID 不在该端口上时拒绝结束；解析 `brew services list --json`；非法的服务名到不了命令；命令作为单个参数交给登录 shell，目录按项目查出，项目没有目录时拒绝。
+- 用真实的 `LocalToolsHost` 在本机做了只读验证：端口查询（6379 是 Docker、7000 是 ControlCenter、3000 和 5432 空闲）、Homebrew 服务列表（7 个，均未运行）、执行 `echo hello; pwd`（退出码 0，目录是主目录）和 `exit 3`（退出码 3），结果都通过契约校验。**没有结束任何进程，没有启动或停止任何 Homebrew 服务。**
+- Mock 预览：添加对话框列出九种类型；端口输入为空或含非数字时不能添加；命令的标题和命令都填了才能添加；四张卡片显示正确、内容区无溢出；结束进程弹出确认框，确认后该端口变为空闲；停止 Homebrew 服务后状态更新；在设置里改命令，输入过程中不执行，离开输入框后执行一次并保存，退出码非 0 时标红；控制台没有错误。
+
+未执行：
+
+- **Git 卡片有仓库时的显示和 fetch / pull / push 没有验证**：预览里的项目没有登记仓库，只看到了“还没有登记 Git 仓库”的提示。
+- 命令超时、输出截断没有实际触发过。
+- 没有运行 `npm run test:core`、`npm run build`、smoke 和桌面测试；没有在真实应用里验证。
+
+建议自测：
+
+- 给登记了仓库的项目添加 Git 卡片，对照 Git 页检查分支和提交数，试一次 fetch。
+- 添加端口卡片（3000、5432、6379），启动一个服务后看是否显示占用进程；对一个不要紧的进程试结束。
+- 添加 Homebrew 卡片，对照 `brew services list`。
+- 添加命令卡片 `df -h /`，再加一张关联项目、命令为 `git log --oneline -5` 的；试 `sleep 20` 确认 10 秒后中止。
+- 把命令卡片设为每 10 秒刷新，滚出屏幕后确认不再执行。

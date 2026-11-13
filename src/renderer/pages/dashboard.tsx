@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { DASHBOARD_CARD_LIMIT } from '../../contracts/dashboard';
+import { DASHBOARD_CARD_LIMIT, dashboardCardSchema } from '../../contracts/dashboard';
 import type { DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
 import { newTaskId } from '../../contracts/result';
 import { api, errorText } from '../lib/bridge';
@@ -98,19 +98,31 @@ function BoardCard({ card, navigate, tools, state, onDragStart, onDragEnd, onDra
   </article>;
 }
 
+/** What a card of each type knows beyond its size and place; a draft may be incomplete while the user is still filling it in. */
+type Config = Record<string, unknown>;
+const initialConfig: Record<DashboardCardType, Config> = {
+  'today-tasks': {}, project: {}, 'project-services': {}, 'project-env': {}, 'project-git': {},
+  docker: { scope: { kind: 'all' } }, ports: {}, brew: { names: [] }, command: { title: '', command: '', projectId: null, intervalSeconds: 0 },
+};
+const complete = (base: { id: string; size: DashboardSize; interactive: boolean; type: DashboardCardType }, config: Config): DashboardCard | undefined => {
+  const parsed = dashboardCardSchema.safeParse({ ...config, ...base });
+  return parsed.success ? parsed.data : undefined;
+};
+
 /** DASH-R3, R6: everything about one card: what it shows and its place on the board. Each valid change is saved as it is made. */
 function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onRemove }: { card: DashboardCard; index: number; count: number; onClose: () => void;
   onChange: (next: DashboardCard) => void; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
-  const [scope, setScope] = useState<DockerScopeDraft>(() => card.type !== 'docker' ? emptyScope
-    : { kind: card.scope.kind, project: card.scope.kind === 'compose' ? card.scope.project : '', names: card.scope.kind === 'names' ? card.scope.names : [] });
-  // An unfinished choice (no container ticked yet) stays in the dialog; the card keeps what it showed.
-  const changeScope = (draft: DockerScopeDraft) => { setScope(draft); const next = dockerScope(draft); if (next && card.type === 'docker') onChange({ ...card, scope: next }); };
+  const [config, setConfig] = useState<Config>(() => { const { id: _id, type: _type, size: _size, interactive: _interactive, ...rest } = card; return rest; });
+  const base = { id: card.id, size: card.size, interactive: card.interactive, type: card.type };
+  // An unfinished choice (no container ticked, a half-typed port) stays in the dialog; the card keeps what it showed.
+  const changeConfig = (next: Config) => { setConfig(next); const done = complete(base, next); if (done) onChange(done); };
+  const valid = !!complete(base, config);
   return <Dialog title={`${cardKinds[card.type].label}卡片`} onClose={onClose} footer={<>
     <button type="button" className="btn btn-ghost danger-text dash-remove" onClick={onRemove}><Icon name="trash" />删除卡片</button>
     <button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>
   </>}>
-    {'projectId' in card && <ProjectField value={card.projectId} onChange={(projectId) => onChange({ ...card, projectId })} />}
-    {card.type === 'docker' && <DockerScopeField draft={scope} onChange={changeScope} />}
+    <ConfigFields type={card.type} config={config} onChange={changeConfig} live={false} />
+    {!valid && <p className="caption muted">这部分还没填完，卡片暂时保持原样。</p>}
     <div className="field">
       <span className="field-label">尺寸</span>
       {/* Each button draws the shape the size takes on the grid. */}
@@ -135,25 +147,114 @@ function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onR
 }
 
 function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: DashboardCard) => void }) {
+  const [id] = useState(newTaskId);
   const [type, setType] = useState<DashboardCardType>('today-tasks');
-  const [projectId, setProjectId] = useState<string>();
-  const [scope, setScope] = useState<DockerScopeDraft>(emptyScope);
-  const kind = cardKinds[type];
-  const base = { id: newTaskId(), size: kind.initial, interactive: true };
-  const card: DashboardCard | undefined = type === 'today-tasks' ? { ...base, type }
-    : type === 'docker' ? (dockerScope(scope) ? { ...base, type, scope: dockerScope(scope)! } : undefined)
-      : projectId ? { ...base, type, projectId } : undefined;
+  const [config, setConfig] = useState<Config>(initialConfig['today-tasks']);
+  const card = complete({ id, size: cardKinds[type].initial, interactive: true, type }, config);
   return <Dialog title="添加卡片" onClose={onClose} footer={<>
     <button type="button" className="btn btn-ghost" data-close onClick={onClose}>取消</button>
     <button type="button" className="btn btn-primary" disabled={!card} onClick={() => card && onAdd(card)}>添加</button>
   </>}>
     <div className="dash-kinds" role="radiogroup" aria-label="卡片类型">
       {(Object.keys(cardKinds) as DashboardCardType[]).map((t) => <button key={t} type="button" role="radio" aria-checked={type === t}
-        className="dash-kind" onClick={() => setType(t)}><Icon name={cardKinds[t].icon} size={16} />{cardKinds[t].label}</button>)}
+        className="dash-kind" onClick={() => { setType(t); setConfig(initialConfig[t]); }}><Icon name={cardKinds[t].icon} size={16} />{cardKinds[t].label}</button>)}
     </div>
-    {kind.needsProject && <ProjectField value={projectId} onChange={setProjectId} />}
-    {type === 'docker' && <DockerScopeField draft={scope} onChange={setScope} />}
+    <ConfigFields key={type} type={type} config={config} onChange={setConfig} live />
   </Dialog>;
+}
+
+/**
+ * The fields a card type asks for, shared by the add and settings dialogs. Choices report at once. Typed text reports as it is
+ * typed when `live` (the add dialog needs it to enable its button) and on leaving the field otherwise, so a card behind the
+ * settings dialog never runs a half-typed command.
+ */
+function ConfigFields({ type, config, onChange, live }: { type: DashboardCardType; config: Config; onChange: (config: Config) => void; live: boolean }) {
+  if (cardKinds[type].needsProject) return <ProjectField value={config.projectId as string | undefined} onChange={(projectId) => onChange({ ...config, projectId })} />;
+  if (type === 'docker') return <DockerConfig scope={config.scope as DockerScope | undefined} onChange={(scope) => onChange({ ...config, scope })} />;
+  if (type === 'ports') return <PortsField ports={config.ports as number[] | undefined} onChange={(ports) => onChange({ ...config, ports })} live={live} />;
+  if (type === 'brew') return <BrewField names={config.names as string[]} onChange={(names) => onChange({ ...config, names })} />;
+  if (type === 'command') return <CommandFields config={config} onChange={onChange} live={live} />;
+  return null;
+}
+
+/** A text box that keeps what is being typed and reports it as typed (`live`) or when the field is left. */
+function useTyped(initial: string, report: (text: string) => void, live: boolean) {
+  const [text, setText] = useState(initial);
+  return { value: text, onChange: (e: { target: { value: string } }) => { setText(e.target.value); if (live) report(e.target.value); }, onBlur: () => { if (!live) report(text); } };
+}
+
+/** DASH-R11: "3000, 5432" or one per line; reports nothing until every entry is a port. */
+function PortsField({ ports, onChange, live }: { ports: number[] | undefined; onChange: (ports: number[] | undefined) => void; live: boolean }) {
+  const parse = (text: string) => { const parts = text.split(/[\s,，、]+/).filter(Boolean); return parts.length && parts.every((part) => /^\d{1,5}$/.test(part)) ? [...new Set(parts.map(Number))] : undefined; };
+  const typed = useTyped((ports ?? []).join(', '), (text) => onChange(parse(text)), live);
+  return <div className="field"><label className="field-label" htmlFor="dash-ports">端口</label>
+    <input id="dash-ports" className="input full mono" placeholder="3000, 5432, 6379" {...typed} /></div>;
+}
+
+/** DASH-R12: every Homebrew service, or the ticked ones. A ticked service that brew no longer lists stays so it can be unticked. */
+function BrewField({ names, onChange }: { names: string[]; onChange: (names: string[]) => void }) {
+  const snap = useLive(() => api.localTools.listBrewServices(), [], []);
+  const [picking, setPicking] = useState(names.length > 0);
+  const listed = snap.data?.state === 'ready' ? snap.data.services.map((service) => service.name) : [];
+  const all = [...new Set([...listed, ...names])];
+  return <>
+    <div className="field">
+      <span className="field-label">显示哪些服务</span>
+      <div className="segmented" role="group" aria-label="显示哪些服务" style={{ alignSelf: 'flex-start' }}>
+        <button type="button" aria-pressed={!picking} onClick={() => { setPicking(false); onChange([]); }}>全部</button>
+        <button type="button" aria-pressed={picking} onClick={() => setPicking(true)}>手动选择</button>
+      </div>
+    </div>
+    {snap.error && <Notice tone="error">{errorText(snap.error)}</Notice>}
+    {snap.data?.state === 'not_installed' && <Notice tone="info">这台电脑上没有找到 brew 命令。</Notice>}
+    {snap.data?.state === 'unavailable' && <Notice tone="info">读不到 Homebrew 服务。</Notice>}
+    {picking && snap.data && (all.length
+      ? <div className="dash-pick">{all.map((name) => <label key={name} className="checkbox-label">
+        <input type="checkbox" checked={names.includes(name)} onChange={() => onChange(names.includes(name) ? names.filter((n) => n !== name) : [...names, name])} />
+        <span className="ellipsis">{name}</span>{!listed.includes(name) && <span className="caption muted">已不在 Homebrew 里</span>}
+      </label>)}</div>
+      : <Notice tone="info">没有 Homebrew 服务。</Notice>)}
+    {picking && all.length > 0 && !names.length && <p className="caption muted">一个都不选时显示全部。</p>}
+  </>;
+}
+
+const intervals: Array<[number, string]> = [[0, '手动'], [10, '每 10 秒'], [30, '每 30 秒'], [60, '每分钟'], [300, '每 5 分钟']];
+
+/** DASH-R13: what to run, where, and how often. */
+function CommandFields({ config, onChange, live }: { config: Config; onChange: (config: Config) => void; live: boolean }) {
+  const projects = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
+  // Each field reports against the latest config, not the one captured when the other field was typed.
+  const latest = useRef(config); latest.current = config;
+  const title = useTyped(config.title as string, (text) => onChange({ ...latest.current, title: text }), live);
+  const command = useTyped(config.command as string, (text) => onChange({ ...latest.current, command: text }), live);
+  const projectId = config.projectId as string | null;
+  const items = projects.data?.items ?? [];
+  return <>
+    <div className="field"><label className="field-label" htmlFor="dash-command-title">标题</label>
+      <input id="dash-command-title" className="input full" maxLength={40} placeholder="比如：磁盘空间" {...title} /></div>
+    <div className="field"><label className="field-label" htmlFor="dash-command">命令</label>
+      <textarea id="dash-command" className="textarea code-area cmd-input" spellCheck={false} placeholder="df -h /" {...command} />
+      <span className="caption muted">用你的登录 shell 执行，最长 10 秒，卡片显示输出的最后几行。</span></div>
+    <div className="field-row">
+      <div className="field"><label className="field-label" htmlFor="dash-command-dir">执行目录</label>
+        <select id="dash-command-dir" className="select" value={projectId ?? ''} onChange={(e) => onChange({ ...config, projectId: e.target.value || null })}>
+          <option value="">主目录</option>
+          {projectId && projects.data && !items.some((p) => p.id === projectId) && <option value={projectId}>已归档或不存在的项目</option>}
+          {items.map((p) => <option key={p.id} value={p.id}>{p.name} 的目录</option>)}
+        </select></div>
+      <div className="field"><label className="field-label" htmlFor="dash-command-interval">刷新</label>
+        <select id="dash-command-interval" className="select" value={String(config.intervalSeconds)} onChange={(e) => onChange({ ...config, intervalSeconds: Number(e.target.value) })}>
+          {intervals.map(([seconds, label]) => <option key={seconds} value={seconds}>{label}</option>)}
+        </select></div>
+    </div>
+  </>;
+}
+
+/** Holds the scope draft so switching kinds keeps what was picked under the others; reports nothing while the draft is incomplete. */
+function DockerConfig({ scope, onChange }: { scope: DockerScope | undefined; onChange: (scope: DockerScope | undefined) => void }) {
+  const [draft, setDraft] = useState<DockerScopeDraft>(() => !scope ? emptyScope
+    : { kind: scope.kind, project: scope.kind === 'compose' ? scope.project : '', names: scope.kind === 'names' ? scope.names : [] });
+  return <DockerScopeField draft={draft} onChange={(next) => { setDraft(next); onChange(dockerScope(next)); }} />;
 }
 
 /** Shared by the add and settings dialogs. With nothing chosen yet it settles on the first active project. */

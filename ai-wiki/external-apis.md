@@ -32,6 +32,14 @@
 - `Labels` 是一个 `key=value,key=value` 字符串，值里可能有逗号（如 `com.docker.compose.depends_on`）。取 compose 项目用 `com.docker.compose.project=` 前缀匹配，不要按逗号拆成键值对；注意它和 `com.docker.compose.project.working_dir=` 等是不同的键。
 - 封装在 `src/main/docker-host.ts`，用 `execFile` 直接执行，不经过 shell。
 
+## lsof 与 Homebrew services（看板的端口、Homebrew 卡片）
+
+- 2026-11-13 以本机实测和命令自带帮助为准（macOS 的 `lsof`，Homebrew 的 `brew services --help`）。
+- `lsof -nP -iTCP -sTCP:LISTEN -F pcLn`：每行一个字段，按进程分组：`p<pid>`、`c<命令名>`、`L<用户>`，之后每个监听 socket 一行 `n<地址>:<端口>`（`*:7000`、`127.0.0.1:3000`、`[::1]:3000`）。同一进程的 IPv4 和 IPv6 各占一行，需要按 PID 去重。没有任何监听时退出码是 1。不用 sudo 只能看到当前用户的进程。
+- `brew services list --json`：数组，每项有 `name`、`status`（实测有 `started`、`none`，文档还有 `stopped`、`error`、`scheduled`、`unknown`）、`user`、`file`、`exit_code`。
+- `brew services start` 会登记为登录时自启；`run` 才是只运行不登记。卡片用的是 `start`。
+- 封装在 `src/main/local-tools-host.ts`。
+
 ## Google 日历 iCal（作品发售）
 
 见 `docs/engineering/releases-core.md`。

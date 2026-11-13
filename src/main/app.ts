@@ -19,6 +19,8 @@ import { createTray } from './tray';
 import { DockHost } from './dock-host';
 import { DashboardHost } from './dashboard-host';
 import { DockerHost } from './docker-host';
+import { LocalToolsHost } from './local-tools-host';
+import { localToolsChannels, localToolsOperationNames } from '../contracts/local-tools-wire';
 import { dockerChannels, dockerOperationNames } from '../contracts/docker-wire';
 import { dashboardChannels, dashboardOperationNames } from '../contracts/dashboard-wire';
 import { DidaImportHost } from './dida-import-host';
@@ -512,11 +514,21 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     // DASH-R8: `docker` usually lives on the login PATH, which a Finder-launched app does not have; read it on first use.
-    let dockerEnvironment: Promise<NodeJS.ProcessEnv> | undefined;
-    const dockerHost = new DockerHost({ environment: () => dockerEnvironment ??= (() => {
+    let boardEnvironment: Promise<NodeJS.ProcessEnv> | undefined;
+    const loginEnvironment = () => boardEnvironment ??= (() => {
       const userShell = resolveUserShell();
       return userShell ? readLoginEnvironment(userShell, process.env) : Promise.resolve(shellEnvironment(process.env, process.env.SHELL ?? '/bin/sh'));
-    })() });
+    })();
+    const dockerHost = new DockerHost({ environment: loginEnvironment });
+    // DASH-R11—R13: port listeners, Homebrew services and the user's own commands.
+    const localToolsHost = new LocalToolsHost({ environment: loginEnvironment, shell: () => resolveUserShell(), home: () => app.getPath('home'),
+      projectDirectory: projectId => projectDirectoryHost!.startingPoint(projectId) });
+    for (const operation of localToolsOperationNames) {
+      ipcMain.handle(localToolsChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return localToolsHost.request(operation, args[0]);
+      });
+    }
     for (const operation of dockerOperationNames) {
       ipcMain.handle(dockerChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
