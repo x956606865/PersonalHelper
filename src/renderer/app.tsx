@@ -12,11 +12,13 @@ import { DidaImportManager, DidaImportSettings } from './pages/dida-import';
 import { CalendarPage } from './pages/calendar';
 import { TodoPage } from './pages/todo';
 import { ProjectsPage } from './pages/projects';
+import { DashboardPage } from './pages/dashboard';
 import { ToolsPage } from './pages/tools';
 
 export type ProjectTab = 'overview' | 'tasks' | 'docs' | 'env' | 'services' | 'git';
 export type Route =
   | { page: 'today' }
+  | { page: 'dashboard' }
   | { page: 'calendar'; date?: string }
   | { page: 'todo'; view?: TaskView; taskId?: string }
   | { page: 'projects'; projectId?: string; tab?: ProjectTab }
@@ -25,6 +27,8 @@ export type Navigate = (route: Route) => void;
 
 const nav: Array<{ page: Route['page']; label: string; icon: IconName; key: string }> = [
   { page: 'today', label: '今日', icon: 'sun', key: '1' },
+  // Added later; the older pages keep their ⌘1–⌘5.
+  { page: 'dashboard', label: '看板', icon: 'grid', key: '6' },
   { page: 'calendar', label: '日历', icon: 'calendar', key: '2' },
   { page: 'todo', label: '待办', icon: 'listChecks', key: '3' },
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
@@ -80,6 +84,7 @@ export function App() {
         <button type="button" className="rail-icon" title="设置（⌘,）" aria-label="设置" onClick={() => setSettings(true)}><Icon name="settings" size={20} /></button>
       </nav>
       {route.page === 'today' && <TodayPage key="today" zone={zone} navigate={navigate} />}
+      {route.page === 'dashboard' && <DashboardPage key="dashboard" navigate={navigate} />}
       {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}

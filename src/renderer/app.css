@@ -372,6 +372,38 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
   transition: background-color var(--dur-fast); }
 .project-side-item:hover { background: var(--muted); }
 .project-side-item[aria-current="page"] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
+
+/* Dashboard (DASH-R3): spans come from the card's size; narrower windows clamp them. */
+.dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 160px; gap: 16px; }
+.dash-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 8px 8px; border-radius: var(--radius-2xl);
+  background: var(--card); box-shadow: 0 0 0 1px var(--hairline); }
+.dash-2x1, .dash-2x2 { grid-column: span 2; }
+.dash-4x2 { grid-column: span 4; }
+.dash-1x2, .dash-2x2, .dash-4x2 { grid-row: span 2; }
+@media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-4x2 { grid-column: span 2; } }
+@media (max-width: 720px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } .dash-2x1, .dash-2x2, .dash-4x2 { grid-column: span 1; } }
+.dash-card-head { position: relative; display: flex; align-items: center; min-height: 28px; padding: 0 8px; }
+.dash-card-title { all: unset; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600;
+  border-radius: var(--radius-md); }
+.dash-card-title:not(:disabled) { cursor: pointer; }
+.dash-card-title:focus-visible { outline: 2px solid var(--ring); }
+.dash-card-title > svg { flex-shrink: 0; }
+/* The tools float over the title's end so a resting card can use the full width for its name. */
+.dash-card-tools { position: absolute; inset: 0 2px 0 auto; display: flex; align-items: center; gap: 2px; padding-left: 12px; opacity: 0; pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--card) 12px); transition: opacity var(--dur-fast); }
+.dash-card:hover .dash-card-tools, .dash-card-tools:focus-within { opacity: 1; pointer-events: auto; }
+.dash-size { height: 24px; padding: 0 2px 0 6px; font-size: 12px; border-radius: var(--radius-sm); }
+.dash-card-body { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+.dash-card-body .project-status { margin: 0; padding-top: 0; border-top: 0; }
+.dash-card-body .empty-inline { padding: 4px 8px; }
+.dash-stats { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; }
+.dash-task { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px; font-size: 13px; }
+.dash-task-project { flex: 0 1 auto; max-width: 40%; }
+.dash-bullet { flex: 0 0 6px; height: 6px; margin: 0 6px; border-radius: 50%; background: var(--muted-foreground); }
+.dash-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dash-kind { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 0; border-radius: var(--radius-xl); background: var(--muted);
+  font-size: 14px; font-weight: 500; text-align: left; color: var(--foreground); transition: background-color var(--dur-fast), box-shadow var(--dur-fast); }
+.dash-kind[aria-checked="true"] { background: var(--accent); color: var(--accent-foreground); box-shadow: inset 0 0 0 1px var(--primary); }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .stat-value { margin-top: 6px; font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
 .flag { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; padding: 0; display: flex; align-items: center; justify-content: center;

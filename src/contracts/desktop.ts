@@ -11,6 +11,7 @@ import type { HolidaysClient } from './holidays';
 import type { DiagnosticsClient } from './diagnostics';
 import type { TaskNotesClient } from './task-notes';
 import type { DockClient, WindowKind } from './dock';
+import type { DashboardClient } from './dashboard';
 import type { DidaImportClient } from './dida-import';
 import type { EnvAppliedClient } from './env-applied';
 import type { TasksClient } from './tasks';
@@ -21,6 +22,6 @@ import type { ProjectDirectoryClient, ProjectsClient, TaskListsClient } from './
 
 export type ReiPanelBridge =
   | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
-  | { mode: 'tasks'; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; envApplied: EnvAppliedClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient; dock: DockClient; didaImport: DidaImportClient; windowKind: WindowKind;
+  | { mode: 'tasks'; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; envApplied: EnvAppliedClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient; dock: DockClient; dashboard: DashboardClient; didaImport: DidaImportClient; windowKind: WindowKind;
       core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
 declare global { interface Window { reiPanel: ReiPanelBridge } }

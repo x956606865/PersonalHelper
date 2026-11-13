@@ -10,6 +10,7 @@
 | 今日与日历（日程、节假日、发售日、今日排序） | `schedule`、`calendarEvents`、`holidays`、`todayOrdering`、`releases` | `today.md`、`calendar.md` |
 | 滴答清单单向导入（重复事项 → 日程 / 待办） | `didaImport`、`main/dida-import-host.ts`、`core/dida-import-rules.ts` | `todo.md`（TODO-R66～R70） |
 | 项目（说明、文档、里程碑、主目录、项目内任务、项目侧栏切换、全部项目的服务 / env 总览） | `organization`、`projectContent`、`milestones`、`projectDirectory` | `projects.md` |
+| 看板（自由组合的卡片网格，布局存 `userData/dashboard.json`） | `dashboard`、`main/dashboard-host.ts`、`renderer/pages/dashboard.tsx`、`renderer/dashboard/cards.tsx` | `dashboard.md` |
 | 项目 env 管理 | `env`、`main/env-host.ts` | `env.md` |
 | 本地服务（启停、自定义操作、端口状态、日志、遗留进程） | `services`、`main/services-host.ts`、`main/service-runner.ts` | `services.md` |
 | Git 快捷操作 | `git`、`main/git-host.ts` | `git.md` |

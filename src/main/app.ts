@@ -17,6 +17,8 @@ import { randomUUID } from 'node:crypto';
 import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-coordinator';
 import { createTray } from './tray';
 import { DockHost } from './dock-host';
+import { DashboardHost } from './dashboard-host';
+import { dashboardChannels, dashboardOperationNames } from '../contracts/dashboard-wire';
 import { DidaImportHost } from './dida-import-host';
 import { didaImportChannels, didaImportOperationNames } from '../contracts/dida-import-wire';
 import type { ServiceDefinition } from '../contracts/services';
@@ -498,6 +500,13 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(dockChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
         return dockHost!.request(window.id, windows.get(window) === 'dock', operation, args[0]);
+      });
+    }
+    const dashboardHost = new DashboardHost(path.join(userData, 'dashboard.json'));
+    for (const operation of dashboardOperationNames) {
+      ipcMain.handle(dashboardChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return dashboardHost.request(operation, args[0]);
       });
     }
     // TODO-R70: Dida credentials stay in main; the renderer only ever sees status, lists and reports.

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
 import { newProjectId, projectCategories } from '../../contracts/organization';
 import type { Project } from '../../contracts/organization';
@@ -104,32 +105,44 @@ function ProjectList({ navigate }: { navigate: Navigate }) {
 }
 
 function ProjectCard({ project, onOpen }: { project: Project; onOpen: (tab?: ProjectTab) => void }) {
-  const overview = useLive(() => api.projects.getOverview({ id: project.id }),
-    [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l)], [project.id]);
-  const o = overview.data;
   return <article className="project-card">
     <button type="button" className="project-card-head" onClick={() => onOpen()}>
       <span className="title-row"><span className="card-title grow ellipsis" style={{ fontSize: 16 }}>{project.name}</span><span className="badge">{projectCategories[project.category]}</span></span>
-      <span className="caption muted num">{o ? `${o.tasks.open} 项未完成 · ${o.milestones.achieved}/${o.milestones.total} 个里程碑达成` : '…'}</span>
-      {o && o.tasks.total > 0 && <span className="progress"><span style={{ width: `${Math.round(o.tasks.completed / o.tasks.total * 100)}%` }} /></span>}
+      <ProjectStats projectId={project.id} />
     </button>
     {project.status === 'active' && <ProjectStatus projectId={project.id} onOpen={onOpen} />}
   </article>;
 }
 
-/** PROJECT-R44: services start and stop in place and open their tab; env files open a dialog with the full env controls. */
-function ProjectStatus({ projectId, onOpen }: { projectId: string; onOpen: (tab: ProjectTab) => void }) {
+/** PROJECT-R30 counts as one line and a progress bar; also the top of the board's project card. */
+export function ProjectStats({ projectId }: { projectId: string }) {
+  const overview = useLive(() => api.projects.getOverview({ id: projectId }),
+    [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l)], [projectId]);
+  const o = overview.data;
+  return <>
+    <span className="caption muted num">{o ? `${o.tasks.open} 项未完成 · ${o.milestones.achieved}/${o.milestones.total} 个里程碑达成` : '…'}</span>
+    {o && o.tasks.total > 0 && <span className="progress"><span style={{ width: `${Math.round(o.tasks.completed / o.tasks.total * 100)}%` }} /></span>}
+  </>;
+}
+
+/**
+ * PROJECT-R44: services start and stop in place and open their tab; env files open a dialog with the full env controls.
+ * Board cards (DASH-R5, R6) narrow it with `show`, and a read-only card passes `interactive={false}`: no buttons, env rows open the tab.
+ */
+export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = true, empty = null }: { projectId: string; onOpen: (tab: ProjectTab) => void;
+  show?: 'all' | 'services' | 'env'; interactive?: boolean; empty?: ReactNode }) {
   const defs = useLive(() => api.services.list({ projectId }),
     [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
   const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
   const runtime = useRuntime(projectId);
   const { run, pending } = useAction();
   useStatusWatch(projectId);
-  const error = defs.error ?? targets.error;
-  if (!error && !defs.data?.length && !targets.data?.length) return null;
+  const services = show === 'env' ? [] : defs.data ?? [], files = show === 'services' ? [] : targets.data ?? [];
+  const error = (show !== 'env' && defs.error) || (show !== 'services' && targets.error) || undefined;
+  if (!error && !services.length && !files.length) return (show === 'env' || defs.data) && (show === 'services' || targets.data) ? empty : null;
   return <div className="project-status">
     {error && <span className="caption muted">{errorText(error)}</span>}
-    {(defs.data ?? []).map((def) => {
+    {services.map((def) => {
       const rt = runtime.map.get(def.id);
       const st = rt ? serviceStatus(rt) : { tone: '', text: '…' };
       const up = !!rt && serviceRunning(rt);
@@ -143,20 +156,20 @@ function ProjectStatus({ projectId, onOpen }: { projectId: string; onOpen: (tab:
             <span className="caption muted ellipsis">{st.text}{def.ports.length > 0 && <span className="mono"> · {def.ports.join(', ')}</span>}</span>
           </span>
         </button>
-        {up && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`重启 ${def.name}`} title="重启" disabled={busy} onClick={() => call('restart')}><Icon name="rotate" size={14} /></button>}
-        {up
+        {interactive && up && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`重启 ${def.name}`} title="重启" disabled={busy} onClick={() => call('restart')}><Icon name="rotate" size={14} /></button>}
+        {!interactive ? null : up
           ? <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`停止 ${def.name}`} title="停止" disabled={busy} onClick={() => call('stop')}>
             {busy ? <Spinner /> : <Icon name="square" size={14} />}</button>
           : <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`启动 ${def.name}`} title={rt?.orphans.length ? '先在服务页处理遗留进程' : '启动'}
             disabled={busy || !rt || rt.orphans.length > 0} onClick={() => call('start')}>{busy ? <Spinner /> : <Icon name="play" size={14} />}</button>}
       </div>;
     })}
-    {(targets.data ?? []).map((target) => <EnvStatusRow key={target.id} target={target} />)}
+    {files.map((target) => <EnvStatusRow key={target.id} target={target} onOpen={interactive ? undefined : () => onOpen('env')} />)}
   </div>;
 }
 
-/** The row shows what the file holds; every env operation happens in the dialog, which is the env tab's own view of this file. */
-function EnvStatusRow({ target }: { target: EnvTarget }) {
+/** The row shows what the file holds; every env operation happens in the dialog, which is the env tab's own view of this file. With `onOpen` the row only navigates. */
+function EnvStatusRow({ target, onOpen }: { target: EnvTarget; onOpen?: () => void }) {
   const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
   const applied = useEnvApplied(target.id);
   const [open, setOpen] = useState(false);
@@ -168,7 +181,7 @@ function EnvStatusRow({ target }: { target: EnvTarget }) {
   // The last two path segments are enough to tell frontend/.env from backend/.env.
   const short = target.displayPath.split('/').slice(-2).join('/');
   return <div className="project-status-row">
-    <button type="button" className="project-status-main" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button type="button" className="project-status-main" aria-haspopup={onOpen ? undefined : 'dialog'} onClick={onOpen ?? (() => setOpen(true))}>
       <span className={`project-status-icon ${st.tone}`}><Icon name="key" size={14} /></span>
       <span className="project-status-text">
         <span className="mono ellipsis" title={target.displayPath}>{short}</span>
