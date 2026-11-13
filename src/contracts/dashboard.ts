@@ -6,9 +6,11 @@ import { dockerNameSchema } from './docker';
 export const DASHBOARD_CONTRACT_VERSION = '0.1.0' as const;
 export const DASHBOARD_CARD_LIMIT = 60;
 
-/** DASH-R3: columns × rows on the board grid. */
-export const dashboardSizes = ['1x1', '2x1', '1x2', '2x2', '4x2'] as const;
-export const dashboardSizeSchema = z.enum(dashboardSizes);
+/** DASH-R3: three fixed sizes on a four-column grid. s = 1×1, m = 2×1, l = 2×2. */
+export const dashboardSizes = ['s', 'm', 'l'] as const;
+/** Layouts saved before the sizes were reduced to three still load. */
+const legacySizes: Record<string, (typeof dashboardSizes)[number]> = { '1x1': 's', '2x1': 'm', '1x2': 'l', '2x2': 'l', '4x2': 'l' };
+export const dashboardSizeSchema = z.preprocess(value => typeof value === 'string' ? legacySizes[value] ?? value : value, z.enum(dashboardSizes));
 export type DashboardSize = z.infer<typeof dashboardSizeSchema>;
 
 const common = { id: taskIdSchema, size: dashboardSizeSchema, interactive: z.boolean() };

@@ -373,8 +373,8 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .project-side-item:hover { background: var(--muted); }
 .project-side-item[aria-current="page"] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
 
-/* Dashboard (DASH-R3): spans come from the card's size; narrower windows clamp them. */
-.dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 160px; gap: 16px; }
+/* Dashboard (DASH-R3): three fixed sizes on a four-column grid; narrower windows clamp the spans. */
+.dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 184px; gap: 16px; }
 .dash-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 8px 8px; border-radius: var(--radius-2xl);
   background: var(--card); box-shadow: 0 0 0 1px var(--hairline); }
 .dash-card { transition: opacity var(--dur-fast), box-shadow var(--dur-fast); }
@@ -382,18 +382,21 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-card.target { box-shadow: 0 0 0 2px var(--primary); }
 .dash-card-head[draggable] { cursor: grab; }
 .dash-card-tools [aria-pressed="true"] { color: var(--primary); background: var(--accent); }
-/* DASH-R9: one-row cards put each service or env file on a single line. */
+/* DASH-R9: medium cards put each service, env file or container on a single line. */
 .project-status-main.static { cursor: default; }
 .project-status.dense .project-status-main { padding-top: 3px; padding-bottom: 3px; }
 .project-status.dense .project-status-icon { flex-basis: 22px; height: 22px; }
 .project-status.dense .project-status-text { flex-direction: row; align-items: center; gap: 8px; }
 .project-status.dense .project-status-text > :first-child { flex: 0 1 auto; }
 .project-status.dense .project-status-text > :last-child { flex: 1 1 0; min-width: 0; margin: 0; text-align: right; justify-content: flex-end; flex-wrap: nowrap; overflow: hidden; }
-.dash-2x1, .dash-2x2 { grid-column: span 2; }
-.dash-4x2 { grid-column: span 4; }
-.dash-1x2, .dash-2x2, .dash-4x2 { grid-row: span 2; }
-@media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-4x2 { grid-column: span 2; } }
-@media (max-width: 720px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } .dash-2x1, .dash-2x2, .dash-4x2 { grid-column: span 1; } }
+.more-line { all: unset; align-self: flex-start; height: 24px; padding: 0 8px; border-radius: var(--radius-md); font-size: 12px; line-height: 24px; color: var(--muted-foreground); }
+.more-line:not(:disabled) { cursor: pointer; }
+.more-line:not(:disabled):hover { color: var(--foreground); background: var(--muted); }
+.more-line:focus-visible { outline: 2px solid var(--ring); }
+.dash-m, .dash-l { grid-column: span 2; }
+.dash-l { grid-row: span 2; }
+@media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } .dash-m, .dash-l { grid-column: span 1; } }
 .dash-card-head { position: relative; display: flex; align-items: center; min-height: 28px; padding: 0 8px; }
 /* Not stretched: the rest of the header stays free to grab for dragging. */
 .dash-card-title { all: unset; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600;
@@ -406,10 +409,20 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-card-tools { position: absolute; inset: 0 2px 0 auto; display: flex; align-items: center; gap: 2px; padding-left: 12px; opacity: 0; pointer-events: none;
   background: linear-gradient(to right, transparent, var(--card) 12px); transition: opacity var(--dur-fast); }
 .dash-card:hover .dash-card-tools, .dash-card-tools:focus-within { opacity: 1; pointer-events: auto; }
-.dash-size { height: 24px; padding: 0 2px 0 6px; font-size: 12px; border-radius: var(--radius-sm); }
-.dash-card-body { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+.dash-sizes { display: flex; gap: 2px; margin-right: 4px; }
+.dash-shape { display: block; border: 1.5px solid currentColor; border-radius: 2px; }
+.dash-shape-s { width: 7px; height: 7px; }
+.dash-shape-m { width: 14px; height: 7px; }
+.dash-shape-l { width: 13px; height: 13px; }
+/* DASH-R9: no scrolling; each layout shows what fits its size. */
+.dash-card-body { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 .dash-card-body .project-status { margin: 0; padding-top: 0; border-top: 0; }
 .dash-card-body .empty-inline { padding: 4px 8px; }
+.dash-figure { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 8px 8px; min-width: 0; }
+.dash-figure-value { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em; }
+.dash-figure-of { font-size: 22px; font-weight: 500; letter-spacing: 0; color: var(--muted-foreground); }
+.dash-figure-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted-foreground); }
+.dash-figure-label .status-dot:not(.ok, .warn, .bad) { display: none; }
 .dash-stats { display: flex; flex-direction: column; gap: 8px; padding: 0 8px; }
 .dash-task { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px; font-size: 13px; }
 .dash-task-project { flex: 0 1 auto; max-width: 40%; }

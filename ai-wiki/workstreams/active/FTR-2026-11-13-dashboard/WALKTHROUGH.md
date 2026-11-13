@@ -162,3 +162,47 @@
 - 添加一张 `jianqing-dev` 的 compose 卡片和一张手动勾选的卡片。
 - 退出 Docker Desktop，确认卡片显示“Docker 没有在运行”；重新打开后恢复。
 - 把 Docker 卡片设为只读，确认按钮消失。
+
+---
+
+# 尺寸与排版调整（2026-11-13，M3 之后）
+
+## 做了什么
+
+- 尺寸从五档改为小、中、大三种固定大小；卡片工具里的尺寸下拉换成三个画出形状的按钮。
+- 五种卡片各有三套排版（见 DASH-R9）：小是一个数字加说明，中是每项一行，大是每项两行。
+- 卡片内部不再滚动；放不下时最后一行显示“还有 N 项”，点击进入对应页面（Docker 卡片没有对应页面，只显示数量）。
+- 行高从 160 调到 184，使中卡片正好放下四行。
+
+## Impact analysis
+
+- `src/contracts/dashboard.ts`：尺寸枚举改为 `s` / `m` / `l`，读取时兼容旧值。
+- `src/renderer/dashboard/cards.tsx`：整体重写内容部分，新增 `Figure`、`More`、`fit`、`useServiceCounts`、`ServicesFigure`、`ProjectFigure`；`cardKinds` 去掉 `sizes`。
+- `src/renderer/pages/projects.tsx`：`ProjectStatus` 新增 `limit` 参数和“还有 N 项”行；默认不限制，“全部项目”页不变。
+- `src/renderer/pages/dashboard.tsx`、`app.css`：尺寸按钮、网格与数字样式。
+- `tests/dashboard-store.test.ts`：改用新尺寸值，并覆盖旧值映射。
+- `docs/modules/dashboard.md`：修订 DASH-R3、R9。
+
+## Regression risks
+
+- 各尺寸能放几行是按固定行高算出来的常量（中 4 行，大 6 行，今日待办大卡片 10 行，项目卡片因顶部有统计再少一些）。以后改行高、字号或卡片内边距时要一起调，否则会被裁掉半行。
+- 内容少的大卡片下方会留白，这是固定尺寸的代价。
+- 旧布局里的“高（1×2）”“整行（4×2）”都变成“大”，摆放位置可能和之前不同。
+- 窄窗口（两列）下小卡片变宽，数字排版仍然可用但偏空。
+
+## Test checklist
+
+已执行：
+
+- `npx tsc --noEmit` 通过；`npm run test:contracts` 373 项通过；`tests/dashboard-store.test.ts`（含旧尺寸映射）和 `tests/docker-host.test.ts` 单独运行通过。
+- Mock 预览（1280 宽）：13 张卡片覆盖五种类型的三个尺寸，逐张检查内容区没有溢出；6 个任务的中号今日待办显示 3 项加“还有 3 项”；Docker 运行中的容器排在前面；点形状按钮在小 / 中 / 大之间切换并保存；控制台没有错误。
+
+未执行：
+
+- 没有运行 `npm run test:core`、构建和 smoke；没有在真实应用里验证。
+
+建议自测：
+
+- 每种卡片切一遍小、中、大，看内容是否完整、有没有被裁掉半行。
+- 给一个项目配 6 个以上服务，确认中、大卡片出现“还有 N 项”，点击进入服务页。
+- 如果之前已经在真实应用里摆过看板，确认旧布局还能读出来。

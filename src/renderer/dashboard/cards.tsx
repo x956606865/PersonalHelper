@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { dashboardSizes } from '../../contracts/dashboard';
 import type { DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
 import type { DockerContainer } from '../../contracts/docker';
 import { api, errorText } from '../lib/bridge';
@@ -10,15 +9,16 @@ import { Icon } from '../components/icon';
 import type { IconName } from '../components/icon';
 import { CheckButton, Skeleton, Spinner, useAction } from '../components/ui';
 import { ProjectStats, ProjectStatus } from '../pages/projects';
+import { serviceRunning, serviceStatus, useRuntime, useStatusWatch } from '../pages/services';
 import type { Navigate, ProjectTab } from '../app';
 
-/** DASH-R2, R3: what the add dialog and the size menu need to know about each card type. */
-export const cardKinds: Record<DashboardCardType, { label: string; icon: IconName; sizes: readonly DashboardSize[]; initial: DashboardSize; needsProject: boolean }> = {
-  'today-tasks': { label: '今日待办', icon: 'listChecks', sizes: ['1x1', '2x1', '1x2', '2x2'], initial: '1x2', needsProject: false },
-  project: { label: '项目', icon: 'folder', sizes: ['2x1', '1x2', '2x2'], initial: '1x2', needsProject: true },
-  'project-services': { label: '项目服务', icon: 'server', sizes: dashboardSizes, initial: '1x1', needsProject: true },
-  'project-env': { label: '项目 env', icon: 'key', sizes: dashboardSizes, initial: '1x1', needsProject: true },
-  docker: { label: 'Docker', icon: 'box', sizes: dashboardSizes, initial: '1x2', needsProject: false },
+/** DASH-R2: what the add dialog needs to know about each card type. Every type has a layout for each of the three sizes. */
+export const cardKinds: Record<DashboardCardType, { label: string; icon: IconName; initial: DashboardSize; needsProject: boolean }> = {
+  'today-tasks': { label: '今日待办', icon: 'listChecks', initial: 'l', needsProject: false },
+  project: { label: '项目', icon: 'folder', initial: 'l', needsProject: true },
+  'project-services': { label: '项目服务', icon: 'server', initial: 'm', needsProject: true },
+  'project-env': { label: '项目 env', icon: 'key', initial: 'm', needsProject: true },
+  docker: { label: 'Docker', icon: 'box', initial: 'm', needsProject: false },
 };
 
 /** `visible` is false while the card is scrolled out of view (DASH-R10). */
@@ -41,8 +41,41 @@ function Shell({ icon, title, onOpen, tools, locked, children }: { icon: IconNam
   </>;
 }
 
+/**
+ * DASH-R9: a card never scrolls. Each size holds a known number of rows; when there are more, the last
+ * row gives way to a count of what is left out.
+ */
+function fit<T>(items: readonly T[], rows: number): { shown: readonly T[]; more: number } {
+  return items.length > rows ? { shown: items.slice(0, rows - 1), more: items.length - rows + 1 } : { shown: items, more: 0 };
+}
+function More({ count, onOpen }: { count: number; onOpen?: () => void }) {
+  return count > 0 ? <button type="button" className="more-line" disabled={!onOpen} onClick={onOpen}>还有 {count} 项</button> : null;
+}
+
+/** The small size of most cards: one number to glance at, what it counts, and at most one thing that needs attention. */
+function Figure({ value, label, note, tone = '' }: { value: ReactNode; label: string; note?: ReactNode; tone?: string }) {
+  return <div className="dash-figure">
+    <span className="dash-figure-value num">{value}</span>
+    <span className="dash-figure-label"><span className={`status-dot ${tone}`} />{label}</span>
+    {note && <span className="caption danger-text ellipsis">{note}</span>}
+  </div>;
+}
+
+function useServiceCounts(projectId: string, watch: boolean) {
+  const defs = useLive(() => api.services.list({ projectId }),
+    [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
+  const runtime = useRuntime(projectId);
+  useStatusWatch(projectId, watch);
+  const runtimes = (defs.data ?? []).flatMap((def) => runtime.map.get(def.id) ?? []);
+  return { total: defs.data?.length, running: runtimes.filter(serviceRunning).length,
+    failing: runtimes.filter((rt) => rt.orphans.length > 0 || serviceStatus(rt).tone === 'bad').length };
+}
+const servicesTone = (c: { running: number; failing: number }) => c.failing ? 'bad' : c.running ? 'ok' : '';
+
 type ProjectCardData = Extract<DashboardCard, { projectId: string }>;
 const projectTab: Record<ProjectCardData['type'], ProjectTab> = { project: 'overview', 'project-services': 'services', 'project-env': 'env' };
+/** Rows that fit under the header: one-line rows in the medium card, two-line rows in the large one. */
+const STATUS_ROWS = { m: 4, l: 6 } as const;
 
 function ProjectScopedCard({ card, navigate, tools, visible }: CardProps<ProjectCardData>) {
   const project = useLive(() => api.projects.get({ id: card.projectId }), [(l) => api.projects.subscribe(l)], [card.projectId]);
@@ -55,13 +88,38 @@ function ProjectScopedCard({ card, navigate, tools, visible }: CardProps<Project
         : <Skeleton rows={2} />}
   </Shell>;
   const open = (tab: ProjectTab) => navigate({ page: 'projects', projectId: p.id, tab });
+  const { size } = card;
+  const status = (show: 'all' | 'services' | 'env', limit: number, dense: boolean, empty: ReactNode = null) =>
+    <ProjectStatus projectId={p.id} onOpen={open} interactive={card.interactive} watch={visible} show={show} limit={limit} dense={dense} empty={empty} />;
   return <Shell icon={kind.icon} title={card.type === 'project' ? p.name : <>{p.name}<span className="muted"> · {card.type === 'project-services' ? '服务' : 'env'}</span></>}
     onOpen={() => open(projectTab[card.type])} tools={tools} locked={!card.interactive}>
-    {card.type === 'project' && <div className="dash-stats"><ProjectStats projectId={p.id} /></div>}
-    <ProjectStatus projectId={p.id} onOpen={open} interactive={card.interactive} dense={card.size.endsWith('x1')} watch={visible}
-      show={card.type === 'project-services' ? 'services' : card.type === 'project-env' ? 'env' : 'all'}
-      empty={card.type === 'project' ? null : <p className="empty-inline">{card.type === 'project-services' ? '这个项目还没有服务' : '这个项目还没有接管 env 文件'}</p>} />
+    {card.type === 'project' && (size === 's' ? <ProjectFigure projectId={p.id} watch={visible} />
+      : <><div className="dash-stats"><ProjectStats projectId={p.id} /></div>{status('all', size === 'm' ? 3 : 5, size === 'm')}</>)}
+    {card.type === 'project-services' && (size === 's' ? <ServicesFigure projectId={p.id} watch={visible} />
+      : status('services', STATUS_ROWS[size], size === 'm', <p className="empty-inline">这个项目还没有服务</p>))}
+    {/* A small env card still names the configs: two full rows fit, and that is the whole point of the card. */}
+    {card.type === 'project-env' && status('env', size === 's' ? 2 : STATUS_ROWS[size], size === 'm', <p className="empty-inline">这个项目还没有接管 env 文件</p>)}
   </Shell>;
+}
+
+function ServicesFigure({ projectId, watch }: { projectId: string; watch: boolean }) {
+  const counts = useServiceCounts(projectId, watch);
+  if (counts.total === undefined) return <Skeleton rows={1} />;
+  if (!counts.total) return <p className="empty-inline">这个项目还没有服务</p>;
+  return <Figure value={<>{counts.running}<span className="dash-figure-of">/{counts.total}</span></>} label="个服务在运行" tone={servicesTone(counts)}
+    note={counts.failing > 0 && `${counts.failing} 个异常`} />;
+}
+
+function ProjectFigure({ projectId, watch }: { projectId: string; watch: boolean }) {
+  const overview = useLive(() => api.projects.getOverview({ id: projectId }), [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l)], [projectId]);
+  const counts = useServiceCounts(projectId, watch);
+  if (!overview.data) return <Skeleton rows={1} />;
+  return <div className="dash-figure">
+    <span className="dash-figure-value num">{overview.data.tasks.open}</span>
+    <span className="dash-figure-label">项未完成</span>
+    {!!counts.total && <span className="dash-figure-label"><span className={`status-dot ${servicesTone(counts)}`} />
+      <span className={counts.failing ? 'danger-text' : 'muted'}>{counts.failing ? `${counts.failing} 个服务异常` : `${counts.running}/${counts.total} 个服务在运行`}</span></span>}
+  </div>;
 }
 
 /** DASH-R5: today's tasks first, then overdue ones; events and milestones stay on the today page. */
@@ -70,26 +128,31 @@ function TodayTasksCard({ card, navigate, tools }: CardProps) {
   const zone = currentZone(), today = todayIn(zone);
   const snap = useLive(() => api.schedule.today({ date: today, timeZone: zone }), [(l) => api.schedule.subscribe(l)], [today, zone]);
   const { run, pending } = useAction();
+  const open = () => navigate({ page: 'today' });
   const entries = snap.data ? [...snap.data.todayTasks, ...snap.data.overdueTasks] : [];
-  return <Shell icon="listChecks" title={<>今日待办{snap.data && <span className="muted num"> {entries.length}</span>}</>} onOpen={() => navigate({ page: 'today' })} tools={tools} locked={!card.interactive}>
+  const overdue = snap.data?.overdueTasks.length ?? 0;
+  const { shown, more } = fit(entries, card.size === 'm' ? 4 : 10);
+  return <Shell icon="listChecks" title={<>今日待办{snap.data && card.size !== 's' && <span className="muted num"> {entries.length}</span>}</>} onOpen={open} tools={tools} locked={!card.interactive}>
     {snap.error && <p className="empty-inline">{errorText(snap.error)}</p>}
-    {!snap.data && !snap.error && <Skeleton rows={3} />}
-    {snap.data && !entries.length && <p className="empty-inline">今天没有要处理的任务</p>}
-    <ul className="plain-list">
-      {entries.map(({ task, project }) => {
+    {!snap.data && !snap.error && <Skeleton rows={card.size === 'l' ? 3 : 1} />}
+    {snap.data && card.size === 's' && <Figure value={entries.length} label="项待处理" note={overdue > 0 && `${overdue} 项已过期`} />}
+    {snap.data && card.size !== 's' && !entries.length && <p className="empty-inline">今天没有要处理的任务</p>}
+    {card.size !== 's' && <ul className="plain-list">
+      {shown.map(({ task, project }) => {
         const date = task.due ?? task.planned;
-        const overdue = !!date && displayTaskDate(date, zone).date < today;
+        const late = !!date && displayTaskDate(date, zone).date < today;
         return <li key={task.id} className="dash-task">
           {card.interactive
             ? <CheckButton done={false} pending={pending[task.id]} label={`完成 ${task.title}`}
               onClick={() => void run(task.id, () => api.tasks.setCompleted({ id: task.id, expectedRevision: task.revision, completed: true }), { onFail: snap.reload })} />
             : <span className="dash-bullet" aria-hidden />}
           <span className="grow ellipsis" title={task.title}>{task.title}</span>
-          {overdue ? <span className="caption num danger-text">{taskDateLabel(date, zone, today)}</span>
+          {late ? <span className="caption num danger-text">{taskDateLabel(date, zone, today)}</span>
             : project && <span className="caption muted ellipsis dash-task-project">{project.name}</span>}
         </li>;
       })}
-    </ul>
+    </ul>}
+    {card.size !== 's' && <More count={more} onOpen={open} />}
   </Shell>;
 }
 
@@ -109,22 +172,33 @@ function DockerCard({ card, tools, visible }: CardProps<DockerCardData>) {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
-  const { scope } = card;
+  const { scope, size } = card;
   const all = snap.data?.state === 'ready' ? snap.data.containers : [];
-  const shown = scope.kind === 'all' ? all : scope.kind === 'compose' ? all.filter((c) => c.composeProject === scope.project)
+  const mine = scope.kind === 'all' ? all : scope.kind === 'compose' ? all.filter((c) => c.composeProject === scope.project)
     : all.filter((c) => scope.names.includes(c.name));
   const missing = scope.kind === 'names' && snap.data?.state === 'ready' ? scope.names.filter((name) => !all.some((c) => c.name === name)) : [];
+  // Running containers first, so what is cut off at the bottom is what matters least.
+  const rows = [...[...mine].sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running')), ...missing];
+  const { shown, more } = fit(rows, size === 'l' ? STATUS_ROWS.l : STATUS_ROWS.m);
+  const running = mine.filter((c) => c.state === 'running'), unhealthy = running.filter((c) => c.health === 'unhealthy').length;
   const call = (action: 'start' | 'stop' | 'restart', c: DockerContainer) => void run(c.id, () => api.docker[action]({ containerId: c.id })).then(snap.reload);
   return <Shell icon="box" title={scope.kind === 'compose' ? <>{scope.project}<span className="muted"> · Docker</span></> : 'Docker'} tools={tools} locked={!card.interactive}>
     {snap.error && <p className="empty-inline">{errorText(snap.error)}</p>}
-    {!snap.data && !snap.error && <Skeleton rows={2} />}
+    {!snap.data && !snap.error && <Skeleton rows={1} />}
     {snap.data?.state === 'not_installed' && <p className="empty-inline">这台电脑上没有找到 docker 命令</p>}
     {snap.data?.state === 'unavailable' && <p className="empty-inline" title={snap.data.message}>Docker 没有在运行</p>}
-    {snap.data?.state === 'ready' && !shown.length && !missing.length && <p className="empty-inline">{scope.kind === 'compose' ? '这个 compose 项目现在没有容器' : '没有容器'}</p>}
-    {(shown.length > 0 || missing.length > 0) && <div className={`project-status${card.size.endsWith('x1') ? ' dense' : ''}`}>
-      {shown.map((c) => {
-        const up = c.state === 'running', busy = pending[c.id];
-        return <div key={c.id} className="project-status-row">
+    {snap.data?.state === 'ready' && !rows.length && <p className="empty-inline">{scope.kind === 'compose' ? '这个 compose 项目现在没有容器' : '没有容器'}</p>}
+    {rows.length > 0 && size === 's' && <Figure value={<>{running.length}<span className="dash-figure-of">/{rows.length}</span></>} label="个容器在运行"
+      tone={unhealthy ? 'bad' : running.length ? 'ok' : ''} note={unhealthy > 0 && `${unhealthy} 个不健康`} />}
+    {rows.length > 0 && size !== 's' && <div className={`project-status${size === 'm' ? ' dense' : ''}`}>
+      {shown.map((c) => typeof c === 'string'
+        ? <div key={c} className="project-status-row">
+          <span className="project-status-main static">
+            <span className="project-status-icon"><Icon name="box" size={14} /></span>
+            <span className="project-status-text"><span className="ellipsis muted">{c}</span><span className="caption muted">容器不存在</span></span>
+          </span>
+        </div>
+        : <div key={c.id} className="project-status-row">
           <span className="project-status-main static">
             <span className={`project-status-icon ${dockerTone(c)}`}><Icon name="box" size={14} /></span>
             <span className="project-status-text">
@@ -132,17 +206,11 @@ function DockerCard({ card, tools, visible }: CardProps<DockerCardData>) {
               <span className="caption muted ellipsis" title={c.ports || undefined}>{c.status}</span>
             </span>
           </span>
-          {card.interactive && up && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`重启 ${c.name}`} title="重启" disabled={busy} onClick={() => call('restart', c)}><Icon name="rotate" size={14} /></button>}
-          {card.interactive && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`${up ? '停止' : '启动'} ${c.name}`} title={up ? '停止' : '启动'} disabled={busy}
-            onClick={() => call(up ? 'stop' : 'start', c)}>{busy ? <Spinner /> : <Icon name={up ? 'square' : 'play'} size={14} />}</button>}
-        </div>;
-      })}
-      {missing.map((name) => <div key={name} className="project-status-row">
-        <span className="project-status-main static">
-          <span className="project-status-icon"><Icon name="box" size={14} /></span>
-          <span className="project-status-text"><span className="ellipsis muted">{name}</span><span className="caption muted">容器不存在</span></span>
-        </span>
-      </div>)}
+          {card.interactive && c.state === 'running' && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`重启 ${c.name}`} title="重启" disabled={pending[c.id]} onClick={() => call('restart', c)}><Icon name="rotate" size={14} /></button>}
+          {card.interactive && <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={`${c.state === 'running' ? '停止' : '启动'} ${c.name}`} title={c.state === 'running' ? '停止' : '启动'} disabled={pending[c.id]}
+            onClick={() => call(c.state === 'running' ? 'stop' : 'start', c)}>{pending[c.id] ? <Spinner /> : <Icon name={c.state === 'running' ? 'square' : 'play'} size={14} />}</button>}
+        </div>)}
+      <More count={more} />
     </div>}
   </Shell>;
 }

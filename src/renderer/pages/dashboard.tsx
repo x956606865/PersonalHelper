@@ -10,7 +10,7 @@ import { Dialog, LoadError, Notice, Skeleton, useToast } from '../components/ui'
 import { CardContent, cardKinds } from '../dashboard/cards';
 import type { Navigate } from '../app';
 
-const sizeLabel: Record<DashboardSize, string> = { '1x1': '小', '2x1': '宽', '1x2': '高', '2x2': '大', '4x2': '整行' };
+const sizes: Array<[DashboardSize, string]> = [['s', '小'], ['m', '中'], ['l', '大']];
 
 /** DASH-R1—R4: the user's own grid of cards; the layout is a local file, written whole on every change. */
 export function DashboardPage({ navigate }: { navigate: Navigate }) {
@@ -59,10 +59,11 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
           onDragStart={() => setDragId(card.id)} onDragEnd={() => { setDragId(undefined); setOverId(undefined); }}
           onDragOver={dragId && dragId !== card.id ? () => setOverId(card.id) : undefined} onDrop={() => drop(card.id)}
           tools={<>
-            <select className="select dash-size" aria-label="卡片尺寸" title="尺寸" value={card.size}
-              onChange={(e) => void save(cards.map((c) => c.id === card.id ? { ...c, size: e.target.value as DashboardSize } : c))}>
-              {cardKinds[card.type].sizes.map((size) => <option key={size} value={size}>{sizeLabel[size]}</option>)}
-            </select>
+            {/* The buttons draw the shape each size takes on the grid. */}
+            <span className="dash-sizes" role="group" aria-label="卡片尺寸">
+              {sizes.map(([size, label]) => <button key={size} type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-pressed={card.size === size} aria-label={label} title={label}
+                onClick={() => void save(cards.map((c) => c.id === card.id ? { ...c, size } : c))}><span className={`dash-shape dash-shape-${size}`} /></button>)}
+            </span>
             <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-pressed={!card.interactive} aria-label="只读" title={card.interactive ? '设为只读' : '恢复可操作'}
               onClick={() => void save(cards.map((c) => c.id === card.id ? { ...c, interactive: !c.interactive } : c))}><Icon name="lock" size={14} /></button>
             <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label="往前移" title="往前移" disabled={index === 0} onClick={() => move(index, -1)}><Icon name="chevronLeft" size={14} /></button>

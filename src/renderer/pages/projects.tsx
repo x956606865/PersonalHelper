@@ -129,17 +129,20 @@ export function ProjectStats({ projectId }: { projectId: string }) {
  * PROJECT-R44: services start and stop in place and open their tab; env files open a dialog with the full env controls.
  * Board cards (DASH-R5, R6) narrow it with `show`, and a read-only card passes `interactive={false}`: no buttons, env rows open the tab.
  */
-export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = true, empty = null, dense = false, watch = true }: { projectId: string; onOpen: (tab: ProjectTab) => void;
+export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = true, empty = null, dense = false, watch = true, limit = Infinity }: { projectId: string; onOpen: (tab: ProjectTab) => void;
   show?: 'all' | 'services' | 'env'; interactive?: boolean; empty?: ReactNode;
-  /** DASH-R9: one line per row for short cards. DASH-R10: an off-screen card stops asking for port and status checks. */
-  dense?: boolean; watch?: boolean }) {
+  /** DASH-R9: one line per row, and at most `limit` rows with the rest counted on the last one. DASH-R10: an off-screen card stops asking for checks. */
+  dense?: boolean; watch?: boolean; limit?: number }) {
   const defs = useLive(() => api.services.list({ projectId }),
     [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
   const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
   const runtime = useRuntime(projectId);
   const { run, pending } = useAction();
   useStatusWatch(projectId, watch && show !== 'env');
-  const services = show === 'env' ? [] : defs.data ?? [], files = show === 'services' ? [] : targets.data ?? [];
+  const allServices = show === 'env' ? [] : defs.data ?? [], allFiles = show === 'services' ? [] : targets.data ?? [];
+  // The "more" line takes a row of its own, so it replaces the last one that would have fit.
+  const total = allServices.length + allFiles.length, room = total > limit ? limit - 1 : total;
+  const services = allServices.slice(0, room), files = allFiles.slice(0, room - services.length);
   const error = (show !== 'env' && defs.error) || (show !== 'services' && targets.error) || undefined;
   if (!error && !services.length && !files.length) return (show === 'env' || defs.data) && (show === 'services' || targets.data) ? empty : null;
   return <div className={`project-status${dense ? ' dense' : ''}`}>
@@ -167,6 +170,7 @@ export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = t
       </div>;
     })}
     {files.map((target) => <EnvStatusRow key={target.id} target={target} onOpen={interactive ? undefined : () => onOpen('env')} />)}
+    {total > room && <button type="button" className="more-line" onClick={() => onOpen(services.length < allServices.length ? 'services' : 'env')}>还有 {total - room} 项</button>}
   </div>;
 }
 
