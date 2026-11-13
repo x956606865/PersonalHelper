@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { taskIdSchema } from './result';
 import type { Result } from './result';
+import { dockerNameSchema } from './docker';
 
 export const DASHBOARD_CONTRACT_VERSION = '0.1.0' as const;
 export const DASHBOARD_CARD_LIMIT = 60;
@@ -12,10 +13,16 @@ export type DashboardSize = z.infer<typeof dashboardSizeSchema>;
 
 const common = { id: taskIdSchema, size: dashboardSizeSchema, interactive: z.boolean() };
 const projectCard = <T extends string>(type: T) => z.strictObject({ ...common, type: z.literal(type), projectId: taskIdSchema });
-/** DASH-R2, R5: a card is its type plus what that type needs to know. */
+/** DASH-R2, R5, R8: a card is its type plus what that type needs to know. */
 export const dashboardCardSchema = z.discriminatedUnion('type', [
   projectCard('project'), projectCard('project-services'), projectCard('project-env'),
   z.strictObject({ ...common, type: z.literal('today-tasks') }),
+  z.strictObject({ ...common, type: z.literal('docker'), scope: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('all') }),
+    z.strictObject({ kind: z.literal('compose'), project: dockerNameSchema }),
+    // Names, not ids: a recreated container keeps its name but gets a new id.
+    z.strictObject({ kind: z.literal('names'), names: z.array(dockerNameSchema).min(1).max(DASHBOARD_CARD_LIMIT) }),
+  ]) }),
 ]);
 export type DashboardCard = z.infer<typeof dashboardCardSchema>;
 export type DashboardCardType = DashboardCard['type'];

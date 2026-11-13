@@ -18,6 +18,8 @@ import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-co
 import { createTray } from './tray';
 import { DockHost } from './dock-host';
 import { DashboardHost } from './dashboard-host';
+import { DockerHost } from './docker-host';
+import { dockerChannels, dockerOperationNames } from '../contracts/docker-wire';
 import { dashboardChannels, dashboardOperationNames } from '../contracts/dashboard-wire';
 import { DidaImportHost } from './dida-import-host';
 import { didaImportChannels, didaImportOperationNames } from '../contracts/dida-import-wire';
@@ -507,6 +509,18 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(dashboardChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
         return dashboardHost.request(operation, args[0]);
+      });
+    }
+    // DASH-R8: `docker` usually lives on the login PATH, which a Finder-launched app does not have; read it on first use.
+    let dockerEnvironment: Promise<NodeJS.ProcessEnv> | undefined;
+    const dockerHost = new DockerHost({ environment: () => dockerEnvironment ??= (() => {
+      const userShell = resolveUserShell();
+      return userShell ? readLoginEnvironment(userShell, process.env) : Promise.resolve(shellEnvironment(process.env, process.env.SHELL ?? '/bin/sh'));
+    })() });
+    for (const operation of dockerOperationNames) {
+      ipcMain.handle(dockerChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return dockerHost.request(operation, args[0]);
       });
     }
     // TODO-R70: Dida credentials stay in main; the renderer only ever sees status, lists and reports.

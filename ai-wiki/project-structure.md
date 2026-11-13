@@ -31,6 +31,6 @@ docs/         需求（modules）、工程交付（engineering）、计划（pla
 - 主窗口只加载 `dist/renderer/index.html`；`verifySender` 要求 `senderFrame.url === trustedURL`，广播也只发给 URL 等于 `trustedURL` 的窗口。新增窗口若需要用 IPC，必须加载同一个 HTML，并登记到 `windows` Map。
 - 渲染端路由是 `App` 内部 `useState<Route>`，没有 URL 路由。
 - 边缘面板（dock）窗口：`main/dock-window.ts` 创建，加载同一个 `index.html`，用 `--reipanel-window=dock` 启动参数区分；preload 暴露 `windowKind`，`renderer/index.tsx` 据此挂载 `DockApp`（`renderer/dock/`）。固定列表由 `main/dock-host.ts` + `main/dock-store.ts` 管理，存 `userData/project-dock.json`。
-- 看板：`renderer/pages/dashboard.tsx`（网格与卡片外框）加 `renderer/dashboard/cards.tsx`（卡片类型注册表 `cardKinds` 与各卡片内容）。布局由 `main/dashboard-host.ts` + `main/dashboard-store.ts` 管理，存 `userData/dashboard.json`；新增卡片类型要同时改 `contracts/dashboard.ts` 的判别联合和 `cardKinds`。
+- 看板：`renderer/pages/dashboard.tsx`（网格与卡片外框）加 `renderer/dashboard/cards.tsx`（卡片类型注册表 `cardKinds` 与各卡片内容）。布局由 `main/dashboard-host.ts` + `main/dashboard-store.ts` 管理，存 `userData/dashboard.json`；新增卡片类型要同时改 `contracts/dashboard.ts` 的判别联合和 `cardKinds`。Docker 卡片的数据来自 `main/docker-host.ts`（固定参数执行 `docker`，见 `external-apis.md`）。
 - env 当前应用记录（ENV-R20）：env 核心不记录应用了哪些配置。`main/env-host.ts` 在准备时记下所选配置，提交成功后，由 `main/env-applied-store.ts` 写入 `userData/env-applied.json`；渲染端通过 `api.envApplied.get` 读取，并与目标文件的哈希比对，判断状态。不经过 `env-wire`，也不进数据库。
 - `userData` 下的小型 JSON 设置文件统一使用 `main/json-file.ts` 读写：损坏时读为空，写入时先写临时文件再 rename。

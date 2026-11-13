@@ -24,6 +24,14 @@
 - 类名模式下 `fg`/`bg` 是 `ansi-red`、`ansi-bright-green`、`ansi-palette-208`、`ansi-truecolor`（实际颜色在 `fg_truecolor`）。类型声明写的是 `string`，没有颜色时运行时是 `null`。
 - 封装在 `src/renderer/lib/log-format.ts`。
 
+## Docker CLI（看板的 Docker 卡片）
+
+- 文档：https://github.com/docker/cli/blob/master/docs/reference/commandline/container_ls.md（Context7 `/docker/cli`，2026-11-13 查证；本机实测 Docker 29.9.3）。
+- `docker ps -a --format json`：每行一个 JSON 对象，字段都是字符串：`ID`（12 位短 ID）、`Names`、`Image`、`State`（`running`、`exited` 等）、`Status`（如 `Up 53 minutes (healthy)`）、`Ports`、`Labels`。
+- 实测还有 `HealthStatus`（`healthy` / `unhealthy` / `starting` / `none`）；已停止的容器也可能带着 `unhealthy`，判断颜色时只在 `running` 下参考它。
+- `Labels` 是一个 `key=value,key=value` 字符串，值里可能有逗号（如 `com.docker.compose.depends_on`）。取 compose 项目用 `com.docker.compose.project=` 前缀匹配，不要按逗号拆成键值对；注意它和 `com.docker.compose.project.working_dir=` 等是不同的键。
+- 封装在 `src/main/docker-host.ts`，用 `execFile` 直接执行，不经过 shell。
+
 ## Google 日历 iCal（作品发售）
 
 见 `docs/engineering/releases-core.md`。

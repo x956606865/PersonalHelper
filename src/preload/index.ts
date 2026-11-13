@@ -35,6 +35,8 @@ import { projectDirectoryChannels } from '../contracts/project-directory-wire';
 import { createDockClient } from '../client/dock-client';
 import { createDashboardClient } from '../client/dashboard-client';
 import { dashboardChannels } from '../contracts/dashboard-wire';
+import { createDockerClient } from '../client/docker-client';
+import { dockerChannels } from '../contracts/docker-wire';
 import { createDidaImportClient } from '../client/dida-import-client';
 import { didaImportChannels } from '../contracts/dida-import-wire';
 import { dockChannels, DOCK_CHANGED_CHANNEL, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
@@ -67,6 +69,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   dock: createDockClient({ invoke: (operation, input) => ipcRenderer.invoke(dockChannels[operation], input),
     onChanged: listener => onChanged(DOCK_CHANGED_CHANNEL, listener), onNavigate: listener => onChanged(DOCK_NAVIGATE_CHANNEL, listener) }),
   dashboard: createDashboardClient({ invoke: (operation, input) => ipcRenderer.invoke(dashboardChannels[operation], input) }),
+  docker: createDockerClient({ invoke: (operation, input) => ipcRenderer.invoke(dockerChannels[operation], input) }),
   didaImport: createDidaImportClient({ invoke: (operation, input) => ipcRenderer.invoke(didaImportChannels[operation], input) }),
   projectDirectory: createProjectDirectoryClient({ invoke: (operation, input) => ipcRenderer.invoke(projectDirectoryChannels[operation], input) }),
   git: createGitClient({ invoke: (operation, input) => ipcRenderer.invoke(gitChannels[operation], input),

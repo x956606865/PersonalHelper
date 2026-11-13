@@ -1,7 +1,7 @@
-# WALKTHROUGH：看板页 M1、M2
+# WALKTHROUGH：看板页 M1、M2、M3
 
 - Workstream：`FTR-2026-11-13-dashboard`
-- 范围：M1（看板骨架与第一批卡片）、M2（编辑体验）。M3 未开始。下面先是 M1，M2 在文末。
+- 范围：M1（看板骨架与第一批卡片）、M2（编辑体验）、M3（Docker 卡片）。下面依次是 M1、M2、M3。
 - 日期：2026-11-13
 
 ## 做了什么
@@ -111,3 +111,54 @@
 - 把一张服务卡片设为只读，确认按钮消失；重启应用后仍是只读。
 - 放十来张卡片，滚动时观察服务状态是否正常更新。
 - 回到服务页、“全部项目”页和边缘面板，确认端口状态照常刷新。
+
+---
+
+# M3：Docker 卡片
+
+## 做了什么
+
+- 新增卡片类型“Docker”。添加时选显示范围：全部容器、某个 compose 项目、手动勾选。
+- 每个容器一行：名称（compose 项目卡片里显示服务名）、Docker 的状态文字；图标绿色为运行中，红色为不健康，橙色为启动中 / 重启中 / 暂停，灰色为未运行。
+- 可操作的卡片上可以启动、停止、重启；只读卡片不显示按钮。
+- 没有 docker 命令、Docker 没运行时显示提示。
+
+## Impact analysis
+
+- 新增跨进程接口 `docker`（`list`、`start`、`stop`、`restart`）：`src/contracts/docker.ts`、`docker-wire.ts`、`src/client/docker-client.ts`、`src/main/docker-host.ts`；在 `src/main/app.ts` 注册，`src/preload/index.ts` 组装，`src/contracts/desktop.ts` 增加一项。
+- `src/contracts/dashboard.ts`：卡片联合类型增加 `docker`（带 `scope`）。
+- `src/renderer/dashboard/cards.tsx`：`DockerCard`；`src/renderer/pages/dashboard.tsx`：添加对话框里的范围选择；`icon.tsx` 增加 `box`；`app.css` 少量样式。
+- 测试：新增 `tests/docker-host.test.ts`，登记到 `scripts/test-core.mjs`。
+- `docs/modules/dashboard.md`：DASH-R8 确认并细化。
+- 没有数据库变更，没有新增依赖。
+
+## Regression risks
+
+- 这是 reiPanel 第一次执行 `docker`。命令固定为 `ps`、`start`、`stop`、`restart`，容器 ID 必须是 12～64 位十六进制，否则在契约层被拒绝。
+- 从 Finder 启动的应用 PATH 里通常没有 docker，所以首次使用时会读一次登录 shell 的环境（和 Git、服务的做法相同），第一次显示可能慢一两秒。
+- 旧版本的 reiPanel 读到含 `docker` 卡片的 `dashboard.json` 会把整个文件当作损坏，显示空看板。
+- 停止容器不需要确认：误点会停掉数据库这类容器，再点启动即可恢复。
+- 一张卡片上的操作，其他 Docker 卡片最多 5 秒后才反映出来。
+- 启动 / 停止最长等待 60 秒；超时后提示失败，但容器可能仍在停止过程中，下一次刷新会显示真实状态。
+
+## Test checklist
+
+已执行：
+
+- `npx tsc --noEmit` 通过；`npm run test:contracts` 373 项通过。
+- `tests/docker-host.test.ts` 单独打包后用 `node --test` 运行通过：解析容器列表（含带逗号的标签值、无法解析的行）；2 秒内重复查询只执行一次 `docker ps`；非法的容器 ID 不会到达命令；操作后重新读取列表；命令不存在返回 `not_installed`，daemon 不可用返回 `unavailable`。
+- 用真实的 `DockerHost` 对本机 Docker（29.9.3）做了一次只读查询：7 个容器全部解析成功并通过契约校验，compose 项目与服务名识别正确。**没有对真实容器执行启动、停止或重启。**
+- Mock 预览（内存里的三个容器）：三种范围各添加一张卡片，显示的容器和保存的 `scope` 正确；手动选择未勾选时“添加”不可用；点停止后该行变为 Exited 并只剩启动按钮；控制台没有错误。
+
+未执行：
+
+- 没有在真实应用里验证，也没有对真实容器做任何操作。
+- 没有运行 `npm run test:core`、`npm run build`、smoke 和桌面测试。
+
+建议自测：
+
+- 添加一张“全部”的 Docker 卡片，对照 `docker ps -a` 检查。
+- 对一个不重要的容器（如 `redis-local`）点停止、启动、重启，用 `docker ps` 确认。
+- 添加一张 `jianqing-dev` 的 compose 卡片和一张手动勾选的卡片。
+- 退出 Docker Desktop，确认卡片显示“Docker 没有在运行”；重新打开后恢复。
+- 把 Docker 卡片设为只读，确认按钮消失。

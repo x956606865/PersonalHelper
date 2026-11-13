@@ -383,6 +383,7 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-card-head[draggable] { cursor: grab; }
 .dash-card-tools [aria-pressed="true"] { color: var(--primary); background: var(--accent); }
 /* DASH-R9: one-row cards put each service or env file on a single line. */
+.project-status-main.static { cursor: default; }
 .project-status.dense .project-status-main { padding-top: 3px; padding-bottom: 3px; }
 .project-status.dense .project-status-icon { flex-basis: 22px; height: 22px; }
 .project-status.dense .project-status-text { flex-direction: row; align-items: center; gap: 8px; }
@@ -398,6 +399,7 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-card-title { all: unset; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600;
   border-radius: var(--radius-md); }
 .dash-card-title:not(:disabled) { cursor: pointer; }
+.dash-card-title:disabled { color: var(--foreground); }
 .dash-card-title:focus-visible { outline: 2px solid var(--ring); }
 .dash-card-title > svg { flex-shrink: 0; }
 /* The tools float over the title's end so a resting card can use the full width for its name. */
@@ -412,6 +414,7 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-task { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px; font-size: 13px; }
 .dash-task-project { flex: 0 1 auto; max-width: 40%; }
 .dash-bullet { flex: 0 0 6px; height: 6px; margin: 0 6px; border-radius: 50%; background: var(--muted-foreground); }
+.dash-pick { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
 .dash-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .dash-kind { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 0; border-radius: var(--radius-xl); background: var(--muted);
   font-size: 14px; font-weight: 500; text-align: left; color: var(--foreground); transition: background-color var(--dur-fast), box-shadow var(--dur-fast); }

@@ -104,18 +104,27 @@ function BoardCard({ card, navigate, tools, state, onDragStart, onDragEnd, onDra
 function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: DashboardCard) => void }) {
   const [type, setType] = useState<DashboardCardType>('today-tasks');
   const [projectId, setProjectId] = useState('');
+  const [docker, setDocker] = useState<{ kind: 'all' | 'compose' | 'names'; project: string; names: string[] }>({ kind: 'all', project: '', names: [] });
   const projects = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
+  const containers = useLive(() => api.docker.list(), [], []);
   const kind = cardKinds[type];
   const items = projects.data?.items ?? [];
   const chosen = items.some((p) => p.id === projectId) ? projectId : items[0]?.id;
+  const listed = containers.data?.state === 'ready' ? containers.data.containers : [];
+  const composeProjects = [...new Set(listed.flatMap((c) => c.composeProject ? [c.composeProject] : []))].sort();
+  const composeProject = composeProjects.includes(docker.project) ? docker.project : composeProjects[0];
+  const ready = type === 'docker' ? docker.kind === 'all' || (docker.kind === 'compose' ? !!composeProject : docker.names.length > 0)
+    : !kind.needsProject || !!chosen;
   const submit = () => {
     const base = { id: newTaskId(), size: kind.initial, interactive: true };
     if (type === 'today-tasks') onAdd({ ...base, type });
+    else if (type === 'docker') onAdd({ ...base, type, scope: docker.kind === 'all' ? { kind: 'all' }
+      : docker.kind === 'compose' ? { kind: 'compose', project: composeProject! } : { kind: 'names', names: docker.names } });
     else if (chosen) onAdd({ ...base, type, projectId: chosen });
   };
   return <Dialog title="添加卡片" onClose={onClose} footer={<>
     <button type="button" className="btn btn-ghost" data-close onClick={onClose}>取消</button>
-    <button type="button" className="btn btn-primary" disabled={kind.needsProject && !chosen} onClick={submit}>添加</button>
+    <button type="button" className="btn btn-primary" disabled={!ready} onClick={submit}>添加</button>
   </>}>
     <div className="dash-kinds" role="radiogroup" aria-label="卡片类型">
       {(Object.keys(cardKinds) as DashboardCardType[]).map((t) => <button key={t} type="button" role="radio" aria-checked={type === t}
@@ -127,5 +136,29 @@ function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: 
           <select id="dash-project" className="select" value={chosen ?? ''} onChange={(e) => setProjectId(e.target.value)}>
             {items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select></div>)}
+    {type === 'docker' && <>
+      <div className="field">
+        <span className="field-label">显示哪些容器</span>
+        <div className="segmented" role="group" aria-label="显示哪些容器">
+          {([['all', '全部'], ['compose', 'compose 项目'], ['names', '手动选择']] as const).map(([k, label]) =>
+            <button key={k} type="button" aria-pressed={docker.kind === k} onClick={() => setDocker((d) => ({ ...d, kind: k }))}>{label}</button>)}
+        </div>
+      </div>
+      {containers.error && <Notice tone="error">{errorText(containers.error)}</Notice>}
+      {containers.data?.state === 'not_installed' && <Notice tone="info">这台电脑上没有找到 docker 命令{docker.kind === 'all' ? '，卡片可以先加上。' : '。'}</Notice>}
+      {containers.data?.state === 'unavailable' && <Notice tone="info">Docker 没有在运行{docker.kind === 'all' ? '，卡片可以先加上。' : '，启动后才能选择。'}</Notice>}
+      {docker.kind === 'compose' && containers.data?.state === 'ready' && (composeProjects.length
+        ? <select className="select" aria-label="compose 项目" value={composeProject} onChange={(e) => setDocker((d) => ({ ...d, project: e.target.value }))}>
+          {composeProjects.map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+        : <Notice tone="info">现在没有属于 compose 项目的容器。</Notice>)}
+      {docker.kind === 'names' && containers.data?.state === 'ready' && (listed.length
+        ? <div className="dash-pick">{listed.map((c) => <label key={c.id} className="checkbox-label">
+          <input type="checkbox" checked={docker.names.includes(c.name)}
+            onChange={() => setDocker((d) => ({ ...d, names: d.names.includes(c.name) ? d.names.filter((n) => n !== c.name) : [...d.names, c.name] }))} />
+          <span className="ellipsis">{c.name}</span><span className="caption muted ellipsis">{c.image}</span>
+        </label>)}</div>
+        : <Notice tone="info">现在没有容器。</Notice>)}
+    </>}
   </Dialog>;
 }

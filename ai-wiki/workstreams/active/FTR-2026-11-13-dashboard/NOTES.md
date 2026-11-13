@@ -19,6 +19,7 @@
 - 原生拖放已在 `pages/today.tsx`、`pages/calendar.tsx` 使用，样式见 `app.css` 的 `.row.dragging`、`.row.drop-before`。
 - 共享 Mock 的 `WorkspaceClient` 不含 `dock`、`envApplied`、`didaImport`；预览脚手架需要自己补，`dashboard` 同理。
 
-## 待查
+## Docker
 
-- M3 开始前：用 Context7 查 docker CLI 的 `--format` 输出，确认 `docker ps` 的 JSON 字段。
+- docker CLI 输出格式的查证结果记在 `ai-wiki/external-apis.md`。
+- 本机 `docker` 在 `/usr/local/bin`，从 Finder 启动的应用 PATH 里没有它，所以执行前要取登录 shell 的环境（`main/service-shell.ts` 的 `readLoginEnvironment`）。
