@@ -70,7 +70,7 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
             onClick={() => setDialog('add-card')}><Icon name="plus" />添加卡片</button>
         </div>
       </header>
-      {boards && board && <div className="page-tabs" role="tablist" aria-label="看板">
+      {boards && board && <div className="page-tabs dash-tabs" role="tablist" aria-label="看板">
         {boards.map((b) => <button key={b.id} type="button" role="tab" aria-selected={b.id === board.id} title={b.name} onClick={() => open(b.id)}>
           <span className="ellipsis dash-tab-name">{b.name}</span></button>)}
         {boards.length < DASHBOARD_BOARD_LIMIT && <button type="button" className="dash-tab-add" aria-label="新建看板" title="新建看板" onClick={() => setDialog('new-board')}><Icon name="plus" size={14} /></button>}
