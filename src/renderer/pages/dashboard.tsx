@@ -1,37 +1,47 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { DASHBOARD_CARD_LIMIT, dashboardCardSchema } from '../../contracts/dashboard';
-import type { DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
+import { DASHBOARD_BOARD_LIMIT, DASHBOARD_CARD_LIMIT, dashboardCardSchema } from '../../contracts/dashboard';
+import type { DashboardBoard, DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
 import { newTaskId } from '../../contracts/result';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, useToast } from '../components/ui';
 import { CardContent, cardKinds } from '../dashboard/cards';
+import { NameDialog } from './todo';
 import type { Navigate } from '../app';
 
 const sizes: Array<[DashboardSize, string]> = [['s', '小'], ['m', '中'], ['l', '大']];
 
-/** DASH-R1—R4: the user's own grid of cards; the layout is a local file, written whole on every change. */
+const BOARD_KEY = 'reipanel.dashboard.board';
+function readBoard(): string | undefined { try { return localStorage.getItem(BOARD_KEY) ?? undefined; } catch { return undefined; } }
+
+/** DASH-R1—R4, R15: the user's own boards of cards, one tab each; the layout is a local file, written whole on every change. */
 export function DashboardPage({ navigate }: { navigate: Navigate }) {
   const stored = useLive(() => api.dashboard.getLayout(), [], []);
-  const [cards, setCards] = useState<DashboardCard[]>();
-  const [adding, setAdding] = useState(false);
+  const [boards, setBoards] = useState<DashboardBoard[]>();
+  const [activeId, setActiveId] = useState(readBoard);
+  const [dialog, setDialog] = useState<'add-card' | 'new-board' | 'board'>();
   const [editing, setEditing] = useState<string>();
   const [dragId, setDragId] = useState<string>();
   const [overId, setOverId] = useState<string>();
   const toast = useToast();
-  useEffect(() => { if (stored.data) setCards(stored.data.cards); }, [stored.data]);
+  useEffect(() => { if (stored.data) setBoards(stored.data.boards); }, [stored.data]);
 
-  const save = async (next: DashboardCard[]) => {
-    setCards(next);
-    const result = await api.dashboard.setLayout({ cards: next });
+  const board = boards?.find((b) => b.id === activeId) ?? boards?.[0];
+  const cards = board?.cards;
+  const open = (id: string) => { setActiveId(id); try { localStorage.setItem(BOARD_KEY, id); } catch { /* per-viewer convenience only */ } };
+  const saveBoards = async (next: DashboardBoard[]) => {
+    setBoards(next);
+    const result = await api.dashboard.setLayout({ boards: next });
     if (!result.ok) { toast('error', errorText(result.error)); stored.reload(); }
+    return result;
   };
+  const save = (next: DashboardCard[]) => void saveBoards(boards!.map((b) => b.id === board!.id ? { ...b, cards: next } : b));
   const move = (index: number, by: -1 | 1) => {
     const next = [...cards!], [card] = next.splice(index, 1);
     next.splice(index + by, 0, card!);
-    void save(next);
+    save(next);
   };
   const full = (cards?.length ?? 0) >= DASHBOARD_CARD_LIMIT;
   const edited = cards?.find((c) => c.id === editing);
@@ -42,21 +52,34 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
     if (from < 0 || to < 0 || from === to) return;
     const next = [...cards!], [card] = next.splice(from, 1);
     next.splice(to, 0, card!);
-    void save(next);
+    save(next);
+  };
+  const sendTo = (card: DashboardCard, boardId: string) => {
+    setEditing(undefined);
+    void saveBoards(boards!.map((b) => b.id === board!.id ? { ...b, cards: b.cards.filter((c) => c.id !== card.id) }
+      : b.id === boardId ? { ...b, cards: [...b.cards, card] } : b));
   };
 
   return <div className="page">
     <div className="page-inner">
       <header className="page-head">
         <h1 className="page-title">看板</h1>
-        <button type="button" className="btn btn-primary" disabled={!cards || full} title={full ? `最多 ${DASHBOARD_CARD_LIMIT} 张卡片` : undefined}
-          onClick={() => setAdding(true)}><Icon name="plus" />添加卡片</button>
+        <div className="head-actions">
+          <button type="button" className="btn btn-ghost subtle" disabled={!board} onClick={() => setDialog('board')}><Icon name="settings" />看板设置</button>
+          <button type="button" className="btn btn-primary" disabled={!cards || full} title={full ? `最多 ${DASHBOARD_CARD_LIMIT} 张卡片` : undefined}
+            onClick={() => setDialog('add-card')}><Icon name="plus" />添加卡片</button>
+        </div>
       </header>
+      {boards && board && <div className="page-tabs" role="tablist" aria-label="看板">
+        {boards.map((b) => <button key={b.id} type="button" role="tab" aria-selected={b.id === board.id} title={b.name} onClick={() => open(b.id)}>
+          <span className="ellipsis dash-tab-name">{b.name}</span></button>)}
+        {boards.length < DASHBOARD_BOARD_LIMIT && <button type="button" className="dash-tab-add" aria-label="新建看板" title="新建看板" onClick={() => setDialog('new-board')}><Icon name="plus" size={14} /></button>}
+      </div>}
       {stored.error && <LoadError message={errorText(stored.error)} onRetry={stored.reload} />}
       {!cards && !stored.error && <Skeleton rows={3} />}
-      {cards && !cards.length && <div className="empty"><Icon name="grid" size={40} /><p>看板还是空的，添加几张卡片把常看的内容摆在一起</p></div>}
-      {cards && cards.length > 0 && <div className="dash-grid">
-        {cards.map((card, index) => <BoardCard key={card.id} card={card} navigate={navigate}
+      {cards && !cards.length && <div className="empty"><Icon name="grid" size={40} /><p>这个看板还是空的，添加几张卡片把常看的内容摆在一起</p></div>}
+      {cards && cards.length > 0 && <div key={board!.id} className="dash-grid swap-in">
+        {cards.map((card) => <BoardCard key={card.id} card={card} navigate={navigate}
           state={dragId === card.id ? 'dragging' : overId === card.id && dragId ? 'target' : undefined}
           onDragStart={() => setDragId(card.id)} onDragEnd={() => { setDragId(undefined); setOverId(undefined); }}
           onDragOver={dragId && dragId !== card.id ? () => setOverId(card.id) : undefined} onDrop={() => drop(card.id)}
@@ -64,12 +87,49 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
             onClick={() => setEditing(card.id)}><Icon name="settings" size={14} /></button>} />)}
       </div>}
     </div>
-    {edited && cards && <CardSettingsDialog card={edited} index={cards.indexOf(edited)} count={cards.length} onClose={() => setEditing(undefined)}
-      onChange={(next) => void save(cards.map((c) => c.id === next.id ? next : c))}
+    {edited && cards && boards && board && <CardSettingsDialog card={edited} index={cards.indexOf(edited)} count={cards.length} onClose={() => setEditing(undefined)}
+      onChange={(next) => save(cards.map((c) => c.id === next.id ? next : c))}
       onMove={(by) => move(cards.indexOf(edited), by)}
-      onRemove={() => { setEditing(undefined); void save(cards.filter((c) => c.id !== edited.id)); }} />}
-    {adding && cards && <AddCardDialog onClose={() => setAdding(false)} onAdd={(card) => { setAdding(false); void save([...cards, card]); }} />}
+      onRemove={() => { setEditing(undefined); save(cards.filter((c) => c.id !== edited.id)); }}
+      otherBoards={boards.filter((b) => b.id !== board.id && b.cards.length < DASHBOARD_CARD_LIMIT)} onSend={(boardId) => sendTo(edited, boardId)} />}
+    {dialog === 'add-card' && cards && <AddCardDialog onClose={() => setDialog(undefined)} onAdd={(card) => { setDialog(undefined); save([...cards, card]); }} />}
+    {dialog === 'new-board' && boards && <NameDialog title="新建看板" label="看板名称" confirm="创建" onClose={() => setDialog(undefined)}
+      onSubmit={async (name) => { const id = newTaskId(); const r = await saveBoards([...boards, { id, name: name.slice(0, 30), cards: [] }]); if (r.ok) open(id); return r; }} />}
+    {dialog === 'board' && boards && board && <BoardSettingsDialog board={board} index={boards.indexOf(board)} count={boards.length} onClose={() => setDialog(undefined)}
+      onRename={(name) => void saveBoards(boards.map((b) => b.id === board.id ? { ...b, name } : b))}
+      onMove={(by) => { const next = [...boards], at = boards.indexOf(board); next.splice(at, 1); next.splice(at + by, 0, board); void saveBoards(next); }}
+      onRemove={() => { const rest = boards.filter((b) => b.id !== board.id); setDialog(undefined); open(rest[Math.max(0, boards.indexOf(board) - 1)]!.id); void saveBoards(rest); }} />}
   </div>;
+}
+
+/** DASH-R15: one board's name, place among the tabs, and removal. The last board cannot be removed. */
+function BoardSettingsDialog({ board, index, count, onClose, onRename, onMove, onRemove }: { board: DashboardBoard; index: number; count: number; onClose: () => void;
+  onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
+  const [name, setName] = useState(board.name);
+  const [confirming, setConfirming] = useState(false);
+  const commit = () => { const next = name.trim().slice(0, 30); if (next && next !== board.name) onRename(next); else setName(board.name); };
+  return <Dialog title="看板设置" onClose={onClose} footer={<>
+    <button type="button" className="btn btn-ghost danger-text dash-remove" disabled={count === 1} title={count === 1 ? '至少保留一个看板' : undefined}
+      onClick={() => board.cards.length ? setConfirming(true) : onRemove()}><Icon name="trash" />删除看板</button>
+    <button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>
+  </>}>
+    <div className="field"><label className="field-label" htmlFor="dash-board-name">名称</label>
+      <input id="dash-board-name" className="input full" maxLength={30} value={name} onChange={(e) => setName(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} /></div>
+    <div className="field">
+      <span className="field-label">位置</span>
+      <div className="field-row">
+        <button type="button" className="btn btn-sm btn-secondary" disabled={index === 0} onClick={() => onMove(-1)}><Icon name="chevronLeft" size={14} />往前移</button>
+        <button type="button" className="btn btn-sm btn-secondary" disabled={index === count - 1} onClick={() => onMove(1)}>往后移<Icon name="chevronRight" size={14} /></button>
+        <span className="dash-position muted num">第 {index + 1} 个，共 {count} 个</span>
+      </div>
+    </div>
+    {confirming && <Dialog title={`删除“${board.name}”？`} description={`这个看板上的 ${board.cards.length} 张卡片会一起删除，不能撤销。卡片指向的项目、服务和容器本身不受影响。`}
+      onClose={() => setConfirming(false)} footer={<>
+        <button type="button" className="btn btn-ghost" data-close onClick={() => setConfirming(false)}>取消</button>
+        <button type="button" className="btn btn-danger" onClick={onRemove}>删除看板</button>
+      </>} />}
+  </Dialog>;
 }
 
 /** One grid cell. The card is dragged by its header (DASH-R3) and reports whether it is on screen (DASH-R10). */
@@ -110,8 +170,8 @@ const complete = (base: { id: string; size: DashboardSize; interactive: boolean;
 };
 
 /** DASH-R3, R6: everything about one card: what it shows and its place on the board. Each valid change is saved as it is made. */
-function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onRemove }: { card: DashboardCard; index: number; count: number; onClose: () => void;
-  onChange: (next: DashboardCard) => void; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
+function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onRemove, otherBoards, onSend }: { card: DashboardCard; index: number; count: number; onClose: () => void;
+  onChange: (next: DashboardCard) => void; onMove: (by: -1 | 1) => void; onRemove: () => void; otherBoards: DashboardBoard[]; onSend: (boardId: string) => void }) {
   const [config, setConfig] = useState<Config>(() => { const { id: _id, type: _type, size: _size, interactive: _interactive, ...rest } = card; return rest; });
   const base = { id: card.id, size: card.size, interactive: card.interactive, type: card.type };
   // An unfinished choice (no container ticked, a half-typed port) stays in the dialog; the card keeps what it showed.
@@ -139,6 +199,11 @@ function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onR
         <span className="dash-position muted num">第 {index + 1} 张，共 {count} 张</span>
       </div>
     </div>
+    {otherBoards.length > 0 && <div className="field"><label className="field-label" htmlFor="dash-send">移到其他看板</label>
+      <select id="dash-send" className="select" style={{ alignSelf: 'flex-start' }} value="" onChange={(e) => { if (e.target.value) onSend(e.target.value); }}>
+        <option value="">留在这个看板</option>
+        {otherBoards.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+      </select></div>}
     <label className="checkbox-label">
       <input type="checkbox" checked={!card.interactive} onChange={(e) => onChange({ ...card, interactive: !e.target.checked })} />
       只读：不显示启动、停止、勾选这类操作

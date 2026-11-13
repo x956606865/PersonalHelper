@@ -38,14 +38,24 @@ export const dashboardCardSchema = z.discriminatedUnion('type', [
 export type DashboardCard = z.infer<typeof dashboardCardSchema>;
 export type DashboardCardType = DashboardCard['type'];
 
-/** Array order is board order. */
+export const DASHBOARD_BOARD_LIMIT = 12;
+const cardsSchema = z.array(dashboardCardSchema).max(DASHBOARD_CARD_LIMIT)
+  .refine(cards => new Set(cards.map(card => card.id)).size === cards.length, '卡片不能重复。');
+/** DASH-R15: one tab of the page. Array order is card order. */
+export const dashboardBoardSchema = z.strictObject({ id: taskIdSchema, name: z.string().trim().min(1).max(30), cards: cardsSchema });
+export type DashboardBoard = z.infer<typeof dashboardBoardSchema>;
+
+/** At least one board always exists; array order is tab order. */
 export const dashboardLayoutSchema = z.strictObject({
-  cards: z.array(dashboardCardSchema).max(DASHBOARD_CARD_LIMIT)
-    .refine(cards => new Set(cards.map(card => card.id)).size === cards.length, '卡片不能重复。'),
+  boards: z.array(dashboardBoardSchema).min(1).max(DASHBOARD_BOARD_LIMIT)
+    .refine(boards => new Set(boards.map(board => board.id)).size === boards.length, '看板不能重复。'),
 });
 export type DashboardLayout = z.infer<typeof dashboardLayoutSchema>;
 /** On-disk shape of `userData/dashboard.json`; a local preference, not part of the task database (DASH-R4). */
-export const dashboardFileSchema = dashboardLayoutSchema.extend({ version: z.literal(1) });
+export const dashboardFileSchema = dashboardLayoutSchema.extend({ version: z.literal(2) });
+/** The single-board file written before DASH-R15; read once and rewritten as version 2 on the next change. */
+export const dashboardFileV1Schema = z.strictObject({ version: z.literal(1), cards: cardsSchema });
+export const DEFAULT_BOARD_NAME = '看板';
 
 /** `window.reiPanel.dashboard`. Only the main window shows the board, so a write simply replaces the layout. */
 export interface DashboardClient {
