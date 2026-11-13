@@ -434,6 +434,17 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-task { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px; font-size: 13px; }
 .dash-task-project { flex: 0 1 auto; max-width: 40%; }
 .dash-bullet { flex: 0 0 6px; height: 6px; margin: 0 6px; border-radius: 50%; background: var(--muted-foreground); }
+/* DASH-R11: a tag input that reads as one text box. */
+.port-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 36px; padding: 5px 8px; border: 1px solid var(--input);
+  border-radius: var(--radius-lg); background: var(--background); cursor: text; transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }
+.port-input:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px var(--ring); }
+.port-input.invalid { border-color: var(--destructive); }
+.port-input input { flex: 1 1 96px; min-width: 96px; height: 24px; padding: 0 2px; border: 0; outline: 0; background: transparent; font-size: 13px; color: var(--foreground); }
+.port-tag { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px 0 8px; border-radius: var(--radius-md); background: var(--accent);
+  color: var(--accent-foreground); font-size: 13px; }
+.port-tag button { all: unset; cursor: pointer; display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-sm); opacity: .7; }
+.port-tag button:hover, .port-tag button:focus-visible { opacity: 1; background: color-mix(in oklch, currentColor 14%, transparent); }
+.port-suggestions .chip { display: inline-flex; align-items: center; gap: 3px; }
 .dash-pick { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
 .dash-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .dash-kind { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 0; border-radius: var(--radius-xl); background: var(--muted);

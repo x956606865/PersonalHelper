@@ -171,7 +171,7 @@ function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: 
 function ConfigFields({ type, config, onChange, live }: { type: DashboardCardType; config: Config; onChange: (config: Config) => void; live: boolean }) {
   if (cardKinds[type].needsProject) return <ProjectField value={config.projectId as string | undefined} onChange={(projectId) => onChange({ ...config, projectId })} />;
   if (type === 'docker') return <DockerConfig scope={config.scope as DockerScope | undefined} onChange={(scope) => onChange({ ...config, scope })} />;
-  if (type === 'ports') return <PortsField ports={config.ports as number[] | undefined} onChange={(ports) => onChange({ ...config, ports })} live={live} />;
+  if (type === 'ports') return <PortsField ports={config.ports as number[] | undefined} onChange={(ports) => onChange({ ...config, ports })} />;
   if (type === 'brew') return <BrewField names={config.names as string[]} onChange={(names) => onChange({ ...config, names })} />;
   if (type === 'command') return <CommandFields config={config} onChange={onChange} live={live} />;
   return null;
@@ -183,12 +183,62 @@ function useTyped(initial: string, report: (text: string) => void, live: boolean
   return { value: text, onChange: (e: { target: { value: string } }) => { setText(e.target.value); if (live) report(e.target.value); }, onBlur: () => { if (!live) report(text); } };
 }
 
-/** DASH-R11: "3000, 5432" or one per line; reports nothing until every entry is a port. */
-function PortsField({ ports, onChange, live }: { ports: number[] | undefined; onChange: (ports: number[] | undefined) => void; live: boolean }) {
-  const parse = (text: string) => { const parts = text.split(/[\s,，、]+/).filter(Boolean); return parts.length && parts.every((part) => /^\d{1,5}$/.test(part)) ? [...new Set(parts.map(Number))] : undefined; };
-  const typed = useTyped((ports ?? []).join(', '), (text) => onChange(parse(text)), live);
-  return <div className="field"><label className="field-label" htmlFor="dash-ports">端口</label>
-    <input id="dash-ports" className="input full mono" placeholder="3000, 5432, 6379" {...typed} /></div>;
+const COMMON_PORTS = [3000, 5173, 8080, 8000, 5432, 3306, 6379, 27017];
+const PORT_LIMIT = 16;
+
+/** Ports the user's own services declare come first as suggestions; well-known development ports fill the rest. */
+async function suggestedPorts(): Promise<Array<{ port: number; from?: string }>> {
+  const projects = await api.projects.list({ status: 'active', category: null, limit: 200 });
+  const lists = projects.ok ? await Promise.all(projects.value.items.map((p) => api.services.list({ projectId: p.id }))) : [];
+  const seen = new Map<number, string | undefined>();
+  for (const list of lists) if (list.ok) for (const service of list.value) for (const port of service.ports) if (!seen.has(port)) seen.set(port, service.name);
+  for (const port of COMMON_PORTS) if (!seen.has(port)) seen.set(port, undefined);
+  return [...seen].map(([port, from]) => ({ port, from }));
+}
+
+/**
+ * DASH-R11: ports as removable tags. Enter, space or a comma turns what was typed into a tag, a paste may carry several,
+ * and Backspace in the empty box takes the last one back. Suggestions add with one click.
+ */
+function PortsField({ ports = [], onChange }: { ports: number[] | undefined; onChange: (ports: number[] | undefined) => void }) {
+  const [text, setText] = useState('');
+  const [bad, setBad] = useState(false);
+  const [suggestions, setSuggestions] = useState<Array<{ port: number; from?: string }>>([]);
+  useEffect(() => { let gone = false; void suggestedPorts().then((list) => { if (!gone) setSuggestions(list); }); return () => { gone = true; }; }, []);
+  // An empty list is not a card yet, so it reports as "nothing chosen".
+  const report = (next: number[]) => onChange(next.length ? next : undefined);
+  const full = ports.length >= PORT_LIMIT;
+  /** Adds every port in `raw`; returns false when some part of it is not a port, leaving the text for the user to fix. */
+  const add = (raw: string): boolean => {
+    const parts = raw.split(/[\s,，、;；]+/).filter(Boolean);
+    if (!parts.length) return true;
+    const numbers = parts.map(Number);
+    if (parts.some((part, i) => !/^\d{1,5}$/.test(part) || numbers[i]! < 1 || numbers[i]! > 65535)) { setBad(true); return false; }
+    report([...new Set([...ports, ...numbers])].slice(0, PORT_LIMIT));
+    setText(''); setBad(false);
+    return true;
+  };
+  const offered = suggestions.filter((item) => !ports.includes(item.port)).slice(0, 8);
+  return <div className="field">
+    <label className="field-label" htmlFor="dash-ports">端口</label>
+    <div className={`port-input${bad ? ' invalid' : ''}`} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.querySelector('input')?.focus(); }}>
+      {ports.map((port) => <span key={port} className="port-tag mono">{port}
+        <button type="button" aria-label={`移除端口 ${port}`} onClick={() => report(ports.filter((p) => p !== port))}><Icon name="x" size={12} /></button></span>)}
+      <input id="dash-ports" className="mono" inputMode="numeric" autoComplete="off" disabled={full} value={text}
+        placeholder={full ? `最多 ${PORT_LIMIT} 个` : ports.length ? '' : '输入端口后按回车'}
+        onChange={(e) => { const value = e.target.value; if (/[\s,，、;；]/.test(value)) { if (!add(value)) setText(value.trim()); } else { setText(value); setBad(false); } }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); add(text); }
+          else if (e.key === 'Backspace' && !text && ports.length) report(ports.slice(0, -1));
+        }}
+        onBlur={() => { add(text); }} />
+    </div>
+    {bad && <span className="caption danger-text">端口是 1–65535 之间的数字。</span>}
+    {!full && offered.length > 0 && <div className="field-row port-suggestions">
+      {offered.map(({ port, from }) => <button key={port} type="button" className="chip mono" title={from ? `服务“${from}”的端口` : undefined}
+        onClick={() => report([...ports, port])}><Icon name="plus" size={12} />{port}</button>)}
+    </div>}
+  </div>;
 }
 
 /** DASH-R12: every Homebrew service, or the ticked ones. A ticked service that brew no longer lists stays so it can be unticked. */
