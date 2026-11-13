@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PRODUCT_NAME } from '../../contracts/product';
 import type { Project, ProjectLink } from '../../contracts/organization';
 import type { ServiceDefinition } from '../../contracts/services';
 import type { DockDirectoryTarget } from '../../contracts/dock';
@@ -59,7 +60,7 @@ export function DockCard({ project, interactive }: { project: Project; interacti
     {tab === 'links' && <LinkSection items={links.data?.items} error={links.error && errorText(links.error)} interactive={interactive} />}
     {interactive && <button type="button" className="btn btn-sm btn-secondary dock-open-main" disabled={pending.main}
       onClick={() => void run('main', () => api.dock.openInMain({ projectId: project.id }))}>
-      {pending.main ? <Spinner /> : <Icon name="arrowLeft" size={14} />}在 reiPanel 中打开</button>}
+      {pending.main ? <Spinner /> : <Icon name="arrowLeft" size={14} />}在 {PRODUCT_NAME} 中打开</button>}
   </>;
 }
 
@@ -87,7 +88,7 @@ function TaskSection({ projectId, interactive, total: counted }: { projectId: st
         </li>;
       })}
     </ul>
-    {total > items.length && <p className="dock-more">还有 {total - items.length} 条，在 reiPanel 中查看</p>}
+    {total > items.length && <p className="dock-more">还有 {total - items.length} 条，在 {PRODUCT_NAME} 中查看</p>}
   </section>;
 }
 
@@ -124,7 +125,7 @@ function ServiceSection({ projectId, defs, interactive, onOpen, pending: openPen
                 ? <button type="button" className="dock-icon-btn" aria-label={`停止 ${def.name}`} title="停止" disabled={busy}
                   onClick={() => void run(`stop-${def.id}`, () => api.services.stop({ serviceId: def.id }), { onFail: runtime.reload })}>
                   {busy ? <Spinner /> : <Icon name="square" size={14} />}</button>
-                : <button type="button" className="dock-icon-btn" aria-label={`启动 ${def.name}`} title={rt?.orphans.length ? '先在 reiPanel 中处理遗留进程' : '启动'}
+                : <button type="button" className="dock-icon-btn" aria-label={`启动 ${def.name}`} title={rt?.orphans.length ? `先在 ${PRODUCT_NAME} 中处理遗留进程` : '启动'}
                   disabled={busy || !rt || rt.orphans.length > 0}
                   onClick={() => void run(`start-${def.id}`, () => api.services.start({ serviceId: def.id }), { onFail: runtime.reload })}>
                   {busy ? <Spinner /> : <Icon name="play" size={14} />}</button>}

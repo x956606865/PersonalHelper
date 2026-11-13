@@ -1,4 +1,5 @@
 import { Menu, nativeImage, Tray } from 'electron';
+import { PRODUCT_NAME } from '../contracts/product';
 
 // PLATFORM-R10 / R15: two entries only. "退出" goes through the same quit coordinator as every other entry.
 
@@ -29,9 +30,9 @@ export function trayImage(): Electron.NativeImage {
 
 export function createTray(actions: { show(): void; quit(): void }): Tray {
   const tray = new Tray(trayImage());
-  tray.setToolTip('reiPanel');
+  tray.setToolTip(PRODUCT_NAME);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '显示 reiPanel', click: actions.show },
+    { label: `显示 ${PRODUCT_NAME}`, click: actions.show },
     { type: 'separator' },
     { label: '退出', click: actions.quit },
   ]));

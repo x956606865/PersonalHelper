@@ -1,4 +1,5 @@
 import { BrowserWindow, screen } from 'electron';
+import { PRODUCT_NAME } from '../contracts/product';
 import { DOCK_WINDOW_ARGUMENT } from '../contracts/dock';
 
 /** Width of the expanded card plus the marker column; the window never resizes, the renderer animates inside it. */
@@ -26,7 +27,7 @@ export function createDockWindow(options: { preload: string; trustedURL: string 
   const window = new BrowserWindow({
     ...dockBounds(),
     frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false, movable: false,
-    minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, show: false, title: 'reiPanel 边缘面板',
+    minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, show: false, title: `${PRODUCT_NAME} 边缘面板`,
     // macOS: NonactivatingPanel, so hovering and clicking never pull focus from the app being used.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: {

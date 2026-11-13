@@ -1,6 +1,6 @@
 {
   "name": "reipanel",
-  "productName": "reiPanel",
+  "productName": "Rei 工作台",
   "version": "0.0.17",
   "private": true,
   "description": "Local macOS workspace with a typed Electron task core",

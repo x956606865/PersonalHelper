@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
 import type { Result } from '../../contracts/result';
 import type { ServiceAction, ServiceBackgroundState, ServiceDefinition, ServiceEnvironment, ServiceKind, ServiceLogEntry, ServicePortStatus, ServiceRunState, ServiceRuntime } from '../../contracts/services';
@@ -228,7 +229,7 @@ function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefi
       {bg?.last && bg.last.command !== 'status' && (bg.last.timedOut || bg.last.exitCode !== 0) && <Notice tone="error">
         {bg.last.timedOut ? (bg.last.command === 'start' ? '启动命令 60 秒内没有结束。如果它是一直在前台运行的命令，请在编辑里把类型改为“前台”。' : '停止命令没有按时结束，已终止。')
           : `${bg.last.command === 'start' ? '启动' : '停止'}命令以退出码 ${bg.last.exitCode ?? '未知'} 结束，输出见下方。`}</Notice>}
-      {bg && <p className="caption muted">后台服务由启动命令交给后台进程运行。reiPanel 只执行启动、停止和状态命令，不管理它留下的进程，退出 reiPanel 时也不会停止它。</p>}
+      {bg && <p className="caption muted">后台服务由启动命令交给后台进程运行。{PRODUCT_NAME} 只执行启动、停止和状态命令，不管理它留下的进程，退出 reiPanel 时也不会停止它。</p>}
 
       <dl className="props service-props">
         <dt>运行目录</dt><dd className="mono ellipsis" title={def.directory}>{def.directory}</dd>
@@ -512,8 +513,8 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
           <button type="button" aria-pressed={kind === 'foreground'} disabled={running} onClick={() => setKind('foreground')}>前台</button>
           <button type="button" aria-pressed={kind === 'background'} disabled={running} onClick={() => setKind('background')}>后台</button>
         </div>
-        <span className="caption muted">{kind === 'foreground' ? '启动命令一直运行（如 npm run dev），由 reiPanel 管理进程，退出 reiPanel 时会停止。'
-          : '启动命令把服务交给后台进程后就结束（如 ./tunnels.sh start）。reiPanel 只执行启动、停止和状态命令，退出时不停止它。'}{running && '服务运行中，不能切换类型。'}</span></div>
+        <span className="caption muted">{kind === 'foreground' ? `启动命令一直运行（如 npm run dev），由 ${PRODUCT_NAME} 管理进程，退出 ${PRODUCT_NAME} 时会停止。`
+          : `启动命令把服务交给后台进程后就结束（如 ./tunnels.sh start）。${PRODUCT_NAME} 只执行启动、停止和状态命令，退出时不停止它。`}{running && '服务运行中，不能切换类型。'}</span></div>
       <div className="field"><label className="field-label" htmlFor="svc-start">启动命令</label>
         <textarea id="svc-start" className="textarea code-area cmd-input" placeholder="npm run dev" value={start} onChange={(e) => setStart(e.target.value)} spellCheck={false} /></div>
       <div className="field"><label className="field-label" htmlFor="svc-stop">停止命令{kind === 'foreground' && '（可选）'}</label>

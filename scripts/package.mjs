@@ -27,13 +27,15 @@ if (electronZipDir) console.log('Packaging with the cached pinned Electron distr
 // window pointing at the deleted bundle so double-clicking it silently does nothing.
 const paths = await packager({
   dir: '.', out: '.cache/package-staging', overwrite: true,
-  name: pkg.productName, executableName: pkg.productName,
+  // The bundle and its menus carry the product name; the binary inside keeps the ASCII `reiPanel`, like the bundle id.
+  name: pkg.productName, executableName: 'reiPanel',
   appBundleId: 'dev.reipanel.desktop',
+  icon: 'build/icon.icns',
   appVersion: pkg.version, electronVersion: pkg.devDependencies.electron,
   platform: 'darwin', arch: process.arch,
   // Keep the complete native package on disk, including its Node-API prebuild.
   asar: { unpackDir: 'node_modules/better-sqlite3' },
-  ignore: [/^\/(?:src|scripts|tests|docs|out|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
+  ignore: [/^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
     /^\/(?:README\.md|tsconfig\.json|\.npmrc|\.gitignore|package-lock\.json)$/],
   electronZipDir,
   download: { cacheRoot },

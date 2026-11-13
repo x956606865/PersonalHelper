@@ -10,7 +10,7 @@ const packaged = process.argv.includes('--packaged');
 const nativeEnvSelection = process.argv.includes('--native-env-selection');
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 const executable = packaged
-  ? path.resolve(`out/${pkg.productName}-darwin-${process.arch}/${pkg.productName}.app/Contents/MacOS/${pkg.productName}`) : electron;
+  ? path.resolve(`out/${pkg.productName}-darwin-${process.arch}/${pkg.productName}.app/Contents/MacOS/reiPanel`) : electron;
 await mkdir('.cache/desktop-tests', { recursive: true });
 const userData = await mkdtemp(path.resolve(`.cache/desktop-tests/${packaged ? 'packaged' : 'development'}-`));
 await build({ entryPoints: ['scripts/env-smoke-fixture.ts'], outfile: '.cache/env-desktop-fixture.cjs',

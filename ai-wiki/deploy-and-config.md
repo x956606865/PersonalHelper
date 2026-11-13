@@ -14,6 +14,8 @@
 - 打包版：`~/Library/Application Support/reiPanel/`。
 - smoke 测试：通过 `--core-user-data=<绝对路径>` 指定隔离目录。
 - 主进程里统一用 `app.getPath('userData')`，三种环境自动跟随。
+- 产品的显示名称是“Rei 工作台”（`src/contracts/product.ts`），但数据目录、包标识和包内可执行文件名仍是 `reiPanel`；打包产物在 `out/Rei 工作台-darwin-<arch>/`。
+- 应用图标：`build/icon.icns`（打包用）、`build/icon.png`（开发模式的程序坞图标）、`src/renderer/logo.png`（应用内）。都由 `python3 scripts/make-icon.py` 从 `build/icon-source.png` 生成。
 
 ## 常用命令
 

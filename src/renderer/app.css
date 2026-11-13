@@ -69,8 +69,8 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .shell { display: flex; height: 100%; }
 .rail { width: 84px; flex: 0 0 84px; background: var(--sidebar); border-right: 1px solid var(--sidebar-border);
   display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 0; }
-.rail-logo { width: 40px; height: 40px; border-radius: var(--radius-xl); background: var(--primary); color: var(--primary-foreground);
-  box-shadow: var(--shadow-soft); display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
+/* The app icon itself; it carries its own tile and shadow. */
+.rail-logo { width: 44px; height: 44px; margin-bottom: 14px; user-select: none; }
 .rail-item { width: 64px; padding: 8px 0; border: 0; border-radius: var(--radius-xl); background: transparent; display: flex;
   flex-direction: column; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; font-weight: 500;
   color: var(--foreground); opacity: .7; transition: opacity var(--dur-fast), background-color var(--dur) var(--ease-out), transform var(--dur-fast) var(--ease-out); }

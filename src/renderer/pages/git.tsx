@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
 import type { Result } from '../../contracts/result';
 import type { GitBranch, GitCommit, GitOperationResult, GitOutput, GitRepository, GitStatus } from '../../contracts/git';
@@ -390,7 +391,7 @@ function RenameDialog({ repo, onClose, onReload }: { repo: GitRepository; onClos
     const r = await run('rename', () => api.git.rename({ id: repo.id, expectedRevision: repo.revision, name: name.trim() }), { onFail: onReload });
     if (r) onClose();
   };
-  return <Dialog title="改名" description="只改在 reiPanel 里显示的名称，不影响仓库目录。" onClose={onClose} footer={<>
+  return <Dialog title="改名" description={`只改在 ${PRODUCT_NAME} 里显示的名称，不影响仓库目录。`} onClose={onClose} footer={<>
     <button type="button" className="btn btn-sm btn-ghost" data-close onClick={onClose}>取消</button>
     <button type="button" className="btn btn-sm btn-primary" disabled={!name.trim() || pending.rename} onClick={() => void save()}>{pending.rename && <Spinner />}保存</button>
   </>}>

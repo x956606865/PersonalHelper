@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { PRODUCT_NAME } from '../contracts/product';
 import { createServer } from 'node:http';
 import { didaIdSchema, didaImportFileSchema, emptyDidaImportFile, DIDA_REDIRECT_PORT, DIDA_REDIRECT_URI, maskDidaClientId } from '../contracts/dida-import';
 import type { DidaImportFile, DidaImportReport, DidaImportStatus, DidaRemoteList, DidaSkipReason, DidaTarget } from '../contracts/dida-import';
@@ -131,7 +132,7 @@ export class DidaImportHost {
         if (url.pathname !== '/callback' || url.searchParams.get('state') !== state) { response.writeHead(404).end(); return; }
         const code = url.searchParams.get('code');
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-          .end(`<!doctype html><meta charset="utf-8"><p>${code ? '授权完成，可以回到 reiPanel 了。' : '授权没有完成，请回到 reiPanel 重试。'}</p>`);
+          .end(`<!doctype html><meta charset="utf-8"><p>${code ? `授权完成，可以回到 ${PRODUCT_NAME} 了。` : `授权没有完成，请回到 ${PRODUCT_NAME} 重试。`}</p>`);
         finish(code ? undefined : new DidaError('auth_failed', '滴答授权被取消或失败。'), code ?? undefined);
       });
       server.once('error', (error: NodeJS.ErrnoException) => finish(error.code === 'EADDRINUSE'

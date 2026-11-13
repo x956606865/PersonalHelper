@@ -26,6 +26,7 @@ await Promise.all([
   }),
   copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),
+  copyFile('src/renderer/logo.png', 'dist/renderer/logo.png'),
   copyFile('src/renderer/spike.html', 'dist/renderer/spike.html'),
 ]);
 console.log('Built task core, sandboxed desktop client and separate storage diagnostics.');

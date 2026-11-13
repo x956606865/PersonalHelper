@@ -28,6 +28,7 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [mini-plans/MINI-2026-10-24-service-log-readability.md](mini-plans/MINI-2026-10-24-service-log-readability.md) | 服务日志可读性：ANSI 颜色（anser）、按级别筛选、JSON 行折叠 | 调整日志视图的解析或显示时 |
 | [mini-plans/MINI-2026-10-24-project-links.md](mini-plans/MINI-2026-10-24-project-links.md) | 项目的链接与信息（schema 18、`projects.getLinks/setLinks`）、边缘面板分“待办 / 服务 / 链接”标签 | 调整项目链接或边缘面板卡片结构时 |
 | [mini-plans/MINI-2026-10-24-project-tabs.md](mini-plans/MINI-2026-10-24-project-tabs.md) | 项目页标签栏改为带图标的分段胶囊（`.page-tabs`），去掉标题下的说明文字 | 调整项目页标题区或标签栏时 |
+| [mini-plans/MINI-2026-11-14-product-name-icon.md](mini-plans/MINI-2026-11-14-product-name-icon.md) | 显示名称改为“Rei 工作台”（内部标识与数据目录不变）、应用图标的来源与生成方式、打包脚本的相应改动（PLATFORM-R18） | 再次改名、换图标或调整打包命名时 |
 | [mini-plans/MINI-2026-11-13-project-switcher-overview.md](mini-plans/MINI-2026-11-13-project-switcher-overview.md) | 项目详情页的项目侧栏（切换时保留当前标签，标签进路由）与“全部项目”卡片上的服务 / env 状态总览（PROJECT-R43、R44） | 调整项目间切换、项目页路由或总览卡片时 |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/IMPLEMENTATION_PLAN.md) | 滴答清单单向导入实施计划（M1 公历导入、M2 农历重复） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/archive/2026/FTR-2026-10-23-dida-import/WALKTHROUGH.md](workstreams/archive/2026/FTR-2026-10-23-dida-import/WALKTHROUGH.md) | 滴答清单导入完成说明：影响范围、回归风险、验证记录、已知限制与自测清单 | 归档前补充或修正验证结果时 |

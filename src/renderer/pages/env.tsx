@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
 import type { EnvConfig, EnvConflict, EnvPreparation, EnvTarget } from '../../contracts/env';
 import type { EnvApplied } from '../../contracts/env-applied';
@@ -26,7 +27,7 @@ export function useEnvApplied(targetId: string) {
  * `active` lists the config ids still in the file; it is empty when the file has drifted or was restored.
  */
 export function appliedState(target: EnvTarget, applied: EnvApplied | null, configs: EnvConfig[] | undefined): { tone: 'ok' | 'warn' | ''; text: string; active: string[] } {
-  if (!applied) return { tone: '', text: '还没有通过 reiPanel 应用过', active: [] };
+  if (!applied) return { tone: '', text: `还没有通过 ${PRODUCT_NAME} 应用过`, active: [] };
   const holds = target.observed.state === 'present' && target.observed.digest === applied.digest;
   const byId = new Map((configs ?? []).map((c) => [c.id, c]));
   const names = applied.configs.map((ref) => { const c = byId.get(ref.id); return !c ? '已删除的配置' : c.revision === ref.revision ? c.name : `${c.name}（已改动）`; }).join(' + ');

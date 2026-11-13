@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PRODUCT_NAME } from '../contracts/product';
 import type { TaskView } from '../contracts/tasks';
 import { api, errorText } from './lib/bridge';
 import { useLive } from './lib/live';
@@ -75,7 +76,7 @@ export function App() {
   return <ToastHost>
     <div className="shell">
       <nav className="rail" aria-label="主导航">
-        <div className="rail-logo" role="img" aria-label="reiPanel"><Icon name="logo" size={20} /></div>
+        <img className="rail-logo" src="./logo.png" alt={PRODUCT_NAME} width={44} height={44} draggable={false} />
         {nav.map((n) => <button key={n.page} type="button" className="rail-item" title={`${n.label}（⌘${n.key}）`}
           aria-current={route.page === n.page ? 'page' : undefined} onClick={() => setRoute({ page: n.page } as Route)}>
           <Icon name={n.icon} size={20} />{n.label}

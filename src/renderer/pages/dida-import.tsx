@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PRODUCT_NAME } from '../../contracts/product';
 import type { DidaImportReport, DidaImportStatus, DidaRemoteList, DidaSkipReason, DidaTarget } from '../../contracts/dida-import';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
@@ -91,7 +92,7 @@ export function DidaImportManager({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn btn-xs btn-ghost" disabled={pending.lists} onClick={() => void loadLists()}>
             {pending.lists ? <Spinner /> : <Icon name="refresh" size={14} />}{lists ? '刷新' : '读取清单'}</button>
         </div>
-        <p className="caption muted">只导入未完成、全天、带重复规则的事项；导入过的不会重复创建，在 reiPanel 删掉后也不会再导入。农历重复只能导入为日历日程；提醒暂不支持。</p>
+        <p className="caption muted">只导入未完成、全天、带重复规则的事项；导入过的不会重复创建，在 {PRODUCT_NAME} 删掉后也不会再导入。农历重复只能导入为日历日程；提醒暂不支持。</p>
         {lists && !lists.length && <p className="empty-inline">滴答里没有任务清单</p>}
         {lists && <ul className="plain-list">
           {lists.map((list) => <li key={list.id} className="field-row" style={{ padding: '4px 0' }}>

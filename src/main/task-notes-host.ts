@@ -1,4 +1,5 @@
 import { constants } from 'node:fs';
+import { PRODUCT_NAME } from '../contracts/product';
 import { lstat, open, realpath, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -150,7 +151,7 @@ export class TaskNotesHost {
           const canonicalTarget = path.join(await realpath(path.dirname(destination)), path.basename(destination));
           const relative = path.relative(await realpath(this.managedRoot), canonicalTarget);
           if (!relative || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)))
-            return fileFailure<never>('FILE_OPERATION_FAILED', '请将副本保存在 reiPanel 管理目录之外。');
+            return fileFailure<never>('FILE_OPERATION_FAILED', `请将副本保存在 ${PRODUCT_NAME} 管理目录之外。`);
           if (this.closing || !this.ports.isWindowAlive(windowId)) return success({ canceled: true });
           const temporary = path.join(path.dirname(destination), '.reipanel-export-' + randomUUID() + '.tmp');
           let published = false;

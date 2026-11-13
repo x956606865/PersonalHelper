@@ -1,4 +1,5 @@
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
+import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
@@ -50,7 +51,8 @@ import { NOTE_FIXTURE_PNG_BASE64 } from '../mocks/task-notes-fixtures';
 import { taskNotesChannels, taskNotesOperationSchema } from '../contracts/task-notes-wire';
 
 protocol.registerSchemesAsPrivileged([{ scheme: ATTACHMENT_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
-app.setName('reiPanel');
+// The display name only. The data directory below stays `reiPanel`, so renaming the product never moves anyone's data.
+app.setName(PRODUCT_NAME);
 const directoryArgument = process.argv.find((arg) => arg.startsWith('--core-user-data='));
 const smokeArgument = process.argv.find((arg) => arg.startsWith('--task-smoke='));
 const smokeRun = smokeArgument === '--task-smoke=1' ? 1 : smokeArgument === '--task-smoke=2' ? 2 : undefined;
@@ -100,7 +102,7 @@ const quit = new QuitCoordinator({
   confirm: async owned => {
     const focused = BrowserWindow.getFocusedWindow();
     const parent = (focused && windows.get(focused) !== 'dock' ? focused : undefined) ?? mainWindows().find(window => window.isVisible());
-    const options = { type: 'warning' as const, message: `仍有 ${owned.length} 个由 reiPanel 启动的进程在运行`,
+    const options = { type: 'warning' as const, message: `仍有 ${owned.length} 个由 ${PRODUCT_NAME} 启动的进程在运行`,
       detail: `${describeOwned(owned)}\n\n退出前会停止这些进程。`, buttons: ['停止并退出', '取消'], defaultId: 0, cancelId: 1 };
     const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     return response === 0;
@@ -151,7 +153,7 @@ function syncDockWindow(projectIds: string[]): void {
 
 async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   const window = new BrowserWindow({
-    width: 1280, height: 820, minWidth: 960, minHeight: 600, title: 'reiPanel',
+    width: 1280, height: 820, minWidth: 960, minHeight: 600, title: PRODUCT_NAME,
     show: !smokeRun || (nativeEnvSelection && role === 'driver'), backgroundColor: '#fcfcfc',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false,
@@ -230,6 +232,8 @@ if (!app.requestSingleInstanceLock()) {
   // macOS sends re-launches of a running app (Finder double-click, Dock icon) here rather than starting a second instance.
   app.on('activate', reopen);
   void app.whenReady().then(async () => {
+    // A packaged app gets its icon from the bundle; a development run would otherwise show Electron's.
+    if (!app.isPackaged && !smokeRun) app.dock?.setIcon(path.join(app.getAppPath(), 'build', 'icon.png'));
     await mkdir(userData, { recursive: true });
     const smokeSource = path.join(userData, 'smoke-fixtures', 'image.png');
     if (smokeRun === 1) {
@@ -381,7 +385,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!orphans.length || smokeRun || closing) return;
       const lines = orphans.map(item => `• ${item.name}（启动于 ${new Date(item.startedAt).toLocaleString()}）`);
       const { response } = await dialog.showMessageBox({ type: 'warning', message: '发现上次运行遗留的服务进程',
-        detail: `reiPanel 上次没有正常退出，以下由它启动的进程仍在运行：\n${lines.join('\n')}`,
+        detail: `${PRODUCT_NAME} 上次没有正常退出，以下由它启动的进程仍在运行：\n${lines.join('\n')}`,
         buttons: ['全部停止', '稍后处理'], defaultId: 0, cancelId: 1 });
       if (response === 0) for (const item of orphans) await servicesHost!.runner.stopOrphan(item.serviceId, item.runId);
     }).catch(error => console.error('Orphan check failed:', error));

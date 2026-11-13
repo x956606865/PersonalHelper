@@ -10,7 +10,7 @@ const mode = packaged ? 'packaged' : 'development';
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 process.env.electron_config_cache ??= path.resolve('.cache/electron');
 const executable = packaged
-  ? path.resolve(`out/${pkg.productName}-darwin-${process.arch}/${pkg.productName}.app/Contents/MacOS/${pkg.productName}`)
+  ? path.resolve(`out/${pkg.productName}-darwin-${process.arch}/${pkg.productName}.app/Contents/MacOS/reiPanel`)
   : require('electron');
 await mkdir('.spike-data', { recursive: true });
 const userData = await mkdtemp(path.resolve(`.spike-data/${mode}-`));
