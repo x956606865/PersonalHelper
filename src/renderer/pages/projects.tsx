@@ -129,18 +129,20 @@ export function ProjectStats({ projectId }: { projectId: string }) {
  * PROJECT-R44: services start and stop in place and open their tab; env files open a dialog with the full env controls.
  * Board cards (DASH-R5, R6) narrow it with `show`, and a read-only card passes `interactive={false}`: no buttons, env rows open the tab.
  */
-export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = true, empty = null }: { projectId: string; onOpen: (tab: ProjectTab) => void;
-  show?: 'all' | 'services' | 'env'; interactive?: boolean; empty?: ReactNode }) {
+export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = true, empty = null, dense = false, watch = true }: { projectId: string; onOpen: (tab: ProjectTab) => void;
+  show?: 'all' | 'services' | 'env'; interactive?: boolean; empty?: ReactNode;
+  /** DASH-R9: one line per row for short cards. DASH-R10: an off-screen card stops asking for port and status checks. */
+  dense?: boolean; watch?: boolean }) {
   const defs = useLive(() => api.services.list({ projectId }),
     [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
   const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
   const runtime = useRuntime(projectId);
   const { run, pending } = useAction();
-  useStatusWatch(projectId);
+  useStatusWatch(projectId, watch && show !== 'env');
   const services = show === 'env' ? [] : defs.data ?? [], files = show === 'services' ? [] : targets.data ?? [];
   const error = (show !== 'env' && defs.error) || (show !== 'services' && targets.error) || undefined;
   if (!error && !services.length && !files.length) return (show === 'env' || defs.data) && (show === 'services' || targets.data) ? empty : null;
-  return <div className="project-status">
+  return <div className={`project-status${dense ? ' dense' : ''}`}>
     {error && <span className="caption muted">{errorText(error)}</span>}
     {services.map((def) => {
       const rt = runtime.map.get(def.id);

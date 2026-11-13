@@ -377,13 +377,25 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 160px; gap: 16px; }
 .dash-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 8px 8px; border-radius: var(--radius-2xl);
   background: var(--card); box-shadow: 0 0 0 1px var(--hairline); }
+.dash-card { transition: opacity var(--dur-fast), box-shadow var(--dur-fast); }
+.dash-card.dragging { opacity: .4; }
+.dash-card.target { box-shadow: 0 0 0 2px var(--primary); }
+.dash-card-head[draggable] { cursor: grab; }
+.dash-card-tools [aria-pressed="true"] { color: var(--primary); background: var(--accent); }
+/* DASH-R9: one-row cards put each service or env file on a single line. */
+.project-status.dense .project-status-main { padding-top: 3px; padding-bottom: 3px; }
+.project-status.dense .project-status-icon { flex-basis: 22px; height: 22px; }
+.project-status.dense .project-status-text { flex-direction: row; align-items: center; gap: 8px; }
+.project-status.dense .project-status-text > :first-child { flex: 0 1 auto; }
+.project-status.dense .project-status-text > :last-child { flex: 1 1 0; min-width: 0; margin: 0; text-align: right; justify-content: flex-end; flex-wrap: nowrap; overflow: hidden; }
 .dash-2x1, .dash-2x2 { grid-column: span 2; }
 .dash-4x2 { grid-column: span 4; }
 .dash-1x2, .dash-2x2, .dash-4x2 { grid-row: span 2; }
 @media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-4x2 { grid-column: span 2; } }
 @media (max-width: 720px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } .dash-2x1, .dash-2x2, .dash-4x2 { grid-column: span 1; } }
 .dash-card-head { position: relative; display: flex; align-items: center; min-height: 28px; padding: 0 8px; }
-.dash-card-title { all: unset; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600;
+/* Not stretched: the rest of the header stays free to grab for dragging. */
+.dash-card-title { all: unset; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600;
   border-radius: var(--radius-md); }
 .dash-card-title:not(:disabled) { cursor: pointer; }
 .dash-card-title:focus-visible { outline: 2px solid var(--ring); }

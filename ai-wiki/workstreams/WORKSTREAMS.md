@@ -2,7 +2,7 @@
 
 ## Active
 
-- [FTR-2026-11-13-dashboard](active/FTR-2026-11-13-dashboard/IMPLEMENTATION_PLAN.md) — 看板页：自由组合的卡片网格，卡片可选尺寸与只读 / 可操作；M1 骨架加四种卡片，M2 拖放与只读切换，M3 Docker 卡片。（M1 已完成）
+- [FTR-2026-11-13-dashboard](active/FTR-2026-11-13-dashboard/IMPLEMENTATION_PLAN.md) — 看板页：自由组合的卡片网格，卡片可选尺寸与只读 / 可操作；M1 骨架加四种卡片，M2 拖放与只读切换，M3 Docker 卡片。（M1、M2 已完成）
 - [FTR-2026-10-23-project-dock](active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md) — 项目边缘吸附面板：屏幕右缘固定项目标记，悬停速览、点击操作待办 / 服务 / 目录。（M1–M3 已完成，待归档）
 
 ## Archive

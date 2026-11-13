@@ -88,12 +88,13 @@ export function useRuntime(projectId: string) {
 }
 
 /** KTD7: port and status checks only run while a visible window watches the project. */
-export function useStatusWatch(projectId: string) {
+export function useStatusWatch(projectId: string, enabled = true) {
   useEffect(() => {
+    if (!enabled) return;
     let close: (() => Promise<void>) | undefined, gone = false;
     void api.services.watchStatus({ projectId }).then((r) => { if (!r.ok) return; if (gone) void r.value.close(); else close = r.value.close; });
     return () => { gone = true; void close?.(); };
-  }, [projectId]);
+  }, [projectId, enabled]);
 }
 
 export function ServicesPanel({ projectId, archived }: { projectId: string; archived: boolean }) {

@@ -20,7 +20,7 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md](workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md) | 项目边缘吸附面板完成说明：影响范围、回归风险、验证记录与回归自测清单 | 归档前补充或修正验证结果时 |
 | [workstreams/active/FTR-2026-10-23-project-dock/NOTES.md](workstreams/active/FTR-2026-10-23-project-dock/NOTES.md) | 该 workstream 已核对的代码事实与笔记 | 实施中发现新的相关事实时 |
 | [workstreams/active/FTR-2026-11-13-dashboard/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-13-dashboard/IMPLEMENTATION_PLAN.md) | 看板页实施计划（M1–M3）：卡片网格、布局存储、卡片注册表、需求条目草案 | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
-| [workstreams/active/FTR-2026-11-13-dashboard/WALKTHROUGH.md](workstreams/active/FTR-2026-11-13-dashboard/WALKTHROUGH.md) | 看板页 M1 完成说明：影响范围、回归风险、已执行验证与建议自测 | 每阶段完成或补充验证结果时 |
+| [workstreams/active/FTR-2026-11-13-dashboard/WALKTHROUGH.md](workstreams/active/FTR-2026-11-13-dashboard/WALKTHROUGH.md) | 看板页 M1、M2 完成说明：影响范围、回归风险、已执行验证与建议自测 | 每阶段完成或补充验证结果时 |
 | [workstreams/active/FTR-2026-11-13-dashboard/NOTES.md](workstreams/active/FTR-2026-11-13-dashboard/NOTES.md) | 看板 workstream 已核对的可复用组件与约束 | 实施中发现新的相关事实时 |
 | [mini-plans/MINI-2026-10-23-packaged-launch.md](mini-plans/MINI-2026-10-23-packaged-launch.md) | 打包版双击没反应的根因、修复（ad-hoc 签名、activate 唤起主窗口）与自测清单 | 打包或启动行为再调整时 |
 | [mini-plans/MINI-2026-10-23-env-applied-state.md](mini-plans/MINI-2026-10-23-env-applied-state.md) | env 当前应用配置的记录方式（userData/env-applied.json）、显示规则与自测清单 | 调整 env 应用状态或记录方式时 |
