@@ -93,7 +93,7 @@ function ProjectScopedCard({ card, navigate, tools, visible }: CardProps<Project
     <ProjectStatus projectId={p.id} onOpen={open} interactive={card.interactive} watch={visible} show={show} limit={limit} dense={dense} empty={empty} />;
   return <Shell icon={kind.icon} title={card.type === 'project' ? p.name : <>{p.name}<span className="muted"> · {card.type === 'project-services' ? '服务' : 'env'}</span></>}
     onOpen={() => open(projectTab[card.type])} tools={tools} locked={!card.interactive}>
-    {card.type === 'project' && (size === 's' ? <ProjectFigure projectId={p.id} watch={visible} />
+    {card.type === 'project' && (size === 's' ? <ProjectSmall projectId={p.id} services={status('services', 3, true)} />
       : <><div className="dash-stats"><ProjectStats projectId={p.id} /></div>{status('all', size === 'm' ? 3 : 5, size === 'm')}</>)}
     {card.type === 'project-services' && (size === 's' ? <ServicesFigure projectId={p.id} watch={visible} />
       : status('services', STATUS_ROWS[size], size === 'm', <p className="empty-inline">这个项目还没有服务</p>))}
@@ -110,16 +110,18 @@ function ServicesFigure({ projectId, watch }: { projectId: string; watch: boolea
     note={counts.failing > 0 && `${counts.failing} 个异常`} />;
 }
 
-function ProjectFigure({ projectId, watch }: { projectId: string; watch: boolean }) {
+/** The small project card is about its services: three one-line rows with their buttons, under the open-task count. */
+function ProjectSmall({ projectId, services }: { projectId: string; services: ReactNode }) {
   const overview = useLive(() => api.projects.getOverview({ id: projectId }), [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l)], [projectId]);
-  const counts = useServiceCounts(projectId, watch);
-  if (!overview.data) return <Skeleton rows={1} />;
-  return <div className="dash-figure">
-    <span className="dash-figure-value num">{overview.data.tasks.open}</span>
-    <span className="dash-figure-label">项未完成</span>
-    {!!counts.total && <span className="dash-figure-label"><span className={`status-dot ${servicesTone(counts)}`} />
-      <span className={counts.failing ? 'danger-text' : 'muted'}>{counts.failing ? `${counts.failing} 个服务异常` : `${counts.running}/${counts.total} 个服务在运行`}</span></span>}
-  </div>;
+  const defs = useLive(() => api.services.list({ projectId }),
+    [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
+  if (!overview.data || !defs.data) return <Skeleton rows={1} />;
+  // A project without services falls back to the one thing left to say about it.
+  if (!defs.data.length) return <Figure value={overview.data.tasks.open} label="项未完成" />;
+  return <>
+    <div className="dash-stats"><span className="caption muted num">{overview.data.tasks.open} 项未完成</span></div>
+    {services}
+  </>;
 }
 
 /** DASH-R5: today's tasks first, then overdue ones; events and milestones stay on the today page. */

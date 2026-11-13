@@ -381,7 +381,6 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-card.dragging { opacity: .4; }
 .dash-card.target { box-shadow: 0 0 0 2px var(--primary); }
 .dash-card-head[draggable] { cursor: grab; }
-.dash-card-tools [aria-pressed="true"] { color: var(--primary); background: var(--accent); }
 /* DASH-R9: medium cards put each service, env file or container on a single line. */
 .project-status-main.static { cursor: default; }
 .project-status.dense .project-status-main { padding-top: 3px; padding-bottom: 3px; }
@@ -409,11 +408,17 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .dash-card-tools { position: absolute; inset: 0 2px 0 auto; display: flex; align-items: center; gap: 2px; padding-left: 12px; opacity: 0; pointer-events: none;
   background: linear-gradient(to right, transparent, var(--card) 12px); transition: opacity var(--dur-fast); }
 .dash-card:hover .dash-card-tools, .dash-card-tools:focus-within { opacity: 1; pointer-events: auto; }
-.dash-sizes { display: flex; gap: 2px; margin-right: 4px; }
+/* Card settings: every shape sits in the same box, so the three labels line up and each shape is centred on its text. */
+.dash-size-options { align-self: flex-start; }
+.dash-size-options button { display: inline-flex; align-items: center; gap: 6px; }
+.dash-shape-box { flex: 0 0 14px; height: 14px; display: grid; place-items: center; }
+.dash-position { font-size: 13px; line-height: 28px; }
+/* Pulled left by its own padding so the icon starts on the dialog's content edge. */
+.dash-remove { margin-right: auto; margin-left: -12px; }
 .dash-shape { display: block; border: 1.5px solid currentColor; border-radius: 2px; }
-.dash-shape-s { width: 7px; height: 7px; }
-.dash-shape-m { width: 14px; height: 7px; }
-.dash-shape-l { width: 13px; height: 13px; }
+.dash-shape-s { width: 8px; height: 8px; }
+.dash-shape-m { width: 14px; height: 8px; }
+.dash-shape-l { width: 14px; height: 14px; }
 /* DASH-R9: no scrolling; each layout shows what fits its size. */
 .dash-card-body { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 .dash-card-body .project-status { margin: 0; padding-top: 0; border-top: 0; }

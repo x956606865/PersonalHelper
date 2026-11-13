@@ -17,6 +17,7 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
   const stored = useLive(() => api.dashboard.getLayout(), [], []);
   const [cards, setCards] = useState<DashboardCard[]>();
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string>();
   const [dragId, setDragId] = useState<string>();
   const [overId, setOverId] = useState<string>();
   const toast = useToast();
@@ -33,6 +34,7 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
     void save(next);
   };
   const full = (cards?.length ?? 0) >= DASHBOARD_CARD_LIMIT;
+  const edited = cards?.find((c) => c.id === editing);
   // Dropping a card on another takes that card's place; the cards in between shift by one.
   const drop = (targetId: string) => {
     const from = cards!.findIndex((c) => c.id === dragId), to = cards!.findIndex((c) => c.id === targetId);
@@ -58,20 +60,14 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
           state={dragId === card.id ? 'dragging' : overId === card.id && dragId ? 'target' : undefined}
           onDragStart={() => setDragId(card.id)} onDragEnd={() => { setDragId(undefined); setOverId(undefined); }}
           onDragOver={dragId && dragId !== card.id ? () => setOverId(card.id) : undefined} onDrop={() => drop(card.id)}
-          tools={<>
-            {/* The buttons draw the shape each size takes on the grid. */}
-            <span className="dash-sizes" role="group" aria-label="卡片尺寸">
-              {sizes.map(([size, label]) => <button key={size} type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-pressed={card.size === size} aria-label={label} title={label}
-                onClick={() => void save(cards.map((c) => c.id === card.id ? { ...c, size } : c))}><span className={`dash-shape dash-shape-${size}`} /></button>)}
-            </span>
-            <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-pressed={!card.interactive} aria-label="只读" title={card.interactive ? '设为只读' : '恢复可操作'}
-              onClick={() => void save(cards.map((c) => c.id === card.id ? { ...c, interactive: !c.interactive } : c))}><Icon name="lock" size={14} /></button>
-            <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label="往前移" title="往前移" disabled={index === 0} onClick={() => move(index, -1)}><Icon name="chevronLeft" size={14} /></button>
-            <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label="往后移" title="往后移" disabled={index === cards.length - 1} onClick={() => move(index, 1)}><Icon name="chevronRight" size={14} /></button>
-            <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label="删除卡片" title="删除卡片" onClick={() => void save(cards.filter((c) => c.id !== card.id))}><Icon name="x" size={14} /></button>
-          </>} />)}
+          tools={<button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label="卡片设置" title="卡片设置" aria-haspopup="dialog"
+            onClick={() => setEditing(card.id)}><Icon name="settings" size={14} /></button>} />)}
       </div>}
     </div>
+    {edited && cards && <CardSettingsDialog card={edited} index={cards.indexOf(edited)} count={cards.length} onClose={() => setEditing(undefined)}
+      onChange={(next) => void save(cards.map((c) => c.id === next.id ? next : c))}
+      onMove={(by) => move(cards.indexOf(edited), by)}
+      onRemove={() => { setEditing(undefined); void save(cards.filter((c) => c.id !== edited.id)); }} />}
     {adding && cards && <AddCardDialog onClose={() => setAdding(false)} onAdd={(card) => { setAdding(false); void save([...cards, card]); }} />}
   </div>;
 }
@@ -102,64 +98,123 @@ function BoardCard({ card, navigate, tools, state, onDragStart, onDragEnd, onDra
   </article>;
 }
 
+/** DASH-R3, R6: everything about one card: what it shows and its place on the board. Each valid change is saved as it is made. */
+function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onRemove }: { card: DashboardCard; index: number; count: number; onClose: () => void;
+  onChange: (next: DashboardCard) => void; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
+  const [scope, setScope] = useState<DockerScopeDraft>(() => card.type !== 'docker' ? emptyScope
+    : { kind: card.scope.kind, project: card.scope.kind === 'compose' ? card.scope.project : '', names: card.scope.kind === 'names' ? card.scope.names : [] });
+  // An unfinished choice (no container ticked yet) stays in the dialog; the card keeps what it showed.
+  const changeScope = (draft: DockerScopeDraft) => { setScope(draft); const next = dockerScope(draft); if (next && card.type === 'docker') onChange({ ...card, scope: next }); };
+  return <Dialog title={`${cardKinds[card.type].label}卡片`} onClose={onClose} footer={<>
+    <button type="button" className="btn btn-ghost danger-text dash-remove" onClick={onRemove}><Icon name="trash" />删除卡片</button>
+    <button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>
+  </>}>
+    {'projectId' in card && <ProjectField value={card.projectId} onChange={(projectId) => onChange({ ...card, projectId })} />}
+    {card.type === 'docker' && <DockerScopeField draft={scope} onChange={changeScope} />}
+    <div className="field">
+      <span className="field-label">尺寸</span>
+      {/* Each button draws the shape the size takes on the grid. */}
+      <div className="segmented dash-size-options" role="group" aria-label="尺寸">
+        {sizes.map(([size, label]) => <button key={size} type="button" aria-pressed={card.size === size} onClick={() => onChange({ ...card, size })}>
+          <span className="dash-shape-box"><span className={`dash-shape dash-shape-${size}`} /></span>{label}</button>)}
+      </div>
+    </div>
+    <div className="field">
+      <span className="field-label">位置</span>
+      <div className="field-row">
+        <button type="button" className="btn btn-sm btn-secondary" disabled={index === 0} onClick={() => onMove(-1)}><Icon name="chevronLeft" size={14} />往前移</button>
+        <button type="button" className="btn btn-sm btn-secondary" disabled={index === count - 1} onClick={() => onMove(1)}>往后移<Icon name="chevronRight" size={14} /></button>
+        <span className="dash-position muted num">第 {index + 1} 张，共 {count} 张</span>
+      </div>
+    </div>
+    <label className="checkbox-label">
+      <input type="checkbox" checked={!card.interactive} onChange={(e) => onChange({ ...card, interactive: !e.target.checked })} />
+      只读：不显示启动、停止、勾选这类操作
+    </label>
+  </Dialog>;
+}
+
 function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: DashboardCard) => void }) {
   const [type, setType] = useState<DashboardCardType>('today-tasks');
-  const [projectId, setProjectId] = useState('');
-  const [docker, setDocker] = useState<{ kind: 'all' | 'compose' | 'names'; project: string; names: string[] }>({ kind: 'all', project: '', names: [] });
-  const projects = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
-  const containers = useLive(() => api.docker.list(), [], []);
+  const [projectId, setProjectId] = useState<string>();
+  const [scope, setScope] = useState<DockerScopeDraft>(emptyScope);
   const kind = cardKinds[type];
-  const items = projects.data?.items ?? [];
-  const chosen = items.some((p) => p.id === projectId) ? projectId : items[0]?.id;
-  const listed = containers.data?.state === 'ready' ? containers.data.containers : [];
-  const composeProjects = [...new Set(listed.flatMap((c) => c.composeProject ? [c.composeProject] : []))].sort();
-  const composeProject = composeProjects.includes(docker.project) ? docker.project : composeProjects[0];
-  const ready = type === 'docker' ? docker.kind === 'all' || (docker.kind === 'compose' ? !!composeProject : docker.names.length > 0)
-    : !kind.needsProject || !!chosen;
-  const submit = () => {
-    const base = { id: newTaskId(), size: kind.initial, interactive: true };
-    if (type === 'today-tasks') onAdd({ ...base, type });
-    else if (type === 'docker') onAdd({ ...base, type, scope: docker.kind === 'all' ? { kind: 'all' }
-      : docker.kind === 'compose' ? { kind: 'compose', project: composeProject! } : { kind: 'names', names: docker.names } });
-    else if (chosen) onAdd({ ...base, type, projectId: chosen });
-  };
+  const base = { id: newTaskId(), size: kind.initial, interactive: true };
+  const card: DashboardCard | undefined = type === 'today-tasks' ? { ...base, type }
+    : type === 'docker' ? (dockerScope(scope) ? { ...base, type, scope: dockerScope(scope)! } : undefined)
+      : projectId ? { ...base, type, projectId } : undefined;
   return <Dialog title="添加卡片" onClose={onClose} footer={<>
     <button type="button" className="btn btn-ghost" data-close onClick={onClose}>取消</button>
-    <button type="button" className="btn btn-primary" disabled={!ready} onClick={submit}>添加</button>
+    <button type="button" className="btn btn-primary" disabled={!card} onClick={() => card && onAdd(card)}>添加</button>
   </>}>
     <div className="dash-kinds" role="radiogroup" aria-label="卡片类型">
       {(Object.keys(cardKinds) as DashboardCardType[]).map((t) => <button key={t} type="button" role="radio" aria-checked={type === t}
         className="dash-kind" onClick={() => setType(t)}><Icon name={cardKinds[t].icon} size={16} />{cardKinds[t].label}</button>)}
     </div>
-    {kind.needsProject && (projects.error ? <Notice tone="error">{errorText(projects.error)}</Notice>
-      : projects.data && !items.length ? <Notice tone="info">还没有进行中的项目。</Notice>
-        : <div className="field"><label className="field-label" htmlFor="dash-project">项目</label>
-          <select id="dash-project" className="select" value={chosen ?? ''} onChange={(e) => setProjectId(e.target.value)}>
-            {items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select></div>)}
-    {type === 'docker' && <>
-      <div className="field">
-        <span className="field-label">显示哪些容器</span>
-        <div className="segmented" role="group" aria-label="显示哪些容器">
-          {([['all', '全部'], ['compose', 'compose 项目'], ['names', '手动选择']] as const).map(([k, label]) =>
-            <button key={k} type="button" aria-pressed={docker.kind === k} onClick={() => setDocker((d) => ({ ...d, kind: k }))}>{label}</button>)}
-        </div>
-      </div>
-      {containers.error && <Notice tone="error">{errorText(containers.error)}</Notice>}
-      {containers.data?.state === 'not_installed' && <Notice tone="info">这台电脑上没有找到 docker 命令{docker.kind === 'all' ? '，卡片可以先加上。' : '。'}</Notice>}
-      {containers.data?.state === 'unavailable' && <Notice tone="info">Docker 没有在运行{docker.kind === 'all' ? '，卡片可以先加上。' : '，启动后才能选择。'}</Notice>}
-      {docker.kind === 'compose' && containers.data?.state === 'ready' && (composeProjects.length
-        ? <select className="select" aria-label="compose 项目" value={composeProject} onChange={(e) => setDocker((d) => ({ ...d, project: e.target.value }))}>
-          {composeProjects.map((p) => <option key={p} value={p}>{p}</option>)}
-        </select>
-        : <Notice tone="info">现在没有属于 compose 项目的容器。</Notice>)}
-      {docker.kind === 'names' && containers.data?.state === 'ready' && (listed.length
-        ? <div className="dash-pick">{listed.map((c) => <label key={c.id} className="checkbox-label">
-          <input type="checkbox" checked={docker.names.includes(c.name)}
-            onChange={() => setDocker((d) => ({ ...d, names: d.names.includes(c.name) ? d.names.filter((n) => n !== c.name) : [...d.names, c.name] }))} />
-          <span className="ellipsis">{c.name}</span><span className="caption muted ellipsis">{c.image}</span>
-        </label>)}</div>
-        : <Notice tone="info">现在没有容器。</Notice>)}
-    </>}
+    {kind.needsProject && <ProjectField value={projectId} onChange={setProjectId} />}
+    {type === 'docker' && <DockerScopeField draft={scope} onChange={setScope} />}
   </Dialog>;
+}
+
+/** Shared by the add and settings dialogs. With nothing chosen yet it settles on the first active project. */
+function ProjectField({ value, onChange }: { value: string | undefined; onChange: (projectId: string) => void }) {
+  const projects = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
+  const items = projects.data?.items ?? [];
+  const first = items[0]?.id;
+  useEffect(() => { if (!value && first) onChange(first); }, [value, first]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (projects.error) return <Notice tone="error">{errorText(projects.error)}</Notice>;
+  if (projects.data && !items.length) return <Notice tone="info">还没有进行中的项目。</Notice>;
+  return <div className="field"><label className="field-label" htmlFor="dash-project">项目</label>
+    <select id="dash-project" className="select" value={value ?? ''} onChange={(e) => onChange(e.target.value)}>
+      {/* DASH-R7: a card may still point at a project that was archived or removed. */}
+      {value && projects.data && !items.some((p) => p.id === value) && <option value={value}>已归档或不存在的项目</option>}
+      {items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select></div>;
+}
+
+type DockerScope = Extract<DashboardCard, { type: 'docker' }>['scope'];
+/** Keeps the compose project and the ticked names while the user switches between the three kinds. */
+type DockerScopeDraft = { kind: DockerScope['kind']; project: string; names: string[] };
+const emptyScope: DockerScopeDraft = { kind: 'all', project: '', names: [] };
+/** The scope a draft stands for, or nothing while it is incomplete. */
+function dockerScope(draft: DockerScopeDraft): DockerScope | undefined {
+  return draft.kind === 'all' ? { kind: 'all' }
+    : draft.kind === 'compose' ? (draft.project ? { kind: 'compose', project: draft.project } : undefined)
+      : draft.names.length ? { kind: 'names', names: draft.names } : undefined;
+}
+
+/** DASH-R8: which containers a Docker card lists. Names and projects already chosen stay selectable even when Docker no longer reports them. */
+function DockerScopeField({ draft, onChange }: { draft: DockerScopeDraft; onChange: (draft: DockerScopeDraft) => void }) {
+  const containers = useLive(() => api.docker.list(), [], []);
+  const listed = containers.data?.state === 'ready' ? containers.data.containers : [];
+  const composeProjects = [...new Set([...listed.flatMap((c) => c.composeProject ? [c.composeProject] : []), ...(draft.project ? [draft.project] : [])])].sort();
+  const names = [...new Set([...listed.map((c) => c.name), ...draft.names])];
+  const firstProject = composeProjects[0];
+  useEffect(() => { if (draft.kind === 'compose' && !draft.project && firstProject) onChange({ ...draft, project: firstProject }); }, [draft.kind, draft.project, firstProject]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loaded = containers.data !== undefined;
+  return <>
+    <div className="field">
+      <span className="field-label">显示哪些容器</span>
+      <div className="segmented" role="group" aria-label="显示哪些容器" style={{ alignSelf: 'flex-start' }}>
+        {([['all', '全部'], ['compose', 'compose 项目'], ['names', '手动选择']] as const).map(([k, label]) =>
+          <button key={k} type="button" aria-pressed={draft.kind === k} onClick={() => onChange({ ...draft, kind: k })}>{label}</button>)}
+      </div>
+    </div>
+    {containers.error && <Notice tone="error">{errorText(containers.error)}</Notice>}
+    {containers.data?.state === 'not_installed' && <Notice tone="info">这台电脑上没有找到 docker 命令。</Notice>}
+    {containers.data?.state === 'unavailable' && <Notice tone="info">Docker 没有在运行{draft.kind === 'all' ? '。' : '，启动后才能看到全部选项。'}</Notice>}
+    {draft.kind === 'compose' && loaded && (composeProjects.length
+      ? <select className="select" aria-label="compose 项目" value={draft.project} onChange={(e) => onChange({ ...draft, project: e.target.value })}>
+        {composeProjects.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
+      : <Notice tone="info">现在没有属于 compose 项目的容器。</Notice>)}
+    {draft.kind === 'names' && loaded && (names.length
+      ? <div className="dash-pick">{names.map((name) => { const container = listed.find((c) => c.name === name); return <label key={name} className="checkbox-label">
+        <input type="checkbox" checked={draft.names.includes(name)}
+          onChange={() => onChange({ ...draft, names: draft.names.includes(name) ? draft.names.filter((n) => n !== name) : [...draft.names, name] })} />
+        <span className="ellipsis">{name}</span><span className="caption muted ellipsis">{container ? container.image : '容器不存在'}</span>
+      </label>; })}</div>
+      : <Notice tone="info">现在没有容器。</Notice>)}
+    {draft.kind === 'names' && loaded && names.length > 0 && !draft.names.length && <p className="caption muted">至少选一个容器。</p>}
+  </>;
 }
