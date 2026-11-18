@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readPackageScripts } from './package-scripts';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import * as services from '../contracts/services';
@@ -129,6 +130,14 @@ export class ServicesHost {
   private async handle(windowId: number, operation: ServicesWireOperation, value: Record<string, unknown>): Promise<Result<ServicesWireValue>> {
     switch (operation) {
       case 'services.chooseDirectory': return this.chooseDirectory(windowId, value.projectId as string | undefined);
+      case 'services.listPackageScripts': {
+        if (value.directorySelectionId === null) {
+          const home = await this.ports.projectDirectory?.(value.projectId as string);
+          return home ? readPackageScripts(home) : success([]);
+        }
+        const selected = this.selections.get(value.directorySelectionId as string);
+        return selected?.windowId === windowId ? readPackageScripts(selected.directory) : expired();
+      }
       case 'services.list': return this.refresh(value.projectId as string);
       case 'services.create': {
         const { directorySelectionId, ...rest } = value;

@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
 import type { Result } from '../../contracts/result';
-import type { ServiceAction, ServiceBackgroundState, ServiceDefinition, ServiceEnvironment, ServiceKind, ServiceLogEntry, ServicePortStatus, ServiceRunState, ServiceRuntime } from '../../contracts/services';
+import type { PackageScript, ServiceAction, ServiceBackgroundState, ServiceDefinition, ServiceEnvironment, ServiceKind, ServiceLogEntry, ServicePortStatus, ServiceRunState, ServiceRuntime } from '../../contracts/services';
 import { api, errorText } from '../lib/bridge';
 import { ansiSpans, lineInfo } from '../lib/log-format';
 import type { LogLevel } from '../lib/log-format';
@@ -411,6 +411,20 @@ function parsePorts(text: string): number[] | string {
   return ports;
 }
 
+function PackageScriptPicker({ projectId, selectionId, start, onPick }: {
+  projectId: string; selectionId: string | null; start: string; onPick: (script: PackageScript) => void;
+}) {
+  const scripts = useLive(() => api.services.listPackageScripts({ projectId, directorySelectionId: selectionId }), [], [projectId, selectionId]);
+  if (scripts.error) return <p className="caption muted">{errorText(scripts.error)}</p>;
+  if (!scripts.data?.length) return null;
+  return <div className="field"><label className="field-label" htmlFor="svc-script">package.json 脚本</label>
+    <select className="select" id="svc-script" value={scripts.data.find(script => script.command === start)?.name ?? ''}
+      onChange={e => { const script = scripts.data?.find(item => item.name === e.target.value); if (script) onPick(script); }}>
+      <option value="" disabled>选择脚本</option>
+      {scripts.data.map(script => <option key={script.name} value={script.name}>{script.name}</option>)}
+    </select></div>;
+}
+
 function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: { projectId: string; def?: ServiceDefinition; running: boolean;
   onClose: () => void; onSaved: (id: string) => void; onReload: () => void }) {
   const toast = useToast();
@@ -428,6 +442,7 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
   const [variables, setVariables] = useState<VariableDraft[]>(def?.environment.variables.map((v) => ({ key: newTaskId(), ...v })) ?? []);
   const [pathText, setPathText] = useState(def?.environment.path.join('\n') ?? '');
   const [dir, setDir] = useState<{ selectionId: string; displayPath: string }>();
+  const pickedScript = useRef<PackageScript | null>(null);
   const [problem, setProblem] = useState<string>();
   const [creating, setCreating] = useState(false);
   // PROJECT-R32: a new service runs in the project's home directory unless another one is chosen.
@@ -442,7 +457,14 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
 
   const choose = async () => {
     const r = await run('choose', () => api.services.chooseDirectory({ projectId }));
-    if (r && !r.canceled && r.selectionId && r.displayPath) setDir({ selectionId: r.selectionId, displayPath: r.displayPath });
+    if (r && !r.canceled && r.selectionId && r.displayPath) {
+      if (pickedScript.current && r.displayPath !== (dir?.displayPath ?? home)) {
+        if (name === pickedScript.current.name.slice(0, 80)) setName('');
+        if (start === pickedScript.current.command) setStart('');
+        pickedScript.current = null;
+      }
+      setDir({ selectionId: r.selectionId, displayPath: r.displayPath });
+    }
   };
   const setAction = (i: number, patch: Partial<ActionDraft>) => setActions((list) => list.map((a, j) => j === i ? { ...a, ...patch } : a));
 
@@ -515,6 +537,12 @@ function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: 
         </div>
         <span className="caption muted">{kind === 'foreground' ? `启动命令一直运行（如 npm run dev），由 ${PRODUCT_NAME} 管理进程，退出 ${PRODUCT_NAME} 时会停止。`
           : `启动命令把服务交给后台进程后就结束（如 ./tunnels.sh start）。${PRODUCT_NAME} 只执行启动、停止和状态命令，退出时不停止它。`}{running && '服务运行中，不能切换类型。'}</span></div>
+      {!def && (dir || home) && <PackageScriptPicker key={dir?.selectionId ?? projectId} projectId={projectId}
+        selectionId={dir?.selectionId ?? null} start={start} onPick={script => {
+          if (!name.trim() || name === pickedScript.current?.name.slice(0, 80)) setName(script.name.slice(0, 80));
+          setStart(script.command);
+          pickedScript.current = script;
+        }} />}
       <div className="field"><label className="field-label" htmlFor="svc-start">启动命令</label>
         <textarea id="svc-start" className="textarea code-area cmd-input" placeholder="npm run dev" value={start} onChange={(e) => setStart(e.target.value)} spellCheck={false} /></div>
       <div className="field"><label className="field-label" htmlFor="svc-stop">停止命令{kind === 'foreground' && '（可选）'}</label>

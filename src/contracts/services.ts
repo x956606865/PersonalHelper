@@ -172,7 +172,12 @@ export const unsubscribeServiceLogSchema = z.strictObject({ subscriptionId: task
 export const watchServiceStatusSchema = z.strictObject({ projectId: taskIdSchema });
 export const unwatchServiceStatusSchema = z.strictObject({ watchId: taskIdSchema });
 
+export const listPackageScriptsSchema = z.strictObject({ projectId: taskIdSchema, directorySelectionId: taskIdSchema.nullable() });
+export const packageScriptSchema = z.strictObject({ name: z.string(), command: z.string() });
+export type PackageScript = z.infer<typeof packageScriptSchema>;
+
 export interface ServicesClient {
+  listPackageScripts(input: z.input<typeof listPackageScriptsSchema>): Promise<Result<PackageScript[]>>;
   list(input: z.input<typeof listServicesSchema>): Promise<Result<ServiceDefinition[]>>;
   chooseDirectory(input?: { projectId?: string }): Promise<Result<ServiceDirectorySelection>>;
   create(input: z.input<typeof createServiceSchema>): Promise<Result<ServiceDefinition>>;

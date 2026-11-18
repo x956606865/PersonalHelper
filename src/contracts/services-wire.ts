@@ -5,6 +5,7 @@ import * as services from './services';
 
 export const servicesInputSchemas = {
   'services.list': services.listServicesSchema,
+  'services.listPackageScripts': services.listPackageScriptsSchema,
   /** `projectId` opens the dialog at that project's home directory (PROJECT-R32). */
   'services.chooseDirectory': z.strictObject({ projectId: taskIdSchema.optional() }),
   'services.create': services.createServiceSchema,
@@ -36,6 +37,7 @@ export const SERVICES_LOG_CHANNEL = 'services:log';
 const deletedSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema });
 export const servicesOutputSchemas = {
   'services.list': z.array(services.serviceDefinitionSchema),
+  'services.listPackageScripts': z.array(services.packageScriptSchema),
   'services.chooseDirectory': services.serviceDirectorySelectionSchema,
   'services.create': services.serviceDefinitionSchema,
   'services.update': services.serviceDefinitionSchema,
@@ -111,6 +113,7 @@ export function parseServicesReply(operation: ServicesWireOperation, input: unkn
     }
     case 'services.unsubscribeLog': if (value.subscriptionId !== req.subscriptionId) return undefined; break;
     case 'services.unwatchStatus': if (value.watchId !== req.watchId) return undefined; break;
+    case 'services.listPackageScripts':
     case 'services.chooseDirectory':
     case 'services.watchStatus': break;
     default: if (value.serviceId !== req.serviceId) return undefined;

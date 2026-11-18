@@ -11,6 +11,7 @@ import type { ServiceDefinition, ServiceOrphan, ServiceLogBatch, ServiceLogEntry
  */
 export interface MockServicesOptions {
   getProject: (id: string) => Result<{ status: 'active' | 'archived' }>;
+  packageScripts?: Record<string, services.PackageScript[]>;
   /** Directory dialog answers in order; null or an empty queue models cancellation. */
   directories?: readonly (string | null)[];
   /** PROJECT-R32: the project's home directory as main would report it (existing directories only). */
@@ -131,6 +132,11 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
       list: input => call(services.listServicesSchema, input, value => {
         const project = options.getProject(value.projectId); if (!project.ok) return project;
         return success(ordered(value.projectId));
+      }),
+      listPackageScripts: input => call(services.listPackageScriptsSchema, input, value => {
+        const directory = value.directorySelectionId === null ? options.projectDirectory?.(value.projectId) : selections.get(value.directorySelectionId);
+        if (!directory && value.directorySelectionId !== null) return expired<services.PackageScript[]>();
+        return success(directory ? options.packageScripts?.[directory] ?? [] : []);
       }),
       chooseDirectory: () => call(services.serviceRefSchema.partial(), {}, (): Result<services.ServiceDirectorySelection> => {
         const directory = directories.shift() ?? null;

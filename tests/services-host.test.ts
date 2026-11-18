@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { TaskStore } from '../src/core/task-store';
 import { ServicesHost } from '../src/main/services-host';
@@ -37,6 +37,7 @@ function setup(t: TestContext, options: { checkPort?: (port: number) => Promise<
     request: async (operation: ServicesCoreOperation, input) =>
       (store.services as unknown as Record<string, (value: unknown) => unknown>)[operation.slice('services.'.length)]!(input),
     chooseDirectory: async () => dialogs.shift() ?? null,
+    projectDirectory: async () => project,
     isWindowAlive: windowId => alive.has(windowId),
     anyWindowVisible: () => visible,
     send: (windowId, channel, payload) => sent.push({ windowId, channel, payload }),
@@ -87,6 +88,31 @@ test('directory selections are window bound and single use; raw paths never cros
   const created = take(await first.create(definition(chosen.selectionId!)));
   assert.equal(created.directory, project);
   assert.equal(code(await first.create({ ...definition(chosen.selectionId!), id: id(12), actions: [] })), 'SELECTION_EXPIRED');
+});
+
+test('package scripts follow the project or the selected folder without consuming the selection', async t => {
+  const { client, project, dialogs } = setup(t);
+  const api = client(1);
+  const lookup = { projectId: id(1), directorySelectionId: null };
+  assert.deepEqual(take(await api.listPackageScripts(lookup)), []);
+  writeFileSync(path.join(project, 'package.json'), JSON.stringify({
+    packageManager: 'pnpm@10', scripts: { dev: 'vite', 'dev:api': 'node api.js', empty: '', invalid: 123 },
+  }));
+  assert.deepEqual(take(await api.listPackageScripts(lookup)), [
+    { name: 'dev', command: 'pnpm run dev' }, { name: 'dev:api', command: 'pnpm run dev:api' },
+  ]);
+  const child = path.join(project, 'web'); mkdirSync(child); dialogs.push(child);
+  const selectionId = take(await api.chooseDirectory()).selectionId!;
+  const selected = { ...lookup, directorySelectionId: selectionId };
+  const manifest = path.join(child, 'package.json');
+  writeFileSync(manifest, '{');
+  assert.equal(code(await api.listPackageScripts(selected)), 'FILE_UNAVAILABLE');
+  writeFileSync(path.join(child, 'yarn.lock'), '');
+  writeFileSync(manifest, JSON.stringify({ scripts: { 'dev web': 'vite' } }));
+  assert.deepEqual(take(await api.listPackageScripts(selected)), [{ name: 'dev web', command: "yarn run 'dev web'" }]);
+  assert.equal(code(await client(2).listPackageScripts(selected)), 'SELECTION_EXPIRED');
+  assert.equal(take(await api.create(definition(selectionId))).directory, child);
+  assert.equal(code(await api.listPackageScripts(selected)), 'SELECTION_EXPIRED');
 });
 
 test('runtime merges port checks, pauses while hidden, and log subscriptions resume from the snapshot across restarts', async (t) => {
