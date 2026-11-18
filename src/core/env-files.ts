@@ -7,7 +7,7 @@ import path from 'node:path';
 import { envTextSchema } from '../contracts/env';
 import type { EnvSnapshot } from '../contracts/env';
 import { taskIdSchema } from '../contracts/result';
-import type { EnvOriginal, EnvTargetLocation, EnvTemporary } from './env-store';
+import type { EnvOriginal, EnvTargetLocation, EnvTargetRecord, EnvTemporary } from './env-store';
 import { sameEnvSnapshot } from './env-store';
 
 export type EnvFilePoint = 'after-initial-read' | 'original-stage-written' | 'before-original-publish' | 'after-original-publish'
@@ -98,6 +98,25 @@ export class EnvFiles {
     const basename = path.basename(canonicalPath).normalize('NFC');
     return { canonicalPath, parentPath, parentIdentity: identity(parent),
       locationKey: `${identity(parent)}:${insensitive ? basename.toLowerCase() : basename}` };
+  }
+  /** A published original and its staging hard link have the same inode. Together with
+   * its directory, this identifies the registered volume when macOS renumbers devices. */
+  async remountedDevice(record: EnvTargetRecord): Promise<string | null> {
+    const staged = record.originalStaging;
+    if (!staged || record.target.initialization !== 'ready') return null;
+    const [oldDevice, parentInode] = record.parentIdentity.split(':');
+    try {
+      const parent = await lstat(record.parentPath, { bigint: true });
+      if (String(parent.dev) === oldDevice || String(parent.ino) !== parentInode || !parent.isDirectory()
+        || await realpath(record.parentPath) !== record.parentPath) return null;
+      const directory = await this.originalDirectory(record.id);
+      if (path.dirname(staged.path) !== directory || await realpath(directory) !== directory) return null;
+      const backupDir = await lstat(directory, { bigint: true });
+      const original = await lstat(path.join(directory, 'original'), { bigint: true });
+      if (!original.isFile() || parent.dev !== backupDir.dev || parent.dev !== original.dev
+        || staged.parentIdentity !== `${oldDevice}:${backupDir.ino}` || staged.identity !== `${oldDevice}:${original.ino}`) return null;
+      return String(parent.dev);
+    } catch { return null; }
   }
   async checkParent(location: EnvLocation): Promise<void> {
     try {

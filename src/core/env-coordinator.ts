@@ -58,7 +58,8 @@ export class EnvCoordinator {
           if (record.originalStaging) this.store.markInitializationFault(record.id);
         }
       }
-      const current = this.store.getRecord(record.id);
+      const device = await this.files.remountedDevice(record);
+      const current = device ? this.store.rebindDevice(record, device) : this.store.getRecord(record.id);
       if (!current.ok) throw new Error('ENV_STORAGE_UNAVAILABLE');
       if (current.value.target.initialization === 'ready') {
         if (current.value.originalStaging) await this.files.removeTemporary(current.value.originalStaging).catch(() => {});

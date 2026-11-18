@@ -122,6 +122,24 @@ export class EnvStore {
       const inserted = this.find(input.id); return inserted.ok ? success(inserted.value.target) : inserted;
     });
   }
+  rebindDevice(record: EnvTargetRecord, device: string): Result<EnvTargetRecord> {
+    const oldPrefix = record.parentIdentity.split(':')[0] + ':';
+    const rebind = (identity: string) => identity.startsWith(oldPrefix) ? device + ':' + identity.slice(oldPrefix.length) : identity;
+    const snapshot = (s: EnvSnapshot) => JSON.stringify(s.state === 'present' ? { ...s, identity: rebind(s.identity) } : s);
+    return this.write((mark, events) => {
+      const locationKey = rebind(record.locationKey);
+      if (this.ports.db.prepare('SELECT 1 FROM env_targets WHERE location_key=? AND id<>?').get(locationKey, record.id))
+        return success(record);
+      const staged = record.originalStaging!;
+      mark();
+      this.ports.db.prepare(`UPDATE env_targets SET parent_identity=?,location_key=?,accepted_json=?,observed_json=?,
+        original_staging_json=? WHERE id=?`).run(rebind(record.parentIdentity), locationKey, snapshot(record.accepted),
+        snapshot(record.target.observed), JSON.stringify({ ...staged, identity: rebind(staged.identity),
+          parentIdentity: rebind(staged.parentIdentity) }), record.id);
+      this.notify(record.id, 'observation', events);
+      return this.find(record.id);
+    });
+  }
   setInitialSnapshot(id: string, snapshot: EnvSnapshot): Result<EnvTarget> {
     return this.write(mark => {
       const found = this.find(id); if (!found.ok) return found;

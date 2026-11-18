@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import Database from 'better-sqlite3';
 import { writeFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -60,4 +61,36 @@ test('real directory observation sees atomic replacement, deletion, and an exter
   events.length = 0; await unlink(f.sourcePath);
   await until(() => events.some(e => e.reason === 'observation'));
   assert.equal(take(await f.core.observe({ targetId: id(2) })).target.observed.state, 'missing');
+});
+
+
+test('restart after device renumbering preserves the registered target and distinguishes real edits', async t => {
+  const f = await envFixture(t, { text: 'MODE=first\n' });
+  const record = take(f.store.env.getRecord(id(2)));
+  const oldDevice = record.parentIdentity.split(':')[0] + ':';
+  const db = new Database(f.databasePath);
+  function simulateRenumbering() {
+    db.prepare(`UPDATE env_targets SET parent_identity=replace(parent_identity,?,?),
+      location_key=replace(location_key,?,?), original_staging_json=replace(original_staging_json,?,?),
+      accepted_json=replace(accepted_json,?,?), observed_json='{"state":"unavailable","reason":"path_changed"}'
+      WHERE id=?`).run(oldDevice, '99999:', oldDevice, '99999:', oldDevice, '99999:', oldDevice, '99999:', id(2));
+  }
+  t.after(() => db.close());
+  simulateRenumbering();
+  await f.restart();
+  const target = take(await f.core.getTarget({ targetId: id(2) }));
+  assert.equal(target.observed.state, 'present');
+  assert.equal(target.externalChange, false);
+  simulateRenumbering();
+  await writeFile(f.sourcePath, 'MODE=outside\n');
+  await f.restart();
+  const changed = take(await f.core.getTarget({ targetId: id(2) }));
+  assert.equal(changed.externalChange, true);
+  take(await f.core.ignoreObserved({ targetId: id(2), observationRevision: changed.observationRevision }));
+  const apply = { targetId: id(2), configs: [{ id: id(2), revision: 1 }], preferenceRevision: 1, choices: [] };
+  assert.equal(take(await f.core.prepareApply(apply)).requiresOverwrite, true);
+  const ready = take(await f.core.prepareApply({ ...apply, overwriteObservationRevision: changed.observationRevision }));
+  assert.equal(take(await f.core.commit({ operationId: id(10), preparationId: ready.id })).outcome, 'committed');
+  assert.equal(take(await f.core.observe({ targetId: id(2) })).text, 'MODE=first\n');
+  assert.equal(take(await f.core.registerFile({ id: id(3), projectId: id(1), sourcePath: f.sourcePath })).id, id(2));
 });

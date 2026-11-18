@@ -486,8 +486,13 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .env-table { width: 100%; min-width: 480px; border-collapse: collapse; font-size: 13px; line-height: 20px; }
 .env-table th { text-align: left; padding: 6px 8px; font-weight: 500; font-size: 12px; color: var(--muted-foreground); }
 .env-table td { padding: 4px 4px; border-top: 1px solid var(--border); }
-.env-table input { width: 100%; height: 30px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; padding: 0 8px; font-family: var(--font-mono); font-size: 13px; outline: none; }
-.env-table input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px var(--ring); }
+.env-table input, .env-value textarea { width: 100%; height: 30px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; padding: 0 8px; font-family: var(--font-mono); font-size: 13px; outline: none; }
+.env-value { display: flex; align-items: center; gap: 4px; }
+.env-value input, .env-value textarea { min-width: 0; }
+.env-value textarea { height: auto; resize: vertical; }
+.env-masked { -webkit-text-security: disc; }
+.env-value button { flex: none; color: var(--muted-foreground); }
+.env-table input:focus, .env-value textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 2px var(--ring); }
 .code-area { font-family: var(--font-mono); font-size: 13px; line-height: 22px; min-height: 220px; }
 .preview { margin: 0; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--muted); font-family: var(--font-mono);
   font-size: 12px; line-height: 20px; white-space: pre-wrap; max-height: 260px; overflow: auto; }

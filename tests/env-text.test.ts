@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { editVisibleSource, hiddenValue, parseEnv, serialize } from '../src/renderer/lib/env-display';
 import { parseEnvText, editEnvText } from '../src/core/env-text';
 
 test('env document preserves BOM, CRLF, comments and duplicate occurrence spans', () => {
@@ -31,4 +32,17 @@ test('env values remain literal and unsupported syntax prevents table edits', ()
   assert.equal(editEnvText('A=1', { kind: 'append', key: 'B', rawValue: '"two"' }).ok, true);
   assert.equal(editEnvText('A=1', { kind: 'append', key: 'BAD-KEY', rawValue: '2' }).ok, false);
   assert.equal(editEnvText('A=1', { kind: 'append', key: 'B', rawValue: '2\nINJECT=1' }).ok, false);
+});
+
+test('hidden env values stay out of previews and survive edits to adjacent raw text byte for byte', () => {
+  const draft = '\uFEFFexport TOKEN = "first\r\nINNER=secret"\r\nPORT=4200\r\nTOKEN=another';
+  const hidden = new Set(['TOKEN']);
+  const lines = parseEnv(draft);
+  assert.deepEqual(lines.map(l => l.key), ['TOKEN', 'PORT', 'TOKEN']);
+  assert.equal(serialize(lines), draft);
+  const shown = serialize(lines, hidden).replace(/\r\n/g, '\n');
+  assert.equal(shown, `\uFEFFexport TOKEN = ${hiddenValue}\nPORT=4200\nTOKEN=${hiddenValue}`);
+  assert.equal(editVisibleSource(draft, hidden, shown.replace('4200', '4300')), draft.replace('4200', '4300'));
+  assert.equal(editVisibleSource(draft, hidden, shown.replace(hiddenValue, 'replacement')), null);
+  assert.equal(editVisibleSource(draft, hidden, shown.replace('\nTOKEN=', 'TOKEN=')), null);
 });

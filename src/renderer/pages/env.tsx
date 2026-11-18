@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
 import type { EnvConfig, EnvConflict, EnvPreparation, EnvTarget } from '../../contracts/env';
 import type { EnvApplied } from '../../contracts/env-applied';
 import { api, errorText } from '../lib/bridge';
+import { editVisibleSource, hiddenValue, parseEnv, serialize } from '../lib/env-display';
+import type { EnvLine } from '../lib/env-display';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
@@ -12,9 +14,9 @@ import { NameDialog } from './todo';
 export function targetStatus(t: EnvTarget, configs?: EnvConfig[]): { tone: 'ok' | 'warn' | 'bad' | ''; text: string } {
   if (t.initialization === 'fault') return { tone: 'bad', text: '接管时出错，请重新选择文件' };
   if (t.initialization === 'pending') return { tone: '', text: '正在读取原始内容…' };
-  if (t.externalChange) return { tone: 'warn', text: '被其他工具改过，待处理' };
   if (t.observed.state === 'unavailable') return { tone: 'bad', text: t.observed.reason === 'permission' ? '没有读取权限' : '暂时读不到这个文件' };
   if (t.observed.state === 'missing') return { tone: '', text: '文件还不存在，应用后会创建' };
+  if (t.externalChange) return { tone: 'warn', text: t.ignoredObservationRevision === t.observationRevision ? '已忽略本次改动' : '被其他工具改过，待处理' };
   return { tone: 'ok', text: configs ? `${configs.length} 套配置` : '已接管' };
 }
 
@@ -32,6 +34,7 @@ export function appliedState(target: EnvTarget, applied: EnvApplied | null, conf
   const byId = new Map((configs ?? []).map((c) => [c.id, c]));
   const names = applied.configs.map((ref) => { const c = byId.get(ref.id); return !c ? '已删除的配置' : c.revision === ref.revision ? c.name : `${c.name}（已改动）`; }).join(' + ');
   const what = applied.kind === 'restore' ? '原始内容' : names;
+  if (target.observed.state === 'unavailable') return { tone: '', text: `上次应用：${what}，当前内容无法核对`, active: [] };
   if (holds) return { tone: 'ok', text: applied.kind === 'restore' ? '当前是原始内容' : `应用中：${names}`, active: applied.configs.map((ref) => ref.id) };
   return { tone: 'warn', text: `上次应用：${what}，${target.observed.state === 'missing' ? '之后文件被删除了' : '之后已被外部修改'}`, active: [] };
 }
@@ -85,6 +88,29 @@ type Step =
   | { kind: 'preview'; prep: EnvPreparation; restore: boolean }
   | { kind: 'diagnostics'; prep: EnvPreparation };
 
+function subscribeVisibility(listener: () => void) {
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
+}
+
+function useHiddenVariables(targetId: string) {
+  const key = `reipanel.env.hidden.${targetId}`;
+  const stored = useSyncExternalStore(subscribeVisibility, () => localStorage.getItem(key) ?? '');
+  // Dotenv variable names cannot contain a newline. Store names only.
+  const hidden = useMemo(() => new Set(stored.split('\n').filter(Boolean)), [stored]);
+  const toast = useToast();
+  const setHidden = (variable: string, hide: boolean) => {
+    const next = new Set(hidden);
+    if (hide) next.add(variable); else next.delete(variable);
+    try {
+      if (next.size) localStorage.setItem(key, [...next].join('\n')); else localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+      return true;
+    } catch { toast('error', '未能保存变量的显示设置。'); return false; }
+  };
+  return { hidden, setHidden };
+}
+
 /** Also shown in a dialog from the project overview (PROJECT-R44). */
 export function TargetView({ target }: { target: EnvTarget }) {
   const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
@@ -97,6 +123,7 @@ export function TargetView({ target }: { target: EnvTarget }) {
   const [creating, setCreating] = useState(false);
   const [step, setStep] = useState<Step>();
   const [busy, setBusy] = useState(false);
+  const { hidden, setHidden } = useHiddenVariables(target.id);
   const all = configs.data ?? [];
   const byId = new Map(all.map((c) => [c.id, c]));
   useEffect(() => setPicked((p) => p.filter((id) => byId.has(id))), [configs.data]);
@@ -114,11 +141,11 @@ export function TargetView({ target }: { target: EnvTarget }) {
   // Every apply/restore is prepare → (resolve conflicts / confirm overwrite) → preview → commit.
   const handle = (prep: EnvPreparation, restore: boolean, chosen: Record<string, string>) => {
     if (prep.diagnostics.some((d) => d.severity === 'error')) { setStep({ kind: 'diagnostics', prep }); return; }
-    if (prep.requiresOverwrite) { setStep({ kind: 'overwrite', prep, restore, choices: chosen }); return; }
-    if (!prep.ready && prep.conflicts.length) {
+    if (prep.text === null && prep.conflicts.length) {
       const preset = Object.fromEntries(prep.conflicts.map((c) => [c.key, chosen[c.key] ?? `${c.sources[c.sources.length - 1]!.configId}:${c.sources[c.sources.length - 1]!.occurrenceId}`]));
       setStep({ kind: 'conflicts', prep, choices: preset }); return;
     }
+    if (prep.requiresOverwrite) { setStep({ kind: 'overwrite', prep, restore, choices: chosen }); return; }
     if (prep.ready) setStep({ kind: 'preview', prep, restore });
     else { setStep(undefined); toast('error', '现在还不能写入，请稍后重新准备。'); }
   };
@@ -156,14 +183,24 @@ export function TargetView({ target }: { target: EnvTarget }) {
     { success: '已导入为一套新配置', onFail: configs.reload }).then((c) => { if (c) setFocus(c.id); });
   const doIgnore = () => void run('ignore', () => api.env.ignoreObserved({ targetId: target.id, observationRevision: target.observationRevision }));
 
-  const valueOf = (configId: string, key: string) => parseEnv(byId.get(configId)?.text ?? '').filter((l) => l.key === key).at(-1)?.value;
+  const valueOf = (configId: string, key: string) => hidden.has(key) ? hiddenValue : parseEnv(byId.get(configId)?.text ?? '').filter((l) => l.key === key).at(-1)?.value;
 
   return <>
-    {target.externalChange && <Notice tone="warning" actions={<>
+    {target.externalChange && target.observed.state === 'present' && target.ignoredObservationRevision !== target.observationRevision && <Notice tone="warning" actions={<>
       <button type="button" className="btn btn-sm btn-ghost" disabled={pending.ignore} onClick={doIgnore}>先不导入</button>
       <button type="button" className="btn btn-sm btn-strong" disabled={pending.import} onClick={doImport}>{pending.import && <Spinner />}导入为新配置</button>
     </>}><span className="mono" style={{ fontSize: 13 }}>{target.displayPath}</span> 被其他工具改过了。导入会新建一套配置，已有配置不变。</Notice>}
-    {target.observationDegraded && <Notice tone="info">暂时无法实时监视这个文件的变化，切回窗口时会重新检查。</Notice>}
+    {target.observed.state === 'unavailable' && <Notice tone="warning" actions={
+      <button type="button" className="btn btn-sm btn-ghost" disabled={pending.refresh}
+        onClick={() => void run('refresh', () => api.env.getTarget({ targetId: target.id }))}>重新检查</button>
+    }>{{
+      path_changed: '目标文件夹已移动或被替换，请检查原位置。',
+      permission: '没有读取目标文件的权限，请检查文件权限。',
+      unsupported: '目标必须是当前用户拥有的普通单链接文件。',
+      encoding: '目标文件需要使用 UTF-8 编码，且不能包含空字符。',
+      io: '暂时无法读取目标文件，请检查原位置。'
+    }[target.observed.reason]}</Notice>}
+    {target.observed.state !== 'unavailable' && target.observationDegraded && <Notice tone="info">暂时无法实时监视这个文件的变化，切回窗口时会重新检查。</Notice>}
 
     <section className="card-soft" aria-labelledby="h-cfg">
       <div className="card-head" style={{ flexWrap: 'wrap' }}>
@@ -199,14 +236,14 @@ export function TargetView({ target }: { target: EnvTarget }) {
         <span className="caption muted num grow" style={{ flex: '1 1 240px' }}>
           {picked.length ? `将完整替换 ${target.displayPath}，只写入选中的 ${picked.length} 套配置${picked.length > 1 ? (prefs.data?.laterWins ? '；同名变量用排在后面的值' : '；同名变量会请你选值') : ''}` : '至少勾选一套配置'}
         </span>
-        <button type="button" className="btn btn-danger" disabled={busy || target.original.state !== 'present'} title={target.original.state === 'present' ? undefined : '首次接管时没有原始文件，无法恢复'}
+        <button type="button" className="btn btn-danger" disabled={busy || target.observed.state === 'unavailable' || target.original.state !== 'present'} title={target.original.state === 'present' ? undefined : '首次接管时没有原始文件，无法恢复'}
           onClick={() => void prepareRestore()}><Icon name="rotate" />恢复原始内容</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !picked.length || !prefs.data || target.initialization !== 'ready'} onClick={() => void prepareApply()}>
+        <button type="button" className="btn btn-primary" disabled={busy || target.observed.state === 'unavailable' || !picked.length || !prefs.data || target.initialization !== 'ready'} onClick={() => void prepareApply()}>
           {busy && <Spinner />}{picked.length > 1 ? `组合应用 ${picked.length} 套` : '应用'}</button>
       </div>
     </section>
 
-    {focused && <ConfigEditor key={focused.id} config={focused} onDeleted={() => { setFocus(undefined); configs.reload(); }} />}
+    {focused && <ConfigEditor key={focused.id} config={focused} hidden={hidden} setHidden={setHidden} onDeleted={() => { setFocus(undefined); configs.reload(); }} />}
 
     {creating && <NameDialog title="新建配置" label="配置名称" confirm="创建" onClose={() => setCreating(false)}
       onSubmit={async (name) => { const r = await api.env.createConfig({ id: newTaskId(), targetId: target.id, name, text: '' }); if (r.ok) setFocus(r.value.id); return r; }} />}
@@ -228,7 +265,7 @@ export function TargetView({ target }: { target: EnvTarget }) {
       onClose={() => setStep(undefined)} footer={<>
         <button type="button" className="btn btn-ghost" data-close onClick={() => setStep(undefined)}>取消</button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void (step.restore ? prepareRestore(step.prep.observationRevision)
-          : prepareApply(step.choices, step.prep.observationRevision, step.prep.conflicts.length ? step.prep : undefined))}>{busy && <Spinner />}仍然继续</button>
+          : prepareApply(step.choices, step.prep.observationRevision, Object.keys(step.choices).length ? step.prep : undefined))}>{busy && <Spinner />}仍然继续</button>
       </>} />}
     {step?.kind === 'diagnostics' && <Dialog title="配置里有写法错误，没法合并" onClose={() => setStep(undefined)}
       footer={<button type="button" className="btn btn-secondary" data-close onClick={() => setStep(undefined)}>知道了</button>}>
@@ -239,33 +276,31 @@ export function TargetView({ target }: { target: EnvTarget }) {
         <button type="button" className="btn btn-ghost" data-close onClick={() => setStep(undefined)}>取消</button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void commit(step.prep, step.restore)}>{busy && <Spinner />}{step.restore ? '恢复' : '写入'}</button>
       </>}>
-      <pre className="preview" data-selectable>{step.prep.text || '（空文件）'}</pre>
+      <pre className="preview" data-selectable>{step.prep.text ? serialize(parseEnv(step.prep.text), hidden) : '（空文件）'}</pre>
       {step.prep.diagnostics.length > 0 && step.prep.diagnostics.map((d, i) => <p key={i} className="diag-line muted">第 {d.line} 行：{d.message}</p>)}
     </Dialog>}
   </>;
 }
 
-type EnvLine = { raw: string; key?: string; value?: string; prefix?: string; sep?: string };
-function parseEnv(text: string): EnvLine[] {
-  if (!text) return [];
-  return text.replace(/\n$/, '').split('\n').map((raw) => {
-    const m = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.*)$/.exec(raw);
-    return m ? { raw, prefix: m[1], key: m[2], sep: m[3], value: m[4] } : { raw };
-  });
-}
-const serialize = (lines: EnvLine[]) => lines.length ? lines.map((l) => l.key !== undefined ? `${l.prefix ?? ''}${l.key}${l.sep ?? '='}${l.value ?? ''}` : l.raw).join('\n') + '\n' : '';
-
 /** Text and table edit the same draft; the table rewrites only assignment lines and keeps comments. */
-function ConfigEditor({ config, onDeleted }: { config: EnvConfig; onDeleted: () => void }) {
+function ConfigEditor({ config, hidden, setHidden, onDeleted }: {
+  config: EnvConfig; hidden: ReadonlySet<string>; setHidden: (key: string, hide: boolean) => boolean; onDeleted: () => void;
+}) {
+  const toast = useToast();
   const [view, setView] = useState<'table' | 'text'>('table');
   const [draft, setDraft] = useState(config.text);
   const [name, setName] = useState(config.name);
+  const [renamingKey, setRenamingKey] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const { run, pending } = useAction();
   useEffect(() => { setDraft(config.text); setName(config.name); }, [config.revision]);
   const lines = useMemo(() => parseEnv(draft), [draft]);
   const dirty = draft !== config.text || name.trim() !== config.name;
   const setLine = (index: number, patch: Partial<EnvLine>) => setDraft(serialize(lines.map((l, i) => i === index ? { ...l, ...patch } : l)));
+  const appendVariable = () => {
+    const newline = draft.includes('\r\n') ? '\r\n' : '\n';
+    setDraft(draft + (draft && !draft.endsWith('\n') ? newline : '') + 'NEW_VAR=' + newline);
+  };
   const save = () => void run('save', () => api.env.updateConfig({ id: config.id, expectedRevision: config.revision,
     changes: { ...(draft !== config.text ? { text: draft } : {}), ...(name.trim() !== config.name ? { name: name.trim() } : {}) } }), { success: '配置已保存' });
   return <section className="card" aria-labelledby="h-edit">
@@ -283,19 +318,39 @@ function ConfigEditor({ config, onDeleted }: { config: EnvConfig; onDeleted: () 
         <thead><tr><th scope="col" style={{ width: '38%' }}>变量名</th><th scope="col">值</th><th scope="col" style={{ width: 36 }}><span className="sr-only">操作</span></th></tr></thead>
         <tbody>
           {lines.map((l, i) => l.key === undefined ? null : <tr key={i}>
-            <td><input aria-label={`第 ${i + 1} 行变量名`} value={l.key} onChange={(e) => setLine(i, { key: e.target.value.replace(/[^A-Za-z0-9_]/g, '') })} /></td>
-            <td><input aria-label={`${l.key} 的值`} value={l.value ?? ''} onChange={(e) => setLine(i, { value: e.target.value })} /></td>
+            <td><input key={l.key} aria-label={`第 ${i + 1} 行变量名`} defaultValue={l.key} onChange={e => setRenamingKey(e.target.value !== l.key)}
+              onBlur={e => {
+                setRenamingKey(false);
+                const key = e.currentTarget.value;
+                if (key === l.key) return;
+                if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || (hidden.has(l.key!) && !setHidden(key, true))) {
+                  e.currentTarget.value = l.key!; return;
+                }
+                setLine(i, { key });
+              }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></td>
+            <td><div className="env-value">
+              {l.value?.includes('\n') ? <textarea className={hidden.has(l.key) ? 'env-masked' : undefined}
+                rows={2} autoComplete="off" spellCheck={false} aria-label={`${l.key} 的值`} value={l.value}
+                onChange={e => setLine(i, { value: e.target.value })} /> : <input type={hidden.has(l.key) ? 'password' : 'text'} autoComplete="off" spellCheck={false}
+                aria-label={`${l.key} 的值`} value={l.value ?? ''} onChange={(e) => setLine(i, { value: e.target.value })} />}
+              <button type="button" className="btn btn-xs btn-ghost btn-icon"
+                aria-label={`${hidden.has(l.key) ? '显示' : '隐藏'} ${l.key} 的值`} title={hidden.has(l.key) ? '显示值' : '隐藏值'}
+                onClick={() => setHidden(l.key!, !hidden.has(l.key!))}><Icon name={hidden.has(l.key) ? 'eyeOff' : 'eye'} size={16} /></button>
+            </div></td>
             <td><button type="button" className="btn btn-xs btn-ghost btn-icon" aria-label={`删除 ${l.key}`} onClick={() => setDraft(serialize(lines.filter((_, j) => j !== i)))}><Icon name="x" size={12} /></button></td>
           </tr>)}
         </tbody>
       </table>
       {!lines.some((l) => l.key) && <p className="empty-inline">还没有变量</p>}
       {lines.some((l) => l.key === undefined && l.raw.trim()) && <p className="caption muted" style={{ padding: '4px 8px' }}>注释和其他行在“原始文本”里，表格编辑不会改动它们。</p>}
-      <button type="button" className="btn btn-sm btn-ghost subtle" style={{ marginTop: 6 }} onClick={() => setDraft(serialize([...lines, { raw: '', prefix: '', key: 'NEW_VAR', sep: '=', value: '' }]))}>
+      <button type="button" className="btn btn-sm btn-ghost subtle" style={{ marginTop: 6 }} onClick={appendVariable}>
         <Icon name="plus" size={14} />添加变量</button>
-    </div> : <textarea className="textarea code-area" aria-label="原始文本" spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} />}
+    </div> : <textarea className="textarea code-area" aria-label="原始文本" spellCheck={false} value={serialize(lines, hidden)} onChange={e => {
+      const next = editVisibleSource(draft, hidden, e.target.value);
+      if (next === null) toast('info', '请在表格中编辑已隐藏的变量。'); else setDraft(next);
+    }} />}
     <div className="field-row" style={{ marginTop: 12 }}>
-      <button type="button" className="btn btn-sm btn-primary" disabled={!dirty || pending.save || !name.trim()} onClick={save}>{pending.save && <Spinner />}保存配置</button>
+      <button type="button" className="btn btn-sm btn-primary" disabled={(!dirty && !renamingKey) || pending.save || !name.trim()} onClick={save}>{pending.save && <Spinner />}保存配置</button>
       {dirty && <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDraft(config.text); setName(config.name); }}>放弃修改</button>}
       <span className="grow" />
       <button type="button" className="btn btn-sm btn-ghost subtle" onClick={() => setConfirm(true)}><Icon name="trash" size={14} />删除配置</button>
