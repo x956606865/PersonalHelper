@@ -78,7 +78,7 @@ function TargetButton({ target, current, onSelect }: { target: EnvTarget; curren
   const st = problem.tone === 'ok' && applied.data !== undefined ? appliedState(target, applied.data, configs.data) : problem;
   return <button type="button" className="target-btn" aria-current={current} onClick={onSelect}>
     <span className="mono ellipsis" style={{ fontSize: 13, fontWeight: 500, maxWidth: '100%' }} title={target.displayPath}>{target.displayPath}</span>
-    <span className="caption muted" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><span className={`status-dot ${st.tone}`} /><span className="ellipsis" title={st.text}>{st.text}</span></span>
+    <span className="caption muted" style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: '100%' }}><span className={`status-dot ${st.tone}`} /><span className="ellipsis" title={st.text}>{st.text}</span></span>
   </button>;
 }
 
