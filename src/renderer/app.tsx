@@ -92,7 +92,7 @@ export function App() {
       {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
-      {route.page === 'pinboard' && <PinboardPage />}
+      {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
     </div>
     {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}

@@ -1,6 +1,5 @@
 .pin-wall .pin-surface {
-  min-height: calc(100vh - 142px);
-  padding: 30px 24px;
+  position: relative; flex: 1; min-height: 220px; overflow: clip; isolation: isolate; touch-action: none; cursor: grab;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   background-color: color-mix(in srgb, var(--muted) 42%, var(--background));
@@ -18,8 +17,34 @@
 }
 .wall-note.tint-2 { --paper: #90cdb7; }
 .wall-note.tint-0 { --paper: #c9abdc; }
-.wall-tape { position: absolute; top: -6px; left: calc(50% - 23px); width: 46px; height: 13px; background: color-mix(in srgb, var(--paper) 65%, transparent); transform: rotate(-4deg); }
+.wall-tape {
+  position: absolute; top: -8px; left: calc(50% - 27px); width: 54px; height: 23px;
+  display: grid; place-items: center; padding: 0; border: 0; background: transparent;
+  color: var(--muted-foreground); cursor: grab; touch-action: none;
+}
+.wall-tape::before { content: ''; position: absolute; inset: 3px 0; background: color-mix(in srgb, var(--paper) 72%, transparent); transform: rotate(-4deg); }
+.wall-tape svg { position: relative; transform: rotate(90deg); }
+.wall-tape:active { cursor: grabbing; }
 .wall-note .wall-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 16px; line-height: 1.65; min-height: 92px; max-height: 280px; overflow: auto; }
 .wall-image { width: 100%; height: 155px; object-fit: contain; }
 .wall-note footer { display: flex; align-items: center; gap: 3px; color: var(--muted-foreground); }
 .wall-note time { margin-right: auto; font-size: 12px; }
+
+
+.pin-wall { display: flex; flex-direction: column; padding-bottom: 24px; }
+.pin-wall > .page-inner { flex: 1; width: 100%; min-height: 0; }
+.wall-tabs { overflow-x: auto; }
+.wall-tabs button { flex-shrink: 0; }
+.pin-surface.dragging { cursor: grabbing; }
+.pin-world { position: absolute; inset: 0 0 auto; padding: 30px 24px; transform-origin: 0 0; }
+.wall-note { cursor: grab; }
+.wall-note:active { cursor: grabbing; }
+.wall-text { cursor: text; }
+.pin-reset { position: absolute; right: 14px; bottom: 14px; font-variant-numeric: tabular-nums; box-shadow: 0 1px 5px #0002; }
+
+.wall-panel-content { display: flex; flex-direction: column; min-height: 130px; cursor: default; }
+.wall-panel-content .dash-card-head { padding: 0 0 7px; border-bottom: 1px solid var(--border); cursor: default; }
+.wall-panel-content .dash-card-tools { position: static; opacity: 1; pointer-events: auto; margin-left: auto; padding-left: 4px; background: transparent; }
+.wall-panel-content .dash-card-body { flex: auto; padding-top: 9px; }
+.wall-panel-content .project-status.dense .project-status-text { flex-direction: column; align-items: start; gap: 1px; }
+.wall-panel-content .project-status.dense .project-status-text > :last-child { flex: none; max-width: 100%; text-align: left; }

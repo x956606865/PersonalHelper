@@ -1,32 +1,76 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { WallPin } from '../../contracts/pinboard';
+import type { ReactNode } from 'react';
+import type { Navigate } from '../app';
+import { WallPanelDialog } from './pinboard-panels';
+import { NameDialog } from './todo';
+import { PinboardNotes } from './pinboard-notes';
+import { PinboardCanvas } from './pinboard-canvas';
+import type { PinPosition, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import './pinboard.css';
 
-export function PinboardPage() {
+export function PinboardPage({ navigate }: { navigate: Navigate }) {
+  const [walls, setWalls] = useState<Wall[]>([]);
+  const [selected, setSelected] = useState(() => Number(localStorage.getItem('reipanel.pinboard.active')));
+  const [creating, setCreating] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function load() {
+    setFailed(false);
+    try { setWalls(await api.pinboard.walls()); } catch { setFailed(true); }
+  }
+  useEffect(() => { void load(); }, []);
+  function select(id: number) {
+    setSelected(id);
+    localStorage.setItem('reipanel.pinboard.active', String(id));
+  }
+  const active = walls.find(wall => wall.id === selected) ?? walls[0];
+  if (!active) return <main className="page"><h1 className="page-title">便利贴墙</h1>
+    {failed ? <button className="btn btn-secondary" onClick={load}>读取失败，重新读取</button> : <Spinner />}
+  </main>;
+  return <>
+    <WallPage navigate={navigate} key={active.id} wallId={active.id}>
+      <div className="page-tabs dash-tabs wall-tabs" role="tablist" aria-label="便利贴墙">
+        {walls.map(wall => <button type="button" role="tab" key={wall.id} title={wall.name} aria-selected={wall.id === active.id}
+          onClick={() => select(wall.id)}><span className="ellipsis dash-tab-name">{wall.name}</span></button>)}
+        <button type="button" className="dash-tab-add" aria-label="新建便利贴墙" title="新建便利贴墙" onClick={() => setCreating(true)}><Icon name="plus" size={14} /></button>
+      </div>
+    </WallPage>
+    {creating && <NameDialog title="新建便利贴墙" label="墙名称" confirm="创建" onClose={() => setCreating(false)} onSubmit={async name => {
+      try {
+        const wall = await api.pinboard.createWall(name);
+        setWalls(previous => [...previous, wall]);
+        select(wall.id);
+        return { ok: true };
+      } catch { return { ok: false }; }
+    }} />}
+  </>;
+}
+
+function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Navigate; children: ReactNode }) {
   const toast = useToast();
   const [pins, setPins] = useState<WallPin[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
   const [removing, setRemoving] = useState<WallPin | null>(null);
   const [saving, setSaving] = useState(false);
   const load = useCallback(async () => {
     setFailed(false);
-    try { setPins(await api.pinboard.list()); setLoaded(true); }
+    try { setPins(await api.pinboard.list(wallId)); setLoaded(true); }
     catch { setFailed(true); }
-  }, []);
+  }, [wallId]);
   useEffect(() => { void load(); }, [load]);
 
   const paste = useCallback(async () => {
     try {
-      const pin = await api.pinboard.paste();
+      const pin = await api.pinboard.paste(wallId);
       if (pin) setPins(previous => [pin, ...previous]);
       else toast('info', '剪贴板里没有可钉上的文字或图片');
     } catch { toast('error', '粘贴失败，请再试一次'); }
-  }, [toast]);
+  }, [toast, wallId]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -43,11 +87,21 @@ export function PinboardPage() {
     if (!draft?.trim() || saving) return;
     setSaving(true);
     try {
-      const pin = await api.pinboard.addText(draft);
+      const pin = await api.pinboard.addText(draft, wallId);
       setPins(previous => [pin, ...previous]);
       setDraft(null);
     } catch { toast('error', '便利贴保存失败，请再试一次'); }
     finally { setSaving(false); }
+  }
+
+  async function savePanel(panel: WallPanel) {
+    if (editingPanel === 'new') {
+      const pin = await api.pinboard.addPanel(wallId, panel);
+      setPins(previous => [pin, ...previous]);
+    } else if (editingPanel) {
+      await api.pinboard.updatePanel(editingPanel.id, panel);
+      setPins(previous => previous.map(pin => pin.id === editingPanel.id ? { ...pin, panel } : pin));
+    }
   }
 
   async function remove() {
@@ -59,6 +113,17 @@ export function PinboardPage() {
     } catch { toast('error', '便利贴移除失败，请再试一次'); }
   }
 
+  async function move({ id, position }: { id: number; position: PinPosition }) {
+    setPins(previous => previous.map(pin => pin.id === id ? { ...pin, ...position } : pin));
+    try {
+      const layer = await api.pinboard.move(id, position);
+      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, layer } : pin));
+    } catch {
+      toast('error', '便利贴位置保存失败');
+      void load();
+    }
+  }
+
   async function copy(pin: WallPin) {
     try { await api.pinboard.copy(pin.id); toast('success', pin.preview ? '图片已复制' : '文字已复制'); }
     catch { toast('error', '复制失败，请再试一次'); }
@@ -67,28 +132,25 @@ export function PinboardPage() {
   return <main className="page pin-wall"><div className="page-inner">
     <header className="page-head"><h1 className="page-title">便利贴墙</h1>
       <div className="head-actions">
+        <button className="btn btn-secondary" disabled={!loaded} onClick={() => setEditingPanel('new')}><Icon name="grid" />添加面板</button>
         <button className="btn btn-secondary" disabled={!loaded} onClick={() => setDraft('')}><Icon name="pencil" />写便利贴</button>
         <button className="btn btn-primary" disabled={!loaded} onClick={paste}><Icon name="pin" />钉上剪贴板</button>
       </div>
     </header>
-    <section className="pin-surface" aria-label="已钉上的便利贴">
+    {children}
+    <PinboardCanvas wallId={wallId}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>写下第一张便利贴，或按 ⌘V 钉上文字和图片。</p></div> :
-        <div className="pin-grid">{pins.map(pin => <article key={pin.id} className={'wall-note tint-' + (pin.id % 3)}>
-          <span className="wall-tape" aria-hidden="true" />
-          {pin.preview ? <img className="wall-image" src={pin.preview} alt="钉上的图片" /> : <p className="wall-text">{pin.text}</p>}
-          <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
-            <button className="btn btn-xs btn-ghost" onClick={() => copy(pin)}><Icon name="copy" size={14} />复制</button>
-            <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => setRemoving(pin)}><Icon name="trash" size={14} /></button>
-          </footer>
-        </article>)}</div>}
-    </section>
+        <PinboardNotes navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+    </PinboardCanvas>
   </div>
+    {editingPanel && <WallPanelDialog initial={editingPanel === 'new' ? undefined : editingPanel.panel ?? undefined}
+      onSave={savePanel} onClose={() => setEditingPanel(null)} />}
     {draft !== null && <Dialog title="写便利贴" onClose={() => { if (!saving) setDraft(null); }} footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={() => setDraft(null)}>取消</button>
       <button className="btn btn-primary" disabled={!draft.trim() || saving} onClick={save}>钉上</button>
     </>}><textarea className="textarea" aria-label="便利贴内容" placeholder="写点什么…" value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></Dialog>}
-    {removing && <Dialog title="移除这张便利贴？" onClose={() => setRemoving(null)} footer={<>
+    {removing && <Dialog title={removing.panel ? "移除这张面板？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
       <button className="btn btn-secondary" onClick={() => setRemoving(null)}>取消</button>
       <button className="btn btn-danger" onClick={remove}>移除</button>
     </>} />}

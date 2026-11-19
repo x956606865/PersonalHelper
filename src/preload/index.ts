@@ -69,9 +69,14 @@ const organization = createOrganizationClients({
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
   pinboard: {
-    list: () => ipcRenderer.invoke(pinboardChannels.list),
-    addText: text => ipcRenderer.invoke(pinboardChannels.addText, text),
-    paste: () => ipcRenderer.invoke(pinboardChannels.paste),
+    walls: () => ipcRenderer.invoke(pinboardChannels.walls),
+    createWall: name => ipcRenderer.invoke(pinboardChannels.createWall, name),
+    list: (wallId = 1) => ipcRenderer.invoke(pinboardChannels.list, wallId),
+    addText: (text, wallId = 1) => ipcRenderer.invoke(pinboardChannels.addText, text, wallId),
+    paste: (wallId = 1) => ipcRenderer.invoke(pinboardChannels.paste, wallId),
+    addPanel: (wallId, panel) => ipcRenderer.invoke(pinboardChannels.addPanel, wallId, panel),
+    updatePanel: (id, panel) => ipcRenderer.invoke(pinboardChannels.updatePanel, id, panel),
+    move: (id, position) => ipcRenderer.invoke(pinboardChannels.move, id, position.x, position.y),
     copy: id => ipcRenderer.invoke(pinboardChannels.copy, id),
     remove: id => ipcRenderer.invoke(pinboardChannels.remove, id),
   },

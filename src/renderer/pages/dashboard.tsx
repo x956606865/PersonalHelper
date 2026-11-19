@@ -265,7 +265,7 @@ async function suggestedPorts(): Promise<Array<{ port: number; from?: string }>>
  * DASH-R11: ports as removable tags. Enter, space or a comma turns what was typed into a tag, a paste may carry several,
  * and Backspace in the empty box takes the last one back. Suggestions add with one click.
  */
-function PortsField({ ports = [], onChange }: { ports: number[] | undefined; onChange: (ports: number[] | undefined) => void }) {
+export function PortsField({ ports = [], onChange }: { ports: number[] | undefined; onChange: (ports: number[] | undefined) => void }) {
   const [text, setText] = useState('');
   const [bad, setBad] = useState(false);
   const [suggestions, setSuggestions] = useState<Array<{ port: number; from?: string }>>([]);
@@ -373,7 +373,7 @@ function DockerConfig({ scope, onChange }: { scope: DockerScope | undefined; onC
 }
 
 /** Shared by the add and settings dialogs. With nothing chosen yet it settles on the first active project. */
-function ProjectField({ value, onChange }: { value: string | undefined; onChange: (projectId: string) => void }) {
+export function ProjectField({ value, onChange }: { value: string | undefined; onChange: (projectId: string) => void }) {
   const projects = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
   const items = projects.data?.items ?? [];
   const first = items[0]?.id;
