@@ -14,6 +14,7 @@ import { CalendarPage } from './pages/calendar';
 import { TodoPage } from './pages/todo';
 import { ProjectsPage } from './pages/projects';
 import { DashboardPage } from './pages/dashboard';
+import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
 
 export type ProjectTab = 'overview' | 'tasks' | 'docs' | 'env' | 'services' | 'git';
@@ -23,6 +24,7 @@ export type Route =
   | { page: 'calendar'; date?: string }
   | { page: 'todo'; view?: TaskView; taskId?: string }
   | { page: 'projects'; projectId?: string; tab?: ProjectTab }
+  | { page: 'pinboard' }
   | { page: 'tools' };
 export type Navigate = (route: Route) => void;
 
@@ -33,6 +35,7 @@ const nav: Array<{ page: Route['page']; label: string; icon: IconName; key: stri
   { page: 'calendar', label: '日历', icon: 'calendar', key: '2' },
   { page: 'todo', label: '待办', icon: 'listChecks', key: '3' },
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
+  { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
 ];
 
@@ -89,6 +92,7 @@ export function App() {
       {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
+      {route.page === 'pinboard' && <PinboardPage />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
     </div>
     {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}

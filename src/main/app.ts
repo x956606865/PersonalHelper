@@ -1,3 +1,5 @@
+import { Pinboard } from './pinboard';
+import { pinboardChannels } from '../contracts/pinboard';
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
@@ -77,6 +79,7 @@ let projectDirectoryHost: ProjectDirectoryHost | undefined;
 let dockHost: DockHost | undefined;
 let dockWindow: BrowserWindow | undefined;
 let closing = false;
+const pinboard = new Pinboard(path.join(userData, 'pinboard.sqlite'));
 let exitCode = 0;
 let loseNextEnvCommitReply = false;
 
@@ -111,6 +114,7 @@ const quit = new QuitCoordinator({
   stopAll: async deadlineMs => { await servicesHost?.runner.stopAll(deadlineMs); },
   close: async () => {
     closing = true;
+    pinboard.close();
     tray?.destroy();
     dockWindow?.destroy();
     if (notesHost) await notesHost.close();
@@ -508,6 +512,18 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(dockChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);
         return dockHost!.request(window.id, windows.get(window) === 'dock', operation, args[0]);
+      });
+    }
+    for (const operation of ['list', 'paste', 'addText', 'copy', 'remove'] as const) {
+      ipcMain.handle(pinboardChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, operation === 'list' || operation === 'paste' ? 0 : 1);
+        switch (operation) {
+          case 'list': case 'paste': return pinboard[operation]();
+          case 'addText': return pinboard.addText(args[0]);
+          case 'copy': case 'remove':
+            if (typeof args[0] !== 'number') throw new Error('无效的便利贴');
+            return pinboard[operation](args[0]);
+        }
       });
     }
     const dashboardHost = new DashboardHost(path.join(userData, 'dashboard.json'));

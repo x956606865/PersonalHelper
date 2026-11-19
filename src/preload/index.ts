@@ -1,3 +1,4 @@
+import { pinboardChannels } from '../contracts/pinboard';
 import { createTodayOrderingClient } from '../client/today-ordering-client';
 import { createEnvClient } from '../client/env-client';
 import { createServicesClient } from '../client/services-client';
@@ -67,6 +68,13 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  pinboard: {
+    list: () => ipcRenderer.invoke(pinboardChannels.list),
+    addText: text => ipcRenderer.invoke(pinboardChannels.addText, text),
+    paste: () => ipcRenderer.invoke(pinboardChannels.paste),
+    copy: id => ipcRenderer.invoke(pinboardChannels.copy, id),
+    remove: id => ipcRenderer.invoke(pinboardChannels.remove, id),
+  },
   windowKind: process.argv.includes(DOCK_WINDOW_ARGUMENT) ? 'dock' : 'main',
   dock: createDockClient({ invoke: (operation, input) => ipcRenderer.invoke(dockChannels[operation], input),
     onChanged: listener => onChanged(DOCK_CHANGED_CHANNEL, listener), onNavigate: listener => onChanged(DOCK_NAVIGATE_CHANNEL, listener) }),
