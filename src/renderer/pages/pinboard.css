@@ -48,3 +48,7 @@
 .wall-panel-content .dash-card-body { flex: auto; padding-top: 9px; }
 .wall-panel-content .project-status.dense .project-status-text { flex-direction: column; align-items: start; gap: 1px; }
 .wall-panel-content .project-status.dense .project-status-text > :last-child { flex: none; max-width: 100%; text-align: left; }
+
+.wall-panel-content[data-panel-type="today-tasks"] { min-height: 0; }
+.wall-task-add.quick-add { height: 32px; padding: 0 4px 0 8px; gap: 4px; }
+.wall-task-add.quick-add input { min-width: 0; height: 28px; font-size: 13px; }

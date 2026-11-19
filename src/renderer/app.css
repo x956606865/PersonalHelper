@@ -53,7 +53,8 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 :where(.rp-app) :where(button, input, select, textarea) { font: inherit; color: inherit; }
 .rp-app button { cursor: pointer; }
 .rp-app button:disabled { cursor: not-allowed; opacity: .55; }
-.rp-app :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* Component focus styles take precedence over the default keyboard ring. */
+:where(.rp-app) :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .rp-app h1, .rp-app h2, .rp-app h3, .rp-app p { margin: 0; }
 .num { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--font-mono); }
@@ -450,6 +451,7 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .port-tag { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px 0 8px; border-radius: var(--radius-md); background: var(--accent);
   color: var(--accent-foreground); font-size: 13px; }
 .port-tag button { all: unset; cursor: pointer; display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-sm); opacity: .7; }
+.port-tag button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .port-tag button:hover, .port-tag button:focus-visible { opacity: 1; background: color-mix(in oklch, currentColor 14%, transparent); }
 .port-suggestions .chip { display: inline-flex; align-items: center; gap: 3px; }
 .dash-pick { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }

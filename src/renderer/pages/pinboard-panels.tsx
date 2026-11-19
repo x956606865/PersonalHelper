@@ -49,8 +49,8 @@ export function WallPanelContent({ id, panel, navigate, onEdit, onRemove }: {
     observer.observe(element.current!);
     return () => observer.disconnect();
   }, []);
-  return <div className="wall-panel-content" ref={element} onDragStart={e => e.preventDefault()}>
-    <CardContent card={{ ...panel, id: String(id), size: 'm', interactive: panel.type === 'today-tasks' }} navigate={navigate} visible={visible}
+  return <div className="wall-panel-content" data-panel-type={panel.type} ref={element} onDragStart={e => e.preventDefault()}>
+    <CardContent layout="wall" card={{ ...panel, id: String(id), size: 'm', interactive: panel.type === 'today-tasks' }} navigate={navigate} visible={visible}
       tools={<>
         {panel.type !== 'today-tasks' && <button className="btn btn-xs btn-icon btn-ghost" title="面板设置" aria-label="面板设置" onClick={onEdit}><Icon name="settings" size={14} /></button>}
         <button className="btn btn-xs btn-icon btn-ghost" title="移除面板" aria-label="移除面板" onClick={onRemove}><Icon name="trash" size={14} /></button>
