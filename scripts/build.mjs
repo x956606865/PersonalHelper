@@ -20,7 +20,7 @@ await Promise.all([
   }),
   build({
     entryPoints: ['src/renderer/index.tsx', 'src/renderer/spike.tsx'], outdir: 'dist/renderer',
-    bundle: true, platform: 'browser', format: 'esm', target: 'chrome140',
+    bundle: true, platform: 'browser', format: 'esm', target: 'chrome140', loader: { '.jpg': 'file' },
     jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     sourcemap: true,
   }),

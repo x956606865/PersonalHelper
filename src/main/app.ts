@@ -514,16 +514,16 @@ if (!app.requestSingleInstanceLock()) {
         return dockHost!.request(window.id, windows.get(window) === 'dock', operation, args[0]);
       });
     }
-    for (const operation of ['walls', 'createWall', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
+    for (const operation of ['walls', 'createWall', 'background', 'setBackground', 'setAngle', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
       ipcMain.handle(pinboardChannels[operation], (event, ...args: unknown[]) => {
-        verifySender(event, args, operation === 'walls' ? 0 : operation === 'move' ? 3 : ['addText', 'addPanel', 'updatePanel'].includes(operation) ? 2 : 1);
+        verifySender(event, args, operation === 'walls' ? 0 : operation === 'move' ? 3 : ['addText', 'addPanel', 'updatePanel', 'setBackground', 'setAngle', 'setLock', 'setPhotoStyle'].includes(operation) ? 2 : 1);
         switch (operation) {
           case 'move': {
             const [id, x, y] = args;
             if (typeof id !== 'number' || typeof x !== 'number' || typeof y !== 'number') throw new Error('无效的便利贴位置');
             return pinboard.move(id, x, y);
           }
-          case 'addPanel': case 'updatePanel':
+          case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setLock': case 'setPhotoStyle':
             if (typeof args[0] !== 'number') throw new Error('无效的面板');
             return pinboard[operation](args[0], args[1]);
           case 'walls': return pinboard.walls();
@@ -531,7 +531,7 @@ if (!app.requestSingleInstanceLock()) {
           case 'addText':
             if (typeof args[1] !== 'number') throw new Error('无效的墙');
             return pinboard.addText(args[0], args[1]);
-          case 'list': case 'paste':
+          case 'background': case 'list': case 'paste':
           case 'copy': case 'remove':
             if (typeof args[0] !== 'number') throw new Error('无效的便利贴');
             return pinboard[operation](args[0]);

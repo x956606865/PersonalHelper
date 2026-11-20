@@ -1,18 +1,24 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import type { PinPosition, WallPin } from '../../contracts/pinboard';
+import type { PhotoStyle, PinPosition, WallPin } from '../../contracts/pinboard';
 import type { Navigate } from '../app';
+import { PinMenu } from './pinboard-menu';
 import { WallPanelContent } from './pinboard-panels';
 import { Icon } from '../components/icon';
 
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition };
 
-export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, navigate }: {
+export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, navigate, onPhotoStyle, onRotate, onSetLock }: {
+  onSetLock: (id: number, position: PinPosition | null) => void;
+  onRotate: (id: number, angle: number) => Promise<void>;
+  onPhotoStyle: (id: number, style: PhotoStyle) => void;
   navigate: Navigate; onEditPanel: (pin: WallPin) => void;
   pins: WallPin[]; onCopy: (pin: WallPin) => void; onRemove: (pin: WallPin) => void;
   onMove: (move: Move) => void;
 }) {
+  const [anglePreview, setAnglePreview] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ pin: WallPin; card: HTMLElement; x: number; y: number } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<Move | null>(null);
@@ -41,7 +47,7 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
   }
 
   function start(event: PointerEvent<HTMLElement>, pin: WallPin) {
-    if (event.button !== 0 || !event.isPrimary) return;
+    if (pin.locked || event.button !== 0 || !event.isPrimary) return;
     if ((event.target as Element).closest('.wall-text, .wall-panel-content, button:not(.wall-tape)')) return;
     const card = event.currentTarget;
     const start = { x: pin.x ?? card.offsetLeft, y: pin.y ?? card.offsetTop };
@@ -64,29 +70,53 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
     } else setPreview(move);
   }
 
-  return <div className="pin-grid" ref={grid}>{pins.map(pin => {
+  return <><div className="pin-grid" ref={grid}>{pins.map(pin => {
     const moving = preview?.id === pin.id;
     const position = moving ? preview.position : pin;
-    return <article key={pin.id} className={'wall-note tint-' + (pin.id % 3)}
+    const angle = menu?.pin.id === pin.id && anglePreview !== null ? anglePreview : pin.angle;
+    const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
+    return <article key={pin.id} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
+      onContextMenu={event => {
+        if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
+        setAnglePreview(null);
+        event.preventDefault();
+        setMenu({ pin, card: event.currentTarget, x: event.clientX, y: event.clientY });
+      }}
+      className={'wall-note tint-' + (pin.id % 3) + (pin.preview ? ' wall-photo' : '')}
       onPointerDown={e => start(e, pin)} onPointerMove={e => update(e, false)} onPointerUp={e => update(e, true)}
         onLostPointerCapture={() => { drag.current = null; setPreview(null); }}
       style={{ zIndex: moving ? 2147483647 : pin.layer,
-        transform: position.x === null ? undefined : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))` }}>
-      <button type="button" className="wall-tape" aria-label="移动便利贴" title="拖动便利贴，也可用方向键移动"
+        transform: `${translation} rotate(${angle}deg)` }}>
+      <button type="button" className="wall-tape" aria-label={pin.locked ? '便利贴已锁定' : '移动便利贴'}
+        title={pin.locked ? '已锁定，右键可解锁' : '拖动便利贴，也可用方向键移动'}
         onKeyDown={e => {
+          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMenu({ pin, card: e.currentTarget.closest('article')!, x: rect.left, y: rect.bottom });
+            return;
+          }
+          if (pin.locked) return;
           const steps: Record<string, [number, number]> = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] };
           const step = steps[e.key];
           if (!step) return;
           e.preventDefault();
           const card = e.currentTarget.closest('article')!;
           onMove({ id: pin.id, position: { x: (pin.x ?? card.offsetLeft) + step[0], y: (pin.y ?? card.offsetTop) + step[1] } });
-        }}><Icon name="grip" size={14} /></button>
+        }}>{pin.locked ? <Icon name="lock" size={12} /> : !pin.preview && <Icon name="grip" size={14} />}</button>
       {pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
         : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt="钉上的图片" /> : <p className="wall-text">{pin.text}</p>}
-      {!pin.panel && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
+      {!pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}
     </article>;
-  })}</div>;
+  })}</div>
+    {menu && <PinMenu key={menu.pin.id} x={menu.x} y={menu.y} pin={menu.pin} preview={setAnglePreview} rotate={angle => onRotate(menu.pin.id, angle)}
+      toggleLock={() => onSetLock(menu.pin.id, menu.pin.locked ? null : {
+        x: menu.pin.x ?? menu.card.offsetLeft, y: menu.pin.y ?? menu.card.offsetTop,
+      })}
+      close={() => { setMenu(null); setAnglePreview(null); }} change={style => onPhotoStyle(menu.pin.id, style)}
+      copy={() => onCopy(menu.pin)} remove={() => onRemove(menu.pin)} />}
+  </>;
 }

@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { wallPanelSchema, type Wall, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'id, created, text, preview, x, y, layer, panel';
+const fields = 'id, created, text, preview, x, y, layer, angle, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -30,6 +30,18 @@ export class Pinboard {
         if (db.pragma('user_version', { simple: true }) === 2) {
           db.exec('ALTER TABLE pins ADD COLUMN panel TEXT; PRAGMA user_version = 3;');
         }
+        if (db.pragma('user_version', { simple: true }) === 3) {
+          db.exec("ALTER TABLE walls ADD COLUMN background TEXT NOT NULL DEFAULT 'dots'; PRAGMA user_version = 4;");
+        }
+        if (db.pragma('user_version', { simple: true }) === 4) {
+          db.exec("ALTER TABLE pins ADD COLUMN photo_style TEXT NOT NULL DEFAULT 'print'; PRAGMA user_version = 5;");
+        }
+        if (db.pragma('user_version', { simple: true }) === 5) {
+          db.exec('ALTER TABLE pins ADD COLUMN angle REAL NOT NULL DEFAULT 0; PRAGMA user_version = 6;');
+        }
+        if (db.pragma('user_version', { simple: true }) === 6) {
+          db.exec('ALTER TABLE pins ADD COLUMN locked INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 7;');
+        }
       })();
       this.database = db;
     }
@@ -40,6 +52,18 @@ export class Pinboard {
     return this.db.prepare<[], Wall>('SELECT id, name FROM walls ORDER BY id').all();
   }
 
+  background(id: number): WallBackground {
+    const row = this.db.prepare<[number], { background: WallBackground }>('SELECT background FROM walls WHERE id = ?').get(id);
+    if (!row) throw new Error('找不到这面墙');
+    return row.background;
+  }
+
+  setBackground(id: number, background: unknown): void {
+    if (typeof background !== 'string' || (!wallBackgroundPresets.some(preset => preset === background) &&
+        !/^data:image\/webp;base64,[A-Za-z0-9+/]+=*$/.test(background))) throw new Error('无效的墙面背景');
+    if (!this.db.prepare('UPDATE walls SET background = ? WHERE id = ?').run(background, id).changes) throw new Error('找不到这面墙');
+  }
+
   createWall(name: unknown): Wall {
     if (typeof name !== 'string' || !name.trim()) throw new Error('请输入墙名称');
     const row = this.db.prepare('INSERT INTO walls (name) VALUES (?)').run(name.trim());
@@ -47,8 +71,8 @@ export class Pinboard {
   }
 
   list(wallId: number): WallPin[] {
-    return this.db.prepare<[number], Omit<WallPin, 'panel'> & { panel: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
-      .map(row => ({ ...row, panel: row.panel ? wallPanelSchema.parse(JSON.parse(row.panel)) : null }));
+    return this.db.prepare<[number], Omit<WallPin, 'panel' | 'locked'> & { locked: number; panel: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
+      .map(row => ({ ...row, locked: Boolean(row.locked), panel: row.panel ? wallPanelSchema.parse(JSON.parse(row.panel)) : null }));
   }
 
   addText(text: unknown, wallId: number) {
@@ -70,7 +94,7 @@ export class Pinboard {
     const created = Date.now();
     const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel) VALUES (?, ?, ?, ?, ?, ?)')
       .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null);
-    return { id: Number(row.lastInsertRowid), created, text, preview, panel, x: null, y: null, layer: 0 };
+    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle: 0, photoStyle: 'print', x: null, y: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -92,12 +116,35 @@ export class Pinboard {
     return text.trim() ? this.addText(text, wallId) : null;
   }
 
+  setLock(id: number, position: unknown): void {
+    if (position === null) {
+      if (!this.db.prepare('UPDATE pins SET locked = 0 WHERE id = ?').run(id).changes) throw new Error('找不到这张贴');
+      return;
+    }
+    if (typeof position !== 'object' || !('x' in position) || !('y' in position) ||
+        !Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error('无效的便利贴位置');
+    const result = this.db.prepare('UPDATE pins SET locked = 1, x = COALESCE(x, ?), y = COALESCE(y, ?) WHERE id = ?')
+      .run(position.x, position.y, id);
+    if (!result.changes) throw new Error('找不到这张贴');
+  }
+
+  setAngle(id: number, angle: unknown): void {
+    if (typeof angle !== 'number' || !Number.isFinite(angle) || Math.abs(angle) > 360) throw new Error('角度应在 −360° 到 360° 之间');
+    if (!this.db.prepare('UPDATE pins SET angle = ? WHERE id = ? AND locked = 0').run(angle, id).changes) throw new Error('便利贴已锁定或不存在');
+  }
+
+  setPhotoStyle(id: number, style: unknown): void {
+    if (style !== 'print' && style !== 'original') throw new Error('无效的照片样式');
+    if (!this.db.prepare('UPDATE pins SET photo_style = ? WHERE id = ? AND preview IS NOT NULL').run(style, id).changes)
+      throw new Error('找不到这张照片');
+  }
+
   move(id: number, x: number, y: number): number {
     if (!Number.isSafeInteger(id) || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('无效的便利贴位置');
     const row = this.db.prepare<[number, number, number], { layer: number }>(
-      'UPDATE pins SET x = ?, y = ?, layer = (SELECT MAX(layer) + 1 FROM pins) WHERE id = ? RETURNING layer'
+      'UPDATE pins SET x = ?, y = ?, layer = (SELECT MAX(layer) + 1 FROM pins) WHERE id = ? AND locked = 0 RETURNING layer'
     ).get(x, y, id);
-    if (!row) throw new Error('找不到这张便利贴');
+    if (!row) throw new Error('便利贴已锁定或不存在');
     return row.layer;
   }
 

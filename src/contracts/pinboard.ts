@@ -10,26 +10,37 @@ export const wallPanelSchema = z.discriminatedUnion('type', [
 export type WallPanel = z.infer<typeof wallPanelSchema>;
 
 export type PinPosition = { x: number; y: number };
-export type WallPin = { x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export type PhotoStyle = 'print' | 'original';
+export type WallPin = { locked: boolean; angle: number; photoStyle: PhotoStyle; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
+export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
+export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
+export type WallBackground = WallBackgroundPreset | `data:image/webp;base64,${string}`;
 export type Wall = { id: number; name: string };
 
 export interface PinboardClient {
   walls(): Promise<Wall[]>;
+  background(wallId: number): Promise<WallBackground>;
+  setBackground(wallId: number, background: WallBackground): Promise<void>;
   createWall(name: string): Promise<Wall>;
   list(wallId?: number): Promise<WallPin[]>;
   addText(text: string, wallId?: number): Promise<WallPin>;
   addPanel(wallId: number, panel: WallPanel): Promise<WallPin>;
   updatePanel(id: number, panel: WallPanel): Promise<void>;
   paste(wallId?: number): Promise<WallPin | null>;
+  /** A canvas position locks the pin in place. Passing null unlocks it. */
+  setLock(id: number, position: PinPosition | null): Promise<void>;
+  setAngle(id: number, angle: number): Promise<void>;
+  setPhotoStyle(id: number, style: PhotoStyle): Promise<void>;
   move(id: number, position: PinPosition): Promise<number>;
   copy(id: number): Promise<void>;
   remove(id: number): Promise<void>;
 }
 
 export const pinboardChannels = {
+  background: 'pinboard:background', setBackground: 'pinboard:set-background',
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',
   list: 'pinboard:list', addText: 'pinboard:add-text', paste: 'pinboard:paste',
   addPanel: 'pinboard:add-panel', updatePanel: 'pinboard:update-panel',
-  move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
+  setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
 } as const;

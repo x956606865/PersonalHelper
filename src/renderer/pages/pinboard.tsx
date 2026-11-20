@@ -5,7 +5,7 @@ import { WallPanelDialog } from './pinboard-panels';
 import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
 import { PinboardCanvas } from './pinboard-canvas';
-import type { PinPosition, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
+import type { PhotoStyle, PinPosition, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -124,6 +124,27 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     }
   }
 
+  async function setLock(id: number, position: PinPosition | null) {
+    try {
+      await api.pinboard.setLock(id, position);
+      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, ...position, locked: position !== null } : pin));
+    } catch { toast('error', '便利贴锁定状态保存失败'); }
+  }
+
+  async function rotate(id: number, angle: number) {
+    try {
+      await api.pinboard.setAngle(id, angle);
+      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, angle } : pin));
+    } catch { toast('error', '旋转角度保存失败'); }
+  }
+
+  async function changePhotoStyle(id: number, photoStyle: PhotoStyle) {
+    try {
+      await api.pinboard.setPhotoStyle(id, photoStyle);
+      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, photoStyle } : pin));
+    } catch { toast('error', '照片样式保存失败'); }
+  }
+
   async function copy(pin: WallPin) {
     try { await api.pinboard.copy(pin.id); toast('success', pin.preview ? '图片已复制' : '文字已复制'); }
     catch { toast('error', '复制失败，请再试一次'); }
@@ -141,7 +162,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     <PinboardCanvas wallId={wallId}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>写下第一张便利贴，或按 ⌘V 钉上文字和图片。</p></div> :
-        <PinboardNotes navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onSetLock={setLock} onRotate={rotate} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
   </div>
     {editingPanel && <WallPanelDialog initial={editingPanel === 'new' ? undefined : editingPanel.panel ?? undefined}
@@ -150,7 +171,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
       <button className="btn btn-secondary" disabled={saving} onClick={() => setDraft(null)}>取消</button>
       <button className="btn btn-primary" disabled={!draft.trim() || saving} onClick={save}>钉上</button>
     </>}><textarea className="textarea" aria-label="便利贴内容" placeholder="写点什么…" value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></Dialog>}
-    {removing && <Dialog title={removing.panel ? "移除这张面板？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
+    {removing && <Dialog title={removing.panel ? "移除这张面板？" : removing.preview ? "移除这张照片？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
       <button className="btn btn-secondary" onClick={() => setRemoving(null)}>取消</button>
       <button className="btn btn-danger" onClick={remove}>移除</button>
     </>} />}

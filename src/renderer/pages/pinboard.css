@@ -52,3 +52,62 @@
 .wall-panel-content[data-panel-type="today-tasks"] { min-height: 0; }
 .wall-task-add.quick-add { height: 32px; padding: 0 4px 0 8px; gap: 4px; }
 .wall-task-add.quick-add input { min-width: 0; height: 28px; font-size: 13px; }
+
+.pin-surface[data-material^="felt"], .sample-felt, .sample-felt-yellow {
+  background-color: #617167;
+  background-image: url('../assets/pinboard-felt.jpg');
+  background-size: 320px;
+}
+.pin-surface[data-material="felt-yellow"], .sample-felt-yellow { background-color: #e6be69; background-blend-mode: overlay; }
+.pin-surface[data-material^="felt"] { box-shadow: inset 0 1px 6px #16251d55; }
+.pin-surface:not([data-material="dots"]) .wall-empty p {
+  padding: 6px 12px; border-radius: 8px; background: var(--card); color: var(--foreground);
+}
+.pin-surface:not([data-material="dots"]) .wall-empty > svg { color: white; filter: drop-shadow(0 1px 2px #0009); }
+.wall-background-button { position: absolute; left: 14px; bottom: 14px; box-shadow: 0 1px 5px #0002; }
+.wall-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.wall-swatches button {
+  display: grid; gap: 6px; min-width: 0; padding: 4px 4px 8px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 13px;
+}
+.wall-swatches button[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.wall-sample { display: grid; place-items: center; height: 58px; border-radius: 6px; }
+.sample-dots { background: radial-gradient(circle, var(--muted-foreground) 1px, var(--muted) 1px) 0 0 / 10px 10px; }
+.sample-custom { background: var(--muted) center / cover; color: var(--muted-foreground); }
+
+.wall-note.wall-photo {
+  width: fit-content; max-width: 100%; gap: 0; padding: 9px 9px 29px; border-radius: 1px;
+  background: #fcfbf8; box-shadow: 0 1px 2px #211d162b, 1px 5px 9px -4px #211d1652;
+}
+.wall-photo .wall-image { display: block; width: auto; max-width: 100%; height: auto; max-height: 270px; }
+.wall-photo .wall-tape { top: -9px; left: calc(50% - 20px); width: 40px; height: 20px; }
+.wall-photo .wall-tape::before {
+  inset: 3px 0; transform: rotate(-6deg); background: #e7e8df9c;
+  border-block: 1px solid #ffffff42; box-shadow: 0 1px 1px #393c3117;
+}
+.wall-note[data-photo-style="original"] { padding: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.wall-note[data-photo-style="original"] .wall-tape { top: 0; }
+.wall-note[data-photo-style="original"] .wall-tape::before { content: none; }
+
+.photo-menu {
+  position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 148px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--foreground);
+  box-shadow: 0 5px 20px #0003;
+}
+.photo-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px; border: 0;
+  border-radius: 5px; background: transparent; color: inherit; font-size: 13px; text-align: left; }
+.photo-menu button span { display: grid; place-items: center; width: 14px; }
+.photo-menu button:hover, .photo-menu button:focus-visible { background: var(--muted); }
+.photo-menu hr { border: 0; border-top: 1px solid var(--border); margin: 3px 5px; }
+
+.pin-angle-form { width: 204px; padding: 8px; display: grid; gap: 12px; }
+.pin-angle-form label, .pin-angle-form > div { display: flex; gap: 6px; align-items: center; }
+.pin-angle-form .input { width: 78px; margin-left: auto; }
+.pin-angle-form input[type="range"] { width: 100%; accent-color: var(--primary); }
+.pin-angle-form button { width: auto; }
+.pin-angle-form button[type="submit"] { margin-left: auto; color: var(--primary-foreground); background: var(--primary); }
+
+.wall-note[data-locked], .wall-note[data-locked] .wall-tape { cursor: default; }
+.wall-note[data-locked] .wall-tape svg { transform: none; }
+.wall-photo[data-locked] .wall-tape svg { color: #443d34; background: #f9f7eee0; border-radius: 3px; }
+.photo-menu button:disabled { color: var(--muted-foreground); opacity: .55; cursor: default; background: transparent; }

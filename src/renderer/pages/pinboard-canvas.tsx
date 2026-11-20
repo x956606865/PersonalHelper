@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
+import type { WallBackground } from '../../contracts/pinboard';
+import { api } from '../lib/bridge';
+import { useToast } from '../components/ui';
+import { BackgroundDialog } from './pinboard-background';
 import { Icon } from '../components/icon';
 
 type View = { x: number; y: number; scale: number };
@@ -18,6 +22,15 @@ function readView(key: string): View {
 export function PinboardCanvas({ wallId, children }: { wallId: number; children: ReactNode }) {
   const key = 'reipanel.pinboard.view.' + wallId;
   const [view, setView] = useState(() => readView(key));
+  const [background, setBackground] = useState<WallBackground>('dots');
+  const [choosing, setChoosing] = useState(false);
+  const toast = useToast();
+  useEffect(() => {
+    let active = true;
+    api.pinboard.background(wallId).then(value => { if (active) setBackground(value); },
+      () => { if (active) toast('error', '墙面背景读取失败'); });
+    return () => { active = false; };
+  }, [wallId, toast]);
   const viewport = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -28,6 +41,7 @@ export function PinboardCanvas({ wallId, children }: { wallId: number; children:
   useEffect(() => {
     const el = viewport.current!;
     const wheel = (event: WheelEvent) => {
+      if ((event.target as Element).closest('.photo-menu')) return;
       event.preventDefault();
       const bounds = el.getBoundingClientRect();
       const x = event.clientX - bounds.left - el.clientLeft;
@@ -46,7 +60,7 @@ export function PinboardCanvas({ wallId, children }: { wallId: number; children:
   function start(event: PointerEvent<HTMLElement>) {
     if (!event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
     const target = event.target as Element;
-    if (target.closest('button') || (event.button === 0 && target.closest('.wall-note'))) return;
+    if (target.closest('button, .photo-menu') || (event.button === 0 && target.closest('.wall-note'))) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -62,14 +76,23 @@ export function PinboardCanvas({ wallId, children }: { wallId: number; children:
     setView(previous => ({ ...previous, x: previous.x + dx, y: previous.y + dy }));
   }
 
-  return <section ref={viewport} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
-    style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${16 * view.scale}px ${16 * view.scale}px` }}
+  const material = background.startsWith('data:') ? 'custom' : background;
+  const tile = material === 'dots' ? 16 : 320;
+  return <><section data-material={material} ref={viewport} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
+    style={material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
+      { backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${tile * view.scale}px ${tile * view.scale}px` }}
     onPointerDown={start} onPointerMove={move}
     onLostPointerCapture={() => { drag.current = null; setDragging(false); }}>
     <div className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>{children}</div>
+    <button type="button" className="btn btn-secondary wall-background-button" title="墙面背景" onClick={() => setChoosing(true)}><Icon name="image" size={14} />背景</button>
     <button type="button" className="btn btn-secondary pin-reset" aria-label="复位墙面视图"
       title="滚轮缩放，拖动空白处平移。点击恢复初始视图" onClick={() => setView(origin)}>
       <Icon name="rotate" size={14} />{Math.round(view.scale * 100)}%
     </button>
-  </section>;
+  </section>
+    {choosing && <BackgroundDialog initial={background} onClose={() => setChoosing(false)} onSave={async value => {
+      await api.pinboard.setBackground(wallId, value);
+      setBackground(value);
+    }} />}
+  </>;
 }
