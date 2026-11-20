@@ -11,7 +11,8 @@ export type WallPanel = z.infer<typeof wallPanelSchema>;
 
 export type PinPosition = { x: number; y: number };
 export type PhotoStyle = 'print' | 'original';
-export type WallPin = { locked: boolean; angle: number; photoStyle: PhotoStyle; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export const pinScalePercent = { min: 25, max: 300 } as const;
+export type WallPin = { scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
 export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
 export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
@@ -30,6 +31,7 @@ export interface PinboardClient {
   paste(wallId?: number): Promise<WallPin | null>;
   /** A canvas position locks the pin in place. Passing null unlocks it. */
   setLock(id: number, position: PinPosition | null): Promise<void>;
+  setScalePercent(id: number, percent: number): Promise<void>;
   setAngle(id: number, angle: number): Promise<void>;
   setPhotoStyle(id: number, style: PhotoStyle): Promise<void>;
   move(id: number, position: PinPosition): Promise<number>;
@@ -42,5 +44,5 @@ export const pinboardChannels = {
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',
   list: 'pinboard:list', addText: 'pinboard:add-text', paste: 'pinboard:paste',
   addPanel: 'pinboard:add-panel', updatePanel: 'pinboard:update-panel',
-  setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
+  setScalePercent: 'pinboard:set-scale-percent', setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
 } as const;

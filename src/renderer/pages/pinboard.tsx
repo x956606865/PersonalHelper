@@ -131,11 +131,12 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     } catch { toast('error', '便利贴锁定状态保存失败'); }
   }
 
-  async function rotate(id: number, angle: number) {
+  async function adjust(id: number, property: 'angle' | 'scalePercent', value: number) {
     try {
-      await api.pinboard.setAngle(id, angle);
-      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, angle } : pin));
-    } catch { toast('error', '旋转角度保存失败'); }
+      if (property === 'angle') await api.pinboard.setAngle(id, value);
+      else await api.pinboard.setScalePercent(id, value);
+      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, [property]: value } : pin));
+    } catch { toast('error', property === 'angle' ? '旋转角度保存失败' : '缩放比例保存失败'); }
   }
 
   async function changePhotoStyle(id: number, photoStyle: PhotoStyle) {
@@ -162,7 +163,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     <PinboardCanvas wallId={wallId}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>写下第一张便利贴，或按 ⌘V 钉上文字和图片。</p></div> :
-        <PinboardNotes onSetLock={setLock} onRotate={rotate} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
   </div>
     {editingPanel && <WallPanelDialog initial={editingPanel === 'new' ? undefined : editingPanel.panel ?? undefined}

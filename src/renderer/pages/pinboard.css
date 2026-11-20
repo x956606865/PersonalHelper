@@ -100,12 +100,12 @@
 .photo-menu button:hover, .photo-menu button:focus-visible { background: var(--muted); }
 .photo-menu hr { border: 0; border-top: 1px solid var(--border); margin: 3px 5px; }
 
-.pin-angle-form { width: 204px; padding: 8px; display: grid; gap: 12px; }
-.pin-angle-form label, .pin-angle-form > div { display: flex; gap: 6px; align-items: center; }
-.pin-angle-form .input { width: 78px; margin-left: auto; }
-.pin-angle-form input[type="range"] { width: 100%; accent-color: var(--primary); }
-.pin-angle-form button { width: auto; }
-.pin-angle-form button[type="submit"] { margin-left: auto; color: var(--primary-foreground); background: var(--primary); }
+.pin-adjustment-form { width: 204px; padding: 8px; display: grid; gap: 12px; }
+.pin-adjustment-form label, .pin-adjustment-form > div { display: flex; gap: 6px; align-items: center; }
+.pin-adjustment-form .input { width: 78px; margin-left: auto; }
+.pin-adjustment-form input[type="range"] { width: 100%; accent-color: var(--primary); }
+.pin-adjustment-form button { width: auto; }
+.pin-adjustment-form button[type="submit"] { margin-left: auto; color: var(--primary-foreground); background: var(--primary); }
 
 .wall-note[data-locked], .wall-note[data-locked] .wall-tape { cursor: default; }
 .wall-note[data-locked] .wall-tape svg { transform: none; }

@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { pinScalePercent, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'id, created, text, preview, x, y, layer, angle, locked, panel, photo_style AS photoStyle';
+const fields = 'id, created, text, preview, x, y, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -41,6 +41,9 @@ export class Pinboard {
         }
         if (db.pragma('user_version', { simple: true }) === 6) {
           db.exec('ALTER TABLE pins ADD COLUMN locked INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 7;');
+        }
+        if (db.pragma('user_version', { simple: true }) === 7) {
+          db.exec('ALTER TABLE pins ADD COLUMN scale_percent INTEGER NOT NULL DEFAULT 100; PRAGMA user_version = 8;');
         }
       })();
       this.database = db;
@@ -92,9 +95,11 @@ export class Pinboard {
 
   private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null): WallPin {
     const created = Date.now();
-    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null);
-    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle: 0, photoStyle: 'print', x: null, y: null, layer: 0 };
+    const tilt = 1 + Math.floor(Math.random() * 3);
+    const angle = Math.random() < 0.5 ? -tilt : tilt;
+    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle);
+    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle, scalePercent: 100, photoStyle: 'print', x: null, y: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -126,6 +131,13 @@ export class Pinboard {
     const result = this.db.prepare('UPDATE pins SET locked = 1, x = COALESCE(x, ?), y = COALESCE(y, ?) WHERE id = ?')
       .run(position.x, position.y, id);
     if (!result.changes) throw new Error('找不到这张贴');
+  }
+
+  setScalePercent(id: number, percent: unknown): void {
+    if (typeof percent !== 'number' || !Number.isInteger(percent) || percent < pinScalePercent.min || percent > pinScalePercent.max)
+      throw new Error('无效的缩放比例');
+    const result = this.db.prepare('UPDATE pins SET scale_percent = ? WHERE id = ? AND locked = 0 AND panel IS NULL').run(percent, id);
+    if (!result.changes) throw new Error('只能缩放已解锁的照片和文字便利贴');
   }
 
   setAngle(id: number, angle: unknown): void {

@@ -1,20 +1,35 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { PhotoStyle, WallPin } from '../../contracts/pinboard';
+import { pinScalePercent, type PhotoStyle, type WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 
-export function PinMenu({ x, y, pin, close, change, copy, remove, preview, rotate, toggleLock }: {
-  x: number; y: number; pin: WallPin; preview: (angle: number | null) => void; rotate: (angle: number) => Promise<void>; close: () => void;
+const adjustments = {
+  angle: { label: '旋转角度', min: -360, max: 360, step: 'any', unit: '°', reset: 0, resetLabel: '恢复水平' },
+  scalePercent: { label: '缩放比例', ...pinScalePercent, step: 1, unit: '%', reset: 100, resetLabel: '恢复原大小' },
+} as const;
+export type PinAdjustment = keyof typeof adjustments;
+
+export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock }: {
+  x: number; y: number; pin: WallPin; close: () => void;
+  preview: (draft: Partial<Pick<WallPin, PinAdjustment>> | null) => void;
+  apply: (property: PinAdjustment, value: number) => Promise<void>;
   toggleLock: () => void;
   change: (style: PhotoStyle) => void; copy: () => void; remove: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(String(pin.angle));
-  const angle = Number(draft);
-  const valid = draft.trim() !== '' && Number.isFinite(angle) && Math.abs(angle) <= 360;
+  const [editing, setEditing] = useState<PinAdjustment | null>(null);
+  const [draft, setDraft] = useState('');
+  const settings = editing && adjustments[editing];
+  function edit(property: PinAdjustment) {
+    setDraft(String(pin[property]));
+    setEditing(property);
+  }
+  function isValid(text: string) {
+    const value = Number(text);
+    return settings && text.trim() !== '' && value >= settings.min && value <= settings.max &&
+      (settings.step === 'any' || Number.isInteger(value));
+  }
   function update(text: string) {
     setDraft(text);
-    const value = Number(text);
-    preview(text.trim() && Number.isFinite(value) && Math.abs(value) <= 360 ? value : null);
+    preview(editing && isValid(text) ? { [editing]: Number(text) } : null);
   }
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -38,7 +53,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, rotat
     };
   }, [close]);
 
-  return <div ref={ref} popover="manual" className="photo-menu" role={editing ? 'dialog' : 'menu'} aria-label={editing ? '旋转角度' : pin.preview ? '照片' : '便利贴'}
+  return <div ref={ref} popover="manual" className="photo-menu" role={editing ? 'dialog' : 'menu'} aria-label={settings ? settings.label : pin.preview ? '照片' : '便利贴'}
     onKeyDown={event => {
       if (event.key === 'Escape' || (!editing && event.key === 'Tab')) { close(); return; }
       if (editing) return;
@@ -49,25 +64,28 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, rotat
         buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
       }
     }}>
-    {editing ? <form className="pin-angle-form" onSubmit={async event => {
+    {editing && settings ? <form className="pin-adjustment-form" onSubmit={async event => {
       event.preventDefault();
-      if (valid) { await rotate(angle); close(); }
+      if (isValid(draft)) { await apply(editing, Number(draft)); close(); }
     }}>
-      <label>旋转角度 <input className="input" aria-label="旋转角度" type="number" step="any" min="-360" max="360"
-        value={draft} onChange={event => update(event.target.value)} /> °</label>
-      <input type="range" min="-360" max="360" step="1" value={valid ? angle : pin.angle}
-        aria-label="预览旋转角度" onChange={event => update(event.target.value)} />
-      <div><button type="button" onClick={() => update('0')}>恢复水平</button>
-        <button type="submit" disabled={!valid}>应用</button></div>
+      <label>{settings.label} <input className="input" aria-label={settings.label} type="number" step={settings.step} min={settings.min} max={settings.max}
+        value={draft} onChange={event => update(event.target.value)} /> {settings.unit}</label>
+      <input type="range" min={settings.min} max={settings.max} step="1" value={isValid(draft) ? Number(draft) : pin[editing]}
+        aria-label={'预览' + settings.label} onChange={event => update(event.target.value)} />
+      <div><button type="button" onClick={() => update(String(settings.reset))}>{settings.resetLabel}</button>
+        <button type="submit" disabled={!isValid(draft)}>应用</button></div>
     </form> : <>
     {pin.preview && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
       aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>
       <span>{pin.photoStyle === option && <Icon name="check" size={14} />}</span>{option === 'print' ? '拍立得白边' : '原图'}
     </button>)}
     {pin.preview && <hr />}
-    <button type="button" role="menuitem" disabled={pin.locked} onClick={() => setEditing(true)}><Icon name="rotate" size={14} />旋转角度…</button>
+    <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('angle')}><Icon name="rotate" size={14} />旋转角度…</button>
+    {!pin.panel && <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('scalePercent')}>
+      <Icon name="resize" size={14} />缩放比例…
+    </button>}
     <button type="button" role="menuitem" onClick={() => { toggleLock(); close(); }}>
-      <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : '锁定位置和角度'}
+      <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : pin.panel ? '锁定位置和角度' : '锁定位置、角度和大小'}
     </button>
     {!pin.panel && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
     <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.preview ? '移除照片' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
