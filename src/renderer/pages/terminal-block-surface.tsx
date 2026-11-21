@@ -14,6 +14,7 @@ interface Props {
   normal: boolean;
   scope?: number;
   onSearch: (block: CommandBlock) => void;
+  onReedit?: (command: string) => void;
   closeSearch: () => void;
   searchBar: ReactNode;
   composer: ReactNode;
@@ -21,7 +22,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ jump, term, history, enabled, normal, scope, onSearch, closeSearch, searchBar, composer, focusEntry, children }: Props) {
+export function TerminalBlockSurface({ jump, term, history, enabled, normal, scope, onSearch, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -115,6 +116,12 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
     closeMenu();
   };
   const actions = menu?.block;
+  const reedit = (block: CommandBlock) => {
+    setMenu(undefined);
+    select(undefined);
+    term?.clearSelection();
+    onReedit?.(block.command);
+  };
   const scopedFrame = scope === undefined ? undefined : visible.find(f => f.block.id === scope);
   return <div className="terminal-block-workbench"
     onPointerDownCapture={() => setArrived(undefined)}
@@ -139,6 +146,14 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
       if ((event.target as HTMLElement).closest('[role="search"]')) return;
       const plain = !metaKey && !altKey && !ctrlKey && !shiftKey;
       const items = history.items;
+      if (onReedit && metaKey && !altKey && !ctrlKey && !shiftKey && key.toLowerCase() === 'i') {
+        const block = selected ?? items.find(item => item.id === arrived);
+        if (block) {
+          event.preventDefault(); event.stopPropagation();
+          reedit(block);
+        }
+        return;
+      }
       let next: CommandBlock | undefined;
       if (metaKey && !altKey && !ctrlKey && !shiftKey && key === 'ArrowUp') next = items.at(-1);
       else if (selected && plain && (key === 'ArrowUp' || key === 'ArrowDown')) {
@@ -232,6 +247,8 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
         const list = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
         list[(list.indexOf(document.activeElement as HTMLButtonElement) + (e.key === 'ArrowUp' ? -1 : 1) + list.length) % list.length]?.focus();
       }}>
+      <button role="menuitem" aria-keyshortcuts="Meta+I" disabled={!onReedit || !actions.command} onClick={() => reedit(actions)}>
+        <Icon name="pencil"/>重新编辑<kbd aria-hidden="true">⌘I</kbd></button>
       <button role="menuitem" onClick={() => copy(actions.command)}><Icon name="terminal"/>复制命令</button>
       <button role="menuitem" disabled={!hasOutput(actions)} onClick={() => copy(history!.output(actions))}><Icon name="copy"/>复制输出</button>
       <hr/>

@@ -268,3 +268,15 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 [待办页的成功提醒](assets/macos-terminal/long-command-workbench.png) · [macOS 通知中心的失败提醒](assets/macos-terminal/long-command-macos.png)
 
 复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --notifications`。后者需要本机允许测试进程通过辅助功能操作通知中心，并截取卡片。同一打包版的 `--blocks` 三次构建回归也已通过，覆盖折叠、块内搜索、清空和 Ctrl+C 中断。
+
+### 打包版日用验收 · 从命令块重新编辑（2026-11-22）
+
+在 macOS arm64 打包版同一窗格连续执行两次 esbuild 构建。两条命令都用单引号包住带空格的输出文件名，用反斜杠换行，再用双引号包住入口文件名。第一次构建「开发 构建.js」找不到「缺少.ts」，退出码为 1。第二次用「入口.ts」成功生成「测试 构建.js」，退出码为 0。
+
+在底部写入草稿 `print "尚未提交的草稿"`，用 ⌘↑、↑ 选中较早的失败块。打开块菜单，点「重新编辑」，核对编辑器内容与第一次提交的命令逐字一致，焦点在编辑器且光标停在末尾。按一次 ⌘Z，原草稿完整恢复。[块菜单和原草稿](assets/macos-terminal/block-reedit-menu.png)
+
+再次用键盘选中同一块，按 ⌘I 得到相同的多行命令和光标位置。仅将最后一个参数从「缺少.ts」改为「入口.ts」。按回车前，窗格仍只有三个命令块（切换目录一次、构建两次），构建脚本的调用记录仍是两条。[修改参数后的草稿](assets/macos-terminal/block-reedit-draft.png)
+
+按回车后新增一个成功块，生成的「开发 构建.js」包含编译结果。第一次失败的退出码仍为 1，报错 `Could not resolve "缺少.ts"` 与重新编辑前逐字一致。[重跑成功与原失败输出](assets/macos-terminal/block-reedit-result.png)
+
+复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --reedit`。

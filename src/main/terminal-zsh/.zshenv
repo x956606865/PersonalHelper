@@ -14,8 +14,12 @@ if [[ -o interactive ]]; then
   _reipanel_block_start() {
     emulate -L zsh
     typeset -g _reipanel_started=$EPOCHREALTIME
-    # Visible form escapes embedded terminal controls in multiline commands.
-    builtin printf '\033]9271;B;%s\007' "${(V)1}"
+    # Keep literal newlines and controls out of the OSC frame, without losing the original text.
+    if [[ $1 == *[[:cntrl:]]* ]]; then
+      builtin printf '\033]9271;B64;%s\007' "$(builtin printf '%s' "$1" | /usr/bin/base64)"
+    else
+      builtin printf '\033]9271;B;%s\007' "$1"
+    fi
   }
   _reipanel_block_end() {
     local -i _rei_exit=$?

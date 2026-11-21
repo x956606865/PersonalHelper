@@ -10,6 +10,7 @@ import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
 import { verifyCompletionMenu, verifyHistorySuggestion, verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
 import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
+import { verifyBlockReedit } from './terminal-reedit-smoke.mjs';
 import { verifyTerminalLinks } from './terminal-links-smoke.mjs';
 import { _electron } from 'playwright-core';
 
@@ -198,6 +199,7 @@ try {
   else if (shellKeys) await verifyEditorShellKeys(page, profile, userShell);
   else if (process.argv.includes('--editor')) await verifyTerminalEditor(app, page, profile);
   else if (process.argv.includes('--blocks')) await verifyTerminalBlocks(page, profile);
+  else if (process.argv.includes('--reedit')) await verifyBlockReedit(page, profile);
   else if (process.argv.includes('--web-links')) await verifyTerminalLinks(app, page, profile);
   else if (process.argv.includes('--finder-drop')) await verifyTerminalDrop(app, page, profile);
   else if (process.argv.includes('--quit')) await verifyTerminalQuit(app, page, profile, process.argv.includes('--close-window'));

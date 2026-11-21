@@ -170,6 +170,7 @@
 .command-menu button:focus-visible, .command-menu button:hover:enabled { background: var(--secondary-hover); outline: none; }
 .command-menu .block-clear { color: var(--destructive); }
 .command-menu button:disabled { opacity: .4; }
+.command-menu kbd { margin-left: auto; font: inherit; color: var(--muted-foreground); }
 .command-menu hr { margin: 4px 5px; border: 0; border-top: 1px solid var(--hairline); }
 .block-search-anchor { position: absolute; right: 18px; left: 5px; z-index: 2; }
 .block-search { top: 1px; right: 0; width: min(410px, calc(100% - 24px)); }

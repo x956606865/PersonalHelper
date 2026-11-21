@@ -285,6 +285,14 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
     onFocusCapture={select} onPointerDownCapture={select}>
     <TerminalBlockSurface jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
+      onReedit={docked ? command => {
+        const field = editor.current;
+        if (!field) return;
+        field.focus();
+        field.select();
+        // Replace the draft as one native edit so Command-Z restores it.
+        document.execCommand('insertText', false, command);
+      } : undefined}
       composer={docked && <TerminalCommandEditor term={emulator.current!} key={prompt.marker.id} input={editor} directory={prompt.directory}
         fontFamily={fontFamily} fontSize={fontSize} recent={recent.current} transfer={sendDraft}
         submit={text => {
