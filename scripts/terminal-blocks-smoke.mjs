@@ -89,8 +89,7 @@ export async function verifyTerminalBlocks(page, profile) {
   const copied = await page.evaluate(() => window.copiedBlockText);
   assert.ok(copied.includes('BUILD-CHECK two\nremove-two'));
   assert.ok(!copied.includes('original-one') && !copied.includes('rebuild'));
-  await frame(commands[1]).getByRole('button', {name:'命令块操作'}).click();
-  await item('在块内搜索').click();
+  await frame(commands[1]).getByRole('button', {name:'在块内搜索',exact:true}).click();
   const local = pane.getByRole('textbox', {name:'搜索当前块输出'});
   await local.fill('BUILD-CHECK');
   await pane.locator('.block-search output').filter({hasText:'1/1'}).waitFor();

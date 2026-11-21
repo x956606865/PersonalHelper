@@ -7,6 +7,7 @@ import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
+import { verifyTerminalEditor } from './terminal-editor-smoke.mjs';
 import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
 import { verifyTerminalLinks } from './terminal-links-smoke.mjs';
 import { _electron } from 'playwright-core';
@@ -42,7 +43,7 @@ async function verifyTerminal() {
     return (await screen.textContent()).match(pattern);
   };
   await page.locator('.terminal-pane[data-state=running]:visible').first().waitFor();
-  await page.locator('.xterm-helper-textarea:visible').first().focus();
+  await focused.getByRole('textbox',{name:'命令编辑器'}).focus();
   await typeCommand("export PANEL_SLOT=A; printf 'shell-%s=%d\\n' \"$PANEL_SLOT\" $$");
   const [, firstPid] = await read(/shell-A=(\d+)/);
   await page.keyboard.press('Meta+t');
@@ -64,12 +65,12 @@ async function verifyTerminal() {
   await usesMenlo();
   await page.keyboard.type('echo ');
   await page.keyboard.insertText('草稿保留');
-  await read(/草稿保留/);
+  assert.equal(await focused.getByRole('textbox',{name:'命令编辑器'}).inputValue(), 'echo 草稿保留');
   await nav.getByRole('button', { name: '待办', exact: true }).click();
   // The four-second foreground job must finish while the module is hidden.
   await new Promise(resolve => setTimeout(resolve, 4500));
   await nav.getByRole('button', { name: '终端', exact: true }).click();
-  await read(/草稿保留/);
+  assert.equal(await focused.getByRole('textbox',{name:'命令编辑器'}).inputValue(), 'echo 草稿保留');
   await page.keyboard.press('Enter');
   await typeCommand("printf 'still-%s=%d\\n' \"$PANEL_SLOT\" $$");
   assert.equal((await read(/still-A=(\d+)/))[1], firstPid);
@@ -97,14 +98,14 @@ async function verifyTerminal() {
   const source = await realpath(path.resolve('src'));
   const checkDirectory = async (tag, expected) => {
     await focused.and(page.locator('[data-state=running]')).waitFor();
-    await focused.locator('textarea').focus();
+    await focused.getByRole('textbox',{name:'命令编辑器'}).focus();
     await typeCommand("printf '%s ' " + tag + '; pwd -P');
     await screen.filter({ hasText: tag + ' ' + expected }).waitFor();
   };
   await typeCommand("cd '" + source.replaceAll("'", "'\\''") + "'");
   await checkDirectory('before-split', source);
   await button('左右分屏').click();
-  await focused.locator('.xterm-helper-textarea').focus();
+  await focused.getByRole('textbox',{name:'命令编辑器'}).focus();
   await focused.and(page.locator('[data-state=running]')).waitFor();
   await checkDirectory('inherited', source);
   await typeCommand('cd renderer');
@@ -176,6 +177,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--editor')) await verifyTerminalEditor(app, page, profile);
   else if (process.argv.includes('--blocks')) await verifyTerminalBlocks(page, profile);
   else if (process.argv.includes('--web-links')) await verifyTerminalLinks(app, page, profile);
   else if (process.argv.includes('--finder-drop')) await verifyTerminalDrop(app, page, profile);

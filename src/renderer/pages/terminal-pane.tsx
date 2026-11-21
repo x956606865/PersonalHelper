@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { CommandBlocks } from './terminal-blocks';
+import { TerminalCommandEditor } from './terminal-command-editor';
 import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
@@ -45,6 +46,9 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const { id, directoryFrom, cwd } = pane;
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const recent = useRef<string[]>([]);
+  const [inlinePrompt, setInlinePrompt] = useState<number>();
   const finder = useRef<SearchAddon | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const blockInput = useRef<HTMLInputElement>(null);
@@ -54,6 +58,9 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const [blockQuery, setBlockQuery] = useState('');
   const [hit, setHit] = useState(0);
   const [alternate, setAlternate] = useState(false);
+  const prompt = blocks.current?.prompt;
+  const docked = !!prompt?.lastLine && !alternate && pane.state === 'running' && inlinePrompt !== prompt.marker.id;
+  const focusEntry = () => { if (editor.current) editor.current.focus(); else emulator.current?.focus(); };
   const items = blocks.current?.items ?? [];
   const block = items.find(item => item.id === scope);
   const scoped = !searching && !!block && !alternate;
@@ -95,7 +102,18 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       search.onDidChangeResults(setMatch);
     };
     resetSearch();
-    const history = new CommandBlocks(term, () => setRevision(n => n + 1), resetSearch);
+    let earlyInput = false;
+    const history: CommandBlocks = new CommandBlocks(term, () => {
+      if (earlyInput && history.prompt) {
+        setInlinePrompt(history.prompt.marker.id);
+        earlyInput = false;
+      }
+      setRevision(n => n + 1);
+    }, resetSearch);
+    term.onKey(() => {
+      if (history.prompt) setInlinePrompt(history.prompt.marker.id);
+      else if (!history.items.length) earlyInput = true;
+    });
     blocks.current = history;
     term.buffer.onBufferChange(buffer => setAlternate(buffer.type === 'alternate'));
     term.open(element);
@@ -178,8 +196,8 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     if (!active || !focused || !focusAllowed) return;
     if (searching) { setScope(undefined); input.current?.focus(); input.current?.select(); }
     else if (scoped) blockInput.current?.focus();
-    else emulator.current?.focus();
-  }, [active, focused, focusAllowed, searching, scoped]);
+    else focusEntry();
+  }, [active, focused, focusAllowed, searching, scoped, docked]);
 
   useEffect(() => {
     if (searching && query) {
@@ -201,7 +219,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const closeBlockSearch = () => {
     setScope(undefined);
     emulator.current?.clearSelection();
-    emulator.current?.focus();
+    focusEntry();
   };
   const nextHit = (step: number) => {
     if (hits.length) setHit(index => (index + step + hits.length) % hits.length);
@@ -210,6 +228,16 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     if (!query) return;
     if (forward) finder.current?.findNext(query, { decorations });
     else finder.current?.findPrevious(query, { decorations });
+  };
+  const sendDraft = (text: string, afterCursor: number, key: string) => {
+    const term = emulator.current;
+    if (!term || !prompt || !editor.current || !docked) return;
+    // Hand input ownership to the PTY before a foreground program can ask for it.
+    setInlinePrompt(prompt.marker.id);
+    term.scrollToBottom();
+    term.focus();
+    if (text) term.paste(text);
+    term.input('\x1b[D'.repeat(afterCursor) + key, true);
   };
   return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
     style={{ left: rect.x + '%', top: rect.y + '%', width: rect.width + '%', height: rect.height + '%' }}
@@ -228,8 +256,14 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       if (!paths.length || paths.some(path => !path)) return;
       if (searching) endSearch();
       select();
-      term.focus();
-      term.paste(paths.map(quoteDroppedPath).join(' '));
+      const quoted = paths.map(quoteDroppedPath).join(' ');
+      if (editor.current) {
+        editor.current.focus();
+        editor.current.setRangeText(quoted, editor.current.selectionStart, editor.current.selectionEnd, 'end');
+      } else {
+        term.focus();
+        term.paste(quoted);
+      }
       // Finder can still own the macOS keyboard after the DOM drop has focused this pane.
       void client.focusWindow().catch(error => toast('error', String(error)));
     }}
@@ -241,10 +275,20 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       event.stopPropagation();
       endSearch();
       term.scrollToBottom();
-      term.focus();
+      focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
     <TerminalBlockSurface term={emulator.current} history={blocks.current}
+      focusEntry={focusEntry}
+      composer={docked && <TerminalCommandEditor key={prompt.marker.id} input={editor} directory={prompt.directory}
+        fontFamily={fontFamily} fontSize={fontSize} recent={recent.current} transfer={sendDraft}
+        submit={text => {
+          if (text.trim() && recent.current.at(-1) !== text) {
+            recent.current.push(text);
+            if (recent.current.length > 200) recent.current.shift();
+          }
+          sendDraft(text, 0, '\r');
+        }}/>}
       normal={!alternate} enabled={active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
         <span className="block-search-context" title={block.command}>{block.command}</span>

@@ -214,3 +214,15 @@ GET /preview/wrapped-link?project=reiPanel&label=two%20words&tag=one&tag=two&tai
 复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --blocks`。鼠标选块、悬停菜单、右键以及 ⌘↑ 与方向键导航参考 [Warp 的块选择](https://docs.warp.dev/terminal/blocks/block-basics/) 和 [Warp 的块操作](https://docs.warp.dev/terminal/blocks/block-actions/)。
 
 同一打包版还通过本机 zsh 主题下的键盘分屏与选块、5 万行回滚下的 2 万行搜索，以及窄窗格中的普通拖选复制和 ⌘ 点击折行网址。点击后的本地服务收到完整查询串，回原窗格后 shell PID 仍为 37934。
+
+### 打包版日用验收 · 底部命令编辑器（2026-11-22）
+
+在 zsh 中运行 `npm run build`，esbuild 编译 TypeScript 生成 `dist/app.js`。执行 `ls dist` 核对产物，再在底部编辑器输入两条含中文的命令。按 ⇧↩ 换行，拖选上一条输出并按 ⌘C 读回 `app.js`，原草稿仍完整。回到编辑器，⌘A 选中草稿，⌘V 从系统剪贴板粘贴两行替换内容。回车前输出文件尚未创建，按回车后两行内容与草稿逐字一致。[真实构建与底部多行草稿](assets/macos-terminal/docked-editor.png)
+
+用 `jot` 输出 180 行，在底部写半条命令，然后向上滚动历史。继续编辑时首个可见日志行保持原位，输入区底边坐标保持不变。点击吸顶标题可回到这条命令的第一行输出，草稿仍在。提交后读到 `saved-draft-ok`。[浏览日志时继续编辑](assets/macos-terminal/editor-scrollback.png)
+
+在同一窗格运行交互式 `read` 和 Vim，键盘均交给前台程序。程序退出后编辑器恢复焦点和当前目录。另启动后台任务，在底部编写草稿时收到新日志，草稿仍完整。三次连续构建的块折叠、直接搜索、右键清空及 Ctrl+C 中断均已复测。
+
+运行 `npm run package`，再分别运行 `npm run test:terminal:packaged -- --editor` 和 `npm run test:terminal:packaged -- --blocks`。底部编辑器和向上堆叠的输出参考 [Warp 的输入位置](https://docs.warp.dev/terminal/appearance/input-position/)；回看长日志时的命令标题参考 [Warp 的吸顶命令标题](https://docs.warp.dev/terminal/blocks/sticky-command-header/)。
+
+Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后，路径出现在底部编辑器。按回车后两个参数逐字匹配，拖入目录并执行 `cd` 也成功。左窗格原有草稿可继续输入。窄窗格中的普通拖选和 ⌘ 点击折行链接亦通过。

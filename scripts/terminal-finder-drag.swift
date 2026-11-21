@@ -9,8 +9,9 @@ func attribute(_ item: AXUIElement, _ name: String) -> CFTypeRef? {
 }
 
 func location(_ item: AXUIElement, named filename: String) -> CGPoint? {
-    if attribute(item, kAXValueAttribute) as? String == filename ||
-        attribute(item, kAXTitleAttribute) as? String == filename,
+    let names = [filename, (filename as NSString).deletingPathExtension]
+    let labels = [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(item, $0) as? String }
+    if labels.contains(where: names.contains),
        let position = attribute(item, kAXPositionAttribute),
        let size = attribute(item, kAXSizeAttribute) {
         var origin = CGPoint.zero, extent = CGSize.zero
@@ -36,10 +37,10 @@ let end = CGPoint(x: Double(CommandLine.arguments[2])!, y: Double(CommandLine.ar
 let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first!
 let app = AXUIElementCreateApplication(finder.processIdentifier)
 var source: CGPoint?
-for _ in 0..<20 {
-    if let window = attribute(app, kAXFocusedWindowAttribute),
-       attribute(window as! AXUIElement, kAXTitleAttribute) as? String == file.deletingLastPathComponent().lastPathComponent {
-        source = location(window as! AXUIElement, named: file.lastPathComponent)
+for _ in 0..<40 {
+    let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    if let window = windows.first(where: { attribute($0, kAXTitleAttribute) as? String == file.deletingLastPathComponent().lastPathComponent }) {
+        source = location(window, named: file.lastPathComponent)
     }
     if source != nil { break }
     Thread.sleep(forTimeInterval: 0.1)

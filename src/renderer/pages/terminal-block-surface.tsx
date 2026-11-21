@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent, type CSSProperties } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { CommandBlocks, type CommandBlock } from './terminal-blocks';
 import { Icon } from '../components/icon';
@@ -13,10 +13,12 @@ interface Props {
   onSearch: (block: CommandBlock) => void;
   closeSearch: () => void;
   searchBar: ReactNode;
+  composer: ReactNode;
+  focusEntry: () => void;
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ term, history, enabled, normal, scope, onSearch, closeSearch, searchBar, children }: Props) {
+export function TerminalBlockSurface({ term, history, enabled, normal, scope, onSearch, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -26,7 +28,7 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
   const toast = useToast();
 
   useLayoutEffect(() => {
-    if (!term || !enabled) return;
+    if (!term || !normal) return;
     const screen = term.element?.querySelector('.xterm-screen');
     if (!screen) return;
     const sync = () => {
@@ -39,7 +41,7 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
     sync();
     const listeners = [term.onRender(sync), term.onScroll(sync), term.onResize(sync)];
     return () => listeners.forEach(listener => listener.dispose());
-  }, [term, enabled]);
+  }, [term, normal]);
 
   useEffect(() => {
     if (!enabled) { setMenu(undefined); select(undefined); setHover(undefined); }
@@ -63,14 +65,22 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
   }, [menu, enabled]);
 
   const visible = enabled && history && grid.height ? history.visible(grid.top, grid.top + grid.rows) : [];
+  // Short histories sit immediately above the editor. Move the actual screen as well as
+  // its decorations so xterm retains native cell hit testing for links and text selection.
+  const promptLine = history?.prompt?.marker.line ?? -1;
+  const promptTail = !!composer && promptLine >= 0 && grid.cursor === history?.prompt?.lastLine?.line;
+  // A background job may print below an idle prompt. Keep those rows visible.
+  const contentEnd = promptTail ? promptLine : grid.cursor + 1;
+  const offset = composer && term && grid.top === term.buffer.normal.baseY
+    ? Math.min(grid.rows, Math.max(0, grid.rows - (contentEnd - grid.top))) * grid.height : 0;
   const atPointer = (event: MouseEvent) => {
     if (!enabled || !term || !grid.height || term.modes.mouseTrackingMode !== 'none') return;
-    const y = event.clientY - surface.current!.getBoundingClientRect().top;
+    const y = event.clientY - surface.current!.getBoundingClientRect().top - offset;
     const line = grid.top + Math.floor(y / grid.height);
     return visible.find(({ start, end }) => start <= line && line < end)?.block;
   };
   const hasOutput = (b: CommandBlock) => !!b.end && !b.end.isDisposed && !b.cleared && (!!b.folded || b.end.line > b.header.line + 1);
-  const closeMenu = () => { setMenu(undefined); term?.focus(); };
+  const closeMenu = () => { setMenu(undefined); focusEntry(); };
   const toggle = (block: CommandBlock) => {
     closeSearch();
     select(block);
@@ -88,23 +98,13 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
   };
   const actions = menu?.block;
   const scopedFrame = scope === undefined ? undefined : visible.find(f => f.block.id === scope);
-  return <div className="terminal-surface" ref={surface} data-blocks={normal && !!history?.items.length || undefined}
-    onMouseMove={event => {
-      if (!menu && !event.buttons) setHover(atPointer(event)?.id);
-    }}
-    onMouseLeave={() => setHover(undefined)}
-    onClick={event => {
-      if ((event.target as Element).closest('button, [role="menu"], [role="search"]') || event.metaKey || term?.hasSelection()) return;
-      if (scope !== undefined) closeSearch();
-      select(atPointer(event));
-      term?.focus();
-    }}
-    onContextMenuCapture={event => {
-      if ((event.target as Element).closest('[role="menu"]') || (term?.hasSelection() && scope === undefined)) return;
-      const b = atPointer(event);
-      if (!b) return;
-      event.preventDefault(); event.stopPropagation();
-      openMenu(b, event.clientX, event.clientY);
+  return <div className="terminal-block-workbench"
+    onCopy={event => {
+      const field = event.target;
+      if (composer && field instanceof HTMLTextAreaElement && field.selectionStart === field.selectionEnd && term?.hasSelection()) {
+        event.clipboardData.setData('text/plain', term.getSelection());
+        event.preventDefault();
+      }
     }}
     onKeyDownCapture={event => {
       if (!enabled || !term || !history || menu || term.modes.mouseTrackingMode !== 'none' || event.nativeEvent.isComposing) return;
@@ -112,7 +112,7 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
       if (metaKey && !altKey && !ctrlKey && !shiftKey && key === 'ArrowDown') {
         select(undefined);
         if (scope !== undefined) closeSearch();
-        term.scrollToBottom(); term.focus();
+        term.scrollToBottom(); focusEntry();
         event.preventDefault(); event.stopPropagation();
         return;
       }
@@ -127,9 +127,9 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
       } else if (selected && plain && key === 'Enter') {
         const rect = surface.current!.getBoundingClientRect();
         const top = Math.max(0, selected.header.line - grid.top) * grid.height;
-        openMenu(selected, rect.right - 190, rect.top + top + grid.height);
+        openMenu(selected, rect.right - 190, rect.top + offset + top + grid.height);
       } else if (selected && plain && key === 'Escape') {
-        select(undefined); term.scrollToBottom(); term.focus();
+        select(undefined); term.scrollToBottom(); focusEntry();
       } else {
         if (selected && (plain || ctrlKey || (metaKey && key === 'ArrowDown'))) select(undefined);
         return;
@@ -137,16 +137,45 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
       if (next) { select(next); term.scrollToLine(Math.max(0, next.header.line)); }
       event.preventDefault(); event.stopPropagation();
     }}>
+    <div className="terminal-surface" style={{'--history-offset': offset + 'px'} as CSSProperties} ref={surface} data-blocks={normal && !!history?.items.length || undefined}
+    onMouseMove={event => {
+      if (!menu && !event.buttons) setHover(atPointer(event)?.id);
+    }}
+    onMouseLeave={() => setHover(undefined)}
+    onMouseUp={event => {
+      if (composer && event.button === 0 && term?.hasSelection()) focusEntry();
+    }}
+    onClick={event => {
+      if ((event.target as Element).closest('button, [role="menu"], [role="search"]') || event.metaKey || term?.hasSelection()) return;
+      if (scope !== undefined) closeSearch();
+      select(atPointer(event));
+      focusEntry();
+    }}
+    onContextMenuCapture={event => {
+      if ((event.target as Element).closest('[role="menu"]') || (term?.hasSelection() && scope === undefined)) return;
+      const b = atPointer(event);
+      if (!b) return;
+      event.preventDefault(); event.stopPropagation();
+      openMenu(b, event.clientX, event.clientY);
+    }}>
     {children}
+      {promptTail && grid.top + grid.rows > promptLine && <div className="docked-prompt-mask"
+        style={{ top: offset + Math.max(0, promptLine - grid.top) * grid.height,
+          height: Math.max(0, grid.cursor - Math.max(grid.top, promptLine) + 1) * grid.height }} />}
     {enabled && <div className="command-block-layer">
       {visible.map(({ block, start, end }) => {
         const active = selected === block || scope === block.id;
         const crowded = !!term?.buffer.normal.getLine(start)?.translateToString(true, Math.max(0, term.cols - 14)).trim();
+        const pinned = start === grid.top && block.header.line < start && grid.top < (term?.buffer.normal.baseY ?? 0);
         const status = block.status === undefined ? '运行中' : '退出 ' + block.status;
         return <div key={block.id} role="group" aria-label={block.command}
           className="command-frame" data-crowded={crowded || undefined} data-selected={active || undefined} data-hover={hover === block.id || undefined}
-          style={{ top: (start - grid.top) * grid.height, height: (end - start) * grid.height }}>
-          <div className="command-head" style={{height:grid.height}}>
+          style={{ top: (start - grid.top) * grid.height, height: (end - start) * grid.height,
+            '--command-header-height': Math.max(1, Math.min(end, block.header.line + 1) - start) * grid.height + 'px' } as CSSProperties}>
+          <div className="command-head" data-pinned={pinned || undefined} style={{height:grid.height}}>
+            {pinned && <button className="block-sticky-title" title="返回命令" disabled={block.header.isDisposed}
+              onClick={() => { select(block); term?.scrollToLine(Math.max(0, block.prompt?.line ?? block.header.line)); focusEntry(); }}>
+              <Icon name="terminal" size={14}/>{block.command}</button>}
             {hasOutput(block) && <button type="button" className="block-fold" tabIndex={-1}
               aria-label={block.folded ? '展开输出' : '折叠输出'} aria-expanded={!block.folded}
               title={block.folded ? '展开 ' + block.folded.length + ' 行输出' : '折叠输出'}
@@ -157,6 +186,10 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
                 <span>{block.status === undefined ? '运行中' : block.status === 0 ? '✓' : status}</span>
               </>}
             </span>
+            {hasOutput(block) && (!crowded || pinned) && <div className="block-quick">
+              <button title="在块内搜索" aria-label="在块内搜索" onClick={() => { select(block); onSearch(block); }}><Icon name="search" size={14}/></button>
+              <button title="复制输出" aria-label="复制输出" onClick={() => copy(history!.output(block))}><Icon name="copy" size={14}/></button>
+            </div>}
             <button type="button" className="block-more terminal-icon" title="命令块操作" aria-label="命令块操作"
               aria-haspopup="menu" tabIndex={-1} onClick={event => {
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -167,8 +200,8 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
       })}
     </div>}
     {searchBar && <div className="block-search-anchor" style={{
-      top: Math.min(Math.max(0, grid.rows * grid.height - 39),
-        scopedFrame ? (scopedFrame.start - grid.top + 1) * grid.height : 0),
+      top: Math.min(Math.max(0, grid.rows * grid.height - 39), offset + (
+        scopedFrame ? (scopedFrame.start - grid.top + 1) * grid.height : 0)),
     }}>{searchBar}</div>}
     {enabled && actions && <div ref={menuElement} role="menu" aria-label="命令块操作" popover="manual"
       className="command-menu"
@@ -191,5 +224,11 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
         closeSearch(); history?.clear(actions); closeMenu();
       }}><Icon name="trash"/>清空此块输出</button>
     </div>}
+    </div>
+    {composer && <div className="terminal-entry-slot" onPointerDown={() => {
+      select(undefined);
+      term?.clearSelection();
+      if (scope !== undefined) closeSearch();
+    }}>{composer}</div>}
   </div>;
 }

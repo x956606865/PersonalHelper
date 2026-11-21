@@ -50,10 +50,10 @@ export async function verifyTerminalDrop(app, page, profile) {
   }
   await page.getByRole('navigation').getByRole('button', { name: '终端', exact: true }).click();
   const panes = page.locator('.terminal-pane:visible');
-  await panes.first().locator('textarea:focus').waitFor();
+  await panes.first().getByRole('textbox',{name:'命令编辑器'}).waitFor();
   await page.keyboard.press('Meta+d');
   const left = panes.first(), right = panes.nth(1);
-  await right.locator('textarea:focus').waitFor();
+  await right.getByRole('textbox',{name:'命令编辑器'}).waitFor();
   await page.keyboard.type('takefiles ');
   await left.click();
   await page.keyboard.type("printf 'left-%s\\n' dra");
@@ -74,7 +74,7 @@ export async function verifyTerminalDrop(app, page, profile) {
     // zsh echoes quoted paths over several rows when the pane is narrow.
     await dragFromFinder(windowId, files, target);
     await right.locator('textarea:focus').waitFor();
-    await waitFor(async () => (await rows.allTextContents()).join('').includes('试.txt'));
+    await waitFor(async () => (await right.getByRole('textbox',{name:'命令编辑器'}).inputValue()).includes('试.txt'));
     await assert.rejects(readFile(receipt), { code: 'ENOENT' });
     await pressReturnAfterDrop();
     await waitFor(async () => Boolean(await readFile(receipt).catch(() => null)));
@@ -84,7 +84,7 @@ export async function verifyTerminalDrop(app, page, profile) {
     await rows.filter({ hasText: /^argc=2\s*$/ }).waitFor();
     await page.keyboard.type('cd ');
     await dragFromFinder(windowId, [directory], target);
-    await waitFor(async () => (await rows.allTextContents()).join('').includes('录'));
+    await waitFor(async () => (await right.getByRole('textbox',{name:'命令编辑器'}).inputValue()).includes('录'));
     await assert.rejects(readFile(cwd), { code: 'ENOENT' });
     await pressReturnAfterDrop();
     await waitFor(async () => (await readFile(cwd, 'utf8').catch(() => '')).trimEnd() === directory);

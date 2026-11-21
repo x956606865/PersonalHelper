@@ -58,6 +58,7 @@ export interface CommandBlock {
   id: number;
   command: string;
   header: IMarker;
+  prompt?: IMarker;
   end?: IMarker;
   status?: number;
   folded?: Row[];
@@ -66,18 +67,37 @@ export interface CommandBlock {
 
 export class CommandBlocks {
   readonly items: CommandBlock[] = [];
+  prompt?: { marker: IMarker; directory: string; lastLine?: IMarker };
   private running?: CommandBlock;
   private number = 0;
   private readonly handler;
+  private readonly pasteMode;
   private limit: number;
   constructor(private term: Terminal, private changed: () => void, private edited: () => void) {
     this.limit = term.options.scrollback ?? 0;
+    // ZLE enables bracketed paste after startup hooks and prompt rendering.
+    // A shell prompt can only accept an editor draft once that handoff is ready.
+    this.pasteMode = term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, params => {
+      if (this.prompt && !this.prompt.lastLine && params.includes(2004)) {
+        this.prompt.lastLine = term.registerMarker();
+        changed();
+      }
+      return false;
+    });
     this.handler = term.parser.registerOscHandler(9271, data => {
       if (term.buffer.active.type !== 'normal') return true;
-      if (data.startsWith('B;')) {
+      if (data.startsWith('P;')) {
+        this.prompt?.marker.dispose();
+        this.prompt?.lastLine?.dispose();
+        const marker = term.registerMarker();
+        this.prompt = marker ? { marker, directory: data.slice(2) } : undefined;
+        changed();
+      } else if (data.startsWith('B;')) {
         const header = term.registerMarker(term.buffer.normal.baseY + term.buffer.normal.cursorY > 0 ? -1 : 0);
         if (header) {
-          this.running = { id: ++this.number, command: data.slice(2), header };
+          this.running = { id: ++this.number, command: data.slice(2), header, prompt: this.prompt?.marker };
+          this.prompt?.lastLine?.dispose();
+          this.prompt = undefined;
           this.items.push(this.running);
           changed();
         }
@@ -96,6 +116,7 @@ export class CommandBlocks {
       if (index < 0) return;
       this.items.splice(index, 1);
       if (block.folded) queueMicrotask(() => this.budget());
+      block.prompt?.dispose();
       block.header.dispose();
       this.changed();
     });
@@ -122,7 +143,7 @@ export class CommandBlocks {
     const liveEnd = this.term.buffer.normal.baseY + this.term.buffer.normal.cursorY + 1;
     for (let i = lo; i < this.items.length; i++) {
       const block = this.items[i]!;
-      const start = Math.max(0, block.header.line);
+      const start = Math.max(0, block.prompt?.line ?? block.header.line);
       if (start >= bottom) break;
       const end = Math.min(bottom, block.end?.line ?? liveEnd);
       if (end > top && end > start) visible.push({ block, start: Math.max(top, start), end });
@@ -217,7 +238,10 @@ export class CommandBlocks {
     return results;
   }
   dispose() {
+    this.prompt?.lastLine?.dispose();
     this.handler.dispose();
-    for (const item of this.items.splice(0)) { item.header.dispose(); item.end?.dispose(); }
+    this.pasteMode.dispose();
+    this.prompt?.marker.dispose();
+    for (const item of this.items.splice(0)) { item.prompt?.dispose(); item.header.dispose(); item.end?.dispose(); }
   }
 }
