@@ -1,3 +1,5 @@
+import { api } from '../lib/bridge';
+import { useToast } from '../components/ui';
 import { useRef, useState } from 'react';
 import { usePinGrid } from './use-pin-grid';
 import type { PointerEvent } from 'react';
@@ -11,6 +13,12 @@ import { NoteResizeHandle } from './pinboard-note-resize';
 import { WallPanelContent } from './pinboard-panels';
 import { useWallLinks } from './pinboard-links';
 import { Icon } from '../components/icon';
+
+function fileSizeLabel(bytes: number) {
+  if (bytes < 1024) return bytes + ' B';
+  const mib = bytes >= 1024 ** 2;
+  return (bytes / (mib ? 1024 ** 2 : 1024)).toLocaleString('zh-CN',{maximumFractionDigits:1}) + (mib ? ' MiB' : ' KiB');
+}
 
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
@@ -28,6 +36,10 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
   pins: WallPin[]; onCopy: (pin: WallPin) => void; onRemove: (pin: WallPin) => void;
   onMove: (move: Move) => void;
 }) {
+  const toast = useToast();
+  const saveFile = (pin: WallPin) => {
+    if (pin.fileName) void api.pinboard.saveFile(pin.id,pin.fileName).catch(() => toast('error','文件保存失败'));
+  };
   const movedPointer = useRef(false);
   const photoClicks = useRef(0);
   const { clearRows } = useWallLinks();
@@ -130,9 +142,13 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
       {pin.collage ? <CollageFace pin={pin} pins={pins} preview={id => onPreviewPhoto(id,pin.id)} canPreview={() => !movedPointer.current}
         pick={onPick} release={id => onPocket(id,null)} edit={() => onDecorate('editFilm',pin,{x:0,y:0})} /> : pin.markStyle ? <MarkFace mark={{ style: pin.markStyle, text: pin.text! }}
         font={pin.textFont ?? (pin.markStyle === 'torn' ? defaultFont : undefined)} /> : pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
-        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }} tabIndex={0}>{pin.text}</p>}
+        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : pin.fileName ? <div className="wall-file">
+          <Icon name="file" size={20}/><div><strong title={pin.fileName}>{pin.fileName}</strong>
+          <small>{fileSizeLabel(pin.fileSize ?? 0)}</small></div>
+          <button type="button" className="btn btn-icon btn-ghost" title="保存原文件" aria-label={'保存 ' + pin.fileName} onClick={() => saveFile(pin)}><Icon name="download" size={16}/></button>
+        </div> : <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }} tabIndex={0}>{pin.text}</p>}
       {pin.photoStamp && <span className="photo-imprint"><MarkFace mark={pin.photoStamp} /></span>}
-      {!pin.collage && !pin.markStyle && !pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
+      {!pin.collage && !pin.markStyle && !pin.panel && !pin.preview && !pin.fileName && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}
@@ -151,6 +167,6 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
         x: menu.pin.x ?? menu.card.offsetLeft, y: menu.pin.y ?? menu.card.offsetTop,
       })}
       close={() => { setMenu(null); setAdjustment(null); }} change={style => onPhotoStyle(menu.pin.id, style)}
-      copy={() => onCopy(menu.pin)} remove={() => onRemove(menu.pin)} />}
+      saveFile={() => saveFile(menu.pin)} copy={() => onCopy(menu.pin)} remove={() => onRemove(menu.pin)} />}
   </>;
 }

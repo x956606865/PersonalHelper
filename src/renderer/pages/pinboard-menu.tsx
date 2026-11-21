@@ -10,7 +10,7 @@ const adjustments = {
 export type DecorAction = 'editFilm' | 'appearance' | 'editMark' | 'photoStamp' | 'repeatStamp';
 export type PinAdjustment = keyof typeof adjustments;
 
-export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock, clearCompleted, chooseFont, restoreHeight, decorate }: {
+export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, preview, apply, toggleLock, clearCompleted, chooseFont, restoreHeight, decorate }: {
   x: number; y: number; pin: WallPin; close: () => void;
   preview: (draft: Partial<Pick<WallPin, PinAdjustment>> | null) => void;
   apply: (property: PinAdjustment, value: number) => Promise<void>;
@@ -18,7 +18,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
   chooseFont: () => void; restoreHeight: () => void;
   clearCompleted?: () => void;
   toggleLock: () => void;
-  change: (style: PhotoStyle) => void; copy: () => void; remove: () => void;
+  change: (style: PhotoStyle) => void; copy: () => void; saveFile: () => void; remove: () => void;
 }) {
   const sticker = pin.photoStyle === 'sticker';
   const [editing, setEditing] = useState<PinAdjustment | null>(null);
@@ -70,8 +70,9 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
     <button type="button" role="menuitem" onClick={() => { toggleLock(); close(); }}>
       <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : pin.panel && pin.panel.type !== 'today-tasks' ? '锁定位置和角度' : '锁定位置、角度和大小'}
     </button>
-    {!pin.panel && !pin.collage && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
-    <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.markStyle ? (isStamp(pin.markStyle) ? '移除印章' : '移除题签') : sticker ? '移除贴纸' : pin.preview ? '移除照片' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
+    {pin.fileName && <button type="button" role="menuitem" onClick={() => { close(); saveFile(); }}><Icon name="download" size={14}/>保存原文件…</button>}
+    {!pin.panel && !pin.collage && (!pin.fileName || pin.preview) && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
+    <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.markStyle ? (isStamp(pin.markStyle) ? '移除印章' : '移除题签') : sticker ? '移除贴纸' : pin.preview ? '移除照片' : pin.fileName ? '移除文件' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
   </WallPopover>;
 }
 

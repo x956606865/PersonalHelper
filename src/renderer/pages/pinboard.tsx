@@ -24,9 +24,9 @@ type WallClipboard = {
   paste(wallId: number, data?: DataTransfer | null): Promise<WallPin | null | false>;
   copy(id: number, image: boolean): Promise<void | false>;
 };
-export function PinboardPage({ navigate, clipboard = api.pinboard }: { navigate: Navigate; clipboard?: WallClipboard }) {
+export function PinboardPage({ navigate, clipboard = api.pinboard, initialWallId }: { navigate: Navigate; initialWallId?: number; clipboard?: WallClipboard }) {
   const [walls, setWalls] = useState<Wall[]>([]);
-  const [selected, setSelected] = useState(() => Number(localStorage.getItem('reipanel.pinboard.active')));
+  const [selected, setSelected] = useState(() => initialWallId ?? Number(localStorage.getItem('reipanel.pinboard.active')));
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   async function load() {
@@ -38,12 +38,15 @@ export function PinboardPage({ navigate, clipboard = api.pinboard }: { navigate:
     setSelected(id);
     localStorage.setItem('reipanel.pinboard.active', String(id));
   }
+  if (walls.length && initialWallId === selected && !walls.some(w => w.id === selected)) {
+    return <main className="page"><h1 className="page-title">找不到这面墙</h1><button className="btn btn-secondary" onClick={() => select(walls[0]!.id)}>查看其他墙</button></main>;
+  }
   const active = walls.find(wall => wall.id === selected) ?? walls[0];
   if (!active) return <main className="page"><h1 className="page-title">便利贴墙</h1>
     {failed ? <button className="btn btn-secondary" onClick={load}>读取失败，重新读取</button> : <Spinner />}
   </main>;
   return <>
-    <WallPage clipboard={clipboard} navigate={navigate} key={active.id} wallId={active.id}>
+    <WallPage clipboard={clipboard} navigate={navigate} key={active.id} wallId={active.id} wallName={active.name}>
       <WallSwitcher walls={walls} active={active} onSelect={select} onCreate={() => setCreating(true)} />
     </WallPage>
     {creating && <NameDialog title="新建便利贴墙" label="墙名称" confirm="创建" onClose={() => setCreating(false)} onSubmit={async name => {
@@ -81,7 +84,7 @@ function WallSwitcher({ walls, active, onSelect, onCreate }: {
   </div>;
 }
 
-function WallPage({ wallId, children, navigate, clipboard }: { clipboard: WallClipboard; wallId: number; navigate: Navigate; children: ReactNode }) {
+function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboard: WallClipboard; wallId: number; wallName: string; navigate: Navigate; children: ReactNode }) {
   const toast = useToast();
   const [pins, setPins] = useState<WallPin[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -255,7 +258,7 @@ function WallPage({ wallId, children, navigate, clipboard }: { clipboard: WallCl
   const visiblePins = taskFonts ? pins.map(pin => pin.id === taskFonts.id && pin.panel?.type === 'today-tasks'
     ? { ...pin, panel: { ...pin.panel, typography: taskFonts.typography } } : pin) : pins;
   return <main className="page pin-wall" aria-label="便利贴墙">
-    <PinboardCanvas onChooseFont={() => setFontTarget('default')} pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+    <PinboardCanvas wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);
@@ -265,7 +268,7 @@ function WallPage({ wallId, children, navigate, clipboard }: { clipboard: WallCl
       else setStickersOpen(true);
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
-        : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
+        : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>拖入文件，或右键空白处添加。</p></div> :
         <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={pin => {
           if (pin.panel?.type === 'today-tasks') setTaskFonts({ id: pin.id, typography: pin.panel.typography ?? {} });
           else setFontTarget(pin);

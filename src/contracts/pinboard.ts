@@ -58,7 +58,7 @@ export const wallMarkSchema = z.discriminatedUnion('style', [
   z.strictObject({ style: z.enum(['torn', 'embossed']), text: shortText }), dateStampSchema, phraseStampSchema,
 ]);
 export type WallMark = z.infer<typeof wallMarkSchema>;
-export type WallPin = { filmSourceOnly: boolean; collage: Collage | null; pocketId: number | null; stationery: Stationery; markStyle: WallMark['style'] | null; photoStamp: Stamp | null; textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export type WallPin = { fileName: string | null; fileSize: number | null; filmSourceOnly: boolean; collage: Collage | null; pocketId: number | null; stationery: Stationery; markStyle: WallMark['style'] | null; photoStamp: Stamp | null; textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
 export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
 export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
@@ -77,6 +77,8 @@ export type WallLink = z.infer<typeof wallLinkSchema>;
 export const wallContentChanged = 'pinboard:content-changed';
 
 export interface PinboardClient {
+  addFile(wallId: number, name: string, bytes: ArrayBuffer, position: PinPosition | null): Promise<WallPin>;
+  saveFile(id: number, name: string): Promise<boolean>;
   subscribe(listener: (wallId: number) => void): () => void;
   addCollage(wallId: number, collage: Collage): Promise<WallPin>;
   editFilm(id: number, film: Film): Promise<void>;
@@ -118,6 +120,7 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  addFile: 'pinboard:add-file', saveFile: 'pinboard:save-file',
   addCollage: 'pinboard:add-collage', editFilm: 'pinboard:edit-film', setPocket: 'pinboard:set-pocket',
   addCutout: 'pinboard:add-cutout', cutouts: 'pinboard:cutouts',
   originalPhoto: 'pinboard:original-photo', rememberTasks: 'pinboard:remember-tasks', clearRows: 'pinboard:clear-rows',

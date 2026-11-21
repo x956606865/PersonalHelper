@@ -2,7 +2,7 @@ import type { Pinboard } from './pinboard';
 import type { pinboardChannels } from '../contracts/pinboard';
 
 // Native clipboard and screen capture have separate browser implementations.
-export type BoardOperation = Exclude<keyof typeof pinboardChannels, 'exportView'>;
+export type BoardOperation = Exclude<keyof typeof pinboardChannels, 'exportView' | 'addFile' | 'saveFile'>;
 export const boardArity = {
   walls: 0, createWall: 1, background: 1, setBackground: 2, list: 1,
   paste: 1, copy: 1, addText: 2, remove: 1, move: 3,

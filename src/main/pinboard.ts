@@ -1,9 +1,11 @@
+import { ATTACHMENT_MAX_BYTES, attachmentNameSchema } from '../contracts/task-notes';
+import { detectAttachmentMediaType } from '../core/attachment-content';
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
 import { collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
+const fields = 'file_name AS fileName, length(file_bytes) AS fileSize, film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -75,6 +77,9 @@ export class Pinboard {
             CREATE TABLE cutouts (png TEXT NOT NULL UNIQUE);
             PRAGMA user_version = 13;`);
         }
+        if (db.pragma('user_version', { simple: true }) === 13) {
+          db.exec('ALTER TABLE pins ADD COLUMN file_name TEXT; ALTER TABLE pins ADD COLUMN file_bytes BLOB; PRAGMA user_version = 14;');
+        }
       })();
       this.database = db;
     }
@@ -110,9 +115,9 @@ export class Pinboard {
   }
 
   originalPhoto(id: number): string {
-    const row = this.db.prepare<[number], { png: Buffer }>("SELECT png FROM pins WHERE id = ? AND png IS NOT NULL AND photo_style != 'sticker'").get(id);
+    const row = this.db.prepare<[number], { png: Buffer }>("SELECT COALESCE(png,file_bytes) AS png FROM pins WHERE id = ? AND preview IS NOT NULL AND photo_style != 'sticker'").get(id);
     if (!row) throw new Error('找不到照片原图');
-    return 'data:image/png;base64,' + row.png.toString('base64');
+    return 'data:' + detectAttachmentMediaType(row.png) + ';base64,' + row.png.toString('base64');
   }
 
   rememberTasks(panelId: number, input: unknown): WallTaskRow[] {
@@ -196,12 +201,12 @@ export class Pinboard {
 
   setPhotoStamp(id: number, input: unknown) {
     const stamp = stampSchema.nullable().parse(input);
-    if (!this.db.prepare("UPDATE pins SET photo_stamp = ? WHERE id = ? AND png IS NOT NULL AND photo_style != 'sticker'")
+    if (!this.db.prepare("UPDATE pins SET photo_stamp = ? WHERE id = ? AND preview IS NOT NULL AND photo_style != 'sticker'")
       .run(stamp ? JSON.stringify(stamp) : null, id).changes) throw new Error('找不到这张照片');
   }
 
   private checkFrames(wallId: number, film: Film) {
-    const photo = this.db.prepare("SELECT 1 FROM pins WHERE wall_id = ? AND id = ? AND png IS NOT NULL AND photo_style != 'sticker'");
+    const photo = this.db.prepare("SELECT 1 FROM pins WHERE wall_id = ? AND id = ? AND preview IS NOT NULL AND photo_style != 'sticker'");
     if (film.frames.length < 3 || new Set(film.frames.map(frame => frame.photoId)).size !== film.frames.length ||
       film.frames.some(frame => !photo.get(wallId, frame.photoId))) throw new Error('请选择本墙的三至五张不同照片');
   }
@@ -258,16 +263,40 @@ export class Pinboard {
     const angle = Math.random() < 0.5 ? -tilt : tilt;
     const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style, mark_style, collage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle, markStyle, collage && JSON.stringify(collage));
-    return { filmSourceOnly: false, collage, pocketId: null, id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
+    return { fileName: null, fileSize: null, filmSourceOnly: false, collage, pocketId: null, id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
+  }
+
+  addFile(wallId: number, name: unknown, bytes: Buffer, position: unknown): WallPin {
+    const fileName = attachmentNameSchema.parse(name);
+    if (/[\\:\x00-\x1f]/.test(fileName) || fileName === '.' || fileName === '..') throw new Error('文件名不可用');
+    if (bytes.length > ATTACHMENT_MAX_BYTES) throw new Error('单个文件不能超过 100 MiB');
+    const point = z.object({x:z.number(), y:z.number()}).nullable().parse(position);
+    const image = detectAttachmentMediaType(bytes).startsWith('image/') ? nativeImage.createFromBuffer(bytes) : null;
+    const preview = image && !image.isEmpty() ? this.thumbnail(image) : null;
+    return this.db.transaction(() => {
+      const pin = this.insert(wallId, null, preview, null);
+      this.db.prepare('UPDATE pins SET file_name = ?, file_bytes = ? WHERE id = ?').run(fileName,bytes,pin.id);
+      const layer = point ? this.move(pin.id,point.x,point.y) : pin.layer;
+      return {...pin, ...point, layer, fileName, fileSize:bytes.length};
+    })();
+  }
+
+  fileContent(id: number) {
+    const row = this.db.prepare<[number],{name:string; bytes:Buffer}>('SELECT file_name AS name, file_bytes AS bytes FROM pins WHERE id = ? AND file_name IS NOT NULL').get(id);
+    if (!row) throw new Error('找不到文件');
+    return row;
+  }
+
+  private thumbnail(image: Electron.NativeImage) {
+    const { width, height } = image.getSize();
+    const scale = Math.min(1, 500 / Math.max(width, height));
+    return image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }).toDataURL();
   }
 
   addPhoto(wallId: number, bytes: Buffer, type: string) {
     const image = nativeImage.createFromBuffer(bytes);
     if (image.isEmpty()) throw new Error('无法读取剪贴板图片');
-    const { width, height } = image.getSize();
-    const scale = Math.min(1, 500 / Math.max(width, height));
-    const preview = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
-    return this.insert(wallId, null, preview.toDataURL(), type === 'image/png' ? bytes : image.toPNG());
+    return this.insert(wallId, null, this.thumbnail(image), type === 'image/png' ? bytes : image.toPNG());
   }
 
   async paste(wallId: number) {
@@ -346,8 +375,9 @@ export class Pinboard {
 
   content(id: number) {
     if (!Number.isSafeInteger(id)) throw new Error('无效的便利贴');
-    const pin = this.db.prepare<[number], { text: string | null; png: Buffer | null }>('SELECT text, png FROM pins WHERE id = ?').get(id);
+    const pin = this.db.prepare<[number], { text: string | null; png: Buffer | null }>('SELECT text, COALESCE(png, CASE WHEN preview IS NOT NULL THEN file_bytes END) AS png FROM pins WHERE id = ?').get(id);
     if (!pin) throw new Error('找不到这张便利贴');
+    if (pin.png && detectAttachmentMediaType(pin.png) !== 'image/png') pin.png = nativeImage.createFromBuffer(pin.png).toPNG();
     return pin;
   }
 

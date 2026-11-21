@@ -1,6 +1,8 @@
+import { ATTACHMENT_MAX_BYTES } from '../../contracts/task-notes';
+import { PhoneShare } from './pinboard-phone';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { PinPosition, WallBackground } from '../../contracts/pinboard';
+import type { PinPosition, WallBackground, WallPin } from '../../contracts/pinboard';
 import { api } from '../lib/bridge';
 import { useToast } from '../components/ui';
 import { PinboardMinimap } from './pinboard-minimap';
@@ -20,8 +22,8 @@ const creationActions = [
   { kind: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
-export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, onAdd, onChooseFont }: {
-  wallId: number; pinCount: number; children: ReactNode; switcher: ReactNode; loaded: boolean;
+export function PinboardCanvas({ wallId, wallName, onImported, pinCount, children, switcher, loaded, onAdd, onChooseFont }: {
+  wallId: number; wallName: string; onImported: (pin: WallPin) => void; pinCount: number; children: ReactNode; switcher: ReactNode; loaded: boolean;
   onChooseFont: () => void;
   onAdd: (kind: typeof creationActions[number]['kind'], point: PinPosition) => void;
 }) {
@@ -40,14 +42,46 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
   const [menu, setMenu] = useState<{ x: number; y: number; point: PinPosition } | null>(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const {view, setView, viewport, dragging, gestures, zoomBy} = useWallViewport(wallId, dismissMenu);
-  function openMenu(x: number, y: number) {
+  const [sharing,setSharing] = useState(false);
+  const [dragFiles,setDragFiles] = useState(false);
+  const [uploading,setUploading] = useState(0);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const photoPicker = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const pickerPoint = useRef<PinPosition | null>(null);
+
+  async function importFiles(files: File[], at: PinPosition | null) {
+    if (!files.length) return;
+    setUploading(n => n + files.length);
+    let imported = 0;
+    for (const file of files) {
+      try {
+        if (file.size > ATTACHMENT_MAX_BYTES) throw new Error('单个文件不能超过 100 MiB');
+        const position = at && {x:at.x + imported * 24, y:at.y + imported * 24};
+        onImported(await api.pinboard.addFile(wallId,file.name,await file.arrayBuffer(),position));
+        imported++;
+      } catch (error) { toast('error',file.name + '：' + (error instanceof Error ? error.message : '文件读取失败')); }
+      finally { setUploading(n => n - 1); }
+    }
+    if (imported) toast('success','已钉上 ' + imported + ' 个文件');
+  }
+  function selected(input: HTMLInputElement, at: PinPosition | null) {
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    const surface = viewport.current!;
+    const center = {x:(surface.clientWidth / 2 - view.x) / view.scale - 112,
+      y:(surface.clientHeight / 2 - view.y) / view.scale - 120};
+    void importFiles(files, at ?? center);
+  }
+  function worldPoint(x: number, y: number) {
     const el = viewport.current!;
     const rect = el.getBoundingClientRect();
-    setMenu({ x, y, point: {
+    return {
       x: (x - rect.left - el.clientLeft - view.x) / view.scale,
       y: (y - rect.top - el.clientTop - view.y) / view.scale,
-    } });
+    };
   }
+  function openMenu(x: number, y: number) { setMenu({x,y,point:worldPoint(x,y)}); }
   const [exporting, setExporting] = useState(false);
   async function exportView() {
     setExporting(true);
@@ -76,6 +110,7 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
           onAdd(action.kind, { x: (surface.clientWidth / 2 - view.x) / view.scale - 100,
             y: (surface.clientHeight / 2 - view.y) / view.scale - 65 });
         }}><Icon name={action.icon} size={14} /><span>{action.label}</span></button>)}
+    <button className="btn btn-xs btn-ghost wall-phone-share" aria-label="手机投放" title="手机投放" onClick={() => setSharing(true)}><Icon name="qr" size={14}/><span>手机投放</span></button>
     <div className="wall-zoom" role="group" aria-label="墙面缩放">
       <button type="button" title="缩小墙面" aria-label="缩小墙面" disabled={view.scale <= minScale} onClick={() => zoomBy(0.8)}>−</button>
       <button type="button" className="pin-reset" title="复位墙面视图" aria-label="复位墙面视图" onClick={() => setView(origin)}>{Math.round(view.scale * 100)}%</button>
@@ -85,6 +120,20 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
   </header><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
     style={material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
       { backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${tile * view.scale}px ${tile * view.scale}px` }}
+    data-file-drag={dragFiles || undefined}
+    onDragOver={event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDragFiles(true);
+    }}
+    onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragFiles(false); }}
+    onDrop={event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault(); setDragFiles(false);
+      const files = Array.from(event.dataTransfer.items).filter(item => !item.webkitGetAsEntry?.()?.isDirectory)
+        .map(item => item.getAsFile()).filter((file): file is File => !!file);
+      if (event.dataTransfer.items.length && !files.length) { toast('info','请拖入文件'); return; }
+      void importFiles(event.dataTransfer.items.length ? files : Array.from(event.dataTransfer.files),worldPoint(event.clientX,event.clientY));
+    }}
     onContextMenu={event => {
       if (event.defaultPrevented || (event.target as Element).closest('.wall-note, .wall-switcher, .photo-menu, .pin-map, button, input, textarea')) return;
       event.preventDefault();
@@ -99,16 +148,26 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
     {...gestures}>
     <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}><WallLinks wallId={wallId} pinCount={pinCount}>{children}</WallLinks></div>
     {switcher}
+    <input hidden type="file" multiple ref={filePicker} aria-label="选择要钉上的文件" onChange={e => selected(e.currentTarget,pickerPoint.current)}/>
+    <input hidden type="file" accept="image/*" multiple ref={photoPicker} aria-label="从相册选照片" onChange={e => selected(e.currentTarget,null)}/>
+    <input hidden type="file" accept="image/*" capture="environment" ref={camera} aria-label="拍照投放" onChange={e => selected(e.currentTarget,null)}/>
+    <div className="wall-phone-actions">
+      <button className="btn btn-secondary" onClick={() => camera.current?.click()}><Icon name="camera" size={16}/>拍照</button>
+      <button className="btn btn-secondary" onClick={() => photoPicker.current?.click()}><Icon name="image" size={16}/>选照片</button>
+    </div>
+    {uploading > 0 && <span className="wall-import-status" role="status">正在钉上文件 · {uploading}</span>}
     <PinboardMinimap world={world} surface={viewport} view={view} onView={setView} />
     {menu && <WallPopover x={menu.x} y={menu.y} label="墙面操作" close={() => setMenu(null)}>
       {creationActions.map(action => <button type="button" role="menuitem" key={action.kind} disabled={!loaded}
         onClick={() => { setMenu(null); onAdd(action.kind, menu.point); }}><Icon name={action.icon} size={14} />{action.label}</button>)}
+      <button type="button" role="menuitem" onClick={() => { pickerPoint.current = menu.point; setMenu(null); filePicker.current?.click(); }}><Icon name="paperclip" size={14}/>钉上文件…</button>
       <hr />
       <button type="button" role="menuitem" onClick={() => { setMenu(null); setChoosing(true); }}><Icon name="image" size={14} />墙面背景</button>
       <button type="button" role="menuitem" onClick={() => { setMenu(null); onChooseFont(); }}><Icon name="type" size={14} />默认文字贴字体…</button>
       <button type="button" role="menuitem" disabled={exporting} onClick={() => { setMenu(null); void exportView(); }}><Icon name="download" size={14} />导出当前视图</button>
     </WallPopover>}
   </section>
+    {sharing && <PhoneShare wallId={wallId} wallName={wallName} close={() => setSharing(false)}/>}
     {choosing && <BackgroundDialog initial={background} onClose={() => setChoosing(false)} onSave={async value => {
       await api.pinboard.setBackground(wallId, value);
       setBackground(value);

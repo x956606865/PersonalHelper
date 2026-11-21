@@ -587,6 +587,24 @@ if (!app.requestSingleInstanceLock()) {
       }
       throw new Error('无效的剪贴板操作');
     });
+    ipcMain.handle(pinboardChannels.addFile, (event,...args: unknown[]) => {
+      verifySender(event,args,4);
+      const [wallId,name,bytes,position] = args;
+      if (typeof wallId !== 'number' || !(bytes instanceof ArrayBuffer)) throw new Error('文件不可用');
+      const pin = pinboard.addFile(wallId,name,Buffer.from(bytes),position);
+      web?.boardChanged();
+      for (const window of mainWindows()) if (trusted(window) && window.webContents !== event.sender) window.webContents.send(wallContentChanged,wallId);
+      return pin;
+    });
+    ipcMain.handle(pinboardChannels.saveFile, async (event,...args: unknown[]) => {
+      const window = verifySender(event,args,1);
+      if (typeof args[0] !== 'number') throw new Error('文件不可用');
+      const file = pinboard.fileContent(args[0]);
+      const save = await dialog.showSaveDialog(window,{title:'另存原文件',defaultPath:file.name,properties:['showOverwriteConfirmation']});
+      if (save.canceled || !save.filePath) return false;
+      await writeFile(save.filePath,file.bytes);
+      return true;
+    });
     ipcMain.handle(pinboardChannels.exportView, (event, ...args: unknown[]) =>
       exportPinboardView(verifySender(event, args, 1), args[0]));
     for (const operation of boardOperations) {

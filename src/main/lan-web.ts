@@ -1,3 +1,4 @@
+import { ATTACHMENT_MAX_BYTES } from '../contracts/task-notes';
 import { boardOperations, changesBoard, runBoardOperation } from './pinboard-operations';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -151,6 +152,33 @@ export class LanWeb {
       this.boardStreams.set(res,client);
       res.once('close', () => this.boardStreams.delete(res));
       res.write(': connected\n\n'); return;
+    }
+    const file = /^\/api\/board\/files\/(\d+)$/.exec(pathname);
+    if (file && req.method === 'GET') {
+      try {
+        const {name,bytes} = this.board.fileContent(Number(file[1]));
+        res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''" + encodeURIComponent(name)}).end(bytes);
+      } catch { res.writeHead(404).end(); }
+      return;
+    }
+    if (file && req.method === 'POST' && req.headers['content-type'] === 'application/octet-stream') {
+      if (Number(req.headers['content-length']) > ATTACHMENT_MAX_BYTES) { res.writeHead(413).end(); return; }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > ATTACHMENT_MAX_BYTES) { res.writeHead(413).end(); return; }
+        chunks.push(chunk);
+      }
+      const wallId = Number(file[1]);
+      try {
+        const position = searchParams.has('x') && searchParams.has('y') ? {x:Number(searchParams.get('x')),y:Number(searchParams.get('y'))} : null;
+        const pin = this.board.addFile(wallId,searchParams.get('name'),Buffer.concat(chunks,size),position);
+        this.wallChanged(wallId); this.boardChanged(client); json(pin);
+      } catch (error) {
+        res.writeHead(422,{'Content-Type':'text/plain; charset=utf-8'}).end(error instanceof Error ? error.message : '文件保存失败');
+      }
+      return;
     }
     const content = /^\/api\/board\/content\/(\d+)$/.exec(pathname);
     if (req.method === 'GET' && content) {

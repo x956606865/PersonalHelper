@@ -95,12 +95,12 @@ export function CollageFace({ pin, pins, preview, canPreview, edit, pick, releas
   return <div className="pocket-wrap" data-open={open || undefined}>
     <button className="pocket-cover" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? '合上收纳袋' : '展开收纳袋'}>
       <span className="pocket-peeks">{contents.slice(0,3).map((p,i) => <span key={p.id} style={{'--i':i} as CSSProperties}>
-        {p.preview ? <img src={p.preview} alt="" draggable={false} /> : p.text}</span>)}</span>
+        {p.preview ? <img src={p.preview} alt="" draggable={false} /> : p.fileName ?? p.text}</span>)}</span>
       <span className="pocket-front"><span>{contents.length ? contents.length + ' 件' : '拖入照片或纸贴'}</span></span>
     </button>
     {open && !!contents.length && <div className="pocket-spread">{contents.map(p => <div key={p.id}>
       {isPhoto(p) ? <button className="pocket-item" aria-label="预览袋内照片" onClick={() => preview(p.id)}><img src={p.preview!} alt="" /></button>
-        : <span className="pocket-item">{p.preview ? <img src={p.preview} alt="贴纸" /> : p.text}</span>}
+        : <span className="pocket-item">{p.preview ? <img src={p.preview} alt="贴纸" /> : p.fileName ?? p.text}</span>}
       <button className="pocket-release" onClick={() => release(p.id)}>取出</button></div>)}</div>}
   </div>;
 }

@@ -55,13 +55,13 @@ function WebClipboard() {
   return <><SharedClipboardTool client={webClipboard} copy={entry => copy(entry.kind, request('history/'+entry.id))} hostLabel="工作台主机"/>{dialog}</>;
 }
 
-function WebBoard() {
+function WebBoard({initialWallId}: {initialWallId?:number}) {
   const toast = useToast();
   const {copy, dialog} = useBrowserCopy();
   type Paste = {wallId:number; resolve:(value:WallPin | null | false | PromiseLike<WallPin | null>) => void};
   const [prompt,setPrompt] = useState<Paste | null>(null);
   const close = () => { prompt?.resolve(false); setPrompt(null); };
-  return <><PinboardPage navigate={() => toast('info','请在桌面工作台中打开此页面')} clipboard={{
+  return <><PinboardPage initialWallId={initialWallId} navigate={() => toast('info','请在桌面工作台中打开此页面')} clipboard={{
     copy: (id,image) => copy(image ? 'png' : 'text',request('board/content/'+id)),
     paste: async (wallId,data) => {
       if (data) return pasteData(wallId,data);
@@ -80,10 +80,13 @@ function WebBoard() {
   </>;
 }
 
+const requestedWall = new URLSearchParams(location.search).get('wall');
+const initialWallId = requestedWall && /^\d+$/.test(requestedWall) ? Number(requestedWall) : undefined;
+
 function App() {
   const [connected,setConnected] = useState<boolean | null>(null);
   const [code,setCode] = useState(''), [error,setError] = useState(''), [busy,setBusy] = useState(false);
-  const [view,setView] = useState<'history'|'wall'>('history');
+  const [view,setView] = useState<'history'|'wall'>(initialWallId ? 'wall' : 'history');
   useEffect(() => {
     let active = true;
     const expired = () => { setConnected(false); setCode(''); setError('请输入当前工作台的访问码'); };
@@ -104,6 +107,6 @@ function App() {
     }}><h1>连接工作台</h1><label htmlFor="access">访问码</label><input className="input" id="access" autoFocus autoComplete="off" spellCheck={false}
       value={code} required onChange={e => setCode(e.target.value)} /><p className="caption muted">在桌面端「设置 → 局域网网页版」中查看访问码。</p>
       {error && <p role="alert">{error}</p>}<button disabled={busy || !code.trim()} className="btn btn-primary">连接</button></form></main>
-    : <main className="web-content">{view === 'history' ? <WebClipboard /> : <WebBoard />}</main>}</>;
+    : <main className="web-content">{view === 'history' ? <WebClipboard /> : <WebBoard initialWallId={initialWallId}/>}</main>}</>;
 }
 createRoot(document.getElementById('root')!).render(<ToastHost><App /></ToastHost>);

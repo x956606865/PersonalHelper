@@ -21,12 +21,16 @@ async function exportView({width, height}: ViewRect) {
   if (!surface) return false;
   const blob = await toBlob(surface, {width, height, skipFonts:true});
   if (!blob) throw new Error('生成图片失败');
+  download(blob,'便利贴墙.png');
+  return true;
+}
+
+function download(blob: Blob, name: string) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = '便利贴墙.png';
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  return true;
 }
 
 function panel<T>(operation: string) {
@@ -35,6 +39,7 @@ function panel<T>(operation: string) {
 
 type Changes = {subscribe: typeof subscribe};
 type WallApi = Pick<Bridge,'pinboard'> & {
+  lanWeb: Pick<Bridge['lanWeb'],'access'>;
   schedule: Pick<Bridge['schedule'],'today'> & Changes;
   tasks: Pick<Bridge['tasks'],'get' | 'create' | 'setCompleted'>;
   projects: Pick<Bridge['projects'],'list' | 'get'> & Changes;
@@ -42,7 +47,19 @@ type WallApi = Pick<Bridge,'pinboard'> & {
   localTools: Pick<Bridge['localTools'],'listPorts'>;
 };
 export const api: WallApi = {
-  pinboard: { ...createPinboardClient(rpc, listener => subscribe(() => listener(0))), exportView },
+  lanWeb: { access: async () => ({urls:[location.origin],code:null,error:null}) },
+  pinboard: {
+    ...createPinboardClient(rpc, listener => subscribe(() => listener(0))), exportView,
+    async addFile(wallId,name,bytes,position) {
+      const params = new URLSearchParams({client,name});
+      if (position) { params.set('x',String(position.x)); params.set('y',String(position.y)); }
+      return (await request('board/files/'+wallId+'?'+params,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:bytes})).json();
+    },
+    async saveFile(id,name) {
+      download(await (await request('board/files/'+id)).blob(), name);
+      return true;
+    },
+  },
   schedule: { today:panel('schedule.today'), subscribe },
   tasks: { get:panel('get'), create:panel('create'), setCompleted:panel('setCompleted') },
   projects: { list:panel('projects.list'), get:panel('projects.get'), subscribe },

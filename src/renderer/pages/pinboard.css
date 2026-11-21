@@ -216,3 +216,20 @@ body:has(.pin-surface[data-exporting]) :is(.toasts, .dialog-backdrop.leaving) { 
 .task-font-size output { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .task-font-size input { grid-column: 1 / -1; width: 100%; accent-color: var(--primary); }
 .task-font-dialog .dialog-foot > :first-child { margin-right: auto; }
+
+.wall-file {display:flex;align-items:center;gap:10px;min-height:54px}
+.wall-file > svg {flex:none;color:var(--muted-foreground)}
+.wall-file > div {min-width:0;flex:1}
+.wall-file strong {display:block;overflow-wrap:anywhere;font-size:14px}
+.wall-file small {display:block;margin-top:4px;color:var(--muted-foreground)}
+.wall-phone-qr {display:grid;justify-items:center;gap:10px}
+.wall-phone-qr img {width:210px;height:210px;image-rendering:pixelated}
+.wall-phone-qr code {font-size:12px;user-select:all}
+.pin-surface[data-file-drag] {outline:3px dashed var(--primary);outline-offset:-5px}
+.wall-phone-actions {display:none}
+.wall-import-status {position:absolute;bottom:15px;left:50%;transform:translateX(-50%);padding:6px 12px;border-radius:16px;background:var(--card);color:var(--foreground);font-size:12px;z-index:3}
+@media (max-width:660px), (pointer:coarse) {
+  .web-workspace .wall-phone-actions {position:absolute;left:12px;bottom:max(12px,env(safe-area-inset-bottom));display:flex;gap:4px;z-index:2}
+  .web-workspace .wall-phone-share {display:none}
+}
+.pin-surface[data-exporting] :is(.wall-phone-actions,.wall-import-status,.wall-file button) {visibility:hidden}
