@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { api } from '../lib/bridge';
+import { useEffect, useRef, useState } from 'react';
 import { Dialog, useToast } from '../components/ui';
 import { Icon } from '../components/icon';
 import type { MarkKind } from './pinboard-stationery';
@@ -20,6 +21,8 @@ export function StickerDialog({ onAdd, onChooseMark, onClose }: { onChooseMark: 
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  const [cutouts, setCutouts] = useState<string[]>([]);
+  useEffect(() => { void api.pinboard.cutouts().then(setCutouts, () => toast('error','收藏的贴纸读取失败')); }, [toast]);
   async function add(source: string | File) {
     setBusy(true);
     try {
@@ -34,6 +37,8 @@ export function StickerDialog({ onAdd, onChooseMark, onClose }: { onChooseMark: 
   </>}>
     <div className="sticker-picker">{journalStickers.map(({ name, png }) =>
       <button type="button" disabled={busy} key={name} onClick={() => add(png)}><img src={png} alt="" />{name}</button>)}</div>
+    {cutouts.length > 0 && <fieldset className="collage-field"><legend>我的剪贴</legend><div className="sticker-picker">{cutouts.map((png,i) =>
+      <button key={i} type="button" disabled={busy} aria-label={'添加收藏贴纸 ' + (i+1)} onClick={() => add(png)}><img src={png} alt="" /></button>)}</div></fieldset>}
     <div className="sticker-tools">
       <button className="btn btn-secondary" disabled={busy} onClick={() => onChooseMark('label')}><Icon name="type" size={16} />题签纸条…</button>
       <button className="btn btn-secondary" disabled={busy} onClick={() => onChooseMark('stamp')}><Icon name="stamp" size={16} />手账印章…</button>

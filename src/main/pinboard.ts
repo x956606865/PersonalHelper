@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
+const fields = 'film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -68,6 +68,13 @@ export class Pinboard {
           db.exec(`ALTER TABLE pins ADD COLUMN stationery TEXT; ALTER TABLE pins ADD COLUMN mark_style TEXT;
             ALTER TABLE pins ADD COLUMN photo_stamp TEXT; PRAGMA user_version = 12;`);
         }
+        if (db.pragma('user_version', { simple: true }) === 12) {
+          db.exec(`ALTER TABLE pins ADD COLUMN collage TEXT;
+            ALTER TABLE pins ADD COLUMN film_source_only INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE pins ADD COLUMN pocket_id INTEGER REFERENCES pins(id) ON DELETE SET NULL;
+            CREATE TABLE cutouts (png TEXT NOT NULL UNIQUE);
+            PRAGMA user_version = 13;`);
+        }
       })();
       this.database = db;
     }
@@ -97,8 +104,8 @@ export class Pinboard {
   }
 
   list(wallId: number): WallPin[] {
-    return this.db.prepare<[number], Omit<WallPin, 'panel' | 'locked' | 'stationery' | 'photoStamp'> & { locked: number; panel: string | null; stationery: string | null; photoStamp: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
-      .map(row => ({ ...row, stationery: row.stationery ? stationerySchema.parse(JSON.parse(row.stationery)) : defaultStationery,
+    return this.db.prepare<[number], Omit<WallPin, 'filmSourceOnly' | 'collage' | 'panel' | 'locked' | 'stationery' | 'photoStamp'> & { filmSourceOnly: number; collage: string | null; locked: number; panel: string | null; stationery: string | null; photoStamp: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
+      .map(row => ({ ...row, filmSourceOnly: Boolean(row.filmSourceOnly), collage: row.collage ? collageSchema.parse(JSON.parse(row.collage)) : null, stationery: row.stationery ? stationerySchema.parse(JSON.parse(row.stationery)) : defaultStationery,
         photoStamp: row.photoStamp ? stampSchema.parse(JSON.parse(row.photoStamp)) : null, locked: Boolean(row.locked), panel: row.panel ? wallPanelSchema.parse(JSON.parse(row.panel)) : null }));
   }
 
@@ -177,7 +184,7 @@ export class Pinboard {
 
   setStationery(id: number, input: unknown) {
     const style = stationerySchema.parse(input);
-    const updated = this.db.prepare(`UPDATE pins SET stationery = ? WHERE id = ? AND mark_style IS NULL
+    const updated = this.db.prepare(`UPDATE pins SET stationery = ? WHERE id = ?
       AND (text IS NOT NULL OR (preview IS NOT NULL AND photo_style != 'sticker' AND ? = 'auto' AND ? = 'plain'))`)
       .run(JSON.stringify(style), id, style.color, style.pattern);
     if (!updated.changes) throw new Error('这张贴不支持该外观');
@@ -189,6 +196,50 @@ export class Pinboard {
       .run(stamp ? JSON.stringify(stamp) : null, id).changes) throw new Error('找不到这张照片');
   }
 
+  private checkFrames(wallId: number, film: Film) {
+    const photo = this.db.prepare("SELECT 1 FROM pins WHERE wall_id = ? AND id = ? AND png IS NOT NULL AND photo_style != 'sticker'");
+    if (film.frames.length < 3 || new Set(film.frames.map(frame => frame.photoId)).size !== film.frames.length ||
+      film.frames.some(frame => !photo.get(wallId, frame.photoId))) throw new Error('请选择本墙的三至五张不同照片');
+  }
+
+  addCollage(wallId: number, input: unknown) {
+    const collage = collageSchema.parse(input);
+    if (collage.kind === 'film') this.checkFrames(wallId, collage);
+    return this.insert(wallId, null, null, null, null, 'print', null, collage);
+  }
+
+  editFilm(id: number, input: unknown) {
+    const film = filmSchema.parse(input);
+    const row = this.db.prepare<[number], { wall_id: number }>("SELECT wall_id FROM pins WHERE id = ? AND json_extract(collage,'$.kind') = 'film'").get(id);
+    if (!row) throw new Error('找不到胶片条');
+    this.checkFrames(row.wall_id, film);
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE pins SET collage = ? WHERE id = ?').run(JSON.stringify(film), id);
+      this.pruneFilmSources(row.wall_id);
+    })();
+  }
+
+  setPocket(id: number, input: unknown) {
+    const pocketId = z.number().int().positive().nullable().parse(input);
+    const result = this.db.prepare(`UPDATE pins SET pocket_id = @pocketId WHERE id = @id AND locked = 0
+      AND collage IS NULL AND panel IS NULL AND (@pocketId IS NULL OR EXISTS
+        (SELECT 1 FROM pins bag WHERE bag.id = @pocketId AND bag.wall_id = pins.wall_id AND json_extract(bag.collage,'$.kind') = 'pocket'))`).run({ pocketId, id });
+    if (!result.changes) throw new Error('无法收纳这张贴');
+  }
+
+  addCutout(wallId: number, input: unknown) {
+    const {png, collect} = z.strictObject({png: z.string(), collect: z.boolean()}).parse(input);
+    return this.db.transaction(() => {
+      const pin = this.addSticker(wallId, png);
+      if (collect) this.db.prepare('INSERT OR IGNORE INTO cutouts (png) VALUES (?)').run(png);
+      return pin;
+    })();
+  }
+
+  cutouts() {
+    return this.db.prepare<[], {png: string}>('SELECT png FROM cutouts ORDER BY rowid DESC').all().map(row => row.png);
+  }
+
   addSticker(wallId: number, data: unknown): WallPin {
     if (typeof data !== 'string' || data.length > 2_000_000 || !data.startsWith('data:image/png;base64,'))
       throw new Error('无法读取贴纸图片');
@@ -197,13 +248,13 @@ export class Pinboard {
     return this.insert(wallId, null, data, png, null, 'sticker');
   }
 
-  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print', markStyle: WallPin['markStyle'] = null): WallPin {
+  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print', markStyle: WallPin['markStyle'] = null, collage: Collage | null = null): WallPin {
     const created = Date.now();
     const tilt = 1 + Math.floor(Math.random() * 3);
     const angle = Math.random() < 0.5 ? -tilt : tilt;
-    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style, mark_style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle, markStyle);
-    return { id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
+    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style, mark_style, collage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle, markStyle, collage && JSON.stringify(collage));
+    return { filmSourceOnly: false, collage, pocketId: null, id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -287,7 +338,26 @@ export class Pinboard {
 
   remove(id: number) {
     if (!Number.isSafeInteger(id)) throw new Error('无效的便利贴');
-    this.db.prepare('DELETE FROM pins WHERE id = ?').run(id);
+    this.db.transaction(() => {
+      const pin = this.db.prepare<[number], {wall_id: number}>('SELECT wall_id FROM pins WHERE id = ?').get(id);
+      if (!pin) return;
+      const used = this.db.prepare(`SELECT 1 FROM pins AS film, json_each(film.collage, '$.frames') AS frame
+        WHERE film.wall_id = ? AND json_extract(frame.value,'$.photoId') = ? LIMIT 1`).get(pin.wall_id, id);
+      if (used) {
+        // A film still owns the image. Remove the wall item and its connections, keeping its original for the frames.
+        this.db.prepare('DELETE FROM wall_task_links WHERE target_id = ?').run(id);
+        this.db.prepare('UPDATE pins SET film_source_only = 1, pocket_id = NULL WHERE id = ?').run(id);
+      } else {
+        this.db.prepare('DELETE FROM pins WHERE id = ?').run(id);
+      }
+      this.pruneFilmSources(pin.wall_id);
+    })();
+  }
+
+  private pruneFilmSources(wallId: number) {
+    this.db.prepare(`DELETE FROM pins WHERE wall_id = ? AND film_source_only = 1 AND id NOT IN (
+      SELECT json_extract(frame.value,'$.photoId') FROM pins AS film, json_each(film.collage,'$.frames') AS frame WHERE film.wall_id = ?
+    )`).run(wallId, wallId);
   }
 
   close() { this.database?.close(); }

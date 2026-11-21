@@ -5,6 +5,7 @@ import { WallPanelDialog } from './pinboard-panels';
 import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
 import { FontDialog, noteFontFamily, readDefaultFont, defaultFontKey } from './pinboard-fonts';
+import { FilmDialog, ColorDialog } from './pinboard-collage';
 import { PhotoPreview } from './pinboard-photo';
 import { MarkDialog, StationeryDialog, isStamp, type MarkKind } from './pinboard-stationery';
 import { StickerDialog } from './pinboard-stickers';
@@ -16,6 +17,7 @@ import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import './pinboard.css';
 import './pinboard-stationery.css';
+import './pinboard-collage.css';
 
 export function PinboardPage({ navigate }: { navigate: Navigate }) {
   const [walls, setWalls] = useState<Wall[]>([]);
@@ -91,6 +93,21 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   const [draft, setDraft] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
   const [photo, setPhoto] = useState<number | null>(null);
+  const [filmEditor, setFilmEditor] = useState<WallPin | 'new' | null>(null);
+  const [swatch, setSwatch] = useState<string | null>(null);
+  const photoPoint = useRef<PinPosition | null>(null);
+  function previewPhoto(id: number, source: number) {
+    const pin = pins.find(p => p.id === source);
+    const card = document.querySelector<HTMLElement>(`article[data-pin-id="${source}"]`);
+    photoPoint.current = card && pin ? {x:(pin.x ?? card.offsetLeft) + 36, y:(pin.y ?? card.offsetTop) + card.offsetHeight + 14} : null;
+    setPhoto(id);
+  }
+  async function storePin(id: number, pocketId: number | null) {
+    try {
+      await api.pinboard.setPocket(id,pocketId);
+      setPins(previous => previous.map(p => p.id === id ? {...p,pocketId} : p));
+    } catch { toast('error','收纳状态保存失败'); }
+  }
   const [materials, setMaterials] = useState<WallPin | null>(null);
   const [markEditor, setMarkEditor] = useState<{ kind: MarkKind; pin?: WallPin } | null>(null);
   const [stickersOpen, setStickersOpen] = useState(false);
@@ -158,7 +175,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     if (!removing) return;
     try {
       await api.pinboard.remove(removing.id);
-      setPins(previous => previous.filter(pin => pin.id !== removing.id));
+      await load();
       setRemoving(null);
     } catch { toast('error', '便利贴移除失败，请再试一次'); }
   }
@@ -203,10 +220,15 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }
 
   async function decorate(action: DecorAction, pin: WallPin, position: PinPosition) {
+    if (action === 'editFilm') { setFilmEditor(pin); return; }
     if (action === 'appearance') { setMaterials(pin); return; }
     if (action === 'repeatStamp' && pin.markStyle && pin.text) {
       try {
         const copy = await api.pinboard.addMark(wallId, { style: pin.markStyle, text: pin.text });
+        if (pin.stationery.inkColor) {
+          copy.stationery = {...copy.stationery, inkColor:pin.stationery.inkColor};
+          await api.pinboard.setStationery(copy.id,copy.stationery);
+        }
         await addPin(copy, { x: position.x + 20, y: position.y + 40 });
       } catch { toast('error', '印章添加失败'); }
       return;
@@ -224,12 +246,14 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);
+      else if (kind === 'film') setFilmEditor('new');
+      else if (kind === 'pocket') void api.pinboard.addCollage(wallId,{kind:'pocket'}).then(pin => addPin(pin,point)).catch(() => toast('error','收纳袋添加失败'));
       else if (kind === 'panel') setEditingPanel('new');
       else setStickersOpen(true);
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
-        <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={setFontTarget} onPreviewPhoto={setPhoto} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={setFontTarget} onPreviewPhoto={previewPhoto} onPick={setSwatch} onPocket={storePin} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
     {fontTarget && <FontDialog pin={fontTarget === 'default' ? undefined : fontTarget} defaultFont={fontTarget !== 'default' && fontTarget.markStyle === 'embossed' ? 'mono' : defaultFont}
       onClose={() => setFontTarget(null)} onSave={async font => {
@@ -242,7 +266,22 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
           setPins(previous => previous.map(pin => pin.id === fontTarget.id ? { ...pin, textFont: font } : pin));
         }
       }} />}
-    {photo !== null && <PhotoPreview id={photo} close={() => setPhoto(null)} />}
+    {photo !== null && <PhotoPreview id={photo} close={() => setPhoto(null)}
+      onCut={async (png,collect) => addPin(await api.pinboard.addCutout(wallId,{png,collect}), photoPoint.current)}
+      onPalette={async colors => addPin(await api.pinboard.addCollage(wallId,{kind:'palette',colors}),photoPoint.current)} />}
+    {filmEditor && <FilmDialog pins={pins} initial={filmEditor !== 'new' && filmEditor.collage?.kind === 'film' ? filmEditor.collage : undefined}
+      close={() => setFilmEditor(null)} save={async film => {
+        if (filmEditor === 'new') await addPin(await api.pinboard.addCollage(wallId,film),insertionPoint.current);
+        else {
+          await api.pinboard.editFilm(filmEditor.id,film);
+          setPins(previous => previous.map(pin => pin.id === filmEditor.id ? {...pin,collage:film} : pin));
+        }
+      }} />}
+    {swatch && <ColorDialog color={swatch} pins={pins} close={() => setSwatch(null)} apply={async (target,slot) => {
+      const stationery = {...target.stationery,[slot]:swatch};
+      await api.pinboard.setStationery(target.id,stationery);
+      setPins(previous => previous.map(p => p.id === target.id ? {...p,stationery} : p));
+    }} />}
     {materials && <StationeryDialog pin={materials} defaultFont={defaultFont} close={() => setMaterials(null)} save={async stationery => {
       await api.pinboard.setStationery(materials.id, stationery);
       setPins(previous => previous.map(pin => pin.id === materials.id ? { ...pin, stationery } : pin));

@@ -69,6 +69,11 @@ const organization = createOrganizationClients({
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
   pinboard: {
+    addCollage: (wall, value) => ipcRenderer.invoke(pinboardChannels.addCollage, wall, value),
+    editFilm: (id, film) => ipcRenderer.invoke(pinboardChannels.editFilm, id, film),
+    setPocket: (id, pocketId) => ipcRenderer.invoke(pinboardChannels.setPocket, id, pocketId),
+    addCutout: (wall, data) => ipcRenderer.invoke(pinboardChannels.addCutout, wall, data),
+    cutouts: () => ipcRenderer.invoke(pinboardChannels.cutouts),
     originalPhoto: id => ipcRenderer.invoke(pinboardChannels.originalPhoto, id),
     rememberTasks: (id, tasks) => ipcRenderer.invoke(pinboardChannels.rememberTasks, id, tasks),
     clearRows: (id, rows) => ipcRenderer.invoke(pinboardChannels.clearRows, id, rows),

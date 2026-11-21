@@ -25,6 +25,8 @@ const creationActions = [
   { kind: 'text', label: '写便利贴', icon: 'pencil' },
   { kind: 'paste', label: '钉上剪贴板', icon: 'pin' },
   { kind: 'sticker', label: '手账贴纸', icon: 'sticker' },
+  { kind: 'film', label: '制作胶片条…', icon: 'image' },
+  { kind: 'pocket', label: '添加收纳袋', icon: 'sticker' },
   { kind: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 

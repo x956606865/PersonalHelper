@@ -3,6 +3,7 @@ import type { PointerEvent } from 'react';
 import { noteFontFamily } from './pinboard-fonts';
 import type { NoteFont, PhotoStyle, PinPosition, ViewRect, WallPin } from '../../contracts/pinboard';
 import type { Navigate } from '../app';
+import { CollageFace, canStore, colorStyle } from './pinboard-collage';
 import { MarkFace } from './pinboard-stationery';
 import { PinMenu, type DecorAction, type PinAdjustment } from './pinboard-menu';
 import { TextResizeHandle } from './pinboard-text-resize';
@@ -13,10 +14,11 @@ import { Icon } from '../components/icon';
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
 
-export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onPocket, onPick, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
   onDecorate: (action: DecorAction, pin: WallPin, position: PinPosition) => void;
   defaultFont: NoteFont; onChooseFont: (pin: WallPin) => void;
-  onPreviewPhoto: (id: number) => void;
+  onPreviewPhoto: (id: number, source: number) => void;
+  onPocket: (id: number, pocketId: number | null) => void; onPick: (color: string) => void;
   onResizeText: (id: number, rect: ViewRect) => void;
   onSetLock: (id: number, position: PinPosition | null) => void;
   onAdjust: (id: number, property: PinAdjustment, value: number) => Promise<void>;
@@ -33,6 +35,7 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
   const [menu, setMenu] = useState<{ pin: WallPin; card: HTMLElement; x: number; y: number } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  const [hoverPocket, setHoverPocket] = useState<number | null>(null);
   const [preview, setPreview] = useState<Move | null>(null);
 
   // Leave each card in grid flow to preserve its neighbours' slots. A moved card's
@@ -77,14 +80,22 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
     const position = { x: point.x - active.grab.x, y: point.y - active.grab.y };
     const move = { id: active.id, position };
     if (Math.hypot(event.clientX - active.clientStart.x, event.clientY - active.clientStart.y) > 4) movedPointer.current = true;
+    let pocket: number | null = null;
+    const pin = pins.find(p => p.id === active.id);
+    if (movedPointer.current && pin && canStore(pin)) {
+      const bag = document.elementsFromPoint(event.clientX, event.clientY).find(el => el.matches('[data-collage="pocket"]'));
+      if (bag) pocket = Number((bag as HTMLElement).dataset.pinId);
+    }
+    setHoverPocket(drop ? null : pocket);
     if (drop) {
       drag.current = null;
       setPreview(null);
+      if (pocket !== null) { onPocket(active.id, pocket); return; }
       if (Math.hypot(position.x - active.start.x, position.y - active.start.y) > 0.25) onMove(move);
     } else setPreview(move);
   }
 
-  return <><div className="pin-grid" ref={grid}>{pins.map(pin => {
+  return <><div className="pin-grid" ref={grid}>{pins.filter(pin => !pin.filmSourceOnly && pin.pocketId === null).map(pin => {
     const moving = preview?.id === pin.id;
     const rect = resize?.id === pin.id ? resize.rect : pin;
     const position = moving ? preview.position : rect;
@@ -92,14 +103,15 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
     const angle = draft?.angle ?? pin.angle;
     const scale = (draft?.scalePercent ?? pin.scalePercent) / 100;
     const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
-    return <article key={pin.id} data-pin-id={pin.id} data-mark={pin.markStyle ?? undefined}
+    return <article key={pin.id} data-pin-id={pin.id} data-collage={pin.collage?.kind} data-drop-pocket={hoverPocket === pin.id || undefined}
+      data-custom-paper={pin.stationery.paperColor ? true : undefined} data-custom-tape={pin.stationery.tapeColor ? true : undefined} data-mark={pin.markStyle ?? undefined}
       data-paper={pin.stationery.color} data-pattern={pin.stationery.pattern} data-tape={pin.stationery.tape}
       onClick={event => {
         if (pin.preview) photoClicks.current = movedPointer.current ? 0 : event.detail === 1 ? 1 : photoClicks.current + 1;
       }}
       onDoubleClick={event => {
         if (pin.preview && pin.photoStyle !== 'sticker' && !(event.target as Element).closest('button') &&
-            photoClicks.current >= 2) onPreviewPhoto(pin.id);
+            photoClicks.current >= 2) onPreviewPhoto(pin.id, pin.id);
       }} data-sized={rect.width != null || undefined} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
       onContextMenu={event => {
         if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -109,8 +121,8 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
       }}
       className={'wall-note tint-' + (pin.id % 3) + (pin.preview ? ' wall-photo' : '')}
       onPointerDown={e => start(e, pin)} onPointerMove={e => update(e, false)} onPointerUp={e => update(e, true)}
-        onLostPointerCapture={() => { drag.current = null; setPreview(null); }}
-      style={{ width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex: moving || resize?.id === pin.id ? 2147483647 : pin.layer,
+        onLostPointerCapture={() => { drag.current = null; setPreview(null); setHoverPocket(null); }}
+      style={{ ...colorStyle(pin.stationery), width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex: moving || resize?.id === pin.id ? 2147483647 : pin.layer,
         transform: `${translation} rotate(${angle}deg) scale(${scale})` }}>
       <i className="wall-anchor left" aria-hidden /><i className="wall-anchor right" aria-hidden />
       <button type="button" className="wall-tape" aria-label={pin.locked ? '便利贴已锁定' : '移动便利贴'}
@@ -130,11 +142,12 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
           const card = e.currentTarget.closest('article')!;
           onMove({ id: pin.id, position: { x: (pin.x ?? card.offsetLeft) + step[0], y: (pin.y ?? card.offsetTop) + step[1] } });
         }}>{pin.locked ? <Icon name="lock" size={12} /> : !pin.markStyle && !pin.preview && <Icon name="grip" size={14} />}</button>
-      {pin.markStyle ? <MarkFace mark={{ style: pin.markStyle, text: pin.text! }}
+      {pin.collage ? <CollageFace pin={pin} pins={pins} preview={id => onPreviewPhoto(id,pin.id)} canPreview={() => !movedPointer.current}
+        pick={onPick} release={id => onPocket(id,null)} edit={() => onDecorate('editFilm',pin,{x:0,y:0})} /> : pin.markStyle ? <MarkFace mark={{ style: pin.markStyle, text: pin.text! }}
         font={pin.textFont ?? (pin.markStyle === 'torn' ? defaultFont : undefined)} /> : pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
         : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }} tabIndex={0}>{pin.text}</p>}
       {pin.photoStamp && <span className="photo-imprint"><MarkFace mark={pin.photoStamp} /></span>}
-      {!pin.markStyle && !pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
+      {!pin.collage && !pin.markStyle && !pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}

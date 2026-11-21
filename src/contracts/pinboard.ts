@@ -22,8 +22,16 @@ export const pinScalePercent = { min: 25, max: 300 } as const;
 export const noteFontPresets = ['book', 'sans', 'mono'] as const;
 export const noteFontSchema = z.union([z.enum(noteFontPresets), z.templateLiteral(['local:', z.string().min(1).max(128)])]);
 export type NoteFont = z.infer<typeof noteFontSchema>;
+export const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
+const frameSchema = z.strictObject({ photoId: z.number().int().positive(), x: z.number().min(0).max(100), y: z.number().min(0).max(100), zoom: z.number().min(1).max(3) });
+export const filmSchema = z.strictObject({ kind: z.literal('film'), direction: z.enum(['horizontal','vertical']), frames: z.array(frameSchema).max(5) });
+export type Film = z.infer<typeof filmSchema>;
+export const collageSchema = z.discriminatedUnion('kind', [filmSchema, z.strictObject({ kind: z.literal('pocket') }),
+  z.strictObject({ kind: z.literal('palette'), colors: z.array(hexColor).min(1).max(5) })]);
+export type Collage = z.infer<typeof collageSchema>;
 export const stationerySchema = z.strictObject({
   color: z.enum(['auto', 'cream', 'blue', 'sage', 'rose']),
+  paperColor: hexColor.optional(), tapeColor: hexColor.optional(), inkColor: hexColor.optional(),
   pattern: z.enum(['plain', 'ruled', 'grid']),
   tape: z.enum(['auto', 'frost', 'check', 'stripe']),
 });
@@ -38,7 +46,7 @@ export const wallMarkSchema = z.discriminatedUnion('style', [
   z.strictObject({ style: z.enum(['torn', 'embossed']), text: shortText }), dateStampSchema, phraseStampSchema,
 ]);
 export type WallMark = z.infer<typeof wallMarkSchema>;
-export type WallPin = { stationery: Stationery; markStyle: WallMark['style'] | null; photoStamp: Stamp | null; textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export type WallPin = { filmSourceOnly: boolean; collage: Collage | null; pocketId: number | null; stationery: Stationery; markStyle: WallMark['style'] | null; photoStamp: Stamp | null; textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
 export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
 export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
@@ -55,6 +63,11 @@ export const wallLinkSchema = z.strictObject({ rowId: z.number().int().positive(
 export type WallLink = z.infer<typeof wallLinkSchema>;
 
 export interface PinboardClient {
+  addCollage(wallId: number, collage: Collage): Promise<WallPin>;
+  editFilm(id: number, film: Film): Promise<void>;
+  setPocket(id: number, pocketId: number | null): Promise<void>;
+  addCutout(wallId: number, data: { png: string; collect: boolean }): Promise<WallPin>;
+  cutouts(): Promise<string[]>;
   originalPhoto(id: number): Promise<string>;
   rememberTasks(panelId: number, tasks: WallTaskRef[]): Promise<WallTaskRow[]>;
   clearRows(panelId: number, ids: number[]): Promise<void>;
@@ -89,6 +102,8 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  addCollage: 'pinboard:add-collage', editFilm: 'pinboard:edit-film', setPocket: 'pinboard:set-pocket',
+  addCutout: 'pinboard:add-cutout', cutouts: 'pinboard:cutouts',
   originalPhoto: 'pinboard:original-photo', rememberTasks: 'pinboard:remember-tasks', clearRows: 'pinboard:clear-rows',
   links: 'pinboard:links', connect: 'pinboard:connect', disconnect: 'pinboard:disconnect',
   addMark: 'pinboard:add-mark', updateMark: 'pinboard:update-mark', setStationery: 'pinboard:set-stationery', setPhotoStamp: 'pinboard:set-photo-stamp',

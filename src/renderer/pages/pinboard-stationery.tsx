@@ -74,15 +74,16 @@ export function StationeryDialog({ pin, defaultFont, close, save }: {
   </>}>
     <div className="stationery-preview">
       <div className={'wall-note tint-' + (pin.id % 3) + (pin.preview ? ' wall-photo' : '')}
-        data-photo-style={pin.preview ? pin.photoStyle : undefined} data-paper={style.color} data-pattern={style.pattern} data-tape={style.tape}>
+        style={{'--picked-paper': style.paperColor, '--picked-tape': style.tapeColor} as import('react').CSSProperties}
+        data-custom-paper={style.paperColor ? true : undefined} data-custom-tape={style.tapeColor ? true : undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined} data-paper={style.color} data-pattern={style.pattern} data-tape={style.tape}>
         <i className="wall-tape" aria-hidden />
         {pin.preview ? <img className="wall-image" src={pin.preview} alt="胶带预览" /> :
           <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }}>{pin.text}</p>}
       </div>
     </div>
-    {!pin.preview && <><Choices title="纸色" labels={colors} selected={style.color} change={color => setStyle({ ...style, color })}
+    {!pin.preview && <><Choices title="纸色" labels={colors} selected={style.color} change={color => setStyle({ ...style, color, paperColor: undefined })}
       swatch={value => <i className={'paper-swatch tint-' + (pin.id % 3)} data-paper={value} />} />
       <Choices title="底纹" labels={patterns} selected={style.pattern} change={pattern => setStyle({ ...style, pattern })} /></>}
-    <Choices title="胶带" labels={tapes} selected={style.tape} change={tape => setStyle({ ...style, tape })} />
+    <Choices title="胶带" labels={tapes} selected={style.tape} change={tape => setStyle({ ...style, tape, tapeColor: undefined })} />
   </Dialog>;
 }
