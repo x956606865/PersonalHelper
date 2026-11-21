@@ -88,7 +88,7 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
     if (!event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
     const target = event.target as Element;
     if (target.closest('button, .photo-menu, .pin-map') || (event.button === 0 && target.closest('.wall-note'))) return;
-    event.preventDefault();
+    if (event.button === 1) event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
     setDragging(true);

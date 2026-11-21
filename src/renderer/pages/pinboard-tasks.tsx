@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { WallTaskRow, WallTaskRef } from '../../contracts/pinboard';
 import type { TodayTaskEntry } from '../../contracts/schedule';
 import { newTaskId, type Result } from '../../contracts/result';
@@ -62,17 +62,21 @@ export function WallTodayTasks({ panelId, tools, navigate }: { panelId: number; 
   const snap = useLive(() => readRows(panelId, today, zone), [listener => api.schedule.subscribe(listener)], [panelId, today, zone, rowsVersion]);
   const { run, pending } = useAction();
   const [title, setTitle] = useState('');
+  const input = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   async function add() {
     if (!title.trim()) return;
     const task = await run('create', () => api.tasks.create({ id: newTaskId(), title: title.trim(),
       planned: { kind: 'date', date: todayIn(currentZone()) } }), { onFail: snap.reload });
-    if (task) setTitle('');
+    if (task) {
+      setTitle('');
+      input.current?.blur();
+    }
   }
   return <Shell icon="listChecks" title={<>今日待办 <span className="muted num">{snap.data?.filter(row => !row.done).length}</span></>}
     onOpen={() => navigate({ page: 'today' })} tools={tools} locked={false}>
     <form className="quick-add wall-task-add" onSubmit={event => { event.preventDefault(); void add(); }}>
-      <input aria-label="新增今日待办" placeholder="添加待办，回车保存" value={title} maxLength={500} readOnly={pending.create}
+      <input ref={input} aria-label="新增今日待办" placeholder="添加待办，回车保存" value={title} maxLength={500} readOnly={pending.create}
         onChange={event => setTitle(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }} />
       <button type="submit" className="btn btn-xs btn-icon btn-ghost" aria-label="添加待办" disabled={!title.trim() || pending.create}
         onMouseDown={event => event.preventDefault()}><Icon name="plus" size={14} /></button>
