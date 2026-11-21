@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { _electron } from 'playwright-core';
+
+if (process.platform !== 'darwin') throw new Error('Terminal smoke requires macOS.');
+const root = path.resolve('.cache/terminal-tests');
+await mkdir(root, { recursive: true });
+const profile = await mkdtemp(path.join(root, 'profile-'));
+await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['today', 'todo', 'terminal']));
+await writeFile(path.join(profile, '.zshrc'), "PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
+const packaged = process.argv.includes('--packaged');
+const executablePath = packaged
+  ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`)
+  : (await import('electron')).default;
+const app = await _electron.launch({
+  executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
+  env: { ...process.env, ZDOTDIR: profile },
+});
+const page = await app.firstWindow();
+try {
+  page.setDefaultTimeout(12000);
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  await nav.getByRole('button', { name: '终端', exact: true }).click();
+  const tabs = page.locator('.terminal-page [role=tab]');
+  const focused = page.locator('.terminal-pane[data-focused=true]:visible');
+  const screen = focused.locator('.xterm-rows');
+  const typeCommand = async text => {
+    await page.keyboard.insertText(text);
+    await page.keyboard.press('Enter');
+  };
+  const read = async pattern => {
+    await screen.filter({ hasText: pattern }).waitFor();
+    return (await screen.textContent()).match(pattern);
+  };
+  await page.locator('.terminal-pane[data-state=running]:visible').first().waitFor();
+  await page.locator('.xterm-helper-textarea:visible').first().focus();
+  await typeCommand("export PANEL_SLOT=A; printf 'shell-%s=%d\\n' \"$PANEL_SLOT\" $$");
+  const [, firstPid] = await read(/shell-A=(\d+)/);
+  await page.keyboard.press('Meta+t');
+  await tabs.nth(1).waitFor();
+  await page.locator('.terminal-pane[data-state=running]:visible').first().waitFor();
+  await typeCommand("export PANEL_SLOT=B; printf 'shell-%s=%d\\n' \"$PANEL_SLOT\" $$; for n in 1 2 3 4; do sleep 1; echo tick-$n; done");
+  const [, secondPid] = await read(/shell-B=(\d+)/);
+  assert.notEqual(firstPid, secondPid);
+  await tabs.first().click();
+  await page.keyboard.type('echo ');
+  await page.keyboard.insertText('草稿保留');
+  await read(/草稿保留/);
+  await nav.getByRole('button', { name: '待办', exact: true }).click();
+  // The four-second foreground job must finish while the module is hidden.
+  await new Promise(resolve => setTimeout(resolve, 4500));
+  await nav.getByRole('button', { name: '终端', exact: true }).click();
+  await read(/草稿保留/);
+  await page.keyboard.press('Enter');
+  await typeCommand("printf 'still-%s=%d\\n' \"$PANEL_SLOT\" $$");
+  assert.equal((await read(/still-A=(\d+)/))[1], firstPid);
+  await tabs.nth(1).click();
+  await read(/tick-4/);
+  await typeCommand("printf 'still-%s=%d\\n' \"$PANEL_SLOT\" $$");
+  assert.equal((await read(/still-B=(\d+)/))[1], secondPid);
+  // Cancel through the production quit coordinator, controlling only the native dialog's answer.
+  const quitMessage = await app.evaluate(async ({ app, dialog }) => {
+    const answer = dialog.showMessageBox;
+    return new Promise(resolve => {
+      dialog.showMessageBox = async (_parent, options) => {
+        dialog.showMessageBox = answer;
+        resolve(options.detail);
+        return { response: 1 };
+      };
+      app.quit();
+    });
+  });
+  assert.ok(quitMessage.includes(firstPid) && quitMessage.includes(secondPid));
+  await typeCommand("printf 'kept-%d\\n' $$");
+  assert.equal((await read(/kept-(\d+)/))[1], secondPid);
+  await page.keyboard.press('Meta+w');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  assert.equal(await tabs.count(), 2);
+  await page.keyboard.press('Meta+w');
+  await dialog.getByRole('button', { name: /关闭|结束/ }).last().click();
+  await tabs.nth(1).waitFor({ state: 'detached' });
+  assert.throws(() => process.kill(Number(secondPid), 0), { code: 'ESRCH' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const panes = page.locator('.terminal-pane:visible');
+  await button('左右分屏').click();
+  await focused.locator('.xterm-helper-textarea').focus();
+  await focused.and(page.locator('[data-state=running]')).waitFor();
+  await typeCommand("printf 'right-%d\\n' $$; printf 'find-%s\\n' here here");
+  const [, splitPid] = await read(/right-(\d+)/);
+  assert.notEqual(splitPid, firstPid);
+  await page.keyboard.press('Meta+f');
+  const search = page.getByRole('textbox', { name: '搜索终端输出' });
+  await search.fill('find-here');
+  const count = page.getByLabel('匹配项', { exact: true });
+  await count.filter({ hasText: /\/2$/ }).waitFor();
+  const firstMatch = await count.textContent();
+  await page.keyboard.press('Enter');
+  assert.notEqual(await count.textContent(), firstMatch);
+  await page.keyboard.press('Shift+Enter');
+  assert.equal(await count.textContent(), firstMatch);
+  await page.screenshot({ path: path.join(profile, 'split-search.png') });
+  await page.keyboard.press('Escape');
+  assert.equal(await search.isVisible(), false);
+  const divider = page.getByRole('separator').first();
+  const before = await panes.first().boundingBox();
+  const grip = await divider.boundingBox();
+  assert.ok(before && grip);
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + 90, grip.y + grip.height / 2, { steps: 6 });
+  await page.mouse.up();
+  assert.ok((await panes.first().boundingBox()).width > before.width + 40);
+  await button('上下分屏').click();
+  await focused.and(page.locator('[data-state=running]')).waitFor();
+  assert.equal(await panes.count(), 3);
+  await page.keyboard.press('Meta+w');
+  await dialog.getByRole('button', { name: /关闭|结束/ }).last().click();
+  await panes.nth(2).waitFor({ state: 'detached' });
+  await panes.first().click();
+  await typeCommand("printf 'original-%d\\n' $$");
+  assert.equal((await read(/original-(\d+)/))[1], firstPid);
+  await typeCommand("vim -Nu NONE -i NONE -n -c \"call setline(1, 'VIM-' . 'READY')\"");
+  await read(/VIM-READY/);
+  await page.keyboard.type('A-ready');
+  await page.keyboard.press('Escape');
+  await read(/VIM-READY-ready/);
+  await page.keyboard.type(':q!');
+  await page.keyboard.press('Enter');
+  await typeCommand("printf 'editor-closed-%d\\n' $$");
+  assert.equal((await read(/editor-closed-(\d+)/))[1], firstPid);
+  await typeCommand('exit');
+  await page.getByText(/已退出/).first().waitFor();
+  console.log('Passed: independent shells, background output, retained draft, quit cancellation, scoped close, split resizing, search and natural exit.');
+} catch (error) {
+  const pane = page.locator('.xterm-rows:visible').first();
+  await page.screenshot({ path: path.join(profile, 'failure.png') });
+  console.error({ profile, screen: (await pane.textContent({ timeout: 1000 }).catch(() => ''))?.trim().slice(-620), focus: await page.evaluate(() => document.activeElement?.className) });
+  throw error;
+} finally {
+  // This is the isolated test instance. Accept its native quit confirmation even on an assertion failure.
+  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); }).catch(() => {});
+  await app.close();
+}

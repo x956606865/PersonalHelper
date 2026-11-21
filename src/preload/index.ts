@@ -1,3 +1,4 @@
+import type { TerminalClient, TerminalEvent } from '../contracts/terminal';
 import { collectShelfFile } from './shelf-file';
 import { createPinboardClient } from '../client/pinboard-client';
 import { lanWebChannel } from '../contracts/lan-web';
@@ -70,8 +71,18 @@ const organization = createOrganizationClients({
       ipcRenderer.removeListener(organizationChannels.listChanged, handler); };
   },
 });
+const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
+  create: (id, cols, rows) => ipcRenderer.invoke('terminal:create', id, cols, rows),
+  write: (id, data) => ipcRenderer.invoke('terminal:write', id, data),
+  writeBinary: (id, data) => ipcRenderer.invoke('terminal:write-binary', id, data),
+  resize: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),
+  close: id => ipcRenderer.invoke('terminal:close', id),
+  setActive: active => ipcRenderer.invoke('terminal:active', active),
+  onEvent: listener => onChanged('terminal:event', payload => listener(payload as TerminalEvent)),
+} : undefined;
+
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
-  mode: 'tasks',
+  mode: 'tasks', ...(terminal && { terminal }),
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
     setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),

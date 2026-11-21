@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { TerminalEvent } from '../src/contracts/terminal';
+import { terminalEnvironment, TerminalHost } from '../src/main/terminal-host';
+import { QuitCoordinator } from '../src/main/quit-coordinator';
+
+test('zsh tabs skip Oh My Zsh ls probing by default and respect explicit settings', () => {
+  const base: NodeJS.ProcessEnv = {};
+  assert.equal(terminalEnvironment(base, '/opt/homebrew/bin/zsh').DISABLE_LS_COLORS, 'true');
+  assert.equal(terminalEnvironment(base, '/bin/bash').DISABLE_LS_COLORS, undefined);
+  assert.equal(base.DISABLE_LS_COLORS, undefined);
+  assert.equal(terminalEnvironment({ DISABLE_LS_COLORS: 'false' }, '/bin/zsh').DISABLE_LS_COLORS, 'false');
+});
+
+function harness() {
+  const events: Array<[number, TerminalEvent]> = [];
+  const writes: Array<string | Buffer> = [];
+  const sizes: number[][] = [];
+  const processes: Array<{ emit(data: string): void; finish(code: number): void }> = [];
+  const host = new TerminalHost((owner, event) => events.push([owner, event]), () => {
+    let data: ((value: string) => void) | undefined;
+    let exit: ((value: { exitCode: number }) => void) | undefined;
+    const listeners = {
+      emit: (text: string) => data?.(text),
+      finish: (code: number) => exit?.({ exitCode: code }),
+    };
+    processes.push(listeners);
+    return {
+      pid: processes.length,
+      onData: fn => { data = fn; return { dispose() { data = undefined; } }; },
+      onExit: fn => { exit = fn; return { dispose() { exit = undefined; } }; },
+      write: value => { writes.push(value); },
+      resize: (cols, rows) => { sizes.push([cols, rows]); },
+      kill: () => { queueMicrotask(() => listeners.finish(0)); },
+    };
+  });
+  return { host, events, writes, sizes, processes };
+}
+
+test('independent PTYs only accept input, resize and close from their owning window', async () => {
+  const { host, events, writes, sizes, processes } = harness();
+  host.create(1, 'a', 80, 24);
+  host.create(2, 'b', 80, 24);
+  assert.throws(() => host.create(1, 'a', 80, 24));
+  for (const action of [() => host.write(2, 'a', 'wrong'), () => host.resize(2, 'a', 80, 25), () => host.close(2, 'a')]) {
+    assert.throws(action);
+  }
+  assert.throws(() => host.resize(1, 'a', 0, 20));
+  host.resize(1, 'a', 130, 40);
+  host.write(2, 'b', 'pwd\r');
+  processes[1]!.emit('B');
+  processes[0]!.emit('A');
+  processes[0]!.finish(7);
+  processes[0]!.emit('late');
+  assert.deepEqual(writes, ['pwd\r']);
+  assert.deepEqual(sizes, [[130, 40]]);
+  assert.deepEqual(events, [[2, { id: 'b', type: 'data', data: 'B' }], [1, { id: 'a', type: 'data', data: 'A' }],
+    [1, { id: 'a', type: 'exit', code: 7 }]]);
+  assert.equal(host.summary().length, 1);
+  await host.close(2, 'b');
+  assert.equal(host.summary().length, 0);
+});
+
+test('legacy mouse reports retain single byte coordinates beside UTF-8 text input', () => {
+  const { host, writes } = harness();
+  host.create(1, 'mouse', 200, 40);
+  const report = String.fromCharCode(27, 91, 77, 32, 165, 40);
+  assert.throws(() => host.write(2, 'mouse', report, true));
+  host.write(1, 'mouse', report, true);
+  host.write(1, 'mouse', '汉字');
+  assert.deepEqual(writes, [Buffer.from([27, 91, 77, 32, 165, 40]), '汉字']);
+});
+
+test('combined quit confirmation leaves terminal usable on cancel and closes it on confirm', async () => {
+  const { host, writes } = harness();
+  host.create(11, 'codex', 100, 30);
+  let confirms = 0;
+  let appClosed = false;
+  const quit = new QuitCoordinator({
+    owned: async () => [{ projectName: 'project', name: 'service', orphan: false }, ...host.summary()],
+    confirm: async all => {
+      assert.equal(all.length, 2);
+      assert.throws(() => host.create(11, 'new', 100, 30));
+      return ++confirms === 2;
+    },
+    setQuitting: value => host.setQuitting(value),
+    stopAll: () => host.stopAll(),
+    close: async () => 0,
+    exit: () => { appClosed = true; },
+  });
+  await quit.request();
+  assert.equal(appClosed, false);
+  host.write(11, 'codex', 'continuing');
+  assert.deepEqual(writes, ['continuing']);
+  await quit.request();
+  assert.equal(appClosed, true);
+  assert.equal(confirms, 2);
+  assert.deepEqual(host.summary(), []);
+});
+
+test('startup failure can be retried with the same view id', () => {
+  const host = new TerminalHost(() => {}, () => { throw new Error('spawn-helper failed'); });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.throws(() => host.create(1, 'retry', 80, 24), /spawn-helper failed/);
+  }
+  assert.deepEqual(host.summary(), []);
+});

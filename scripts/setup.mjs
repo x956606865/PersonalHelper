@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
+import { prepareMacPty } from './prepare-mac-pty.mjs';
 
 // npm/cli#9837: lockfile installs can synthesize node-gyp rebuild despite
 // better-sqlite3@13.0.3 declaring gypfile:false. Use its bundled prebuild,
@@ -23,6 +24,7 @@ function run(args) {
 
 await run([process.env.npm_execpath, 'ci', '--ignore-scripts']);
 await access(`node_modules/better-sqlite3/prebuilds/${process.platform}-${process.arch}.node`);
+if (process.platform === 'darwin') await prepareMacPty();
 await run(['node_modules/esbuild/install.js']);
 await run(['node_modules/electron/install.js']);
 console.log('Clean installation complete. SQLite uses its bundled native prebuild; run test:smoke to verify Electron.');

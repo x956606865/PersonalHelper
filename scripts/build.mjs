@@ -1,4 +1,5 @@
 import { buildWinShelf } from './build-win-shelf.mjs';
+import { prepareMacPty } from './prepare-mac-pty.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
@@ -21,7 +22,7 @@ await Promise.all([
     },
     outdir: 'dist', outExtension: { '.js': '.cjs' },
     bundle: true, platform: 'node', format: 'cjs', target: 'node24',
-    external: ['electron', 'better-sqlite3', 'better-sqlite3/package.json'],
+    external: ['electron', 'better-sqlite3', 'better-sqlite3/package.json', 'node-pty'],
     sourcemap: true, loader: { '.sql': 'text' },
   }),
   build({
@@ -52,6 +53,7 @@ await Promise.all([
 ]);
 if (process.platform === 'win32') buildWinShelf();
 if (process.platform === 'darwin') {
+  await prepareMacPty();
   await mkdir('dist/native', { recursive: true });
   execFileSync('xcrun', ['clang', '-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-mmacosx-version-min=12.0',
     '-O2', '-fobjc-arc', '-bundle', '-undefined', 'dynamic_lookup',

@@ -19,6 +19,7 @@ import { ProjectsPage } from './pages/projects';
 import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
+import { TerminalPage } from './pages/terminal';
 
 export type ProjectTab = 'overview' | 'tasks' | 'docs' | 'env' | 'services' | 'git';
 export type Route =
@@ -28,7 +29,8 @@ export type Route =
   | { page: 'todo'; view?: TaskView; taskId?: string }
   | { page: 'projects'; projectId?: string; tab?: ProjectTab }
   | { page: 'pinboard' }
-  | { page: 'tools' };
+  | { page: 'tools' }
+  | { page: 'terminal' };
 export type Navigate = (route: Route) => void;
 
 const nav: Array<{ page: Route['page']; label: string; icon: IconName; key: string }> = [
@@ -40,6 +42,7 @@ const nav: Array<{ page: Route['page']; label: string; icon: IconName; key: stri
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
+  ...(api.terminal ? [{ page: 'terminal', label: '终端', icon: 'terminal', key: '8' }] as const : []),
 ];
 
 export type Theme = 'system' | 'light' | 'dark';
@@ -62,6 +65,9 @@ export function App() {
   if (route !== requested) setRoute(route);
   const [zone, setZone] = useState(currentZone);
   const [settings, setSettings] = useState(false);
+  const [terminalOpened, setTerminalOpened] = useState(false);
+  const terminalVisible = route.page === 'terminal';
+  useEffect(() => { if (terminalVisible) setTerminalOpened(true); }, [terminalVisible]);
   const [theme, setTheme] = useState<Theme>(readTheme);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
@@ -74,6 +80,7 @@ export function App() {
   useEffect(() => api.dock.onNavigate((projectId) => navigate({ page: 'projects', projectId })), [navigate]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || (terminalVisible && !event.metaKey)) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       const item = nav.find((n) => n.key === event.key);
       if (item) { event.preventDefault(); navigate({ page: item.page }); }
@@ -81,7 +88,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [navigate]);
+  }, [navigate, terminalVisible]);
   return <ToastHost>
     <div className="shell">
       <nav className="rail" aria-label="主导航">
@@ -100,6 +107,7 @@ export function App() {
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
+      {(terminalVisible || terminalOpened) && <TerminalPage visible={terminalVisible} shortcutsEnabled={!settings} />}
     </div>
     {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
       zone={zone} onClose={() => setSettings(false)} />}

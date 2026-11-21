@@ -1,0 +1,57 @@
+export type SplitAxis = 'row' | 'column';
+export interface Pane {
+  kind: 'pane';
+  id: string;
+  state: 'starting' | 'running' | 'exited' | 'failed';
+  title: string;
+  message: string;
+}
+export interface Split {
+  kind: 'split';
+  id: string;
+  axis: SplitAxis;
+  ratio: number;
+  first: Layout;
+  second: Layout;
+}
+export type Layout = Pane | Split;
+export interface PaneRect { x: number; y: number; width: number; height: number }
+export interface PlacedPane { pane: Pane; rect: PaneRect }
+export interface Divider { split: Split; rect: PaneRect }
+
+export function newPane(): Pane {
+  return { kind: 'pane', id: crypto.randomUUID(), state: 'starting', title: '', message: '' };
+}
+
+// Returning null removes a node; its surviving sibling then occupies the whole former split.
+export function replaceNode(layout: Layout, id: string, replace: (node: Layout) => Layout | null): Layout | null {
+  if (layout.id === id) return replace(layout);
+  if (layout.kind === 'pane') return layout;
+  const first = replaceNode(layout.first, id, replace);
+  const second = replaceNode(layout.second, id, replace);
+  if (!first) return second;
+  if (!second) return first;
+  if (first === layout.first && second === layout.second) return layout;
+  return { ...layout, first, second };
+}
+
+// Return flat, stably keyed surfaces so editing a split never remounts its PTY views.
+export function placeLayout(root: Layout) {
+  const panes: PlacedPane[] = [];
+  const dividers: Divider[] = [];
+  function visit(node: Layout, rect: PaneRect) {
+    if (node.kind === 'pane') { panes.push({ pane: node, rect }); return; }
+    dividers.push({ split: node, rect });
+    if (node.axis === 'row') {
+      const width = rect.width * node.ratio;
+      visit(node.first, { ...rect, width });
+      visit(node.second, { ...rect, x: rect.x + width, width: rect.width - width });
+    } else {
+      const height = rect.height * node.ratio;
+      visit(node.first, { ...rect, height });
+      visit(node.second, { ...rect, y: rect.y + height, height: rect.height - height });
+    }
+  }
+  visit(root, { x: 0, y: 0, width: 100, height: 100 });
+  return { panes, dividers };
+}

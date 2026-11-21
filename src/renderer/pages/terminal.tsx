@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Icon } from '../components/icon';
+import { Dialog, useToast } from '../components/ui';
+import { api } from '../lib/bridge';
+import { newPane, placeLayout, replaceNode } from './terminal-layout';
+import type { Divider, Layout, Pane, SplitAxis } from './terminal-layout';
+import { TerminalPane, type UpdatePane } from './terminal-pane';
+import '@xterm/xterm/css/xterm.css';
+import './terminal.css';
+
+interface TerminalTab { id: string; number: number; focused: string; layout: Layout }
+const makeTab = (number: number): TerminalTab => {
+  const pane = newPane();
+  return { id: pane.id, number, focused: pane.id, layout: pane };
+};
+
+function SplitIcon({ axis }: { axis: SplitAxis }) {
+  return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7"><rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d={axis === 'row' ? 'M12 4v16' : 'M3 12h18'} /></svg>;
+}
+
+function Splitter({ divider: { split, rect }, change }: { divider: Divider; change: (ratio: number) => void }) {
+  const horizontal = split.axis === 'row';
+  return <div className="terminal-divider" role="separator" aria-label={horizontal ? '调整窗格宽度' : '调整窗格高度'}
+    aria-orientation={horizontal ? 'vertical' : 'horizontal'} aria-valuenow={Math.round(split.ratio * 100)}
+    aria-valuemin={10} aria-valuemax={90} tabIndex={0}
+    style={horizontal ? { left: rect.x + rect.width * split.ratio + '%', top: rect.y + '%', height: rect.height + '%' }
+      : { left: rect.x + '%', top: rect.y + rect.height * split.ratio + '%', width: rect.width + '%' }}
+    onPointerDown={event => { if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId); }}
+    onPointerMove={event => {
+      const el = event.currentTarget;
+      if (!el.hasPointerCapture(event.pointerId)) return;
+      const workspace = el.parentElement!.getBoundingClientRect();
+      const position = horizontal ? (event.clientX - workspace.left) / workspace.width : (event.clientY - workspace.top) / workspace.height;
+      change((position * 100 - (horizontal ? rect.x : rect.y)) / (horizontal ? rect.width : rect.height));
+    }}
+    onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}
+    onKeyDown={event => {
+      if (event.key === (horizontal ? 'ArrowLeft' : 'ArrowUp')) { event.preventDefault(); change(split.ratio - 0.05); }
+      if (event.key === (horizontal ? 'ArrowRight' : 'ArrowDown')) { event.preventDefault(); change(split.ratio + 0.05); }
+    }} />;
+}
+
+interface CloseTarget { label: string; panes: Pane[] }
+export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; shortcutsEnabled: boolean }) {
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => [makeTab(1)]);
+  const [current, setCurrent] = useState<string | undefined>(() => tabs[0]?.id);
+  const [confirm, setConfirm] = useState<CloseTarget | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [searchPane, setSearchPane] = useState<string | null>(null);
+  const nextNumber = useRef(2);
+  const toast = useToast();
+  const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null;
+  useEffect(() => {
+    if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [visible, activeTab?.id]);
+  const update = useCallback<UpdatePane>((id, patch) => {
+    setTabs(previous => previous.map(tab => {
+      const layout = replaceNode(tab.layout, id, node => node.kind === 'pane' ? { ...node, ...patch } : node)!;
+      return layout === tab.layout ? tab : { ...tab, layout };
+    }));
+  }, []);
+  const addTab = () => {
+    const tab = makeTab(nextNumber.current++);
+    setTabs(previous => [...previous, tab]);
+    setCurrent(tab.id);
+    setSearchPane(null);
+  };
+  const selectTab = (tab: TerminalTab) => {
+    setCurrent(tab.id);
+    setSearchPane(null);
+    if (activeTab?.id === tab.id) document.getElementById('pane-' + tab.focused)?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+  };
+  const editTab = (id: string, edit: (tab: TerminalTab) => TerminalTab) => {
+    setTabs(previous => previous.map(tab => tab.id === id ? edit(tab) : tab));
+  };
+  const selectPane = (tab: TerminalTab, id: string) => {
+    if (tab.focused === id) return;
+    setSearchPane(null);
+    editTab(tab.id, currentTab => ({ ...currentTab, focused: id }));
+  };
+  const splitPane = (axis: SplitAxis) => {
+    if (!activeTab) return;
+    const pane = newPane();
+    const splitId = crypto.randomUUID();
+    editTab(activeTab.id, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, tab.focused, first => ({
+      kind: 'split', id: splitId, axis, ratio: 0.5, first, second: pane,
+    }))! }));
+    setSearchPane(null);
+  };
+  const restart = (tabId: string, id: string) => {
+    const pane = newPane();
+    editTab(tabId, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, id, () => pane)! }));
+    setSearchPane(null);
+  };
+  const removePane = (id: string) => {
+    setTabs(previous => previous.flatMap(tab => {
+      const layout = replaceNode(tab.layout, id, () => null);
+      if (layout === tab.layout) return [tab];
+      if (!layout) return [];
+      const focused = tab.focused === id ? placeLayout(layout).panes[0]!.pane.id : tab.focused;
+      return [{ ...tab, focused, layout }];
+    }));
+    setSearchPane(old => old === id ? null : old);
+  };
+  const requestClose = (target: CloseTarget) => {
+    if (target.panes.some(pane => pane.state === 'starting')) return;
+    if (target.panes.some(pane => pane.state === 'running')) setConfirm(target);
+    else target.panes.forEach(pane => removePane(pane.id));
+  };
+  const closeFocused = () => {
+    if (!activeTab) return;
+    const panes = placeLayout(activeTab.layout).panes;
+    const target = panes.find(item => item.pane.id === activeTab.focused)!.pane;
+    requestClose({ label: panes.length > 1 ? '当前窗格' : '终端 ' + activeTab.number, panes: [target] });
+  };
+  const cancel = useCallback(() => { if (!closing) setConfirm(null); }, [closing]);
+  async function closeConfirmed() {
+    if (closing || !confirm) return;
+    setClosing(true);
+    try {
+      const live = tabs.flatMap(tab => placeLayout(tab.layout).panes.map(item => item.pane));
+      for (const target of confirm.panes) {
+        if (live.find(p => p.id === target.id)?.state === 'running') await api.terminal!.close(target.id);
+        removePane(target.id);
+      }
+    } catch (error) { toast('error', String(error)); }
+    finally { setConfirm(null); setClosing(false); }
+  }
+  const openSearch = () => {
+    if (!activeTab) return;
+    setSearchPane(activeTab.focused);
+    if (searchPane === activeTab.focused) {
+      const input = document.getElementById('pane-' + searchPane)?.querySelector('input');
+      input?.focus(); input?.select();
+    }
+  };
+  useEffect(() => {
+    if (!visible || !api.terminal) return;
+    const client = api.terminal;
+    void client.setActive(shortcutsEnabled).catch(error => toast('error', String(error)));
+    return () => { void client.setActive(false).catch(() => {}); };
+  }, [visible, shortcutsEnabled, toast]);
+  useEffect(() => {
+    if (!visible || !shortcutsEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      let action: (() => void) | undefined;
+      if (e.shiftKey && !e.altKey && ['BracketLeft', 'BracketRight'].includes(e.code) && activeTab) {
+        const step = e.code === 'BracketLeft' ? -1 : 1;
+        action = () => selectTab(tabs[(tabs.indexOf(activeTab) + tabs.length + step) % tabs.length]!);
+      } else if (!e.shiftKey && !e.altKey) {
+        if (key === 't') action = addTab;
+        if (key === 'f') action = openSearch;
+        if (key === 'w') action = closeFocused;
+      }
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (acceptsKeys && !e.repeat) action();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+  return <main className="terminal-page" aria-label="终端" hidden={!visible}>
+    <div className="terminal-bar">
+      <div className="terminal-tablist" role="tablist" aria-label="终端标签">
+        {tabs.map(tab => {
+          const panes = placeLayout(tab.layout).panes.map(item => item.pane);
+          const label = '终端 ' + tab.number;
+          const title = panes.find(p => p.id === tab.focused)?.title || label;
+          return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id}>
+            <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls={'workspace-' + tab.id}
+              aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)} title={title}>
+              <Icon name="terminal" size={14} /><span>{title}</span>
+            </button>
+            <button type="button" className="terminal-icon terminal-tab-close" aria-label={'关闭' + label}
+              title="关闭标签" disabled={closing || panes.some(p => p.state === 'starting')} onClick={() => requestClose({ label, panes })}>
+              <Icon name="x" size={12} />
+            </button>
+          </div>;
+        })}
+      </div>
+      <button type="button" className="terminal-icon terminal-add" aria-label="新建终端" title="新建终端（⌘T）" onClick={addTab}>
+        <Icon name="plus" size={16} />
+      </button>
+      {activeTab && <div className="terminal-tools">
+        <button className="terminal-icon" aria-label="左右分屏" title="左右分屏" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
+        <button className="terminal-icon" aria-label="上下分屏" title="上下分屏" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
+        {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
+          onClick={closeFocused}><Icon name="x" size={14} /></button>}
+        <button className="terminal-icon" aria-label="搜索当前窗格" title="搜索当前窗格（⌘F）" onClick={openSearch}><Icon name="search" /></button>
+      </div>}
+    </div>
+    {tabs.map(tab => {
+      const { panes, dividers } = placeLayout(tab.layout);
+      const active = visible && tab.id === activeTab?.id;
+      return <div key={tab.id} id={'workspace-' + tab.id} role="tabpanel" aria-labelledby={'tab-' + tab.id}
+        data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
+        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active}
+          name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
+          searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane.id)}
+          select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
+        {dividers.map(divider => <Splitter key={divider.split.id} divider={divider} change={ratio => {
+          editTab(tab.id, old => ({ ...old, layout: replaceNode(old.layout, divider.split.id,
+            node => node.kind === 'split' ? { ...node, ratio: Math.min(0.9, Math.max(0.1, ratio)) } : node)! }));
+        }} />)}
+      </div>;
+    })}
+    {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={addTab}>
+      <Icon name="plus" />新建终端</button></div>}
+    {visible && confirm && <Dialog title={'关闭' + confirm.label + '？'}
+      description={confirm.panes.length > 1 ? '此标签中所有窗格的程序将随会话结束。' : '此终端正在运行的程序将随会话结束。'}
+      onClose={cancel} footer={<>
+        <button type="button" className="btn btn-secondary" disabled={closing} onClick={cancel}>取消</button>
+        <button type="button" className="btn btn-danger" disabled={closing} onClick={() => void closeConfirmed()}>关闭终端</button>
+      </>} />}
+  </main>;
+}

@@ -1,0 +1,113 @@
+import { homedir, userInfo } from 'node:os';
+import { basename } from 'node:path';
+import type { IPty } from 'node-pty';
+import type { TerminalEvent } from '../contracts/terminal';
+import { shellEnvironment } from './service-shell';
+
+type TerminalProcess = Pick<IPty, 'pid' | 'onData' | 'onExit' | 'write' | 'resize' | 'kill'>;
+export type SpawnTerminal = (cols: number, rows: number) => TerminalProcess;
+
+export function terminalEnvironment(base: NodeJS.ProcessEnv, shell: string): NodeJS.ProcessEnv {
+  const env = shellEnvironment(base, shell);
+  env.COLORTERM = 'truecolor';
+  env.TERM_PROGRAM = 'reiPanel';
+  delete env.TERM_PROGRAM_VERSION;
+  // GUI apps launched from Finder often have no locale. Preserve the user's selected language if set.
+  if (!env.LANG && !env.LC_ALL && !env.LC_CTYPE) env.LANG = 'en_US.UTF-8';
+  // Oh My Zsh's synchronous "ls -G ." probe can scan home through an existing ls alias before the first prompt.
+  if (basename(shell) === 'zsh') env.DISABLE_LS_COLORS ??= 'true';
+  return env;
+}
+
+function startShell(cols: number, rows: number): TerminalProcess {
+  // Load the native binding only when the desktop terminal is first used.
+  const pty = require('node-pty') as typeof import('node-pty');
+  const shell = userInfo().shell || '/bin/zsh';
+  const env = terminalEnvironment(process.env, shell);
+  // A terminal is interactive by virtue of its PTY. Login mode loads the user's usual environment.
+  return pty.spawn(shell, ['-l'], { cwd: homedir(), env, cols, rows, name: 'xterm-256color' });
+}
+
+function validateSize(cols: number, rows: number): void {
+  if (![cols, rows].every(value => Number.isInteger(value) && value > 0 && value <= 65535)) {
+    throw new Error('终端尺寸无效。');
+  }
+}
+
+interface Session {
+  owner: number;
+  process: TerminalProcess;
+  exited: Promise<void>;
+  stopping?: Promise<void>;
+}
+
+export class TerminalHost {
+  private readonly sessions = new Map<string, Session>();
+  private quitting = false;
+
+  constructor(private readonly send: (owner: number, event: TerminalEvent) => void,
+    private readonly spawn: SpawnTerminal = startShell) {}
+
+  create(owner: number, id: string, cols: number, rows: number): void {
+    if (this.quitting) throw new Error('应用正在退出。');
+    if (typeof id !== 'string' || !id.length || id.length > 128 || this.sessions.has(id)) throw new Error('终端标识无效。');
+    validateSize(cols, rows);
+    const terminal = this.spawn(cols, rows);
+    let resolveExit!: () => void;
+    const exited = new Promise<void>(resolve => { resolveExit = resolve; });
+    this.sessions.set(id, { owner, process: terminal, exited });
+    const output = terminal.onData(data => this.send(owner, { id, type: 'data', data }));
+    const exit = terminal.onExit(({ exitCode, signal }) => {
+      this.sessions.delete(id);
+      output.dispose();
+      exit.dispose();
+      resolveExit();
+      this.send(owner, { id, type: 'exit', code: signal ? 128 + signal : exitCode });
+    });
+  }
+
+  write(owner: number, id: string, data: string, binary = false): void {
+    if (typeof data !== 'string') throw new Error('终端输入无效。');
+    const session = this.owned(owner, id);
+    // xterm's legacy mouse protocol encodes coordinates as one byte per JS character.
+    if (!session.stopping) session.process.write(binary ? Buffer.from(data, 'latin1') : data);
+  }
+
+  resize(owner: number, id: string, cols: number, rows: number): void {
+    validateSize(cols, rows);
+    const session = this.owned(owner, id);
+    if (!session.stopping) session.process.resize(cols, rows);
+  }
+
+  close(owner: number, id: string): Promise<void> {
+    const session = this.owned(owner, id);
+    return this.stop(session);
+  }
+
+  private owned(owner: number, id: string): Session {
+    const session = this.sessions.get(id);
+    if (!session || session.owner !== owner) throw new Error('终端已关闭或不属于当前窗口。');
+    return session;
+  }
+
+  summary() {
+    return Array.from(this.sessions.values(), session => ({
+      projectName: '终端', name: 'Shell · ' + session.process.pid, orphan: false,
+    }));
+  }
+
+  setQuitting(value: boolean): void { this.quitting = value; }
+
+  async stopAll(owner?: number): Promise<void> {
+    await Promise.all([...this.sessions.values()].filter(s => owner === undefined || s.owner === owner).map(s => this.stop(s)));
+  }
+
+  private stop(session: Session): Promise<void> {
+    if (!session.stopping) {
+      session.process.kill('SIGHUP');
+      const timer = setTimeout(() => session.process.kill('SIGKILL'), 1500);
+      session.stopping = session.exited.finally(() => clearTimeout(timer));
+    }
+    return session.stopping;
+  }
+}

@@ -49,10 +49,15 @@ const paths = await packager({
   win32metadata: win64 ? { CompanyName: pkg.productName } : undefined,
   appVersion: pkg.version, electronVersion: pkg.devDependencies.electron,
   platform, arch,
-  // Keep the complete native package on disk, including its Node-API prebuild.
   afterCopy: win64 ? [configurePortableBase] : undefined,
-  asar: { unpackDir: 'node_modules/better-sqlite3', unpack: win64 ? '**/shelf-fullscreen.exe' : '**/shelf-drag.node' },
-  ignore: win64 ? [/^\/dist\/native(?:\/|$)/, /^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [/^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
+  asar: {
+    unpackDir: win64 ? 'node_modules/better-sqlite3' : `node_modules/{better-sqlite3,node-pty/prebuilds/darwin-${arch}}`,
+    unpack: win64 ? '**/shelf-fullscreen.exe' : '**/shelf-drag.node',
+  },
+  ignore: win64 ? [/^\/node_modules\/node-pty(?:\/|$)/, /^\/dist\/native(?:\/|$)/, /^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [
+    /^\/node_modules\/node-pty\/(?!package\.json$|LICENSE$|lib(?:\/|$)|prebuilds(?:\/|$))/,
+    new RegExp(`^/node_modules/node-pty/prebuilds/(?!darwin-${arch}(?:/|$))`),
+    /^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
     /^\/(?:README\.md|tsconfig\.json|\.npmrc|\.gitignore|package-lock\.json)$/],
   electronZipDir,
   download: { cacheRoot },

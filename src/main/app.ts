@@ -14,6 +14,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
+import { TerminalHost } from './terminal-host';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
 import { ENV_APPLIED_CHANNEL, getEnvAppliedSchema } from '../contracts/env-applied';
@@ -108,18 +109,46 @@ function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number)
   return window;
 }
 
+const terminalActive = new Set<number>();
+const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event) => {
+  const window = BrowserWindow.fromId(owner);
+  if (window && !window.isDestroyed() && window.webContents.getURL() === trustedURL) {
+    window.webContents.send('terminal:event', event);
+  }
+}) : undefined;
+
+function registerTerminalIpc(host: TerminalHost): void {
+  function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {
+    const window = verifySender(event, args, arity);
+    if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
+    return window.id;
+  }
+  ipcMain.handle('terminal:create', (e, ...args: [string, number, number]) => host.create(owner(e, args, 3), ...args));
+  ipcMain.handle('terminal:write', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args));
+  ipcMain.handle('terminal:write-binary', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args, true));
+  ipcMain.handle('terminal:resize', (e, ...args: [string, number, number]) => host.resize(owner(e, args, 3), ...args));
+  ipcMain.handle('terminal:close', (e, ...args: [string]) => host.close(owner(e, args, 1), ...args));
+  ipcMain.handle('terminal:active', (e, ...args: [boolean]) => {
+    const id = owner(e, args, 1);
+    if (typeof args[0] !== 'boolean') throw new Error('终端状态无效。');
+    if (args[0]) terminalActive.add(id);
+    else terminalActive.delete(id);
+  });
+}
+
 let activateUpdate: (() => void) | undefined;
 let tray: Tray | undefined;
 const quit = new QuitCoordinator({
   owned: async () => {
-    if (!servicesHost) return [];
+    const terminalSessions = terminals?.summary() ?? [];
+    if (!servicesHost) return terminalSessions;
     const names = new Map<string, string>();
     const owned = await servicesHost.ownedSummary();
     for (const { projectId } of owned) if (!names.has(projectId) && core) {
       const project = await core.request('projects.get', { id: projectId });
       names.set(projectId, project.ok && 'name' in project.value ? String(project.value.name) : '未知项目');
     }
-    return owned.map(item => ({ projectName: names.get(item.projectId) ?? '未知项目', name: item.name, orphan: item.orphan }));
+    return owned.map(item => ({ projectName: names.get(item.projectId) ?? '未知项目', name: item.name, orphan: item.orphan })).concat(terminalSessions);
   },
   confirm: async owned => {
     const focused = BrowserWindow.getFocusedWindow();
@@ -129,8 +158,8 @@ const quit = new QuitCoordinator({
     const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     return response === 0;
   },
-  setQuitting: quitting => servicesHost?.runner.setQuitting(quitting),
-  stopAll: async deadlineMs => { await servicesHost?.runner.stopAll(deadlineMs); },
+  setQuitting: quitting => { servicesHost?.runner.setQuitting(quitting); terminals?.setQuitting(quitting); },
+  stopAll: async deadlineMs => { await Promise.all([servicesHost?.runner.stopAll(deadlineMs), terminals?.stopAll()]); },
   close: async () => {
     closing = true;
     shelf?.close();
@@ -170,6 +199,8 @@ app.on('before-quit', (event) => {
 
 function releaseWindow(window: BrowserWindow): void {
   const id = window.id;
+  terminalActive.delete(id);
+  void terminals?.stopAll(id);
   notesHost?.releaseWindow(id); envHost?.releaseWindow(id); servicesHost?.releaseWindow(id); projectDirectoryHost?.releaseWindow(id); gitHost?.releaseWindow(id);
   windows.delete(window);
 }
@@ -201,6 +232,19 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
     },
   });
   windows.set(window, role);
+  if (terminals) window.webContents.on('before-input-event', (_event, input) => {
+    // Let the renderer close the focused pane without invoking macOS's native close-window menu item.
+    const paneClose = terminalActive.has(window.id) && input.meta && !input.alt && !input.control && !input.shift
+      && input.key.toLowerCase() === 'w';
+    window.webContents.setIgnoreMenuShortcuts(paneClose);
+  });
+  // A renderer reload discards its xterm views. Release their sessions with the outgoing document.
+  window.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      terminalActive.delete(window.id);
+      void terminals?.stopAll(window.id);
+    }
+  });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== trustedURL) event.preventDefault(); });
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
@@ -272,6 +316,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     // A packaged app gets its icon from the bundle; a development run would otherwise show Electron's.
     if (!app.isPackaged && !smokeRun) app.dock?.setIcon(path.join(app.getAppPath(), 'build', 'icon.png'));
+    if (terminals) registerTerminalIpc(terminals);
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
     const appRoot = app.getAppPath();

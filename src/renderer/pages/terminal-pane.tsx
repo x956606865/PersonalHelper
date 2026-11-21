@@ -1,0 +1,161 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Terminal, type ITheme } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { Icon } from '../components/icon';
+import { Notice, useToast } from '../components/ui';
+import { api } from '../lib/bridge';
+import type { Pane, PaneRect } from './terminal-layout';
+
+const light: ITheme = {
+  background: '#fcfbfa', foreground: '#252326', cursor: '#9d3159', cursorAccent: '#fff',
+  selectionBackground: '#e5c5d5', black: '#252326', red: '#ac2c38', green: '#376a42', yellow: '#885e1c',
+  blue: '#335f9a', magenta: '#934c82', cyan: '#25696e', white: '#b4afb1', brightBlack: '#706a70',
+  brightRed: '#bf3945', brightGreen: '#487a4d', brightYellow: '#956921', brightBlue: '#476fa9',
+  brightMagenta: '#9f5a8e', brightCyan: '#387a80', brightWhite: '#d4ced1',
+};
+const dark: ITheme = {
+  background: '#1c1b1e', foreground: '#eae6e8', cursor: '#e8a6be', cursorAccent: '#201c1f',
+  selectionBackground: '#583944', black: '#39363a', red: '#f38f94', green: '#9fc599', yellow: '#e1bd83',
+  blue: '#99b9e9', magenta: '#d9a4cd', cyan: '#8fc7c9', white: '#dbd6d8', brightBlack: '#928a91',
+  brightRed: '#ffa5ad', brightGreen: '#b6dcad', brightYellow: '#f1d094', brightBlue: '#afccf5',
+  brightMagenta: '#ecc0e4', brightCyan: '#a4dadb', brightWhite: '#fff9fc',
+};
+function shellTheme() {
+  return getComputedStyle(document.documentElement).colorScheme === 'dark' ? dark : light;
+}
+
+export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message'>>) => void;
+
+const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
+  activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
+
+export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, update, restart, select, endSearch }: {
+  pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
+  name: string; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
+}) {
+  const { id } = pane;
+  const finder = useRef<SearchAddon | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [match, setMatch] = useState({ resultIndex: -1, resultCount: 0 });
+  const host = useRef<HTMLDivElement>(null);
+  const emulator = useRef<Terminal | null>(null);
+  const toast = useToast();
+
+  useLayoutEffect(() => {
+    const client = api.terminal;
+    const element = host.current!;
+    if (!client) {
+      update(id, { state: 'failed', message: '当前窗口无法使用终端。' });
+      return;
+    }
+    const term = new Terminal({
+      allowProposedApi: true, theme: shellTheme(), cursorBlink: true, fontSize: 14, lineHeight: 1.18, scrollback: 10000,
+      fontFamily: 'Menlo, "SF Mono", Monaco, monospace', minimumContrastRatio: 4.5,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    finder.current = search;
+    search.onDidChangeResults(setMatch);
+    term.open(element);
+    term.textarea?.setAttribute('aria-label', '终端输入');
+    emulator.current = term;
+    let disposed = false;
+    let live = false;
+    let exited = false;
+    const fitVisible = () => { if (element.clientWidth && element.clientHeight) fit.fit(); };
+    fitVisible();
+    const unsubscribe = client.onEvent(event => {
+      if (event.id !== id) return;
+      if (event.type === 'data') term.write(event.data);
+      else {
+        exited = true;
+        live = false;
+        term.options.disableStdin = true;
+        update(id, { state: 'exited', message: '进程已退出（' + event.code + '）' });
+      }
+    });
+    // Register output before spawn so even a one-shot shell's first and last chunks reach the screen.
+    const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
+    const initialCols = term.cols, initialRows = term.rows;
+    void client.create(id, initialCols, initialRows).then(() => {
+      if (disposed || exited) return;
+      live = true;
+      update(id, { state: 'running' });
+      if (term.cols !== initialCols || term.rows !== initialRows) void client.resize(id, term.cols, term.rows).catch(report);
+    }, error => {
+      if (disposed) return;
+      term.options.disableStdin = true;
+      update(id, { state: 'failed', message: String(error instanceof Error ? error.message : error) });
+    });
+    term.onData(data => { if (live) void client.write(id, data).catch(report); });
+    term.onBinary(data => { if (live) void client.writeBinary(id, data).catch(report); });
+    term.onResize(({ cols, rows }) => { if (live) void client.resize(id, cols, rows).catch(report); });
+    term.onTitleChange(title => update(id, { title: title.trim().slice(0, 160) }));
+    const observer = new ResizeObserver(fitVisible);
+    observer.observe(element);
+    const updateTheme = () => { term.options.theme = shellTheme(); };
+    const themes = new MutationObserver(updateTheme);
+    themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
+    prefersDark.addEventListener('change', updateTheme);
+    return () => {
+      disposed = true;
+      unsubscribe();
+      observer.disconnect();
+      themes.disconnect();
+      prefersDark.removeEventListener('change', updateTheme);
+      emulator.current = null;
+      finder.current = null;
+      term.dispose();
+    };
+  }, [id, update, toast]);
+
+  // Dialog cleanup restores the previous button before this returns focus to the terminal.
+  useEffect(() => {
+    if (!active || !focused || !focusAllowed) return;
+    if (searching) { input.current?.focus(); input.current?.select(); }
+    else emulator.current?.focus();
+  }, [active, focused, focusAllowed, searching]);
+
+  useEffect(() => {
+    if (searching && query) finder.current?.findNext(query, { decorations, incremental: true });
+    else finder.current?.clearDecorations();
+  }, [searching, query]);
+
+  const find = (forward: boolean) => {
+    if (!query) return;
+    if (forward) finder.current?.findNext(query, { decorations });
+    else finder.current?.findPrevious(query, { decorations });
+  };
+  return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
+    style={{ left: rect.x + '%', top: rect.y + '%', width: rect.width + '%', height: rect.height + '%' }}
+    data-session-id={id} data-focused={active && focused} data-state={pane.state} hidden={!active}
+    onFocusCapture={select} onPointerDownCapture={select}>
+    <div className="terminal-surface"><div className="terminal-emulator" ref={host} /></div>
+    {searching && <div className="terminal-search" role="search" onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); endSearch(); }
+    }}>
+      <Icon name="search" size={14} />
+      <input ref={input} aria-label="搜索终端输出" placeholder="搜索终端输出" value={query}
+        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter') { event.preventDefault(); find(!event.shiftKey); }
+        }} />
+      {query && <output aria-label="匹配项">{match.resultCount ? (match.resultIndex + 1) + '/' + match.resultCount : '无匹配'}</output>}
+      <button className="terminal-icon" aria-label="上一个匹配项" title="上一个匹配项（⇧↩）" disabled={!match.resultCount}
+        onClick={() => find(false)}><Icon name="chevronUp" size={14} /></button>
+      <button className="terminal-icon" aria-label="下一个匹配项" title="下一个匹配项（↩）" disabled={!match.resultCount}
+        onClick={() => find(true)}><Icon name="chevronDown" size={14} /></button>
+      <button className="terminal-icon" aria-label="关闭搜索" title="关闭搜索（Esc）" onClick={endSearch}><Icon name="x" size={14} /></button>
+    </div>}
+    {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
+      <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
+        <button className="btn btn-secondary btn-sm" onClick={restart}>{pane.state === 'failed' ? '重试' : '重新启动'}</button>
+      }>{pane.message}</Notice>
+    </div>}
+  </section>;
+}
