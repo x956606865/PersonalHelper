@@ -73,6 +73,9 @@ const organization = createOrganizationClients({
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks',
   shelf: {
+    getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
+    setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),
+    onEnabledChanged: listener => onChanged('shelf:enabled-changed', listener),
     save: collectShelfFile,
     collectImage: url => ipcRenderer.invoke('shelf:image', url),
     drag: (id, mode = 'copy') => ipcRenderer.invoke('shelf:drag', id, mode),

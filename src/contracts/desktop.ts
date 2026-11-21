@@ -33,6 +33,9 @@ export interface PortableUpdateClient {
 }
 
 export interface DragShelfClient {
+  getEnabled(): Promise<Result<boolean>>;
+  setEnabled(enabled: boolean): Promise<Result<boolean>>;
+  onEnabledChanged(listener: () => void): () => void;
   save(file: File): Promise<void>;
   drag(id: number, mode?: ShelfDragMode): Promise<void>;
   source(file: File): Promise<number | null>;

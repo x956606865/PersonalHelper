@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { portableLayout } from './portable-layout';
 import { preparePortableUpdate } from './portable-update';
 import { openNavigationSettings } from './navigation-settings';
@@ -409,7 +409,26 @@ if (!app.requestSingleInstanceLock()) {
       windows.set(window, 'shelf');
       window.once('closed', () => releaseWindow(window));
     });
-    const syncShelf = () => shelf?.enable(!smokeRun && navigation.get().includes('pinboard'));
+    const shelfDisabledFile = path.join(userData, 'shelf-disabled');
+    let shelfEnabled = !existsSync(shelfDisabledFile);
+    const syncShelf = () => shelf?.enable(!smokeRun && shelfEnabled);
+    ipcMain.handle('shelf:get-enabled', (event, ...args: unknown[]) => {
+      verifySender(event, args, 0);
+      return success(shelfEnabled);
+    });
+    ipcMain.handle('shelf:set-enabled', (event, ...args: unknown[]) => {
+      verifySender(event, args, 1);
+      const [enabled] = args;
+      if (typeof enabled !== 'boolean') throw new Error('无效的暂存区设置');
+      if (enabled !== shelfEnabled) {
+        if (enabled) rmSync(shelfDisabledFile, { force: true });
+        else writeFileSync(shelfDisabledFile, 'disabled');
+        shelfEnabled = enabled;
+        syncShelf();
+        for (const window of mainWindows()) if (trusted(window)) window.webContents.send('shelf:enabled-changed');
+      }
+      return success(shelfEnabled);
+    });
     ipcMain.handle('shelf:gesture', (event, ...args) => {
       const window = verifySender(event, args, 1);
       if (windows.get(window) === 'shelf') shelf?.gesture(window, args[0]);
@@ -474,7 +493,6 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('navigation:set', (event, ...args: unknown[]) => {
       verifySender(event, args, 2);
       return navigation.set(args[0], args[1], () => {
-        syncShelf();
         for (const window of windows.keys()) if (trusted(window)) window.webContents.send('navigation:changed');
       });
     });

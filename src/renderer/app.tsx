@@ -1,3 +1,4 @@
+import type { DragShelfClient } from '../contracts/desktop';
 import { NavigationContext } from './lib/navigation';
 import { LanWebSettings } from './pages/lan-web-settings';
 import { useCallback, useContext, useEffect, useState } from 'react';
@@ -105,6 +106,19 @@ export function App() {
   </ToastHost>;
 }
 
+function ShelfOption({ shelf }: { shelf: DragShelfClient }) {
+  const enabled = useLive(shelf.getEnabled, [shelf.onEnabledChanged], [shelf]);
+  const { run, pending } = useAction();
+  return <label className="navigation-option">
+    <Icon name="inbox" size={16} /><span>屏幕边缘暂存区</span>
+    <input type="checkbox" checked={enabled.data === true} disabled={enabled.data === undefined || pending.shelf}
+      onChange={event => {
+        const checked = event.currentTarget.checked;
+        void run('shelf', () => shelf.setEnabled(checked), { onFail: enabled.reload });
+      }} />
+  </label>;
+}
+
 function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onTheme: (t: Theme) => void; zone: string; onClose: () => void }) {
   const enabled = useContext(NavigationContext);
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
@@ -128,7 +142,7 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
       </div>
     </div>
     <div className="field" role="group" aria-labelledby="navigation-label">
-      <span className="field-label" id="navigation-label">导航功能</span>
+      <span className="field-label" id="navigation-label">功能模块</span>
       <div className="navigation-options">
         {nav.map(({ page, label, icon }) => <label key={page} className="navigation-option">
           <Icon name={icon} size={16} /><span>{label}</span>
@@ -136,8 +150,9 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
             disabled={pending.navigation || (enabled.length === 1 && enabled[0] === page)}
             onChange={event => { const checked = event.currentTarget.checked; void run('navigation', () => api.navigation.set(page, checked)); }} />
         </label>)}
+        {api.shelf && <ShelfOption shelf={api.shelf} />}
       </div>
-      {enabled.length === 1 && <span className="caption muted">至少保留一个功能</span>}
+      {enabled.length === 1 && <span className="caption muted">至少保留一个导航页面</span>}
     </div>
     {portableVersion && <div className="field">
       <span className="field-label">应用更新 <span className="caption muted">v{portableVersion}</span></span>
