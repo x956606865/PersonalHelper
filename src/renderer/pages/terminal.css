@@ -235,3 +235,6 @@
   overflow: hidden; text-overflow: ellipsis; text-align: left; cursor: pointer; }
 .entry-history-list button[aria-selected="true"] { background: var(--secondary); }
 .entry-history-list button:hover { background: var(--secondary-hover); }
+.entry-completion-heading { display: flex; justify-content: space-between; gap: 8px; color: var(--muted-foreground); font-size: 11px; }
+.entry-completion .entry-history-list { max-height: min(28vh, 12rem); }
+.entry-completion button[aria-selected="true"] { background: color-mix(in srgb, var(--primary) 12%, var(--popover)); }

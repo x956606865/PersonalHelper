@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { useEditorRequest } from './terminal-editor-bridge';
+import { useTerminalCompletion } from './terminal-completion';
 import { Icon } from '../components/icon';
 
 export function TerminalCommandEditor({ term, input, directory, fontFamily, fontSize, submit, transfer, recent }: {
@@ -16,8 +17,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
   const historyIndex = useRef<number | undefined>(undefined);
   const savedDraft = useRef('');
   const request = useEditorRequest(term);
-  const cycle = useRef<{ original: string; cursor: number; result: string; end: number; choice: number; count: number } | undefined>(undefined);
-  const [completion, setCompletion] = useState('');
+  const completion = useTerminalCompletion(input, request);
   const [query, setQuery] = useState<string>();
   const [matches, setMatches] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
@@ -27,32 +27,9 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
     selectedRow.current?.scrollIntoView({ block: 'nearest' });
   }, [matches, selected]);
   const returnSelection = useRef([0, 0]);
-  const clearCompletion = () => { cycle.current = undefined; setCompletion(''); };
-  const complete = (back: boolean) => {
-    const field = input.current!;
-    const start = field.selectionStart, end = field.selectionEnd, draft = field.value;
-    const last = cycle.current;
-    const cycling = last && last.result === draft && last.end === end && start === end && last.count > 1;
-    const choice = cycling ? (last.choice - 1 + last.count + (back ? -1 : 1)) % last.count + 1 : 1;
-    const original = cycling ? last.original : draft.slice(0, start) + draft.slice(end);
-    const cursor = cycling ? last.cursor : Array.from(draft.slice(0, start)).length;
-    request('c', original, cursor, choice, reply => {
-      if (input.current !== field || field.value !== draft || field.selectionStart !== start || field.selectionEnd !== end) return;
-      const result = reply.rows[0];
-      if (!reply.count || result === undefined) {
-        cycle.current = undefined; setCompletion('无补全项'); return;
-      }
-      const caret = Array.from(result).slice(0, reply.cursor).join('').length;
-      field.value = result;
-      field.setSelectionRange(caret, caret);
-      historyIndex.current = undefined;
-      cycle.current = { original, cursor, result, end: caret, choice, count: reply.count };
-      setCompletion(reply.count > 1 ? `补全 ${choice}/${reply.count} · Tab 切换` : '');
-    });
-  };
   const findHistory = (text: string) => {
     setQuery(text); setSelected(0); setMatches([]); setLoading(true);
-    request('h', text, 0, 0, reply => { setLoading(false); setMatches(reply.rows); });
+    request('h', text, 0, reply => { setLoading(false); setMatches(reply.rows); });
   };
   const closeHistory = (replacement?: string) => {
     const field = input.current!;
@@ -67,6 +44,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
   };
   const execute = () => submit(input.current!.value);
   return <>
+    {completion.popup}
     {query !== undefined && <div className="entry-history" role="search" aria-label="命令历史">
       <div className="entry-history-query">
         <Icon name="search" size={14}/>
@@ -93,22 +71,20 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
     </div>}
     <div className="terminal-command-editor" onClick={() => input.current?.focus()}>
       <div className="entry-directory" title={directory}>
-        <Icon name="folder" size={14}/><span>{directory}</span>{completion && <output>{completion}</output>}
+        <Icon name="folder" size={14}/><span>{directory}</span>{completion.notice && <output>{completion.notice}</output>}
       </div>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
         <textarea ref={input} aria-label="命令编辑器" rows={1} spellCheck={false}
           autoCapitalize="off" autoCorrect="off" placeholder="输入命令" style={{fontFamily, fontSize}}
-          onInput={() => { historyIndex.current = undefined; clearCompletion(); }}
+          aria-autocomplete="list" aria-controls={completion.listId} aria-activedescendant={completion.activeOption}
+          onBlur={completion.close} onPointerDown={completion.close}
+          onInput={() => { historyIndex.current = undefined; completion.onInput(); }}
           onFocus={() => { if (query !== undefined) setQuery(undefined); }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             const field = event.currentTarget;
-            if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-              event.preventDefault(); complete(event.shiftKey); return;
-            }
-            if (event.key === 'Shift') return;
-            clearCompletion();
+            if (completion.onKey(event)) { historyIndex.current = undefined; return; }
             if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {
               event.preventDefault();
               returnSelection.current = [field.selectionStart, field.selectionEnd];

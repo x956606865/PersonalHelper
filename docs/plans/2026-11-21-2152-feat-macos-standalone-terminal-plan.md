@@ -234,3 +234,11 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 在中文草稿中选中一段文字，按 Ctrl+R 搜索 `archived-`，找到上次会话留下的两条命令。用 ↓ 切换候选，按 Esc 后草稿与原选区逐字、逐位置一致。搜索面板弹出前后，终端输出区尺寸相同。再次搜索，用 Ctrl+R 选中较早的一条，回车前结果文件不存在，回车后只写入一行 `archived-debug`。无匹配时按回车仍留在搜索框。还检索到了本次会话的 `cd` 命令，单击另一条历史命令后可以继续编辑，结果文件仍只有一行。[搜索历史时保留原草稿](assets/macos-terminal/editor-history.png)
 
 在 macOS arm64 打包版运行 `npm run test:terminal:packaged -- --editor-shell-keys`，再加 `--user-zsh` 载入本机 zsh 配置和主题，重复同一组断言。本机配置场景用 `fc -p` 在该测试 shell 内载入临时历史。
+
+### 打包版日用验收 · Tab 补全候选列表（2026-11-22）
+
+在 macOS arm64 打包版中，全程通过键盘操作。从 ⌘8 打开终端，在临时仓库的 `main` 上创建五个 `feat-` 分支。在 `git switch feat- && git branch --show-current` 中，把光标移回 `feat-` 后按 Tab，底部列出五个分支，焦点仍在编辑器。输入 `cli` 缩小到两个候选，按 ↓、↑ 切换，Esc 后草稿全文和光标位置与打开前一致。[本机 zsh 下的五个候选](assets/macos-terminal/branch-completion-list.png)
+
+再次打开列表，输入 `api`，按 ↓ 选中 `feat-api-tests`，Tab 填入。光标紧随分支名，右侧的 `&& git branch --show-current` 完整保留。在光标处追加 ` --quiet`，此时直接读取临时仓库的 `.git/HEAD` 仍为 `refs/heads/main`。按回车后，HEAD 指向 `refs/heads/feat-api-tests`，终端也输出了该分支名。[填入之后、执行之前的草稿](assets/macos-terminal/branch-completion-draft.png)
+
+复测命令为 `npm run test:terminal:packaged -- --completion-menu`，加 `--user-zsh` 载入本机已有的 zsh 配置和主题，同一组断言通过。另用 `--editor-shell-keys` 验证了单个带空格的中文文件名直接填入、205 个候选中跨页选到最后一项，以及 Ctrl+R 搜索和取消。

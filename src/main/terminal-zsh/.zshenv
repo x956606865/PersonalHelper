@@ -33,28 +33,33 @@ if [[ -o interactive ]]; then
     else
       compcall -D
     fi
+    # The dock owns selection, including when the user's menu style enables complist.
+    unset MENUSELECT MENUMODE
     _rei_matches=$compstate[nmatches]
     compstate[list]=''
-    (( _rei_matches )) && compstate[insert]=$_rei_choice
+    (( _rei_matches )) && compstate[insert]="menu:$((_rei_offset + 1))"
   }
   _reipanel_editor_request() {
     emulate -L zsh
     local packet value encoded entry event
     local -a fields rows
-    local -i _rei_matches=0 cursor=0
+    local -i _rei_matches=0 index
     # The widget consumes a whole request without inserting it into ZLE or history.
     IFS= builtin read -r -d ';' -t 2 packet < /dev/tty || return
     fields=("${(@s.:.)packet}")
-    local id=$fields[1] action=$fields[2] _rei_choice=$fields[4]
-    [[ $id == <-> && $fields[3] == <-> && $_rei_choice == <-> ]] || return
+    local id=$fields[1] action=$fields[2] _rei_offset=$fields[4]
+    [[ $id == <-> && $fields[3] == <-> && $_rei_offset == <-> ]] || return
     builtin printf -v value '%b' "${fields[5]//\%/\\x}"
     if [[ $action == c ]]; then
-      local saved=$BUFFER saved_cursor=$CURSOR
+      local saved=$BUFFER saved_cursor=$CURSOR MENUSELECT MENUMODE
       BUFFER=$value
       CURSOR=$fields[3]
       zle _reipanel_complete_word
-      rows=("$BUFFER")
-      cursor=$CURSOR
+      # Walk ZLE's existing menu. Each result retains native quoting, suffix and cursor.
+      for (( index=1; _rei_offset + index <= _rei_matches && index <= 200; index++ )); do
+        (( index > 1 )) && zle .menu-complete -n 1
+        rows+=("${${(z)LBUFFER}[-1]}" "$LBUFFER" "$RBUFFER")
+      done
       BUFFER=$saved
       CURSOR=$saved_cursor
     elif [[ $action == h ]]; then
@@ -75,7 +80,7 @@ if [[ -o interactive ]]; then
     if (( ${#rows} )); then
       encoded=$(builtin printf '%s\0' "${rows[@]}" | /usr/bin/base64)
     fi
-    builtin printf '\033]9272;%d:%d:%d:%s\007' "$id" "$cursor" "$_rei_matches" "$encoded"
+    builtin printf '\033]9272;%d:%d:%s\007' "$id" "$_rei_matches" "$encoded"
   }
   _reipanel_install_editor() {
     zle -C _reipanel_complete_word .complete-word _reipanel_match_word

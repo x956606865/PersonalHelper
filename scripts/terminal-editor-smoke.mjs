@@ -157,16 +157,21 @@ export async function verifyEditorShellKeys(page, profile, userShell) {
 
   await editor.fill('rei_build bu');
   await page.keyboard.press('Tab');
-  await pane.getByText('补全 1/2 · Tab 切换').waitFor();
-  const first = await editor.inputValue();
+  const candidates = pane.getByRole('listbox', {name:'补全候选'});
+  await candidates.waitFor();
+  assert.deepEqual(await candidates.getByRole('option').allTextContents(), ['build-debug','build-release']);
+  assert.equal(await editor.inputValue(), 'rei_build bu');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Tab');
-  await pane.getByText('补全 2/2 · Tab 切换').waitFor();
-  const second = await editor.inputValue();
-  assert.deepEqual([first.trim(), second.trim()].sort(), ['rei_build build-debug','rei_build build-release']);
-  await page.screenshot({path:path.join(profile,'editor-completion.png')});
-  await page.keyboard.press('Shift+Tab');
-  await pane.getByText('补全 1/2 · Tab 切换').waitFor();
-  assert.equal(await editor.inputValue(), first);
+  assert.equal((await editor.inputValue()).trim(), 'rei_build build-release');
+
+  await editor.fill('touch candidate-{001..205}'); await page.keyboard.press('Enter'); await ready();
+  await editor.fill('cat candidate-'); await page.keyboard.press('Tab');
+  await candidates.getByRole('option',{name:'candidate-001',exact:true}).waitFor();
+  await page.keyboard.press('ArrowUp');
+  await candidates.getByRole('option',{name:'candidate-205',selected:true,exact:true}).waitFor();
+  await page.keyboard.press('Tab');
+  assert.equal(await editor.inputValue(), 'cat candidate-205');
 
   const draft = 'print -r -- 保留原草稿';
   await fillAt(draft, 12, 15);
@@ -201,5 +206,82 @@ export async function verifyEditorShellKeys(page, profile, userShell) {
   await search.fill('archived-release'); await options.first().click(); await ready();
   assert.equal(await editor.inputValue(), 'print -r -- archived-release >> history-result');
   assert.equal(await readFile(result,'utf8'), 'archived-debug\n');
-  console.log('Packaged editor shell keys passed: mid-line Unicode path, editing, programmed completion cycling, saved and live history, Escape selection restore and Enter-only execution.', profile);
+  console.log('Packaged editor shell keys passed: mid-line Unicode path, editing, programmed completion list, saved and live history, Escape selection restore and Enter-only execution.', profile);
+}
+
+export async function verifyCompletionMenu(page, profile) {
+  const keyboard = page.keyboard;
+  const pane = page.locator('.terminal-pane[data-focused=true]:visible');
+  const editor = pane.getByRole('textbox', {name:'命令编辑器'});
+  const list = pane.getByRole('listbox', {name:'补全候选'});
+  const options = list.getByRole('option');
+  const branches = ['feat-api-docs','feat-api-tests','feat-cli-docs','feat-cli-tests','feat-ui'];
+  const head = async () => (await readFile(path.join(profile,'branches/.git/HEAD'),'utf8')).trim();
+  const selected = () => list.getByRole('option', {selected:true}).innerText();
+  const focused = () => editor.evaluate(el => el === document.activeElement);
+  const caret = () => editor.evaluate(el => [el.selectionStart,el.selectionEnd]);
+  const run = async command => {
+    const previous = await editor.elementHandle();
+    await keyboard.type(command); await keyboard.press('Enter');
+    await page.waitForFunction(field => !field.isConnected, previous);
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '命令编辑器');
+    await previous.dispose();
+  };
+  await page.getByRole('navigation', {name:'主导航'}).waitFor();
+  await keyboard.press('Meta+8');
+  await editor.waitFor({timeout:90000});
+  assert.ok(await focused());
+  await run('mkdir "$REI_EDITOR_FIXTURE/branches" && cd "$REI_EDITOR_FIXTURE/branches" && git init -q -b main');
+  await run('git -c user.name=Tester -c user.email=test@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init');
+  await run('for name in ' + branches.join(' ') + '; do git branch "$name"; done');
+  await run('git branch --list');
+  const main = 'ref: refs/heads/main';
+  assert.equal(await head(), main);
+
+  // Keep a second shell command to the right of the caret throughout completion.
+  const prefix = 'git switch feat-';
+  const suffix = ' && git branch --show-current';
+  await keyboard.type(prefix + suffix);
+  for (const _ of suffix) await keyboard.press('ArrowLeft');
+  const originalCaret = await caret();
+  assert.deepEqual(originalCaret, [prefix.length,prefix.length]);
+  const open = async () => {
+    await keyboard.press('Tab');
+    await options.nth(4).waitFor();
+    assert.deepEqual((await options.allTextContents()).sort(), branches);
+    assert.equal(await head(),main);
+    assert.ok(await focused());
+  };
+  await open();
+  await keyboard.type('cli');
+  await list.getByRole('option',{name:'feat-cli-docs',exact:true}).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.entry-completion [role=option]').length === 2);
+  await keyboard.press('ArrowDown'); await keyboard.press('ArrowUp');
+  assert.equal(await selected(),'feat-cli-docs');
+  await keyboard.press('Escape');
+  assert.equal(await editor.inputValue(), prefix + suffix);
+  assert.deepEqual(await caret(),originalCaret);
+  await open();
+  await keyboard.press('ArrowDown');
+  await page.screenshot({path:path.join(profile,'branch-completion-list.png')});
+  await keyboard.type('api');
+  await page.waitForFunction(() => document.querySelectorAll('.entry-completion [role=option]').length === 2);
+  assert.deepEqual(await options.allTextContents(), branches.slice(0,2));
+  await keyboard.press('ArrowDown');
+  assert.equal(await selected(),'feat-api-tests');
+  assert.equal(await head(),main);
+  await keyboard.press('Tab');
+  await list.waitFor({state:'detached'});
+  const filled = 'git switch feat-api-tests';
+  assert.equal(await editor.inputValue(), filled + suffix);
+  assert.deepEqual(await caret(),[filled.length,filled.length]);
+  await keyboard.type(' --quiet');
+  assert.equal(await editor.inputValue(), filled + ' --quiet' + suffix);
+  assert.ok(await focused());
+  assert.equal(await head(),main);
+  await page.screenshot({path:path.join(profile,'branch-completion-draft.png')});
+  await keyboard.press('Enter');
+  await pane.locator('.xterm-rows > div').filter({hasText:/^feat-api-tests\s*$/}).waitFor();
+  assert.equal(await head(),'ref: refs/heads/feat-api-tests');
+  console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
 }
