@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
-import type { WallTaskRow, WallTaskRef } from '../../contracts/pinboard';
+import { useRef, useState, type ReactNode, type CSSProperties } from 'react';
+import type { TaskTypography, WallTaskRow, WallTaskRef } from '../../contracts/pinboard';
 import type { TodayTaskEntry } from '../../contracts/schedule';
 import { newTaskId, type Result } from '../../contracts/result';
 import { api, errorText } from '../lib/bridge';
@@ -9,6 +9,7 @@ import { Icon } from '../components/icon';
 import { CheckButton, Skeleton, useAction } from '../components/ui';
 import { Shell } from '../dashboard/cards';
 import type { Navigate } from '../app';
+import { noteFontFamily } from './pinboard-fonts';
 import { WallPopover } from './pinboard-menu';
 import { useWallLinks } from './pinboard-links';
 
@@ -55,7 +56,12 @@ async function readRows(panelId: number, today: string, zone: string): Promise<R
   return { ok: true, value: rows };
 }
 
-export function WallTodayTasks({ panelId, tools, navigate }: { panelId: number; tools: ReactNode; navigate: Navigate }) {
+function partStyle(part: TaskTypography[keyof TaskTypography]): CSSProperties | undefined {
+  if (!part) return;
+  return { fontFamily: part.family && noteFontFamily(part.family), fontSize: part.size, lineHeight: part.size && 1.4 };
+}
+
+export function WallTodayTasks({ panelId, typography = {}, tools, navigate }: { panelId: number; typography?: TaskTypography; tools: ReactNode; navigate: Navigate }) {
   useClock();
   const zone = currentZone(), today = todayIn(zone);
   const { start, clearRows, rowsVersion } = useWallLinks();
@@ -73,17 +79,17 @@ export function WallTodayTasks({ panelId, tools, navigate }: { panelId: number; 
       input.current?.blur();
     }
   }
-  return <Shell icon="listChecks" title={<>今日待办 <span className="muted num">{snap.data?.filter(row => !row.done).length}</span></>}
+  return <Shell icon="listChecks" title={<><span style={partStyle(typography.title)}>今日待办</span> <span className="muted num" style={partStyle(typography.count)}>{snap.data?.filter(row => !row.done).length}</span></>}
     onOpen={() => navigate({ page: 'today' })} tools={tools} locked={false}>
-    <form className="quick-add wall-task-add" onSubmit={event => { event.preventDefault(); void add(); }}>
-      <input ref={input} aria-label="新增今日待办" placeholder="添加待办，回车保存" value={title} maxLength={500} readOnly={pending.create}
+    <form className="quick-add wall-task-add" style={{ minHeight: typography.input?.size && Math.ceil(typography.input.size * 1.4) + 6 }} onSubmit={event => { event.preventDefault(); void add(); }}>
+      <input ref={input} style={{ ...partStyle(typography.input), height: typography.input?.size && '100%' }} aria-label="新增今日待办" placeholder="添加待办，回车保存" value={title} maxLength={500} readOnly={pending.create}
         onChange={event => setTitle(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }} />
       <button type="submit" className="btn btn-xs btn-icon btn-ghost" aria-label="添加待办" disabled={!title.trim() || pending.create}
         onMouseDown={event => event.preventDefault()}><Icon name="plus" size={14} /></button>
     </form>
     {snap.error && <p className="empty-inline">{errorText(snap.error)}</p>}
     {!snap.error && !snap.data && <Skeleton rows={1} />}
-    <ul className="plain-list">{snap.data?.map(row => <li key={row.id} data-row-id={row.id} data-done={row.done || undefined} className="dash-task wall-task-row"
+    <ul className="plain-list wall-task-list">{snap.data?.map(row => <li key={row.id} data-row-id={row.id} data-done={row.done || undefined} className="dash-task wall-task-row"
       onContextMenu={event => {
         if (!row.done) return;
         event.preventDefault(); event.stopPropagation(); setMenu({ id: row.id, x: event.clientX, y: event.clientY });
@@ -91,8 +97,8 @@ export function WallTodayTasks({ panelId, tools, navigate }: { panelId: number; 
       <CheckButton done={row.done} pending={pending[row.taskId] || (row.done && row.occurrence !== -1)}
         label={row.done ? (row.occurrence === -1 ? '取消完成 ' : '本期已完成 ') + row.title : '完成 ' + row.title}
         onClick={() => void run(row.taskId, () => api.tasks.setCompleted({ id: row.taskId, expectedRevision: row.task.revision, completed: !row.done }), { onFail: snap.reload })} />
-      <span className="grow ellipsis wall-task-title" title={row.title}>{row.title}</span>
-      {row.detail && <span className={'caption ellipsis ' + (row.late ? 'danger-text' : 'muted')}>{row.detail}</span>}
+      <span className="grow ellipsis wall-task-title" style={partStyle(typography.task)} title={row.title}>{row.title}</span>
+      {row.detail && <span style={partStyle(typography.detail)} className={'caption ellipsis ' + (row.late ? 'danger-text' : 'muted')}>{row.detail}</span>}
       <button type="button" className="wall-port" data-port={row.id} title="拖动连接到便利贴" aria-label={'从' + row.title + '拉出连线'}
         onPointerDown={event => start(event, row.id, panelId)} />
     </li>)}</ul>

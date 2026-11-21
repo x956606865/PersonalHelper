@@ -68,8 +68,8 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
     const el = viewport.current!;
     const wheel = (event: WheelEvent) => {
       if ((event.target as Element).closest('.photo-menu, .wall-switcher, .pin-map')) return;
-      const text = (event.target as Element).closest('.wall-text');
-      if (text && text.scrollHeight > text.clientHeight && !event.ctrlKey && !event.metaKey) return;
+      const scroller = (event.target as Element).closest('.wall-text, .wall-task-list');
+      if (scroller && scroller.scrollHeight > scroller.clientHeight && !event.ctrlKey && !event.metaKey) return;
       setMenu(null);
       event.preventDefault();
       const bounds = el.getBoundingClientRect();

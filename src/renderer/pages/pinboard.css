@@ -67,7 +67,13 @@
 .wall-panel-content .project-status.dense .project-status-text > :last-child { flex: none; max-width: 100%; text-align: left; }
 
 .wall-panel-content[data-panel-type="today-tasks"] { min-height: 0; }
-.wall-task-add.quick-add { height: 32px; padding: 0 4px 0 8px; gap: 4px; }
+.wall-note[data-fixed-height] .wall-panel-content[data-panel-type="today-tasks"] { flex: 1; }
+.wall-note[data-fixed-height] .wall-task-list {
+  position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  margin-right: -13px; padding-right: 18px; scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 24%, transparent) transparent;
+}
+.wall-task-add.quick-add { flex-shrink: 0; height: 32px; padding: 0 4px 0 8px; gap: 4px; }
 .wall-task-add.quick-add input { min-width: 0; height: 28px; font-size: 13px; }
 
 .pin-surface[data-material^="felt"], .sample-felt, .sample-felt-yellow {
@@ -194,3 +200,19 @@ body:has(.pin-surface[data-exporting]) :is(.toasts, .dialog-backdrop.leaving) { 
 .note-font-choices button[aria-pressed="true"] { color: var(--primary); border-color: currentColor; }
 .note-font-local { display: grid; gap: 6px; font-size: 13px; }
 .note-font-local [role="alert"] { color: var(--destructive); }
+
+.wall-task-row { flex-shrink: 0; }
+.task-font-dialog[open] {
+  position: fixed; inset: auto; margin: 0; display: grid; gap: 16px; width: 308px;
+  max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto;
+  padding: 18px; border: 1px solid var(--border); border-radius: 12px;
+  color: var(--foreground); background: var(--card); box-shadow: 0 8px 30px #28231b24;
+}
+.task-font-dialog::backdrop { background: transparent; }
+.task-font-parts { display: flex; flex-wrap: wrap; gap: 4px; }
+.task-font-parts button { flex: 1 0 auto; border: 0; border-radius: 5px; padding: 5px 4px; background: var(--muted); color: inherit; font-size: 12px; }
+.task-font-parts button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+.task-font-size { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 7px; font-size: 13px; }
+.task-font-size output { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.task-font-size input { grid-column: 1 / -1; width: 100%; accent-color: var(--primary); }
+.task-font-dialog .dialog-foot > :first-child { margin-right: auto; }

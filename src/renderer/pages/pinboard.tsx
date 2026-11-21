@@ -4,6 +4,7 @@ import type { Navigate } from '../app';
 import { WallPanelDialog } from './pinboard-panels';
 import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
+import { TaskFontDialog } from './pinboard-task-fonts';
 import { FontDialog, noteFontFamily, readDefaultFont, defaultFontKey } from './pinboard-fonts';
 import { FilmDialog, ColorDialog } from './pinboard-collage';
 import { PhotoPreview } from './pinboard-photo';
@@ -11,7 +12,7 @@ import { MarkDialog, StationeryDialog, isStamp, type MarkKind } from './pinboard
 import { StickerDialog } from './pinboard-stickers';
 import { WallPopover, type DecorAction } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
-import type { PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
+import type { TaskTypography, PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -89,6 +90,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     window.addEventListener('storage', syncFont);
     return () => window.removeEventListener('storage', syncFont);
   }, []);
+  const [taskFonts, setTaskFonts] = useState<{ id: number; typography: TaskTypography } | null>(null);
   const [fontTarget, setFontTarget] = useState<WallPin | 'default' | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
@@ -198,10 +200,12 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     } catch { toast('error', '便利贴锁定状态保存失败'); }
   }
 
-  async function resizeText(id: number, rect: ViewRect) {
-    setPins(previous => previous.map(pin => pin.id === id ? { ...pin, ...rect } : pin));
-    try { await api.pinboard.resizeText(id, rect); }
-    catch { toast('error', '文字贴尺寸保存失败'); void load(); }
+  async function resizeNote(pin: WallPin, rect: ViewRect | null) {
+    setPins(previous => previous.map(item => item.id === pin.id ? { ...item, ...(rect ?? { height: null }) } : item));
+    try {
+      if (pin.panel?.type === 'today-tasks') await api.pinboard.resizeTaskPanel(pin.id, rect);
+      else if (rect) await api.pinboard.resizeText(pin.id, rect);
+    } catch { toast('error', '便利贴尺寸保存失败'); void load(); }
   }
 
   async function adjust(id: number, property: 'angle' | 'scalePercent', value: number) {
@@ -241,6 +245,8 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     catch { toast('error', '复制失败，请再试一次'); }
   }
 
+  const visiblePins = taskFonts ? pins.map(pin => pin.id === taskFonts.id && pin.panel?.type === 'today-tasks'
+    ? { ...pin, panel: { ...pin.panel, typography: taskFonts.typography } } : pin) : pins;
   return <main className="page pin-wall" aria-label="便利贴墙">
     <PinboardCanvas onChooseFont={() => setFontTarget('default')} pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
@@ -253,8 +259,18 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
-        <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={setFontTarget} onPreviewPhoto={previewPhoto} onPick={setSwatch} onPocket={storePin} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={pin => {
+          if (pin.panel?.type === 'today-tasks') setTaskFonts({ id: pin.id, typography: pin.panel.typography ?? {} });
+          else setFontTarget(pin);
+        }} onPreviewPhoto={previewPhoto} onPick={setSwatch} onPocket={storePin} onResizeNote={resizeNote} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={visiblePins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
+    {taskFonts && <TaskFontDialog pinId={taskFonts.id} value={taskFonts.typography} change={typography => setTaskFonts({ id: taskFonts.id, typography })}
+      close={() => setTaskFonts(null)} save={async () => {
+        const panel: WallPanel = { type: 'today-tasks', typography: taskFonts.typography };
+        await api.pinboard.updatePanel(taskFonts.id, panel);
+        setPins(previous => previous.map(pin => pin.id === taskFonts.id ? { ...pin, panel } : pin));
+        setTaskFonts(null);
+      }} />}
     {fontTarget && <FontDialog pin={fontTarget === 'default' ? undefined : fontTarget} defaultFont={fontTarget !== 'default' && fontTarget.markStyle === 'embossed' ? 'mono' : defaultFont}
       onClose={() => setFontTarget(null)} onSave={async font => {
         if (fontTarget === 'default') {

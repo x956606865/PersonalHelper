@@ -6,7 +6,7 @@ import type { Navigate } from '../app';
 import { CollageFace, canStore, colorStyle } from './pinboard-collage';
 import { MarkFace } from './pinboard-stationery';
 import { PinMenu, type DecorAction, type PinAdjustment } from './pinboard-menu';
-import { TextResizeHandle } from './pinboard-text-resize';
+import { NoteResizeHandle } from './pinboard-note-resize';
 import { WallPanelContent } from './pinboard-panels';
 import { useWallLinks } from './pinboard-links';
 import { Icon } from '../components/icon';
@@ -14,12 +14,12 @@ import { Icon } from '../components/icon';
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
 
-export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onPocket, onPick, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onPocket, onPick, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeNote }: {
   onDecorate: (action: DecorAction, pin: WallPin, position: PinPosition) => void;
   defaultFont: NoteFont; onChooseFont: (pin: WallPin) => void;
   onPreviewPhoto: (id: number, source: number) => void;
   onPocket: (id: number, pocketId: number | null) => void; onPick: (color: string) => void;
-  onResizeText: (id: number, rect: ViewRect) => void;
+  onResizeNote: (pin: WallPin, rect: ViewRect | null) => void;
   onSetLock: (id: number, position: PinPosition | null) => void;
   onAdjust: (id: number, property: PinAdjustment, value: number) => Promise<void>;
   onPhotoStyle: (id: number, style: PhotoStyle) => void;
@@ -112,7 +112,7 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
       onDoubleClick={event => {
         if (pin.preview && pin.photoStyle !== 'sticker' && !(event.target as Element).closest('button') &&
             photoClicks.current >= 2) onPreviewPhoto(pin.id, pin.id);
-      }} data-sized={rect.width != null || undefined} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
+      }} data-sized={rect.width != null || undefined} data-fixed-height={rect.height != null || undefined} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
       onContextMenu={event => {
         if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
         setAdjustment(null);
@@ -151,13 +151,13 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}
-      {pin.text !== null && !pin.markStyle && !pin.locked && <TextResizeHandle pin={pin}
-        onPreview={rect => setResize(rect ? { id: pin.id, rect } : null)} onSave={rect => onResizeText(pin.id, rect)} />}
+      {((pin.text !== null && !pin.markStyle) || pin.panel?.type === 'today-tasks') && !pin.locked && <NoteResizeHandle pin={pin}
+        onPreview={rect => setResize(rect ? { id: pin.id, rect } : null)} onSave={rect => onResizeNote(pin, rect)} />}
     </article>;
   })}</div>
     {menu && <PinMenu key={menu.pin.id} x={menu.x} y={menu.y} pin={menu.pin} preview={setAdjustment} apply={(property, value) => onAdjust(menu.pin.id, property, value)}
       decorate={action => onDecorate(action, menu.pin, { x: menu.pin.x ?? menu.card.offsetLeft, y: menu.pin.y ?? menu.card.offsetTop })}
-      chooseFont={() => onChooseFont(menu.pin)}
+      chooseFont={() => onChooseFont(menu.pin)} restoreHeight={() => onResizeNote(menu.pin, null)}
       clearCompleted={menu.pin.panel?.type === 'today-tasks' ? () => {
         const rows = Array.from(menu.card.querySelectorAll<HTMLElement>('[data-row-id][data-done]'), row => Number(row.dataset.rowId));
         void clearRows(menu.pin.id, rows);

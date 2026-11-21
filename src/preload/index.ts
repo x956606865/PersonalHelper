@@ -97,6 +97,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     updatePanel: (id, panel) => ipcRenderer.invoke(pinboardChannels.updatePanel, id, panel),
     setLock: (id, position) => ipcRenderer.invoke(pinboardChannels.setLock, id, position),
     setTextFont: (id, font) => ipcRenderer.invoke(pinboardChannels.setTextFont, id, font),
+    resizeTaskPanel: (id, rect) => ipcRenderer.invoke(pinboardChannels.resizeTaskPanel, id, rect),
     resizeText: (id, rect) => ipcRenderer.invoke(pinboardChannels.resizeText, id, rect),
     setScalePercent: (id, percent) => ipcRenderer.invoke(pinboardChannels.setScalePercent, id, percent),
     setAngle: (id, angle) => ipcRenderer.invoke(pinboardChannels.setAngle, id, angle),

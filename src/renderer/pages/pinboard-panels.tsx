@@ -55,7 +55,7 @@ export function WallPanelContent({ id, panel, navigate, onEdit, onRemove }: {
     <button className="btn btn-xs btn-icon btn-ghost" title="移除面板" aria-label="移除面板" onClick={onRemove}><Icon name="trash" size={14} /></button>
   </>;
   return <div className="wall-panel-content" data-panel-type={panel.type} ref={element} onDragStart={e => e.preventDefault()}>
-    {panel.type === 'today-tasks' ? <WallTodayTasks panelId={id} tools={tools} navigate={navigate} /> :
+    {panel.type === 'today-tasks' ? <WallTodayTasks panelId={id} typography={panel.typography} tools={tools} navigate={navigate} /> :
       <CardContent card={{ ...panel, id: String(id), size: 'm', interactive: false }} navigate={navigate} visible={visible} tools={tools} />}
   </div>;
 }

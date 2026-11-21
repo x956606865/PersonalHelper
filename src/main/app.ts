@@ -517,9 +517,9 @@ if (!app.requestSingleInstanceLock()) {
     }
     ipcMain.handle(pinboardChannels.exportView, (event, ...args: unknown[]) =>
       exportPinboardView(verifySender(event, args, 1), args[0]));
-    for (const operation of ['cutouts', 'originalPhoto', 'addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'links', 'connect', 'disconnect', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'walls', 'createWall', 'background', 'setBackground', 'setAngle', 'setTextFont', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
+    for (const operation of ['cutouts', 'originalPhoto', 'addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'links', 'connect', 'disconnect', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'walls', 'createWall', 'background', 'setBackground', 'setAngle', 'setTextFont', 'resizeTaskPanel', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
       ipcMain.handle(pinboardChannels[operation], (event, ...args: unknown[]) => {
-        verifySender(event, args, (operation === 'walls' || operation === 'cutouts') ? 0 : operation === 'move' ? 3 : ['addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'addText', 'addPanel', 'updatePanel', 'setBackground', 'setAngle', 'setTextFont', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle'].includes(operation) ? 2 : 1);
+        verifySender(event, args, (operation === 'walls' || operation === 'cutouts') ? 0 : operation === 'move' ? 3 : ['addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'addText', 'addPanel', 'updatePanel', 'setBackground', 'setAngle', 'setTextFont', 'resizeTaskPanel', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle'].includes(operation) ? 2 : 1);
         switch (operation) {
           case 'move': {
             const [id, x, y] = args;
@@ -527,7 +527,7 @@ if (!app.requestSingleInstanceLock()) {
             return pinboard.move(id, x, y);
           }
           case 'connect': case 'disconnect': return pinboard[operation](args[0]);
-          case 'addCollage': case 'editFilm': case 'setPocket': case 'addCutout': case 'rememberTasks': case 'clearRows': case 'addMark': case 'updateMark': case 'setStationery': case 'setPhotoStamp': case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setTextFont': case 'resizeText': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
+          case 'addCollage': case 'editFilm': case 'setPocket': case 'addCutout': case 'rememberTasks': case 'clearRows': case 'addMark': case 'updateMark': case 'setStationery': case 'setPhotoStamp': case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setTextFont': case 'resizeTaskPanel': case 'resizeText': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
             if (typeof args[0] !== 'number') throw new Error('无效的面板');
             return pinboard[operation](args[0], args[1]);
           case 'walls': case 'cutouts': return pinboard[operation]();

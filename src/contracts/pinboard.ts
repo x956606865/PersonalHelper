@@ -2,8 +2,21 @@ import { z } from 'zod';
 import { taskIdSchema } from './result';
 import { watchedPortsSchema } from './local-tools';
 
+export const noteFontPresets = ['book', 'sans', 'mono'] as const;
+export const noteFontSchema = z.union([z.enum(noteFontPresets), z.templateLiteral(['local:', z.string().min(1).max(128)])]);
+export type NoteFont = z.infer<typeof noteFontSchema>;
+
+export const taskFontParts = ['title', 'count', 'input', 'task', 'detail'] as const;
+export const taskFontSize = { min: 10, max: 32 } as const;
+const taskPartFont = z.strictObject({
+  family: noteFontSchema.optional(),
+  size: z.number().int().min(taskFontSize.min).max(taskFontSize.max).optional(),
+});
+const taskTypographySchema = z.partialRecord(z.enum(taskFontParts), taskPartFont);
+export type TaskTypography = z.infer<typeof taskTypographySchema>;
+
 export const wallPanelSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('today-tasks') }),
+  z.strictObject({ type: z.literal('today-tasks'), typography: taskTypographySchema.optional() }),
   z.strictObject({ type: z.literal('project-git'), projectId: taskIdSchema }),
   z.strictObject({ type: z.literal('ports'), ports: watchedPortsSchema }),
 ]);
@@ -18,10 +31,9 @@ export const textNoteRect = z.object({
   width: z.number().int().min(textNoteLimits.minWidth).max(textNoteLimits.maxSize),
   height: z.number().int().min(textNoteLimits.minHeight).max(textNoteLimits.maxSize),
 });
+export const taskNoteMinHeight = 148;
+export const taskNoteRect = textNoteRect.extend({ height: z.number().int().min(taskNoteMinHeight).max(textNoteLimits.maxSize) });
 export const pinScalePercent = { min: 25, max: 300 } as const;
-export const noteFontPresets = ['book', 'sans', 'mono'] as const;
-export const noteFontSchema = z.union([z.enum(noteFontPresets), z.templateLiteral(['local:', z.string().min(1).max(128)])]);
-export type NoteFont = z.infer<typeof noteFontSchema>;
 export const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 const frameSchema = z.strictObject({ photoId: z.number().int().positive(), x: z.number().min(0).max(100), y: z.number().min(0).max(100), zoom: z.number().min(1).max(3) });
 export const filmSchema = z.strictObject({ kind: z.literal('film'), direction: z.enum(['horizontal','vertical']), frames: z.array(frameSchema).max(5) });
@@ -92,6 +104,7 @@ export interface PinboardClient {
   /** A canvas position locks the pin in place. Passing null unlocks it. */
   setLock(id: number, position: PinPosition | null): Promise<void>;
   setTextFont(id: number, font: NoteFont | null): Promise<void>;
+  resizeTaskPanel(id: number, rect: ViewRect | null): Promise<void>;
   resizeText(id: number, rect: ViewRect): Promise<void>;
   setScalePercent(id: number, percent: number): Promise<void>;
   setAngle(id: number, angle: number): Promise<void>;
@@ -112,5 +125,5 @@ export const pinboardChannels = {
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',
   list: 'pinboard:list', addText: 'pinboard:add-text', paste: 'pinboard:paste',
   addPanel: 'pinboard:add-panel', updatePanel: 'pinboard:update-panel',
-  setTextFont: 'pinboard:set-text-font', resizeText: 'pinboard:resize-text', setScalePercent: 'pinboard:set-scale-percent', setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
+  setTextFont: 'pinboard:set-text-font', resizeText: 'pinboard:resize-text', resizeTaskPanel: 'pinboard:resize-task-panel', setScalePercent: 'pinboard:set-scale-percent', setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
 } as const;

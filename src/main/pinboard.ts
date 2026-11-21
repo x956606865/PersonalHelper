@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
 const fields = 'film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
@@ -286,6 +286,14 @@ export class Pinboard {
     const result = this.db.prepare('UPDATE pins SET locked = 1, x = COALESCE(x, ?), y = COALESCE(y, ?) WHERE id = ?')
       .run(position.x, position.y, id);
     if (!result.changes) throw new Error('找不到这张贴');
+  }
+
+  resizeTaskPanel(id: number, input: unknown): void {
+    const rect = taskNoteRect.nullable().parse(input);
+    const result = this.db.prepare(`UPDATE pins SET x = COALESCE(?, x), y = COALESCE(?, y),
+      width = COALESCE(?, width), height = ? WHERE id = ? AND locked = 0 AND json_extract(panel, '$.type') = 'today-tasks'`)
+      .run(rect?.x ?? null, rect?.y ?? null, rect?.width ?? null, rect?.height ?? null, id);
+    if (!result.changes) throw new Error('只能调整已解锁的待办贴尺寸');
   }
 
   resizeText(id: number, input: unknown): void {

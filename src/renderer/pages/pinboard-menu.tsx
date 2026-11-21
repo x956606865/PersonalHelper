@@ -10,12 +10,12 @@ const adjustments = {
 export type DecorAction = 'editFilm' | 'appearance' | 'editMark' | 'photoStamp' | 'repeatStamp';
 export type PinAdjustment = keyof typeof adjustments;
 
-export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock, clearCompleted, chooseFont, decorate }: {
+export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock, clearCompleted, chooseFont, restoreHeight, decorate }: {
   x: number; y: number; pin: WallPin; close: () => void;
   preview: (draft: Partial<Pick<WallPin, PinAdjustment>> | null) => void;
   apply: (property: PinAdjustment, value: number) => Promise<void>;
   decorate: (action: DecorAction) => void;
-  chooseFont: () => void;
+  chooseFont: () => void; restoreHeight: () => void;
   clearCompleted?: () => void;
   toggleLock: () => void;
   change: (style: PhotoStyle) => void; copy: () => void; remove: () => void;
@@ -54,7 +54,9 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
     {isStamp(pin.markStyle) && <button type="button" role="menuitem" onClick={() => { close(); decorate('repeatStamp'); }}><Icon name="stamp" size={14} />再盖一枚</button>}
     {!pin.markStyle && (pin.text !== null || (pin.preview && !sticker)) && <button type="button" role="menuitem" onClick={() => { close(); decorate('appearance'); }}><Icon name="sticker" size={14} />{pin.preview ? '照片胶带…' : '纸张与胶带…'}</button>}
     {pin.preview && !sticker && <button type="button" role="menuitem" onClick={() => { close(); decorate('photoStamp'); }}><Icon name="stamp" size={14} />照片印章…</button>}
+    {pin.panel?.type === 'today-tasks' && <button type="button" role="menuitem" onClick={() => { close(); chooseFont(); }}><Icon name="type" size={14} />待办贴字体与字号…</button>}
     {pin.text !== null && !isStamp(pin.markStyle) && <button type="button" role="menuitem" onClick={() => { close(); chooseFont(); }}><Icon name="type" size={14} />文字贴字体…</button>}
+    {pin.panel?.type === 'today-tasks' && pin.height !== null && <button type="button" role="menuitem" disabled={pin.locked} onClick={() => { close(); restoreHeight(); }}><Icon name="resize" size={14} />恢复自动高度</button>}
     {clearCompleted && <button type="button" role="menuitem" onClick={() => { close(); clearCompleted(); }}><Icon name="listChecks" size={14} />清除全部已完成项</button>}
     {pin.preview && !sticker && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
       aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>
@@ -66,7 +68,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
       <Icon name="resize" size={14} />缩放比例…
     </button>}
     <button type="button" role="menuitem" onClick={() => { toggleLock(); close(); }}>
-      <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : pin.panel ? '锁定位置和角度' : '锁定位置、角度和大小'}
+      <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : pin.panel && pin.panel.type !== 'today-tasks' ? '锁定位置和角度' : '锁定位置、角度和大小'}
     </button>
     {!pin.panel && !pin.collage && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
     <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.markStyle ? (isStamp(pin.markStyle) ? '移除印章' : '移除题签') : sticker ? '移除贴纸' : pin.preview ? '移除照片' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}

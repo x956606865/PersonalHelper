@@ -64,8 +64,16 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
         return rect && point(rect.left + rect.width / 2, rect.top + rect.height / 2);
       }
       function path(rowId: number, targetId?: number, cursor?: PinPosition) {
-        const from = center(`[data-port="${rowId}"]`);
-        if (!from) return '';
+        const port = world.querySelector<HTMLElement>(`[data-port="${rowId}"]`);
+        if (!port) return '';
+        const list = port.closest<HTMLElement>('[data-fixed-height] .wall-task-list');
+        const row = port.closest<HTMLElement>('[data-row-id]');
+        if (list && row) {
+          const y = row.offsetTop + port.offsetTop + port.offsetHeight / 2 - list.scrollTop;
+          if (y < 0 || y > list.clientHeight) return '';
+        }
+        const bounds = port.getBoundingClientRect();
+        const from = point(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
         if (targetId) {
           const selector = `[data-pin-id="${targetId}"] .wall-anchor.`;
           const left = center(selector + 'left'), right = center(selector + 'right');
@@ -93,8 +101,9 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
     });
     observeSizes();
     updates.observe(grid, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+    grid.addEventListener('scroll', schedule, true);
     measure();
-    return () => { updates.disconnect(); sizes.disconnect(); cancelAnimationFrame(frame); };
+    return () => { grid.removeEventListener('scroll', schedule, true); updates.disconnect(); sizes.disconnect(); cancelAnimationFrame(frame); };
   }, [links, draft, children]);
 
   const dragging = !!draft;

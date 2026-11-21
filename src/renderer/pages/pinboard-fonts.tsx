@@ -9,23 +9,23 @@ export function readDefaultFont(): NoteFont {
   return parsed.success ? parsed.data : 'book';
 }
 
-const presets = {
+export const fontPresets = {
   book: { label: '书页宋体', family: 'Charter, Georgia, "Songti SC", "Songti TC", "Noto Serif CJK SC", SimSun, serif' },
   sans: { label: '清晰黑体', family: 'var(--font-sans)' },
   mono: { label: '打字机', family: 'Menlo, Consolas, "PingFang SC", monospace' },
 };
 type Preset = typeof noteFontPresets[number];
 type FontChoice = Preset | 'local' | null;
-function isPreset(font: NoteFont): font is Preset { return Object.hasOwn(presets, font); }
+function isPreset(font: NoteFont): font is Preset { return Object.hasOwn(fontPresets, font); }
 function localFamily(name: string) { return '"' + CSS.escape(name) + '"'; }
 export function noteFontFamily(font: NoteFont): string {
-  if (isPreset(font)) return presets[font].family;
-  return localFamily(font.slice(6)) + ', ' + presets.book.family;
+  if (isPreset(font)) return fontPresets[font].family;
+  return localFamily(font.slice(6)) + ', ' + fontPresets.book.family;
 }
 
 // A missing family renders with the fallback. Two different fallbacks distinguish
 // installed proportional and fixed-width faces without enumerating system fonts.
-function hasLocalFamily(name: string) {
+export function hasLocalFamily(name: string) {
   const ctx = document.createElement('canvas').getContext('2d')!;
   const probe = 'WiIl 019 纸上日記';
   return ['serif', 'monospace'].some(fallback => {
@@ -48,7 +48,7 @@ export function FontDialog({ pin, defaultFont, onSave, onClose }: {
   const toast = useToast();
   const font: NoteFont | null = choice === 'local' ? `local:${name.trim()}` : choice;
   const options: { value: FontChoice; label: string }[] = [...(pin ? [{ value: null, label: '跟随默认字体' }] : []),
-    ...noteFontPresets.map(value => ({ value, label: presets[value].label })), { value: 'local', label: '本机字体' }];
+    ...noteFontPresets.map(value => ({ value, label: fontPresets[value].label })), { value: 'local', label: '本机字体' }];
   async function save() {
     if (choice === 'local' && !hasLocalFamily(name.trim())) { setMissing(true); return; }
     setBusy(true);
@@ -65,7 +65,7 @@ export function FontDialog({ pin, defaultFont, onSave, onClose }: {
     <div className="note-font-choices" role="group" aria-label="文字贴字体">
       {options.map(({ value, label }) => <button key={value ?? 'inherit'} type="button" disabled={busy}
         data-inherit={value === null || undefined} aria-pressed={choice === value} onClick={() => { setChoice(value); setMissing(false); }}>
-        <span style={value && value !== 'local' ? { fontFamily: presets[value].family } : undefined}>{label}</span>{choice === value && <Icon name="check" size={14} />}
+        <span style={value && value !== 'local' ? { fontFamily: fontPresets[value].family } : undefined}>{label}</span>{choice === value && <Icon name="check" size={14} />}
       </button>)}
     </div>
     {choice === 'local' && <label className="note-font-local">本机已安装的字体名称

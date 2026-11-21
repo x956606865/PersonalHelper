@@ -1,12 +1,13 @@
 import { useRef, type PointerEvent } from 'react';
-import { textNoteLimits, type ViewRect, type WallPin } from '../../contracts/pinboard';
+import { taskNoteMinHeight, textNoteLimits, type ViewRect, type WallPin } from '../../contracts/pinboard';
 
-type Start = { rect: ViewRect; matrix: DOMMatrix; zoom: number };
+type Start = { rect: ViewRect; matrix: DOMMatrix; zoom: number; minHeight: number };
 function startSize(button: HTMLButtonElement, pin: WallPin): Start {
   const card = button.closest('article')!;
   const world = card.closest('.pin-world')!;
   return {
     rect: { x: pin.x ?? card.offsetLeft, y: pin.y ?? card.offsetTop, width: card.offsetWidth, height: card.offsetHeight },
+    minHeight: pin.panel ? taskNoteMinHeight : textNoteLimits.minHeight,
     matrix: new DOMMatrix(getComputedStyle(card).transform),
     zoom: new DOMMatrix(getComputedStyle(world).transform).a,
   };
@@ -15,14 +16,14 @@ function startSize(button: HTMLButtonElement, pin: WallPin): Start {
 function resized(start: Start, dx: number, dy: number): ViewRect {
   const { rect, matrix } = start;
   const width = Math.round(Math.max(textNoteLimits.minWidth, Math.min(textNoteLimits.maxSize, rect.width + dx)));
-  const height = Math.round(Math.max(textNoteLimits.minHeight, Math.min(textNoteLimits.maxSize, rect.height + dy)));
+  const height = Math.round(Math.max(start.minHeight, Math.min(textNoteLimits.maxSize, rect.height + dy)));
   // CSS rotates/scales around the changing center. Keep the opposite corner fixed on the wall.
   const cx = (width - rect.width) / 2, cy = (height - rect.height) / 2;
   return { width, height, x: rect.x + (matrix.a - 1) * cx + matrix.c * cy,
     y: rect.y + matrix.b * cx + (matrix.d - 1) * cy };
 }
 
-export function TextResizeHandle({ pin, onPreview, onSave }: {
+export function NoteResizeHandle({ pin, onPreview, onSave }: {
   pin: WallPin; onPreview: (rect: ViewRect | null) => void; onSave: (rect: ViewRect) => void;
 }) {
   const drag = useRef<{ start: Start; x: number; y: number; pointerId: number } | null>(null);
@@ -37,7 +38,7 @@ export function TextResizeHandle({ pin, onPreview, onSave }: {
     onPreview(null);
     if (rect.width !== active.start.rect.width || rect.height !== active.start.rect.height) onSave(rect);
   }
-  return <button type="button" className="wall-resize" aria-label="调整文字贴宽高" title="拖动调整宽高，也可用方向键微调"
+  return <button type="button" className="wall-resize" aria-label={pin.panel ? '调整待办贴宽高' : '调整文字贴宽高'} title="拖动调整宽高，也可用方向键微调"
     onPointerDown={event => {
       if (event.button !== 0 || !event.isPrimary) return;
       event.preventDefault(); event.stopPropagation();
