@@ -4,7 +4,7 @@ import type { ShelfDropBridge } from '../contracts/shelf';
 
 const bridge: ShelfDropBridge = {
   list: limit => ipcRenderer.invoke('pinboard:inbox', limit),
-  drag: id => ipcRenderer.invoke('shelf:drag', id),
+  drag: (id, mode) => ipcRenderer.invoke('shelf:drag', id, mode),
   remove: id => ipcRenderer.invoke('pinboard:inbox-discard', id),
   subscribe(listener) {
     const notify = (_event: Electron.IpcRendererEvent, id: number) => { if (!id) listener(); };

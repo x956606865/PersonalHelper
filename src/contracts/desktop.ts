@@ -1,3 +1,4 @@
+import type { ShelfDragMode } from './shelf';
 import type { NavigationClient } from './navigation';
 import type { LanWebClient } from './lan-web';
 import type { SharedClipboardClient } from './shared-clipboard';
@@ -33,7 +34,7 @@ export interface PortableUpdateClient {
 
 export interface DragShelfClient {
   save(file: File): Promise<void>;
-  drag(id: number): Promise<void>;
+  drag(id: number, mode?: ShelfDragMode): Promise<void>;
   source(file: File): Promise<number | null>;
   collectImage(url: string): Promise<void>;
 }

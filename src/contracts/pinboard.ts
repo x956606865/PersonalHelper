@@ -97,7 +97,7 @@ export const wallContentChanged = 'pinboard:content-changed';
 
 // Clipboard operations use this destination for pins that do not yet belong to a wall.
 export const inboxDestination = 0;
-export type InboxItem = Pick<WallPin, 'id' | 'created' | 'text' | 'preview' | 'fileName' | 'fileSize'>;
+export type InboxItem = Pick<WallPin, 'id' | 'created' | 'text' | 'preview' | 'fileName' | 'fileSize'> & { hasOriginal: boolean };
 export interface PinboardClient {
   inbox(limit: number): Promise<InboxItem[]>;
   placeInbox(id: number, wallId: number, position: PinPosition): Promise<void>;

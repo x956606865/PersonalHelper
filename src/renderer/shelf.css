@@ -10,8 +10,12 @@ li {display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px soli
 button {background:transparent;border:0;color:#77676d;cursor:pointer} li button {width:23px;height:26px;font-size:16px}
 .more {padding:6px}.drop-hint {flex:1;min-height:40px;display:grid;place-items:center;border:1px dashed #d8bec8;border-radius:8px;color:#856974;background:#fcf7f9;font-size:12px}
 [data-over=true] .drop-hint {background:#fbe5ee;color:#8b274a;border-color:#ba587a}
+.drag-mode {display:flex;margin-left:auto;gap:2px;padding:2px;background:#f5edef;border-radius:7px}
+.drag-mode button {padding:3px 7px;font-size:11px;border-radius:5px}
+.drag-mode [aria-pressed=true] {background:#fff;color:#8e3756;box-shadow:0 1px 3px #68445625}
+li[draggable=false] {cursor:default;color:#85777c}
 @media (max-width:60px) {
   .edge-shelf {padding:0;align-items:center;justify-content:center;background:#fff6f9}
   header {height:auto;flex-direction:column;gap:4px} header strong {font-size:10px;color:#9a425e}
-  section,.drop-hint {display:none}
+  section,.drop-hint,.drag-mode {display:none}
 }

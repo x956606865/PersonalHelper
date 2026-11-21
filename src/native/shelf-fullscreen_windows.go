@@ -92,6 +92,13 @@ func visit(hwnd, unused uintptr) uintptr {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--move" {
+		if err := moveFile(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	user.NewProc("SetProcessDpiAwarenessContext").Call(^uintptr(3)) // PER_MONITOR_AWARE_V2
 	go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
 	callback := syscall.NewCallback(visit)

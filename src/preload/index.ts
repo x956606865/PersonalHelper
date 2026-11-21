@@ -75,7 +75,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   shelf: {
     save: collectShelfFile,
     collectImage: url => ipcRenderer.invoke('shelf:image', url),
-    drag: id => ipcRenderer.invoke('shelf:drag', id),
+    drag: (id, mode = 'copy') => ipcRenderer.invoke('shelf:drag', id, mode),
     source: file => ipcRenderer.invoke('shelf:source', webUtils.getPathForFile(file)),
   },
   portableUpdate: {

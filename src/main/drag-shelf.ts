@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { app, BrowserWindow, nativeImage, screen, type Display } from 'electron';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -19,7 +19,9 @@ function contains(rect: Electron.Rectangle, point: Electron.Point) {
   return point.x >= rect.x && point.x < rect.x + rect.width && point.y >= rect.y && point.y < rect.y + rect.height;
 }
 
-type MacProbe = { draggingFile(): boolean; fullscreenDisplays(): number[] };
+const windowsShelfHelper = () => path.join(__dirname, 'shelf-fullscreen.exe').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+
+type MacProbe = { draggingFile(): boolean; fullscreenDisplays(): number[]; moveFile(view: Buffer, path: string): Promise<boolean> | boolean };
 
 export class DragShelf {
   private panel?: BrowserWindow;
@@ -65,8 +67,7 @@ export class DragShelf {
   }
 
   private watchWindows() {
-    const exe = path.join(__dirname, 'shelf-fullscreen.exe').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
-    const child = spawn(exe, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(windowsShelfHelper(), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     this.watcher = child;
     createInterface({ input: child.stdout }).on('line', line => {
       if (this.watcher !== child) return;
@@ -140,6 +141,25 @@ export class DragShelf {
     if (state === 'leave' || state === 'drop') this.overDrag = false;
     if (state === 'drop') { this.afterDrop = true; this.lastInside = 0; }
     this.sample();
+  }
+
+  async moveOriginal(window: BrowserWindow, file: string) {
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('原文件已移动或删除，请重新拖入');
+    // A target can accept a drop before its conflict dialog has been resolved.
+    // Only retire the shelf entry once the original has actually left that path.
+    if (this.probe) {
+      const accepted = await this.probe.moveFile(window.getNativeWindowHandle(), file);
+      return accepted && !statSync(file, { throwIfNoEntry: false });
+    }
+    if (process.platform === 'win32') {
+      return new Promise<boolean>((resolve, reject) => {
+        execFile(windowsShelfHelper(), ['--move', file], { windowsHide: true }, (error, stdout) => {
+          if (error) reject(new Error('无法启动文件移动，请重试'));
+          else resolve(stdout.trim() === 'moved');
+        });
+      });
+    }
+    throw new Error('当前系统无法移动原件');
   }
 
   dragReference(window: BrowserWindow, id: number, file: string) {

@@ -425,7 +425,7 @@ if (!app.requestSingleInstanceLock()) {
           const stat = await handle.stat();
           if (!stat.isFile()) throw new Error('请选择文件');
           if (stat.size > ATTACHMENT_MAX_BYTES) pinboard.addInboxReference(input, stat.size);
-          else pinboard.addFile(inboxDestination, path.basename(input), await handle.readFile(), null);
+          else pinboard.addFile(inboxDestination, path.basename(input), await handle.readFile(), null, input);
         } finally { await handle.close(); }
       } else if (input instanceof ArrayBuffer) {
         pinboard.addFile(inboxDestination, name, Buffer.from(input), null);
@@ -438,10 +438,20 @@ if (!app.requestSingleInstanceLock()) {
         new Notification({ title: '文件暂存失败', body: args[0] }).show();
       }
     });
-    ipcMain.handle('shelf:drag', (event, ...args) => {
-      const window = verifySender(event, args, 1);
-      const id = args[0];
+    ipcMain.handle('shelf:drag', async (event, ...args) => {
+      const window = verifySender(event, args, 2);
+      const [id, mode] = args;
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('无效的素材');
+      if (mode === 'move') {
+        const original = pinboard.inboxOriginal(id);
+        if (!original) throw new Error('这条素材仅可复制拖出');
+        if (await shelf?.moveOriginal(window, original) && pinboard.inboxOriginal(id) === original) {
+          pinboard.discardInbox(id);
+          announceInbox();
+        }
+        return;
+      }
+      if (mode !== 'copy') throw new Error('请选择复制或移动');
       const reference = pinboard.reference(id, true);
       if (reference) shelf?.dragReference(window, id, reference.path);
       else shelf?.drag(window, id, pinboard.inboxFile(id));

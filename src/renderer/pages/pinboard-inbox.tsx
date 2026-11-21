@@ -1,3 +1,4 @@
+import type { ShelfDragMode } from '../../contracts/shelf';
 import { shelfDescription } from './shelf-size';
 import { collectDrop } from './shelf-drop';
 import { useEffect, useState, type DragEvent } from 'react';
@@ -11,6 +12,7 @@ export const inboxDragType = 'application/x-reipanel-inbox';
 export function PinboardInbox({ place, close, revision = 0 }: {
   place?: (id: number) => Promise<void>; close?: () => void; revision?: number;
 }) {
+  const [mode, setMode] = useState<ShelfDragMode>('copy');
   const [items, setItems] = useState<InboxItem[]>([]);
   const [limit, setLimit] = useState(20);
   const [reload, setReload] = useState(0);
@@ -61,11 +63,18 @@ export function PinboardInbox({ place, close, revision = 0 }: {
       <header><h2><Icon name="inbox" size={16}/>收集箱</h2>
         <button type="button" className="btn btn-xs btn-ghost" onClick={close} aria-label="收起收集箱"><Icon name="x" size={16}/></button>
       </header>
+      {api.shelf && <div className="inbox-drag-mode" role="group" aria-label="拖出方式">
+        <button type="button" aria-pressed={mode === 'copy'} onClick={() => setMode('copy')}>复制拖出</button>
+        <button type="button" aria-pressed={mode === 'move'} onClick={() => setMode('move')}>移动原件</button>
+      </div>}
       {error && <p className="shelf-error" role="alert">{error}</p>}
-      {items.length > 0 && <ul aria-label="暂存文件">{items.slice(0, limit).map(item => <li key={item.id} draggable onDragStart={event => {
+      {items.length > 0 && <ul aria-label="暂存文件">{items.slice(0, limit).map(item => <li key={item.id} draggable={mode === 'copy' || item.hasOriginal} onDragStart={event => {
         if (api.shelf) {
           event.preventDefault();
-          void api.shelf.drag(item.id).catch(() => setError('无法拖出文件，请重试'));
+          if (mode === 'move' && !item.hasOriginal) return;
+          setMode('copy');
+          setError('');
+          void api.shelf.drag(item.id, mode).catch(err => setError(err instanceof Error ? err.message : '无法拖出文件，请重试'));
         } else {
           event.dataTransfer.setData(inboxDragType, String(item.id));
           event.dataTransfer.effectAllowed = 'move';
@@ -73,7 +82,7 @@ export function PinboardInbox({ place, close, revision = 0 }: {
       }}>
         <div className="shelf-thumb">{item.preview ? <img src={item.preview} alt="" draggable={false}/> : <Icon name="file" size={20}/>}</div>
         <div className="shelf-meta"><strong title={item.fileName || item.text || '图片'}>{item.fileName || item.text || '图片'}</strong>
-          <small>{item.fileSize != null ? shelfDescription(item.fileSize) : item.preview ? '图片' : '文字'}</small></div>
+          <small>{mode === 'move' && !item.hasOriginal ? '仅可复制拖出' : item.fileSize != null ? shelfDescription(item.fileSize) : item.preview ? '图片' : '文字'}</small></div>
         {place && <button type="button" className="btn btn-xs btn-ghost" onClick={() => void place(item.id)} title="钉上墙" aria-label="钉上墙"><Icon name="pin" size={12}/></button>}
         <button type="button" className="btn btn-xs btn-ghost shelf-remove" onClick={() => void discard(item.id)} aria-label="从收集箱移除"><Icon name="x" size={12}/></button>
       </li>)}{items.length > limit && <li><button className="btn btn-sm btn-ghost" onClick={() => setLimit(n => n + 20)}>更多文件</button></li>}</ul>}

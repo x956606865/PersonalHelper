@@ -40,10 +40,15 @@ test('shelved files keep original names and bytes through restart, export and pl
   let board = new Pinboard(file);
   t.after(() => { board.close(); rmSync(dir, { recursive: true, force: true }); });
   const bytes = Buffer.from([0, 255, 17]);
-  const item = board.addFile(inboxDestination, '素材.bin', bytes, null);
+  const original = path.join(dir, '素材.bin');
+  const item = board.addFile(inboxDestination, '素材.bin', bytes, null, original);
   const empty = board.addFile(inboxDestination, '空白.txt', Buffer.alloc(0), null);
   board.close();
   board = new Pinboard(file);
+  assert.equal(board.inboxOriginal(item.id), original);
+  assert.equal(board.reference(item.id), undefined);
+  assert.deepEqual(board.inbox(2).map(row => row.hasOriginal), [false, true]);
+  assert.ok(!JSON.stringify(board.inbox(2)).includes(dir));
   assert.equal(board.inbox(2)[1]?.fileName, '素材.bin');
   assert.equal(board.inbox(2)[1]?.fileSize, bytes.length);
   assert.deepEqual(board.inboxFile(item.id), { name: '素材.bin', bytes });
@@ -53,6 +58,7 @@ test('shelved files keep original names and bytes through restart, export and pl
   board.placeInbox(item.id, board.walls()[0]!.id, { x: 65, y: 25 });
   assert.deepEqual(board.inbox(2), []);
   assert.throws(() => board.inboxFile(item.id));
+  assert.equal(board.inboxOriginal(item.id), undefined);
   assert.deepEqual(board.fileContent(item.id), { name: '素材.bin', bytes });
 });
 
@@ -67,6 +73,8 @@ test('multi-GiB references survive restart and placement without storing or expo
   board.close(); board = new Pinboard(db);
   const [item] = board.inbox(1);
   assert.equal(item?.fileSize, size);
+  assert.equal(item?.hasOriginal, true);
+  assert.equal(board.inboxOriginal(id), original);
   assert.ok(!JSON.stringify(item).includes(dir));
   assert.deepEqual(board.reference(id, true), {name:'项目归档.zip', path:original});
   assert.throws(() => board.inboxFile(id));

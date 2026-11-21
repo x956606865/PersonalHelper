@@ -1,5 +1,6 @@
 import { collectDrop } from './pages/shelf-drop';
 import { shelfDescription } from './pages/shelf-size';
+import type { ShelfDragMode } from '../contracts/shelf';
 import type { InboxItem } from '../contracts/pinboard';
 import './shelf.css';
 
@@ -13,9 +14,18 @@ let limit = 20;
 let request = 0;
 let leaveTimer: ReturnType<typeof setTimeout>;
 
+let mode: ShelfDragMode = 'copy';
+const controls = surface.querySelectorAll<HTMLButtonElement>('.drag-mode button');
+function selectMode(next: ShelfDragMode) {
+  mode = next;
+  controls.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === next)));
+  void refresh();
+}
+controls.forEach(button => { button.onclick = () => selectMode(button.dataset.mode === 'move' ? 'move' : 'copy'); });
+
 function row(item: InboxItem) {
   const li = document.createElement('li');
-  li.draggable = true;
+  li.draggable = mode === 'copy' || item.hasOriginal;
   const thumb = document.createElement('div');
   thumb.className = 'thumb';
   if (item.preview) {
@@ -25,11 +35,18 @@ function row(item: InboxItem) {
   const title = document.createElement('b'); title.textContent = item.fileName || item.text || '图片'; title.title = title.textContent;
   const detail = document.createElement('small');
   detail.textContent = item.fileSize != null ? shelfDescription(item.fileSize) : item.preview ? '图片' : '文字';
+  if (!li.draggable) detail.textContent = '仅可复制拖出';
   meta.append(title, detail);
   const remove = document.createElement('button'); remove.textContent = '×'; remove.title = '从暂存区移除';
   remove.onclick = () => { void bridge.remove(item.id).catch(report); };
   li.append(thumb, meta, remove);
-  li.ondragstart = event => { event.preventDefault(); void bridge.drag(item.id).catch(report); };
+  li.ondragstart = event => {
+    event.preventDefault();
+    if (!li.draggable) return;
+    const operation = mode;
+    if (operation === 'move') selectMode('copy');
+    void bridge.drag(item.id, operation).catch(report);
+  };
   return li;
 }
 

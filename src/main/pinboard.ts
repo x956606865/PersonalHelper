@@ -203,15 +203,16 @@ export class Pinboard {
 
   inbox(limit: unknown) {
     const count = z.number().int().positive().parse(limit);
-    return this.db.prepare<[number], InboxItem>(`SELECT id, created, substr(text, 1, 240) AS text, preview, file_name AS fileName, COALESCE(source_size, length(file_bytes)) AS fileSize
+    const rows = this.db.prepare<[number], Omit<InboxItem, 'hasOriginal'> & {hasOriginal: number}>(`SELECT source_path IS NOT NULL AS hasOriginal, id, created, substr(text, 1, 240) AS text, preview, file_name AS fileName, COALESCE(source_size, length(file_bytes)) AS fileSize
       FROM pins WHERE wall_id IS NULL ORDER BY id DESC LIMIT ?`).all(count);
+    return rows.map(row => ({ ...row, hasOriginal: Boolean(row.hasOriginal) }));
   }
 
   placeInbox(id: unknown, wall: unknown, position: unknown) {
     const pinId = z.number().int().positive().parse(id);
     const wallId = z.number().int().positive().parse(wall);
     const {x, y} = z.object({ x: z.number(), y: z.number() }).parse(position);
-    const result = this.db.prepare(`UPDATE pins SET wall_id = ?, x = ?, y = ?,
+    const result = this.db.prepare(`UPDATE pins SET wall_id = ?, x = ?, y = ?, source_path = CASE WHEN file_bytes IS NULL THEN source_path END,
       layer = (SELECT COALESCE(MAX(layer), 0) + 1 FROM pins WHERE wall_id = ?)
       WHERE id = ? AND wall_id IS NULL`).run(wallId, x, y, wallId, pinId);
     if (!result.changes) throw new Error('这条素材已移出收集箱');
@@ -228,7 +229,12 @@ export class Pinboard {
 
   reference(id: number, inboxOnly = false) {
     return this.db.prepare<[number, number], {name: string; path: string}>(`SELECT file_name AS name, source_path AS path
-      FROM pins WHERE id = ? AND source_path IS NOT NULL AND (? = 0 OR wall_id IS NULL)`).get(id, Number(inboxOnly));
+      FROM pins WHERE id = ? AND source_size IS NOT NULL AND (? = 0 OR wall_id IS NULL)`).get(id, Number(inboxOnly));
+  }
+
+  inboxOriginal(id: number) {
+    return this.db.prepare<[number], {path: string}>(`SELECT source_path AS path FROM pins
+      WHERE id = ? AND wall_id IS NULL AND source_path IS NOT NULL`).get(id)?.path;
   }
 
   inInbox(id: number) {
@@ -238,7 +244,7 @@ export class Pinboard {
   inboxFile(id: number) {
     const row = this.db.prepare<[number], {name: string; bytes: Buffer}>(`SELECT
       COALESCE(file_name, CASE WHEN png IS NULL THEN '文字-' || id || '.txt' ELSE '图片-' || id || '.png' END) AS name,
-      COALESCE(file_bytes, png, CAST(text AS BLOB)) AS bytes FROM pins WHERE id = ? AND wall_id IS NULL AND source_path IS NULL`).get(id);
+      COALESCE(file_bytes, png, CAST(text AS BLOB)) AS bytes FROM pins WHERE id = ? AND wall_id IS NULL AND source_size IS NULL`).get(id);
     if (!row) throw new Error('这条素材已移出收集箱');
     return row;
   }
@@ -361,7 +367,7 @@ export class Pinboard {
     return { fileName: null, fileSize: null, filmSourceOnly: false, collage, pocketId: null, id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
   }
 
-  addFile(wallId: number, name: unknown, bytes: Buffer, position: unknown): WallPin {
+  addFile(wallId: number, name: unknown, bytes: Buffer, position: unknown, original: string | null = null): WallPin {
     const fileName = attachmentNameSchema.parse(name);
     if (/[\\:\x00-\x1f]/.test(fileName) || fileName === '.' || fileName === '..') throw new Error('文件名不可用');
     if (bytes.length > ATTACHMENT_MAX_BYTES) throw new Error('单个文件不能超过 100 MiB');
@@ -370,7 +376,7 @@ export class Pinboard {
     const preview = image && !image.isEmpty() ? this.thumbnail(image) : null;
     return this.db.transaction(() => {
       const pin = this.insert(wallId === inboxDestination ? null : wallId, null, preview, null);
-      this.db.prepare('UPDATE pins SET file_name = ?, file_bytes = ? WHERE id = ?').run(fileName,bytes,pin.id);
+      this.db.prepare('UPDATE pins SET file_name = ?, file_bytes = ?, source_path = ? WHERE id = ?').run(fileName,bytes,original,pin.id);
       const layer = point ? this.move(pin.id,point.x,point.y) : pin.layer;
       return {...pin, ...point, layer, fileName, fileSize:bytes.length};
     })();

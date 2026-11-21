@@ -7,7 +7,10 @@
 </head>
 <body>
   <aside class="edge-shelf" aria-label="暂存区">
-    <header><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5"/></svg><strong>暂存</strong></header>
+    <header><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5"/></svg><strong>暂存</strong>
+      <div class="drag-mode" role="group" aria-label="拖出方式">
+        <button data-mode="copy" aria-pressed="true">复制拖出</button><button data-mode="move" aria-pressed="false">移动原件</button>
+      </div></header>
     <section><ul aria-label="暂存文件"></ul><button class="more" hidden>显示更多</button></section>
     <div class="drop-hint">拖入图片或文件</div>
   </aside>
