@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { _electron } from 'playwright-core';
 
@@ -45,7 +46,7 @@ async function verifyTerminal() {
   await typeCommand("export PANEL_SLOT=B; printf 'shell-%s=%d\\n' \"$PANEL_SLOT\" $$; for n in 1 2 3 4; do sleep 1; echo tick-$n; done");
   const [, secondPid] = await read(/shell-B=(\d+)/);
   assert.notEqual(firstPid, secondPid);
-  await page.getByRole('button', { name: '终端字体', exact: true }).click();
+  await page.getByRole('button', { name: '终端设置', exact: true }).click();
   const fonts = page.getByRole('combobox', { name: '本机字体列表' });
   await fonts.selectOption({ label: 'Menlo' });
   await page.getByRole('button', { name: '完成', exact: true }).click();
@@ -178,6 +179,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--scrollback')) await verifyTerminalScrollback(page, profile);
   else await verifyTerminal();
 } catch (error) {
   const pane = page.locator('.xterm-rows:visible').first();

@@ -30,9 +30,9 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, update, restart, select, endSearch }: {
+export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
-  name: string; fontFamily: string; fontSize: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
+  name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const { id, directoryFrom } = pane;
   const finder = useRef<SearchAddon | null>(null);
@@ -41,7 +41,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const [match, setMatch] = useState({ resultIndex: -1, resultCount: 0 });
   const host = useRef<HTMLDivElement>(null);
   const emulator = useRef<Terminal | null>(null);
-  const initialFont = useRef({ fontFamily, fontSize });
+  const initialOptions = useRef({ fontFamily, fontSize, scrollback });
   const fitPane = useRef<() => void>(undefined);
   const toast = useToast();
 
@@ -53,8 +53,8 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       return;
     }
     const term = new Terminal({
-      allowProposedApi: true, theme: shellTheme(), cursorBlink: true, lineHeight: 1.18, scrollback: 10000,
-      ...initialFont.current, minimumContrastRatio: 4.5,
+      allowProposedApi: true, theme: shellTheme(), cursorBlink: true, lineHeight: 1.18,
+      ...initialOptions.current, minimumContrastRatio: 4.5,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -126,6 +126,11 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     fitPane.current?.();
   }, [active, fontFamily, fontSize]);
 
+  useLayoutEffect(() => {
+    const term = emulator.current;
+    if (term && term.options.scrollback !== scrollback) term.options.scrollback = scrollback;
+  }, [scrollback]);
+
   // Dialog cleanup restores the previous button before this returns focus to the terminal.
   useEffect(() => {
     if (!active || !focused || !focusAllowed) return;
@@ -146,6 +151,16 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
     style={{ left: rect.x + '%', top: rect.y + '%', width: rect.width + '%', height: rect.height + '%' }}
     data-session-id={id} data-focused={active && focused} data-state={pane.state} hidden={!active}
+    onKeyDownCapture={event => {
+      if (!focusAllowed || event.nativeEvent.isComposing || event.key !== 'ArrowDown' || !event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+      const term = emulator.current;
+      if (!term || term.buffer.active.type !== 'normal' || (!searching && term.buffer.active.viewportY === term.buffer.active.baseY)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (searching) endSearch();
+      term.scrollToBottom();
+      term.focus();
+    }}
     onFocusCapture={select} onPointerDownCapture={select}>
     <div className="terminal-surface"><div className="terminal-emulator" ref={host} /></div>
     {searching && <div className="terminal-search" role="search" onKeyDown={event => {

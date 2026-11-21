@@ -12,6 +12,13 @@ import './terminal.css';
 
 interface TerminalTab { id: string; number: number; focused: string; layout: Layout }
 const fontKey = 'reipanel.terminal.fontFamily';
+const scrollbackKey = 'reipanel.terminal.scrollback';
+const scrollbackLimits = [10_000, 50_000, 100_000];
+const defaultScrollback = 50_000;
+function readScrollback() {
+  const value = Number(localStorage.getItem(scrollbackKey));
+  return scrollbackLimits.includes(value) ? value : defaultScrollback;
+}
 const sizeKey = 'reipanel.terminal.fontSize';
 const defaultSize = 14, minSize = 8, maxSize = 40;
 function readFontSize() {
@@ -64,14 +71,16 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
   const [searchPane, setSearchPane] = useState<string | null>(null);
-  const [fontOpen, setFontOpen] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
+  const [scrollback, setScrollback] = useState(readScrollback);
   const [fontSize, setFontSize] = useState(readFontSize);
   const fontFamily = font ? '"' + CSS.escape(font) + '", ' + defaultFonts : defaultFonts;
-  const closeFont = useCallback(() => setFontOpen(false), []);
+  const closePreferences = useCallback(() => setPreferencesOpen(false), []);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === fontKey || event.key === null) setFont(localStorage.getItem(fontKey) ?? '');
+      if (event.key === scrollbackKey || event.key === null) setScrollback(readScrollback());
       if (event.key === sizeKey || event.key === null) setFontSize(readFontSize());
     };
     window.addEventListener('storage', sync);
@@ -82,7 +91,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !fontOpen;
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !preferencesOpen;
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -248,7 +257,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         </label>
       </div>
       {activeTab && <div className="terminal-tools">
-        <button className="terminal-icon" aria-label="终端字体" title="终端字体" onClick={() => setFontOpen(true)}><Icon name="type" /></button>
+        <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
         <button className="terminal-icon" aria-label="上下分屏" title="上下分屏（⌘⇧D）" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
         {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
@@ -261,7 +270,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
       const active = visible && tab.id === activeTab?.id;
       return <div key={tab.id} id={'workspace-' + tab.id} role="tabpanel" aria-labelledby={'tab-' + tab.id}
         data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
-        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily} fontSize={fontSize}
+        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily} fontSize={fontSize} scrollback={scrollback}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
@@ -273,8 +282,8 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
     })}
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
-    {visible && fontOpen && <Dialog title="终端字体" onClose={closeFont} footer={
-      <button className="btn btn-primary" onClick={closeFont}>完成</button>
+    {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
+      <button className="btn btn-primary" onClick={closePreferences}>完成</button>
     }>
       <LocalFontSelect value={font} disabled={false} defaultLabel="自动（优先 Nerd Font）" change={family => {
         if (family) localStorage.setItem(fontKey, family);
@@ -282,6 +291,15 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         setFont(family);
       }} />
       <pre className="terminal-font-preview" style={{ fontFamily, fontSize }}>❯ ~/项目   main  0123456789</pre>
+      <label className="mark-field">每个窗格的回滚行数
+        <select className="input" aria-label="每个窗格的回滚行数" value={scrollback} onChange={event => {
+          const value = Number(event.target.value);
+          localStorage.setItem(scrollbackKey, String(value));
+          setScrollback(value);
+        }}>
+          {scrollbackLimits.map(limit => <option key={limit} value={limit}>{limit / 10000} 万行</option>)}
+        </select>
+      </label>
     </Dialog>}
     {visible && confirm && <Dialog title={'关闭' + confirm.label + '？'}
       description={confirm.panes.length > 1 ? '此标签中所有窗格的程序将随会话结束。' : '此终端正在运行的程序将随会话结束。'}
