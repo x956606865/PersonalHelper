@@ -252,3 +252,19 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 输入 `git switch feat-` 出现历史建议时按 Tab，底部正常列出当前 zsh 给出的五个分支。另用带追加重定向的历史命令验证直接回车的行为：只输入 `print accepted`，看见灰字 ` >> suggestion-result` 后直接回车，结果文件仍只有原来的一行。
 
 复测命令为 `npm run test:terminal:packaged -- --history-suggestion`，加 `--user-zsh` 后在本机现有配置和主题下重复上述操作，两组均通过。同一打包版的 `--editor-shell-keys` 和 `--editor` 也通过。
+
+### 打包版日用验收 · 长命令完成提醒（2026-11-22）
+
+在 macOS arm64 打包版打开「开发」和「测试」两个标签。门槛为 30 秒，从当前窗格的 zsh 开始执行命令计到退出。验收使用独立的测试目录和 zsh 会话。
+
+| 命令结束时所在位置 | 实测结果 |
+| --- | --- |
+| 留在「开发」原窗格 | `sleep 31; print stayed-here` 成功退出。工作台提醒和系统通知均为 0 条。 |
+| 待办页 | 「开发」右侧分屏的 `sleep 32; print build-finished` 成功退出。待办页只出现 1 条「开发 · 命令成功 · 耗时 32 秒」。点击「查看命令」跳回原右侧分屏，高亮这条退出码为 0 的命令块。直接输入并执行下一条命令，得到 `input-ok-0`。 |
+| Finder 在前台 | 「测试」的 `sleep 52; print tests-failed; (exit 7)` 退出。macOS 收到 1 条「测试 · 命令失败」，正文为「耗时 52 秒 · 退出码 7」。在通知中心点击卡片一次，工作台回到「测试」原窗格，高亮对应的失败命令块。底部编辑器已有焦点，直接输入并执行下一条命令，得到 `input-ok-7`。 |
+
+本轮两条命令共触发一条工作台提醒和一条系统通知。验收时已在 macOS 首次授权提示中为 reiPanel 允许通知。屏幕共享期间，系统将横幅静音并将通知收入通知中心，点击验收使用了这张系统卡片。
+
+[待办页的成功提醒](assets/macos-terminal/long-command-workbench.png) · [macOS 通知中心的失败提醒](assets/macos-terminal/long-command-macos.png)
+
+复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --notifications`。后者需要本机允许测试进程通过辅助功能操作通知中心，并截取卡片。同一打包版的 `--blocks` 三次构建回归也已通过，覆盖折叠、块内搜索、清空和 Ctrl+C 中断。

@@ -1,4 +1,4 @@
-import type { TerminalClient, TerminalEvent, TerminalReloadRequest } from '../contracts/terminal';
+import type { TerminalBlockTarget, TerminalClient, TerminalEvent, TerminalReloadRequest } from '../contracts/terminal';
 import { collectShelfFile } from './shelf-file';
 import { createPinboardClient } from '../client/pinboard-client';
 import { lanWebChannel } from '../contracts/lan-web';
@@ -96,6 +96,8 @@ const organization = createOrganizationClients({
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
   pathForFile: file => webUtils.getPathForFile(file),
+  reportCompletion: (notice, viewing) => ipcRenderer.invoke('terminal:completed', notice, viewing),
+  onOpenBlock: listener => onChanged('terminal:open-block', payload => listener(payload as TerminalBlockTarget)),
   focusWindow: () => ipcRenderer.invoke('terminal:focus-window'),
   openWebLink: url => ipcRenderer.invoke('terminal:open-web-link', url),
   create: (id, cols, rows, directoryFrom, cwd) => ipcRenderer.invoke('terminal:create', id, cols, rows, directoryFrom, cwd),

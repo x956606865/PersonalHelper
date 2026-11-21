@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
 import { Dialog, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
-import { terminalFontShortcut } from '../../contracts/terminal';
+import { completionText, terminalFontShortcut, type TerminalBlockTarget } from '../../contracts/terminal';
 import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } from '../../contracts/terminal-workspace';
 import { adjacentPane, newPane, placeLayout, replaceNode } from './terminal-layout';
 import type { Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
@@ -12,6 +12,9 @@ import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
 
 interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout }
+function tabTitle(tab: TerminalTab) {
+  return tab.customTitle || placeLayout(tab.layout).panes.find(({pane}) => pane.id === tab.focused)?.pane.title || '终端 ' + tab.number;
+}
 const fontKey = 'reipanel.terminal.fontFamily';
 const scrollbackKey = 'reipanel.terminal.scrollback';
 const scrollbackLimits = [10_000, 50_000, 100_000];
@@ -78,8 +81,8 @@ function Splitter({ divider: { split, rect }, change }: { divider: Divider; chan
 }
 
 interface CloseTarget { label: string; panes: Pane[] }
-export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
-  visible: boolean; shortcutsEnabled: boolean; initialWorkspace: TerminalWorkspace | null;
+export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialWorkspace }: {
+  openTerminal: () => void; visible: boolean; shortcutsEnabled: boolean; initialWorkspace: TerminalWorkspace | null;
 }) {
   const [tabs, setTabs] = useState<TerminalTab[]>(() => initialWorkspace ? initialWorkspace.tabs.map(restoreTab) : [makeTab(1)]);
   const [current, setCurrent] = useState<string | undefined>(() => initialWorkspace?.current ?? tabs[0]?.id);
@@ -141,6 +144,31 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
     if (tab.focused === id) return;
     setSearchPane(null);
     editTab(tab.id, currentTab => ({ ...currentTab, focused: id }));
+  };
+  const [jump, setJump] = useState<TerminalBlockTarget>();
+  const openBlock = (target: TerminalBlockTarget) => {
+    const tab = tabs.find(item => placeLayout(item.layout).panes.some(({pane}) => pane.id === target.paneId));
+    if (!tab) { toast('info', '此终端窗格已关闭'); return; }
+    openTerminal();
+    setCurrent(tab.id);
+    selectPane(tab, target.paneId);
+    setSearchPane(null);
+    setRenaming(null);
+    setPreferencesOpen(false);
+    setJump(target);
+  };
+  const reveal = useRef(openBlock);
+  useLayoutEffect(() => { reveal.current = openBlock; });
+  useEffect(() => api.terminal?.onOpenBlock(target => reveal.current(target)), []);
+  const completed = async (tab: TerminalTab, paneId: string, blockId: number, elapsedMs: number, status: number) => {
+    const notice = { paneId, blockId, elapsedMs, status, tabTitle: tabTitle(tab) };
+    const viewing = visible && activeTab?.id === tab.id && tab.focused === paneId;
+    try {
+      if (await api.terminal!.reportCompletion(notice, viewing) === 'workbench') {
+        const {title, body} = completionText(notice);
+        toast(status === 0 ? 'success' : 'error', title + ' · ' + body, { label: '查看命令', run: () => reveal.current(notice) });
+      }
+    } catch (error) { toast('error', String(error)); }
   };
   const splitPane = (axis: SplitAxis) => {
     if (!activeTab) return;
@@ -248,7 +276,7 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
         {tabs.map(tab => {
           const panes = placeLayout(tab.layout).panes.map(item => item.pane);
           const label = tab.customTitle ?? '终端 ' + tab.number;
-          const title = tab.customTitle || panes.find(p => p.id === tab.focused)?.title || label;
+          const title = tabTitle(tab);
           return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id}>
             {renaming?.id === tab.id ? <input className="terminal-tab-name" aria-label="标签名称" id={'tab-' + tab.id}
               defaultValue={renaming.initialTitle} autoFocus onFocus={event => event.currentTarget.select()}
@@ -310,6 +338,8 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
         data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
         {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily} fontSize={fontSize} scrollback={scrollback}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
+          jump={jump?.paneId === pane.id ? jump : undefined}
+          completed={(blockId, elapsedMs, status) => void completed(tab, pane.id, blockId, elapsedMs, status)}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
         {dividers.map(divider => <Splitter key={divider.split.id} divider={divider} change={ratio => {

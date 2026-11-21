@@ -4,7 +4,10 @@ import { CommandBlocks, type CommandBlock } from './terminal-blocks';
 import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 
+import type { TerminalBlockTarget } from '../../contracts/terminal';
+
 interface Props {
+  jump?: TerminalBlockTarget;
   term: Terminal | null;
   history: CommandBlocks | null;
   enabled: boolean;
@@ -18,7 +21,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ term, history, enabled, normal, scope, onSearch, closeSearch, searchBar, composer, focusEntry, children }: Props) {
+export function TerminalBlockSurface({ jump, term, history, enabled, normal, scope, onSearch, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -46,6 +49,21 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
   useEffect(() => {
     if (!enabled) { setMenu(undefined); select(undefined); setHover(undefined); }
   }, [enabled]);
+
+  const appliedJump = useRef<TerminalBlockTarget>(undefined);
+  const [arrived, setArrived] = useState<number>();
+  useLayoutEffect(() => {
+    if (!enabled || !term || !jump || jump === appliedJump.current) return;
+    appliedJump.current = jump;
+    select(undefined);
+    setMenu(undefined);
+    const block = history?.items.find(item => item.id === jump.blockId);
+    if (block) {
+      term.scrollToLine(Math.max(0, block.header.line));
+      setArrived(block.id);
+    }
+    focusEntry();
+  }, [jump, enabled, term, history, focusEntry]);
 
   useLayoutEffect(() => {
     if (!menu || !enabled) return;
@@ -99,6 +117,7 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
   const actions = menu?.block;
   const scopedFrame = scope === undefined ? undefined : visible.find(f => f.block.id === scope);
   return <div className="terminal-block-workbench"
+    onPointerDownCapture={() => setArrived(undefined)}
     onCopy={event => {
       const field = event.target;
       if (composer && field instanceof HTMLTextAreaElement && field.selectionStart === field.selectionEnd && term?.hasSelection()) {
@@ -107,6 +126,7 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
       }
     }}
     onKeyDownCapture={event => {
+      setArrived(undefined);
       if (!enabled || !term || !history || menu || term.modes.mouseTrackingMode !== 'none' || event.nativeEvent.isComposing) return;
       const { key, metaKey, altKey, ctrlKey, shiftKey } = event;
       if (metaKey && !altKey && !ctrlKey && !shiftKey && key === 'ArrowDown') {
@@ -164,7 +184,7 @@ export function TerminalBlockSurface({ term, history, enabled, normal, scope, on
           height: Math.max(0, grid.cursor - Math.max(grid.top, promptLine) + 1) * grid.height }} />}
     {enabled && <div className="command-block-layer">
       {visible.map(({ block, start, end }) => {
-        const active = selected === block || scope === block.id;
+        const active = selected === block || scope === block.id || arrived === block.id;
         const crowded = !!term?.buffer.normal.getLine(start)?.translateToString(true, Math.max(0, term.cols - 14)).trim();
         const pinned = start === grid.top && block.header.line < start && grid.top < (term?.buffer.normal.baseY ?? 0);
         const status = block.status === undefined ? '运行中' : '退出 ' + block.status;

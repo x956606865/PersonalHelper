@@ -6,7 +6,21 @@ export type TerminalEvent =
 
 export interface TerminalReloadRequest { count: number; force: boolean }
 
+export interface TerminalBlockTarget { paneId: string; blockId: number }
+export interface TerminalCompletionNotice extends TerminalBlockTarget {
+  tabTitle: string; elapsedMs: number; status: number;
+}
+export const longCommandMs = 30_000;
+export function completionText(notice: TerminalCompletionNotice) {
+  const title = notice.tabTitle + (notice.status === 0 ? ' · 命令成功' : ' · 命令失败');
+  const seconds = Math.floor(notice.elapsedMs / 1000);
+  const body = '耗时 ' + seconds + ' 秒' + (notice.status === 0 ? '' : ' · 退出码 ' + notice.status);
+  return { title, body };
+}
+
 export interface TerminalClient {
+  reportCompletion(notice: TerminalCompletionNotice, viewing: boolean): Promise<'workbench' | 'native' | 'quiet'>;
+  onOpenBlock(listener: (target: TerminalBlockTarget) => void): () => void;
   pathForFile(file: File): string;
   focusWindow(): Promise<void>;
   openWebLink(url: string): Promise<void>;

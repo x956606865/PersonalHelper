@@ -18,7 +18,7 @@ import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
 import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
 import { confirmMacQuit } from './mac-quit-prompt';
-import { terminalFontShortcut } from '../contracts/terminal';
+import { completionText, longCommandMs, terminalFontShortcut, type TerminalCompletionNotice } from '../contracts/terminal';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
 import { ENV_APPLIED_CHANNEL, getEnvAppliedSchema } from '../contracts/env-applied';
@@ -113,6 +113,7 @@ function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number)
   return window;
 }
 
+const terminalNotices = new Map<Notification, number>();
 const terminalActive = new Set<number>();
 const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event) => {
   const window = BrowserWindow.fromId(owner);
@@ -136,6 +137,33 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const url = typeof value === 'string' ? URL.parse(value) : null;
     if (!url || !['http:', 'https:'].includes(url.protocol)) throw new Error('终端仅支持打开 HTTP 和 HTTPS 网址。');
     return shell.openExternal(url.href);
+  });
+  ipcMain.handle('terminal:completed', (e, ...args: [TerminalCompletionNotice, boolean]) => {
+    const id = owner(e, args, 2);
+    const window = BrowserWindow.fromId(id)!;
+    const [notice, viewing] = args;
+    if (!notice || typeof viewing !== 'boolean' || typeof notice.paneId !== 'string' ||
+        !Number.isSafeInteger(notice.blockId) || typeof notice.tabTitle !== 'string' ||
+        !Number.isSafeInteger(notice.status) || !Number.isFinite(notice.elapsedMs)) throw new Error('终端完成事件无效。');
+    if (notice.elapsedMs < longCommandMs) return 'quiet';
+    if (app.isActive()) return window.isFocused() && viewing ? 'quiet' : 'workbench';
+
+    const notification = new Notification(completionText(notice));
+    terminalNotices.set(notification, id);
+    const release = () => { terminalNotices.delete(notification); };
+    notification.once('close', release);
+    notification.once('failed', release);
+    notification.once('click', () => {
+      release();
+      if (window.isDestroyed() || window.webContents.getURL() !== trustedURL) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      app.focus({ steal: true });
+      window.focus();
+      window.webContents.send('terminal:open-block', { paneId: notice.paneId, blockId: notice.blockId });
+    });
+    notification.show();
+    return 'native';
   });
   ipcMain.handle('terminal:focus-window', (e, ...args) => {
     const window = BrowserWindow.fromId(owner(e, args, 0));
@@ -236,6 +264,9 @@ app.on('before-quit', (event) => {
 function releaseWindow(window: BrowserWindow): void {
   const id = window.id;
   terminalActive.delete(id);
+  for (const [notice, owner] of terminalNotices) {
+    if (owner === id) { notice.close(); terminalNotices.delete(notice); }
+  }
   void terminals?.stopAll(id);
   notesHost?.releaseWindow(id); envHost?.releaseWindow(id); servicesHost?.releaseWindow(id); projectDirectoryHost?.releaseWindow(id); gitHost?.releaseWindow(id);
   windows.delete(window);

@@ -3,6 +3,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import type { TerminalBlockTarget } from '../../contracts/terminal';
 import { CommandBlocks } from './terminal-blocks';
 import { TerminalCommandEditor } from './terminal-command-editor';
 import { TerminalBlockSurface } from './terminal-block-surface';
@@ -41,11 +42,14 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+export function TerminalPane({ completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const { id, directoryFrom, cwd } = pane;
+  const onCompleted = useRef(completed);
+  useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
   const editor = useRef<HTMLTextAreaElement>(null);
   const recent = useRef<string[]>([]);
   const [inlinePrompt, setInlinePrompt] = useState<number>();
@@ -109,7 +113,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
         earlyInput = false;
       }
       setRevision(n => n + 1);
-    }, resetSearch);
+    }, resetSearch, (...args) => onCompleted.current(...args));
     term.onKey(() => {
       if (history.prompt) setInlinePrompt(history.prompt.marker.id);
       else if (!history.items.length) earlyInput = true;
@@ -216,6 +220,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     term?.select(match.x, match.y, match.length);
   }, [hits, hit, scoped]);
 
+  useLayoutEffect(() => { if (jump) setScope(undefined); }, [jump]);
   const closeBlockSearch = () => {
     setScope(undefined);
     emulator.current?.clearSelection();
@@ -278,7 +283,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
-    <TerminalBlockSurface term={emulator.current} history={blocks.current}
+    <TerminalBlockSurface jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       composer={docked && <TerminalCommandEditor term={emulator.current!} key={prompt.marker.id} input={editor} directory={prompt.directory}
         fontFamily={fontFamily} fontSize={fontSize} recent={recent.current} transfer={sendDraft}

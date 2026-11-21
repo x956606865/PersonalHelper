@@ -112,7 +112,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
-      {(terminalVisible || terminalOpened) && <TerminalPage visible={terminalVisible} shortcutsEnabled={!settings && !reload} initialWorkspace={initialWorkspace} />}
+      {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => { setSettings(false); navigate({page:'terminal'}); }} visible={terminalVisible} shortcutsEnabled={!settings && !reload} initialWorkspace={initialWorkspace} />}
     </div>
     {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
       zone={zone} onClose={() => setSettings(false)} />}

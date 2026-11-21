@@ -1,3 +1,4 @@
+import { longCommandMs } from '../../contracts/terminal';
 import type { IMarker, Terminal } from '@xterm/xterm';
 
 // xterm 6's public API has row markers but no range splice. Keep this adapter
@@ -70,10 +71,12 @@ export class CommandBlocks {
   prompt?: { marker: IMarker; directory: string; lastLine?: IMarker };
   private running?: CommandBlock;
   private number = 0;
+  private started = 0;
   private readonly handler;
   private readonly pasteMode;
   private limit: number;
-  constructor(private term: Terminal, private changed: () => void, private edited: () => void) {
+  constructor(private term: Terminal, private changed: () => void, private edited: () => void,
+    private completed: (id: number, elapsedMs: number, status: number) => void) {
     this.limit = term.options.scrollback ?? 0;
     // ZLE enables bracketed paste after startup hooks and prompt rendering.
     // A shell prompt can only accept an editor draft once that handoff is ready.
@@ -95,21 +98,26 @@ export class CommandBlocks {
       } else if (data.startsWith('B;')) {
         const header = term.registerMarker(term.buffer.normal.baseY + term.buffer.normal.cursorY > 0 ? -1 : 0);
         if (header) {
+          this.started = performance.now();
           this.running = { id: ++this.number, command: data.slice(2), header, prompt: this.prompt?.marker };
           this.prompt?.lastLine?.dispose();
           this.prompt = undefined;
           this.items.push(this.running);
           changed();
         }
-      } else if (/^D;\d+$/.test(data)) this.finish(Number(data.slice(2)));
+      } else {
+        const end = /^D;(\d+)(?:;(\d+))?$/.exec(data);
+        if (end) this.finish(Number(end[1]), end[2] === undefined ? undefined : Number(end[2]));
+      }
       return true;
     });
   }
-  finish(status: number) {
+  finish(status: number, elapsedMs = Math.floor(performance.now() - this.started)) {
     const block = this.running;
     if (!block) return;
     this.running = undefined;
     block.status = status;
+    if (elapsedMs >= longCommandMs) this.completed(block.id, elapsedMs, status);
     block.end = this.term.registerMarker();
     block.end?.onDispose(() => {
       const index = this.items.indexOf(block);

@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
+import { verifyTerminalNotifications } from './terminal-notifications-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
 import { verifyCompletionMenu, verifyHistorySuggestion, verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
@@ -191,6 +192,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--notifications')) await verifyTerminalNotifications(app, page, profile);
   else if (historySuggestion) await verifyHistorySuggestion(page, profile);
   else if (completionMenu) await verifyCompletionMenu(page, profile);
   else if (shellKeys) await verifyEditorShellKeys(page, profile, userShell);

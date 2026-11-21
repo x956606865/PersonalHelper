@@ -257,6 +257,11 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 380px; }
 .toast { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: var(--radius-xl);
   background: var(--popover); box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline); animation: toast-in var(--dur-slow) var(--ease-spring); }
+.toast-action, .toast-dismiss { border: 0; background: transparent; padding: 0; cursor: pointer; white-space: nowrap; }
+.toast:has(.toast-action) { position: relative; }
+.toast-action::after { content: ''; position: absolute; inset: 0; }
+.toast-action { color: var(--primary); }
+.toast-dismiss { position: relative; color: var(--muted-foreground); }
 .toast.leaving { animation: toast-out var(--dur) var(--ease-out) forwards; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
 @keyframes toast-out { to { opacity: 0; transform: translateX(16px); } }

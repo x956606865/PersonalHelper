@@ -5,17 +5,18 @@ import { errorText } from '../lib/error-text';
 import { Icon } from './icon';
 import type { IconName } from './icon';
 
-type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string; leaving?: boolean };
+type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string; action?: { label: string; run: () => void }; leaving?: boolean };
 const TOAST_EXIT_MS = 220;
-const ToastContext = createContext<(tone: Toast['tone'], text: string) => void>(() => undefined);
+const ToastContext = createContext<(tone: Toast['tone'], text: string, action?: Toast['action']) => void>(() => undefined);
 export const useToast = () => useContext(ToastContext);
 
 export function ToastHost({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(1);
-  const push = useCallback((tone: Toast['tone'], text: string) => {
+  const push = useCallback((tone: Toast['tone'], text: string, action?: Toast['action']) => {
     const id = next.current++;
-    setToasts((list) => [...list.slice(-3), { id, tone, text }]);
+    setToasts((list) => [...list.slice(-3), { id, tone, text, action }]);
+    if (action) return;
     // Mark first so the exit animation can play, then drop it.
     setTimeout(() => {
       setToasts((list) => list.map((t) => t.id === id ? { ...t, leaving: true } : t));
@@ -26,7 +27,11 @@ export function ToastHost({ children }: { children: ReactNode }) {
   return <ToastContext.Provider value={push}>
     {children}
     <div className="toasts" role="status" aria-live="polite">
-      {toasts.map((t) => <div key={t.id} className={`toast ${t.tone}${t.leaving ? ' leaving' : ''}`}><Icon name={icon[t.tone]} /><span>{t.text}</span></div>)}
+      {toasts.map((t) => <div key={t.id} className={`toast ${t.tone}${t.leaving ? ' leaving' : ''}`}><Icon name={icon[t.tone]} /><span>{t.text}</span>
+        {t.action && <>
+          <button className="toast-action" onClick={() => { setToasts(list => list.filter(item => item.id !== t.id)); t.action!.run(); }}>{t.action.label}</button>
+          <button className="toast-dismiss" aria-label="关闭提醒" onClick={() => setToasts(list => list.filter(item => item.id !== t.id))}><Icon name="x" size={12}/></button>
+        </>}</div>)}
     </div>
   </ToastContext.Provider>;
 }

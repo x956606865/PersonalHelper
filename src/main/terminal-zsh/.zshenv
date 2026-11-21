@@ -10,18 +10,23 @@ if [[ -r "${ZDOTDIR-$HOME}/.zshenv" ]]; then
   builtin source "${ZDOTDIR-$HOME}/.zshenv"
 fi
 if [[ -o interactive ]]; then
+  zmodload zsh/datetime
   _reipanel_block_start() {
     emulate -L zsh
-    typeset -g _reipanel_ran=1
+    typeset -g _reipanel_started=$EPOCHREALTIME
     # Visible form escapes embedded terminal controls in multiline commands.
     builtin printf '\033]9271;B;%s\007' "${(V)1}"
   }
   _reipanel_block_end() {
     local -i _rei_exit=$?
-    builtin printf '\033]9271;D;%d\007' "$_rei_exit"
-    if (( ${_reipanel_ran:-0} )); then
+    local -i elapsed=0
+    if (( ${+_reipanel_started} )); then
+      elapsed=$(( (EPOCHREALTIME - _reipanel_started) * 1000 ))
+    fi
+    builtin printf '\033]9271;D;%d;%d\007' "$_rei_exit" "$elapsed"
+    if (( ${+_reipanel_started} )); then
       builtin printf '\n'
-      unset _reipanel_ran
+      unset _reipanel_started
     fi
     local _rei_dir=${(%):-%~}
     builtin printf '\033]9271;P;%s\007' "${(V)_rei_dir}"
