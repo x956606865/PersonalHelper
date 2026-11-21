@@ -130,6 +130,13 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:open-web-link', (e, ...args: [unknown]) => {
+    owner(e, args, 1);
+    const [value] = args;
+    const url = typeof value === 'string' ? URL.parse(value) : null;
+    if (!url || !['http:', 'https:'].includes(url.protocol)) throw new Error('终端仅支持打开 HTTP 和 HTTPS 网址。');
+    return shell.openExternal(url.href);
+  });
   ipcMain.handle('terminal:focus-window', (e, ...args) => {
     const window = BrowserWindow.fromId(owner(e, args, 0));
     if (window && !window.isFocused()) {

@@ -171,3 +171,17 @@ Electron 主进程的终端会话管理器
 - 回到左窗格，在原有的 `printf 'left-%s\n' dra` 后补上 `ft` 并按回车，输出 `left-draft`。[打包版双窗格截图](assets/macos-terminal/finder-drop.png)
 
 验收使用独立的 zsh 配置。运行 `npm run package`，再运行 `npm run test:terminal:packaged -- --finder-drop` 可复测。
+
+### 打包版日用验收 · ⌘ 点击折行网址（2026-11-22）
+
+在右侧窄窗格启动本地 HTTP 服务，打印的预览网址自动折为两行。普通拖选并按 ⌘C，系统剪贴板读回 `http://127.0.0.1:55839`。普通点击续行后，服务仍未收到请求。
+
+按住 ⌘ 点击续行，Mac 默认浏览器向服务发出以下请求。原始路径和查询串逐字相符，解码后 `label` 为 `two words`，两个 `tag` 的值依次为 `one`、`two`。
+
+```http
+GET /preview/wrapped-link?project=reiPanel&label=two%20words&tag=one&tag=two&tail=click-here
+```
+
+切回工作台后直接按 ⌃C 停止服务，并在同一窗格输入命令，shell PID 前后均为 56769。HTTPS 另测了 ⌘ 点击后交给系统打开接口的完整网址，测试地址为 `https://localhost/preview`；该项在接口处记录参数。[折行网址、请求与返回原窗格截图](assets/macos-terminal/terminal-web-links.png)
+
+运行 `npm run package`，再运行 `npm run test:terminal:packaged -- --web-links` 可复测。

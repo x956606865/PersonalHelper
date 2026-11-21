@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -59,12 +60,19 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       update(id, { state: 'failed', message: '当前窗口无法使用终端。' });
       return;
     }
+    const openWebLink = (event: MouseEvent, url: string) => {
+      if (event.button === 0 && event.metaKey && !term.hasSelection()) {
+        void client.openWebLink(url).catch(error => toast('error', String(error)));
+      }
+    };
     const term = new Terminal({
+      linkHandler: { activate: openWebLink },
       allowProposedApi: true, theme: shellTheme(), cursorBlink: true, lineHeight: 1.18,
       ...initialOptions.current, minimumContrastRatio: 4.5,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon(openWebLink));
     const search = new SearchAddon();
     term.loadAddon(search);
     finder.current = search;

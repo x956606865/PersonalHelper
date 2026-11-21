@@ -9,6 +9,7 @@ export interface TerminalReloadRequest { count: number; force: boolean }
 export interface TerminalClient {
   pathForFile(file: File): string;
   focusWindow(): Promise<void>;
+  openWebLink(url: string): Promise<void>;
   create(id: string, cols: number, rows: number, directoryFrom?: string, cwd?: string): Promise<void>;
   getWorkspace(): Promise<TerminalWorkspace | null>;
   setWorkspace(workspace: TerminalWorkspace | null): Promise<void>;
