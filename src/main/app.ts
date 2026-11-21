@@ -15,6 +15,7 @@ import { todayOrderingChannels, todayOrderingOperationSchema } from '../contract
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { TerminalHost } from './terminal-host';
+import { openTerminalWorkspace } from './terminal-workspace';
 import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
 import { confirmMacQuit } from './mac-quit-prompt';
 import { terminalFontShortcut } from '../contracts/terminal';
@@ -120,13 +121,16 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
   }
 }) : undefined;
 
-function registerTerminalIpc(host: TerminalHost): void {
+let terminalWorkspace: Awaited<ReturnType<typeof openTerminalWorkspace>> | undefined;
+function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<typeof openTerminalWorkspace>>): void {
   function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {
     const window = verifySender(event, args, arity);
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
-  ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined]) => host.create(owner(e, args, 4), ...args));
+  ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
+  ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:set-workspace', (e, ...args) => workspace.set(owner(e, args, 1), args[0]));
   ipcMain.handle('terminal:write', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args));
   ipcMain.handle('terminal:write-binary', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args, true));
   ipcMain.handle('terminal:resize', (e, ...args: [string, number, number]) => host.resize(owner(e, args, 3), ...args));
@@ -174,7 +178,10 @@ const quit = new QuitCoordinator({
     return response === 0;
   },
   setQuitting: quitting => { servicesHost?.runner.setQuitting(quitting); terminals?.setQuitting(quitting); },
-  stopAll: async deadlineMs => { await Promise.all([servicesHost?.runner.stopAll(deadlineMs), terminals?.stopAll()]); },
+  stopAll: async deadlineMs => {
+    if (terminals) await terminalWorkspace?.save(terminals).catch(error => console.error('Saving terminal layout failed:', error));
+    await Promise.all([servicesHost?.runner.stopAll(deadlineMs), terminals?.stopAll()]);
+  },
   close: async () => {
     closing = true;
     shelf?.close();
@@ -336,7 +343,8 @@ if (!app.requestSingleInstanceLock()) {
     // A packaged app gets its icon from the bundle; a development run would otherwise show Electron's.
     if (!app.isPackaged && !smokeRun) app.dock?.setIcon(path.join(app.getAppPath(), 'build', 'icon.png'));
     if (terminals) {
-      registerTerminalIpc(terminals);
+      terminalWorkspace = await openTerminalWorkspace(userData);
+      registerTerminalIpc(terminals, terminalWorkspace);
       installMacMenu(terminals);
     }
     await mkdir(userData, { recursive: true });

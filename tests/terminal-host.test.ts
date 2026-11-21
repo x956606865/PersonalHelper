@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import type { TerminalEvent } from '../src/contracts/terminal';
 import { terminalEnvironment, TerminalHost } from '../src/main/terminal-host';
 import { QuitCoordinator } from '../src/main/quit-coordinator';
@@ -16,8 +18,10 @@ function harness() {
   const events: Array<[number, TerminalEvent]> = [];
   const writes: Array<string | Buffer> = [];
   const sizes: number[][] = [];
+  const directories: string[] = [];
   const processes: Array<{ emit(data: string): void; finish(code: number): void }> = [];
-  const host = new TerminalHost((owner, event) => events.push([owner, event]), () => {
+  const host = new TerminalHost((owner, event) => events.push([owner, event]), (_cols, _rows, cwd) => {
+    directories.push(cwd);
     let data: ((value: string) => void) | undefined;
     let exit: ((value: { exitCode: number }) => void) | undefined;
     const listeners = {
@@ -34,8 +38,16 @@ function harness() {
       kill: () => { queueMicrotask(() => listeners.finish(0)); },
     };
   });
-  return { host, events, writes, sizes, processes };
+  return { host, events, writes, sizes, processes, directories };
 }
+
+test('restored panes start in their saved directory, falling back to home for a missing path', () => {
+  const { host, directories, writes } = harness();
+  host.create(1, 'existing', 80, 24, undefined, process.cwd());
+  host.create(1, 'missing', 80, 24, undefined, path.join(process.cwd(), crypto.randomUUID()));
+  assert.deepEqual(directories, [process.cwd(), homedir()]);
+  assert.deepEqual(writes, []);
+});
 
 test('independent PTYs only accept input, resize and close from their owning window', async () => {
   const { host, events, writes, sizes, processes } = harness();

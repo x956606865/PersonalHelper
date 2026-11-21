@@ -1,5 +1,6 @@
 import type { DragShelfClient } from '../contracts/desktop';
 import type { TerminalReloadRequest } from '../contracts/terminal';
+import type { TerminalWorkspace } from '../contracts/terminal-workspace';
 import { NavigationContext } from './lib/navigation';
 import { LanWebSettings } from './pages/lan-web-settings';
 import { useCallback, useContext, useEffect, useState } from 'react';
@@ -59,9 +60,9 @@ export function applyTheme(theme: Theme) {
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('no-transitions')));
 }
 
-export function App() {
+export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
   const enabled = useContext(NavigationContext);
-  const [requested, setRoute] = useState<Route>(() => ({ page: enabled[0]! }));
+  const [requested, setRoute] = useState<Route>(() => ({ page: initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]! }));
   const route: Route = enabled.includes(requested.page) ? requested : { page: enabled[0]! };
   if (route !== requested) setRoute(route);
   const [zone, setZone] = useState(currentZone);
@@ -111,7 +112,7 @@ export function App() {
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
-      {(terminalVisible || terminalOpened) && <TerminalPage visible={terminalVisible} shortcutsEnabled={!settings && !reload} />}
+      {(terminalVisible || terminalOpened) && <TerminalPage visible={terminalVisible} shortcutsEnabled={!settings && !reload} initialWorkspace={initialWorkspace} />}
     </div>
     {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
       zone={zone} onClose={() => setSettings(false)} />}

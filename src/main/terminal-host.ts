@@ -1,11 +1,16 @@
 import { homedir, userInfo } from 'node:os';
-import { basename, join } from 'node:path';
+import { accessSync, constants, statSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 import type { IPty } from 'node-pty';
 import type { TerminalEvent } from '../contracts/terminal';
 import { shellEnvironment } from './service-shell';
 
 type TerminalProcess = Pick<IPty, 'pid' | 'onData' | 'onExit' | 'write' | 'resize' | 'kill'>;
 export type SpawnTerminal = (cols: number, rows: number, cwd: string) => TerminalProcess;
+
+function shellDirectory(pid: number): string {
+  return require(join(__dirname, '../native/terminal-cwd.node'))(pid);
+}
 
 export function terminalEnvironment(base: NodeJS.ProcessEnv, shell: string): NodeJS.ProcessEnv {
   const env = shellEnvironment(base, shell);
@@ -48,15 +53,20 @@ export class TerminalHost {
   constructor(private readonly send: (owner: number, event: TerminalEvent) => void,
     private readonly spawn: SpawnTerminal = startShell) {}
 
-  create(owner: number, id: string, cols: number, rows: number, directoryFrom?: string): void {
+  create(owner: number, id: string, cols: number, rows: number, directoryFrom?: string, restoredCwd?: string): void {
     if (this.quitting) throw new Error('应用正在退出。');
     if (typeof id !== 'string' || !id.length || id.length > 128 || this.sessions.has(id)) throw new Error('终端标识无效。');
     validateSize(cols, rows);
     let cwd = homedir();
     if (directoryFrom !== undefined) {
       const source = this.owned(owner, directoryFrom);
-      const shellDirectory: (pid: number) => string = require(join(__dirname, '../native/terminal-cwd.node'));
       cwd = shellDirectory(source.process.pid);
+    } else if (restoredCwd !== undefined) {
+      if (typeof restoredCwd !== 'string' || !isAbsolute(restoredCwd)) throw new Error('恢复目录无效。');
+      try {
+        accessSync(restoredCwd, constants.X_OK);
+        if (statSync(restoredCwd).isDirectory()) cwd = restoredCwd;
+      } catch { /* A moved or unavailable directory reopens at home. */ }
     }
     const terminal = this.spawn(cols, rows, cwd);
     let resolveExit!: () => void;
@@ -104,6 +114,12 @@ export class TerminalHost {
 
   countForWindow(owner: number): number {
     return [...this.sessions.values()].filter(session => session.owner === owner).length;
+  }
+
+  workingDirectory(owner: number, id: string): string | undefined {
+    const session = this.sessions.get(id);
+    if (session?.owner !== owner) return;
+    try { return shellDirectory(session.process.pid); } catch { return undefined; }
   }
 
   setQuitting(value: boolean): void { this.quitting = value; }

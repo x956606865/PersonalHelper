@@ -4,6 +4,8 @@ import { useLive } from './lib/live';
 import { LoadError, Spinner } from './components/ui';
 import './navigation.css';
 import { createRoot } from 'react-dom/client';
+import { useEffect, useState } from 'react';
+import type { TerminalWorkspace } from '../contracts/terminal-workspace';
 import { CoreDiagnostics } from './diagnostics';
 import { App } from './app';
 import { DockApp } from './dock/dock-app';
@@ -17,8 +19,11 @@ const dock = bridge.mode === 'tasks' && bridge.windowKind === 'dock';
 if (!testing) document.body.classList.add('rp-app');
 if (dock) document.body.classList.add('rp-dock');
 function Desktop() {
+  const [workspace, setWorkspace] = useState<TerminalWorkspace | null | undefined>(api.terminal ? undefined : null);
+  useEffect(() => { if (api.terminal) void api.terminal.getWorkspace().then(setWorkspace, () => setWorkspace(null)); }, []);
   const prefs = useLive(() => api.navigation.get(), [api.navigation.subscribe], []);
   if (!prefs.data) return prefs.error ? <LoadError message={errorText(prefs.error)} onRetry={prefs.reload} /> : <Spinner />;
-  return <NavigationContext.Provider value={prefs.data}>{dock ? <DockApp /> : <App />}</NavigationContext.Provider>;
+  if (workspace === undefined) return <Spinner />;
+  return <NavigationContext.Provider value={prefs.data}>{dock ? <DockApp /> : <App initialWorkspace={workspace} />}</NavigationContext.Provider>;
 }
 createRoot(document.getElementById('root')!).render(testing ? <CoreDiagnostics /> : <Desktop />);

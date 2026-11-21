@@ -1,3 +1,5 @@
+import type { TerminalWorkspace } from './terminal-workspace';
+
 export type TerminalEvent =
   | { id: string; type: 'data'; data: string }
   | { id: string; type: 'exit'; code: number };
@@ -5,7 +7,9 @@ export type TerminalEvent =
 export interface TerminalReloadRequest { count: number; force: boolean }
 
 export interface TerminalClient {
-  create(id: string, cols: number, rows: number, directoryFrom?: string): Promise<void>;
+  create(id: string, cols: number, rows: number, directoryFrom?: string, cwd?: string): Promise<void>;
+  getWorkspace(): Promise<TerminalWorkspace | null>;
+  setWorkspace(workspace: TerminalWorkspace | null): Promise<void>;
   write(id: string, data: string): Promise<void>;
   writeBinary(id: string, data: string): Promise<void>;
   resize(id: string, cols: number, rows: number): Promise<void>;

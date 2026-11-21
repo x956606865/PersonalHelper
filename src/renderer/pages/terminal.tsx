@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
 import { Dialog, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import { terminalFontShortcut } from '../../contracts/terminal';
+import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } from '../../contracts/terminal-workspace';
 import { adjacentPane, newPane, placeLayout, replaceNode } from './terminal-layout';
 import type { Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
@@ -36,6 +37,18 @@ const makeTab = (number: number, directoryFrom?: string): TerminalTab => {
   return { id: pane.id, number, focused: pane.id, layout: pane };
 };
 
+function restoreTab(tab: TerminalWorkspace['tabs'][number]): TerminalTab {
+  let focused: string | undefined;
+  function restore(node: SavedLayout): Layout {
+    if (node.kind === 'split') return { ...node, first: restore(node.first), second: restore(node.second) };
+    const pane = { ...newPane(), cwd: node.cwd };
+    if (node.id === tab.focused) focused = pane.id;
+    return pane;
+  }
+  const layout = restore(tab.layout);
+  return { ...tab, layout, focused: focused ?? placeLayout(layout).panes[0]!.pane.id };
+}
+
 function SplitIcon({ axis }: { axis: SplitAxis }) {
   return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.7"><rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -65,9 +78,12 @@ function Splitter({ divider: { split, rect }, change }: { divider: Divider; chan
 }
 
 interface CloseTarget { label: string; panes: Pane[] }
-export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; shortcutsEnabled: boolean }) {
-  const [tabs, setTabs] = useState<TerminalTab[]>(() => [makeTab(1)]);
-  const [current, setCurrent] = useState<string | undefined>(() => tabs[0]?.id);
+export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
+  visible: boolean; shortcutsEnabled: boolean; initialWorkspace: TerminalWorkspace | null;
+}) {
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => initialWorkspace ? initialWorkspace.tabs.map(restoreTab) : [makeTab(1)]);
+  const [current, setCurrent] = useState<string | undefined>(() => initialWorkspace?.current ?? tabs[0]?.id);
+  const [restoreLayout, setRestoreLayout] = useState(Boolean(initialWorkspace));
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
   const [searchPane, setSearchPane] = useState<string | null>(null);
@@ -86,8 +102,13 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, []);
-  const nextNumber = useRef(2);
+  const nextNumber = useRef(Math.max(0, ...tabs.map(tab => tab.number)) + 1);
   const toast = useToast();
+  const workspace = useMemo(() => restoreLayout ? terminalWorkspaceSchema.parse({ visible, current, tabs }) : null,
+    [restoreLayout, visible, current, tabs]);
+  useEffect(() => {
+    void api.terminal?.setWorkspace(workspace).catch(error => toast('error', String(error)));
+  }, [workspace, toast]);
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
@@ -256,14 +277,16 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
           </select>
         </label>
       </div>
-      {activeTab && <div className="terminal-tools">
+      <div className="terminal-tools">
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
+        {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
         <button className="terminal-icon" aria-label="上下分屏" title="上下分屏（⌘⇧D）" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
         {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
           onClick={closeFocused}><Icon name="x" size={14} /></button>}
         <button className="terminal-icon" aria-label="搜索当前窗格" title="搜索当前窗格（⌘F）" onClick={openSearch}><Icon name="search" /></button>
-      </div>}
+        </>}
+      </div>
     </div>
     {tabs.map(tab => {
       const { panes, dividers } = placeLayout(tab.layout);
@@ -291,6 +314,9 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         setFont(family);
       }} />
       <pre className="terminal-font-preview" style={{ fontFamily, fontSize }}>❯ ~/项目   main  0123456789</pre>
+      <label className="navigation-option"><span>下次打开时恢复布局</span>
+        <input type="checkbox" checked={restoreLayout} onChange={event => setRestoreLayout(event.target.checked)} />
+      </label>
       <label className="mark-field">每个窗格的回滚行数
         <select className="input" aria-label="每个窗格的回滚行数" value={scrollback} onChange={event => {
           const value = Number(event.target.value);
