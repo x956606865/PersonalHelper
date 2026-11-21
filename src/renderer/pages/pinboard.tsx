@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Navigate } from '../app';
 import { WallPanelDialog } from './pinboard-panels';
 import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
+import { StickerDialog } from './pinboard-stickers';
+import { WallPopover } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
 import type { PhotoStyle, PinPosition, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
@@ -31,11 +33,7 @@ export function PinboardPage({ navigate }: { navigate: Navigate }) {
   </main>;
   return <>
     <WallPage navigate={navigate} key={active.id} wallId={active.id}>
-      <div className="page-tabs dash-tabs wall-tabs" role="tablist" aria-label="便利贴墙">
-        {walls.map(wall => <button type="button" role="tab" key={wall.id} title={wall.name} aria-selected={wall.id === active.id}
-          onClick={() => select(wall.id)}><span className="ellipsis dash-tab-name">{wall.name}</span></button>)}
-        <button type="button" className="dash-tab-add" aria-label="新建便利贴墙" title="新建便利贴墙" onClick={() => setCreating(true)}><Icon name="plus" size={14} /></button>
-      </div>
+      <WallSwitcher walls={walls} active={active} onSelect={select} onCreate={() => setCreating(true)} />
     </WallPage>
     {creating && <NameDialog title="新建便利贴墙" label="墙名称" confirm="创建" onClose={() => setCreating(false)} onSubmit={async name => {
       try {
@@ -48,6 +46,30 @@ export function PinboardPage({ navigate }: { navigate: Navigate }) {
   </>;
 }
 
+function WallSwitcher({ walls, active, onSelect, onCreate }: {
+  walls: Wall[]; active: Wall; onSelect: (id: number) => void; onCreate: () => void;
+}) {
+  const [anchor, setAnchor] = useState<PinPosition | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return <div className="wall-switcher">
+    <button ref={trigger} type="button" className="btn btn-secondary" title="切换便利贴墙" aria-label={`切换便利贴墙：${active.name}`}
+      aria-haspopup="menu" aria-expanded={!!anchor} onClick={event => {
+        if (anchor) { setAnchor(null); return; }
+        const rect = event.currentTarget.getBoundingClientRect();
+        setAnchor({ x: rect.left, y: rect.bottom + 4 });
+      }}>
+      <span className="ellipsis">{active.name}</span><Icon name="chevronDown" size={12} />
+    </button>
+    {anchor && <WallPopover {...anchor} label="切换便利贴墙" trigger={trigger.current} close={() => setAnchor(null)}>
+      {walls.map(wall => <button type="button" key={wall.id} role="menuitemradio" aria-checked={wall.id === active.id}
+        onClick={() => { setAnchor(null); onSelect(wall.id); }}>
+        <span>{wall.id === active.id && <Icon name="check" size={14} />}</span><b className="wall-menu-name">{wall.name}</b>
+      </button>)}
+      <hr /><button role="menuitem" type="button" onClick={() => { setAnchor(null); onCreate(); }}><Icon name="plus" size={14} />新建便利贴墙</button>
+    </WallPopover>}
+  </div>;
+}
+
 function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Navigate; children: ReactNode }) {
   const toast = useToast();
   const [pins, setPins] = useState<WallPin[]>([]);
@@ -55,6 +77,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
+  const [stickersOpen, setStickersOpen] = useState(false);
   const [removing, setRemoving] = useState<WallPin | null>(null);
   const [saving, setSaving] = useState(false);
   const load = useCallback(async () => {
@@ -64,13 +87,24 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }, [wallId]);
   useEffect(() => { void load(); }, [load]);
 
-  const paste = useCallback(async () => {
+  const insertionPoint = useRef<PinPosition | null>(null);
+  const addPin = useCallback(async (pin: WallPin, point: PinPosition | null) => {
+    if (point) {
+      try {
+        const layer = await api.pinboard.move(pin.id, point);
+        pin = { ...pin, ...point, layer };
+      } catch { toast('error', '已添加，位置保存失败'); }
+    }
+    setPins(previous => [pin, ...previous]);
+  }, [toast]);
+
+  const paste = useCallback(async (point: PinPosition | null = null) => {
     try {
       const pin = await api.pinboard.paste(wallId);
-      if (pin) setPins(previous => [pin, ...previous]);
+      if (pin) await addPin(pin, point);
       else toast('info', '剪贴板里没有可钉上的文字或图片');
     } catch { toast('error', '粘贴失败，请再试一次'); }
-  }, [toast, wallId]);
+  }, [addPin, toast, wallId]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -88,7 +122,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     setSaving(true);
     try {
       const pin = await api.pinboard.addText(draft, wallId);
-      setPins(previous => [pin, ...previous]);
+      await addPin(pin, insertionPoint.current);
       setDraft(null);
     } catch { toast('error', '便利贴保存失败，请再试一次'); }
     finally { setSaving(false); }
@@ -97,7 +131,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   async function savePanel(panel: WallPanel) {
     if (editingPanel === 'new') {
       const pin = await api.pinboard.addPanel(wallId, panel);
-      setPins(previous => [pin, ...previous]);
+      await addPin(pin, insertionPoint.current);
     } else if (editingPanel) {
       await api.pinboard.updatePanel(editingPanel.id, panel);
       setPins(previous => previous.map(pin => pin.id === editingPanel.id ? { ...pin, panel } : pin));
@@ -151,28 +185,29 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     catch { toast('error', '复制失败，请再试一次'); }
   }
 
-  return <main className="page pin-wall"><div className="page-inner">
-    <header className="page-head"><h1 className="page-title">便利贴墙</h1>
-      <div className="head-actions">
-        <button className="btn btn-secondary" disabled={!loaded} onClick={() => setEditingPanel('new')}><Icon name="grid" />添加面板</button>
-        <button className="btn btn-secondary" disabled={!loaded} onClick={() => setDraft('')}><Icon name="pencil" />写便利贴</button>
-        <button className="btn btn-primary" disabled={!loaded} onClick={paste}><Icon name="pin" />钉上剪贴板</button>
-      </div>
-    </header>
-    {children}
-    <PinboardCanvas wallId={wallId}>
+  return <main className="page pin-wall" aria-label="便利贴墙">
+    <PinboardCanvas wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+      insertionPoint.current = point;
+      if (kind === 'text') setDraft('');
+      else if (kind === 'paste') void paste(point);
+      else if (kind === 'panel') setEditingPanel('new');
+      else setStickersOpen(true);
+    }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
-        : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>写下第一张便利贴，或按 ⌘V 钉上文字和图片。</p></div> :
+        : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
         <PinboardNotes onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
-  </div>
+    {stickersOpen && <StickerDialog onClose={() => setStickersOpen(false)} onAdd={async png => {
+      const pin = await api.pinboard.addSticker(wallId, png);
+      await addPin(pin, insertionPoint.current);
+    }} />}
     {editingPanel && <WallPanelDialog initial={editingPanel === 'new' ? undefined : editingPanel.panel ?? undefined}
       onSave={savePanel} onClose={() => setEditingPanel(null)} />}
     {draft !== null && <Dialog title="写便利贴" onClose={() => { if (!saving) setDraft(null); }} footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={() => setDraft(null)}>取消</button>
       <button className="btn btn-primary" disabled={!draft.trim() || saving} onClick={save}>钉上</button>
     </>}><textarea className="textarea" aria-label="便利贴内容" placeholder="写点什么…" value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></Dialog>}
-    {removing && <Dialog title={removing.panel ? "移除这张面板？" : removing.preview ? "移除这张照片？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
+    {removing && <Dialog title={removing.panel ? "移除这张面板？" : removing.photoStyle === 'sticker' ? "移除这张贴纸？" : removing.preview ? "移除这张照片？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
       <button className="btn btn-secondary" onClick={() => setRemoving(null)}>取消</button>
       <button className="btn btn-danger" onClick={remove}>移除</button>
     </>} />}

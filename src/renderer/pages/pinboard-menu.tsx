@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { pinScalePercent, type PhotoStyle, type WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 
@@ -15,6 +15,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
   toggleLock: () => void;
   change: (style: PhotoStyle) => void; copy: () => void; remove: () => void;
 }) {
+  const sticker = pin.photoStyle === 'sticker';
   const [editing, setEditing] = useState<PinAdjustment | null>(null);
   const [draft, setDraft] = useState('');
   const settings = editing && adjustments[editing];
@@ -31,6 +32,38 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
     setDraft(text);
     preview(editing && isValid(text) ? { [editing]: Number(text) } : null);
   }
+  return <WallPopover x={x} y={y} close={close} editing={editing} label={settings ? settings.label : sticker ? '手账贴纸' : pin.preview ? '照片' : '便利贴'}>
+    {editing && settings ? <form className="pin-adjustment-form" onSubmit={async event => {
+      event.preventDefault();
+      if (isValid(draft)) { await apply(editing, Number(draft)); close(); }
+    }}>
+      <label>{settings.label} <input className="input" aria-label={settings.label} type="number" step={settings.step} min={settings.min} max={settings.max}
+        value={draft} onChange={event => update(event.target.value)} /> {settings.unit}</label>
+      <input type="range" min={settings.min} max={settings.max} step="1" value={isValid(draft) ? Number(draft) : pin[editing]}
+        aria-label={'预览' + settings.label} onChange={event => update(event.target.value)} />
+      <div><button type="button" onClick={() => update(String(settings.reset))}>{settings.resetLabel}</button>
+        <button type="submit" disabled={!isValid(draft)}>应用</button></div>
+    </form> : <>
+    {pin.preview && !sticker && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
+      aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>
+      <span>{pin.photoStyle === option && <Icon name="check" size={14} />}</span>{option === 'print' ? '拍立得白边' : '原图'}
+    </button>)}
+    {pin.preview && !sticker && <hr />}
+    <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('angle')}><Icon name="rotate" size={14} />旋转角度…</button>
+    {!pin.panel && <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('scalePercent')}>
+      <Icon name="resize" size={14} />缩放比例…
+    </button>}
+    <button type="button" role="menuitem" onClick={() => { toggleLock(); close(); }}>
+      <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : pin.panel ? '锁定位置和角度' : '锁定位置、角度和大小'}
+    </button>
+    {!pin.panel && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
+    <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{sticker ? '移除贴纸' : pin.preview ? '移除照片' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
+  </WallPopover>;
+}
+
+export function WallPopover({ x, y, label, close, editing, trigger, children }: {
+  x: number; y: number; label: string; close: () => void; editing?: PinAdjustment | null; trigger?: HTMLElement | null; children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const menu = ref.current!;
@@ -43,7 +76,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
 
   useEffect(() => {
     function outside(event: PointerEvent) {
-      if (!ref.current?.contains(event.target as Node)) close();
+      if (!ref.current?.contains(event.target as Node) && !trigger?.contains(event.target as Node)) close();
     }
     document.addEventListener('pointerdown', outside, true);
     window.addEventListener('blur', close);
@@ -51,11 +84,11 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
       document.removeEventListener('pointerdown', outside, true);
       window.removeEventListener('blur', close);
     };
-  }, [close]);
+  }, [close, trigger]);
 
-  return <div ref={ref} popover="manual" className="photo-menu" role={editing ? 'dialog' : 'menu'} aria-label={settings ? settings.label : pin.preview ? '照片' : '便利贴'}
+  return <div ref={ref} popover="manual" className="photo-menu" role={editing ? 'dialog' : 'menu'} aria-label={label}
     onKeyDown={event => {
-      if (event.key === 'Escape' || (!editing && event.key === 'Tab')) { close(); return; }
+      if (event.key === 'Escape' || (!editing && event.key === 'Tab')) { event.stopPropagation(); trigger?.focus(); close(); return; }
       if (editing) return;
       const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -64,30 +97,6 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
         buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
       }
     }}>
-    {editing && settings ? <form className="pin-adjustment-form" onSubmit={async event => {
-      event.preventDefault();
-      if (isValid(draft)) { await apply(editing, Number(draft)); close(); }
-    }}>
-      <label>{settings.label} <input className="input" aria-label={settings.label} type="number" step={settings.step} min={settings.min} max={settings.max}
-        value={draft} onChange={event => update(event.target.value)} /> {settings.unit}</label>
-      <input type="range" min={settings.min} max={settings.max} step="1" value={isValid(draft) ? Number(draft) : pin[editing]}
-        aria-label={'预览' + settings.label} onChange={event => update(event.target.value)} />
-      <div><button type="button" onClick={() => update(String(settings.reset))}>{settings.resetLabel}</button>
-        <button type="submit" disabled={!isValid(draft)}>应用</button></div>
-    </form> : <>
-    {pin.preview && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
-      aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>
-      <span>{pin.photoStyle === option && <Icon name="check" size={14} />}</span>{option === 'print' ? '拍立得白边' : '原图'}
-    </button>)}
-    {pin.preview && <hr />}
-    <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('angle')}><Icon name="rotate" size={14} />旋转角度…</button>
-    {!pin.panel && <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('scalePercent')}>
-      <Icon name="resize" size={14} />缩放比例…
-    </button>}
-    <button type="button" role="menuitem" onClick={() => { toggleLock(); close(); }}>
-      <Icon name={pin.locked ? 'unlock' : 'lock'} size={14} />{pin.locked ? '解锁' : pin.panel ? '锁定位置和角度' : '锁定位置、角度和大小'}
-    </button>
-    {!pin.panel && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
-    <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.preview ? '移除照片' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
+    {children}
   </div>;
 }

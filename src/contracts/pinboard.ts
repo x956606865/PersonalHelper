@@ -11,8 +11,9 @@ export type WallPanel = z.infer<typeof wallPanelSchema>;
 
 export type PinPosition = { x: number; y: number };
 export type PhotoStyle = 'print' | 'original';
+export type ViewRect = PinPosition & { width: number; height: number };
 export const pinScalePercent = { min: 25, max: 300 } as const;
-export type WallPin = { scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export type WallPin = { scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
 export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
 export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
@@ -20,6 +21,8 @@ export type WallBackground = WallBackgroundPreset | `data:image/webp;base64,${st
 export type Wall = { id: number; name: string };
 
 export interface PinboardClient {
+  exportView(rect: ViewRect): Promise<boolean>;
+  addSticker(wallId: number, png: string): Promise<WallPin>;
   walls(): Promise<Wall[]>;
   background(wallId: number): Promise<WallBackground>;
   setBackground(wallId: number, background: WallBackground): Promise<void>;
@@ -40,6 +43,7 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  exportView: 'pinboard:export-view', addSticker: 'pinboard:add-sticker',
   background: 'pinboard:background', setBackground: 'pinboard:set-background',
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',
   list: 'pinboard:list', addText: 'pinboard:add-text', paste: 'pinboard:paste',

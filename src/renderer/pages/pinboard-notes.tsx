@@ -107,7 +107,7 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
           onMove({ id: pin.id, position: { x: (pin.x ?? card.offsetLeft) + step[0], y: (pin.y ?? card.offsetTop) + step[1] } });
         }}>{pin.locked ? <Icon name="lock" size={12} /> : !pin.preview && <Icon name="grip" size={14} />}</button>
       {pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
-        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt="钉上的图片" /> : <p className="wall-text">{pin.text}</p>}
+        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : <p className="wall-text">{pin.text}</p>}
       {!pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>

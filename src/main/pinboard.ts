@@ -93,13 +93,21 @@ export class Pinboard {
     if (!row.changes) throw new Error('找不到这张面板');
   }
 
-  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null): WallPin {
+  addSticker(wallId: number, data: unknown): WallPin {
+    if (typeof data !== 'string' || data.length > 2_000_000 || !data.startsWith('data:image/png;base64,'))
+      throw new Error('无法读取贴纸图片');
+    const png = Buffer.from(data.slice('data:image/png;base64,'.length), 'base64');
+    if (nativeImage.createFromBuffer(png).isEmpty()) throw new Error('贴纸图片无效');
+    return this.insert(wallId, null, data, png, null, 'sticker');
+  }
+
+  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print'): WallPin {
     const created = Date.now();
     const tilt = 1 + Math.floor(Math.random() * 3);
     const angle = Math.random() < 0.5 ? -tilt : tilt;
-    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle);
-    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle, scalePercent: 100, photoStyle: 'print', x: null, y: null, layer: 0 };
+    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle);
+    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -147,7 +155,7 @@ export class Pinboard {
 
   setPhotoStyle(id: number, style: unknown): void {
     if (style !== 'print' && style !== 'original') throw new Error('无效的照片样式');
-    if (!this.db.prepare('UPDATE pins SET photo_style = ? WHERE id = ? AND preview IS NOT NULL').run(style, id).changes)
+    if (!this.db.prepare("UPDATE pins SET photo_style = ? WHERE id = ? AND preview IS NOT NULL AND photo_style != 'sticker'").run(style, id).changes)
       throw new Error('找不到这张照片');
   }
 

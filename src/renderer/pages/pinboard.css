@@ -1,7 +1,5 @@
 .pin-wall .pin-surface {
   position: relative; flex: 1; min-height: 220px; overflow: clip; isolation: isolate; touch-action: none; cursor: grab;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
   background-color: color-mix(in srgb, var(--muted) 42%, var(--background));
   background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 13%, transparent) 1px, transparent 1px);
   background-size: 16px 16px;
@@ -31,12 +29,13 @@
 .wall-note time { margin-right: auto; font-size: 12px; }
 
 
-.pin-wall { display: flex; flex-direction: column; padding-bottom: 24px; }
-.pin-wall > .page-inner { flex: 1; width: 100%; min-height: 0; }
-.wall-tabs { overflow-x: auto; }
-.wall-tabs button { flex-shrink: 0; }
+.page.pin-wall { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.wall-switcher { position: absolute; top: 12px; left: 14px; max-width: min(240px, 60%); }
+.wall-switcher > button { max-width: 100%; gap: 6px; box-shadow: 0 1px 5px #0002; }
+.wall-switcher > button svg { flex: none; }
+.wall-menu-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: inherit; }
 .pin-surface.dragging { cursor: grabbing; }
-.pin-world { position: absolute; inset: 0 0 auto; padding: 30px 24px; transform-origin: 0 0; }
+.pin-world { position: absolute; inset: 0 0 auto; padding: 62px 24px 30px; transform-origin: 0 0; }
 .wall-note { cursor: grab; }
 .wall-note:active { cursor: grabbing; }
 .wall-text { cursor: text; }
@@ -64,7 +63,6 @@
   padding: 6px 12px; border-radius: 8px; background: var(--card); color: var(--foreground);
 }
 .pin-surface:not([data-material="dots"]) .wall-empty > svg { color: white; filter: drop-shadow(0 1px 2px #0009); }
-.wall-background-button { position: absolute; left: 14px; bottom: 14px; box-shadow: 0 1px 5px #0002; }
 .wall-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .wall-swatches button {
   display: grid; gap: 6px; min-width: 0; padding: 4px 4px 8px;
@@ -90,7 +88,7 @@
 .wall-note[data-photo-style="original"] .wall-tape::before { content: none; }
 
 .photo-menu {
-  position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 148px;
+  position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 148px; max-height: calc(100dvh - 8px); overflow-y: auto;
   border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--foreground);
   box-shadow: 0 5px 20px #0003;
 }
@@ -111,3 +109,28 @@
 .wall-note[data-locked] .wall-tape svg { transform: none; }
 .wall-photo[data-locked] .wall-tape svg { color: #443d34; background: #f9f7eee0; border-radius: 3px; }
 .photo-menu button:disabled { color: var(--muted-foreground); opacity: .55; cursor: default; background: transparent; }
+
+.pin-map { position: absolute; right: 14px; bottom: 55px; width: min(156px, 30%); overflow: hidden;
+  border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); background: var(--card); box-shadow: 0 2px 8px #0002; }
+.pin-map button { display: flex; align-items: center; justify-content: center; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; }
+.pin-map-jump { cursor: crosshair; }
+.pin-map-jump svg { display: block; width: 100%; }
+.map-note { fill: #b79b62; }
+.map-note[data-type="photo"] { fill: #739793; }
+.map-note[data-type="sticker"] { fill: #c58475; }
+.map-note[data-type="panel"] { fill: #998ca8; }
+.map-viewport { fill: color-mix(in srgb, var(--primary) 8%, transparent); stroke: var(--primary); stroke-width: 1; }
+.pin-map .pin-locate { padding: 4px; gap: 5px; border-top: 1px solid var(--border); font-size: 12px; }
+.pin-map .pin-locate:hover { background: var(--muted); }
+.pin-surface[data-exporting] { border-radius: 0; }
+.pin-surface[data-exporting] :is(.wall-switcher, .photo-menu, .pin-map, .pin-reset, .wall-empty, .wall-note footer button, .dash-card-tools) { visibility: hidden; }
+.wall-note[data-photo-style="sticker"] { padding: 0; width: fit-content; background: none; border-radius: 0; box-shadow: none; }
+.wall-note[data-photo-style="sticker"] .wall-image { max-width: 120px; max-height: 120px; filter: drop-shadow(0 2px 2px #3828182b); }
+.wall-note[data-photo-style="sticker"] .wall-tape { top: 0; }
+.wall-note[data-photo-style="sticker"] .wall-tape::before { content: none; }
+.sticker-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sticker-picker button { display: grid; justify-items: center; gap: 4px; border: 1px solid var(--border);
+  background: var(--muted); color: var(--foreground); border-radius: 10px; padding: 10px 4px 6px; font-size: 12px; }
+.sticker-picker button:hover { border-color: var(--primary); }
+.sticker-picker img { width: 72px; height: 72px; object-fit: contain; }
+body:has(.pin-surface[data-exporting]) :is(.toasts, .dialog-backdrop.leaving) { visibility: hidden; }

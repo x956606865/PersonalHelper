@@ -69,6 +69,8 @@ const organization = createOrganizationClients({
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
   pinboard: {
+    exportView: rect => ipcRenderer.invoke(pinboardChannels.exportView, rect),
+    addSticker: (wallId, png) => ipcRenderer.invoke(pinboardChannels.addSticker, wallId, png),
     walls: () => ipcRenderer.invoke(pinboardChannels.walls),
     background: id => ipcRenderer.invoke(pinboardChannels.background, id),
     setBackground: (id, value) => ipcRenderer.invoke(pinboardChannels.setBackground, id, value),
