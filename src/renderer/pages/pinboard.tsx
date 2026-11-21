@@ -7,7 +7,7 @@ import { PinboardNotes } from './pinboard-notes';
 import { StickerDialog } from './pinboard-stickers';
 import { WallPopover } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
-import type { PhotoStyle, PinPosition, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
+import type { PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -165,6 +165,12 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     } catch { toast('error', '便利贴锁定状态保存失败'); }
   }
 
+  async function resizeText(id: number, rect: ViewRect) {
+    setPins(previous => previous.map(pin => pin.id === id ? { ...pin, ...rect } : pin));
+    try { await api.pinboard.resizeText(id, rect); }
+    catch { toast('error', '文字贴尺寸保存失败'); void load(); }
+  }
+
   async function adjust(id: number, property: 'angle' | 'scalePercent', value: number) {
     try {
       if (property === 'angle') await api.pinboard.setAngle(id, value);
@@ -195,7 +201,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
-        <PinboardNotes onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
     {stickersOpen && <StickerDialog onClose={() => setStickersOpen(false)} onAdd={async png => {
       const pin = await api.pinboard.addSticker(wallId, png);

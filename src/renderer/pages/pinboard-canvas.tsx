@@ -64,6 +64,8 @@ export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
     const el = viewport.current!;
     const wheel = (event: WheelEvent) => {
       if ((event.target as Element).closest('.photo-menu, .wall-switcher, .pin-map')) return;
+      const text = (event.target as Element).closest('.wall-text');
+      if (text && text.scrollHeight > text.clientHeight && !event.ctrlKey && !event.metaKey) return;
       setMenu(null);
       event.preventDefault();
       const bounds = el.getBoundingClientRect();
@@ -115,9 +117,26 @@ export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
     finally { setExporting(false); }
   }
 
+  function zoomBy(factor: number) {
+    const surface = viewport.current!;
+    setView(current => {
+      const scale = Math.max(minScale, Math.min(maxScale, current.scale * factor));
+      const ratio = scale / current.scale;
+      return { scale, x: surface.clientWidth / 2 * (1 - ratio) + current.x * ratio,
+        y: surface.clientHeight / 2 * (1 - ratio) + current.y * ratio };
+    });
+  }
+
   const material = background.startsWith('data:') ? 'custom' : background;
   const tile = material === 'dots' ? 16 : 320;
-  return <><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
+  return <><header className="wall-toolbar">
+    {switcher}
+    <div className="wall-zoom" role="group" aria-label="墙面缩放">
+      <button type="button" title="缩小墙面" aria-label="缩小墙面" disabled={view.scale <= minScale} onClick={() => zoomBy(0.8)}>−</button>
+      <button type="button" className="pin-reset" title="复位墙面视图" aria-label="复位墙面视图" onClick={() => setView(origin)}>{Math.round(view.scale * 100)}%</button>
+      <button type="button" title="放大墙面" aria-label="放大墙面" disabled={view.scale >= maxScale} onClick={() => zoomBy(1.25)}>+</button>
+    </div>
+  </header><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
     style={material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
       { backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${tile * view.scale}px ${tile * view.scale}px` }}
     onContextMenu={event => {
@@ -134,7 +153,6 @@ export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
     onPointerDown={start} onPointerMove={move}
     onLostPointerCapture={() => { drag.current = null; setDragging(false); }}>
     <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>{children}</div>
-    {switcher}
     <PinboardMinimap world={world} surface={viewport} view={view} onView={setView} />
     {menu && <WallPopover x={menu.x} y={menu.y} label="墙面操作" close={() => setMenu(null)}>
       {creationActions.map(action => <button type="button" role="menuitem" key={action.kind} disabled={!loaded}
@@ -143,10 +161,6 @@ export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
       <button type="button" role="menuitem" onClick={() => { setMenu(null); setChoosing(true); }}><Icon name="image" size={14} />墙面背景</button>
       <button type="button" role="menuitem" disabled={exporting} onClick={() => { setMenu(null); void exportView(); }}><Icon name="download" size={14} />导出当前视图</button>
     </WallPopover>}
-    <button type="button" className="btn btn-secondary pin-reset" aria-label="复位墙面视图"
-      title="滚轮缩放，拖动空白处平移。点击恢复初始视图" onClick={() => setView(origin)}>
-      <Icon name="rotate" size={14} />{Math.round(view.scale * 100)}%
-    </button>
   </section>
     {choosing && <BackgroundDialog initial={background} onClose={() => setChoosing(false)} onSave={async value => {
       await api.pinboard.setBackground(wallId, value);

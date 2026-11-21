@@ -1,15 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import type { PhotoStyle, PinPosition, WallPin } from '../../contracts/pinboard';
+import type { PhotoStyle, PinPosition, ViewRect, WallPin } from '../../contracts/pinboard';
 import type { Navigate } from '../app';
 import { PinMenu, type PinAdjustment } from './pinboard-menu';
+import { TextResizeHandle } from './pinboard-text-resize';
 import { WallPanelContent } from './pinboard-panels';
 import { Icon } from '../components/icon';
 
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition };
 
-export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock }: {
+export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+  onResizeText: (id: number, rect: ViewRect) => void;
   onSetLock: (id: number, position: PinPosition | null) => void;
   onAdjust: (id: number, property: PinAdjustment, value: number) => Promise<void>;
   onPhotoStyle: (id: number, style: PhotoStyle) => void;
@@ -17,6 +19,7 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
   pins: WallPin[]; onCopy: (pin: WallPin) => void; onRemove: (pin: WallPin) => void;
   onMove: (move: Move) => void;
 }) {
+  const [resize, setResize] = useState<{ id: number; rect: ViewRect } | null>(null);
   const [adjustment, setAdjustment] = useState<Partial<Pick<WallPin, PinAdjustment>> | null>(null);
   const [menu, setMenu] = useState<{ pin: WallPin; card: HTMLElement; x: number; y: number } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -72,12 +75,13 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
 
   return <><div className="pin-grid" ref={grid}>{pins.map(pin => {
     const moving = preview?.id === pin.id;
-    const position = moving ? preview.position : pin;
+    const rect = resize?.id === pin.id ? resize.rect : pin;
+    const position = moving ? preview.position : rect;
     const draft = menu?.pin.id === pin.id ? adjustment : null;
     const angle = draft?.angle ?? pin.angle;
     const scale = (draft?.scalePercent ?? pin.scalePercent) / 100;
     const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
-    return <article key={pin.id} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
+    return <article key={pin.id} data-sized={rect.width != null || undefined} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
       onContextMenu={event => {
         if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
         setAdjustment(null);
@@ -87,7 +91,7 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
       className={'wall-note tint-' + (pin.id % 3) + (pin.preview ? ' wall-photo' : '')}
       onPointerDown={e => start(e, pin)} onPointerMove={e => update(e, false)} onPointerUp={e => update(e, true)}
         onLostPointerCapture={() => { drag.current = null; setPreview(null); }}
-      style={{ zIndex: moving ? 2147483647 : pin.layer,
+      style={{ width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex: moving || resize?.id === pin.id ? 2147483647 : pin.layer,
         transform: `${translation} rotate(${angle}deg) scale(${scale})` }}>
       <button type="button" className="wall-tape" aria-label={pin.locked ? '便利贴已锁定' : '移动便利贴'}
         title={pin.locked ? '已锁定，右键可解锁' : '拖动便利贴，也可用方向键移动'}
@@ -107,11 +111,13 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
           onMove({ id: pin.id, position: { x: (pin.x ?? card.offsetLeft) + step[0], y: (pin.y ?? card.offsetTop) + step[1] } });
         }}>{pin.locked ? <Icon name="lock" size={12} /> : !pin.preview && <Icon name="grip" size={14} />}</button>
       {pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
-        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : <p className="wall-text">{pin.text}</p>}
+        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : <p className="wall-text" tabIndex={0}>{pin.text}</p>}
       {!pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}
+      {pin.text !== null && !pin.locked && <TextResizeHandle pin={pin}
+        onPreview={rect => setResize(rect ? { id: pin.id, rect } : null)} onSave={rect => onResizeText(pin.id, rect)} />}
     </article>;
   })}</div>
     {menu && <PinMenu key={menu.pin.id} x={menu.x} y={menu.y} pin={menu.pin} preview={setAdjustment} apply={(property, value) => onAdjust(menu.pin.id, property, value)}

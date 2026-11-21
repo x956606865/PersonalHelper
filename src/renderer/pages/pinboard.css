@@ -30,16 +30,34 @@
 
 
 .page.pin-wall { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.wall-switcher { position: absolute; top: 12px; left: 14px; max-width: min(240px, 60%); }
-.wall-switcher > button { max-width: 100%; gap: 6px; box-shadow: 0 1px 5px #0002; }
+.wall-toolbar { display: flex; flex: none; height: 42px; align-items: center; justify-content: space-between;
+  padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--card); color: var(--foreground); }
+.wall-switcher { max-width: min(240px, 60%); }
+.wall-switcher > button { max-width: 100%; height: 30px; gap: 8px; background: transparent; }
 .wall-switcher > button svg { flex: none; }
 .wall-menu-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: inherit; }
 .pin-surface.dragging { cursor: grabbing; }
-.pin-world { position: absolute; inset: 0 0 auto; padding: 62px 24px 30px; transform-origin: 0 0; }
+.pin-world { position: absolute; inset: 0 0 auto; padding: 30px 24px; transform-origin: 0 0; }
 .wall-note { cursor: grab; }
 .wall-note:active { cursor: grabbing; }
-.wall-text { cursor: text; }
-.pin-reset { position: absolute; right: 14px; bottom: 14px; font-variant-numeric: tabular-nums; box-shadow: 0 1px 5px #0002; }
+.wall-text { cursor: text; overscroll-behavior: contain; }
+.wall-text::-webkit-scrollbar { width: 4px; background: transparent; }
+.wall-text::-webkit-scrollbar-track { background: transparent; }
+.wall-text::-webkit-scrollbar-thumb { background: transparent; border-radius: 4px; }
+.wall-note:hover .wall-text::-webkit-scrollbar-thumb, .wall-note:focus-within .wall-text::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--foreground) 24%, transparent);
+}
+.wall-note[data-sized] .wall-text { flex: 1; min-height: 0; max-height: none; }
+.wall-note footer { flex-shrink: 0; padding-right: 7px; }
+.wall-resize { position: absolute; bottom: 2px; right: 2px; width: 20px; height: 20px; padding: 0;
+  display: grid; place-items: center; border: 0; background: transparent; color: var(--muted-foreground);
+  opacity: .5; touch-action: none; }
+.rp-app .wall-resize { cursor: nwse-resize; }
+.wall-note:hover .wall-resize, .wall-resize:focus-visible { opacity: 1; }
+.wall-zoom { display: flex; align-items: center; gap: 2px; }
+.wall-zoom button { border: 0; border-radius: 5px; background: transparent; color: inherit; min-width: 28px; height: 28px; }
+.wall-zoom button:hover, .wall-switcher > button:hover { background: var(--muted); }
+.wall-zoom .pin-reset { min-width: 48px; font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .wall-panel-content { display: flex; flex-direction: column; min-height: 130px; cursor: default; }
 .wall-panel-content .dash-card-head { padding: 0 0 7px; border-bottom: 1px solid var(--border); cursor: default; }
@@ -110,7 +128,7 @@
 .wall-photo[data-locked] .wall-tape svg { color: #443d34; background: #f9f7eee0; border-radius: 3px; }
 .photo-menu button:disabled { color: var(--muted-foreground); opacity: .55; cursor: default; background: transparent; }
 
-.pin-map { position: absolute; right: 14px; bottom: 55px; width: min(156px, 30%); overflow: hidden;
+.pin-map { position: absolute; right: 14px; bottom: 14px; width: min(156px, 30%); overflow: hidden;
   border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); background: var(--card); box-shadow: 0 2px 8px #0002; }
 .pin-map button { display: flex; align-items: center; justify-content: center; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; }
 .pin-map-jump { cursor: crosshair; }
@@ -123,7 +141,7 @@
 .pin-map .pin-locate { padding: 4px; gap: 5px; border-top: 1px solid var(--border); font-size: 12px; }
 .pin-map .pin-locate:hover { background: var(--muted); }
 .pin-surface[data-exporting] { border-radius: 0; }
-.pin-surface[data-exporting] :is(.wall-switcher, .photo-menu, .pin-map, .pin-reset, .wall-empty, .wall-note footer button, .dash-card-tools) { visibility: hidden; }
+.pin-surface[data-exporting] :is(.wall-resize, .photo-menu, .pin-map, .wall-empty, .wall-note footer button, .dash-card-tools) { visibility: hidden; }
 .wall-note[data-photo-style="sticker"] { padding: 0; width: fit-content; background: none; border-radius: 0; box-shadow: none; }
 .wall-note[data-photo-style="sticker"] .wall-image { max-width: 120px; max-height: 120px; filter: drop-shadow(0 2px 2px #3828182b); }
 .wall-note[data-photo-style="sticker"] .wall-tape { top: 0; }

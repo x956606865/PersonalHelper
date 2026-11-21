@@ -517,16 +517,16 @@ if (!app.requestSingleInstanceLock()) {
     }
     ipcMain.handle(pinboardChannels.exportView, (event, ...args: unknown[]) =>
       exportPinboardView(verifySender(event, args, 1), args[0]));
-    for (const operation of ['addSticker', 'walls', 'createWall', 'background', 'setBackground', 'setAngle', 'setScalePercent', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
+    for (const operation of ['addSticker', 'walls', 'createWall', 'background', 'setBackground', 'setAngle', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
       ipcMain.handle(pinboardChannels[operation], (event, ...args: unknown[]) => {
-        verifySender(event, args, operation === 'walls' ? 0 : operation === 'move' ? 3 : ['addSticker', 'addText', 'addPanel', 'updatePanel', 'setBackground', 'setAngle', 'setScalePercent', 'setLock', 'setPhotoStyle'].includes(operation) ? 2 : 1);
+        verifySender(event, args, operation === 'walls' ? 0 : operation === 'move' ? 3 : ['addSticker', 'addText', 'addPanel', 'updatePanel', 'setBackground', 'setAngle', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle'].includes(operation) ? 2 : 1);
         switch (operation) {
           case 'move': {
             const [id, x, y] = args;
             if (typeof id !== 'number' || typeof x !== 'number' || typeof y !== 'number') throw new Error('无效的便利贴位置');
             return pinboard.move(id, x, y);
           }
-          case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
+          case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'resizeText': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
             if (typeof args[0] !== 'number') throw new Error('无效的面板');
             return pinboard[operation](args[0], args[1]);
           case 'walls': return pinboard.walls();

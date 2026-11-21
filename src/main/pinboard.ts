@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { pinScalePercent, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'id, created, text, preview, x, y, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
+const fields = 'id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -44,6 +44,9 @@ export class Pinboard {
         }
         if (db.pragma('user_version', { simple: true }) === 7) {
           db.exec('ALTER TABLE pins ADD COLUMN scale_percent INTEGER NOT NULL DEFAULT 100; PRAGMA user_version = 8;');
+        }
+        if (db.pragma('user_version', { simple: true }) === 8) {
+          db.exec('ALTER TABLE pins ADD COLUMN width INTEGER; ALTER TABLE pins ADD COLUMN height INTEGER; PRAGMA user_version = 9;');
         }
       })();
       this.database = db;
@@ -107,7 +110,7 @@ export class Pinboard {
     const angle = Math.random() < 0.5 ? -tilt : tilt;
     const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle);
-    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, layer: 0 };
+    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -139,6 +142,13 @@ export class Pinboard {
     const result = this.db.prepare('UPDATE pins SET locked = 1, x = COALESCE(x, ?), y = COALESCE(y, ?) WHERE id = ?')
       .run(position.x, position.y, id);
     if (!result.changes) throw new Error('找不到这张贴');
+  }
+
+  resizeText(id: number, input: unknown): void {
+    const { x, y, width, height } = textNoteRect.parse(input);
+    const result = this.db.prepare('UPDATE pins SET x = ?, y = ?, width = ?, height = ? WHERE id = ? AND text IS NOT NULL AND locked = 0')
+      .run(x, y, width, height, id);
+    if (!result.changes) throw new Error('只能调整已解锁的文字贴尺寸');
   }
 
   setScalePercent(id: number, percent: unknown): void {
