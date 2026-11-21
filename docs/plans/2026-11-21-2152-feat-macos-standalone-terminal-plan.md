@@ -280,3 +280,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 按回车后新增一个成功块，生成的「开发 构建.js」包含编译结果。第一次失败的退出码仍为 1，报错 `Could not resolve "缺少.ts"` 与重新编辑前逐字一致。[重跑成功与原失败输出](assets/macos-terminal/block-reedit-result.png)
 
 复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --reedit`。
+
+### 打包版日用验收 · 按关键词过滤命令块输出（2026-11-22）
+
+在 macOS arm64 打包版同一窗格中，先执行一条分别输出 `INFO previous block` 和 `ERROR previous block` 的命令。打开该块菜单，选择「过滤输出」，输入 `absent` 显示「无匹配行」，改为小写 `error` 后只显示大写的 ERROR 行。按 Esc 后两行重新出现。
+
+接着执行 `zsh ./watch-build.zsh`，每轮先输出 `INFO starting build N`，再输出 `ERROR failed build N`。第 1 轮结束后用 ⌘↑ 选中正在运行的块，按 ⌥⇧F 输入 `ERROR`。第 2、3 轮的 ERROR 行依次追加。核对屏幕上该块的 INFO 行已被过滤，而上一块的 INFO 仍然可见。[持续输出期间](assets/macos-terminal/block-filter-live.png)
+
+按 Esc 后，第 2、3 轮的 INFO 和 ERROR 都按原顺序可见。按 Ctrl+C 后命令退出码为 130，原窗格的底部编辑器获得焦点。直接执行 `print filter-shell-ready` 得到 `filter-shell-ready`。[恢复完整输出、中断并继续输入](assets/macos-terminal/block-filter-restored.png)
+
+另测一条关键词在终端右边缘折行的日志，将其推入 120 行 INFO 之前的回滚区后再过滤，仍能找回完整的 `ERROR wrapped-line`。复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --filter`。

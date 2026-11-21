@@ -246,3 +246,17 @@
 .entry-completion-heading { display: flex; justify-content: space-between; gap: 8px; color: var(--muted-foreground); font-size: 11px; }
 .entry-completion .entry-history-list { max-height: min(28vh, 12rem); }
 .entry-completion button[aria-selected="true"] { background: color-mix(in srgb, var(--primary) 12%, var(--popover)); }
+
+.block-filter-bar {
+  display: flex; align-items: center; gap: 8px; flex: none; margin: 0 12px 6px 0; padding: 4px 8px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground);
+}
+.block-filter-bar:focus-within { border-color: var(--ring); }
+.block-filter-bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--foreground); }
+.block-filter-bar button { width: 24px; height: 24px; }
+.block-filter-output {
+  position: absolute; inset: 0 0 0 0; pointer-events: auto; user-select: text; overflow: auto;
+  padding-left: 21px; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: light-dark(#fcfbfa, #1c1b1e); color: var(--foreground);
+}
+.block-filter-output > span { color: var(--muted-foreground); }

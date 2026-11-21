@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent, type CSSProperties } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { CommandBlocks, type CommandBlock } from './terminal-blocks';
+import { TerminalFilterOutput } from './terminal-filter-output';
 import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 
@@ -27,6 +28,9 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
   const [hover, setHover] = useState<number>();
+  const [filter, setFilter] = useState<CommandBlock>();
+  const [keyword, setKeyword] = useState('');
+  const filterInput = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ block: CommandBlock; x: number; y: number }>();
   const [grid, setGrid] = useState({ top: 0, rows: 0, height: 0, cursor: 0 });
   const toast = useToast();
@@ -48,14 +52,16 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
   }, [term, normal]);
 
   useEffect(() => {
-    if (!enabled) { setMenu(undefined); select(undefined); setHover(undefined); }
+    if (!enabled) { setMenu(undefined); select(undefined); setHover(undefined); setFilter(undefined); }
   }, [enabled]);
+  useLayoutEffect(() => { if (filter) filterInput.current?.focus(); }, [filter]);
 
   const appliedJump = useRef<TerminalBlockTarget>(undefined);
   const [arrived, setArrived] = useState<number>();
   useLayoutEffect(() => {
     if (!enabled || !term || !jump || jump === appliedJump.current) return;
     appliedJump.current = jump;
+    setFilter(undefined);
     select(undefined);
     setMenu(undefined);
     const block = history?.items.find(item => item.id === jump.blockId);
@@ -101,6 +107,7 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
   const hasOutput = (b: CommandBlock) => !!b.end && !b.end.isDisposed && !b.cleared && (!!b.folded || b.end.line > b.header.line + 1);
   const closeMenu = () => { setMenu(undefined); focusEntry(); };
   const toggle = (block: CommandBlock) => {
+    if (block === filter) setFilter(undefined);
     closeSearch();
     select(block);
     if (block.folded) history?.expand(block); else history?.collapse(block);
@@ -116,6 +123,23 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
     closeMenu();
   };
   const actions = menu?.block;
+  const closeFilter = () => { setFilter(undefined); select(undefined); focusEntry(); };
+  const openFilter = (block: CommandBlock) => {
+    if (scope !== undefined) closeSearch();
+    setMenu(undefined);
+    if (block === filter) { closeFilter(); return; }
+    term?.clearSelection();
+    if (block.folded) history?.expand(block);
+    if (!block.end) term?.scrollToBottom();
+    select(block);
+    setFilter(block);
+    setKeyword('');
+  };
+  const searchBlock = (block: CommandBlock) => {
+    setFilter(undefined);
+    select(block);
+    onSearch(block);
+  };
   const reedit = (block: CommandBlock) => {
     setMenu(undefined);
     select(undefined);
@@ -136,6 +160,14 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
       setArrived(undefined);
       if (!enabled || !term || !history || menu || term.modes.mouseTrackingMode !== 'none' || event.nativeEvent.isComposing) return;
       const { key, metaKey, altKey, ctrlKey, shiftKey } = event;
+      if ((key === 'Escape' && filter) || (altKey && shiftKey && !metaKey && !ctrlKey && event.code === 'KeyF')) {
+        const target = selected ?? history.items.at(-1);
+        if (key === 'Escape') closeFilter();
+        else if (target && !target.cleared) openFilter(target);
+        else return;
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       if (metaKey && !altKey && !ctrlKey && !shiftKey && key === 'ArrowDown') {
         select(undefined);
         if (scope !== undefined) closeSearch();
@@ -172,6 +204,13 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
       if (next) { select(next); term.scrollToLine(Math.max(0, next.header.line)); }
       event.preventDefault(); event.stopPropagation();
     }}>
+    {filter && enabled && <div className="block-filter-bar" role="search" aria-label="过滤命令块">
+      <Icon name="filter" size={14}/>
+      <span className="block-search-context" title={filter.command}>{filter.command}</span>
+      <input ref={filterInput} aria-label="过滤输出关键词" placeholder="过滤输出" value={keyword}
+        onChange={e => setKeyword(e.target.value)} />
+      <button className="terminal-icon" title="关闭过滤（Esc）" aria-label="关闭过滤" onClick={closeFilter}><Icon name="x" size={14}/></button>
+    </div>}
     <div className="terminal-surface" style={{'--history-offset': offset + 'px'} as CSSProperties} ref={surface} data-blocks={normal && !!history?.items.length || undefined}
     onMouseMove={event => {
       if (!menu && !event.buttons) setHover(atPointer(event)?.id);
@@ -181,7 +220,7 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
       if (composer && event.button === 0 && term?.hasSelection()) focusEntry();
     }}
     onClick={event => {
-      if ((event.target as Element).closest('button, [role="menu"], [role="search"]') || event.metaKey || term?.hasSelection()) return;
+      if ((event.target as Element).closest('button, [role="menu"], [role="search"], .block-filter-output') || event.metaKey || term?.hasSelection()) return;
       if (scope !== undefined) closeSearch();
       select(atPointer(event));
       focusEntry();
@@ -222,7 +261,7 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
               </>}
             </span>
             {hasOutput(block) && (!crowded || pinned) && <div className="block-quick">
-              <button title="在块内搜索" aria-label="在块内搜索" onClick={() => { select(block); onSearch(block); }}><Icon name="search" size={14}/></button>
+              <button title="在块内搜索" aria-label="在块内搜索" onClick={() => searchBlock(block)}><Icon name="search" size={14}/></button>
               <button title="复制输出" aria-label="复制输出" onClick={() => copy(history!.output(block))}><Icon name="copy" size={14}/></button>
             </div>}
             <button type="button" className="block-more terminal-icon" title="命令块操作" aria-label="命令块操作"
@@ -231,6 +270,9 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
                 openMenu(block, rect.right - 188, rect.bottom);
               }}><Icon name="more" size={16}/></button>
           </div>
+          {filter === block && keyword && history && term && <TerminalFilterOutput
+            term={term} history={history} block={block} keyword={keyword} rowHeight={grid.height}
+            top={Math.max(pinned ? 1 : 0, block.header.line + 1 - start) * grid.height}/>}
         </div>;
       })}
     </div>}
@@ -254,10 +296,13 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
       <hr/>
       <button role="menuitem" disabled={!hasOutput(actions)} onClick={() => toggle(actions)}>
         <Icon name={actions.folded ? 'chevronRight' : 'chevronDown'}/>{actions.folded ? '展开输出' : '折叠输出'}</button>
-      <button role="menuitem" disabled={!hasOutput(actions)} onClick={() => { closeMenu(); onSearch(actions); }}>
+      <button role="menuitem" disabled={!hasOutput(actions)} onClick={() => { closeMenu(); searchBlock(actions); }}>
         <Icon name="search"/>在块内搜索</button>
+      <button role="menuitem" aria-keyshortcuts="Alt+Shift+F" disabled={actions.cleared} onClick={() => openFilter(actions)}>
+        <Icon name="filter"/>{actions === filter ? '关闭过滤' : '过滤输出'}<kbd aria-hidden="true">⌥⇧F</kbd></button>
       <hr/>
       <button role="menuitem" className="block-clear" disabled={!hasOutput(actions)} onClick={() => {
+        if (filter === actions) setFilter(undefined);
         closeSearch(); history?.clear(actions); closeMenu();
       }}><Icon name="trash"/>清空此块输出</button>
     </div>}

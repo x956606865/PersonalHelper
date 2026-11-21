@@ -171,6 +171,39 @@ export class CommandBlocks {
     return rows.map((row, i) => row.translateToString(!rows[i + 1]?.isWrapped)
       + (i + 1 < rows.length && !rows[i + 1]!.isWrapped ? '\n' : '')).join('');
   }
+  // Only rows above the live screen are immutable. Re-read the screen on each
+  // update so partial writes, carriage returns and soft wraps stay accurate.
+  lineFilter(block: CommandBlock, keyword: string) {
+    const needle = keyword.toLowerCase();
+    let firstRow: Row | undefined, columns = 0, scanned = 0, prefix = '';
+    return () => {
+      const buffer = normalBuffer(this.term);
+      const start = this.first(block);
+      const end = Math.min(buffer.lines.length, block.end?.line ?? buffer.ybase + buffer.y + 1);
+      if (firstRow !== buffer.lines.get(start) || columns !== this.term.cols || start + scanned > end) {
+        firstRow = buffer.lines.get(start);
+        columns = this.term.cols;
+        scanned = 0;
+        prefix = '';
+      }
+      let tail = '';
+      for (let y = start + scanned; y < end;) {
+        let text = '';
+        do {
+          const row = buffer.lines.get(y++);
+          const wraps = y < end && buffer.lines.get(y).isWrapped;
+          text += row.translateToString(!wraps);
+          if (!wraps) break;
+        } while (y < end);
+        const match = text.toLowerCase().includes(needle) ? text + '\n' : '';
+        if (y <= buffer.ybase && y < end) {
+          prefix += match;
+          scanned = y - start;
+        } else tail += match;
+      }
+      return (prefix + tail).slice(0, -1);
+    };
+  }
   collapse(block: CommandBlock) {
     if (!block.end || block.folded || block.cleared) return;
     const start = this.first(block), count = block.end.line - start;
