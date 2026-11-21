@@ -5,10 +5,13 @@ import { api } from '../lib/bridge';
 import { newPane, placeLayout, replaceNode } from './terminal-layout';
 import type { Divider, Layout, Pane, SplitAxis } from './terminal-layout';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
+import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
 
 interface TerminalTab { id: string; number: number; focused: string; layout: Layout }
+const fontKey = 'reipanel.terminal.fontFamily';
+const defaultFonts = '"MesloLGS NF", "Hack Nerd Font Mono", Menlo, Monaco, "PingFang SC", monospace';
 const makeTab = (number: number): TerminalTab => {
   const pane = newPane();
   return { id: pane.id, number, focused: pane.id, layout: pane };
@@ -49,10 +52,19 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
   const [searchPane, setSearchPane] = useState<string | null>(null);
+  const [fontOpen, setFontOpen] = useState(false);
+  const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
+  const fontFamily = font ? '"' + CSS.escape(font) + '", ' + defaultFonts : defaultFonts;
+  const closeFont = useCallback(() => setFontOpen(false), []);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === fontKey || event.key === null) setFont(localStorage.getItem(fontKey) ?? ''); };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   const nextNumber = useRef(2);
   const toast = useToast();
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null;
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !fontOpen;
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -188,6 +200,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         <Icon name="plus" size={16} />
       </button>
       {activeTab && <div className="terminal-tools">
+        <button className="terminal-icon" aria-label="终端字体" title="终端字体" onClick={() => setFontOpen(true)}><Icon name="type" /></button>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
         <button className="terminal-icon" aria-label="上下分屏" title="上下分屏" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
         {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
@@ -200,7 +213,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
       const active = visible && tab.id === activeTab?.id;
       return <div key={tab.id} id={'workspace-' + tab.id} role="tabpanel" aria-labelledby={'tab-' + tab.id}
         data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
-        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active}
+        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane.id)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
@@ -212,6 +225,16 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
     })}
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={addTab}>
       <Icon name="plus" />新建终端</button></div>}
+    {visible && fontOpen && <Dialog title="终端字体" onClose={closeFont} footer={
+      <button className="btn btn-primary" onClick={closeFont}>完成</button>
+    }>
+      <LocalFontSelect value={font} disabled={false} defaultLabel="自动（优先 Nerd Font）" change={family => {
+        if (family) localStorage.setItem(fontKey, family);
+        else localStorage.removeItem(fontKey);
+        setFont(family);
+      }} />
+      <pre className="terminal-font-preview" style={{ fontFamily }}>❯ ~/项目   main  0123456789</pre>
+    </Dialog>}
     {visible && confirm && <Dialog title={'关闭' + confirm.label + '？'}
       description={confirm.panes.length > 1 ? '此标签中所有窗格的程序将随会话结束。' : '此终端正在运行的程序将随会话结束。'}
       onClose={cancel} footer={<>

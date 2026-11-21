@@ -91,6 +91,7 @@
 .terminal-workspace[data-split="true"] .terminal-pane[data-focused="true"] { box-shadow: inset 0 0 0 1px var(--ring); }
 .terminal-tools { margin-left: auto; display: flex; flex: none; gap: 2px; }
 .terminal-tools > button { width: 30px; height: 30px; }
+.terminal-font-preview { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 14px; overflow-x: auto; }
 .terminal-divider { position: absolute; z-index: 1; touch-action: none; }
 .terminal-divider::before { content: ""; position: absolute; background: var(--border); }
 .terminal-divider[aria-orientation="vertical"] { width: 8px; transform: translateX(-50%); cursor: col-resize; }

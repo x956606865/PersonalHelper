@@ -30,9 +30,9 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, update, restart, select, endSearch }: {
+export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, fontFamily, update, restart, select, endSearch }: {
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
-  name: string; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
+  name: string; fontFamily: string; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const { id } = pane;
   const finder = useRef<SearchAddon | null>(null);
@@ -41,6 +41,8 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const [match, setMatch] = useState({ resultIndex: -1, resultCount: 0 });
   const host = useRef<HTMLDivElement>(null);
   const emulator = useRef<Terminal | null>(null);
+  const initialFont = useRef(fontFamily);
+  const fitPane = useRef<() => void>(undefined);
   const toast = useToast();
 
   useLayoutEffect(() => {
@@ -52,7 +54,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     }
     const term = new Terminal({
       allowProposedApi: true, theme: shellTheme(), cursorBlink: true, fontSize: 14, lineHeight: 1.18, scrollback: 10000,
-      fontFamily: 'Menlo, "SF Mono", Monaco, monospace', minimumContrastRatio: 4.5,
+      fontFamily: initialFont.current, minimumContrastRatio: 4.5,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -67,6 +69,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     let live = false;
     let exited = false;
     const fitVisible = () => { if (element.clientWidth && element.clientHeight) fit.fit(); };
+    fitPane.current = fitVisible;
     fitVisible();
     const unsubscribe = client.onEvent(event => {
       if (event.id !== id) return;
@@ -109,10 +112,18 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       themes.disconnect();
       prefersDark.removeEventListener('change', updateTheme);
       emulator.current = null;
+      fitPane.current = undefined;
       finder.current = null;
       term.dispose();
     };
   }, [id, update, toast]);
+
+  useLayoutEffect(() => {
+    const term = emulator.current;
+    if (!term || !active) return;
+    if (term.options.fontFamily !== fontFamily) term.options.fontFamily = fontFamily;
+    fitPane.current?.();
+  }, [active, fontFamily]);
 
   // Dialog cleanup restores the previous button before this returns focus to the terminal.
   useEffect(() => {

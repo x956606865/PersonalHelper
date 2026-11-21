@@ -43,7 +43,17 @@ try {
   await typeCommand("export PANEL_SLOT=B; printf 'shell-%s=%d\\n' \"$PANEL_SLOT\" $$; for n in 1 2 3 4; do sleep 1; echo tick-$n; done");
   const [, secondPid] = await read(/shell-B=(\d+)/);
   assert.notEqual(firstPid, secondPid);
+  await page.getByRole('button', { name: '终端字体', exact: true }).click();
+  const fonts = page.getByRole('combobox', { name: '本机字体列表' });
+  await fonts.selectOption({ label: 'Menlo' });
+  await page.getByRole('button', { name: '完成', exact: true }).click();
+  const usesMenlo = () => page.waitForFunction(() => {
+    const rows = document.querySelector('.terminal-pane[data-focused=true] .xterm-rows');
+    return rows && getComputedStyle(rows).fontFamily.split(',')[0] === 'Menlo';
+  });
+  await usesMenlo();
   await tabs.first().click();
+  await usesMenlo();
   await page.keyboard.type('echo ');
   await page.keyboard.insertText('草稿保留');
   await read(/草稿保留/);

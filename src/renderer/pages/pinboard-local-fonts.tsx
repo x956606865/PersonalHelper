@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react';
 type FontWindow = Window & { queryLocalFonts?: () => Promise<{ family: string }[]> };
 let cached: string[] | undefined;
 
-export function LocalFontSelect({ value, change, disabled }: { value: string; change: (name: string) => void; disabled: boolean }) {
+export function LocalFontSelect({ value, change, disabled, defaultLabel }: {
+  value: string; change: (name: string) => void; disabled: boolean; defaultLabel?: string;
+}) {
   const [families, setFamilies] = useState(cached);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -23,7 +25,7 @@ export function LocalFontSelect({ value, change, disabled }: { value: string; ch
   }, [attempt]);
   return <label className="note-font-local">本机字体
     <select className="input" aria-label="本机字体列表" disabled={disabled || !families?.length} value={value} onChange={e => change(e.target.value)}>
-      <option value="" disabled>{families ? '选择已安装的字体' : failed ? '字体列表读取失败' : '正在读取字体…'}</option>
+      <option value="" disabled={!defaultLabel}>{families ? defaultLabel ?? '选择已安装的字体' : failed ? '字体列表读取失败' : '正在读取字体…'}</option>
       {value && !families?.includes(value) && <option value={value}>{value}</option>}
       {families?.map(name => <option key={name} value={name}>{name}</option>)}
     </select>
