@@ -17,14 +17,14 @@ import { Icon } from '../components/icon';
 import { useWallViewport, origin, minScale, maxScale } from './use-wall-viewport';
 
 const creationActions = [
-  { kind: 'text', label: '写便利贴', icon: 'pencil' },
-  { kind: 'paste', label: '钉上剪贴板', icon: 'pin' },
-  { kind: 'sticker', label: '手账贴纸', icon: 'sticker' },
-  { kind: 'backing', label: '拼贴底纸…', icon: 'grid' },
-  { kind: 'washi', label: '自由胶带…', icon: 'sticker' },
-  { kind: 'film', label: '制作胶片条…', icon: 'image' },
-  { kind: 'pocket', label: '添加收纳袋', icon: 'sticker' },
-  { kind: 'panel', label: '添加面板', icon: 'grid' },
+  { kind: 'text', group: 'quick', label: '写便利贴', icon: 'pencil' },
+  { kind: 'paste', group: 'quick', label: '钉上剪贴板', icon: 'pin' },
+  { kind: 'sticker', group: 'craft', label: '手账贴纸', icon: 'sticker' },
+  { kind: 'backing', group: 'craft', label: '拼贴底纸…', icon: 'grid' },
+  { kind: 'washi', group: 'craft', label: '自由胶带…', icon: 'sticker' },
+  { kind: 'film', group: 'craft', label: '制作胶片条…', icon: 'image' },
+  { kind: 'pocket', group: 'craft', label: '添加收纳袋', icon: 'sticker' },
+  { kind: 'panel', group: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
 export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImported, pins, children, switcher, loaded, onAdd, onChooseFont }: {
@@ -111,12 +111,18 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
     finally { setExporting(false); }
   }
 
+  function creationItems(group: typeof creationActions[number]['group'], point: PinPosition) {
+    return creationActions.filter(action => action.group === group).map(action =>
+      <button type="button" role="menuitem" key={action.kind} disabled={!loaded} onClick={() => {
+        setMenu(null); onAdd(action.kind, point);
+      }}><Icon name={action.icon} size={14}/>{action.label}</button>);
+  }
   const material = background.startsWith('data:') ? 'custom' : background;
   const tile = material === 'dots' ? 16 : 320;
   return <><header className="wall-toolbar">
     <h1>便利贴墙 <span>(•ᴗ•)</span></h1>
     <div className="wall-toolbar-actions">
-      {creationActions.slice(0, 2).map(action => <button key={action.kind} className="btn btn-xs btn-ghost" type="button"
+      {creationActions.filter(action => action.group === 'quick').map(action => <button key={action.kind} className="btn btn-xs btn-ghost" type="button"
         title={action.label} aria-label={action.label} disabled={!loaded} onClick={() => {
           const surface = viewport.current!;
           onAdd(action.kind, { x: (surface.clientWidth / 2 - view.x) / view.scale - 100,
@@ -178,16 +184,25 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
     </div>
     {uploading > 0 && <span className="wall-import-status" role="status">正在钉上文件 · {uploading}</span>}
     <PinboardMinimap world={world} surface={viewport} view={view} onView={setView} />
-    {menu && <WallPopover x={menu.x} y={menu.y} label="墙面操作" close={() => setMenu(null)}>
-      {creationActions.map(action => <button type="button" role="menuitem" key={action.kind} disabled={!loaded}
-        onClick={() => { setMenu(null); onAdd(action.kind, menu.point); }}><Icon name={action.icon} size={14} />{action.label}</button>)}
-      <button type="button" role="menuitem" onClick={() => { pickerPoint.current = menu.point; setMenu(null); filePicker.current?.click(); }}><Icon name="paperclip" size={14}/>钉上文件…</button>
-      <button type="button" role="menuitem" onClick={startDrawing}><Icon name="brush" size={14}/>手绘涂鸦</button>
-      <hr />
-      <button type="button" role="menuitem" onClick={()=>{setMenu(null);setTrial(palette);}}><Icon name="palette" size={14}/>整墙配色…</button>
-      <button type="button" role="menuitem" onClick={() => { setMenu(null); setChoosing(true); }}><Icon name="image" size={14} />墙面背景</button>
-      <button type="button" role="menuitem" onClick={() => { setMenu(null); onChooseFont(); }}><Icon name="type" size={14} />默认文字贴字体…</button>
-      <button type="button" role="menuitem" disabled={exporting} onClick={() => { setMenu(null); void exportView(); }}><Icon name="download" size={14} />导出当前视图</button>
+    {menu && <WallPopover key={menu.x+','+menu.y} x={menu.x} y={menu.y} label="墙面操作" close={dismissMenu}
+      sections={[
+        {label:'手账素材',icon:'sticker',items:<>
+          {creationItems('craft', menu.point)}
+          <button type="button" role="menuitem" onClick={startDrawing}><Icon name="brush" size={14}/>手绘涂鸦</button>
+        </>},
+        {label:'墙面外观',icon:'palette',items:<>
+          <button type="button" role="menuitem" onClick={()=>{setMenu(null);setTrial(palette);}}><Icon name="palette" size={14}/>整墙配色…</button>
+          <button type="button" role="menuitem" onClick={()=>{setMenu(null);setChoosing(true);}}><Icon name="image" size={14}/>墙面背景</button>
+          <button type="button" role="menuitem" onClick={()=>{setMenu(null);onChooseFont();}}><Icon name="type" size={14}/>默认文字贴字体…</button>
+        </>},
+      ]} footer={<><hr/><button type="button" role="menuitem" disabled={exporting} onClick={() => { setMenu(null); void exportView(); }}>
+        <Icon name="download" size={14}/>导出当前视图</button></>}>
+      <div className="wall-menu-group">
+        {creationItems('quick',menu.point)}
+        <button type="button" role="menuitem" onClick={()=>{pickerPoint.current=menu.point;setMenu(null);filePicker.current?.click();}}>
+          <Icon name="paperclip" size={14}/>钉上文件…</button>
+        {creationItems('panel',menu.point)}
+      </div>
     </WallPopover>}
   </section>
     {sharing && <PhoneShare wallId={wallId} wallName={wallName} close={() => setSharing(false)}/>}

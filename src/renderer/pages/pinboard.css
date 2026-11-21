@@ -122,6 +122,13 @@
 .photo-menu button:hover, .photo-menu button:focus-visible { background: var(--muted); }
 .photo-menu hr { border: 0; border-top: 1px solid var(--border); margin: 3px 5px; }
 
+.photo-menu:has(.wall-menu-group), .photo-menu:has(.wall-menu-back) {min-width:min(184px,calc(100vw - 8px))}
+.wall-menu-group:empty {display:none}
+.wall-menu-group:not(:empty) ~ .wall-menu-group:not(:empty) {border-top:1px solid var(--border);margin-top:3px;padding-top:3px}
+.wall-menu-chevron {margin-left:auto;color:var(--muted-foreground)}
+.photo-menu .wall-menu-back {font-weight:600}
+.photo-menu .wall-menu-remove {color:var(--destructive, #af4555)}
+
 .pin-adjustment-form { width: 204px; padding: 8px; display: grid; gap: 12px; }
 .pin-adjustment-form label, .pin-adjustment-form > div { display: flex; gap: 6px; align-items: center; }
 .pin-adjustment-form .input { width: 78px; margin-left: auto; }
