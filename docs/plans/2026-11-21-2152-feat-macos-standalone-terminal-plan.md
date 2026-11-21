@@ -185,3 +185,20 @@ GET /preview/wrapped-link?project=reiPanel&label=two%20words&tag=one&tag=two&tai
 切回工作台后直接按 ⌃C 停止服务，并在同一窗格输入命令，shell PID 前后均为 56769。HTTPS 另测了 ⌘ 点击后交给系统打开接口的完整网址，测试地址为 `https://localhost/preview`；该项在接口处记录参数。[折行网址、请求与返回原窗格截图](assets/macos-terminal/terminal-web-links.png)
 
 运行 `npm run package`，再运行 `npm run test:terminal:packaged -- --web-links` 可复测。
+
+### 打包版日用验收 · zsh 命令块（2026-11-22）
+
+在打包版的同一个窗格，用独立测试目录连续执行三个 npm 构建脚本。三个脚本均调用 esbuild 把 TypeScript 文件编译成 JavaScript。前两个各输出一次 `BUILD-CHECK`，第三个每 650 毫秒重新构建并打印轮次。清空前用 ⌘F 搜索 `BUILD-CHECK`，共命中两次。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 折叠第一块，在第二块搜索 | 第一块的输出收起。调整字号再恢复后仍保持折叠。第二块搜索 `BUILD-CHECK` 显示 1/1，搜索第一块独有的 `original-one` 和第三块仍可见的 `rebuild 1` 均显示无匹配。 |
+| 清空第二块，展开第一块 | 第二块保留 `npm run build:two` 和退出码 0。点击第一块行首的箭头，原文 `BUILD-CHECK one` 和 `original-one` 重新出现。 |
+| 用 ⌘F 搜整个窗格 | 再次折叠第一块。搜索已清空的 `remove-two` 显示无匹配，搜索 `BUILD-CHECK` 自动展开第一块，整个窗格共命中一次。 |
+| 返回第三个构建 | 操作期间轮次从 1 增至 3。按 Ctrl+C 后第三块显示退出码 130，计数停止，在原窗格执行下一条命令得到 `shell-ready`。 |
+
+[第二块的搜索结果](assets/macos-terminal/block-search.png) · [第一块恢复、第二块已清空、第三块已中断](assets/macos-terminal/block-cleared.png)
+
+复测运行 `npm run package` 和 `npm run test:terminal:packaged -- --blocks`。三个构建使用测试专用 zsh 配置，命令块集成由应用随包加载。
+
+另用同一打包版加载本机原有的 Oh My Zsh 和 Powerlevel10k。执行 `false` 得到退出码 1，执行 `printf` 后用键盘折叠、展开，核对原行 `theme-output` 消失并恢复。三个分屏继续接收键盘输入。另测 5 万行回滚设置下输出 2 万行，切换模块后用 ⌘F 找到第一行，回到末尾仍能输入。对应复测参数为 `--keyboard-only` 和 `--scrollback`。

@@ -1,0 +1,219 @@
+import type { IMarker, Terminal } from '@xterm/xterm';
+
+// xterm 6's public API has row markers but no range splice. Keep this adapter
+// local to the pinned version. Splicing the circular list updates xterm's own
+// markers and preserves the original cells (colours, wide glyphs and wrapping).
+interface Row {
+  translateToString(trim: boolean): string;
+  isWrapped: boolean;
+}
+interface NormalBuffer {
+  x: number; y: number; ybase: number; ydisp: number; savedY: number;
+  lines: {
+    length: number; maxLength: number;
+    get(index: number): Row;
+    splice(start: number, remove: number, ...rows: Row[]): void;
+    push(row: Row): void;
+    trimStart(count: number): void;
+  };
+  getBlankLine(): Row;
+}
+function normalBuffer(term: Terminal): NormalBuffer {
+  return (term as unknown as { _core: { buffers: { normal: NormalBuffer } } })._core.buffers.normal;
+}
+function replaceHistory(term: Terminal, start: number, remove: number, insert: Row[]) {
+  const buffer = normalBuffer(term);
+  const { lines } = buffer;
+  const oldCursor = buffer.ybase + buffer.y;
+  const atBottom = buffer.ydisp === buffer.ybase;
+  const shift = (line: number) => line < start ? line : Math.max(start, line - remove) + insert.length;
+  let tail = 0;
+  while (tail < insert.length && lines.length - 1 - tail > oldCursor &&
+    !lines.get(lines.length - 1 - tail).translateToString(true)) tail++;
+  if (tail) lines.splice(lines.length - tail, tail);
+  if (remove) lines.splice(start, remove);
+  // Make room before inserting, so the circular list never overwrites the
+  // live cursor or the end marker when expanding into a full scrollback.
+  const excess = Math.max(0, lines.length + insert.length - lines.maxLength);
+  const trim = Math.min(excess, start);
+  if (trim) lines.trimStart(trim);
+  const keepFrom = excess - trim;
+  for (let i = keepFrom; i < insert.length; i += 4096) {
+    lines.splice(start - trim + i - keepFrom, 0, ...insert.slice(i, i + 4096));
+  }
+  while (lines.length < term.rows) lines.push(buffer.getBlankLine());
+  const display = buffer.ydisp;
+  buffer.ybase = lines.length - term.rows;
+  buffer.y = Math.max(0, Math.min(term.rows - 1, shift(oldCursor) - excess - buffer.ybase));
+  buffer.savedY = Math.max(0, shift(buffer.savedY) - excess);
+  buffer.ydisp = Math.max(0, Math.min(buffer.ybase, atBottom ? buffer.ybase : shift(display) - excess));
+  term.clearSelection();
+  term.refresh(0, term.rows - 1);
+  // Refresh scrollbar geometry even when both viewport offsets remain zero.
+  const core = (term as unknown as { _core: { _onScroll: { fire(event: {position: number}): void } } })._core;
+  core._onScroll.fire({ position: buffer.ydisp });
+}
+
+export interface CommandBlock {
+  id: number;
+  command: string;
+  header: IMarker;
+  end?: IMarker;
+  status?: number;
+  folded?: Row[];
+  cleared?: boolean;
+}
+
+export class CommandBlocks {
+  readonly items: CommandBlock[] = [];
+  private running?: CommandBlock;
+  private number = 0;
+  private readonly handler;
+  private limit: number;
+  constructor(private term: Terminal, private changed: () => void, private edited: () => void, select: (block: CommandBlock) => void) {
+    this.limit = term.options.scrollback ?? 0;
+    this.handler = term.parser.registerOscHandler(9271, data => {
+      if (term.buffer.active.type !== 'normal') return true;
+      if (data.startsWith('B;')) {
+        const header = term.registerMarker(term.buffer.normal.baseY + term.buffer.normal.cursorY > 0 ? -1 : 0);
+        if (header) {
+          this.running = { id: ++this.number, command: data.slice(2), header };
+          const block = this.running;
+          this.items.push(block);
+          term.registerDecoration({ marker: header })?.onRender(element => {
+            if (!element.firstChild) {
+              element.classList.add('block-gutter');
+              const button = document.createElement('button');
+              button.type = 'button';
+              button.tabIndex = -1; // Keyboard users have the block picker and toolbar.
+              button.onclick = () => {
+                select(block);
+                if (block.folded) this.expand(block); else this.collapse(block);
+                term.focus();
+              };
+              element.append(button);
+            }
+            const button = element.firstChild as HTMLButtonElement;
+            const state = block.status === undefined ? 'running' : block.cleared ? 'cleared' : block.folded ? 'folded' : 'open';
+            if (button.dataset.state !== state) {
+              button.dataset.state = state;
+              const action = { running: '运行中', cleared: '已清空', folded: '展开', open: '折叠' }[state];
+              button.title = action + ' · ' + block.command;
+              button.setAttribute('aria-label', button.title);
+            }
+          });
+          changed();
+        }
+      } else if (/^D;\d+$/.test(data)) this.finish(Number(data.slice(2)));
+      return true;
+    });
+  }
+  finish(status: number) {
+    const block = this.running;
+    if (!block) return;
+    this.running = undefined;
+    block.status = status;
+    block.end = this.term.registerMarker();
+    block.end?.onDispose(() => {
+      const index = this.items.indexOf(block);
+      if (index < 0) return;
+      this.items.splice(index, 1);
+      if (block.folded) queueMicrotask(() => this.budget());
+      block.header.dispose();
+      this.changed();
+    });
+    this.changed();
+  }
+  setLimit(limit: number) {
+    this.reflow(() => { this.limit = limit; this.budget(); });
+  }
+  private budget() {
+    const saved = this.items.reduce((n, block) => n + (block.folded?.length ?? 0), 0);
+    const available = Math.max(0, this.limit - saved);
+    if (this.term.options.scrollback !== available) this.term.options.scrollback = available;
+  }
+  private first(block: CommandBlock) { return Math.max(0, block.header.line + 1); }
+  collapse(block: CommandBlock) {
+    if (!block.end || block.folded || block.cleared) return;
+    const start = this.first(block), count = block.end.line - start;
+    if (count <= 0) return;
+    const buffer = normalBuffer(this.term);
+    block.folded = Array.from({ length: count }, (_, i) => buffer.lines.get(start + i));
+    replaceHistory(this.term, start, count, []);
+    this.budget();
+    this.edited();
+    this.changed();
+  }
+  expand(block: CommandBlock) {
+    if (!block.end || !block.folded) return;
+    const rows = block.folded;
+    block.folded = undefined;
+    this.budget();
+    replaceHistory(this.term, block.end.line, 0, rows);
+    this.edited();
+    this.changed();
+  }
+  clear(block: CommandBlock) {
+    if (!block.end || block.cleared) return;
+    if (!block.folded) {
+      const start = this.first(block), count = block.end.line - start;
+      if (count > 0) replaceHistory(this.term, start, count, []);
+    }
+    block.folded = undefined;
+    block.cleared = true;
+    this.budget();
+    this.edited();
+    this.changed();
+  }
+  // Put folded rows back during a real resize so xterm performs its usual reflow.
+  reflow(resize: () => void) {
+    const folded = this.items.filter(b => b.folded);
+    for (const block of folded) this.expand(block);
+    resize();
+    for (const block of folded) if (!block.end?.isDisposed) this.collapse(block);
+  }
+  revealMatches(query: string) {
+    const needle = query.toLowerCase();
+    for (const block of [...this.items]) {
+      if (block.folded && block.folded.map((row, i, rows) =>
+        row.translateToString(!rows[i + 1]?.isWrapped) + (rows[i + 1]?.isWrapped ? '' : '\n')
+      ).join('').toLowerCase().includes(needle)) this.expand(block);
+    }
+  }
+  matches(block: CommandBlock, query: string) {
+    const results: { x: number; y: number; length: number }[] = [];
+    if (!query || !block.end || block.cleared) return results;
+    const buf = this.term.buffer.normal, cols = this.term.cols;
+    for (let y = this.first(block); y < block.end.line;) {
+      const first = y;
+      let text = '';
+      do {
+        const wraps = y + 1 < block.end.line && buf.getLine(y + 1)?.isWrapped;
+        text += buf.getLine(y++)!.translateToString(!wraps);
+      } while (y < block.end.line && buf.getLine(y)?.isWrapped);
+      const haystack = text.toLowerCase(), needle = query.toLowerCase();
+      if (!haystack.includes(needle)) continue;
+      const cells: number[] = [];
+      for (let r = first; r < y; r++) {
+        const line = buf.getLine(r)!;
+        for (let x = 0; x < cols; x++) {
+          const cell = line.getCell(x);
+          if (!cell?.getWidth()) continue;
+          const offset = (r - first) * cols + x;
+          for (let n = 0; n < (cell.getChars().length || 1); n++) cells.push(offset);
+        }
+      }
+      for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
+        const from = cells[at], last = cells[at + needle.length - 1];
+        if (from === undefined || last === undefined) continue;
+        const lastWidth = buf.getLine(first + Math.floor(last / cols))!.getCell(last % cols)!.getWidth();
+        results.push({ x: from % cols, y: first + Math.floor(from / cols), length: last - from + lastWidth });
+      }
+    }
+    return results;
+  }
+  dispose() {
+    this.handler.dispose();
+    for (const item of this.items.splice(0)) { item.header.dispose(); item.end?.dispose(); }
+  }
+}

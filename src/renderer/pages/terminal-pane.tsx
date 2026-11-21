@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { CommandBlocks } from './terminal-blocks';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -45,6 +46,19 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const { id, directoryFrom, cwd } = pane;
   const finder = useRef<SearchAddon | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const blockInput = useRef<HTMLInputElement>(null);
+  const blocks = useRef<CommandBlocks | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState<number>();
+  const [scope, setScope] = useState<number>();
+  const [blockQuery, setBlockQuery] = useState('');
+  const [hit, setHit] = useState(0);
+  const [alternate, setAlternate] = useState(false);
+  const items = blocks.current?.items ?? [];
+  const block = items.find(item => item.id === selected) ?? items.at(-1);
+  const scoped = !searching && scope !== undefined && scope === block?.id && !alternate;
+  const hits = useMemo(() => scoped && block ? blocks.current!.matches(block, blockQuery) : [],
+    [scoped, block, blockQuery, revision]);
   const [query, setQuery] = useState('');
   const [match, setMatch] = useState({ resultIndex: -1, resultCount: 0 });
   const host = useRef<HTMLDivElement>(null);
@@ -73,23 +87,38 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon(openWebLink));
-    const search = new SearchAddon();
-    term.loadAddon(search);
-    finder.current = search;
-    search.onDidChangeResults(setMatch);
+    const resetSearch = () => {
+      finder.current?.dispose();
+      const search = new SearchAddon();
+      term.loadAddon(search);
+      finder.current = search;
+      search.onDidChangeResults(setMatch);
+    };
+    resetSearch();
+    const history = new CommandBlocks(term, () => setRevision(n => n + 1), resetSearch, block => {
+      setScope(undefined);
+      setSelected(block.id);
+    });
+    blocks.current = history;
+    term.buffer.onBufferChange(buffer => setAlternate(buffer.type === 'alternate'));
     term.open(element);
     term.textarea?.setAttribute('aria-label', '终端输入');
     emulator.current = term;
     let disposed = false;
     let live = false;
     let exited = false;
-    const fitVisible = () => { if (element.clientWidth && element.clientHeight) fit.fit(); };
+    const fitVisible = () => {
+      if (!element.clientWidth || !element.clientHeight) return;
+      const size = fit.proposeDimensions();
+      if (size && (size.cols !== term.cols || size.rows !== term.rows)) history.reflow(() => fit.fit());
+    };
     fitPane.current = fitVisible;
     fitVisible();
     const unsubscribe = client.onEvent(event => {
       if (event.id !== id) return;
       if (event.type === 'data') term.write(event.data);
       else {
+        term.write('', () => { if (!disposed) history.finish(event.code); });
         exited = true;
         live = false;
         term.options.disableStdin = true;
@@ -129,6 +158,8 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       emulator.current = null;
       fitPane.current = undefined;
       finder.current = null;
+      blocks.current = null;
+      history.dispose();
       term.dispose();
     };
   }, [id, directoryFrom, cwd, update, toast]);
@@ -142,22 +173,42 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   }, [active, fontFamily, fontSize]);
 
   useLayoutEffect(() => {
-    const term = emulator.current;
-    if (term && term.options.scrollback !== scrollback) term.options.scrollback = scrollback;
+    blocks.current?.setLimit(scrollback);
   }, [scrollback]);
 
   // Dialog cleanup restores the previous button before this returns focus to the terminal.
   useEffect(() => {
     if (!active || !focused || !focusAllowed) return;
-    if (searching) { input.current?.focus(); input.current?.select(); }
+    if (searching) { setScope(undefined); input.current?.focus(); input.current?.select(); }
+    else if (scoped) blockInput.current?.focus();
     else emulator.current?.focus();
-  }, [active, focused, focusAllowed, searching]);
+  }, [active, focused, focusAllowed, searching, scoped]);
 
   useEffect(() => {
-    if (searching && query) finder.current?.findNext(query, { decorations, incremental: true });
+    if (searching && query) {
+      if (!alternate) blocks.current?.revealMatches(query);
+      finder.current?.findNext(query, { decorations, incremental: true });
+    }
     else finder.current?.clearDecorations();
-  }, [searching, query]);
+  }, [searching, query, alternate, revision]);
 
+  useEffect(() => {
+    if (!scoped) return;
+    const term = emulator.current;
+    const match = hits[hit] ?? hits[0];
+    if (!match) { term?.clearSelection(); return; }
+    term?.scrollToLine(match.y);
+    term?.select(match.x, match.y, match.length);
+  }, [hits, hit, scoped]);
+
+  const closeBlockSearch = () => {
+    setScope(undefined);
+    emulator.current?.clearSelection();
+    emulator.current?.focus();
+  };
+  const nextHit = (step: number) => {
+    if (hits.length) setHit(index => (index + step + hits.length) % hits.length);
+  };
   const find = (forward: boolean) => {
     if (!query) return;
     if (forward) finder.current?.findNext(query, { decorations });
@@ -196,6 +247,48 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       term.focus();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
+    {block && !alternate && <div className="terminal-block-tools" role="group" aria-label="命令块">
+      <select aria-label="选择命令块" title={block.command} value={block.id} onChange={event => {
+        const chosen = items.find(b => b.id === Number(event.target.value))!;
+        setSelected(chosen.id);
+        setScope(undefined);
+        emulator.current?.scrollToLine(Math.max(0, chosen.header.line));
+        emulator.current?.focus();
+      }}>
+        {items.map(item => <option key={item.id} value={item.id}>{item.command}</option>)}
+      </select>
+      <span className="block-status" data-error={Boolean(block.status)}>
+        {block.status === undefined ? '运行中' : '退出 ' + block.status}</span>
+      <button type="button" className="terminal-icon" aria-label={block.folded ? '展开块输出' : '折叠块输出'}
+        title={block.folded ? '展开输出' : '折叠输出'} disabled={!block.end || block.cleared}
+        onClick={() => {
+          closeBlockSearch();
+          if (block.folded) blocks.current?.expand(block); else blocks.current?.collapse(block);
+        }}><Icon name={block.folded ? 'chevronRight' : 'chevronDown'} size={14} /></button>
+      <button type="button" className="terminal-icon" aria-label="在块内搜索" title="在块内搜索" disabled={!block.end || block.cleared}
+        onClick={() => {
+          if (searching) endSearch();
+          blocks.current?.expand(block);
+          setSelected(block.id); setScope(block.id); setHit(0); setBlockQuery('');
+          blockInput.current?.focus();
+        }}><Icon name="search" size={14} /></button>
+      <button type="button" className="terminal-icon" aria-label="清空块输出" title="清空此命令的输出" disabled={!block.end || block.cleared}
+        onClick={() => {
+          closeBlockSearch();
+          blocks.current?.clear(block);
+        }}><Icon name="trash" size={14} /></button>
+    </div>}
+    {scoped && <div className="block-search" role="search" aria-label="块内搜索">
+      <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"
+        onChange={e => { setBlockQuery(e.target.value); setHit(0); }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') { e.preventDefault(); nextHit(e.shiftKey ? -1 : 1); }
+          if (e.key === 'Escape') { e.preventDefault(); closeBlockSearch(); }
+        }} />
+      {blockQuery && <output>{hits.length ? (hit + 1) + '/' + hits.length : '无匹配'}</output>}
+      <button type="button" className="terminal-icon" aria-label="关闭块内搜索" onClick={closeBlockSearch}><Icon name="x" size={14} /></button>
+    </div>}
     <div className="terminal-surface"><div className="terminal-emulator" ref={host} /></div>
     {searching && <div className="terminal-search" role="search" onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); endSearch(); }

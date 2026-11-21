@@ -7,6 +7,7 @@ import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
+import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
 import { verifyTerminalLinks } from './terminal-links-smoke.mjs';
 import { _electron } from 'playwright-core';
 
@@ -175,6 +176,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--blocks')) await verifyTerminalBlocks(page, profile);
   else if (process.argv.includes('--web-links')) await verifyTerminalLinks(app, page, profile);
   else if (process.argv.includes('--finder-drop')) await verifyTerminalDrop(app, page, profile);
   else if (process.argv.includes('--quit')) await verifyTerminalQuit(app, page, profile, process.argv.includes('--close-window'));

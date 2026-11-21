@@ -29,6 +29,12 @@ function startShell(cols: number, rows: number, cwd: string): TerminalProcess {
   const pty = require('node-pty') as typeof import('node-pty');
   const shell = userInfo().shell || '/bin/zsh';
   const env = terminalEnvironment(process.env, shell);
+  if (basename(shell) === 'zsh') {
+    const { app } = require('electron') as typeof import('electron');
+    if (env.ZDOTDIR !== undefined) env.REIPANEL_USER_ZDOTDIR = env.ZDOTDIR;
+    else delete env.REIPANEL_USER_ZDOTDIR;
+    env.ZDOTDIR = app.isPackaged ? join(process.resourcesPath, 'terminal-zsh') : join(app.getAppPath(), 'src/main/terminal-zsh');
+  }
   // A terminal is interactive by virtue of its PTY. Login mode loads the user's usual environment.
   return pty.spawn(shell, ['-l'], { cwd, env, cols, rows, name: 'xterm-256color' });
 }

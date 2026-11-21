@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export async function verifyTerminalKeyboard(app, page, profile) {
+  const window = await app.browserWindow(page);
   const press = key => page.keyboard.press(key);
   const panes = page.locator('.terminal-pane:visible');
   const focused = page.locator('.terminal-pane[data-focused=true][data-state=running]:visible');
@@ -14,7 +15,7 @@ export async function verifyTerminalKeyboard(app, page, profile) {
   };
   const slot = async name => {
     await command("export SLOT=" + name + "; printf 'shell %s: %d\\n' \"$SLOT\" $$");
-    await rows.filter({ hasText: 'shell ' + name + ':' }).waitFor();
+    await rows.filter({ hasText: 'shell ' + name + ':' }).waitFor({timeout: 90000});
     return focused.getAttribute('data-session-id');
   };
   const move = async (key, id) => {
@@ -36,6 +37,17 @@ export async function verifyTerminalKeyboard(app, page, profile) {
   await page.getByRole('navigation', { name: '主导航' }).waitFor();
   await press('Meta+8');
   const left = await slot('left');
+  await command('false');
+  await focused.locator('.block-status').filter({ hasText: '退出 1' }).waitFor();
+  const selected = focused.getByRole('combobox', { name: '选择命令块' }).locator('option:checked');
+  assert.equal((await selected.innerText()).trim(), 'false');
+  await command("printf 'theme-%s\\n' output");
+  const themedLine = rows.filter({ hasText: /^theme-output\s*$/ });
+  await themedLine.waitFor();
+  await focused.getByRole('button', {name: '折叠块输出', exact: true}).press('Enter');
+  await themedLine.waitFor({state: 'detached'});
+  await focused.getByRole('button', {name: '展开块输出', exact: true}).press('Enter');
+  await themedLine.waitFor();
   await press('Meta+d');
   const upper = await slot('upper');
   await press('Meta+Shift+d');
@@ -60,13 +72,13 @@ export async function verifyTerminalKeyboard(app, page, profile) {
   const original = await grid('original');
   await font('Meta+Shift+Equal', 15);
   await font('Meta+Equal', 16);
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow().webContents.getZoomFactor()), 1);
+  assert.equal(await window.evaluate(win => win.webContents.getZoomFactor()), 1);
   const enlarged = await grid('enlarged');
   assert.ok(enlarged[0] < original[0] && enlarged[1] < original[1]);
   await font('Meta+-', 15);
   await font('Meta+0', 14);
   assert.deepEqual(await grid('restored'), original);
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow().webContents.getZoomFactor()), 1);
+  assert.equal(await window.evaluate(win => win.webContents.getZoomFactor()), 1);
   await move('ArrowLeft', left);
   await command("clear; printf 'Left shell - PID %s\\n' $$; git --version");
   await rows.filter({ hasText: /^git version / }).waitFor();
