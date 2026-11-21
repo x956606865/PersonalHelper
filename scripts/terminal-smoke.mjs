@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { homedir } from 'node:os';
 import { _electron } from 'playwright-core';
 
 if (process.platform !== 'darwin') throw new Error('Terminal smoke requires macOS.');
@@ -94,9 +95,37 @@ try {
   assert.throws(() => process.kill(Number(secondPid), 0), { code: 'ESRCH' });
   const button = name => page.getByRole('button', { name, exact: true });
   const panes = page.locator('.terminal-pane:visible');
+  const source = await realpath(path.resolve('src'));
+  const checkDirectory = async (tag, expected) => {
+    await focused.and(page.locator('[data-state=running]')).waitFor();
+    await focused.locator('textarea').focus();
+    await typeCommand("printf '%s ' " + tag + '; pwd -P');
+    await screen.filter({ hasText: tag + ' ' + expected }).waitFor();
+  };
+  await typeCommand("cd '" + source.replaceAll("'", "'\\''") + "'");
+  await checkDirectory('before-split', source);
   await button('左右分屏').click();
   await focused.locator('.xterm-helper-textarea').focus();
   await focused.and(page.locator('[data-state=running]')).waitFor();
+  await checkDirectory('inherited', source);
+  await typeCommand('cd renderer');
+  await checkDirectory('right-directory', path.join(source, 'renderer'));
+  await panes.first().click();
+  await checkDirectory('left-unchanged', source);
+  await typeCommand('cd main');
+  await checkDirectory('left-directory', path.join(source, 'main'));
+  await panes.nth(1).click();
+  await checkDirectory('right-unchanged', path.join(source, 'renderer'));
+  await page.screenshot({ path: path.join(profile, 'split-directories.png') });
+
+  const startLocation = page.getByRole('combobox', { name: '新标签起始目录' });
+  await startLocation.selectOption('current');
+  await checkDirectory('new-tab-current', path.join(source, 'renderer'));
+  await page.keyboard.press('Meta+t');
+  await checkDirectory('shortcut-current', path.join(source, 'renderer'));
+  await startLocation.selectOption('home');
+  await checkDirectory('new-tab-home', await realpath(homedir()));
+  await tabs.first().click();
   await typeCommand("printf 'right-%d\\n' $$; printf 'find-%s\\n' here here");
   const [, splitPid] = await read(/right-(\d+)/);
   assert.notEqual(splitPid, firstPid);

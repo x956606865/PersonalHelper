@@ -42,6 +42,7 @@ test('independent PTYs only accept input, resize and close from their owning win
   host.create(1, 'a', 80, 24);
   host.create(2, 'b', 80, 24);
   assert.throws(() => host.create(1, 'a', 80, 24));
+  assert.throws(() => host.create(2, 'foreign-split', 80, 24, 'a'), /不属于当前窗口/);
   for (const action of [() => host.write(2, 'a', 'wrong'), () => host.resize(2, 'a', 80, 25), () => host.close(2, 'a')]) {
     assert.throws(action);
   }

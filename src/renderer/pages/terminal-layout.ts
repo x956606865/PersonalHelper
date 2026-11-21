@@ -5,6 +5,7 @@ export interface Pane {
   state: 'starting' | 'running' | 'exited' | 'failed';
   title: string;
   message: string;
+  directoryFrom?: string;
 }
 export interface Split {
   kind: 'split';
@@ -19,8 +20,8 @@ export interface PaneRect { x: number; y: number; width: number; height: number 
 export interface PlacedPane { pane: Pane; rect: PaneRect }
 export interface Divider { split: Split; rect: PaneRect }
 
-export function newPane(): Pane {
-  return { kind: 'pane', id: crypto.randomUUID(), state: 'starting', title: '', message: '' };
+export function newPane(directoryFrom?: string): Pane {
+  return { kind: 'pane', id: crypto.randomUUID(), directoryFrom, state: 'starting', title: '', message: '' };
 }
 
 // Returning null removes a node; its surviving sibling then occupies the whole former split.

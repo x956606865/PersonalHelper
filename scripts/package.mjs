@@ -52,7 +52,7 @@ const paths = await packager({
   afterCopy: win64 ? [configurePortableBase] : undefined,
   asar: {
     unpackDir: win64 ? 'node_modules/better-sqlite3' : `node_modules/{better-sqlite3,node-pty/prebuilds/darwin-${arch}}`,
-    unpack: win64 ? '**/shelf-fullscreen.exe' : '**/shelf-drag.node',
+    unpack: win64 ? '**/shelf-fullscreen.exe' : '**/{shelf-drag,terminal-cwd}.node',
   },
   ignore: win64 ? [/^\/node_modules\/node-pty(?:\/|$)/, /^\/dist\/native(?:\/|$)/, /^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [
     /^\/node_modules\/node-pty\/(?!package\.json$|LICENSE$|lib(?:\/|$)|prebuilds(?:\/|$))/,

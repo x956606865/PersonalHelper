@@ -34,7 +34,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
-  const { id } = pane;
+  const { id, directoryFrom } = pane;
   const finder = useRef<SearchAddon | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -84,7 +84,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     // Register output before spawn so even a one-shot shell's first and last chunks reach the screen.
     const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
     const initialCols = term.cols, initialRows = term.rows;
-    void client.create(id, initialCols, initialRows).then(() => {
+    void client.create(id, initialCols, initialRows, directoryFrom).then(() => {
       if (disposed || exited) return;
       live = true;
       update(id, { state: 'running' });
@@ -116,7 +116,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       finder.current = null;
       term.dispose();
     };
-  }, [id, update, toast]);
+  }, [id, directoryFrom, update, toast]);
 
   useLayoutEffect(() => {
     const term = emulator.current;

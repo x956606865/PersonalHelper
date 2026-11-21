@@ -123,7 +123,7 @@ function registerTerminalIpc(host: TerminalHost): void {
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
-  ipcMain.handle('terminal:create', (e, ...args: [string, number, number]) => host.create(owner(e, args, 3), ...args));
+  ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined]) => host.create(owner(e, args, 4), ...args));
   ipcMain.handle('terminal:write', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args));
   ipcMain.handle('terminal:write-binary', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args, true));
   ipcMain.handle('terminal:resize', (e, ...args: [string, number, number]) => host.resize(owner(e, args, 3), ...args));

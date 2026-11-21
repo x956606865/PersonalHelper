@@ -1,11 +1,11 @@
 import { homedir, userInfo } from 'node:os';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import type { IPty } from 'node-pty';
 import type { TerminalEvent } from '../contracts/terminal';
 import { shellEnvironment } from './service-shell';
 
 type TerminalProcess = Pick<IPty, 'pid' | 'onData' | 'onExit' | 'write' | 'resize' | 'kill'>;
-export type SpawnTerminal = (cols: number, rows: number) => TerminalProcess;
+export type SpawnTerminal = (cols: number, rows: number, cwd: string) => TerminalProcess;
 
 export function terminalEnvironment(base: NodeJS.ProcessEnv, shell: string): NodeJS.ProcessEnv {
   const env = shellEnvironment(base, shell);
@@ -19,13 +19,13 @@ export function terminalEnvironment(base: NodeJS.ProcessEnv, shell: string): Nod
   return env;
 }
 
-function startShell(cols: number, rows: number): TerminalProcess {
+function startShell(cols: number, rows: number, cwd: string): TerminalProcess {
   // Load the native binding only when the desktop terminal is first used.
   const pty = require('node-pty') as typeof import('node-pty');
   const shell = userInfo().shell || '/bin/zsh';
   const env = terminalEnvironment(process.env, shell);
   // A terminal is interactive by virtue of its PTY. Login mode loads the user's usual environment.
-  return pty.spawn(shell, ['-l'], { cwd: homedir(), env, cols, rows, name: 'xterm-256color' });
+  return pty.spawn(shell, ['-l'], { cwd, env, cols, rows, name: 'xterm-256color' });
 }
 
 function validateSize(cols: number, rows: number): void {
@@ -48,11 +48,17 @@ export class TerminalHost {
   constructor(private readonly send: (owner: number, event: TerminalEvent) => void,
     private readonly spawn: SpawnTerminal = startShell) {}
 
-  create(owner: number, id: string, cols: number, rows: number): void {
+  create(owner: number, id: string, cols: number, rows: number, directoryFrom?: string): void {
     if (this.quitting) throw new Error('应用正在退出。');
     if (typeof id !== 'string' || !id.length || id.length > 128 || this.sessions.has(id)) throw new Error('终端标识无效。');
     validateSize(cols, rows);
-    const terminal = this.spawn(cols, rows);
+    let cwd = homedir();
+    if (directoryFrom !== undefined) {
+      const source = this.owned(owner, directoryFrom);
+      const shellDirectory: (pid: number) => string = require(join(__dirname, '../native/terminal-cwd.node'));
+      cwd = shellDirectory(source.process.pid);
+    }
+    const terminal = this.spawn(cols, rows, cwd);
     let resolveExit!: () => void;
     const exited = new Promise<void>(resolve => { resolveExit = resolve; });
     this.sessions.set(id, { owner, process: terminal, exited });

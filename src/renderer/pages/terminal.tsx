@@ -12,8 +12,10 @@ import './terminal.css';
 interface TerminalTab { id: string; number: number; focused: string; layout: Layout }
 const fontKey = 'reipanel.terminal.fontFamily';
 const defaultFonts = '"MesloLGS NF", "Hack Nerd Font Mono", Menlo, Monaco, "PingFang SC", monospace';
-const makeTab = (number: number): TerminalTab => {
-  const pane = newPane();
+type TabDirectory = 'home' | 'current';
+const tabDirectoryKey = 'reipanel.terminal.tabDirectory';
+const makeTab = (number: number, directoryFrom?: string): TerminalTab => {
+  const pane = newPane(directoryFrom);
   return { id: pane.id, number, focused: pane.id, layout: pane };
 };
 
@@ -64,6 +66,8 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
   const nextNumber = useRef(2);
   const toast = useToast();
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
+  const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
+  const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
   const acceptsKeys = visible && shortcutsEnabled && confirm === null && !fontOpen;
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -74,8 +78,8 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
       return layout === tab.layout ? tab : { ...tab, layout };
     }));
   }, []);
-  const addTab = () => {
-    const tab = makeTab(nextNumber.current++);
+  const addTab = (directory: TabDirectory = localStorage.getItem(tabDirectoryKey) === 'current' ? 'current' : 'home') => {
+    const tab = makeTab(nextNumber.current++, directory === 'current' ? directorySource : undefined);
     setTabs(previous => [...previous, tab]);
     setCurrent(tab.id);
     setSearchPane(null);
@@ -95,16 +99,16 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
   };
   const splitPane = (axis: SplitAxis) => {
     if (!activeTab) return;
-    const pane = newPane();
+    const pane = newPane(directorySource);
     const splitId = crypto.randomUUID();
     editTab(activeTab.id, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, tab.focused, first => ({
       kind: 'split', id: splitId, axis, ratio: 0.5, first, second: pane,
     }))! }));
     setSearchPane(null);
   };
-  const restart = (tabId: string, id: string) => {
-    const pane = newPane();
-    editTab(tabId, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, id, () => pane)! }));
+  const restart = (tabId: string, previous: Pane) => {
+    const pane = newPane(previous.state === 'failed' ? previous.directoryFrom : undefined);
+    editTab(tabId, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, previous.id, () => pane)! }));
     setSearchPane(null);
   };
   const removePane = (id: string) => {
@@ -196,9 +200,23 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
           </div>;
         })}
       </div>
-      <button type="button" className="terminal-icon terminal-add" aria-label="新建终端" title="新建终端（⌘T）" onClick={addTab}>
-        <Icon name="plus" size={16} />
-      </button>
+      <div className="terminal-new-tab">
+        <button type="button" className="terminal-icon terminal-add" aria-label="新建终端" title="新建终端（⌘T）" onClick={() => addTab()}>
+          <Icon name="plus" size={16} />
+        </button>
+        <label className="terminal-icon terminal-location" title="选择新标签的起始目录">
+          <Icon name="chevronDown" size={12} />
+          <select value="" aria-label="新标签起始目录" onChange={event => {
+            const directory = event.target.value === 'current' ? 'current' : 'home';
+            localStorage.setItem(tabDirectoryKey, directory);
+            addTab(directory);
+          }}>
+            <option value="" hidden disabled>新标签起始目录</option>
+            <option value="current" disabled={!directorySource}>从当前目录新建标签</option>
+            <option value="home">从主目录新建标签</option>
+          </select>
+        </label>
+      </div>
       {activeTab && <div className="terminal-tools">
         <button className="terminal-icon" aria-label="终端字体" title="终端字体" onClick={() => setFontOpen(true)}><Icon name="type" /></button>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
@@ -215,7 +233,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
         {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
-          searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane.id)}
+          searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
         {dividers.map(divider => <Splitter key={divider.split.id} divider={divider} change={ratio => {
           editTab(tab.id, old => ({ ...old, layout: replaceNode(old.layout, divider.split.id,
@@ -223,7 +241,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         }} />)}
       </div>;
     })}
-    {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={addTab}>
+    {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
     {visible && fontOpen && <Dialog title="终端字体" onClose={closeFont} footer={
       <button className="btn btn-primary" onClick={closeFont}>完成</button>

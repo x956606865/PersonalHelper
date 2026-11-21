@@ -72,7 +72,7 @@ const organization = createOrganizationClients({
   },
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
-  create: (id, cols, rows) => ipcRenderer.invoke('terminal:create', id, cols, rows),
+  create: (id, cols, rows, directoryFrom) => ipcRenderer.invoke('terminal:create', id, cols, rows, directoryFrom),
   write: (id, data) => ipcRenderer.invoke('terminal:write', id, data),
   writeBinary: (id, data) => ipcRenderer.invoke('terminal:write-binary', id, data),
   resize: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),

@@ -3,7 +3,7 @@ export type TerminalEvent =
   | { id: string; type: 'exit'; code: number };
 
 export interface TerminalClient {
-  create(id: string, cols: number, rows: number): Promise<void>;
+  create(id: string, cols: number, rows: number, directoryFrom?: string): Promise<void>;
   write(id: string, data: string): Promise<void>;
   writeBinary(id: string, data: string): Promise<void>;
   resize(id: string, cols: number, rows: number): Promise<void>;
