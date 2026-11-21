@@ -19,8 +19,11 @@ export function secureDatabaseStorage(databasePath: string, create = false): voi
 }
 function protect(filename: string, directory: boolean): void {
   const before = lstatSync(filename);
-  if (before.isSymbolicLink() || (directory ? !before.isDirectory() : !before.isFile() || before.nlink !== 1)
-    || before.uid !== process.getuid!()) throw new Error('PRIVATE_STORAGE_UNSUPPORTED');
+  if (before.isSymbolicLink() || (directory ? !before.isDirectory() : !before.isFile() || before.nlink !== 1)) throw new Error('PRIVATE_STORAGE_UNSUPPORTED');
+  // Files created under the Windows user profile inherit its ACL. Unix UID and
+  // mode bits are not available there, and directories cannot be opened this way.
+  if (process.platform === 'win32') return;
+  if (before.uid !== process.getuid!()) throw new Error('PRIVATE_STORAGE_UNSUPPORTED');
   const fd = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const opened = fstatSync(fd);

@@ -19,6 +19,7 @@
     "start": "npm run build && node scripts/start.mjs",
     "test:smoke": "npm run build && node scripts/smoke.mjs",
     "package": "npm run build && node scripts/package.mjs",
+    "package:win64": "npm run build && node scripts/package.mjs --win64",
     "test:packaged": "node scripts/smoke.mjs --packaged",
     "start:spike": "npm run build && node scripts/start.mjs --storage-spike",
     "test:desktop": "npm run build && node scripts/desktop-smoke.mjs",

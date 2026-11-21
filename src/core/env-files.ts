@@ -53,8 +53,10 @@ export class EnvFiles {
   private async privateDirectory(directory: string): Promise<void> {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const info = await lstat(directory, { bigint: true });
-    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== BigInt(process.getuid!()))
+    if (!info.isDirectory() || info.isSymbolicLink() || (process.platform !== 'win32' && info.uid !== BigInt(process.getuid!())))
       throw new EnvFileError('ENV_PATH_UNSUPPORTED', '备份目录必须由当前用户拥有且不能为链接。');
+    // The app-data backup directory inherits the current profile's ACL on Windows.
+    if (process.platform === 'win32') return;
     const handle = await open(directory, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       if (identity(await handle.stat({ bigint: true })) !== identity(info)) throw new EnvFileError('ENV_PATH_CHANGED', '备份目录已改变。');

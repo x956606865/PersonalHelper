@@ -1,3 +1,4 @@
+import { windowsRelease } from './windows-release';
 import { exportPinboardView } from './pinboard-export';
 import { Pinboard } from './pinboard';
 import { pinboardChannels } from '../contracts/pinboard';
@@ -33,7 +34,7 @@ import type { ServiceDefinition } from '../contracts/services';
 import { createDockWindow, followPrimaryDisplay } from './dock-window';
 import { dockChannels, dockOperationNames, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
 import type { Tray } from 'electron';
-import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, session, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -161,6 +162,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
     width: 1280, height: 820, minWidth: 960, minHeight: 600, title: PRODUCT_NAME,
     show: !smokeRun || (nativeEnvSelection && role === 'driver'), backgroundColor: '#fcfcfc',
     webPreferences: {
+      devTools: !windowsRelease,
       preload: path.join(__dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false,
       sandbox: true, webSecurity: true,
       additionalArguments: smokeRun ? [`--reipanel-test-run=${smokeRun}`, `--reipanel-test-role=${role}`] : [],
@@ -169,7 +171,6 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   windows.set(window, role);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== trustedURL) event.preventDefault(); });
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.on('preload-error', (_event, _path, error) => { console.error('Preload failed:', error); exitCode = 1; app.quit(); });
   window.webContents.on('render-process-gone', (_event, details) => { console.error('Renderer stopped:', details.reason); exitCode = 1; app.quit(); });
   window.on('close', (event) => { event.preventDefault(); app.quit(); });
@@ -584,6 +585,9 @@ if (!app.requestSingleInstanceLock()) {
         return didaImportHost.request(operation, args[0]);
       });
     }
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(permission === 'local-fonts' && details.isMainFrame && details.requestingUrl === trustedURL && contents.getURL() === trustedURL);
+    });
     if (smokeRun) installSmokeHandlers();
     await createWindow('driver');
     started = true;

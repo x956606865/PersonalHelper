@@ -1,3 +1,4 @@
+import { windowsRelease } from './windows-release';
 import { BrowserWindow, screen } from 'electron';
 import { PRODUCT_NAME } from '../contracts/product';
 import { DOCK_WINDOW_ARGUMENT } from '../contracts/dock';
@@ -31,6 +32,7 @@ export function createDockWindow(options: { preload: string; trustedURL: string 
     // macOS: NonactivatingPanel, so hovering and clicking never pull focus from the app being used.
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: {
+      devTools: !windowsRelease,
       preload: options.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       additionalArguments: [DOCK_WINDOW_ARGUMENT],
     },
@@ -40,7 +42,6 @@ export function createDockWindow(options: { preload: string; trustedURL: string 
   window.setIgnoreMouseEvents(true, { forward: true });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== options.trustedURL) event.preventDefault(); });
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.once('ready-to-show', () => window.showInactive());
   return window;
 }

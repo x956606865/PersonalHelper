@@ -1,3 +1,4 @@
+import { windowsRelease } from './windows-release';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -136,6 +137,7 @@ if (!app.requestSingleInstanceLock()) {
       width: 1000, height: 820, minWidth: 700, minHeight: 500,
       title: app.getName(), show: !smoke, backgroundColor: '#f5f6f8',
       webPreferences: {
+      devTools: !windowsRelease,
         preload: path.join(__dirname, '../preload/spike.cjs'),
         contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       },

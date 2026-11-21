@@ -1,6 +1,7 @@
+import { LocalFontSelect } from './pinboard-local-fonts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { noteFontPresets, taskFontParts, taskFontSize, type NoteFont, type TaskTypography } from '../../contracts/pinboard';
-import { fontPresets, hasLocalFamily } from './pinboard-fonts';
+import { fontPresets } from './pinboard-fonts';
 
 const parts = {
   title: { label: '标题', size: 14 },
@@ -48,8 +49,8 @@ export function TaskFontDialog({ pinId, value, change, close, save }: {
   async function apply() {
     for (const key of taskFontParts) {
       const font = value[key]?.family;
-      if (font?.startsWith('local:') && (!font.slice(6).trim() || !hasLocalFamily(font.slice(6).trim()))) {
-        setPart(key); setError('请输入本机已安装的字体名称。'); return;
+      if (font?.startsWith('local:') && !font.slice(6).trim()) {
+        setPart(key); setError('请选择本机字体。'); return;
       }
     }
     setBusy(true);
@@ -70,9 +71,7 @@ export function TaskFontDialog({ pinId, value, change, close, save }: {
         <option value="local">本机字体</option>
       </select>
     </label>
-    {local && <label className="mark-field">本机字体名称<input className="input" disabled={busy} maxLength={128} value={family!.slice(6)}
-      placeholder="例如 Baskerville" onChange={e => update({ family: `local:${e.target.value}` })}
-      onBlur={e => update({ family: `local:${e.target.value.trim()}` })} /></label>}
+    {local && <LocalFontSelect value={family!.slice(6)} change={name => update({ family: `local:${name}` })} disabled={busy} />}
     <label className="task-font-size"><span>字号</span><output>{size} px</output>
       <input type="range" aria-label="字号" min={taskFontSize.min} max={taskFontSize.max} step={1} disabled={busy}
         value={size} onChange={e => update({ size: Number(e.target.value) })} />

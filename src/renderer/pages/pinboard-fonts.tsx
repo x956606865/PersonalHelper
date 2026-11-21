@@ -1,3 +1,4 @@
+import { LocalFontSelect } from './pinboard-local-fonts';
 import { useCallback, useState } from 'react';
 import { noteFontPresets, noteFontSchema, type NoteFont, type WallPin } from '../../contracts/pinboard';
 import { Dialog, useToast } from '../components/ui';
@@ -23,26 +24,12 @@ export function noteFontFamily(font: NoteFont): string {
   return localFamily(font.slice(6)) + ', ' + fontPresets.book.family;
 }
 
-// A missing family renders with the fallback. Two different fallbacks distinguish
-// installed proportional and fixed-width faces without enumerating system fonts.
-export function hasLocalFamily(name: string) {
-  const ctx = document.createElement('canvas').getContext('2d')!;
-  const probe = 'WiIl 019 纸上日記';
-  return ['serif', 'monospace'].some(fallback => {
-    ctx.font = '36px ' + fallback;
-    const baseline = ctx.measureText(probe).width;
-    ctx.font = '36px ' + localFamily(name) + ', ' + fallback;
-    return ctx.measureText(probe).width !== baseline;
-  });
-}
-
 export function FontDialog({ pin, defaultFont, onSave, onClose }: {
   pin?: WallPin; defaultFont: NoteFont; onSave: (font: NoteFont | null) => Promise<void>; onClose: () => void;
 }) {
   const initial = pin ? pin.textFont : defaultFont;
   const [choice, setChoice] = useState<FontChoice>(initial && !isPreset(initial) ? 'local' : initial);
   const [name, setName] = useState(initial?.startsWith('local:') ? initial.slice(6) : '');
-  const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const close = useCallback(() => { if (!busy) onClose(); }, [busy, onClose]);
   const toast = useToast();
@@ -50,7 +37,6 @@ export function FontDialog({ pin, defaultFont, onSave, onClose }: {
   const options: { value: FontChoice; label: string }[] = [...(pin ? [{ value: null, label: '跟随默认字体' }] : []),
     ...noteFontPresets.map(value => ({ value, label: fontPresets[value].label })), { value: 'local', label: '本机字体' }];
   async function save() {
-    if (choice === 'local' && !hasLocalFamily(name.trim())) { setMissing(true); return; }
     setBusy(true);
     try { await onSave(font); onClose(); }
     catch { toast('error', '字体保存失败，请重试'); setBusy(false); }
@@ -64,14 +50,10 @@ export function FontDialog({ pin, defaultFont, onSave, onClose }: {
     </div>
     <div className="note-font-choices" role="group" aria-label="文字贴字体">
       {options.map(({ value, label }) => <button key={value ?? 'inherit'} type="button" disabled={busy}
-        data-inherit={value === null || undefined} aria-pressed={choice === value} onClick={() => { setChoice(value); setMissing(false); }}>
+        data-inherit={value === null || undefined} aria-pressed={choice === value} onClick={() => setChoice(value)}>
         <span style={value && value !== 'local' ? { fontFamily: fontPresets[value].family } : undefined}>{label}</span>{choice === value && <Icon name="check" size={14} />}
       </button>)}
     </div>
-    {choice === 'local' && <label className="note-font-local">本机已安装的字体名称
-      <input className="input" value={name} maxLength={128} disabled={busy} placeholder="例如 Baskerville"
-        onChange={event => { setName(event.target.value); setMissing(false); }} />
-      {missing && <span role="alert">找不到该字体，请核对字体名称。</span>}
-    </label>}
+    {choice === 'local' && <LocalFontSelect value={name} change={setName} disabled={busy} />}
   </Dialog>;
 }
