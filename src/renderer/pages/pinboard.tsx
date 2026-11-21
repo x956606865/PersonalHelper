@@ -19,6 +19,7 @@ import { api } from '../lib/bridge';
 import './pinboard.css';
 import './pinboard-stationery.css';
 import './pinboard-collage.css';
+import './pinboard-art.css';
 
 type WallClipboard = {
   paste(wallId: number, data?: DataTransfer | null): Promise<WallPin | null | false>;
@@ -258,7 +259,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
   const visiblePins = taskFonts ? pins.map(pin => pin.id === taskFonts.id && pin.panel?.type === 'today-tasks'
     ? { ...pin, panel: { ...pin.panel, typography: taskFonts.typography } } : pin) : pins;
   return <main className="page pin-wall" aria-label="便利贴墙">
-    <PinboardCanvas wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+    <PinboardCanvas wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pins={pins} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);

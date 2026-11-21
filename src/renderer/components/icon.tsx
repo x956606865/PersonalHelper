@@ -1,5 +1,7 @@
 // Lucide icon geometry (ISC licence), inlined so the sandboxed renderer needs no extra package.
 const paths = {
+  brush: <><path d="m13 13 7.2-9.4a1.2 1.2 0 0 0-1.7-1.6L9 10l4 3Z"/><path d="M12.5 14.4c1 5-3.4 6.7-9.8 6.1 2.2-1.2 2.1-2.5 2.8-4.8.9-3 4.7-3.9 7-1.3Z"/></>,
+  palette: <><path d="M12 3a9 9 0 1 0 0 18h1.5a2.4 2.4 0 0 0 1.7-4.1 1.7 1.7 0 0 1 1.2-2.9h1.8C24.6 14 21 3 12 3Z"/><path d="M7 11h.1m2-4h.1m4.8-.2h.1m3.6 3.2h.1" strokeWidth="3"/></>,
   qr: <><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M14 14h3v3h4m-7 3v1m6-8h1m-2 8h2"/></>,
   camera: <><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/></>,
   logo: <><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></>,

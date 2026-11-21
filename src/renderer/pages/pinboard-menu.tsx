@@ -1,8 +1,10 @@
+import { PhotoTrim } from './pinboard-papers';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { pinScalePercent, type PhotoStyle, type WallPin } from '../../contracts/pinboard';
+import { photoStyles, pinScalePercent, type PhotoStyle, type WallPin } from '../../contracts/pinboard';
 import { isStamp } from './pinboard-stationery';
 import { Icon } from '../components/icon';
 
+const frameNames: Record<PhotoStyle,string> = { print:'拍立得白边', original:'原图', corners:'相角', postage:'邮票齿边', sketch:'手绘细框' };
 const adjustments = {
   angle: { label: '旋转角度', min: -360, max: 360, step: 'any', unit: '°', reset: 0, resetLabel: '恢复水平' },
   scalePercent: { label: '缩放比例', ...pinScalePercent, step: 1, unit: '%', reset: 100, resetLabel: '恢复原大小' },
@@ -58,10 +60,14 @@ export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, prev
     {pin.text !== null && !isStamp(pin.markStyle) && <button type="button" role="menuitem" onClick={() => { close(); chooseFont(); }}><Icon name="type" size={14} />文字贴字体…</button>}
     {pin.panel?.type === 'today-tasks' && pin.height !== null && <button type="button" role="menuitem" disabled={pin.locked} onClick={() => { close(); restoreHeight(); }}><Icon name="resize" size={14} />恢复自动高度</button>}
     {clearCompleted && <button type="button" role="menuitem" onClick={() => { close(); clearCompleted(); }}><Icon name="listChecks" size={14} />清除全部已完成项</button>}
-    {pin.preview && !sticker && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
-      aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>
-      <span>{pin.photoStyle === option && <Icon name="check" size={14} />}</span>{option === 'print' ? '拍立得白边' : '原图'}
-    </button>)}
+    {pin.preview && !sticker && <div className="wall-frame-picks" role="group" aria-label="照片相框">
+      {photoStyles.map(option => <button type="button" role="menuitemradio" key={option} aria-label={frameNames[option]} aria-checked={pin.photoStyle === option}
+        onClick={() => { close(); change(option); }}>
+        <i className="wall-frame-thumb" aria-hidden><i className="wall-photo" data-photo-style={option}>
+          <img className="wall-image" alt="" src={pin.preview!} draggable={false}/><PhotoTrim style={option}/>
+        </i></i>{option === 'print' ? '拍立得' : frameNames[option]}
+      </button>)}
+    </div>}
     {pin.preview && !sticker && <hr />}
     <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('angle')}><Icon name="rotate" size={14} />旋转角度…</button>
     {!pin.panel && <button type="button" role="menuitem" disabled={pin.locked} onClick={() => edit('scalePercent')}>
@@ -72,7 +78,7 @@ export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, prev
     </button>
     {pin.fileName && <button type="button" role="menuitem" onClick={() => { close(); saveFile(); }}><Icon name="download" size={14}/>保存原文件…</button>}
     {!pin.panel && !pin.collage && (!pin.fileName || pin.preview) && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14} />{pin.preview ? '复制图片' : '复制文字'}</button>}
-    <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.markStyle ? (isStamp(pin.markStyle) ? '移除印章' : '移除题签') : sticker ? '移除贴纸' : pin.preview ? '移除照片' : pin.fileName ? '移除文件' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
+    <button type="button" role="menuitem" onClick={() => { close(); remove(); }}><Icon name="trash" size={14} />{pin.markStyle ? (isStamp(pin.markStyle) ? '移除印章' : '移除题签') : sticker ? '移除贴纸' : pin.collage?.kind === 'drawing' ? '移除涂鸦' : pin.preview ? '移除照片' : pin.fileName ? '移除文件' : pin.panel ? '移除面板' : '移除便利贴'}</button></>}
   </WallPopover>;
 }
 

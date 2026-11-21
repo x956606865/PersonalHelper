@@ -4,6 +4,7 @@ import type { pinboardChannels } from '../contracts/pinboard';
 // Native clipboard and screen capture have separate browser implementations.
 export type BoardOperation = Exclude<keyof typeof pinboardChannels, 'exportView' | 'addFile' | 'saveFile'>;
 export const boardArity = {
+  palette: 1, setPalette: 2, addDrawing: 2,
   walls: 0, createWall: 1, background: 1, setBackground: 2, list: 1,
   paste: 1, copy: 1, addText: 2, remove: 1, move: 3,
   addPanel: 2, updatePanel: 2, resizeTaskPanel: 2, rememberTasks: 2, clearRows: 2,
@@ -24,7 +25,7 @@ export function runBoardOperation(pinboard: Pinboard, operation: BoardOperation,
       return pinboard.move(id, x, y);
     }
     case 'connect': case 'disconnect': return pinboard[operation](args[0]);
-    case 'addCollage': case 'editFilm': case 'setPocket': case 'addCutout': case 'rememberTasks': case 'clearRows': case 'addMark': case 'updateMark': case 'setStationery': case 'setPhotoStamp': case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setTextFont': case 'resizeTaskPanel': case 'resizeText': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
+    case 'setPalette': case 'addDrawing': case 'addCollage': case 'editFilm': case 'setPocket': case 'addCutout': case 'rememberTasks': case 'clearRows': case 'addMark': case 'updateMark': case 'setStationery': case 'setPhotoStamp': case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setTextFont': case 'resizeTaskPanel': case 'resizeText': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
       if (typeof args[0] !== 'number') throw new Error('无效的面板');
       return pinboard[operation](args[0], args[1]);
     case 'walls': case 'cutouts': return pinboard[operation]();
@@ -32,7 +33,7 @@ export function runBoardOperation(pinboard: Pinboard, operation: BoardOperation,
     case 'addText':
       if (typeof args[1] !== 'number') throw new Error('无效的墙');
       return pinboard.addText(args[0], args[1]);
-    case 'background': case 'list': case 'paste':
+    case 'palette': case 'background': case 'list': case 'paste':
     case 'links': case 'originalPhoto': case 'copy': case 'remove':
       if (typeof args[0] !== 'number') throw new Error('无效的便利贴');
       return pinboard[operation](args[0]);
@@ -40,5 +41,5 @@ export function runBoardOperation(pinboard: Pinboard, operation: BoardOperation,
 }
 
 export function changesBoard(operation: BoardOperation) {
-  return !['list','walls','background','originalPhoto','cutouts','links','copy','rememberTasks'].includes(operation);
+  return !['list','walls','palette','background','originalPhoto','cutouts','links','copy','rememberTasks'].includes(operation);
 }

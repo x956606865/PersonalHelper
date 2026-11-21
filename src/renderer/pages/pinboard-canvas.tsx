@@ -1,8 +1,10 @@
+import { DrawingEditor } from './pinboard-drawing';
+import { ThemePicker, paletteStyle } from './pinboard-theme';
 import { ATTACHMENT_MAX_BYTES } from '../../contracts/task-notes';
 import { PhoneShare } from './pinboard-phone';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { PinPosition, WallBackground, WallPin } from '../../contracts/pinboard';
+import type { PinPosition, WallBackground, WallPalette, WallPin } from '../../contracts/pinboard';
 import { api } from '../lib/bridge';
 import { useToast } from '../components/ui';
 import { PinboardMinimap } from './pinboard-minimap';
@@ -22,17 +24,23 @@ const creationActions = [
   { kind: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
-export function PinboardCanvas({ wallId, wallName, onImported, pinCount, children, switcher, loaded, onAdd, onChooseFont }: {
-  wallId: number; wallName: string; onImported: (pin: WallPin) => void; pinCount: number; children: ReactNode; switcher: ReactNode; loaded: boolean;
+export function PinboardCanvas({ wallId, wallName, onImported, pins, children, switcher, loaded, onAdd, onChooseFont }: {
+  wallId: number; wallName: string; onImported: (pin: WallPin) => void; pins: WallPin[]; children: ReactNode; switcher: ReactNode; loaded: boolean;
   onChooseFont: () => void;
   onAdd: (kind: typeof creationActions[number]['kind'], point: PinPosition) => void;
 }) {
   const [background, setBackground] = useState<WallBackground>('dots');
+  const [palette, setPalette] = useState<WallPalette>(null);
+  const [trial, setTrial] = useState<WallPalette | undefined>();
+  const [drawing, setDrawing] = useState(false);
+  const activePalette = trial === undefined ? palette : trial;
   const [choosing, setChoosing] = useState(false);
   const toast = useToast();
   useEffect(() => {
     let active = true;
-    const load = () => api.pinboard.background(wallId).then(value => { if (active) setBackground(value); },
+    const load = () => Promise.all([api.pinboard.background(wallId),api.pinboard.palette(wallId)]).then(([bg,colors]) => {
+      if (active) { setBackground(bg); setPalette(colors); }
+    },
       () => { if (active) toast('error', '墙面背景读取失败'); });
     void load();
     const unsubscribe = api.pinboard.subscribe(id => { if (!id || id === wallId) void load(); });
@@ -42,6 +50,7 @@ export function PinboardCanvas({ wallId, wallName, onImported, pinCount, childre
   const [menu, setMenu] = useState<{ x: number; y: number; point: PinPosition } | null>(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const {view, setView, viewport, dragging, gestures, zoomBy} = useWallViewport(wallId, dismissMenu);
+  function startDrawing() { setMenu(null); setTrial(undefined); setDrawing(true); }
   const [sharing,setSharing] = useState(false);
   const [dragFiles,setDragFiles] = useState(false);
   const [uploading,setUploading] = useState(0);
@@ -110,6 +119,7 @@ export function PinboardCanvas({ wallId, wallName, onImported, pinCount, childre
           onAdd(action.kind, { x: (surface.clientWidth / 2 - view.x) / view.scale - 100,
             y: (surface.clientHeight / 2 - view.y) / view.scale - 65 });
         }}><Icon name={action.icon} size={14} /><span>{action.label}</span></button>)}
+    <button className="btn btn-xs btn-ghost" aria-pressed={drawing} aria-label="手绘涂鸦" title="手绘涂鸦" onClick={startDrawing}><Icon name="brush" size={14}/><span>涂鸦</span></button>
     <button className="btn btn-xs btn-ghost wall-phone-share" aria-label="手机投放" title="手机投放" onClick={() => setSharing(true)}><Icon name="qr" size={14}/><span>手机投放</span></button>
     <div className="wall-zoom" role="group" aria-label="墙面缩放">
       <button type="button" title="缩小墙面" aria-label="缩小墙面" disabled={view.scale <= minScale} onClick={() => zoomBy(0.8)}>−</button>
@@ -118,8 +128,9 @@ export function PinboardCanvas({ wallId, wallName, onImported, pinCount, childre
     </div>
     </div>
   </header><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
-    style={material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
-      { backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${tile * view.scale}px ${tile * view.scale}px` }}
+    data-palette={activePalette ? true : undefined}
+    style={{...paletteStyle(activePalette), ...(material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
+      { backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${tile * view.scale}px ${tile * view.scale}px` })}}
     data-file-drag={dragFiles || undefined}
     onDragOver={event => {
       if (!event.dataTransfer.types.includes('Files')) return;
@@ -146,8 +157,12 @@ export function PinboardCanvas({ wallId, wallName, onImported, pinCount, childre
       openMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
     }}
     {...gestures}>
-    <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}><WallLinks wallId={wallId} pinCount={pinCount}>{children}</WallLinks></div>
+    <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}><WallLinks wallId={wallId} pinCount={pins.length}>{children}</WallLinks></div>
     {switcher}
+    {drawing && <DrawingEditor wallId={wallId} view={view} close={()=>setDrawing(false)} onSaved={onImported}/>}
+    {trial !== undefined && <ThemePicker value={trial} pins={pins} preview={setTrial} close={()=>setTrial(undefined)} apply={async()=>{
+      await api.pinboard.setPalette(wallId,trial);setPalette(trial);setTrial(undefined);
+    }}/>}
     <input hidden type="file" multiple ref={filePicker} aria-label="选择要钉上的文件" onChange={e => selected(e.currentTarget,pickerPoint.current)}/>
     <input hidden type="file" accept="image/*" multiple ref={photoPicker} aria-label="从相册选照片" onChange={e => selected(e.currentTarget,null)}/>
     <input hidden type="file" accept="image/*" capture="environment" ref={camera} aria-label="拍照投放" onChange={e => selected(e.currentTarget,null)}/>
@@ -161,7 +176,9 @@ export function PinboardCanvas({ wallId, wallName, onImported, pinCount, childre
       {creationActions.map(action => <button type="button" role="menuitem" key={action.kind} disabled={!loaded}
         onClick={() => { setMenu(null); onAdd(action.kind, menu.point); }}><Icon name={action.icon} size={14} />{action.label}</button>)}
       <button type="button" role="menuitem" onClick={() => { pickerPoint.current = menu.point; setMenu(null); filePicker.current?.click(); }}><Icon name="paperclip" size={14}/>钉上文件…</button>
+      <button type="button" role="menuitem" onClick={startDrawing}><Icon name="brush" size={14}/>手绘涂鸦</button>
       <hr />
+      <button type="button" role="menuitem" onClick={()=>{setMenu(null);setTrial(palette);}}><Icon name="palette" size={14}/>整墙配色…</button>
       <button type="button" role="menuitem" onClick={() => { setMenu(null); setChoosing(true); }}><Icon name="image" size={14} />墙面背景</button>
       <button type="button" role="menuitem" onClick={() => { setMenu(null); onChooseFont(); }}><Icon name="type" size={14} />默认文字贴字体…</button>
       <button type="button" role="menuitem" disabled={exporting} onClick={() => { setMenu(null); void exportView(); }}><Icon name="download" size={14} />导出当前视图</button>

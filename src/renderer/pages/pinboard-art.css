@@ -1,0 +1,88 @@
+/* Photo mounts sit outside the image, so the same original still opens in the lightbox. */
+.wall-photo:is([data-photo-style="corners"],[data-photo-style="sketch"],[data-photo-style="postage"]) {
+  padding:10px; border-radius:1px; background-color:#faf7ef;
+}
+.wall-photo[data-photo-style="corners"] { padding:6px; background:#f7f1e3; }
+.photo-corners,.photo-sketch {pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
+.photo-corners {z-index:1;filter:drop-shadow(0 1px 1px #372c2444)}
+.photo-corners > i {position:absolute;width:24px;height:24px;clip-path:polygon(0 0,100% 0,0 100%);
+  background:linear-gradient(135deg,#9d8972 0,#d8c7ad 20%,#eee4cf 30%,#b19e81 39%,#756650 45%,#e8dbc5 48%,#ae9e84 54%);
+}
+.photo-corners > i:nth-child(1) {top:-1px;left:-1px}
+.photo-corners > i:nth-child(2) {top:-1px;right:-1px;transform:rotate(90deg)}
+.photo-corners > i:nth-child(3) {bottom:-1px;right:-1px;transform:rotate(180deg)}
+.photo-corners > i:nth-child(4) {bottom:-1px;left:-1px;transform:rotate(270deg)}
+.wall-photo[data-photo-style="corners"][data-tape="auto"]:not([data-custom-tape]) .wall-tape::before {content:none}
+.wall-photo[data-photo-style="postage"] {padding:12px;background:transparent;box-shadow:none;filter:drop-shadow(0 2px 2px #3e322e42)}
+.wall-photo[data-photo-style="postage"]::before {content:'';position:absolute;inset:0;z-index:-1;background:#fff9eb;
+  mask:radial-gradient(circle at 0 50%,transparent 3.1px,#000 3.8px) left / 100% 12px repeat-y,
+       radial-gradient(circle at 100% 50%,transparent 3.1px,#000 3.8px) right / 100% 12px repeat-y,
+       radial-gradient(circle at 50% 0,transparent 3.1px,#000 3.8px) top / 12px 100% repeat-x,
+       radial-gradient(circle at 50% 100%,transparent 3.1px,#000 3.8px) bottom / 12px 100% repeat-x;
+  mask-composite:intersect;
+}
+.wall-photo[data-photo-style="postage"] .wall-image {outline:1px solid #b5a990;outline-offset:2px}
+.wall-photo[data-photo-style="sketch"] {padding:9px 10px 11px;background:#fcfaf1;border-radius:1.3% 1.7% 1.4% 1%}
+.wall-photo .wall-tape {z-index:2}
+
+.wall-note[data-sheet] {background:transparent;box-shadow:none;isolation:isolate}
+.wall-note[data-sheet][data-paper] {background-color:transparent;background-image:none}
+.wall-sheet-front,.wall-sheet-back {position:absolute;inset:0;pointer-events:none;border-radius:inherit}
+.wall-sheet-front {z-index:-1;background:color-mix(in srgb,var(--card) 78%,var(--paper));box-shadow:0 2px 5px #38332c20}
+.wall-note:not([data-paper="auto"]) > .wall-sheet-front {background-color:color-mix(in srgb,var(--card) 69%,var(--paper))}
+.wall-note[data-custom-paper] > .wall-sheet-front {background-color:color-mix(in srgb,var(--card) 58%,var(--picked-paper))}
+.wall-sheet-back {z-index:-2;transform:translate(5px,6px) rotate(1.8deg);border-radius:2px 4px 6px 3px;
+  background:color-mix(in srgb,var(--picked-paper,var(--paper)) 62%,var(--card));box-shadow:0 2px 4px #35302828}
+.wall-sheet-front[data-edge="punched"] {border-left:1px solid #b9ab923b;
+  mask:radial-gradient(circle at 9px 50%,transparent 3.3px,#000 4px) 0 0/100% 20px repeat-y}
+.wall-note:has(> .wall-sheet-front[data-edge="punched"]) {padding-left:26px}
+.wall-sheet-front[data-edge="torn"] {border-radius:2px;clip-path:polygon(0 1%,100% 0,99.8% 97.2%,96% 98.3%,91% 97.6%,87% 99.2%,82% 98.4%,77% 99.8%,74% 98.8%,70% 99.5%,65% 98.1%,60% 98.8%,54% 97.6%,49% 99.3%,45% 98.5%,39% 99.7%,34% 98.5%,29% 99.1%,22% 98.2%,17% 99.5%,12% 98.7%,7% 99.9%,3% 98.3%,0 99%)}
+.paper-stack-toggle {display:flex;align-items:center;gap:7px;font-size:13px}
+.paper-stack-toggle input {accent-color:var(--primary)}
+
+.pin-surface[data-palette][data-material] {background-color:color-mix(in srgb,var(--wall-ground) 42%,var(--background))}
+.pin-surface[data-palette][data-material^="felt"] {background-blend-mode:soft-light}
+.pin-surface[data-palette][data-material="custom"] {background-blend-mode:soft-light}
+.pin-surface[data-palette] .wall-note[data-paper="auto"]:not([data-custom-paper]) {--paper:var(--wall-paper-a)}
+.pin-surface[data-palette] .wall-note.tint-0[data-paper="auto"]:not([data-custom-paper]) {--paper:var(--wall-paper-b)}
+.pin-surface[data-palette] .wall-note.tint-2[data-paper="auto"]:not([data-custom-paper]) {--paper:var(--wall-paper-c)}
+.pin-surface[data-palette] .wall-note[data-tape="auto"]:not([data-custom-tape]) > .wall-tape::before {background-color:color-mix(in srgb,var(--wall-accent) 57%,transparent)}
+.pin-surface[data-palette] .wall-wires {stroke:color-mix(in srgb,var(--wall-accent) 76%,#533e42)}
+
+.wall-theme-picker,.wall-art-tools {position:absolute;z-index:5;background:var(--card);color:var(--foreground);border:1px solid var(--border);
+  border-radius:10px;box-shadow:0 4px 22px #3a302533;cursor:default}
+.wall-theme-picker {top:12px;right:12px;width:min(258px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;padding:13px;display:grid;gap:10px}
+.wall-theme-picker strong {font-size:14px}
+.wall-theme-picker > span {font-size:12px;color:var(--muted-foreground)}
+.theme-presets,.theme-photos,.wall-theme-picker footer,.wall-art-tools {display:flex;align-items:center;gap:5px}
+.theme-presets button,.wall-art-tools button {border:1px solid transparent;background:transparent;color:inherit;border-radius:5px;padding:5px 6px;font-size:12px}
+.theme-presets button {display:grid;justify-items:center;gap:4px;min-width:42px;align-self:stretch;align-content:center}
+.theme-presets i {width:34px;height:13px;border-radius:2px}
+.theme-presets button[aria-pressed=true],.wall-art-tools button[aria-pressed=true],.theme-photos button[aria-pressed=true] {border-color:var(--primary);background:var(--accent)}
+.theme-photos {flex-wrap:wrap;max-height:105px;overflow:auto;padding:2px}
+.theme-photos button {padding:2px;border:1px solid var(--border);border-radius:5px;background:var(--card)}
+.theme-photos img {width:42px;height:34px;display:block;object-fit:cover;border-radius:2px}
+.theme-strip {display:flex;height:9px;overflow:hidden;border-radius:3px}
+.theme-strip i {flex:1}
+.wall-theme-picker footer {justify-content:flex-end}
+.wall-drawing-editor {position:absolute;inset:0;z-index:6}
+.wall-drawing-sheet {display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.wall-art-tools {top:12px;left:50%;transform:translateX(-50%);padding:5px;width:max-content;max-width:calc(100% - 12px);flex-wrap:wrap}
+.wall-art-tools input[type=color] {width:24px;height:24px;padding:1px;border:1px solid var(--border);background:none;border-radius:5px}
+.wall-art-tools .art-apply {color:var(--primary-foreground);background:var(--primary)}
+.wall-art-tools button:disabled {opacity:.45}
+.wall-note[data-collage="drawing"] {position:absolute;top:0;left:0;pointer-events:none}
+.wall-ink {display:block;overflow:visible}
+.wall-ink path,.wall-ink circle {pointer-events:visiblePainted;cursor:grab}
+.wall-note[data-collage="drawing"] .wall-tape {opacity:0;pointer-events:auto}
+.wall-note[data-collage="drawing"]:is(:hover,:focus-within) .wall-tape {opacity:1}
+.pin-surface[data-exporting] :is(.wall-drawing-editor,.wall-theme-picker) {visibility:hidden}
+
+.wall-frame-picks {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;width:min(288px,85vw);padding:5px 3px}
+.wall-frame-picks button {display:grid;justify-items:center;gap:4px;align-content:start;font-size:11px;padding:4px 0;border:1px solid transparent}
+.wall-frame-picks button[aria-checked=true] {border-color:var(--primary);color:var(--primary);background:var(--accent)}
+.wall-frame-thumb {position:relative;display:block;width:100%;height:36px;overflow:hidden;background:var(--muted);border-radius:3px}
+.wall-frame-thumb .wall-photo {position:absolute;left:50%;top:50%;width:max-content;max-width:none;transform:translate(-50%,-50%) scale(.34)}
+.wall-frame-thumb [data-photo-style="print"] {padding:9px 9px 29px;background:#fcfbf8;box-shadow:0 2px 4px #0003}
+.wall-frame-thumb .wall-image {width:98px;height:68px;object-fit:cover}
+.pin-surface:has(.wall-drawing-editor) .wall-empty {visibility:hidden}

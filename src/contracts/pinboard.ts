@@ -23,7 +23,8 @@ export const wallPanelSchema = z.discriminatedUnion('type', [
 export type WallPanel = z.infer<typeof wallPanelSchema>;
 
 export type PinPosition = { x: number; y: number };
-export type PhotoStyle = 'print' | 'original';
+export const photoStyles = ['print','original','corners','postage','sketch'] as const;
+export type PhotoStyle = typeof photoStyles[number];
 export type ViewRect = PinPosition & { width: number; height: number };
 export const textNoteLimits = { minWidth: 176, minHeight: 120, maxSize: 2048 } as const;
 export const textNoteRect = z.object({
@@ -38,11 +39,18 @@ export const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 const frameSchema = z.strictObject({ photoId: z.number().int().positive(), x: z.number().min(0).max(100), y: z.number().min(0).max(100), zoom: z.number().min(1).max(3) });
 export const filmSchema = z.strictObject({ kind: z.literal('film'), direction: z.enum(['horizontal','vertical']), frames: z.array(frameSchema).max(5) });
 export type Film = z.infer<typeof filmSchema>;
-export const collageSchema = z.discriminatedUnion('kind', [filmSchema, z.strictObject({ kind: z.literal('pocket') }),
+export const wallPaletteSchema = z.array(hexColor).min(1).max(5).nullable();
+export type WallPalette = z.infer<typeof wallPaletteSchema>;
+const strokeSchema = z.strictObject({ brush:z.enum(['pencil','marker']), color:hexColor, points:z.array(z.tuple([z.number(),z.number()])).min(1) });
+export const drawingSchema = z.strictObject({kind:z.literal('drawing'), width:z.number().positive(), height:z.number().positive(), strokes:z.array(strokeSchema).min(1)});
+export type Drawing = z.infer<typeof drawingSchema>;
+export const drawingPinSchema = z.strictObject({x:z.number(), y:z.number(), drawing:drawingSchema});
+export const collageSchema = z.discriminatedUnion('kind', [drawingSchema, filmSchema, z.strictObject({ kind: z.literal('pocket') }),
   z.strictObject({ kind: z.literal('palette'), colors: z.array(hexColor).min(1).max(5) })]);
 export type Collage = z.infer<typeof collageSchema>;
 export const stationerySchema = z.strictObject({
   color: z.enum(['auto', 'cream', 'blue', 'sage', 'rose']),
+  edge: z.enum(['straight','punched','torn']).optional(), stacked: z.boolean().optional(),
   paperColor: hexColor.optional(), tapeColor: hexColor.optional(), inkColor: hexColor.optional(),
   pattern: z.enum(['plain', 'ruled', 'grid']),
   tape: z.enum(['auto', 'frost', 'check', 'stripe']),
@@ -77,6 +85,9 @@ export type WallLink = z.infer<typeof wallLinkSchema>;
 export const wallContentChanged = 'pinboard:content-changed';
 
 export interface PinboardClient {
+  palette(wallId: number): Promise<WallPalette>;
+  setPalette(wallId: number, palette: WallPalette): Promise<void>;
+  addDrawing(wallId: number, input: z.infer<typeof drawingPinSchema>): Promise<WallPin>;
   addFile(wallId: number, name: string, bytes: ArrayBuffer, position: PinPosition | null): Promise<WallPin>;
   saveFile(id: number, name: string): Promise<boolean>;
   subscribe(listener: (wallId: number) => void): () => void;
@@ -120,6 +131,7 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  palette:'pinboard:palette', setPalette:'pinboard:set-palette', addDrawing:'pinboard:add-drawing',
   addFile: 'pinboard:add-file', saveFile: 'pinboard:save-file',
   addCollage: 'pinboard:add-collage', editFilm: 'pinboard:edit-film', setPocket: 'pinboard:set-pocket',
   addCutout: 'pinboard:add-cutout', cutouts: 'pinboard:cutouts',

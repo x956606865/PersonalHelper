@@ -1,3 +1,4 @@
+import { PaperLayers, PhotoTrim } from './pinboard-papers';
 import { useCallback, useState, type ReactNode } from 'react';
 import { type NoteFont, type WallPin, type WallMark, type Stationery, wallMarkSchema } from '../../contracts/pinboard';
 import { currentZone, todayIn } from '../lib/time';
@@ -9,6 +10,7 @@ export function isStamp(style: WallPin['markStyle']) { return style === 'date' |
 const markLabels = { torn: '撕边纸签', embossed: '压字带', date: '日期章', phrase: '短语章' };
 const colors = { auto: '原色', cream: '奶油', blue: '雾蓝', sage: '鼠尾草', rose: '蔷薇' };
 const patterns = { plain: '素面', ruled: '横线', grid: '方格' };
+const edges = {straight:'平边',punched:'活页孔',torn:'手撕边'};
 const tapes = { auto: '原样', frost: '雾面', check: '细格纹', stripe: '斜纹' };
 
 export function MarkFace({ mark, font }: { mark: WallMark; font?: NoteFont }) {
@@ -75,7 +77,9 @@ export function StationeryDialog({ pin, defaultFont, close, save }: {
     <div className="stationery-preview">
       <div className={'wall-note tint-' + (pin.id % 3) + (pin.preview ? ' wall-photo' : '')}
         style={{'--picked-paper': style.paperColor, '--picked-tape': style.tapeColor} as import('react').CSSProperties}
+        data-sheet={!pin.preview && (style.stacked || (style.edge && style.edge!=='straight')) || undefined}
         data-custom-paper={style.paperColor ? true : undefined} data-custom-tape={style.tapeColor ? true : undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined} data-paper={style.color} data-pattern={style.pattern} data-tape={style.tape}>
+        {pin.preview ? <PhotoTrim style={pin.photoStyle}/> : <PaperLayers style={style}/>}
         <i className="wall-tape" aria-hidden />
         {pin.preview ? <img className="wall-image" src={pin.preview} alt="胶带预览" /> :
           <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }}>{pin.text}</p>}
@@ -83,6 +87,8 @@ export function StationeryDialog({ pin, defaultFont, close, save }: {
     </div>
     {!pin.preview && <><Choices title="纸色" labels={colors} selected={style.color} change={color => setStyle({ ...style, color, paperColor: undefined })}
       swatch={value => <i className={'paper-swatch tint-' + (pin.id % 3)} data-paper={value} />} />
+      {!pin.markStyle && <><Choices title="纸边" labels={edges} selected={style.edge ?? 'straight'} change={edge=>setStyle({...style,edge})}/>
+        <label className="paper-stack-toggle"><input type="checkbox" checked={!!style.stacked} onChange={e=>setStyle({...style,stacked:e.target.checked})}/>叠一层衬纸</label></>}
       <Choices title="底纹" labels={patterns} selected={style.pattern} change={pattern => setStyle({ ...style, pattern })} /></>}
     <Choices title="胶带" labels={tapes} selected={style.tape} change={tape => setStyle({ ...style, tape, tapeColor: undefined })} />
   </Dialog>;

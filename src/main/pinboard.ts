@@ -3,7 +3,7 @@ import { detectAttachmentMediaType } from '../core/attachment-content';
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { photoStyles, drawingPinSchema, wallPaletteSchema, type WallPalette, collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
 const fields = 'file_name AS fileName, length(file_bytes) AS fileSize, film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
@@ -80,6 +80,9 @@ export class Pinboard {
         if (db.pragma('user_version', { simple: true }) === 13) {
           db.exec('ALTER TABLE pins ADD COLUMN file_name TEXT; ALTER TABLE pins ADD COLUMN file_bytes BLOB; PRAGMA user_version = 14;');
         }
+        if (db.pragma('user_version', { simple: true }) === 14) {
+          db.exec('ALTER TABLE walls ADD COLUMN palette TEXT; PRAGMA user_version = 15;');
+        }
       })();
       this.database = db;
     }
@@ -88,6 +91,26 @@ export class Pinboard {
 
   walls(): Wall[] {
     return this.db.prepare<[], Wall>('SELECT id, name FROM walls ORDER BY id').all();
+  }
+
+  palette(id: number): WallPalette {
+    const row = this.db.prepare<[number],{palette:string|null}>('SELECT palette FROM walls WHERE id = ?').get(id);
+    if (!row) throw new Error('找不到这面墙');
+    return row.palette ? wallPaletteSchema.parse(JSON.parse(row.palette)) : null;
+  }
+
+  setPalette(id: number, input: unknown) {
+    const colors = wallPaletteSchema.parse(input);
+    if (!this.db.prepare('UPDATE walls SET palette = ? WHERE id = ?').run(colors && JSON.stringify(colors),id).changes) throw new Error('找不到这面墙');
+  }
+
+  addDrawing(wallId: number, input: unknown) {
+    const {x,y,drawing} = drawingPinSchema.parse(input);
+    return this.db.transaction(() => {
+      const pin = this.insert(wallId,null,null,null,null,'print',null,drawing);
+      this.setAngle(pin.id,0);
+      return {...pin,x,y,angle:0,layer:this.move(pin.id,x,y)};
+    })();
   }
 
   background(id: number): WallBackground {
@@ -359,8 +382,8 @@ export class Pinboard {
   }
 
   setPhotoStyle(id: number, style: unknown): void {
-    if (style !== 'print' && style !== 'original') throw new Error('无效的照片样式');
-    if (!this.db.prepare("UPDATE pins SET photo_style = ? WHERE id = ? AND preview IS NOT NULL AND photo_style != 'sticker'").run(style, id).changes)
+    const value = z.enum(photoStyles).parse(style);
+    if (!this.db.prepare("UPDATE pins SET photo_style = ? WHERE id = ? AND preview IS NOT NULL AND photo_style != 'sticker'").run(value, id).changes)
       throw new Error('找不到这张照片');
   }
 

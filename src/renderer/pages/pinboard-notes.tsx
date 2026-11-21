@@ -1,3 +1,4 @@
+import { PaperLayers, PhotoTrim } from './pinboard-papers';
 import { api } from '../lib/bridge';
 import { useToast } from '../components/ui';
 import { useRef, useState } from 'react';
@@ -101,6 +102,7 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
     const scale = (draft?.scalePercent ?? pin.scalePercent) / 100;
     const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
     return <article key={pin.id} data-pin-id={pin.id} data-collage={pin.collage?.kind} data-drop-pocket={hoverPocket === pin.id || undefined}
+      data-sheet={pin.text !== null && !pin.markStyle && (pin.stationery.stacked || (pin.stationery.edge && pin.stationery.edge!=='straight')) || undefined}
       data-custom-paper={pin.stationery.paperColor ? true : undefined} data-custom-tape={pin.stationery.tapeColor ? true : undefined} data-mark={pin.markStyle ?? undefined}
       data-paper={pin.stationery.color} data-pattern={pin.stationery.pattern} data-tape={pin.stationery.tape}
       onClick={event => {
@@ -121,6 +123,8 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
         onLostPointerCapture={() => { drag.current = null; setPreview(null); setHoverPocket(null); }}
       style={{ ...colorStyle(pin.stationery), width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex: moving || resize?.id === pin.id ? 2147483647 : pin.layer,
         transform: `${translation} rotate(${angle}deg) scale(${scale})` }}>
+      {pin.text !== null && !pin.markStyle && <PaperLayers style={pin.stationery}/>}
+      {pin.preview && <PhotoTrim style={pin.photoStyle}/>}
       <i className="wall-anchor left" aria-hidden /><i className="wall-anchor right" aria-hidden />
       <button type="button" className="wall-tape" aria-label={pin.locked ? '便利贴已锁定' : '移动便利贴'}
         title={pin.locked ? '已锁定，右键可解锁' : '拖动便利贴，也可用方向键移动'}

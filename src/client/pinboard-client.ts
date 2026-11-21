@@ -4,6 +4,9 @@ export function createPinboardClient(invoke: <T>(operation: keyof typeof pinboar
   subscribe: PinboardClient['subscribe']): PinboardClient {
   return {
     subscribe,
+    palette: wall => invoke('palette',wall),
+    setPalette: (wall,colors) => invoke('setPalette',wall,colors),
+    addDrawing: (wall,input) => invoke('addDrawing',wall,input),
     addFile: (wallId,name,bytes,position) => invoke('addFile',wallId,name,bytes,position),
     saveFile: id => invoke('saveFile',id),
     addCollage: (wall, value) => invoke('addCollage', wall, value),

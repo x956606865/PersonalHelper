@@ -26,7 +26,7 @@ export function useWallViewport(wallId: number, onWheel?: () => void) {
   useEffect(() => {
     const el = viewport.current!;
     const wheel = (event: WheelEvent) => {
-      if ((event.target as Element).closest('.photo-menu, .wall-switcher, .pin-map')) return;
+      if ((event.target as Element).closest('.photo-menu, .wall-switcher, .pin-map, .wall-theme-picker, .wall-drawing-editor')) return;
       const scroller = (event.target as Element).closest('.wall-text, .wall-task-list');
       if (scroller && scroller.scrollHeight > scroller.clientHeight && !event.ctrlKey && !event.metaKey) return;
       onWheel?.();
