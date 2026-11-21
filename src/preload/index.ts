@@ -1,3 +1,4 @@
+import { collectShelfFile } from './shelf-file';
 import { createPinboardClient } from '../client/pinboard-client';
 import { lanWebChannel } from '../contracts/lan-web';
 import { sharedClipboardChannel, sharedClipboardChanged } from '../contracts/shared-clipboard';
@@ -14,7 +15,7 @@ import { envChannels, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { createEnvAppliedClient } from '../client/env-applied-client';
 import { ENV_APPLIED_CHANNEL } from '../contracts/env-applied';
 import { todayOrderingChannels } from '../contracts/today-ordering-wire';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { createProjectContentClient } from '../client/project-content-client';
 import { createMilestonesClient } from '../client/milestones-client';
 import { createCalendarEventsClient } from '../client/calendar-events-client';
@@ -71,6 +72,12 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks',
+  shelf: {
+    save: collectShelfFile,
+    collectImage: url => ipcRenderer.invoke('shelf:image', url),
+    drag: id => ipcRenderer.invoke('shelf:drag', id),
+    source: file => ipcRenderer.invoke('shelf:source', webUtils.getPathForFile(file)),
+  },
   portableUpdate: {
     version: () => ipcRenderer.invoke('portable-update:version'),
     chooseFile: () => ipcRenderer.invoke('portable-update:choose'),

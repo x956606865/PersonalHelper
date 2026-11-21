@@ -95,7 +95,13 @@ export type WallLink = z.infer<typeof wallLinkSchema>;
 
 export const wallContentChanged = 'pinboard:content-changed';
 
+// Clipboard operations use this destination for pins that do not yet belong to a wall.
+export const inboxDestination = 0;
+export type InboxItem = Pick<WallPin, 'id' | 'created' | 'text' | 'preview' | 'fileName' | 'fileSize'>;
 export interface PinboardClient {
+  inbox(limit: number): Promise<InboxItem[]>;
+  placeInbox(id: number, wallId: number, position: PinPosition): Promise<void>;
+  discardInbox(id: number): Promise<void>;
   editCraft(id: number, craft: Craft): Promise<void>;
   reshapeCraft(id: number, rect: CraftRect): Promise<void>;
   setLinkStyle(link: WallLink): Promise<void>;
@@ -145,6 +151,7 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  inbox: 'pinboard:inbox', placeInbox: 'pinboard:inbox-place', discardInbox: 'pinboard:inbox-discard',
   editCraft: 'pinboard:edit-craft', reshapeCraft: 'pinboard:reshape-craft', setLinkStyle: 'pinboard:set-link-style',
   palette:'pinboard:palette', setPalette:'pinboard:set-palette', addDrawing:'pinboard:add-drawing',
   addFile: 'pinboard:add-file', saveFile: 'pinboard:save-file',

@@ -1,3 +1,4 @@
+import { buildWinShelf } from './build-win-shelf.mjs';
 import { packager } from '@electron/packager';
 import { execFile } from 'node:child_process';
 import { access, mkdir, readFile, readdir, stat } from 'node:fs/promises';
@@ -5,6 +6,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { configurePortableBase, packagePortableUpdate } from './portable-package.mjs';
+
+if (process.platform !== 'win32' && process.argv.some(arg => arg === '--win64' || arg === '--win64-update')) buildWinShelf();
 
 if (process.argv.includes('--win64-update')) {
   await packagePortableUpdate();
@@ -48,8 +51,8 @@ const paths = await packager({
   platform, arch,
   // Keep the complete native package on disk, including its Node-API prebuild.
   afterCopy: win64 ? [configurePortableBase] : undefined,
-  asar: { unpackDir: 'node_modules/better-sqlite3' },
-  ignore: win64 ? [/^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [/^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
+  asar: { unpackDir: 'node_modules/better-sqlite3', unpack: win64 ? '**/shelf-fullscreen.exe' : '**/shelf-drag.node' },
+  ignore: win64 ? [/^\/dist\/native(?:\/|$)/, /^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [/^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
     /^\/(?:README\.md|tsconfig\.json|\.npmrc|\.gitignore|package-lock\.json)$/],
   electronZipDir,
   download: { cacheRoot },

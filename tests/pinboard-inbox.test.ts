@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { inboxDestination } from '../src/contracts/pinboard';
+import { Pinboard } from '../src/main/pinboard';
+
+test('inbox pins survive restart and can be claimed once by any existing wall', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rei-inbox-'));
+  const file = path.join(dir, 'pinboard.sqlite');
+  let board = new Pinboard(file);
+  t.after(() => { board.close(); rmSync(dir, { recursive: true, force: true }); });
+  const original = board.walls()[0]!;
+  const second = board.createWall('随手记');
+  const text = '尚未整理的长文字'.repeat(100);
+  const pin = board.addText(text, inboxDestination);
+  const other = board.addText('另一条', inboxDestination);
+  assert.deepEqual(board.inbox(1).map(item => item.id), [other.id]);
+  assert.deepEqual(board.list(original.id), []);
+  board.close();
+  board = new Pinboard(file);
+  assert.equal(board.inbox(2)[1]?.text, text.slice(0, 240));
+  assert.throws(() => board.placeInbox(pin.id, 999, { x: 12, y: 12 }));
+  assert.equal(board.inbox(2).length, 2);
+  board.placeInbox(pin.id, second.id, { x: -50, y: 145.5 });
+  assert.throws(() => board.placeInbox(pin.id, original.id, { x: 0, y: 0 }));
+  board.discardInbox(pin.id);
+  const [placed] = board.list(second.id);
+  assert.equal(placed?.text, text);
+  assert.equal(placed?.x, -50);
+  assert.equal(placed?.y, 145.5);
+  board.discardInbox(other.id);
+  assert.deepEqual(board.inbox(2), []);
+});
+
+test('shelved files keep original names and bytes through restart, export and placement', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rei-shelf-'));
+  const file = path.join(dir, 'pinboard.sqlite');
+  let board = new Pinboard(file);
+  t.after(() => { board.close(); rmSync(dir, { recursive: true, force: true }); });
+  const bytes = Buffer.from([0, 255, 17]);
+  const item = board.addFile(inboxDestination, '素材.bin', bytes, null);
+  const empty = board.addFile(inboxDestination, '空白.txt', Buffer.alloc(0), null);
+  board.close();
+  board = new Pinboard(file);
+  assert.equal(board.inbox(2)[1]?.fileName, '素材.bin');
+  assert.equal(board.inbox(2)[1]?.fileSize, bytes.length);
+  assert.deepEqual(board.inboxFile(item.id), { name: '素材.bin', bytes });
+  assert.equal(board.inboxFile(empty.id).bytes.length, 0);
+  board.discardInbox(empty.id);
+  assert.throws(() => board.inboxFile(empty.id));
+  board.placeInbox(item.id, board.walls()[0]!.id, { x: 65, y: 25 });
+  assert.deepEqual(board.inbox(2), []);
+  assert.throws(() => board.inboxFile(item.id));
+  assert.deepEqual(board.fileContent(item.id), { name: '素材.bin', bytes });
+});
+
+test('multi-GiB references survive restart and placement without storing or exposing the source path in lists', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rei-reference-'));
+  const db = path.join(dir, 'pinboard.sqlite');
+  let board = new Pinboard(db);
+  t.after(() => { board.close(); rmSync(dir, {recursive:true,force:true}); });
+  const original = path.join(dir, '项目归档.zip');
+  const size = 5 * 1024 ** 3;
+  const id = board.addInboxReference(original, size);
+  board.close(); board = new Pinboard(db);
+  const [item] = board.inbox(1);
+  assert.equal(item?.fileSize, size);
+  assert.ok(!JSON.stringify(item).includes(dir));
+  assert.deepEqual(board.reference(id, true), {name:'项目归档.zip', path:original});
+  assert.throws(() => board.inboxFile(id));
+  const wall = board.walls()[0]!.id;
+  board.placeInbox(id, wall, {x:8,y:13});
+  assert.equal(board.reference(id, true), undefined);
+  assert.equal(board.list(wall)[0]?.fileSize, size);
+  assert.equal(board.reference(id)?.path, original);
+});

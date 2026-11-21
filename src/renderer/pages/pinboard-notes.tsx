@@ -1,3 +1,4 @@
+import { shelfDescription } from './shelf-size';
 import { TapeEnds } from './pinboard-crafts';
 import { PrintPhoto } from './pinboard-print';
 import { PaperLayers, PhotoTrim } from './pinboard-papers';
@@ -16,12 +17,6 @@ import { NoteResizeHandle } from './pinboard-note-resize';
 import { WallPanelContent } from './pinboard-panels';
 import { useWallLinks } from './pinboard-links';
 import { Icon } from '../components/icon';
-
-function fileSizeLabel(bytes: number) {
-  if (bytes < 1024) return bytes + ' B';
-  const mib = bytes >= 1024 ** 2;
-  return (bytes / (mib ? 1024 ** 2 : 1024)).toLocaleString('zh-CN',{maximumFractionDigits:1}) + (mib ? ' MiB' : ' KiB');
-}
 
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
@@ -156,7 +151,7 @@ export function PinboardNotes({ onReshape, pins, defaultFont, onDecorate, onChoo
         font={pin.textFont ?? (pin.markStyle === 'torn' ? defaultFont : undefined)} /> : pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
         : pin.preview ? <PrintPhoto finish={pin.stationery.finish} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : pin.fileName ? <div className="wall-file">
           <Icon name="file" size={20}/><div><strong title={pin.fileName}>{pin.fileName}</strong>
-          <small>{fileSizeLabel(pin.fileSize ?? 0)}</small></div>
+          <small>{shelfDescription(pin.fileSize ?? 0)}</small></div>
           <button type="button" className="btn btn-icon btn-ghost" title="保存原文件" aria-label={'保存 ' + pin.fileName} onClick={() => saveFile(pin)}><Icon name="download" size={16}/></button>
         </div> : <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }} tabIndex={0}>{pin.text}</p>}
       {pin.photoStamp && <span className="photo-imprint"><MarkFace mark={pin.photoStamp} /></span>}

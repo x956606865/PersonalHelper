@@ -31,8 +31,15 @@ export interface PortableUpdateClient {
   chooseFile(): Promise<Result<null>>;
 }
 
+export interface DragShelfClient {
+  save(file: File): Promise<void>;
+  drag(id: number): Promise<void>;
+  source(file: File): Promise<number | null>;
+  collectImage(url: string): Promise<void>;
+}
+
 export type ReiPanelBridge =
   | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
-  | { mode: 'tasks'; portableUpdate: PortableUpdateClient; navigation: NavigationClient; lanWeb: LanWebClient; sharedClipboard: SharedClipboardClient; pinboard: PinboardClient; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; envApplied: EnvAppliedClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient; dock: DockClient; dashboard: DashboardClient; docker: DockerClient; localTools: LocalToolsClient; didaImport: DidaImportClient; windowKind: WindowKind;
+  | { mode: 'tasks'; shelf?: DragShelfClient; portableUpdate: PortableUpdateClient; navigation: NavigationClient; lanWeb: LanWebClient; sharedClipboard: SharedClipboardClient; pinboard: PinboardClient; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; envApplied: EnvAppliedClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient; dock: DockClient; dashboard: DashboardClient; docker: DockerClient; localTools: LocalToolsClient; didaImport: DidaImportClient; windowKind: WindowKind;
       core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
 declare global { interface Window { reiPanel: ReiPanelBridge } }

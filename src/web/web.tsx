@@ -72,7 +72,7 @@ function WebBoard({initialWallId}: {initialWallId?:number}) {
       return new Promise(resolve => setPrompt({wallId,resolve}));
     },
   }}/>{dialog}
-    {prompt && <Dialog title="粘贴到墙面" onClose={close} footer={<button className="btn btn-secondary" onClick={close}>取消</button>}>
+    {prompt && <Dialog title={prompt.wallId === 0 ? '粘贴到收集箱' : '粘贴到墙面'} onClose={close} footer={<button className="btn btn-secondary" onClick={close}>取消</button>}>
       <textarea className="input" autoFocus aria-label="在此粘贴文字或图片" placeholder="在这里粘贴文字或图片" onPaste={event => {
         event.preventDefault(); prompt.resolve(pasteData(prompt.wallId,event.clipboardData)); setPrompt(null);
       }} />

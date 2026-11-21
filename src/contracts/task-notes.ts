@@ -1,10 +1,11 @@
+import { ATTACHMENT_MAX_BYTES } from './attachment-limit';
 import { z } from 'zod';
 import { revisionSchema, taskIdSchema } from './result';
 import type { Result } from './result';
 import { instantSchema } from './task-dates';
 
 export const TASK_NOTES_CONTRACT_VERSION = '0.1.0' as const;
-export const ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024;
+export { ATTACHMENT_MAX_BYTES };
 export const NOTE_MAX_ATTACHMENTS = 50;
 export const NOTE_MAX_CODE_UNITS = 1_000_000;
 export const markdownSchema = z.string().max(NOTE_MAX_CODE_UNITS)

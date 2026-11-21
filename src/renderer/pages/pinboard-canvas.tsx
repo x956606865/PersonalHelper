@@ -1,3 +1,4 @@
+import { PinboardInbox, inboxDragType } from './pinboard-inbox';
 import { PrintPalette } from './pinboard-print';
 import { DrawingEditor } from './pinboard-drawing';
 import { ThemePicker, paletteStyle } from './pinboard-theme';
@@ -27,7 +28,9 @@ const creationActions = [
   { kind: 'panel', group: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
-export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImported, pins, children, switcher, loaded, onAdd, onChooseFont }: {
+export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImported, pins, children, switcher, loaded, onAdd, onChooseFont, inboxOpen, setInboxOpen, onPlaced }: {
+  inboxOpen: boolean; setInboxOpen: (open: boolean) => void;
+  onPlaced: () => Promise<void>;
   palette:WallPalette; setPalette:(value:WallPalette)=>void;
   wallId: number; wallName: string; onImported: (pin: WallPin) => void; pins: WallPin[]; children: ReactNode; switcher: ReactNode; loaded: boolean;
   onChooseFont: () => void;
@@ -68,9 +71,15 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
     let imported = 0;
     for (const file of files) {
       try {
-        if (file.size > ATTACHMENT_MAX_BYTES) throw new Error('单个文件不能超过 100 MiB');
         const position = at && {x:at.x + imported * 24, y:at.y + imported * 24};
-        onImported(await api.pinboard.addFile(wallId,file.name,await file.arrayBuffer(),position));
+        const source = position && await api.shelf?.source(file);
+        if (source && position) {
+          await api.pinboard.placeInbox(source, wallId, position);
+          await onPlaced();
+        } else {
+          if (file.size > ATTACHMENT_MAX_BYTES) throw new Error('请先从桌面端暂存大文件，再钉到墙上');
+          onImported(await api.pinboard.addFile(wallId,file.name,await file.arrayBuffer(),position));
+        }
         imported++;
       } catch (error) { toast('error',file.name + '：' + (error instanceof Error ? error.message : '文件读取失败')); }
       finally { setUploading(n => n - 1); }
@@ -92,6 +101,17 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
       x: (x - rect.left - el.clientLeft - view.x) / view.scale,
       y: (y - rect.top - el.clientTop - view.y) / view.scale,
     };
+  }
+  const [inboxRevision, setInboxRevision] = useState(0);
+  async function placeInbox(id: number, point: PinPosition) {
+    try {
+      await api.pinboard.placeInbox(id, wallId, point);
+      setInboxRevision(n => n + 1);
+      await onPlaced();
+    } catch (error) {
+      setInboxRevision(n => n + 1);
+      toast('error', error instanceof Error ? error.message : '放置失败，请重试');
+    }
   }
   function openMenu(x: number, y: number) { setMenu({x,y,point:worldPoint(x,y)}); }
   const [exporting, setExporting] = useState(false);
@@ -130,23 +150,33 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
         }}><Icon name={action.icon} size={14} /><span>{action.label}</span></button>)}
     <button className="btn btn-xs btn-ghost" aria-pressed={drawing} aria-label="手绘涂鸦" title="手绘涂鸦" onClick={startDrawing}><Icon name="brush" size={14}/><span>涂鸦</span></button>
     <button className="btn btn-xs btn-ghost wall-phone-share" aria-label="手机投放" title="手机投放" onClick={() => setSharing(true)}><Icon name="qr" size={14}/><span>手机投放</span></button>
+    <button type="button" className="btn btn-xs btn-ghost" aria-label="收集箱" title="收集箱" aria-expanded={inboxOpen} onClick={() => setInboxOpen(!inboxOpen)}>
+      <Icon name="inbox" size={14}/><span>收集箱</span>
+    </button>
     <div className="wall-zoom" role="group" aria-label="墙面缩放">
       <button type="button" title="缩小墙面" aria-label="缩小墙面" disabled={view.scale <= minScale} onClick={() => zoomBy(0.8)}>−</button>
       <button type="button" className="pin-reset" title="复位墙面视图" aria-label="复位墙面视图" onClick={() => setView(origin)}>{Math.round(view.scale * 100)}%</button>
       <button type="button" title="放大墙面" aria-label="放大墙面" disabled={view.scale >= maxScale} onClick={() => zoomBy(1.25)}>+</button>
     </div>
     </div>
-  </header><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
+  </header><div className="wall-workspace"><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
     data-palette={activePalette ? true : undefined}
     style={{...paletteStyle(activePalette), ...(material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
       { backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${tile * view.scale}px ${tile * view.scale}px` })}}
     data-file-drag={dragFiles || undefined}
     onDragOver={event => {
+      if (event.dataTransfer.types.includes(inboxDragType)) {
+        event.preventDefault(); event.dataTransfer.dropEffect = 'move'; return;
+      }
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDragFiles(true);
     }}
     onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragFiles(false); }}
     onDrop={event => {
+      if (event.dataTransfer.types.includes(inboxDragType)) {
+        event.preventDefault();
+        void placeInbox(Number(event.dataTransfer.getData(inboxDragType)), worldPoint(event.clientX, event.clientY)); return;
+      }
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault(); setDragFiles(false);
       const files = Array.from(event.dataTransfer.items).filter(item => !item.webkitGetAsEntry?.()?.isDirectory)
@@ -205,6 +235,12 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
       </div>
     </WallPopover>}
   </section>
+    {inboxOpen && <PinboardInbox revision={inboxRevision} close={() => setInboxOpen(false)} place={id => {
+      const rect = viewport.current!.getBoundingClientRect();
+      const point = worldPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return placeInbox(id, { x: point.x - 100, y: point.y - 65 });
+    }}/>}
+  </div>
     {sharing && <PhoneShare wallId={wallId} wallName={wallName} close={() => setSharing(false)}/>}
     {choosing && <BackgroundDialog initial={background} onClose={() => setChoosing(false)} onSave={async value => {
       await api.pinboard.setBackground(wallId, value);

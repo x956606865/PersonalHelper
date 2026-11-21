@@ -4,6 +4,7 @@ import type { pinboardChannels } from '../contracts/pinboard';
 // Native clipboard and screen capture have separate browser implementations.
 export type BoardOperation = Exclude<keyof typeof pinboardChannels, 'exportView' | 'addFile' | 'saveFile'>;
 export const boardArity = {
+  inbox: 1, placeInbox: 3, discardInbox: 1,
   reshapeCraft: 2, editCraft: 2, setLinkStyle: 1,
   palette: 1, setPalette: 2, addDrawing: 2,
   walls: 0, createWall: 1, background: 1, setBackground: 2, list: 1,
@@ -20,6 +21,9 @@ export const boardOperations = Object.keys(boardArity) as BoardOperation[];
 export function runBoardOperation(pinboard: Pinboard, operation: BoardOperation, args: unknown[]) {
   if (args.length !== boardArity[operation]) throw new Error('无效的墙面操作');
   switch (operation) {
+    case 'placeInbox': return pinboard.placeInbox(args[0], args[1], args[2]);
+    case 'inbox': return pinboard.inbox(args[0]);
+    case 'discardInbox': return pinboard.discardInbox(args[0]);
     case 'move': {
       const [id, x, y] = args;
       if (typeof id !== 'number' || typeof x !== 'number' || typeof y !== 'number') throw new Error('无效的便利贴位置');
@@ -42,5 +46,5 @@ export function runBoardOperation(pinboard: Pinboard, operation: BoardOperation,
 }
 
 export function changesBoard(operation: BoardOperation) {
-  return !['list','walls','palette','background','originalPhoto','cutouts','links','copy','rememberTasks'].includes(operation);
+  return !['inbox','list','walls','palette','background','originalPhoto','cutouts','links','copy','rememberTasks'].includes(operation);
 }

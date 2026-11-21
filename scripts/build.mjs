@@ -1,4 +1,6 @@
+import { buildWinShelf } from './build-win-shelf.mjs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
 import { mkdir, copyFile, rm } from 'node:fs/promises';
 
@@ -11,6 +13,7 @@ await Promise.all([
     entryPoints: {
       'portable/launcher': 'src/main/portable-launcher.ts',
       'main/index': 'src/main/index.ts',
+      'preload/shelf': 'src/preload/shelf.ts',
       'preload/index': 'src/preload/index.ts',
       'preload/spike': 'src/preload/spike.ts',
       'core/worker': 'src/core/worker.ts',
@@ -22,7 +25,7 @@ await Promise.all([
     sourcemap: true, loader: { '.sql': 'text' },
   }),
   build({
-    entryPoints: ['src/renderer/index.tsx', 'src/renderer/spike.tsx'], outdir: 'dist/renderer',
+    entryPoints: ['src/renderer/index.tsx', 'src/renderer/spike.tsx', 'src/renderer/shelf.ts'], outdir: 'dist/renderer',
     bundle: true, platform: 'browser', format: 'esm', target: 'chrome140', loader: { '.jpg': 'file', '.png': 'dataurl', '.svg': 'dataurl' },
     jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     sourcemap: true,
@@ -44,6 +47,15 @@ await Promise.all([
   copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),
   copyFile('src/renderer/logo.png', 'dist/renderer/logo.png'),
+  copyFile('src/renderer/shelf.html', 'dist/renderer/shelf.html'),
   copyFile('src/renderer/spike.html', 'dist/renderer/spike.html'),
 ]);
+if (process.platform === 'win32') buildWinShelf();
+if (process.platform === 'darwin') {
+  await mkdir('dist/native', { recursive: true });
+  execFileSync('xcrun', ['clang', '-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-mmacosx-version-min=12.0',
+    '-O2', '-fobjc-arc', '-bundle', '-undefined', 'dynamic_lookup',
+    '-I', path.resolve(path.dirname(process.execPath), '../include/node'), '-framework', 'AppKit',
+    '-framework', 'UniformTypeIdentifiers', 'src/native/shelf-drag.m', '-o', 'dist/native/shelf-drag.node']);
+}
 console.log('Built task core, sandboxed desktop client and separate storage diagnostics.');

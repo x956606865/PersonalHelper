@@ -2,7 +2,7 @@ import { toBlob } from 'html-to-image';
 import { createPinboardClient } from '../client/pinboard-client';
 import type { Bridge } from '../renderer/lib/bridge';
 import type { ViewRect, WallPin } from '../contracts/pinboard';
-import { changeSubscription, request } from './api';
+import { accessCode, changeSubscription, request } from './api';
 
 export { errorText } from '../renderer/lib/error-text';
 
@@ -55,8 +55,13 @@ export const api: WallApi = {
       if (position) { params.set('x',String(position.x)); params.set('y',String(position.y)); }
       return (await request('board/files/'+wallId+'?'+params,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:bytes})).json();
     },
-    async saveFile(id,name) {
-      download(await (await request('board/files/'+id)).blob(), name);
+    async saveFile(id) {
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = '/api/board/files/' + id;
+      const code = document.createElement('input');
+      code.type = 'hidden'; code.name = 'code'; code.value = accessCode();
+      form.append(code); document.body.append(form); form.submit(); form.remove();
       return true;
     },
   },

@@ -4,6 +4,9 @@ export function createPinboardClient(invoke: <T>(operation: keyof typeof pinboar
   subscribe: PinboardClient['subscribe']): PinboardClient {
   return {
     subscribe,
+    inbox: limit => invoke('inbox', limit),
+    placeInbox: (id, wallId, position) => invoke('placeInbox', id, wallId, position),
+    discardInbox: id => invoke('discardInbox', id),
     editCraft: (id, craft) => invoke('editCraft', id, craft),
     reshapeCraft: (id, rect) => invoke('reshapeCraft', id, rect),
     setLinkStyle: link => invoke('setLinkStyle', link),

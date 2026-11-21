@@ -1,11 +1,12 @@
+import path from 'node:path';
 import { ATTACHMENT_MAX_BYTES, attachmentNameSchema } from '../contracts/task-notes';
 import { detectAttachmentMediaType } from '../core/attachment-content';
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { craftSchema, craftRectSchema, photoStyles, drawingPinSchema, wallPaletteSchema, type WallPalette, collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { inboxDestination, type InboxItem, craftSchema, craftRectSchema, photoStyles, drawingPinSchema, wallPaletteSchema, type WallPalette, collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'file_name AS fileName, length(file_bytes) AS fileSize, film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
+const fields = 'file_name AS fileName, COALESCE(source_size, length(file_bytes)) AS fileSize, film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -85,6 +86,9 @@ export class Pinboard {
         }
         if (db.pragma('user_version', { simple: true }) === 15) {
           db.exec("ALTER TABLE wall_task_links ADD COLUMN style TEXT NOT NULL DEFAULT 'curve'; PRAGMA user_version = 16;");
+        }
+        if (db.pragma('user_version', { simple: true }) === 16) {
+          db.exec('ALTER TABLE pins ADD COLUMN source_path TEXT; ALTER TABLE pins ADD COLUMN source_size INTEGER; PRAGMA user_version = 17;');
         }
       })();
       this.database = db;
@@ -197,9 +201,55 @@ export class Pinboard {
     this.db.prepare('DELETE FROM wall_task_links WHERE row_id = ? AND target_id = ?').run(rowId, targetId);
   }
 
+  inbox(limit: unknown) {
+    const count = z.number().int().positive().parse(limit);
+    return this.db.prepare<[number], InboxItem>(`SELECT id, created, substr(text, 1, 240) AS text, preview, file_name AS fileName, COALESCE(source_size, length(file_bytes)) AS fileSize
+      FROM pins WHERE wall_id IS NULL ORDER BY id DESC LIMIT ?`).all(count);
+  }
+
+  placeInbox(id: unknown, wall: unknown, position: unknown) {
+    const pinId = z.number().int().positive().parse(id);
+    const wallId = z.number().int().positive().parse(wall);
+    const {x, y} = z.object({ x: z.number(), y: z.number() }).parse(position);
+    const result = this.db.prepare(`UPDATE pins SET wall_id = ?, x = ?, y = ?,
+      layer = (SELECT COALESCE(MAX(layer), 0) + 1 FROM pins WHERE wall_id = ?)
+      WHERE id = ? AND wall_id IS NULL`).run(wallId, x, y, wallId, pinId);
+    if (!result.changes) throw new Error('这条素材已移出收集箱');
+  }
+
+  addInboxReference(file: string, size: number) {
+    return this.db.transaction(() => {
+      const pin = this.insert(null, null, null, null);
+      this.db.prepare('UPDATE pins SET file_name = ?, source_path = ?, source_size = ? WHERE id = ?')
+        .run(path.basename(file), file, size, pin.id);
+      return pin.id;
+    })();
+  }
+
+  reference(id: number, inboxOnly = false) {
+    return this.db.prepare<[number, number], {name: string; path: string}>(`SELECT file_name AS name, source_path AS path
+      FROM pins WHERE id = ? AND source_path IS NOT NULL AND (? = 0 OR wall_id IS NULL)`).get(id, Number(inboxOnly));
+  }
+
+  inInbox(id: number) {
+    return !!this.db.prepare('SELECT 1 FROM pins WHERE id = ? AND wall_id IS NULL').get(id);
+  }
+
+  inboxFile(id: number) {
+    const row = this.db.prepare<[number], {name: string; bytes: Buffer}>(`SELECT
+      COALESCE(file_name, CASE WHEN png IS NULL THEN '文字-' || id || '.txt' ELSE '图片-' || id || '.png' END) AS name,
+      COALESCE(file_bytes, png, CAST(text AS BLOB)) AS bytes FROM pins WHERE id = ? AND wall_id IS NULL AND source_path IS NULL`).get(id);
+    if (!row) throw new Error('这条素材已移出收集箱');
+    return row;
+  }
+
+  discardInbox(id: unknown) {
+    this.db.prepare('DELETE FROM pins WHERE id = ? AND wall_id IS NULL').run(z.number().int().positive().parse(id));
+  }
+
   addText(text: unknown, wallId: number) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('请输入便利贴文字');
-    return this.insert(wallId, text, null, null);
+    return this.insert(wallId === inboxDestination ? null : wallId, text, null, null);
   }
 
   addPanel(wallId: number, input: unknown): WallPin {
@@ -302,7 +352,7 @@ export class Pinboard {
     return this.insert(wallId, null, data, png, null, 'sticker');
   }
 
-  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print', markStyle: WallPin['markStyle'] = null, collage: Collage | null = null): WallPin {
+  private insert(wallId: number | null, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print', markStyle: WallPin['markStyle'] = null, collage: Collage | null = null): WallPin {
     const created = Date.now();
     const tilt = 1 + Math.floor(Math.random() * 3);
     const angle = Math.random() < 0.5 ? -tilt : tilt;
@@ -319,7 +369,7 @@ export class Pinboard {
     const image = detectAttachmentMediaType(bytes).startsWith('image/') ? nativeImage.createFromBuffer(bytes) : null;
     const preview = image && !image.isEmpty() ? this.thumbnail(image) : null;
     return this.db.transaction(() => {
-      const pin = this.insert(wallId, null, preview, null);
+      const pin = this.insert(wallId === inboxDestination ? null : wallId, null, preview, null);
       this.db.prepare('UPDATE pins SET file_name = ?, file_bytes = ? WHERE id = ?').run(fileName,bytes,pin.id);
       const layer = point ? this.move(pin.id,point.x,point.y) : pin.layer;
       return {...pin, ...point, layer, fileName, fileSize:bytes.length};
@@ -327,7 +377,7 @@ export class Pinboard {
   }
 
   fileContent(id: number) {
-    const row = this.db.prepare<[number],{name:string; bytes:Buffer}>('SELECT file_name AS name, file_bytes AS bytes FROM pins WHERE id = ? AND file_name IS NOT NULL').get(id);
+    const row = this.db.prepare<[number],{name:string; bytes:Buffer}>('SELECT file_name AS name, file_bytes AS bytes FROM pins WHERE id = ? AND file_bytes IS NOT NULL').get(id);
     if (!row) throw new Error('找不到文件');
     return row;
   }
@@ -341,7 +391,7 @@ export class Pinboard {
   addPhoto(wallId: number, bytes: Buffer, type: string) {
     const image = nativeImage.createFromBuffer(bytes);
     if (image.isEmpty()) throw new Error('无法读取剪贴板图片');
-    return this.insert(wallId, null, this.thumbnail(image), type === 'image/png' ? bytes : image.toPNG());
+    return this.insert(wallId === inboxDestination ? null : wallId, null, this.thumbnail(image), type === 'image/png' ? bytes : image.toPNG());
   }
 
   async paste(wallId: number) {

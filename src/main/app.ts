@@ -10,7 +10,7 @@ import { sharedClipboardChannel, sharedClipboardChanged, validHistoryQuery } fro
 import { windowsRelease } from './windows-release';
 import { exportPinboardView } from './pinboard-export';
 import { Pinboard } from './pinboard';
-import { pinboardChannels, wallContentChanged } from '../contracts/pinboard';
+import { inboxDestination, pinboardChannels, wallContentChanged } from '../contracts/pinboard';
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
@@ -43,11 +43,13 @@ import type { ServiceDefinition } from '../contracts/services';
 import { createDockWindow, followPrimaryDisplay } from './dock-window';
 import { dockChannels, dockOperationNames, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
 import type { Tray } from 'electron';
-import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Notification, ipcMain, net, powerMonitor, protocol, session, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { ATTACHMENT_MAX_BYTES } from '../contracts/attachment-limit';
+import { copyFile, mkdir, open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { DragShelf, readDraggedImage } from './drag-shelf';
 import { TaskCore } from './task-core';
 import { taskChannels, taskOperationSchema, unavailable } from '../contracts/task-wire';
 import { taskSmokeChannels, taskSmokeReportSchema, taskSmokePhaseSchema, taskSmokeEnvActionSchema } from '../contracts/task-smoke';
@@ -76,11 +78,13 @@ const userData = directoryArgument ? directoryArgument.slice('--core-user-data='
 if (!path.isAbsolute(userData)) throw new Error('Core user data must be an absolute path.');
 app.setPath('userData', userData);
 
-const windows = new Map<BrowserWindow, 'driver' | 'observer' | 'dock'>();
+const windows = new Map<BrowserWindow, 'driver' | 'observer' | 'dock' | 'shelf'>();
 /** The dock shares `windows` for IPC trust and broadcasts, but must never be what "show reiPanel" brings up. */
-const mainWindows = () => [...windows].filter(([window, role]) => role !== 'dock' && !window.isDestroyed()).map(([window]) => window);
+const mainWindows = () => [...windows].filter(([window, role]) => (role === 'driver' || role === 'observer') && !window.isDestroyed()).map(([window]) => window);
 const htmlPath = path.join(__dirname, '../renderer/index.html');
 const trustedURL = pathToFileURL(htmlPath).href;
+const shelfPath = path.join(__dirname, '../renderer/shelf.html');
+const shelfURL = pathToFileURL(shelfPath).href;
 let core: TaskCore | undefined;
 let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
@@ -89,6 +93,7 @@ let gitHost: GitHost | undefined;
 let projectDirectoryHost: ProjectDirectoryHost | undefined;
 let dockHost: DockHost | undefined;
 let dockWindow: BrowserWindow | undefined;
+let shelf: DragShelf | undefined;
 let closing = false;
 const pinboard = new Pinboard(path.join(userData, 'pinboard.sqlite'));
 let web: LanWeb | undefined;
@@ -99,7 +104,7 @@ let loseNextEnvCommitReply = false;
 function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number): BrowserWindow {
   const window = [...windows.keys()].find((candidate) => candidate.webContents === event.sender);
   if (closing || args.length !== count || !window || event.senderFrame !== window.webContents.mainFrame
-      || event.senderFrame?.url !== trustedURL) throw new Error('Invalid core request.');
+      || event.senderFrame?.url !== (windows.get(window) === 'shelf' ? shelfURL : trustedURL)) throw new Error('Invalid core request.');
   return window;
 }
 
@@ -118,7 +123,7 @@ const quit = new QuitCoordinator({
   },
   confirm: async owned => {
     const focused = BrowserWindow.getFocusedWindow();
-    const parent = (focused && windows.get(focused) !== 'dock' ? focused : undefined) ?? mainWindows().find(window => window.isVisible());
+    const parent = (focused && mainWindows().includes(focused) ? focused : undefined) ?? mainWindows().find(window => window.isVisible());
     const options = { type: 'warning' as const, message: `仍有 ${owned.length} 个由 ${PRODUCT_NAME} 启动的进程在运行`,
       detail: `${describeOwned(owned)}\n\n退出前会停止这些进程。`, buttons: ['停止并退出', '取消'], defaultId: 0, cancelId: 1 };
     const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
@@ -128,6 +133,7 @@ const quit = new QuitCoordinator({
   stopAll: async deadlineMs => { await servicesHost?.runner.stopAll(deadlineMs); },
   close: async () => {
     closing = true;
+    shelf?.close();
     web?.close();
     pinboard.close();
     await sharedClipboard?.close();
@@ -237,7 +243,7 @@ function installSmokeHandlers(): void {
   });
   ipcMain.handle(taskSmokeChannels.report, async (event, ...args: unknown[]) => {
     const role = windows.get(verifySender(event, args, 1))!;
-    if (role === 'dock') throw new Error('Smoke windows only.');
+    if (role === 'dock' || role === 'shelf') throw new Error('Smoke windows only.');
     const report = taskSmokeReportSchema.parse(args[0]);
     if (reports.has(role)) return;
     reports.set(role, report);
@@ -395,6 +401,62 @@ if (!app.requestSingleInstanceLock()) {
       const input = validate(getEnvAppliedSchema, args[0]); if (!input.ok) return input;
       return success(await envApplied.get(input.value.targetId));
     });
+    const announceInbox = () => {
+      web?.boardChanged();
+      for (const [window, role] of windows) if (trusted(window) || role === 'shelf') window.webContents.send(wallContentChanged, 0);
+    };
+    shelf = new DragShelf(shelfPath, shelfURL, window => {
+      windows.set(window, 'shelf');
+      window.once('closed', () => releaseWindow(window));
+    });
+    const syncShelf = () => shelf?.enable(!smokeRun && navigation.get().includes('pinboard'));
+    ipcMain.handle('shelf:gesture', (event, ...args) => {
+      const window = verifySender(event, args, 1);
+      if (windows.get(window) === 'shelf') shelf?.gesture(window, args[0]);
+    });
+    ipcMain.handle('shelf:file', async (event, ...args: unknown[]) => {
+      const [input, name] = args;
+      verifySender(event, args, typeof input === 'string' ? 1 : 2);
+      if (typeof input === 'string') {
+        const source = shelf?.source(input);
+        if (source && pinboard.inInbox(source)) return;
+        const handle = await open(input, 'r');
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile()) throw new Error('请选择文件');
+          if (stat.size > ATTACHMENT_MAX_BYTES) pinboard.addInboxReference(input, stat.size);
+          else pinboard.addFile(inboxDestination, path.basename(input), await handle.readFile(), null);
+        } finally { await handle.close(); }
+      } else if (input instanceof ArrayBuffer) {
+        pinboard.addFile(inboxDestination, name, Buffer.from(input), null);
+      } else throw new Error('文件不可用');
+      announceInbox();
+    });
+    ipcMain.handle('shelf:failed', (event, ...args) => {
+      const window = verifySender(event, args, 1);
+      if (windows.get(window) === 'shelf' && typeof args[0] === 'string') {
+        new Notification({ title: '文件暂存失败', body: args[0] }).show();
+      }
+    });
+    ipcMain.handle('shelf:drag', (event, ...args) => {
+      const window = verifySender(event, args, 1);
+      const id = args[0];
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Error('无效的素材');
+      const reference = pinboard.reference(id, true);
+      if (reference) shelf?.dragReference(window, id, reference.path);
+      else shelf?.drag(window, id, pinboard.inboxFile(id));
+    });
+    ipcMain.handle('shelf:image', async (event, ...args) => {
+      verifySender(event, args, 1);
+      const image = await readDraggedImage(args[0]);
+      pinboard.addFile(inboxDestination, image.name, image.bytes, null);
+      announceInbox();
+    });
+    ipcMain.handle('shelf:source', (event, ...args) => {
+      verifySender(event, args, 1);
+      const id = shelf?.source(args[0]);
+      return id && pinboard.inInbox(id) ? id : null;
+    });
     ipcMain.handle('navigation:get', (event, ...args: unknown[]) => {
       verifySender(event, args, 0);
       return { ok: true, value: navigation.get() };
@@ -402,6 +464,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('navigation:set', (event, ...args: unknown[]) => {
       verifySender(event, args, 2);
       return navigation.set(args[0], args[1], () => {
+        syncShelf();
         for (const window of windows.keys()) if (trusted(window)) window.webContents.send('navigation:changed');
       });
     });
@@ -409,7 +472,7 @@ if (!app.requestSingleInstanceLock()) {
     servicesHost = new ServicesHost({
       request: (operation, input) => core!.request(operation, input),
       isWindowAlive: id => !closing && Boolean(findWindow(id)),
-      anyWindowVisible: () => [...windows.keys()].some(window => !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
+      anyWindowVisible: () => [...windows.keys()].some(window => windows.get(window) !== 'shelf' && !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
       send: (id, channel, payload) => { const window = findWindow(id); if (window && trusted(window)) window.webContents.send(channel, payload); },
       broadcast: (channel, payload) => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload); },
       sessionId: randomUUID(), shell: () => resolveUserShell(), environment: shell => shellEnvironment(process.env, shell),
@@ -601,7 +664,7 @@ if (!app.requestSingleInstanceLock()) {
       } catch (error) { console.error('Shared clipboard initialization failed:',error); }
       try {
         web = new LanWeb(sharedClipboard, pinboard, path.join(userData, 'web-require-code'), id => {
-          for (const window of mainWindows()) if (trusted(window)) window.webContents.send(wallContentChanged, id);
+          for (const [window, role] of windows) if (trusted(window) || role === 'shelf') window.webContents.send(wallContentChanged, id);
         }, (op, input) => {
           switch (op) {
             case 'get': case 'create': case 'setCompleted': case 'schedule.today': case 'projects.list': case 'projects.get':
@@ -654,16 +717,17 @@ if (!app.requestSingleInstanceLock()) {
       if (typeof wallId !== 'number' || !(bytes instanceof ArrayBuffer)) throw new Error('文件不可用');
       const pin = pinboard.addFile(wallId,name,Buffer.from(bytes),position);
       web?.boardChanged();
-      for (const window of mainWindows()) if (trusted(window) && window.webContents !== event.sender) window.webContents.send(wallContentChanged,wallId);
+      for (const window of windows.keys()) if (trusted(window) && window.webContents !== event.sender) window.webContents.send(wallContentChanged,wallId);
       return pin;
     });
     ipcMain.handle(pinboardChannels.saveFile, async (event,...args: unknown[]) => {
       const window = verifySender(event,args,1);
       if (typeof args[0] !== 'number') throw new Error('文件不可用');
-      const file = pinboard.fileContent(args[0]);
+      const file = pinboard.reference(args[0]) ?? pinboard.fileContent(args[0]);
       const save = await dialog.showSaveDialog(window,{title:'另存原文件',defaultPath:file.name,properties:['showOverwriteConfirmation']});
       if (save.canceled || !save.filePath) return false;
-      await writeFile(save.filePath,file.bytes);
+      if ('path' in file) await copyFile(file.path, save.filePath);
+      else await writeFile(save.filePath,file.bytes);
       return true;
     });
     ipcMain.handle(pinboardChannels.exportView, (event, ...args: unknown[]) =>
@@ -672,7 +736,9 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(pinboardChannels[operation], async (event, ...args: unknown[]) => {
         verifySender(event, args, boardArity[operation]);
         const value = await runBoardOperation(pinboard, operation, args);
-        if (changesBoard(operation)) web?.boardChanged();
+        if (operation === 'placeInbox' || operation === 'discardInbox' || (operation === 'paste' && args[0] === inboxDestination) ||
+            (operation === 'addText' && args[1] === inboxDestination)) announceInbox();
+        else if (changesBoard(operation)) web?.boardChanged();
         return value;
       });
     }
@@ -724,6 +790,7 @@ if (!app.requestSingleInstanceLock()) {
     if (smokeRun) installSmokeHandlers();
     await createWindow('driver');
     started = true;
+    syncShelf();
     followPrimaryDisplay(() => dockWindow);
     void dockHost.initialize().catch(error => console.error('Dock initialization failed:', error));
     if (smokeRun) await createWindow('observer');

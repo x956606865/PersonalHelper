@@ -3,7 +3,8 @@ import { boardOperations, changesBoard, runBoardOperation } from './pinboard-ope
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { hostname } from 'node:os';
 import { networks, onSubnet } from './clipboard-lan';
@@ -97,7 +98,18 @@ export class LanWeb {
     // Only the local web UI may issue browser writes, including when the access code is off.
     if (req.headers['sec-fetch-site'] === 'cross-site' ||
         (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) { res.writeHead(403).end(); return; }
-    if (this.code && req.headers.authorization !== 'Bearer ' + this.code) { res.writeHead(401).end(); return; }
+    const file = /^\/api\/board\/files\/(\d+)$/.exec(pathname);
+    const downloadForm = !!file && req.method === 'POST' && req.headers['content-type']?.split(';', 1)[0] === 'application/x-www-form-urlencoded';
+    let authorization = req.headers.authorization;
+    if (downloadForm) {
+      let body = '';
+      for await (const chunk of req) {
+        if (body.length + chunk.length > 256) { res.writeHead(413).end(); return; }
+        body += chunk.toString();
+      }
+      authorization = 'Bearer ' + (new URLSearchParams(body).get('code') ?? '');
+    }
+    if (this.code && authorization !== 'Bearer ' + this.code) { res.writeHead(401).end(); return; }
     const json = (value: unknown) => res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(value));
     if ((pathname.startsWith('/api/history') || pathname.startsWith('/api/clipboard/')) && !this.clipboard) {
       res.writeHead(503).end(); return;
@@ -153,12 +165,23 @@ export class LanWeb {
       res.once('close', () => this.boardStreams.delete(res));
       res.write(': connected\n\n'); return;
     }
-    const file = /^\/api\/board\/files\/(\d+)$/.exec(pathname);
-    if (file && req.method === 'GET') {
+    if (file && (req.method === 'GET' || downloadForm)) {
       try {
+        const ref = this.board.reference(Number(file[1]));
+        if (ref) {
+          const handle = await open(ref.path, 'r');
+          try {
+            const stat = await handle.stat();
+            if (!stat.isFile()) throw new Error('文件已移动');
+            res.writeHead(200, {'Content-Type':'application/octet-stream', 'Content-Length':stat.size,
+              'Content-Disposition':"attachment; filename*=UTF-8''" + encodeURIComponent(ref.name)});
+            await pipeline(handle.createReadStream(), res);
+          } finally { await handle.close(); }
+          return;
+        }
         const {name,bytes} = this.board.fileContent(Number(file[1]));
         res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''" + encodeURIComponent(name)}).end(bytes);
-      } catch { res.writeHead(404).end(); }
+      } catch { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); }
       return;
     }
     if (file && req.method === 'POST' && req.headers['content-type'] === 'application/octet-stream') {

@@ -30,6 +30,7 @@ type WallClipboard = {
 export function PinboardPage({ navigate, clipboard = api.pinboard, initialWallId }: { navigate: Navigate; initialWallId?: number; clipboard?: WallClipboard }) {
   const [walls, setWalls] = useState<Wall[]>([]);
   const [selected, setSelected] = useState(() => initialWallId ?? Number(localStorage.getItem('reipanel.pinboard.active')));
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   async function load() {
@@ -49,7 +50,7 @@ export function PinboardPage({ navigate, clipboard = api.pinboard, initialWallId
     {failed ? <button className="btn btn-secondary" onClick={load}>读取失败，重新读取</button> : <Spinner />}
   </main>;
   return <>
-    <WallPage clipboard={clipboard} navigate={navigate} key={active.id} wallId={active.id} wallName={active.name}>
+    <WallPage inboxOpen={inboxOpen} setInboxOpen={setInboxOpen} clipboard={clipboard} navigate={navigate} key={active.id} wallId={active.id} wallName={active.name}>
       <WallSwitcher walls={walls} active={active} onSelect={select} onCreate={() => setCreating(true)} />
     </WallPage>
     {creating && <NameDialog title="新建便利贴墙" label="墙名称" confirm="创建" onClose={() => setCreating(false)} onSubmit={async name => {
@@ -87,7 +88,7 @@ function WallSwitcher({ walls, active, onSelect, onCreate }: {
   </div>;
 }
 
-function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboard: WallClipboard; wallId: number; wallName: string; navigate: Navigate; children: ReactNode }) {
+function WallPage({ wallId, wallName, children, navigate, clipboard, inboxOpen, setInboxOpen }: { inboxOpen: boolean; setInboxOpen: (open: boolean) => void; clipboard: WallClipboard; wallId: number; wallName: string; navigate: Navigate; children: ReactNode }) {
   const toast = useToast();
   const [craftEditor,setCraftEditor] = useState<{initial:Craft;pin?:WallPin} | null>(null);
   const [palette,setPalette] = useState<WallPalette>(null);
@@ -273,7 +274,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
   const visiblePins = taskFonts ? pins.map(pin => pin.id === taskFonts.id && pin.panel?.type === 'today-tasks'
     ? { ...pin, panel: { ...pin.panel, typography: taskFonts.typography } } : pin) : pins;
   return <main className="page pin-wall" aria-label="便利贴墙">
-    <PinboardCanvas palette={palette} setPalette={setPalette} wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pins={pins} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+    <PinboardCanvas inboxOpen={inboxOpen} setInboxOpen={setInboxOpen} onPlaced={load} palette={palette} setPalette={setPalette} wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pins={pins} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);
