@@ -84,5 +84,5 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
       {!menu.rows.length && <span>无补全项</span>}
     </div>
   </div>;
-  return { popup, notice, onKey, onInput: () => lookup(false), close, activeOption, listId: menu && listId };
+  return { popup, notice, active: updating || !!menu, onKey, onInput: () => lookup(false), close, activeOption, listId: menu && listId };
 }

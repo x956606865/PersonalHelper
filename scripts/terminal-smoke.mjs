@@ -7,7 +7,7 @@ import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
-import { verifyCompletionMenu, verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
+import { verifyCompletionMenu, verifyHistorySuggestion, verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
 import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
 import { verifyTerminalLinks } from './terminal-links-smoke.mjs';
 import { _electron } from 'playwright-core';
@@ -19,8 +19,10 @@ const profile = await mkdtemp(path.join(root, 'profile-'));
 await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['today', 'todo', 'terminal']));
 const shellKeys = process.argv.includes('--editor-shell-keys');
 const completionMenu = process.argv.includes('--completion-menu');
-const userShell = (shellKeys || completionMenu) && process.argv.includes('--user-zsh');
-await writeFile(path.join(profile, '.zshrc'), (shellKeys || completionMenu) ? [
+const historySuggestion = process.argv.includes('--history-suggestion');
+const editorFixture = shellKeys || completionMenu || historySuggestion;
+const userShell = editorFixture && process.argv.includes('--user-zsh');
+await writeFile(path.join(profile, '.zshrc'), editorFixture ? [
   "PROMPT='%1~ %# '", 'HISTFILE=$ZDOTDIR/history', 'HISTSIZE=1000', 'SAVEHIST=1000',
   'autoload -Uz compinit', 'compinit -D', "zstyle ':completion:*' menu select",
   'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
@@ -37,7 +39,7 @@ const executablePath = packaged
   : (await import('electron')).default;
 const app = await _electron.launch({
   executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
-  env: { ...process.env, ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...((shellKeys || completionMenu) && { REI_EDITOR_FIXTURE: profile }) },
+  env: { ...process.env, ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(editorFixture && { REI_EDITOR_FIXTURE: profile }) },
 });
 const page = await app.firstWindow();
 async function verifyTerminal() {
@@ -189,6 +191,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (historySuggestion) await verifyHistorySuggestion(page, profile);
   else if (completionMenu) await verifyCompletionMenu(page, profile);
   else if (shellKeys) await verifyEditorShellKeys(page, profile, userShell);
   else if (process.argv.includes('--editor')) await verifyTerminalEditor(app, page, profile);

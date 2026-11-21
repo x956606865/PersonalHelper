@@ -188,8 +188,15 @@
 .entry-directory svg, .entry-line > svg { flex: none; }
 .entry-line { align-items: flex-start; }
 .entry-line > svg { margin-top: 3px; color: var(--primary); }
+.entry-draft { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.55; }
+.entry-draft > * { grid-area: 1 / 1; }
+.entry-suggestion {
+  min-width: 0; min-height: 0; max-height: 7lh; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
+  color: transparent; pointer-events: none; user-select: none;
+}
+.entry-suggestion-suffix { color: var(--muted-foreground); }
 .entry-line textarea {
-  flex: 1; min-width: 0; field-sizing: content; resize: none; min-height: 23px; max-height: 7lh;
+  z-index: 0; min-width: 0; field-sizing: content; resize: none; min-height: 23px; max-height: 7lh;
   padding: 0; border: 0; outline: 0; background: transparent; color: var(--foreground); line-height: 1.55;
 }
 .entry-actions { align-self: flex-end; flex: none; color: var(--muted-foreground); font-size: 11px; }

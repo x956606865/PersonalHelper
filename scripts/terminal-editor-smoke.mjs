@@ -209,17 +209,13 @@ export async function verifyEditorShellKeys(page, profile, userShell) {
   console.log('Packaged editor shell keys passed: mid-line Unicode path, editing, programmed completion list, saved and live history, Escape selection restore and Enter-only execution.', profile);
 }
 
-export async function verifyCompletionMenu(page, profile) {
+async function prepareBranchFixture(page, profile) {
   const keyboard = page.keyboard;
   const pane = page.locator('.terminal-pane[data-focused=true]:visible');
   const editor = pane.getByRole('textbox', {name:'命令编辑器'});
-  const list = pane.getByRole('listbox', {name:'补全候选'});
-  const options = list.getByRole('option');
   const branches = ['feat-api-docs','feat-api-tests','feat-cli-docs','feat-cli-tests','feat-ui'];
   const head = async () => (await readFile(path.join(profile,'branches/.git/HEAD'),'utf8')).trim();
-  const selected = () => list.getByRole('option', {selected:true}).innerText();
   const focused = () => editor.evaluate(el => el === document.activeElement);
-  const caret = () => editor.evaluate(el => [el.selectionStart,el.selectionEnd]);
   const run = async command => {
     const previous = await editor.elementHandle();
     await keyboard.type(command); await keyboard.press('Enter');
@@ -235,6 +231,15 @@ export async function verifyCompletionMenu(page, profile) {
   await run('git -c user.name=Tester -c user.email=test@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init');
   await run('for name in ' + branches.join(' ') + '; do git branch "$name"; done');
   await run('git branch --list');
+  return { keyboard, pane, editor, run, head, focused, branches };
+}
+
+export async function verifyCompletionMenu(page, profile) {
+  const { keyboard, pane, editor, head, focused, branches } = await prepareBranchFixture(page, profile);
+  const list = pane.getByRole('listbox', {name:'补全候选'});
+  const options = list.getByRole('option');
+  const selected = () => list.getByRole('option', {selected:true}).innerText();
+  const caret = () => editor.evaluate(el => [el.selectionStart,el.selectionEnd]);
   const main = 'ref: refs/heads/main';
   assert.equal(await head(), main);
 
@@ -284,4 +289,63 @@ export async function verifyCompletionMenu(page, profile) {
   await pane.locator('.xterm-rows > div').filter({hasText:/^feat-api-tests\s*$/}).waitFor();
   assert.equal(await head(),'ref: refs/heads/feat-api-tests');
   console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
+}
+
+export async function verifyHistorySuggestion(page, profile) {
+  const { keyboard, pane, editor, run, head } = await prepareBranchFixture(page, profile);
+  const suffix = pane.locator('.entry-suggestion-suffix');
+  const main = 'ref: refs/heads/main';
+  const feature = 'ref: refs/heads/feat-api-tests';
+  const command = 'git switch feat-api-tests';
+  const prefix = 'git sw';
+  const suggested = async draft => {
+    await suffix.waitFor();
+    assert.equal(await editor.inputValue(), draft);
+    assert.equal(await suffix.textContent(), command.slice(draft.length));
+  };
+  const clearDraft = async () => { await keyboard.press('Meta+a'); await keyboard.press('Backspace'); };
+  await run(command);
+  assert.equal(await head(), feature);
+  await run('git checkout main');
+  assert.equal(await head(), main);
+  await keyboard.type(prefix);
+  await suggested(prefix);
+  await page.screenshot({path:path.join(profile,'inline-history-suggestion.png')});
+  await keyboard.press('Escape');
+  await suffix.waitFor({state:'detached'});
+  assert.equal(await editor.inputValue(), prefix);
+  assert.deepEqual(await editor.evaluate(el => [el.selectionStart,el.selectionEnd]), [prefix.length,prefix.length]);
+
+  await clearDraft(); await keyboard.type('git switch feat-');
+  await suggested('git switch feat-');
+  await keyboard.press('Tab');
+  const candidates = pane.getByRole('listbox',{name:'补全候选'});
+  await candidates.getByRole('option',{name:'feat-api-tests',exact:true}).waitFor();
+  assert.equal(await candidates.getByRole('option').count(),5);
+  assert.equal(await suffix.count(),0);
+  await keyboard.press('Escape');
+  assert.equal(await editor.inputValue(), 'git switch feat-');
+
+  await clearDraft(); await keyboard.type(prefix);
+  await suggested(prefix);
+  await keyboard.press('ArrowLeft');
+  await suffix.waitFor({state:'detached'});
+  await keyboard.press('ArrowRight');
+  await suggested(prefix);
+  await keyboard.press('ArrowRight');
+  assert.equal(await editor.inputValue(), command);
+  await keyboard.type(' --quiet');
+  assert.equal(await editor.inputValue(),command + ' --quiet');
+  assert.equal(await head(),main);
+  await page.screenshot({path:path.join(profile,'inline-history-accepted.png')});
+  await run('');
+  assert.equal(await head(),feature);
+
+  await run('print accepted >> suggestion-result');
+  await keyboard.type('print accepted');
+  await suffix.waitFor();
+  assert.equal(await suffix.textContent(),' >> suggestion-result');
+  await run('');
+  assert.equal(await readFile(path.join(profile,'branches/suggestion-result'),'utf8'),'accepted\n');
+  console.log('Inline history passed: exact prefix, Escape keeps draft and caret, Tab opens five shell candidates, mid-line Right moves, end-of-line Right accepts, HEAD changes only on Enter, unaccepted redirect never ran.',profile);
 }

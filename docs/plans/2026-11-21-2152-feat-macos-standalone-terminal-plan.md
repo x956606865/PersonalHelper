@@ -242,3 +242,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 再次打开列表，输入 `api`，按 ↓ 选中 `feat-api-tests`，Tab 填入。光标紧随分支名，右侧的 `&& git branch --show-current` 完整保留。在光标处追加 ` --quiet`，此时直接读取临时仓库的 `.git/HEAD` 仍为 `refs/heads/main`。按回车后，HEAD 指向 `refs/heads/feat-api-tests`，终端也输出了该分支名。[填入之后、执行之前的草稿](assets/macos-terminal/branch-completion-draft.png)
 
 复测命令为 `npm run test:terminal:packaged -- --completion-menu`，加 `--user-zsh` 载入本机已有的 zsh 配置和主题，同一组断言通过。另用 `--editor-shell-keys` 验证了单个带空格的中文文件名直接填入、205 个候选中跨页选到最后一项，以及 Ctrl+R 搜索和取消。
+
+### 打包版日用验收 · 行内历史建议（2026-11-22）
+
+在临时 Git 仓库执行 `git switch feat-api-tests`，再用 `git checkout main` 切回主分支。这样历史中最近一条以 `git sw` 开头的命令仍是切到功能分支的那条。键入 `git sw`，底部编辑器在光标后用灰字提示 `itch feat-api-tests`，实际草稿值为 `git sw`。按 Esc 后灰字消失，草稿与光标位置都保留。[灰字建议与原草稿](assets/macos-terminal/inline-history-suggestion.png)
+
+重新输入前缀，按 ← 离开末尾时建议消失，按 → 移回末尾后再次显示。再按 → 接受整条命令，在同一行追加 ` --quiet`。此时读取临时仓库的 `.git/HEAD` 仍指向 `refs/heads/main`；回车后才指向 `refs/heads/feat-api-tests`。[接受并继续编辑，尚未执行](assets/macos-terminal/inline-history-accepted.png)
+
+输入 `git switch feat-` 出现历史建议时按 Tab，底部正常列出当前 zsh 给出的五个分支。另用带追加重定向的历史命令验证直接回车的行为：只输入 `print accepted`，看见灰字 ` >> suggestion-result` 后直接回车，结果文件仍只有原来的一行。
+
+复测命令为 `npm run test:terminal:packaged -- --history-suggestion`，加 `--user-zsh` 后在本机现有配置和主题下重复上述操作，两组均通过。同一打包版的 `--editor-shell-keys` 和 `--editor` 也通过。

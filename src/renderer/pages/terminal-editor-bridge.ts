@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { Terminal } from '@xterm/xterm';
 
 interface EditorReply {
@@ -27,9 +27,9 @@ export function useEditorRequest(term: Terminal) {
     });
     return () => { pending.current = undefined; handler.dispose(); };
   }, [term]);
-  return (action: 'c' | 'h', text: string, cursor: number, accept: (reply: EditorReply) => void, offset = 0) => {
+  return useCallback((action: 'c' | 'h' | 's', text: string, cursor: number, accept: (reply: EditorReply) => void, offset = 0) => {
     const id = ++sequence;
     pending.current = { id, accept };
     term.input(`\x1b[9272~${id}:${action}:${cursor}:${offset}:${encodeURIComponent(text)};`, false);
-  };
+  }, [term]);
 }

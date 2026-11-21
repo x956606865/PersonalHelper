@@ -62,12 +62,17 @@ if [[ -o interactive ]]; then
       done
       BUFFER=$saved
       CURSOR=$saved_cursor
-    elif [[ $action == h ]]; then
+    elif [[ $action == h || $action == s ]]; then
       zmodload zsh/parameter
       local needle=${(L)value}
       local -A seen
       for event in ${(Onk)history}; do
         entry=${history[$event]}
+        if [[ $action == s ]]; then
+          [[ $entry == "$value"?* ]] || continue
+          rows=("$entry")
+          break
+        fi
         [[ -n $entry && ${(L)entry} == *"${needle}"* && -z ${seen[$entry]} ]] || continue
         seen[$entry]=1
         rows+=("$entry")

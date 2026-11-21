@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { useEditorRequest } from './terminal-editor-bridge';
 import { useTerminalCompletion } from './terminal-completion';
+import { useHistorySuggestion } from './terminal-history-suggestion';
 import { Icon } from '../components/icon';
 
 export function TerminalCommandEditor({ term, input, directory, fontFamily, fontSize, submit, transfer, recent }: {
@@ -19,6 +20,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
   const request = useEditorRequest(term);
   const completion = useTerminalCompletion(input, request);
   const [query, setQuery] = useState<string>();
+  const suggestion = useHistorySuggestion(input, request, completion.active || query !== undefined);
   const [matches, setMatches] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -75,52 +77,60 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
       </div>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
-        <textarea ref={input} aria-label="命令编辑器" rows={1} spellCheck={false}
-          autoCapitalize="off" autoCorrect="off" placeholder="输入命令" style={{fontFamily, fontSize}}
-          aria-autocomplete="list" aria-controls={completion.listId} aria-activedescendant={completion.activeOption}
-          onBlur={completion.close} onPointerDown={completion.close}
-          onInput={() => { historyIndex.current = undefined; completion.onInput(); }}
-          onFocus={() => { if (query !== undefined) setQuery(undefined); }}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            const field = event.currentTarget;
-            if (completion.onKey(event)) { historyIndex.current = undefined; return; }
-            if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {
-              event.preventDefault();
-              returnSelection.current = [field.selectionStart, field.selectionEnd];
-              findHistory(''); return;
-            }
-            if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey) {
-              event.preventDefault(); execute(); return;
-            }
-            const backward = event.key === 'ArrowUp';
-            if (!event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey &&
-                (backward || event.key === 'ArrowDown') && field.selectionStart === field.selectionEnd &&
-                !(backward ? field.value.slice(0, field.selectionStart) : field.value.slice(field.selectionEnd)).includes('\n')) {
-              if (backward && !recent.length) {
+        <div className="entry-draft" style={{fontFamily, fontSize}}>
+          {suggestion.preview}
+          <textarea ref={input} aria-label="命令编辑器" rows={1} spellCheck={false}
+            autoCapitalize="off" autoCorrect="off" placeholder="输入命令"
+            aria-autocomplete="both" aria-controls={completion.listId} aria-activedescendant={completion.activeOption}
+            onBlur={() => { completion.close(); suggestion.blur(); }} onPointerDown={completion.close}
+            onInput={() => { historyIndex.current = undefined; completion.onInput(); suggestion.refresh(); }}
+            onSelect={suggestion.refresh} onScroll={suggestion.syncScroll}
+            onCompositionStart={() => suggestion.compose(true)} onCompositionEnd={() => suggestion.compose(false)}
+            onFocus={() => { if (query !== undefined) setQuery(undefined); suggestion.refresh(); }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              const field = event.currentTarget;
+              const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+              if (event.key === 'Tab' || event.key === 'Escape') suggestion.dismiss();
+              if (plain && event.key === 'ArrowRight' && suggestion.accept()) { event.preventDefault(); return; }
+              if (completion.onKey(event)) { historyIndex.current = undefined; return; }
+              if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {
                 event.preventDefault();
-                transfer(field.value, Array.from(field.value.slice(field.selectionEnd)).length, '\x1b[A');
-                return;
+                returnSelection.current = [field.selectionStart, field.selectionEnd];
+                findHistory(''); return;
               }
-              const at = historyIndex.current ?? recent.length;
-              const next = at + (backward ? -1 : 1);
-              if (next >= 0 && next <= recent.length) {
-                if (historyIndex.current === undefined) savedDraft.current = field.value;
-                field.value = recent[next] ?? savedDraft.current;
-                historyIndex.current = next;
-                field.setSelectionRange(field.value.length, field.value.length);
-                event.preventDefault(); return;
+              if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey) {
+                event.preventDefault(); execute(); return;
               }
-            }
-            let key: string | undefined;
-            if (event.ctrlKey && !event.metaKey && ['c', 'd', 'z', 'l'].includes(event.key)) {
-              key = String.fromCharCode(event.key.charCodeAt(0) - 96);
-            }
-            if (key !== undefined) {
-              event.preventDefault();
-              transfer(field.value, Array.from(field.value.slice(field.selectionEnd)).length, key);
-            }
-          }} />
+              const backward = event.key === 'ArrowUp';
+              if (!event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey &&
+                  (backward || event.key === 'ArrowDown') && field.selectionStart === field.selectionEnd &&
+                  !(backward ? field.value.slice(0, field.selectionStart) : field.value.slice(field.selectionEnd)).includes('\n')) {
+                if (backward && !recent.length) {
+                  event.preventDefault();
+                  transfer(field.value, Array.from(field.value.slice(field.selectionEnd)).length, '\x1b[A');
+                  return;
+                }
+                const at = historyIndex.current ?? recent.length;
+                const next = at + (backward ? -1 : 1);
+                if (next >= 0 && next <= recent.length) {
+                  if (historyIndex.current === undefined) savedDraft.current = field.value;
+                  field.value = recent[next] ?? savedDraft.current;
+                  historyIndex.current = next;
+                  field.setSelectionRange(field.value.length, field.value.length);
+                  event.preventDefault(); return;
+                }
+              }
+              let key: string | undefined;
+              if (event.ctrlKey && !event.metaKey && ['c', 'd', 'z', 'l'].includes(event.key)) {
+                key = String.fromCharCode(event.key.charCodeAt(0) - 96);
+              }
+              if (key !== undefined) {
+                event.preventDefault();
+                transfer(field.value, Array.from(field.value.slice(field.selectionEnd)).length, key);
+              }
+            }} />
+        </div>
         <div className="entry-actions">
           <span title="Shift + Return">⇧↵ 换行</span>
           <button type="button" aria-label="执行命令" title="执行命令（↵）" onClick={event => { event.stopPropagation(); execute(); }}>↵</button>
