@@ -102,26 +102,59 @@ export function WallPopover({ x, y, label, close, editing, trigger, children, se
   x: number; y: number; label: string; close: () => void; editing?: PinAdjustment | null; trigger?: HTMLElement | null; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [page,setPage] = useState<string | null>(null);
-  const section = sections?.find(item=>item.label===page);
-  const returnFocus = useRef<string | null>(null);
-  function back() {
-    returnFocus.current=page;
-    setPage(null);
+  const child = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLButtonElement | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const focusChild = useRef(false);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const section = !editing && sections?.find(item => item.label === folder);
+
+  function openFolder(button: HTMLButtonElement, focus: boolean) {
+    window.clearTimeout(closeTimer.current);
+    anchor.current = button;
+    if (button.dataset.folder === folder && focus) child.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
+    focusChild.current = focus;
+    setFolder(button.dataset.folder!);
   }
+  function closeFolder() {
+    window.clearTimeout(closeTimer.current);
+    setFolder(null);
+    anchor.current?.focus({ preventScroll: true });
+  }
+  const clamp = (position: number, extent: number, viewport: number) => Math.max(4, Math.min(position, viewport - extent - 4));
   useLayoutEffect(() => {
     const menu = ref.current!;
     menu.showPopover();
-    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + 'px';
-    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + 'px';
-    if (editing) { menu.querySelector('input')?.select(); }
-    else {
-      const previous = Array.from(menu.querySelectorAll<HTMLButtonElement>('[data-folder]')).find(button=>button.dataset.folder===returnFocus.current);
-      const first = menu.querySelector<HTMLButtonElement>('button:enabled:not([data-back])');
-      (previous ?? first)?.focus({preventScroll:true});
-      returnFocus.current=null;
+    function position() {
+      menu.style.left = clamp(x, menu.offsetWidth, window.innerWidth) + 'px';
+      menu.style.top = clamp(y, menu.offsetHeight, window.innerHeight) + 'px';
     }
-  }, [x, y, editing, page]);
+    position();
+    if (editing) menu.querySelector('input')?.select();
+    else menu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
+    window.addEventListener('resize', position);
+    return () => window.removeEventListener('resize', position);
+  }, [x, y, editing]);
+
+  useLayoutEffect(() => {
+    const menu = child.current, button = anchor.current, parent = ref.current;
+    if (!menu || !button || !parent) return;
+    menu.showPopover();
+    function position() {
+      const rect = parent!.getBoundingClientRect(), row = button!.getBoundingClientRect();
+      const right = rect.right - 1, left = rect.left - menu!.offsetWidth + 1;
+      menu!.style.left = clamp(right + menu!.offsetWidth <= window.innerWidth - 4 ? right : left, menu!.offsetWidth, window.innerWidth) + 'px';
+      menu!.style.top = clamp(row.top - 4, menu!.offsetHeight, window.innerHeight) + 'px';
+    }
+    position();
+    if (focusChild.current) menu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
+    window.addEventListener('resize', position);
+    parent.addEventListener('scroll', position);
+    return () => {
+      window.removeEventListener('resize', position);
+      parent.removeEventListener('scroll', position);
+    };
+  }, [folder, editing]);
 
   useEffect(() => {
     function outside(event: PointerEvent) {
@@ -130,36 +163,49 @@ export function WallPopover({ x, y, label, close, editing, trigger, children, se
     document.addEventListener('pointerdown', outside, true);
     window.addEventListener('blur', close);
     return () => {
+      window.clearTimeout(closeTimer.current);
       document.removeEventListener('pointerdown', outside, true);
       window.removeEventListener('blur', close);
     };
   }, [close, trigger]);
 
-  return <div ref={ref} popover="manual" className="photo-menu" role={editing ? 'dialog' : 'menu'} aria-label={section && !editing ? section.label : label}
+  return <div ref={ref} popover="manual" className="photo-menu" role={editing ? 'dialog' : 'menu'} aria-label={label}
+    onPointerOver={event => {
+      if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button');
+      if (!button || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
+      window.clearTimeout(closeTimer.current);
+      if (child.current?.contains(button)) return;
+      if (button.dataset.folder) openFolder(button, false);
+      else if (folder) closeTimer.current = window.setTimeout(() => setFolder(null), 180);
+    }}
     onKeyDown={event => {
-      if (!editing && section && (event.key==='ArrowLeft' || event.key==='Escape')) {
-        event.preventDefault(); event.stopPropagation(); back(); return;
+      if (section && (event.key === 'ArrowLeft' || event.key === 'Escape')) {
+        event.preventDefault(); event.stopPropagation(); closeFolder(); return;
       }
-      if (event.key==='ArrowRight' && event.target instanceof HTMLButtonElement && event.target.dataset.folder) {
-        event.preventDefault(); setPage(event.target.dataset.folder); return;
+      if (event.key === 'ArrowRight' && event.target instanceof HTMLButtonElement && event.target.dataset.folder) {
+        event.preventDefault(); openFolder(event.target, true); return;
       }
       if (event.key === 'Escape' || (!editing && event.key === 'Tab')) { event.stopPropagation(); trigger?.focus(); close(); return; }
-      if (editing) return;
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+      if (editing || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+      const menu = (event.target as HTMLElement).closest('[role="menu"]');
+      const buttons = [...menu!.querySelectorAll<HTMLButtonElement>('button:enabled')].filter(b => b.closest('[role="menu"]') === menu);
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-      }
+      event.preventDefault();
+      const next = buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length];
+      if (menu === ref.current && next !== anchor.current) setFolder(null);
+      next?.focus();
     }}>
-    {editing ? children : section ? <>
-      <button type="button" role="menuitem" data-back="" className="wall-menu-back" aria-label={'返回'+label} onClick={back}><Icon name="chevronLeft" size={14}/>{section.label}</button>
-      <hr/>{section.items}
-    </> : <>
-      {children}
-      {!!sections?.length && <div className="wall-menu-group">{sections.map(item=><button type="button" role="menuitem" key={item.label} aria-haspopup="menu" data-folder={item.label}
-        onClick={()=>setPage(item.label)}><Icon name={item.icon} size={14}/>{item.label}<Icon className="wall-menu-chevron" name="chevronRight" size={12}/></button>)}</div>}
+    {children}
+    {!editing && <>
+      {!!sections?.length && <div className="wall-menu-group">{sections.map(item =>
+        <button type="button" role="menuitem" key={item.label} aria-haspopup="menu" aria-expanded={folder === item.label} data-folder={item.label}
+          onClick={event => openFolder(event.currentTarget, true)}>
+          <Icon name={item.icon} size={14}/>{item.label}<Icon className="wall-menu-chevron" name="chevronRight" size={12}/>
+        </button>)}</div>}
       {footer}
+      {section && <div ref={child} className="photo-menu wall-submenu" popover="manual" role="menu" aria-label={section.label}
+        onPointerEnter={() => window.clearTimeout(closeTimer.current)}>{section.items}</div>}
     </>}
   </div>;
 }
