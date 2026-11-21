@@ -9,6 +9,7 @@ await mkdir('dist/third-party', { recursive: true });
 await Promise.all([
   build({
     entryPoints: {
+      'portable/launcher': 'src/main/portable-launcher.ts',
       'main/index': 'src/main/index.ts',
       'preload/index': 'src/preload/index.ts',
       'preload/spike': 'src/preload/spike.ts',

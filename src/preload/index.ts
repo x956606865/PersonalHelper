@@ -71,6 +71,10 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks',
+  portableUpdate: {
+    version: () => ipcRenderer.invoke('portable-update:version'),
+    chooseFile: () => ipcRenderer.invoke('portable-update:choose'),
+  },
   navigation: {
     get: () => ipcRenderer.invoke('navigation:get'),
     set: (page, enabled) => ipcRenderer.invoke('navigation:set', page, enabled),

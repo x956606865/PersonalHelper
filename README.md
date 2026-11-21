@@ -60,6 +60,15 @@ npm run test:desktop:packaged
 
 在 macOS 或 Windows x64 上运行 `npm run package:win64` 可生成 Windows x64 便携包 `out/reiPanel-<版本>-win32-x64.zip`。解压整个 ZIP 后运行其中的 `reiPanel.exe`。
 
+**给朋友发送离线升级包（Windows x64）**
+
+1. 首次分享运行 `npm run package:win64`，发送完整 ZIP。朋友将其解压到可写目录并运行 `reiPanel.exe`。从 0.0.18 起，便携版设置提供「从文件更新」。
+2. 每次发布先提升 `package.json` 和锁文件中的版本，例如 `npm version patch --no-git-tag-version`。运行 `npm run package:win64:update`，把 `out/reiPanel-<版本>-win64.reiupdate` 发给朋友。这个文件包含完整的应用代码与资源，可以跨过中间版本。
+3. 朋友在「设置 → 应用更新 → 从文件更新」选择文件，确认目标版本后点「重启并更新」。更新沿用原来的本地数据。Electron 或 SQLite 原生依赖变更时，重新发送完整 ZIP，并解压到新目录。
+
+第一次打完整包时自动生成 Ed25519 发布私钥。请单独备份 `.local-data/release/portable-ed25519.pem`，仅自己保管。换机器打包时恢复该文件，或用 `REIPANEL_UPDATE_KEY` 指向备份私钥。已分发的便携版只接受原发布密钥签名的升级包。
+
+
 macOS 的 `npm run package` 产物为 `out/Rei 工作台-darwin-arm64/Rei 工作台.app`（arm64），开发版与打包版的双窗口、重启验证结果见 [Git 交付报告](docs/engineering/git-core.md)；Finder 手动观察记录属于上一版 0.0.2。真实桌面测试使用项目内独立目录，通过两个窗口、两次完整进程启动检查任务和事件，不向正常应用库写入测试任务。本机 arm64 已验证，其他架构与签名分发尚未验证。
 
 `npm run example:tasks`、`npm run example:organization` 与 `npm run example:subtasks`、`npm run example:recurrence`、`npm run example:notes`、`npm run example:projects`、`npm run example:calendar`、`npm run example:schedule`、`npm run example:holidays`、`npm run example:calendar-recurrence`、`npm run example:calendar-rescheduling`、`npm run example:today-ordering`、`npm run example:env`、`npm run example:services`、`npm run example:releases`、`npm run example:git` 运行内存 Mock 示例；`npm run example:tools` 运行开发工具示例。打包优先复用项目缓存中匹配固定版本的 Electron ZIP，缺少缓存时再下载。`npm run test:smoke` 和 `npm run test:packaged` 保留原先的 8 项存储诊断回归，使用当前开发版／打包版的诊断模式。

@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { portableLayout } from './portable-layout';
+import { preparePortableUpdate } from './portable-update';
 import { openNavigationSettings } from './navigation-settings';
 import { boardArity, boardOperations, changesBoard, runBoardOperation } from './pinboard-operations';
 import { lanWebChannel } from '../contracts/lan-web';
@@ -100,6 +103,7 @@ function verifySender(event: IpcMainInvokeEvent, args: unknown[], count: number)
   return window;
 }
 
+let activateUpdate: (() => void) | undefined;
 let tray: Tray | undefined;
 const quit = new QuitCoordinator({
   owned: async () => {
@@ -139,7 +143,19 @@ const quit = new QuitCoordinator({
     if (core && !await core.close()) exitCode = 1;
     return exitCode;
   },
-  exit: code => app.exit(code),
+  exit: code => {
+    if (activateUpdate && code === 0) {
+      try {
+        activateUpdate();
+        app.relaunch();
+      } catch (error) {
+        dialog.showErrorBox('离线更新未完成', String(error));
+      }
+    } else if (activateUpdate) {
+      dialog.showErrorBox('离线更新未完成', '应用未能正常关闭，仍保留当前版本。');
+    }
+    app.exit(code);
+  },
 });
 app.on('before-quit', (event) => {
   event.preventDefault();
@@ -252,6 +268,38 @@ if (!app.requestSingleInstanceLock()) {
     if (!app.isPackaged && !smokeRun) app.dock?.setIcon(path.join(app.getAppPath(), 'build', 'icon.png'));
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
+    const appRoot = app.getAppPath();
+    const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));
+    let choosingUpdate = false;
+    ipcMain.handle('portable-update:version', (event, ...args: unknown[]) => {
+      verifySender(event, args, 0);
+      return portable ? portableLayout(appRoot).version : null;
+    });
+    ipcMain.handle('portable-update:choose', async (event, ...args: unknown[]) => {
+      const window = verifySender(event, args, 0);
+      if (!portable || windows.get(window) === 'dock') throw new Error('仅支持 Windows x64 便携版。');
+      if (choosingUpdate) return success(null);
+      choosingUpdate = true;
+      try {
+        const { filePaths, canceled } = await dialog.showOpenDialog(window, { title: '从文件更新', properties: ['openFile'],
+          filters: [{ name: 'Rei 工作台离线升级包', extensions: ['reiupdate'] }] });
+        if (canceled || !filePaths[0]) return success(null);
+        const update = await preparePortableUpdate(appRoot, filePaths[0]);
+        const answer = await dialog.showMessageBox(window, { type: 'question', message: `重启并更新到 ${update.version}？`,
+          buttons: ['重启并更新', '取消'], defaultId: 0, cancelId: 1 });
+        if (answer.response === 0) {
+          activateUpdate = update.activate;
+          await quit.request();
+        }
+        return success(null);
+      } catch (error) {
+        return { ok: false, error: { code: 'FILE_OPERATION_FAILED', writeOutcome: 'not_committed',
+          message: error instanceof Error ? error.message : String(error) } };
+      } finally {
+        activateUpdate = undefined;
+        choosingUpdate = false;
+      }
+    });
     const smokeSource = path.join(userData, 'smoke-fixtures', 'image.png');
     if (smokeRun === 1) {
       await mkdir(path.dirname(smokeSource), { recursive: true });
@@ -401,7 +449,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     // Electron's docs pass an event whose preventDefault() delays shutdown; its typings omit the parameter.
     powerMonitor.on('shutdown', ((event?: Electron.Event) => {
-      event?.preventDefault(); quit.markSystemShutdown(); app.quit();
+      event?.preventDefault(); activateUpdate = undefined; quit.markSystemShutdown(); app.quit();
     }) as () => void);
     // A6: a sleeping Mac may cross midnight; the Worker's minute check would also catch it, this is just sooner.
     powerMonitor.on('resume', () => { if (core && !closing) void core.request('releases.checkDay', {}); });

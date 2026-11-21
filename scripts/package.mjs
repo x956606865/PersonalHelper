@@ -4,6 +4,13 @@ import { access, mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { configurePortableBase, packagePortableUpdate } from './portable-package.mjs';
+
+if (process.argv.includes('--win64-update')) {
+  await packagePortableUpdate();
+  process.exit(0);
+}
+
 const win64 = process.argv.includes('--win64');
 const platform = win64 ? 'win32' : 'darwin';
 const arch = win64 ? 'x64' : process.arch;
@@ -40,6 +47,7 @@ const paths = await packager({
   appVersion: pkg.version, electronVersion: pkg.devDependencies.electron,
   platform, arch,
   // Keep the complete native package on disk, including its Node-API prebuild.
+  afterCopy: win64 ? [configurePortableBase] : undefined,
   asar: { unpackDir: 'node_modules/better-sqlite3' },
   ignore: win64 ? [/^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [/^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
     /^\/(?:README\.md|tsconfig\.json|\.npmrc|\.gitignore|package-lock\.json)$/],

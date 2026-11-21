@@ -115,6 +115,8 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
   const [managing, setManaging] = useState(false);
   // The manager replaces the settings dialog so only one dialog handles Esc at a time.
   const [importing, setImporting] = useState(false);
+  const [portableVersion, setPortableVersion] = useState<string | null>(null);
+  useEffect(() => { void api.portableUpdate.version().then(setPortableVersion); }, []);
   if (managing) return <ReleaseManager onClose={() => setManaging(false)} />;
   if (importing) return <DidaImportManager onClose={() => setImporting(false)} />;
   return <Dialog title="设置" onClose={onClose} footer={<button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>}>
@@ -137,6 +139,13 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
       </div>
       {enabled.length === 1 && <span className="caption muted">至少保留一个功能</span>}
     </div>
+    {portableVersion && <div className="field">
+      <span className="field-label">应用更新 <span className="caption muted">v{portableVersion}</span></span>
+      <div><button type="button" className="btn btn-sm btn-secondary" disabled={pending.offlineUpdate}
+        onClick={() => void run('offlineUpdate', () => api.portableUpdate.chooseFile())}>
+        {pending.offlineUpdate ? <Spinner /> : <Icon name="folder" size={14} />}从文件更新
+      </button></div>
+    </div>}
     <LanWebSettings />
     <div className="field">
       <span className="field-label">env 同名变量</span>

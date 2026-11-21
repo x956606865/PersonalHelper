@@ -1,7 +1,7 @@
 {
   "name": "reipanel",
   "productName": "Rei 工作台",
-  "version": "0.0.17",
+  "version": "0.0.18",
   "private": true,
   "description": "Local macOS workspace with a typed Electron task core",
   "main": "dist/main/index.cjs",
@@ -20,6 +20,7 @@
     "test:smoke": "npm run build && node scripts/smoke.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "package:win64": "npm run build && node scripts/package.mjs --win64",
+    "package:win64:update": "npm run build && node scripts/package.mjs --win64-update",
     "test:packaged": "node scripts/smoke.mjs --packaged",
     "start:spike": "npm run build && node scripts/start.mjs --storage-spike",
     "test:desktop": "npm run build && node scripts/desktop-smoke.mjs",
