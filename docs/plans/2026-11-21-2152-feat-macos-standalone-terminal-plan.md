@@ -122,3 +122,16 @@ Electron 主进程的终端会话管理器
 运行 `npm run test:terminal:packaged -- --reload`，在隔离的打包版窗口启动持续打印行号、PID 并回显输入的前台任务。测试通过 Electron 窗口发送 ⌘R 和 ⌘⇧R，在「终端」和「待办」各测一次。四次弹窗的初始焦点都在「取消」。普通刷新按回车取消，强制刷新点击「取消」。窗口均未重新载入，shell PID 30393 和任务 PID 30448 保持存活，行号从 1 增至 8，四次输入均由原窗格中的同一任务回显。[终端中的确认框](assets/macos-terminal/reload-terminal.png) · [待办中的确认框](assets/macos-terminal/reload-todo.png)
 
 在终端确认普通刷新后，PID 30393 和 30448 均已退出。在新会话中启动另一项任务，切到待办并确认强制刷新后，第二组 PID 30662 和 30687 也均已退出。两次确认各触发一次窗口载入。首次打开终端前，⌘R 可直接刷新。
+
+### 打包版日用验收 · 防误退出（2026-11-22）
+
+在两个独立的 macOS 打包版实例中，通过工作台的项目服务启动监听 `127.0.0.1` 的 HTTP 服务，每次请求返回服务自身的 PID。同时在终端启动持续打印行号并回显输入的前台任务。测试将 ⌘Q 发送到第一个实例，通过 macOS 辅助功能点击第二个实例主窗口的红色关闭按钮。
+
+| 退出入口 | shell / 前台任务 / HTTP 服务 PID | 按回车取消 | 按 Esc 取消 |
+|---|---|---|---|
+| ⌘Q | 98478 / 98504 / 98461 | 输出从第 1 行到第 3 行 | 第 3 行到第 4 行 |
+| 红色关闭按钮 | 286 / 351 / 272 | 第 1 行到第 36 行 | 第 36 行到第 71 行 |
+
+四次打开确认框时，「取消」均持有焦点，清单同时列出 shell 和项目服务。四次取消后，原窗格中的同一任务都回显了新输入，HTTP 均返回 200 和原服务 PID。两个实例随后分别从原入口点击「停止并退出」，应用退出码均为 0，shell、任务和服务的 PID 均已消失，连接原端口得到 `ECONNREFUSED`。[⌘Q 验收截图](assets/macos-terminal/quit-cmd-q.png) · [红色关闭按钮验收截图](assets/macos-terminal/quit-red-close.png)
+
+复测命令为 `npm run test:terminal:packaged -- --quit` 和 `npm run test:terminal:packaged -- --quit --close-window`。

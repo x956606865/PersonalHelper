@@ -51,6 +51,23 @@ test('repeated quit requests while the dialog is open do not open a second dialo
   assert.equal(calls.at(-1), 'exit:0');
 });
 
+test('an unavailable quit prompt preserves the live processes and permits a later quit', async () => {
+  const calls: string[] = [];
+  let attempts = 0;
+  const quit = new QuitCoordinator({
+    owned: async () => [api],
+    confirm: async () => { if (++attempts === 1) throw new Error('Prompt unavailable'); return true; },
+    setQuitting: flag => calls.push('quitting:' + flag),
+    stopAll: async () => { calls.push('stop'); },
+    close: async () => 0,
+    exit: () => calls.push('exit'),
+  });
+  await quit.request();
+  assert.deepEqual(calls, ['quitting:true', 'quitting:false']);
+  await quit.request();
+  assert.deepEqual(calls.slice(2), ['quitting:true', 'stop', 'exit']);
+});
+
 test('system shutdown skips the dialog, and a failed stop still closes with a failure code', async () => {
   const shutdown = harness([api]);
   shutdown.coordinator.markSystemShutdown();

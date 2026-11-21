@@ -56,6 +56,29 @@ function onChanged(channel: string, listener: (payload: unknown) => void): () =>
   return () => { ipcRenderer.removeListener(channel, handler); };
 }
 
+ipcRenderer.on('quit:confirm', (_event, detail: string) => {
+  const prompt = document.querySelector<HTMLDialogElement>('#quit-confirm');
+  if (!prompt) { ipcRenderer.send('quit:answer', false); return; }
+  const answer = (stop: boolean) => {
+    window.removeEventListener('keydown', key, true);
+    prompt.close();
+    ipcRenderer.send('quit:answer', stop);
+  };
+  const key = (event: KeyboardEvent) => {
+    event.stopImmediatePropagation();
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      answer(false);
+    }
+  };
+  prompt.querySelector('#quit-detail')!.textContent = detail;
+  prompt.querySelector<HTMLButtonElement>('#quit-cancel')!.onclick = () => answer(false);
+  prompt.querySelector<HTMLButtonElement>('#quit-stop')!.onclick = () => answer(true);
+  prompt.oncancel = event => { event.preventDefault(); answer(false); };
+  window.addEventListener('keydown', key, true);
+  prompt.showModal();
+});
+
 const tasks = createTasksClient({
   invoke: (operation, input) => ipcRenderer.invoke(taskChannels[operation], input),
   onChanged: (listener) => onChanged(taskChannels.changed, listener),

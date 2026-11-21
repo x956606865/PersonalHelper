@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
+import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { _electron } from 'playwright-core';
 
 if (process.platform !== 'darwin') throw new Error('Terminal smoke requires macOS.');
@@ -73,19 +74,11 @@ async function verifyTerminal() {
   await read(/tick-4/);
   await typeCommand("printf 'still-%s=%d\\n' \"$PANEL_SLOT\" $$");
   assert.equal((await read(/still-B=(\d+)/))[1], secondPid);
-  // Cancel through the production quit coordinator, controlling only the native dialog's answer.
-  const quitMessage = await app.evaluate(async ({ app, dialog }) => {
-    const answer = dialog.showMessageBox;
-    return new Promise(resolve => {
-      dialog.showMessageBox = async (_parent, options) => {
-        dialog.showMessageBox = answer;
-        resolve(options.detail);
-        return { response: 1 };
-      };
-      app.quit();
-    });
-  });
+  await app.evaluate(({ app }) => app.quit());
+  const quitPrompt = page.getByRole('dialog', { name: '停止运行中的进程并退出？' });
+  const quitMessage = await quitPrompt.innerText();
   assert.ok(quitMessage.includes(firstPid) && quitMessage.includes(secondPid));
+  await quitPrompt.getByRole('button', { name: '取消' }).click();
   await typeCommand("printf 'kept-%d\\n' $$");
   assert.equal((await read(/kept-(\d+)/))[1], secondPid);
   await page.keyboard.press('Meta+w');
@@ -180,16 +173,23 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--quit')) await verifyTerminalQuit(app, page, profile, process.argv.includes('--close-window'));
   else if (process.argv.includes('--reload')) await verifyTerminalReload(app, page, profile);
   else if (process.argv.includes('--scrollback')) await verifyTerminalScrollback(page, profile);
   else await verifyTerminal();
 } catch (error) {
-  const pane = page.locator('.xterm-rows:visible').first();
-  await page.screenshot({ path: path.join(profile, 'failure.png') });
-  console.error({ profile, screen: (await pane.textContent({ timeout: 1000 }).catch(() => ''))?.trim().slice(-620), focus: await page.evaluate(() => document.activeElement?.className) });
+  if (!page.isClosed()) {
+    const pane = page.locator('.xterm-rows:visible').first();
+    await page.screenshot({ path: path.join(profile, 'failure.png') });
+    console.error({ profile, screen: (await pane.textContent({ timeout: 1000 }).catch(() => ''))?.trim().slice(-620), focus: await page.evaluate(() => document.activeElement?.className) });
+  }
   throw error;
 } finally {
-  // This is the isolated test instance. Accept its native quit confirmation even on an assertion failure.
-  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); }).catch(() => {});
-  await app.close();
+  if (!page.isClosed()) {
+    const stopped = app.waitForEvent('close', { timeout: 20000 });
+    await app.evaluate(({ app }) => app.quit()).catch(() => {});
+    await Promise.race([stopped, page.getByRole('button', { name: '停止并退出', exact: true }).click()
+      .catch(error => { if (!page.isClosed()) throw error; })]);
+    await stopped;
+  }
 }

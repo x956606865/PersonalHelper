@@ -25,3 +25,8 @@
 .diag code { font-size: 12px; overflow-wrap: anywhere; }
 .diag .storage p, .diag footer { color: #647387; font-size: 12px; line-height: 1.6; }
 .diag footer { margin-top: 24px; }
+
+#quit-confirm:not([open]) { display: none; }
+#quit-confirm { margin: auto; border: 0; color: inherit; }
+#quit-confirm::backdrop { background: oklch(from var(--background) l c h / 70%); backdrop-filter: blur(6px); }
+#quit-detail { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font: inherit; }

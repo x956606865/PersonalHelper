@@ -9,6 +9,17 @@
   </head>
   <body>
     <div id="root"></div>
+    <dialog id="quit-confirm" class="dialog" aria-labelledby="quit-title" aria-describedby="quit-detail">
+      <div>
+        <h2 id="quit-title" class="dialog-title">停止运行中的进程并退出？</h2>
+        <p class="dialog-desc">退出将停止以下进程。</p>
+      </div>
+      <pre id="quit-detail"></pre>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-primary" autofocus id="quit-cancel">取消</button>
+        <button type="button" class="btn btn-secondary" id="quit-stop">停止并退出</button>
+      </div>
+    </dialog>
     <script type="module" src="./index.js"></script>
   </body>
 </html>

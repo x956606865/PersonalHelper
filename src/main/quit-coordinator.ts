@@ -5,7 +5,7 @@ export interface OwnedProcessSummary { projectName: string; name: string; orphan
 export interface QuitCoordinatorPorts {
   /** Live runs, running actions and unresolved orphans, read when quitting starts. */
   owned(): Promise<OwnedProcessSummary[]>;
-  /** Native confirmation; true means stop and quit. */
+  /** Only an explicit stop-and-quit choice returns true. */
   confirm(owned: OwnedProcessSummary[]): Promise<boolean>;
   setQuitting(quitting: boolean): void;
   stopAll(deadlineMs: number): Promise<void>;
@@ -30,14 +30,21 @@ export class QuitCoordinator {
     this.phase = 'confirming';
     // New starts are refused from the moment the question is asked.
     this.ports.setQuitting(true);
+    try {
+      if (!this.systemShutdown) {
+        const owned = await this.ports.owned();
+        if (owned.length && !this.systemShutdown && !await this.ports.confirm(owned)) {
+          this.cancel();
+          return;
+        }
+      }
+    } catch (error) {
+      console.error('Could not confirm quit:', error);
+      this.cancel();
+      return;
+    }
     let code = 0;
     try {
-      const owned = await this.ports.owned();
-      if (owned.length && !this.systemShutdown && !await this.ports.confirm(owned)) {
-        this.ports.setQuitting(false);
-        this.phase = 'idle';
-        return;
-      }
       this.phase = 'closing';
       // The live set is re-read inside stopAll, so a start that raced the dialog is stopped too.
       await this.ports.stopAll(this.deadlineMs);
@@ -49,6 +56,11 @@ export class QuitCoordinator {
     try { code = Math.max(code, await this.ports.close()); }
     catch (error) { console.error('Shutdown failed:', error); code = 1; }
     this.ports.exit(code);
+  }
+
+  private cancel(): void {
+    this.ports.setQuitting(false);
+    this.phase = 'idle';
   }
 }
 

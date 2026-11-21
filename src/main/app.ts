@@ -16,6 +16,7 @@ import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { TerminalHost } from './terminal-host';
 import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
+import { confirmMacQuit } from './mac-quit-prompt';
 import { terminalFontShortcut } from '../contracts/terminal';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
@@ -161,9 +162,14 @@ const quit = new QuitCoordinator({
   },
   confirm: async owned => {
     const focused = BrowserWindow.getFocusedWindow();
-    const parent = (focused && mainWindows().includes(focused) ? focused : undefined) ?? mainWindows().find(window => window.isVisible());
+    const available = mainWindows();
+    const parent = (focused && available.includes(focused) ? focused : undefined) ?? available.find(window => window.isVisible())
+      ?? (process.platform === 'darwin' ? available[0] : undefined);
+    if (process.platform === 'darwin' && parent && parent.webContents.getURL() === trustedURL && !parent.webContents.isCrashed()) {
+      return confirmMacQuit(parent, describeOwned(owned));
+    }
     const options = { type: 'warning' as const, message: `仍有 ${owned.length} 个由 ${PRODUCT_NAME} 启动的进程在运行`,
-      detail: `${describeOwned(owned)}\n\n退出前会停止这些进程。`, buttons: ['停止并退出', '取消'], defaultId: 0, cancelId: 1 };
+      detail: `${describeOwned(owned)}\n\n退出前会停止这些进程。`, buttons: ['停止并退出', '取消'], defaultId: process.platform === 'darwin' ? 1 : 0, cancelId: 1 };
     const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     return response === 0;
   },
