@@ -125,11 +125,15 @@ export class Pinboard {
       WHERE title <> excluded.title OR completed_occurrence <> excluded.completed_occurrence`);
     return this.db.transaction(() => {
       for (const task of tasks) insert.run(panelId, task.taskId, task.occurrence, task.scheduledDate, Number(task.completedOccurrence), task.title);
-      const rows = this.db.prepare<[number], Omit<WallTaskRow, 'completedOccurrence'> & { completedOccurrence: number }>(
-        `SELECT id, task_id AS taskId, occurrence, scheduled_date AS scheduledDate, title, completed_occurrence AS completedOccurrence
-        FROM wall_task_rows WHERE panel_id = ? ORDER BY id`).all(panelId);
-      return rows.map(row => ({ ...row, completedOccurrence: Boolean(row.completedOccurrence) }));
+      return this.taskRows(panelId);
     })();
+  }
+
+  taskRows(panelId: number) {
+    const rows = this.db.prepare<[number], Omit<WallTaskRow, 'completedOccurrence'> & { completedOccurrence: number }>(
+      `SELECT id, task_id AS taskId, occurrence, scheduled_date AS scheduledDate, title, completed_occurrence AS completedOccurrence
+      FROM wall_task_rows WHERE panel_id = ? ORDER BY id`).all(panelId);
+    return rows.map(row => ({ ...row, completedOccurrence: Boolean(row.completedOccurrence) }));
   }
 
   clearRows(panelId: number, input: unknown) {
@@ -327,11 +331,11 @@ export class Pinboard {
       throw new Error('找不到这张照片');
   }
 
-  move(id: number, x: number, y: number): number {
+  move(id: number, x: number, y: number, wallId: number | null = null): number {
     if (!Number.isSafeInteger(id) || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('无效的便利贴位置');
-    const row = this.db.prepare<[number, number, number], { layer: number }>(
-      'UPDATE pins SET x = ?, y = ?, layer = (SELECT MAX(layer) + 1 FROM pins) WHERE id = ? AND locked = 0 RETURNING layer'
-    ).get(x, y, id);
+    const row = this.db.prepare<[number, number, number, number | null, number | null], { layer: number }>(
+      'UPDATE pins SET x = ?, y = ?, layer = (SELECT MAX(layer) + 1 FROM pins) WHERE id = ? AND locked = 0 AND (? IS NULL OR wall_id = ?) RETURNING layer'
+    ).get(x, y, id, wallId, wallId);
     if (!row) throw new Error('便利贴已锁定或不存在');
     return row.layer;
   }

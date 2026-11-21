@@ -120,7 +120,10 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     try { setPins(await api.pinboard.list(wallId)); setLoaded(true); }
     catch { setFailed(true); }
   }, [wallId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return api.pinboard.subscribe(id => { if (id === wallId) void load(); });
+  }, [load, wallId]);
 
   const insertionPoint = useRef<PinPosition | null>(null);
   const addPin = useCallback(async (pin: WallPin, point: PinPosition | null) => {

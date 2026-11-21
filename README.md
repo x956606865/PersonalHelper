@@ -6,6 +6,11 @@ Electron + React + TypeScript，SQLite 使用 better-sqlite3。当前已接通�
 
 [开发工具函数库](docs/engineering/features/dev-tools.md)（`src/tools/`）已提供 UUID、编解码、哈希、JWT 解码、时间戳与时区转换，纯本机计算，供“工具”页直接调用。
 
+「工具 → 共享剪贴板」保存工作台运行时捕获的文字和图片，保留最近 30 天，可按类型、正文或来源设备查找。点击记录即可复制到当前设备。
+
+工作台启动时还会提供局域网网页版。在同一网络的浏览器中打开「设置 → 局域网网页版」显示的地址，即可使用共享剪贴板和便利贴墙。桌面和网页共用剪贴板界面。立即同步与自动同步控制工作台主机，点击历史记录则复制到当前设备。滚轮以指针为中心缩放，拖动空白处即可平移。默认免访问码，手动开启「需要访问码」后生效。此设置会保留，访问码在重新开启或重启后更新。网页使用 HTTP，适合在受信任的局域网内使用。默认 TCP 端口为 47197，占用时以桌面端显示的实际端口为准。
+
+
 [Git 快捷操作核心](docs/engineering/git-core.md)已提供项目内仓库登记、状态、fetch／pull／push／切换分支，以及从其他分支 cherry-pick 和冲突时中止／继续／跳过（`git` 0.1.0），调用本机 git 并沿用登录 shell 环境与现有凭据；项目内 Git 面板尚未实现。
 
 正式 UI 第一版已覆盖今日、日历、待办、项目与 env，说明见[UI 交付](docs/engineering/ui-first-release.md)；自动化 smoke 运行时仍显示核心诊断页；作品发售的设置页与今日分区仍待实现。范围、数据目录及实测结果见[当前核心交付](docs/engineering/env-core.md)；具体调用见[创建与编辑](docs/engineering/features/todo-basics.md)和[完成与恢复](docs/engineering/features/todo-completion.md)。

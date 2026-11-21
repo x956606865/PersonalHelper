@@ -1,3 +1,5 @@
+import { api } from '../lib/bridge';
+import { SharedClipboardTool } from './shared-clipboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import {
@@ -8,9 +10,9 @@ import type { Digest, HashAlgorithm, ToolError, ToolResult, ZoneTime } from '../
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
 
-// TOOLS-R5: nothing here is stored; every input lives only in component state and is gone when the app closes.
-type ToolId = 'uuid' | 'encoding' | 'hash' | 'jwt' | 'time' | 'zones';
+type ToolId = 'shared-clipboard' | 'uuid' | 'encoding' | 'hash' | 'jwt' | 'time' | 'zones';
 const TOOLS: Array<{ id: ToolId; label: string; hint: string }> = [
+  { id: 'shared-clipboard', label: '共享剪贴板', hint: '局域网收发文字与图片' },
   { id: 'uuid', label: 'UUID', hint: '生成与解析 v4、v7' },
   { id: 'encoding', label: '编码', hint: 'Base64、URL、Hex' },
   { id: 'hash', label: '哈希', hint: 'MD5、SHA、HMAC' },
@@ -37,7 +39,6 @@ export function ToolsPage({ zone }: { zone: string }) {
       <header className="page-head">
         <div>
           <h1 className="page-title">工具</h1>
-          <p className="page-desc">全部在本机计算，不联网，输入和结果都不会保存</p>
         </div>
       </header>
       <div className="columns">
@@ -49,6 +50,7 @@ export function ToolsPage({ zone }: { zone: string }) {
         </aside>
         {/* Tools stay mounted so switching back keeps what was typed; hidden panels replay the fade-in when shown. */}
         <div className="tool-body">
+          {tool === 'shared-clipboard' && <SharedClipboardTool client={api.sharedClipboard} copy={entry => api.sharedClipboard.restore(entry.id)} />}
           <div hidden={tool !== 'uuid'} className="swap-in stack-16"><UuidTool /></div>
           <div hidden={tool !== 'encoding'} className="swap-in stack-16"><EncodingTool /></div>
           <div hidden={tool !== 'hash'} className="swap-in stack-16"><HashTool /></div>

@@ -34,6 +34,7 @@ const paths = await packager({
   // The bundle and its menus carry the product name; the binary inside keeps the ASCII `reiPanel`, like the bundle id.
   name: pkg.productName, executableName: 'reiPanel',
   appBundleId: 'dev.reipanel.desktop',
+  extendInfo: win64 ? undefined : { NSLocalNetworkUsageDescription: '用于发现局域网中的 Rei 工作台并共享剪贴板。' },
   icon: win64 ? 'build/icon.ico' : 'build/icon.icns',
   win32metadata: win64 ? { CompanyName: pkg.productName } : undefined,
   appVersion: pkg.version, electronVersion: pkg.devDependencies.electron,

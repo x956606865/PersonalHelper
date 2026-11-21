@@ -74,7 +74,10 @@ export type WallTaskRow = WallTaskRef & { id: number };
 export const wallLinkSchema = z.strictObject({ rowId: z.number().int().positive(), targetId: z.number().int().positive() });
 export type WallLink = z.infer<typeof wallLinkSchema>;
 
+export const wallContentChanged = 'pinboard:content-changed';
+
 export interface PinboardClient {
+  subscribe(listener: (wallId: number) => void): () => void;
   addCollage(wallId: number, collage: Collage): Promise<WallPin>;
   editFilm(id: number, film: Film): Promise<void>;
   setPocket(id: number, pocketId: number | null): Promise<void>;

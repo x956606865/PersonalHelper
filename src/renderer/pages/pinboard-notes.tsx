@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { usePinGrid } from './use-pin-grid';
 import type { PointerEvent } from 'react';
 import { noteFontFamily } from './pinboard-fonts';
 import type { NoteFont, PhotoStyle, PinPosition, ViewRect, WallPin } from '../../contracts/pinboard';
@@ -33,26 +34,10 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
   const [resize, setResize] = useState<{ id: number; rect: ViewRect } | null>(null);
   const [adjustment, setAdjustment] = useState<Partial<Pick<WallPin, PinAdjustment>> | null>(null);
   const [menu, setMenu] = useState<{ pin: WallPin; card: HTMLElement; x: number; y: number } | null>(null);
-  const grid = useRef<HTMLDivElement>(null);
+  const grid = usePinGrid(pins);
   const drag = useRef<Drag | null>(null);
   const [hoverPocket, setHoverPocket] = useState<number | null>(null);
   const [preview, setPreview] = useState<Move | null>(null);
-
-  // Leave each card in grid flow to preserve its neighbours' slots. A moved card's
-  // translation subtracts its current grid origin so its saved canvas point stays fixed.
-  useLayoutEffect(() => {
-    const el = grid.current!;
-    function measure() {
-      for (const card of el.querySelectorAll<HTMLElement>('.wall-note')) {
-        card.style.setProperty('--slot-x', card.offsetLeft + 'px');
-        card.style.setProperty('--slot-y', card.offsetTop + 'px');
-      }
-    }
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [pins]);
 
   function pointerPosition(event: PointerEvent): PinPosition {
     const world = grid.current!.closest<HTMLElement>('.pin-world')!;

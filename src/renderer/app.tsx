@@ -1,3 +1,4 @@
+import { LanWebSettings } from './pages/lan-web-settings';
 import { useCallback, useEffect, useState } from 'react';
 import { PRODUCT_NAME } from '../contracts/product';
 import type { TaskView } from '../contracts/tasks';
@@ -119,6 +120,7 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
           {t === 'system' ? '跟随系统' : t === 'light' ? '浅色' : '深色'}</button>)}
       </div>
     </div>
+    <LanWebSettings />
     <div className="field">
       <span className="field-label">env 同名变量</span>
       {prefs.data ? <label className="checkbox-label">

@@ -1,0 +1,184 @@
+import http from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { hostname } from 'node:os';
+import { networks, onSubnet } from './clipboard-lan';
+import { validHistoryQuery } from '../contracts/shared-clipboard';
+import type { WebAccess, WebWall } from '../contracts/lan-web';
+import type { Pinboard } from './pinboard';
+import type { SharedClipboard } from './shared-clipboard';
+
+const assets: Record<string, [string, string]> = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/web.js': ['web.js', 'text/javascript; charset=utf-8'],
+  '/web.css': ['web.css', 'text/css; charset=utf-8'],
+  '/felt.jpg': ['felt.jpg', 'image/jpeg'],
+};
+
+export class LanWeb {
+  private code: string | null = null;
+  private readonly server: http.Server;
+  private readonly clipboardStreams = new Set<http.ServerResponse>();
+  clipboardChanged() {
+    for (const stream of this.clipboardStreams) stream.write(': changed\n\n');
+  }
+  private error: string | null = null;
+  constructor(private clipboard: SharedClipboard | undefined, private board: Pinboard, private preferenceFile: string,
+    private wallChanged: (wallId: number) => void) {
+    try {
+      readFileSync(preferenceFile);
+      this.code = randomBytes(6).toString('hex');
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    this.server = http.createServer((req, res) => {
+      void this.handle(req,res).catch(() => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end('请求未完成');
+      });
+    });
+  }
+  start(port = 47197) {
+    this.server.on('error', (err: NodeJS.ErrnoException) => {
+      if (port && err.code === 'EADDRINUSE') {
+        port = 0; this.server.listen(port,'0.0.0.0'); return;
+      }
+      this.error = '网页服务启动失败，请检查网络权限';
+    });
+    this.server.listen(port,'0.0.0.0');
+  }
+  access(): WebAccess {
+    const endpoint = this.server.address();
+    const ips = networks().map(net => net.address);
+    const urls = endpoint && typeof endpoint === 'object' ? (ips.length ? ips : ['127.0.0.1']).map(ip => 'http://' + ip + ':' + endpoint.port) : [];
+    return { urls, code: this.code, error: this.error };
+  }
+  requireCode(enabled: boolean): WebAccess {
+    if (enabled && !this.code) {
+      writeFileSync(this.preferenceFile, 'enabled');
+      this.code = randomBytes(6).toString('hex');
+    } else if (!enabled && this.code) {
+      unlinkSync(this.preferenceFile);
+      this.code = null;
+    }
+    for (const stream of this.clipboardStreams) stream.end();
+    return this.access();
+  }
+  close() {
+    this.server.close();
+    this.server.closeAllConnections();
+  }
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    const remote = req.socket.remoteAddress ?? '';
+    if (remote !== '127.0.0.1' && !onSubnet(remote, networks())) { res.writeHead(403).end(); return; }
+    const host = req.headers.host?.split(':')[0]?.toLowerCase();
+    const name = hostname().toLowerCase();
+    if (![req.socket.localAddress, 'localhost', name, name.split('.')[0] + '.local'].includes(host ?? '')) {
+      res.writeHead(403).end(); return;
+    }
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const {pathname, searchParams} = url;
+    if (req.method === 'GET' && Object.hasOwn(assets,pathname)) {
+      const [file,type] = assets[pathname]!;
+      const content = await readFile(path.join(__dirname,'../web',file));
+      res.writeHead(200,{'Content-Type':type}).end(content);
+      return;
+    }
+    // Only the local web UI may issue browser writes, including when the access code is off.
+    if (req.headers['sec-fetch-site'] === 'cross-site' ||
+        (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) { res.writeHead(403).end(); return; }
+    if (this.code && req.headers.authorization !== 'Bearer ' + this.code) { res.writeHead(401).end(); return; }
+    const json = (value: unknown) => res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(value));
+    if ((pathname.startsWith('/api/history') || pathname.startsWith('/api/clipboard/')) && !this.clipboard) {
+      res.writeHead(503).end(); return;
+    }
+    if (this.clipboard) {
+      if (req.method === 'GET' && pathname === '/api/clipboard/changes') {
+        res.writeHead(200,{'Content-Type':'text/event-stream'});
+        this.clipboardStreams.add(res);
+        res.once('close', () => this.clipboardStreams.delete(res));
+        res.write(': connected\n\n');
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/api/clipboard/state') { json(this.clipboard.state()); return; }
+      if (req.method === 'POST' && pathname === '/api/clipboard/send') {
+        try { json(await this.clipboard.send()); }
+        catch (error) {
+          res.writeHead(422,{'Content-Type':'text/plain; charset=utf-8'}).end(error instanceof Error ? error.message : '同步失败');
+        }
+        return;
+      }
+      if (req.method === 'PUT' && pathname === '/api/clipboard/auto') {
+        const enabled = searchParams.get('enabled');
+        if (enabled !== 'true' && enabled !== 'false') { res.writeHead(400).end(); return; }
+        await this.clipboard.setAuto(enabled === 'true');
+        res.writeHead(204).end(); return;
+      }
+      if (req.method === 'DELETE' && pathname === '/api/history') {
+        this.clipboard.clear(); res.writeHead(204).end(); return;
+      }
+    }
+    if (req.method === 'GET' && pathname === '/api/history') {
+      const query = {limit: Number(searchParams.get('limit') ?? 24), kind: searchParams.get('kind') ?? undefined,
+        search: searchParams.get('search') ?? undefined, before: searchParams.has('before') ? Number(searchParams.get('before')) : undefined};
+      if (!validHistoryQuery(query)) { res.writeHead(400).end(); return; }
+      json(this.clipboard!.list(query)); return;
+    }
+    const entry = /^\/api\/history\/(\d+)$/.exec(pathname);
+    if (req.method === 'DELETE' && entry) {
+      this.clipboard!.remove(Number(entry[1])); res.writeHead(204).end(); return;
+    }
+    if (req.method === 'GET' && entry) {
+      try {
+        const clip = this.clipboard!.entry(Number(entry[1]));
+        res.writeHead(200,{'Content-Type':clip.kind === 'png' ? 'image/png' : 'text/plain; charset=utf-8'}).end(clip.bytes);
+      } catch { res.writeHead(404).end(); }
+      return;
+    }
+    if (req.method === 'GET' && pathname === '/api/walls') { json(this.board.walls()); return; }
+    const move = /^\/api\/walls\/(\d+)\/pins\/(\d+)\/position$/.exec(pathname);
+    if (req.method === 'POST' && move) {
+      const wallId = Number(move[1]), pinId = Number(move[2]);
+      const x = Number(searchParams.get('x')), y = Number(searchParams.get('y'));
+      if (!searchParams.has('x') || !searchParams.has('y') || !Number.isFinite(x) || !Number.isFinite(y)) {
+        res.writeHead(400).end(); return;
+      }
+      try {
+        const layer = this.board.move(pinId, x, y, wallId);
+        this.wallChanged(wallId); json({layer});
+      } catch { res.writeHead(409).end(); }
+      return;
+    }
+    const wall = /^\/api\/walls\/(\d+)(\/notes)?$/.exec(pathname);
+    if (wall) {
+      const id = Number(wall[1]);
+      if (!this.board.walls().some(w => w.id === id)) { res.writeHead(404).end(); return; }
+      if (req.method === 'GET' && !wall[2]) {
+        const pins = this.board.list(id);
+        const rows = Object.fromEntries(pins.filter(p => p.panel?.type === 'today-tasks').map(p => [p.id,this.board.taskRows(p.id)]));
+        json({ pins, rows, background: this.board.background(id) } satisfies WebWall); return;
+      }
+      if (req.method === 'POST' && wall[2] && req.headers['content-type']?.startsWith('text/plain')) {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 64 * 1024) { res.writeHead(413).end(); return; }
+          chunks.push(chunk);
+        }
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        if (!text) { res.writeHead(400).end(); return; }
+        const x = Number(searchParams.get('x')), y = Number(searchParams.get('y'));
+        if (!Number.isFinite(x) || !Number.isFinite(y)) { res.writeHead(400).end(); return; }
+        const note = this.board.addText(text,id);
+        if (searchParams.has('x') && searchParams.has('y')) this.board.move(note.id,x,y,id);
+        this.wallChanged(id);
+        res.writeHead(201).end(); return;
+      }
+    }
+    res.writeHead(404).end();
+  }
+}

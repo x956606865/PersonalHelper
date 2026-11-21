@@ -3,6 +3,7 @@ import { mkdir, copyFile, rm } from 'node:fs/promises';
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/renderer', { recursive: true });
+await mkdir('dist/web', { recursive: true });
 await mkdir('dist/third-party', { recursive: true });
 await Promise.all([
   build({
@@ -24,6 +25,12 @@ await Promise.all([
     jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     sourcemap: true,
   }),
+  build({
+    entryPoints: ['src/web/web.tsx'], outdir: 'dist/web', bundle: true, platform: 'browser', format: 'esm',
+    target: 'es2022', jsx: 'automatic', minify: true, loader: { '.jpg': 'file' }, assetNames: 'felt',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  }),
+  copyFile('src/web/index.html', 'dist/web/index.html'),
   copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),
   copyFile('src/renderer/logo.png', 'dist/renderer/logo.png'),

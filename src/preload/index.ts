@@ -1,4 +1,6 @@
-import { pinboardChannels } from '../contracts/pinboard';
+import { lanWebChannel } from '../contracts/lan-web';
+import { sharedClipboardChannel, sharedClipboardChanged } from '../contracts/shared-clipboard';
+import { pinboardChannels, wallContentChanged } from '../contracts/pinboard';
 import { createTodayOrderingClient } from '../client/today-ordering-client';
 import { createEnvClient } from '../client/env-client';
 import { createServicesClient } from '../client/services-client';
@@ -68,7 +70,27 @@ const organization = createOrganizationClients({
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', tasks, ...organization,
+  lanWeb: {
+    access: () => ipcRenderer.invoke(lanWebChannel, 'access'),
+    open: () => ipcRenderer.invoke(lanWebChannel, 'open'),
+    requireCode: enabled => ipcRenderer.invoke(lanWebChannel, 'requireCode', enabled),
+  },
+  sharedClipboard: {
+    state: () => ipcRenderer.invoke(sharedClipboardChannel,'state'),
+    list: query => ipcRenderer.invoke(sharedClipboardChannel,'list',query),
+    setAuto: enabled => ipcRenderer.invoke(sharedClipboardChannel,'setAuto',enabled),
+    send: () => ipcRenderer.invoke(sharedClipboardChannel,'send'),
+    restore: id => ipcRenderer.invoke(sharedClipboardChannel,'restore',id),
+    remove: id => ipcRenderer.invoke(sharedClipboardChannel,'remove',id),
+    clear: () => ipcRenderer.invoke(sharedClipboardChannel,'clear'),
+    subscribe: listener => onChanged(sharedClipboardChanged,listener),
+  },
   pinboard: {
+    subscribe: listener => {
+      const notify = (_event: Electron.IpcRendererEvent, id: number) => listener(id);
+      ipcRenderer.on(wallContentChanged, notify);
+      return () => { ipcRenderer.removeListener(wallContentChanged, notify); };
+    },
     addCollage: (wall, value) => ipcRenderer.invoke(pinboardChannels.addCollage, wall, value),
     editFilm: (id, film) => ipcRenderer.invoke(pinboardChannels.editFilm, id, film),
     setPocket: (id, pocketId) => ipcRenderer.invoke(pinboardChannels.setPocket, id, pocketId),

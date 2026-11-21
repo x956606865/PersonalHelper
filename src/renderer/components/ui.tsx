@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Result } from '../../contracts/result';
-import { errorText } from '../lib/bridge';
+import { errorText } from '../lib/error-text';
 import { Icon } from './icon';
 import type { IconName } from './icon';
 

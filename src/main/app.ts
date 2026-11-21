@@ -1,7 +1,11 @@
+import { lanWebChannel } from '../contracts/lan-web';
+import { LanWeb } from './lan-web';
+import { SharedClipboard } from './shared-clipboard';
+import { sharedClipboardChannel, sharedClipboardChanged, validHistoryQuery } from '../contracts/shared-clipboard';
 import { windowsRelease } from './windows-release';
 import { exportPinboardView } from './pinboard-export';
 import { Pinboard } from './pinboard';
-import { pinboardChannels } from '../contracts/pinboard';
+import { pinboardChannels, wallContentChanged } from '../contracts/pinboard';
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
@@ -82,6 +86,8 @@ let dockHost: DockHost | undefined;
 let dockWindow: BrowserWindow | undefined;
 let closing = false;
 const pinboard = new Pinboard(path.join(userData, 'pinboard.sqlite'));
+let web: LanWeb | undefined;
+let sharedClipboard: SharedClipboard | undefined;
 let exitCode = 0;
 let loseNextEnvCommitReply = false;
 
@@ -116,7 +122,9 @@ const quit = new QuitCoordinator({
   stopAll: async deadlineMs => { await servicesHost?.runner.stopAll(deadlineMs); },
   close: async () => {
     closing = true;
+    web?.close();
     pinboard.close();
+    await sharedClipboard?.close();
     tray?.destroy();
     dockWindow?.destroy();
     if (notesHost) await notesHost.close();
@@ -516,6 +524,56 @@ if (!app.requestSingleInstanceLock()) {
         return dockHost!.request(window.id, windows.get(window) === 'dock', operation, args[0]);
       });
     }
+    // Keep smoke/diagnostic runs isolated from the user's system clipboard and LAN.
+    if (!smokeRun) {
+      try {
+        const notify = () => {
+          web?.clipboardChanged();
+          for (const window of windows.keys()) if (trusted(window)) window.webContents.send(sharedClipboardChanged);
+        };
+        sharedClipboard = new SharedClipboard(path.join(userData,'shared-clipboard.sqlite'), notify);
+        sharedClipboard.start();
+      } catch (error) { console.error('Shared clipboard initialization failed:',error); }
+      try {
+        web = new LanWeb(sharedClipboard, pinboard, path.join(userData, 'web-require-code'), id => {
+          for (const window of mainWindows()) if (trusted(window)) window.webContents.send(wallContentChanged, id);
+        });
+        web.start();
+      } catch (error) { console.error('LAN web initialization failed:',error); }
+    }
+    ipcMain.handle(lanWebChannel, (event, ...args: unknown[]) => {
+      const [op, enabled] = args;
+      verifySender(event, args, op === 'requireCode' ? 2 : 1);
+      if (!web) throw new Error('网页服务暂不可用');
+      if (op === 'access') return web.access();
+      if (op === 'requireCode' && typeof enabled === 'boolean') return web.requireCode(enabled);
+      if (op === 'open') {
+        const url = web.access().urls[0];
+        if (!url) throw new Error('网页服务暂不可用');
+        return shell.openExternal(url);
+      }
+      throw new Error('无效的网页操作');
+    });
+    ipcMain.handle(sharedClipboardChannel,(event,...args: unknown[]) => {
+      const [op, input] = args;
+      verifySender(event,args,op === 'list' || op === 'setAuto' || op === 'restore' || op === 'remove' ? 2 : 1);
+      if (!sharedClipboard) throw new Error('共享剪贴板暂不可用');
+      switch (op) {
+        case 'state': return sharedClipboard.state();
+        case 'send': return sharedClipboard.send();
+        case 'clear': return sharedClipboard.clear();
+        case 'list':
+          if (validHistoryQuery(input)) return sharedClipboard.list(input);
+          if (typeof input === 'number' && Number.isInteger(input) && input >= 1 && input <= 100) return sharedClipboard.list(input);
+          break;
+        case 'setAuto':
+          if (typeof input === 'boolean') return sharedClipboard.setAuto(input);
+          break;
+        case 'restore': case 'remove':
+          if (typeof input === 'number' && Number.isSafeInteger(input) && input > 0) return sharedClipboard[op](input);
+      }
+      throw new Error('无效的剪贴板操作');
+    });
     ipcMain.handle(pinboardChannels.exportView, (event, ...args: unknown[]) =>
       exportPinboardView(verifySender(event, args, 1), args[0]));
     for (const operation of ['cutouts', 'originalPhoto', 'addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'links', 'connect', 'disconnect', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'walls', 'createWall', 'background', 'setBackground', 'setAngle', 'setTextFont', 'resizeTaskPanel', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
