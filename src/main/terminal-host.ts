@@ -102,6 +102,10 @@ export class TerminalHost {
     }));
   }
 
+  countForWindow(owner: number): number {
+    return [...this.sessions.values()].filter(session => session.owner === owner).length;
+  }
+
   setQuitting(value: boolean): void { this.quitting = value; }
 
   async stopAll(owner?: number): Promise<void> {

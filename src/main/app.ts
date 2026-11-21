@@ -15,6 +15,7 @@ import { todayOrderingChannels, todayOrderingOperationSchema } from '../contract
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { TerminalHost } from './terminal-host';
+import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
 import { terminalFontShortcut } from '../contracts/terminal';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
@@ -129,6 +130,13 @@ function registerTerminalIpc(host: TerminalHost): void {
   ipcMain.handle('terminal:write-binary', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args, true));
   ipcMain.handle('terminal:resize', (e, ...args: [string, number, number]) => host.resize(owner(e, args, 3), ...args));
   ipcMain.handle('terminal:close', (e, ...args: [string]) => host.close(owner(e, args, 1), ...args));
+  ipcMain.handle('terminal:confirm-reload', async (event, ...args: [boolean]) => {
+    const id = owner(event, args, 1);
+    if (typeof args[0] !== 'boolean') throw new Error('刷新方式无效。');
+    await host.stopAll(id);
+    const window = BrowserWindow.fromId(id);
+    if (window) reloadWindow(window, args[0]);
+  });
   ipcMain.handle('terminal:active', (e, ...args: [boolean]) => {
     const id = owner(e, args, 1);
     if (typeof args[0] !== 'boolean') throw new Error('终端状态无效。');
@@ -233,7 +241,12 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
     },
   });
   windows.set(window, role);
-  if (terminals) window.webContents.on('before-input-event', (_event, input) => {
+  if (terminals) window.webContents.on('before-input-event', (event, input) => {
+    if (input.meta && !input.alt && !input.control && input.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      if (input.type === 'keyDown' && !input.isAutoRepeat) requestWindowReload(window, terminals, input.shift);
+      return;
+    }
     const terminalShortcut = terminalActive.has(window.id) && input.meta && !input.alt && !input.control
       && ((!input.shift && input.key.toLowerCase() === 'w') || !!terminalFontShortcut(input.key, input.shift));
     window.webContents.setIgnoreMenuShortcuts(terminalShortcut);
@@ -316,7 +329,10 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     // A packaged app gets its icon from the bundle; a development run would otherwise show Electron's.
     if (!app.isPackaged && !smokeRun) app.dock?.setIcon(path.join(app.getAppPath(), 'build', 'icon.png'));
-    if (terminals) registerTerminalIpc(terminals);
+    if (terminals) {
+      registerTerminalIpc(terminals);
+      installMacMenu(terminals);
+    }
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
     const appRoot = app.getAppPath();

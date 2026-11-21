@@ -4,6 +4,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
+import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { _electron } from 'playwright-core';
 
 if (process.platform !== 'darwin') throw new Error('Terminal smoke requires macOS.');
@@ -179,6 +180,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--reload')) await verifyTerminalReload(app, page, profile);
   else if (process.argv.includes('--scrollback')) await verifyTerminalScrollback(page, profile);
   else await verifyTerminal();
 } catch (error) {

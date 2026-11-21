@@ -58,6 +58,8 @@ test('independent PTYs only accept input, resize and close from their owning win
   assert.deepEqual(events, [[2, { id: 'b', type: 'data', data: 'B' }], [1, { id: 'a', type: 'data', data: 'A' }],
     [1, { id: 'a', type: 'exit', code: 7 }]]);
   assert.equal(host.summary().length, 1);
+  assert.equal(host.countForWindow(1), 0);
+  assert.equal(host.countForWindow(2), 1);
   await host.close(2, 'b');
   assert.equal(host.summary().length, 0);
 });

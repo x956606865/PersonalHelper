@@ -1,4 +1,4 @@
-import type { TerminalClient, TerminalEvent } from '../contracts/terminal';
+import type { TerminalClient, TerminalEvent, TerminalReloadRequest } from '../contracts/terminal';
 import { collectShelfFile } from './shelf-file';
 import { createPinboardClient } from '../client/pinboard-client';
 import { lanWebChannel } from '../contracts/lan-web';
@@ -79,6 +79,8 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   close: id => ipcRenderer.invoke('terminal:close', id),
   setActive: active => ipcRenderer.invoke('terminal:active', active),
   onEvent: listener => onChanged('terminal:event', payload => listener(payload as TerminalEvent)),
+  onReloadRequested: listener => onChanged('terminal:reload-requested', payload => listener(payload as TerminalReloadRequest)),
+  confirmReload: force => ipcRenderer.invoke('terminal:confirm-reload', force),
 } : undefined;
 
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {

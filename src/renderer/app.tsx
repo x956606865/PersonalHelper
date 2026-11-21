@@ -1,4 +1,5 @@
 import type { DragShelfClient } from '../contracts/desktop';
+import type { TerminalReloadRequest } from '../contracts/terminal';
 import { NavigationContext } from './lib/navigation';
 import { LanWebSettings } from './pages/lan-web-settings';
 import { useCallback, useContext, useEffect, useState } from 'react';
@@ -66,6 +67,9 @@ export function App() {
   const [zone, setZone] = useState(currentZone);
   const [settings, setSettings] = useState(false);
   const [terminalOpened, setTerminalOpened] = useState(false);
+  const [reload, setReload] = useState<TerminalReloadRequest | null>(null);
+  const cancelReload = useCallback(() => setReload(null), []);
+  useEffect(() => api.terminal?.onReloadRequested(request => setReload(current => current ?? request)), []);
   const terminalVisible = route.page === 'terminal';
   useEffect(() => { if (terminalVisible) setTerminalOpened(true); }, [terminalVisible]);
   const [theme, setTheme] = useState<Theme>(readTheme);
@@ -80,7 +84,7 @@ export function App() {
   useEffect(() => api.dock.onNavigate((projectId) => navigate({ page: 'projects', projectId })), [navigate]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || (terminalVisible && !event.metaKey)) return;
+      if (reload || event.defaultPrevented || event.isComposing || (terminalVisible && !event.metaKey)) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       const item = nav.find((n) => n.key === event.key);
       if (item) { event.preventDefault(); navigate({ page: item.page }); }
@@ -88,9 +92,9 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [navigate, terminalVisible]);
+  }, [navigate, terminalVisible, reload]);
   return <ToastHost>
-    <div className="shell">
+    <div className="shell" inert={Boolean(reload)}>
       <nav className="rail" aria-label="主导航">
         <img className="rail-logo" src="./logo.png" alt={PRODUCT_NAME} width={44} height={44} draggable={false} />
         {nav.filter(n => enabled.includes(n.page)).map((n) => <button key={n.page} type="button" className="rail-item" title={`${n.label}（⌘${n.key}）`}
@@ -107,11 +111,33 @@ export function App() {
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
-      {(terminalVisible || terminalOpened) && <TerminalPage visible={terminalVisible} shortcutsEnabled={!settings} />}
+      {(terminalVisible || terminalOpened) && <TerminalPage visible={terminalVisible} shortcutsEnabled={!settings && !reload} />}
     </div>
     {settings && <SettingsDialog theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
       zone={zone} onClose={() => setSettings(false)} />}
+    {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}
   </ToastHost>;
+}
+
+function TerminalReloadDialog({ request, cancel }: { request: TerminalReloadRequest; cancel: () => void }) {
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState('');
+  const dismiss = useCallback(() => { if (!stopping) cancel(); }, [stopping, cancel]);
+  async function confirm() {
+    setStopping(true);
+    try {
+      await api.terminal!.confirmReload(request.force);
+    } catch (reason) {
+      setStopping(false);
+      setError(String(reason));
+    }
+  }
+  return <Dialog title="结束终端会话并刷新窗口？"
+    description={`刷新将关闭此窗口中的 ${request.count} 个终端会话，并中断其中运行的命令。`}
+    onClose={dismiss} footer={<>
+      <button className="btn btn-primary" disabled={stopping} onClick={dismiss}>取消</button>
+      <button className="btn btn-secondary" disabled={stopping} onClick={() => void confirm()}>结束会话并刷新</button>
+    </>}>{error && <Notice tone="error">{error}</Notice>}</Dialog>;
 }
 
 function ShelfOption({ shelf }: { shelf: DragShelfClient }) {

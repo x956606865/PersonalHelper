@@ -2,6 +2,8 @@ export type TerminalEvent =
   | { id: string; type: 'data'; data: string }
   | { id: string; type: 'exit'; code: number };
 
+export interface TerminalReloadRequest { count: number; force: boolean }
+
 export interface TerminalClient {
   create(id: string, cols: number, rows: number, directoryFrom?: string): Promise<void>;
   write(id: string, data: string): Promise<void>;
@@ -10,6 +12,8 @@ export interface TerminalClient {
   close(id: string): Promise<void>;
   setActive(active: boolean): Promise<void>;
   onEvent(listener: (event: TerminalEvent) => void): () => void;
+  onReloadRequested(listener: (request: TerminalReloadRequest) => void): () => void;
+  confirmReload(force: boolean): Promise<void>;
 }
 
 // Shared with Electron so its View menu yields the same keys that the terminal handles.
