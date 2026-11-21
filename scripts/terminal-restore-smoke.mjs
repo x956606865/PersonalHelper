@@ -84,7 +84,7 @@ async function preference() {
 }
 const dirs = await Promise.all(['src/contracts', 'src/main', 'src/renderer'].map(dir => realpath(dir)));
 const before = [], after = [];
-try {
+async function testLayout() {
   await openFromFinder();
   await page.getByRole('navigation').getByRole('button', { name: '终端', exact: true }).click();
   const option = await preference();
@@ -133,6 +133,63 @@ try {
   assert.equal(await (await preference()).isChecked(), false);
   await page.getByRole('button', { name: '完成' }).click();
   console.log('Disabled restore: one fresh tab.');
+}
+
+async function testTabNames() {
+  const repo = await realpath('.');
+  const editor = () => page.getByRole('textbox', { name: '标签名称' });
+  async function rename(index, value, key = 'Enter') {
+    await tabs().nth(index).dblclick();
+    await editor().fill(value);
+    await editor().press(key);
+    await focused().locator('textarea:focus').waitFor();
+  }
+  async function checkNames(first, second) {
+    assert.deepEqual(await tabs().allTextContents(), [first, second]);
+  }
+  await openFromFinder();
+  await page.getByRole('navigation').getByRole('button', { name: '终端', exact: true }).click();
+  await (await preference()).check();
+  await page.getByRole('button', { name: '完成' }).click();
+  await command('cd ' + quote(repo));
+  const devPid = await inspect('devShell', repo);
+  await rename(0, '开发');
+  await page.getByRole('combobox', { name: '新标签起始目录' }).selectOption('current');
+  const testPid = await inspect('testShell', repo);
+  assert.notEqual(testPid, devPid);
+  await rename(1, '测试');
+  await rename(1, '丢弃草稿', 'Escape');
+  await command("printf '\\033]0;repo-shell\\007'");
+  await checkNames('开发', '测试');
+  await rename(1, '');
+  await checkNames('开发', 'repo-shell');
+  await rename(1, '测试');
+
+  await command("/usr/bin/vim -Nu NONE -i NONE -n -R --cmd 'set title' README.md");
+  await focused().locator('.xterm-rows > div').filter({ hasText: /^# reiPanel\s*$/ }).waitFor();
+  await checkNames('开发', '测试');
+  await page.screenshot({ path: path.join(profile, 'tab-names-vim.png'), animations: 'disabled' });
+  await page.keyboard.type(':q');
+  await page.keyboard.press('Enter');
+  await focused().locator('.xterm-rows > div').filter({ hasText: /^reiPanel [#%]/ }).last().waitFor();
+  assert.equal(await inspect('afterVim', repo), testPid);
+  await checkNames('开发', '测试');
+  const ids = await tabs().evaluateAll(nodes => nodes.map(n => n.id));
+  await quit();
+  assert.ok(!alive(devPid) && !alive(testPid));
+  await openFromFinder();
+  await tabs().nth(1).waitFor();
+  await checkNames('开发', '测试');
+  assert.deepEqual(await tabs().evaluateAll(nodes => nodes.map(n => n.id)), ids);
+  assert.equal(await tabs().nth(1).getAttribute('aria-selected'), 'true');
+  const newPid = await inspect('afterFinder', repo); // No click or focus call after reopening.
+  await page.screenshot({ path: path.join(profile, 'tab-names-restored.png'), animations: 'disabled' });
+  console.log('Tab rename passed:', { repo, devPid, testPid, newPid, profile });
+}
+
+try {
+  if (process.argv.includes('--rename')) await testTabNames();
+  else await testLayout();
 } finally {
   if (pid && alive(pid) && page && !page.isClosed()) await quit();
   if (!pid) await rm(fixture, { recursive: true });

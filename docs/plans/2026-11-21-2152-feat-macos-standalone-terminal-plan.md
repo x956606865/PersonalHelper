@@ -151,3 +151,13 @@ Electron 主进程的终端会话管理器
 重开后，标记文件仍然只有原来的三行。关闭恢复选项，再次正常退出并从 Finder 打开，只出现一个新标签。[第一个标签](assets/macos-terminal/restored-first-tab.png) · [第二个标签和分屏](assets/macos-terminal/restored-panes.png)
 
 复测时先运行 `npm run package`，再运行 `node scripts/terminal-restore-smoke.mjs`。
+
+### 打包版日用验收 · 标签重命名（2026-11-22）
+
+从 Finder 启动使用独立数据和 zsh 配置的打包版副本，开启「下次打开时恢复布局」。在仓库根目录打开两个标签，双击后分别输入「开发」和「测试」，按回车保存。两次 `pwd -P` 返回同一仓库目录，shell PID 分别为 4861 和 4954。
+
+在「测试」中再次改名，按 Esc 后保留「测试」。让 shell 设置自动标题 `repo-shell`，此时仍显示「测试」。清空名称并按回车后，立即显示 `repo-shell`。再次命名为「测试」，用系统 Vim 只读打开 README.md，并开启 Vim 的标题更新。打开文件和执行 `:q` 返回原 shell 后，两个标签均保留自定义名称。[Vim 中的标签](assets/macos-terminal/tab-names-vim.png)
+
+在「测试」中正常退出并确认两个旧 shell 已结束。通过 Finder 重开后，标签顺序仍为「开发」「测试」，选中「测试」。未点击窗口或标签，直接键入命令，得到新的 shell PID 7676 和原仓库目录。[Finder 重开后的第一条输入](assets/macos-terminal/tab-names-restored.png)
+
+复测命令为 `npm run package` 和 `node scripts/terminal-restore-smoke.mjs --rename`。

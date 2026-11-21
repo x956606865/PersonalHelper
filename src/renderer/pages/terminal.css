@@ -57,6 +57,19 @@
 .terminal-tab svg { flex: none; }
 .terminal-tab-item[data-active="true"] .terminal-tab svg { color: var(--primary); }
 .terminal-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-tab-name {
+  width: 140px;
+  min-width: 0;
+  height: 26px;
+  margin: 2px 0;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+}
 .terminal-icon {
   flex: none;
   display: grid;

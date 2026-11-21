@@ -11,7 +11,7 @@ import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
 
-interface TerminalTab { id: string; number: number; focused: string; layout: Layout }
+interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout }
 const fontKey = 'reipanel.terminal.fontFamily';
 const scrollbackKey = 'reipanel.terminal.scrollback';
 const scrollbackLimits = [10_000, 50_000, 100_000];
@@ -84,6 +84,7 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
   const [tabs, setTabs] = useState<TerminalTab[]>(() => initialWorkspace ? initialWorkspace.tabs.map(restoreTab) : [makeTab(1)]);
   const [current, setCurrent] = useState<string | undefined>(() => initialWorkspace?.current ?? tabs[0]?.id);
   const [restoreLayout, setRestoreLayout] = useState(Boolean(initialWorkspace));
+  const [renaming, setRenaming] = useState<{ id: string; initialTitle: string } | null>(null);
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
   const [searchPane, setSearchPane] = useState<string | null>(null);
@@ -174,7 +175,7 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
     if (!activeTab) return;
     const panes = placeLayout(activeTab.layout).panes;
     const target = panes.find(item => item.pane.id === activeTab.focused)!.pane;
-    requestClose({ label: panes.length > 1 ? '当前窗格' : '终端 ' + activeTab.number, panes: [target] });
+    requestClose({ label: panes.length > 1 ? '当前窗格' : activeTab.customTitle ?? '终端 ' + activeTab.number, panes: [target] });
   };
   const cancel = useCallback(() => { if (!closing) setConfirm(null); }, [closing]);
   async function closeConfirmed() {
@@ -236,7 +237,7 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
-      if (acceptsKeys && !e.repeat) action();
+      if (acceptsKeys && !renaming && !e.repeat) action();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -246,13 +247,27 @@ export function TerminalPage({ visible, shortcutsEnabled, initialWorkspace }: {
       <div className="terminal-tablist" role="tablist" aria-label="终端标签">
         {tabs.map(tab => {
           const panes = placeLayout(tab.layout).panes.map(item => item.pane);
-          const label = '终端 ' + tab.number;
-          const title = panes.find(p => p.id === tab.focused)?.title || label;
+          const label = tab.customTitle ?? '终端 ' + tab.number;
+          const title = tab.customTitle || panes.find(p => p.id === tab.focused)?.title || label;
           return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id}>
-            <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls={'workspace-' + tab.id}
-              aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)} title={title}>
+            {renaming?.id === tab.id ? <input className="terminal-tab-name" aria-label="标签名称" id={'tab-' + tab.id}
+              defaultValue={renaming.initialTitle} autoFocus onFocus={event => event.currentTarget.select()}
+              onBlur={() => setRenaming(null)} onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === 'Enter') {
+                  const customTitle = event.currentTarget.value.trim() || undefined;
+                  editTab(tab.id, old => ({ ...old, customTitle }));
+                }
+                setRenaming(null);
+                selectTab(tab);
+              }} /> : <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls={'workspace-' + tab.id}
+              aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)}
+              onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} title={title + '（双击改名）'}>
               <Icon name="terminal" size={14} /><span>{title}</span>
-            </button>
+            </button>}
             <button type="button" className="terminal-icon terminal-tab-close" aria-label={'关闭' + label}
               title="关闭标签" disabled={closing || panes.some(p => p.state === 'starting')} onClick={() => requestClose({ label, panes })}>
               <Icon name="x" size={12} />
