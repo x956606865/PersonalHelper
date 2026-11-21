@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
+const fields = 'text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -60,6 +60,9 @@ export class Pinboard {
               row_id INTEGER NOT NULL REFERENCES wall_task_rows(id) ON DELETE CASCADE,
               target_id INTEGER NOT NULL REFERENCES pins(id) ON DELETE CASCADE, PRIMARY KEY(row_id, target_id));
             PRAGMA user_version = 10;`);
+        }
+        if (db.pragma('user_version', { simple: true }) === 10) {
+          db.exec('ALTER TABLE pins ADD COLUMN text_font TEXT; PRAGMA user_version = 11;');
         }
       })();
       this.database = db;
@@ -170,7 +173,7 @@ export class Pinboard {
     const angle = Math.random() < 0.5 ? -tilt : tilt;
     const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle);
-    return { id: Number(row.lastInsertRowid), created, text, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
+    return { id: Number(row.lastInsertRowid), created, text, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -221,6 +224,12 @@ export class Pinboard {
   setAngle(id: number, angle: unknown): void {
     if (typeof angle !== 'number' || !Number.isFinite(angle) || Math.abs(angle) > 360) throw new Error('角度应在 −360° 到 360° 之间');
     if (!this.db.prepare('UPDATE pins SET angle = ? WHERE id = ? AND locked = 0').run(angle, id).changes) throw new Error('便利贴已锁定或不存在');
+  }
+
+  setTextFont(id: number, input: unknown) {
+    const font = noteFontSchema.nullable().parse(input);
+    if (!this.db.prepare('UPDATE pins SET text_font = ? WHERE id = ? AND text IS NOT NULL').run(font, id).changes)
+      throw new Error('找不到这张文字贴');
   }
 
   setPhotoStyle(id: number, style: unknown): void {

@@ -28,8 +28,9 @@ const creationActions = [
   { kind: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
-export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, onAdd }: {
+export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, onAdd, onChooseFont }: {
   wallId: number; pinCount: number; children: ReactNode; switcher: ReactNode; loaded: boolean;
+  onChooseFont: () => void;
   onAdd: (kind: typeof creationActions[number]['kind'], point: PinPosition) => void;
 }) {
   const key = 'reipanel.pinboard.view.' + wallId;
@@ -169,6 +170,7 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
         onClick={() => { setMenu(null); onAdd(action.kind, menu.point); }}><Icon name={action.icon} size={14} />{action.label}</button>)}
       <hr />
       <button type="button" role="menuitem" onClick={() => { setMenu(null); setChoosing(true); }}><Icon name="image" size={14} />墙面背景</button>
+      <button type="button" role="menuitem" onClick={() => { setMenu(null); onChooseFont(); }}><Icon name="type" size={14} />默认文字贴字体…</button>
       <button type="button" role="menuitem" disabled={exporting} onClick={() => { setMenu(null); void exportView(); }}><Icon name="download" size={14} />导出当前视图</button>
     </WallPopover>}
   </section>

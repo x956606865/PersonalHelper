@@ -8,10 +8,11 @@ const adjustments = {
 } as const;
 export type PinAdjustment = keyof typeof adjustments;
 
-export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock, clearCompleted }: {
+export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock, clearCompleted, chooseFont }: {
   x: number; y: number; pin: WallPin; close: () => void;
   preview: (draft: Partial<Pick<WallPin, PinAdjustment>> | null) => void;
   apply: (property: PinAdjustment, value: number) => Promise<void>;
+  chooseFont: () => void;
   clearCompleted?: () => void;
   toggleLock: () => void;
   change: (style: PhotoStyle) => void; copy: () => void; remove: () => void;
@@ -45,6 +46,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
       <div><button type="button" onClick={() => update(String(settings.reset))}>{settings.resetLabel}</button>
         <button type="submit" disabled={!isValid(draft)}>应用</button></div>
     </form> : <>
+    {pin.text !== null && <button type="button" role="menuitem" onClick={() => { close(); chooseFont(); }}><Icon name="type" size={14} />文字贴字体…</button>}
     {clearCompleted && <button type="button" role="menuitem" onClick={() => { close(); clearCompleted(); }}><Icon name="listChecks" size={14} />清除全部已完成项</button>}
     {pin.preview && !sticker && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
       aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>

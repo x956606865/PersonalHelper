@@ -4,6 +4,7 @@ import type { Navigate } from '../app';
 import { WallPanelDialog } from './pinboard-panels';
 import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
+import { FontDialog, noteFontFamily, readDefaultFont, defaultFontKey } from './pinboard-fonts';
 import { PhotoPreview } from './pinboard-photo';
 import { StickerDialog } from './pinboard-stickers';
 import { WallPopover } from './pinboard-menu';
@@ -76,6 +77,15 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   const [pins, setPins] = useState<WallPin[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [defaultFont, setDefaultFont] = useState(readDefaultFont);
+  useEffect(() => {
+    function syncFont(event: StorageEvent) {
+      if (event.key === defaultFontKey || event.key === null) setDefaultFont(readDefaultFont());
+    }
+    window.addEventListener('storage', syncFont);
+    return () => window.removeEventListener('storage', syncFont);
+  }, []);
+  const [fontTarget, setFontTarget] = useState<WallPin | 'default' | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
   const [photo, setPhoto] = useState<number | null>(null);
@@ -194,7 +204,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }
 
   return <main className="page pin-wall" aria-label="便利贴墙">
-    <PinboardCanvas pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+    <PinboardCanvas onChooseFont={() => setFontTarget('default')} pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);
@@ -203,8 +213,19 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
-        <PinboardNotes onPreviewPhoto={setPhoto} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes defaultFont={defaultFont} onChooseFont={setFontTarget} onPreviewPhoto={setPhoto} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
+    {fontTarget && <FontDialog pin={fontTarget === 'default' ? undefined : fontTarget} defaultFont={defaultFont}
+      onClose={() => setFontTarget(null)} onSave={async font => {
+        if (fontTarget === 'default') {
+          if (!font) return;
+          localStorage.setItem(defaultFontKey, font);
+          setDefaultFont(font);
+        } else {
+          await api.pinboard.setTextFont(fontTarget.id, font);
+          setPins(previous => previous.map(pin => pin.id === fontTarget.id ? { ...pin, textFont: font } : pin));
+        }
+      }} />}
     {photo !== null && <PhotoPreview id={photo} close={() => setPhoto(null)} />}
     {stickersOpen && <StickerDialog onClose={() => setStickersOpen(false)} onAdd={async png => {
       const pin = await api.pinboard.addSticker(wallId, png);
@@ -215,7 +236,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     {draft !== null && <Dialog title="写便利贴" onClose={() => { if (!saving) setDraft(null); }} footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={() => setDraft(null)}>取消</button>
       <button className="btn btn-primary" disabled={!draft.trim() || saving} onClick={save}>钉上</button>
-    </>}><textarea className="textarea" aria-label="便利贴内容" placeholder="写点什么…" value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></Dialog>}
+    </>}><textarea className="textarea" style={{ fontFamily: noteFontFamily(defaultFont) }} aria-label="便利贴内容" placeholder="写点什么…" value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></Dialog>}
     {removing && <Dialog title={removing.panel ? "移除这张面板？" : removing.photoStyle === 'sticker' ? "移除这张贴纸？" : removing.preview ? "移除这张照片？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
       <button className="btn btn-secondary" onClick={() => setRemoving(null)}>取消</button>
       <button className="btn btn-danger" onClick={remove}>移除</button>

@@ -19,7 +19,10 @@ export const textNoteRect = z.object({
   height: z.number().int().min(textNoteLimits.minHeight).max(textNoteLimits.maxSize),
 });
 export const pinScalePercent = { min: 25, max: 300 } as const;
-export type WallPin = { width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export const noteFontPresets = ['book', 'sans', 'mono'] as const;
+export const noteFontSchema = z.union([z.enum(noteFontPresets), z.templateLiteral(['local:', z.string().min(1).max(128)])]);
+export type NoteFont = z.infer<typeof noteFontSchema>;
+export type WallPin = { textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
 export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
 export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
@@ -55,6 +58,7 @@ export interface PinboardClient {
   paste(wallId?: number): Promise<WallPin | null>;
   /** A canvas position locks the pin in place. Passing null unlocks it. */
   setLock(id: number, position: PinPosition | null): Promise<void>;
+  setTextFont(id: number, font: NoteFont | null): Promise<void>;
   resizeText(id: number, rect: ViewRect): Promise<void>;
   setScalePercent(id: number, percent: number): Promise<void>;
   setAngle(id: number, angle: number): Promise<void>;
@@ -72,5 +76,5 @@ export const pinboardChannels = {
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',
   list: 'pinboard:list', addText: 'pinboard:add-text', paste: 'pinboard:paste',
   addPanel: 'pinboard:add-panel', updatePanel: 'pinboard:update-panel',
-  resizeText: 'pinboard:resize-text', setScalePercent: 'pinboard:set-scale-percent', setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
+  setTextFont: 'pinboard:set-text-font', resizeText: 'pinboard:resize-text', setScalePercent: 'pinboard:set-scale-percent', setLock: 'pinboard:set-lock', setAngle: 'pinboard:set-angle', setPhotoStyle: 'pinboard:set-photo-style', move: 'pinboard:move', copy: 'pinboard:copy', remove: 'pinboard:remove',
 } as const;
