@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
 import { Dialog, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
-import { newPane, placeLayout, replaceNode } from './terminal-layout';
-import type { Divider, Layout, Pane, SplitAxis } from './terminal-layout';
+import { terminalFontShortcut } from '../../contracts/terminal';
+import { adjacentPane, newPane, placeLayout, replaceNode } from './terminal-layout';
+import type { Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
 import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
@@ -11,6 +12,15 @@ import './terminal.css';
 
 interface TerminalTab { id: string; number: number; focused: string; layout: Layout }
 const fontKey = 'reipanel.terminal.fontFamily';
+const sizeKey = 'reipanel.terminal.fontSize';
+const defaultSize = 14, minSize = 8, maxSize = 40;
+function readFontSize() {
+  const value = Number(localStorage.getItem(sizeKey));
+  return Number.isInteger(value) && value >= minSize && value <= maxSize ? value : defaultSize;
+}
+const directions: Partial<Record<string, PaneDirection>> = {
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+};
 const defaultFonts = '"MesloLGS NF", "Hack Nerd Font Mono", Menlo, Monaco, "PingFang SC", monospace';
 type TabDirectory = 'home' | 'current';
 const tabDirectoryKey = 'reipanel.terminal.tabDirectory';
@@ -56,10 +66,14 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
   const [searchPane, setSearchPane] = useState<string | null>(null);
   const [fontOpen, setFontOpen] = useState(false);
   const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
+  const [fontSize, setFontSize] = useState(readFontSize);
   const fontFamily = font ? '"' + CSS.escape(font) + '", ' + defaultFonts : defaultFonts;
   const closeFont = useCallback(() => setFontOpen(false), []);
   useEffect(() => {
-    const sync = (event: StorageEvent) => { if (event.key === fontKey || event.key === null) setFont(localStorage.getItem(fontKey) ?? ''); };
+    const sync = (event: StorageEvent) => {
+      if (event.key === fontKey || event.key === null) setFont(localStorage.getItem(fontKey) ?? '');
+      if (event.key === sizeKey || event.key === null) setFontSize(readFontSize());
+    };
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, []);
@@ -165,7 +179,23 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
       if (!e.metaKey || e.ctrlKey || e.isComposing) return;
       const key = e.key.toLowerCase();
       let action: (() => void) | undefined;
-      if (e.shiftKey && !e.altKey && ['BracketLeft', 'BracketRight'].includes(e.code) && activeTab) {
+      const fontShortcut = terminalFontShortcut(e.key, e.shiftKey);
+      const direction = directions[e.key];
+      if (!e.altKey && fontShortcut) {
+        action = () => {
+          const size = fontShortcut === 'reset' ? defaultSize
+            : Math.max(minSize, Math.min(maxSize, readFontSize() + (fontShortcut === 'larger' ? 1 : -1)));
+          localStorage.setItem(sizeKey, String(size));
+          setFontSize(size);
+        };
+      } else if (e.altKey && !e.shiftKey && direction && activeTab) {
+        action = () => {
+          const neighbor = adjacentPane(placeLayout(activeTab.layout).panes, activeTab.focused, direction);
+          if (neighbor) selectPane(activeTab, neighbor.id);
+        };
+      } else if (!e.altKey && key === 'd' && activeTab) {
+        action = () => splitPane(e.shiftKey ? 'column' : 'row');
+      } else if (e.shiftKey && !e.altKey && ['BracketLeft', 'BracketRight'].includes(e.code) && activeTab) {
         const step = e.code === 'BracketLeft' ? -1 : 1;
         action = () => selectTab(tabs[(tabs.indexOf(activeTab) + tabs.length + step) % tabs.length]!);
       } else if (!e.shiftKey && !e.altKey) {
@@ -219,8 +249,8 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
       </div>
       {activeTab && <div className="terminal-tools">
         <button className="terminal-icon" aria-label="终端字体" title="终端字体" onClick={() => setFontOpen(true)}><Icon name="type" /></button>
-        <button className="terminal-icon" aria-label="左右分屏" title="左右分屏" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
-        <button className="terminal-icon" aria-label="上下分屏" title="上下分屏" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
+        <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
+        <button className="terminal-icon" aria-label="上下分屏" title="上下分屏（⌘⇧D）" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
         {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
           onClick={closeFocused}><Icon name="x" size={14} /></button>}
         <button className="terminal-icon" aria-label="搜索当前窗格" title="搜索当前窗格（⌘F）" onClick={openSearch}><Icon name="search" /></button>
@@ -231,7 +261,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
       const active = visible && tab.id === activeTab?.id;
       return <div key={tab.id} id={'workspace-' + tab.id} role="tabpanel" aria-labelledby={'tab-' + tab.id}
         data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
-        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily}
+        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily} fontSize={fontSize}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
@@ -251,7 +281,7 @@ export function TerminalPage({ visible, shortcutsEnabled }: { visible: boolean; 
         else localStorage.removeItem(fontKey);
         setFont(family);
       }} />
-      <pre className="terminal-font-preview" style={{ fontFamily }}>❯ ~/项目   main  0123456789</pre>
+      <pre className="terminal-font-preview" style={{ fontFamily, fontSize }}>❯ ~/项目   main  0123456789</pre>
     </Dialog>}
     {visible && confirm && <Dialog title={'关闭' + confirm.label + '？'}
       description={confirm.panes.length > 1 ? '此标签中所有窗格的程序将随会话结束。' : '此终端正在运行的程序将随会话结束。'}

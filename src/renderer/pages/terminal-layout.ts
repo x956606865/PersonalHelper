@@ -20,6 +20,29 @@ export interface PaneRect { x: number; y: number; width: number; height: number 
 export interface PlacedPane { pane: Pane; rect: PaneRect }
 export interface Divider { split: Split; rect: PaneRect }
 
+export type PaneDirection = 'left' | 'right' | 'up' | 'down';
+
+// Only consider panes sharing the requested edge. Prefer the longest shared segment,
+// keeping layout order (top/left first) when two neighbors share it equally.
+export function adjacentPane(panes: PlacedPane[], id: string, direction: PaneDirection): Pane | undefined {
+  const from = panes.find(item => item.pane.id === id)?.rect;
+  if (!from) return;
+  const horizontal = direction === 'left' || direction === 'right';
+  const forward = direction === 'right' || direction === 'down';
+  const pos = horizontal ? 'x' : 'y', size = horizontal ? 'width' : 'height';
+  const cross = horizontal ? 'y' : 'x', span = horizontal ? 'height' : 'width';
+  const edge = from[pos] + (forward ? from[size] : 0);
+  let best: Pane | undefined;
+  let bestOverlap = 0;
+  for (const { pane, rect } of panes) {
+    const nearEdge = rect[pos] + (forward ? 0 : rect[size]);
+    if (pane.id === id || Math.abs(nearEdge - edge) > 1e-8) continue;
+    const overlap = Math.min(from[cross] + from[span], rect[cross] + rect[span]) - Math.max(from[cross], rect[cross]);
+    if (overlap > bestOverlap) { best = pane; bestOverlap = overlap; }
+  }
+  return best;
+}
+
 export function newPane(directoryFrom?: string): Pane {
   return { kind: 'pane', id: crypto.randomUUID(), directoryFrom, state: 'starting', title: '', message: '' };
 }

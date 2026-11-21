@@ -11,3 +11,10 @@ export interface TerminalClient {
   setActive(active: boolean): Promise<void>;
   onEvent(listener: (event: TerminalEvent) => void): () => void;
 }
+
+// Shared with Electron so its View menu yields the same keys that the terminal handles.
+export function terminalFontShortcut(key: string, shift: boolean): 'larger' | 'smaller' | 'reset' | undefined {
+  if (key === '+' || key === '=') return 'larger';
+  if (!shift && key === '-') return 'smaller';
+  if (!shift && key === '0') return 'reset';
+}

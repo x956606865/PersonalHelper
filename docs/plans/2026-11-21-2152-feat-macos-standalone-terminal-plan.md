@@ -96,3 +96,9 @@ Electron 主进程的终端会话管理器
 ### 打包版日用验收 · 分屏与新标签起始目录
 
 用本机登录 zsh 进入仓库的 `src` 后左右分屏，两边的 `pwd -P` 均为仓库的 `src`。右边执行 `cd renderer` 后，左边仍在 `src`。左边再执行 `cd main`，右边仍在 `src/renderer`。从右侧窗格选择「从当前目录新建标签」进入 `src/renderer`，选择「从主目录新建标签」进入账户主目录。打包版回归也验证了 ⌘T 沿用上次选择。[仓库子目录分屏实测](assets/macos-terminal/split-directories.png)
+
+### 打包版日用验收 · 键盘分屏与字号
+
+运行 `npm run test:terminal:packaged -- --keyboard-only`，用本机登录 shell 全程通过键盘操作。⌘8 进入终端，⌘D 左右分屏，⌘⇧D 将右侧上下分屏。三个窗格的 shell PID 各不相同。⌘⌥ 加四个方向键均能直接聚焦相邻窗格并输入，在布局边缘保持原焦点。留下半条命令后切走，切回按回车，命令仍在原 shell 执行。
+
+⌘+、⌘=、⌘−、⌘0 依次将终端字号从 14 调为 15、16、15、14 px。放大时工作台窗口仍为 100% 缩放。右下窗格的 `stty size` 从 16 行 66 列变为 14 行 58 列，恢复默认字号后回到 16 行 66 列。[打包版三窗格实测](assets/macos-terminal/keyboard-panes.png)

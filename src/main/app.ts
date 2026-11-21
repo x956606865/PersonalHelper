@@ -15,6 +15,7 @@ import { todayOrderingChannels, todayOrderingOperationSchema } from '../contract
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import { TerminalHost } from './terminal-host';
+import { terminalFontShortcut } from '../contracts/terminal';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
 import { ENV_APPLIED_CHANNEL, getEnvAppliedSchema } from '../contracts/env-applied';
@@ -233,10 +234,9 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   });
   windows.set(window, role);
   if (terminals) window.webContents.on('before-input-event', (_event, input) => {
-    // Let the renderer close the focused pane without invoking macOS's native close-window menu item.
-    const paneClose = terminalActive.has(window.id) && input.meta && !input.alt && !input.control && !input.shift
-      && input.key.toLowerCase() === 'w';
-    window.webContents.setIgnoreMenuShortcuts(paneClose);
+    const terminalShortcut = terminalActive.has(window.id) && input.meta && !input.alt && !input.control
+      && ((!input.shift && input.key.toLowerCase() === 'w') || !!terminalFontShortcut(input.key, input.shift));
+    window.webContents.setIgnoreMenuShortcuts(terminalShortcut);
   });
   // A renderer reload discards its xterm views. Release their sessions with the outgoing document.
   window.webContents.on('did-start-navigation', (details) => {

@@ -30,9 +30,9 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, fontFamily, update, restart, select, endSearch }: {
+export function TerminalPane({ pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, update, restart, select, endSearch }: {
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
-  name: string; fontFamily: string; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
+  name: string; fontFamily: string; fontSize: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const { id, directoryFrom } = pane;
   const finder = useRef<SearchAddon | null>(null);
@@ -41,7 +41,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const [match, setMatch] = useState({ resultIndex: -1, resultCount: 0 });
   const host = useRef<HTMLDivElement>(null);
   const emulator = useRef<Terminal | null>(null);
-  const initialFont = useRef(fontFamily);
+  const initialFont = useRef({ fontFamily, fontSize });
   const fitPane = useRef<() => void>(undefined);
   const toast = useToast();
 
@@ -53,8 +53,8 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       return;
     }
     const term = new Terminal({
-      allowProposedApi: true, theme: shellTheme(), cursorBlink: true, fontSize: 14, lineHeight: 1.18, scrollback: 10000,
-      fontFamily: initialFont.current, minimumContrastRatio: 4.5,
+      allowProposedApi: true, theme: shellTheme(), cursorBlink: true, lineHeight: 1.18, scrollback: 10000,
+      ...initialFont.current, minimumContrastRatio: 4.5,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -122,8 +122,9 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     const term = emulator.current;
     if (!term || !active) return;
     if (term.options.fontFamily !== fontFamily) term.options.fontFamily = fontFamily;
+    if (term.options.fontSize !== fontSize) term.options.fontSize = fontSize;
     fitPane.current?.();
-  }, [active, fontFamily]);
+  }, [active, fontFamily, fontSize]);
 
   // Dialog cleanup restores the previous button before this returns focus to the terminal.
   useEffect(() => {

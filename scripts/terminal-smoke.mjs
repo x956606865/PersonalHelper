@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { _electron } from 'playwright-core';
 
 if (process.platform !== 'darwin') throw new Error('Terminal smoke requires macOS.');
@@ -10,17 +11,17 @@ await mkdir(root, { recursive: true });
 const profile = await mkdtemp(path.join(root, 'profile-'));
 await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['today', 'todo', 'terminal']));
 await writeFile(path.join(profile, '.zshrc'), "PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
+const keyboardOnly = process.argv.includes('--keyboard-only');
 const packaged = process.argv.includes('--packaged');
 const executablePath = packaged
   ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`)
   : (await import('electron')).default;
 const app = await _electron.launch({
   executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
-  env: { ...process.env, ZDOTDIR: profile },
+  env: keyboardOnly ? process.env : { ...process.env, ZDOTDIR: profile },
 });
 const page = await app.firstWindow();
-try {
-  page.setDefaultTimeout(12000);
+async function verifyTerminal() {
   const nav = page.getByRole('navigation', { name: '主导航' });
   await nav.getByRole('button', { name: '终端', exact: true }).click();
   const tabs = page.locator('.terminal-page [role=tab]');
@@ -172,6 +173,12 @@ try {
   await typeCommand('exit');
   await page.getByText(/已退出/).first().waitFor();
   console.log('Passed: independent shells, background output, retained draft, quit cancellation, scoped close, split resizing, search and natural exit.');
+}
+
+try {
+  page.setDefaultTimeout(12000);
+  if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else await verifyTerminal();
 } catch (error) {
   const pane = page.locator('.xterm-rows:visible').first();
   await page.screenshot({ path: path.join(profile, 'failure.png') });
