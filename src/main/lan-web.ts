@@ -1,3 +1,4 @@
+import { boardOperations, changesBoard, runBoardOperation } from './pinboard-operations';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
@@ -6,7 +7,7 @@ import path from 'node:path';
 import { hostname } from 'node:os';
 import { networks, onSubnet } from './clipboard-lan';
 import { validHistoryQuery } from '../contracts/shared-clipboard';
-import type { WebAccess, WebWall } from '../contracts/lan-web';
+import type { WebAccess } from '../contracts/lan-web';
 import type { Pinboard } from './pinboard';
 import type { SharedClipboard } from './shared-clipboard';
 
@@ -18,6 +19,10 @@ const assets: Record<string, [string, string]> = {
 };
 
 export class LanWeb {
+  private readonly boardStreams = new Map<http.ServerResponse,string>();
+  boardChanged(except?: string) {
+    for (const [stream,client] of this.boardStreams) if (!except || client !== except) stream.write(': changed\n\n');
+  }
   private code: string | null = null;
   private readonly server: http.Server;
   private readonly clipboardStreams = new Set<http.ServerResponse>();
@@ -26,7 +31,7 @@ export class LanWeb {
   }
   private error: string | null = null;
   constructor(private clipboard: SharedClipboard | undefined, private board: Pinboard, private preferenceFile: string,
-    private wallChanged: (wallId: number) => void) {
+    private wallChanged: (wallId: number) => void, private panelRequest: (op: string, input: unknown) => Promise<unknown>) {
     try {
       readFileSync(preferenceFile);
       this.code = randomBytes(6).toString('hex');
@@ -62,6 +67,7 @@ export class LanWeb {
       this.code = null;
     }
     for (const stream of this.clipboardStreams) stream.end();
+    for (const stream of this.boardStreams.keys()) stream.end();
     return this.access();
   }
   close() {
@@ -139,45 +145,49 @@ export class LanWeb {
       return;
     }
     if (req.method === 'GET' && pathname === '/api/walls') { json(this.board.walls()); return; }
-    const move = /^\/api\/walls\/(\d+)\/pins\/(\d+)\/position$/.exec(pathname);
-    if (req.method === 'POST' && move) {
-      const wallId = Number(move[1]), pinId = Number(move[2]);
-      const x = Number(searchParams.get('x')), y = Number(searchParams.get('y'));
-      if (!searchParams.has('x') || !searchParams.has('y') || !Number.isFinite(x) || !Number.isFinite(y)) {
-        res.writeHead(400).end(); return;
-      }
+    const client = searchParams.get('client') ?? '';
+    if (req.method === 'GET' && pathname === '/api/board/changes') {
+      res.writeHead(200,{'Content-Type':'text/event-stream'});
+      this.boardStreams.set(res,client);
+      res.once('close', () => this.boardStreams.delete(res));
+      res.write(': connected\n\n'); return;
+    }
+    const content = /^\/api\/board\/content\/(\d+)$/.exec(pathname);
+    if (req.method === 'GET' && content) {
       try {
-        const layer = this.board.move(pinId, x, y, wallId);
-        this.wallChanged(wallId); json({layer});
-      } catch { res.writeHead(409).end(); }
+        const pin = this.board.content(Number(content[1]));
+        res.writeHead(200,{'Content-Type':pin.png ? 'image/png' : 'text/plain; charset=utf-8'}).end(pin.png ?? pin.text);
+      } catch { res.writeHead(404).end(); }
       return;
     }
-    const wall = /^\/api\/walls\/(\d+)(\/notes)?$/.exec(pathname);
-    if (wall) {
-      const id = Number(wall[1]);
-      if (!this.board.walls().some(w => w.id === id)) { res.writeHead(404).end(); return; }
-      if (req.method === 'GET' && !wall[2]) {
-        const pins = this.board.list(id);
-        const rows = Object.fromEntries(pins.filter(p => p.panel?.type === 'today-tasks').map(p => [p.id,this.board.taskRows(p.id)]));
-        json({ pins, rows, background: this.board.background(id) } satisfies WebWall); return;
+    if (req.method === 'POST' && pathname.startsWith('/api/board/') && req.headers['content-type'] === 'application/json') {
+      let size = 0;
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 24 * 1024 ** 2) { res.writeHead(413).end(); return; }
+        chunks.push(chunk);
       }
-      if (req.method === 'POST' && wall[2] && req.headers['content-type']?.startsWith('text/plain')) {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        for await (const chunk of req) {
-          size += chunk.length;
-          if (size > 64 * 1024) { res.writeHead(413).end(); return; }
-          chunks.push(chunk);
+      try {
+        const args: unknown = JSON.parse(Buffer.concat(chunks).toString());
+        if (!Array.isArray(args)) throw new Error('无效的参数');
+        const name = pathname.slice('/api/board/'.length);
+        if (name.startsWith('panel/')) { json(await this.panelRequest(name.slice(6),args[0])); return; }
+        if (name === 'addPhoto' && typeof args[0] === 'number' && typeof args[1] === 'string') {
+          const match = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(args[1]);
+          if (!match) throw new Error('无效的图片');
+          json(this.board.addPhoto(args[0],Buffer.from(match[2]!,'base64'),match[1]!));
+          this.wallChanged(0); this.boardChanged(client); return;
         }
-        const text = Buffer.concat(chunks).toString('utf8').trim();
-        if (!text) { res.writeHead(400).end(); return; }
-        const x = Number(searchParams.get('x')), y = Number(searchParams.get('y'));
-        if (!Number.isFinite(x) || !Number.isFinite(y)) { res.writeHead(400).end(); return; }
-        const note = this.board.addText(text,id);
-        if (searchParams.has('x') && searchParams.has('y')) this.board.move(note.id,x,y,id);
-        this.wallChanged(id);
-        res.writeHead(201).end(); return;
+        const op = boardOperations.find(key => key === name && key !== 'copy' && key !== 'paste');
+        if (!op) { res.writeHead(404).end(); return; }
+        const value = await runBoardOperation(this.board, op, args);
+        if (changesBoard(op)) { this.wallChanged(0); this.boardChanged(client); }
+        json(value ?? null);
+      } catch (error) {
+        res.writeHead(422,{'Content-Type':'text/plain; charset=utf-8'}).end(error instanceof Error ? error.message : '墙面操作失败');
       }
+      return;
     }
     res.writeHead(404).end();
   }

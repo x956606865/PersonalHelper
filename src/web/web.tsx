@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ClipboardEntry } from '../contracts/shared-clipboard';
+import type { WallPin } from '../contracts/pinboard';
 import '../renderer/app.css';
 import { SharedClipboardTool } from '../renderer/pages/shared-clipboard';
-import { Dialog, ToastHost } from '../renderer/components/ui';
+import { Dialog, ToastHost, useToast } from '../renderer/components/ui';
 import { Icon } from '../renderer/components/icon';
 import { webClipboard, remember, request } from './api';
-import { WebBoard } from './wall';
+import { PinboardPage } from '../renderer/pages/pinboard';
+import { pasteData, readClipboard } from './board-client';
 import './web.css';
 
 function legacyCopy(text: string) {
@@ -19,13 +20,12 @@ function legacyCopy(text: string) {
   try { return document.execCommand('copy'); } finally { area.remove(); }
 }
 
-function WebClipboard() {
+function useBrowserCopy() {
   const [fallback,setFallback] = useState<{ text?: string; image?: string }>();
   useEffect(() => () => { if (fallback?.image) URL.revokeObjectURL(fallback.image); },[fallback]);
-  async function copy(entry: ClipboardEntry): Promise<void | false> {
+  async function copy(kind: 'text' | 'png', response: Promise<Response>): Promise<void | false> {
     setFallback(undefined);
-    const response = request('history/'+entry.id);
-    if (entry.kind === 'text') {
+    if (kind === 'text') {
       const text = await (await response).text();
       if (navigator.clipboard?.writeText) {
         try { await navigator.clipboard.writeText(text); return; } catch { /* Try copying the selection. */ }
@@ -42,11 +42,40 @@ function WebClipboard() {
     }
     return false;
   }
-  return <><SharedClipboardTool client={webClipboard} copy={copy} hostLabel="工作台主机"/>
-    {fallback && <Dialog title={fallback.image ? '长按或右键图片即可复制' : '选中文字后复制'}
+  const dialog = fallback && <Dialog title={fallback.image ? '长按或右键图片即可复制' : '选中文字后复制'}
       onClose={() => setFallback(undefined)} footer={<button className="btn btn-secondary" onClick={() => setFallback(undefined)}>关闭</button>}>
       {fallback.image ? <img className="web-copy-image" alt="原始剪贴图片" src={fallback.image} /> :
         <textarea readOnly value={fallback.text} onFocus={e => e.target.select()} autoFocus />}
+    </Dialog>;
+  return {copy, dialog};
+}
+
+function WebClipboard() {
+  const {copy, dialog} = useBrowserCopy();
+  return <><SharedClipboardTool client={webClipboard} copy={entry => copy(entry.kind, request('history/'+entry.id))} hostLabel="工作台主机"/>{dialog}</>;
+}
+
+function WebBoard() {
+  const toast = useToast();
+  const {copy, dialog} = useBrowserCopy();
+  type Paste = {wallId:number; resolve:(value:WallPin | null | false | PromiseLike<WallPin | null>) => void};
+  const [prompt,setPrompt] = useState<Paste | null>(null);
+  const close = () => { prompt?.resolve(false); setPrompt(null); };
+  return <><PinboardPage navigate={() => toast('info','请在桌面工作台中打开此页面')} clipboard={{
+    copy: (id,image) => copy(image ? 'png' : 'text',request('board/content/'+id)),
+    paste: async (wallId,data) => {
+      if (data) return pasteData(wallId,data);
+      if (typeof navigator.clipboard?.read === 'function') {
+        try { return await readClipboard(wallId); }
+        catch (error) { if (!(error instanceof DOMException) || error.name !== 'NotAllowedError') throw error; }
+      }
+      return new Promise(resolve => setPrompt({wallId,resolve}));
+    },
+  }}/>{dialog}
+    {prompt && <Dialog title="粘贴到墙面" onClose={close} footer={<button className="btn btn-secondary" onClick={close}>取消</button>}>
+      <textarea className="input" autoFocus aria-label="在此粘贴文字或图片" placeholder="在这里粘贴文字或图片" onPaste={event => {
+        event.preventDefault(); prompt.resolve(pasteData(prompt.wallId,event.clipboardData)); setPrompt(null);
+      }} />
     </Dialog>}
   </>;
 }

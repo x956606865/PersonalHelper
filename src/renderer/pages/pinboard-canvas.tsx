@@ -30,9 +30,11 @@ export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, o
   const toast = useToast();
   useEffect(() => {
     let active = true;
-    api.pinboard.background(wallId).then(value => { if (active) setBackground(value); },
+    const load = () => api.pinboard.background(wallId).then(value => { if (active) setBackground(value); },
       () => { if (active) toast('error', '墙面背景读取失败'); });
-    return () => { active = false; };
+    void load();
+    const unsubscribe = api.pinboard.subscribe(id => { if (!id || id === wallId) void load(); });
+    return () => { active = false; unsubscribe(); };
   }, [wallId, toast]);
   const world = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; point: PinPosition } | null>(null);

@@ -1,3 +1,4 @@
+import { randomUuidV4 } from '../tools/uuid';
 import { z } from 'zod';
 
 export const taskIdSchema = z.uuid({ version: 'v4' }).refine((value) => value === value.toLowerCase(),
@@ -157,7 +158,7 @@ export const resultSchema = <T>(value: z.ZodType<T>): z.ZodType<Result<T>> => z.
 ]);
 
 /** UI allocates one ID per new task draft; retain it while resolving retries. */
-export const newTaskId = (): string => crypto.randomUUID();
+export const newTaskId = (): string => crypto.randomUUID?.() ?? randomUuidV4();
 
 export function validate<T>(schema: z.ZodType<T>, input: unknown): Result<T> {
   const parsed = schema.safeParse(input);

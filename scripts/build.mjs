@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { build } from 'esbuild';
 import { mkdir, copyFile, rm } from 'node:fs/promises';
 
@@ -27,7 +28,15 @@ await Promise.all([
   }),
   build({
     entryPoints: ['src/web/web.tsx'], outdir: 'dist/web', bundle: true, platform: 'browser', format: 'esm',
-    target: 'es2022', jsx: 'automatic', minify: true, loader: { '.jpg': 'file' }, assetNames: 'felt',
+    target: 'es2022', jsx: 'automatic', minify: true,
+    plugins: [{name: 'wall-browser-bridge', setup(build) {
+      build.onResolve({filter: /\/bridge$/}, args => {
+        if (path.resolve(args.resolveDir,args.path) === path.resolve('src/renderer/lib/bridge')) {
+          return {path: path.resolve('src/web/board-client.ts')};
+        }
+      });
+    }}],
+    loader: { '.jpg': 'file', '.png': 'dataurl' }, assetNames: 'felt',
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
   copyFile('src/web/index.html', 'dist/web/index.html'),

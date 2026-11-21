@@ -184,8 +184,8 @@ body:has(.pin-surface[data-exporting]) :is(.toasts, .dialog-backdrop.leaving) { 
 .wall-note[data-link-target] { outline: 2px solid var(--primary); outline-offset: 3px; }
 .wall-link-events { display: contents; }
 .wall-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; fill: none; }
-.wall-wires .wire { stroke: color-mix(in srgb, var(--primary) 72%, #846857); stroke-width: 2.25; stroke-linecap: round; }
-.wall-wires .wire-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.wall-wires { stroke: color-mix(in srgb, var(--primary) 72%, #846857); stroke-width: 2.25; stroke-linecap: round; }
+.wall-wires .wire-hit { stroke-width: 14; pointer-events: stroke; }
 .wall-wires .wire-draft { stroke-dasharray: 5 4; }
 .pin-surface[data-exporting] :is(.wall-switcher, .wall-port, .wire-draft) { visibility: hidden; }
 .wall-panel-content[data-panel-type="today-tasks"] .dash-card-body { overflow: visible; }

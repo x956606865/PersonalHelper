@@ -35,6 +35,11 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
   const [temporary, setTemporary] = useState('');
   const [menu, setMenu] = useState<{ link: WallLink; x: number; y: number } | null>(null);
   const [version, invalidate] = useState(0);
+  useEffect(() => api.pinboard.subscribe(id => {
+    if (id && id !== wallId) return;
+    invalidate(n => n + 1);
+    bumpRows(n => n + 1);
+  }), [wallId]);
   useEffect(() => {
     let active = true;
     api.pinboard.links(wallId).then(value => { if (active) setLinks(value); },
@@ -141,7 +146,7 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
     <svg ref={layer} className="wall-wires" aria-label="待办连线">
       {paths.map(({ link, path }) => <g key={link.rowId + '-' + link.targetId}>
         <path className="wire" d={path} />
-        <path className="wire-hit" d={path} onContextMenu={event => {
+        <path className="wire-hit" stroke="transparent" d={path} onContextMenu={event => {
           event.preventDefault(); event.stopPropagation(); setMenu({ link, x: event.clientX, y: event.clientY });
         }} />
       </g>)}

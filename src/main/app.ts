@@ -1,3 +1,4 @@
+import { boardArity, boardOperations, changesBoard, runBoardOperation } from './pinboard-operations';
 import { lanWebChannel } from '../contracts/lan-web';
 import { LanWeb } from './lan-web';
 import { SharedClipboard } from './shared-clipboard';
@@ -258,10 +259,12 @@ if (!app.requestSingleInstanceLock()) {
       // Chromium's network stack honours the macOS system proxy; Node's fetch in the worker does not.
       fetch: (input, init) => net.fetch(input as string, init),
       onChanged: (event) => {
+        web?.boardChanged();
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(taskChannels.changed, event);
         }
       }, onOrganizationChanged: (event) => {
+        web?.boardChanged();
         const channel = event.type === 'project.changed' ? organizationChannels.projectChanged : organizationChannels.listChanged;
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
@@ -269,6 +272,7 @@ if (!app.requestSingleInstanceLock()) {
         // Archiving or restoring a project hides or shows its pin.
         if (event.type === 'project.changed') void dockHost?.refresh().catch(error => console.error('Dock refresh failed:', error));
       }, onResourceChanged: (event) => {
+        if (event.type === 'git.changed' || event.type === 'today-ordering.changed') web?.boardChanged();
         const channel = event.type === 'git.changed' ? GIT_CHANGED_CHANNEL : event.type === 'releases.changed' ? RELEASES_CHANGED_CHANNEL : event.type === 'services.changed' ? SERVICES_CHANGED_CHANNEL : event.type === 'env.changed' ? ENV_CHANGED_CHANNEL : event.type === 'holidays.changed' ? holidayChannels.changed
           : event.type === 'today-ordering.changed' ? todayOrderingChannels.changed
           : event.type === 'calendar-event.changed' ? calendarEventsChannels.changed
@@ -537,6 +541,15 @@ if (!app.requestSingleInstanceLock()) {
       try {
         web = new LanWeb(sharedClipboard, pinboard, path.join(userData, 'web-require-code'), id => {
           for (const window of mainWindows()) if (trusted(window)) window.webContents.send(wallContentChanged, id);
+        }, (op, input) => {
+          switch (op) {
+            case 'get': case 'create': case 'setCompleted': case 'schedule.today': case 'projects.list': case 'projects.get':
+              return core?.request(op, input) ?? Promise.resolve(unavailable());
+            case 'git.list': case 'git.status':
+              return gitHost?.request(mainWindows()[0]?.id ?? -1, op, input) ?? Promise.resolve(unavailable());
+            case 'localTools.listPorts': return localToolsHost.request(op, input);
+            default: throw new Error('无效的墙面板操作');
+          }
         });
         web.start();
       } catch (error) { console.error('LAN web initialization failed:',error); }
@@ -576,29 +589,12 @@ if (!app.requestSingleInstanceLock()) {
     });
     ipcMain.handle(pinboardChannels.exportView, (event, ...args: unknown[]) =>
       exportPinboardView(verifySender(event, args, 1), args[0]));
-    for (const operation of ['cutouts', 'originalPhoto', 'addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'links', 'connect', 'disconnect', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'walls', 'createWall', 'background', 'setBackground', 'setAngle', 'setTextFont', 'resizeTaskPanel', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle', 'list', 'paste', 'addText', 'addPanel', 'updatePanel', 'move', 'copy', 'remove'] as const) {
-      ipcMain.handle(pinboardChannels[operation], (event, ...args: unknown[]) => {
-        verifySender(event, args, (operation === 'walls' || operation === 'cutouts') ? 0 : operation === 'move' ? 3 : ['addCollage', 'editFilm', 'setPocket', 'addCutout', 'rememberTasks', 'clearRows', 'addMark', 'updateMark', 'setStationery', 'setPhotoStamp', 'addSticker', 'addText', 'addPanel', 'updatePanel', 'setBackground', 'setAngle', 'setTextFont', 'resizeTaskPanel', 'resizeText', 'setScalePercent', 'setLock', 'setPhotoStyle'].includes(operation) ? 2 : 1);
-        switch (operation) {
-          case 'move': {
-            const [id, x, y] = args;
-            if (typeof id !== 'number' || typeof x !== 'number' || typeof y !== 'number') throw new Error('无效的便利贴位置');
-            return pinboard.move(id, x, y);
-          }
-          case 'connect': case 'disconnect': return pinboard[operation](args[0]);
-          case 'addCollage': case 'editFilm': case 'setPocket': case 'addCutout': case 'rememberTasks': case 'clearRows': case 'addMark': case 'updateMark': case 'setStationery': case 'setPhotoStamp': case 'addSticker': case 'addPanel': case 'updatePanel': case 'setBackground': case 'setAngle': case 'setTextFont': case 'resizeTaskPanel': case 'resizeText': case 'setScalePercent': case 'setLock': case 'setPhotoStyle':
-            if (typeof args[0] !== 'number') throw new Error('无效的面板');
-            return pinboard[operation](args[0], args[1]);
-          case 'walls': case 'cutouts': return pinboard[operation]();
-          case 'createWall': return pinboard.createWall(args[0]);
-          case 'addText':
-            if (typeof args[1] !== 'number') throw new Error('无效的墙');
-            return pinboard.addText(args[0], args[1]);
-          case 'background': case 'list': case 'paste':
-          case 'links': case 'originalPhoto': case 'copy': case 'remove':
-            if (typeof args[0] !== 'number') throw new Error('无效的便利贴');
-            return pinboard[operation](args[0]);
-        }
+    for (const operation of boardOperations) {
+      ipcMain.handle(pinboardChannels[operation], async (event, ...args: unknown[]) => {
+        verifySender(event, args, boardArity[operation]);
+        const value = await runBoardOperation(pinboard, operation, args);
+        if (changesBoard(operation)) web?.boardChanged();
+        return value;
       });
     }
     const dashboardHost = new DashboardHost(path.join(userData, 'dashboard.json'));

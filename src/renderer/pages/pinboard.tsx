@@ -20,7 +20,11 @@ import './pinboard.css';
 import './pinboard-stationery.css';
 import './pinboard-collage.css';
 
-export function PinboardPage({ navigate }: { navigate: Navigate }) {
+type WallClipboard = {
+  paste(wallId: number, data?: DataTransfer | null): Promise<WallPin | null | false>;
+  copy(id: number, image: boolean): Promise<void | false>;
+};
+export function PinboardPage({ navigate, clipboard = api.pinboard }: { navigate: Navigate; clipboard?: WallClipboard }) {
   const [walls, setWalls] = useState<Wall[]>([]);
   const [selected, setSelected] = useState(() => Number(localStorage.getItem('reipanel.pinboard.active')));
   const [creating, setCreating] = useState(false);
@@ -29,7 +33,7 @@ export function PinboardPage({ navigate }: { navigate: Navigate }) {
     setFailed(false);
     try { setWalls(await api.pinboard.walls()); } catch { setFailed(true); }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); return api.pinboard.subscribe(() => void load()); }, []);
   function select(id: number) {
     setSelected(id);
     localStorage.setItem('reipanel.pinboard.active', String(id));
@@ -39,13 +43,13 @@ export function PinboardPage({ navigate }: { navigate: Navigate }) {
     {failed ? <button className="btn btn-secondary" onClick={load}>读取失败，重新读取</button> : <Spinner />}
   </main>;
   return <>
-    <WallPage navigate={navigate} key={active.id} wallId={active.id}>
+    <WallPage clipboard={clipboard} navigate={navigate} key={active.id} wallId={active.id}>
       <WallSwitcher walls={walls} active={active} onSelect={select} onCreate={() => setCreating(true)} />
     </WallPage>
     {creating && <NameDialog title="新建便利贴墙" label="墙名称" confirm="创建" onClose={() => setCreating(false)} onSubmit={async name => {
       try {
         const wall = await api.pinboard.createWall(name);
-        setWalls(previous => [...previous, wall]);
+        setWalls(previous => [...previous.filter(w => w.id !== wall.id), wall]);
         select(wall.id);
         return { ok: true };
       } catch { return { ok: false }; }
@@ -77,7 +81,7 @@ function WallSwitcher({ walls, active, onSelect, onCreate }: {
   </div>;
 }
 
-function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Navigate; children: ReactNode }) {
+function WallPage({ wallId, children, navigate, clipboard }: { clipboard: WallClipboard; wallId: number; navigate: Navigate; children: ReactNode }) {
   const toast = useToast();
   const [pins, setPins] = useState<WallPin[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -122,7 +126,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }, [wallId]);
   useEffect(() => {
     void load();
-    return api.pinboard.subscribe(id => { if (id === wallId) void load(); });
+    return api.pinboard.subscribe(id => { if (!id || id === wallId) void load(); });
   }, [load, wallId]);
 
   const insertionPoint = useRef<PinPosition | null>(null);
@@ -133,23 +137,24 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
         pin = { ...pin, ...point, layer };
       } catch { toast('error', '已添加，位置保存失败'); }
     }
-    setPins(previous => [pin, ...previous]);
+    setPins(previous => [pin, ...previous.filter(p => p.id !== pin.id)]);
   }, [toast]);
 
-  const paste = useCallback(async (point: PinPosition | null = null) => {
+  const paste = useCallback(async (point: PinPosition | null = null, data?: DataTransfer | null) => {
     try {
-      const pin = await api.pinboard.paste(wallId);
+      const pin = await clipboard.paste(wallId, data);
+      if (pin === false) return;
       if (pin) await addPin(pin, point);
       else toast('info', '剪贴板里没有可钉上的文字或图片');
     } catch { toast('error', '粘贴失败，请再试一次'); }
-  }, [addPin, toast, wallId]);
+  }, [addPin, toast, wallId, clipboard]);
 
   useEffect(() => {
     if (!loaded) return;
     const onPaste = (event: ClipboardEvent) => {
       if (document.querySelector('.dialog-backdrop:not(.leaving) [role="dialog"], dialog[open]') || (event.target instanceof Element && event.target.closest('textarea,input,[contenteditable="true"]'))) return;
       event.preventDefault();
-      void paste();
+      void paste(null, event.clipboardData);
     };
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
@@ -197,10 +202,9 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }
 
   async function setLock(id: number, position: PinPosition | null) {
-    try {
-      await api.pinboard.setLock(id, position);
-      setPins(previous => previous.map(pin => pin.id === id ? { ...pin, ...position, locked: position !== null } : pin));
-    } catch { toast('error', '便利贴锁定状态保存失败'); }
+    setPins(previous => previous.map(pin => pin.id === id ? { ...pin, ...position, locked: position !== null } : pin));
+    try { await api.pinboard.setLock(id, position); }
+    catch { toast('error', '便利贴锁定状态保存失败'); void load(); }
   }
 
   async function resizeNote(pin: WallPin, rect: ViewRect | null) {
@@ -244,7 +248,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }
 
   async function copy(pin: WallPin) {
-    try { await api.pinboard.copy(pin.id); toast('success', pin.preview ? '图片已复制' : '文字已复制'); }
+    try { if (await clipboard.copy(pin.id, !!pin.preview) !== false) toast('success', pin.preview ? '图片已复制' : '文字已复制'); }
     catch { toast('error', '复制失败，请再试一次'); }
   }
 

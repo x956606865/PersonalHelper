@@ -21,6 +21,8 @@ function stamp(bytes: Uint8Array, version: 4 | 7): Uint8Array {
   return bytes;
 }
 
+export const randomUuidV4 = () => format(stamp(platformRandom(16), 4), { version: 4 });
+
 /**
  * RFC 9562 v7: 48-bit Unix milliseconds, then 74 random bits. Within one batch, ids sharing a millisecond
  * take the previous random field plus one (method 2), so the batch sorts in generation order; an overflow

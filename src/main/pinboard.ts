@@ -261,18 +261,22 @@ export class Pinboard {
     return { filmSourceOnly: false, collage, pocketId: null, id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
   }
 
+  addPhoto(wallId: number, bytes: Buffer, type: string) {
+    const image = nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) throw new Error('无法读取剪贴板图片');
+    const { width, height } = image.getSize();
+    const scale = Math.min(1, 500 / Math.max(width, height));
+    const preview = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
+    return this.insert(wallId, null, preview.toDataURL(), type === 'image/png' ? bytes : image.toPNG());
+  }
+
   async paste(wallId: number) {
     const items = await clipboard.read();
     for (const item of items) {
       const type = (['image/png', 'image/jpeg'] as const).find(format => item.types.includes(format));
       if (!type) continue;
       const bytes = Buffer.from(await (await item.getType(type)).arrayBuffer());
-      const image = nativeImage.createFromBuffer(bytes);
-      if (image.isEmpty()) throw new Error('无法读取剪贴板图片');
-      const { width, height } = image.getSize();
-      const scale = Math.min(1, 500 / Math.max(width, height));
-      const preview = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
-      return this.insert(wallId, null, preview.toDataURL(), type === 'image/png' ? bytes : image.toPNG());
+      return this.addPhoto(wallId, bytes, type);
     }
     const item = items.find(entry => entry.types.includes('text/plain'));
     if (!item) return null;
@@ -340,10 +344,15 @@ export class Pinboard {
     return row.layer;
   }
 
-  async copy(id: number) {
+  content(id: number) {
     if (!Number.isSafeInteger(id)) throw new Error('无效的便利贴');
     const pin = this.db.prepare<[number], { text: string | null; png: Buffer | null }>('SELECT text, png FROM pins WHERE id = ?').get(id);
     if (!pin) throw new Error('找不到这张便利贴');
+    return pin;
+  }
+
+  async copy(id: number) {
+    const pin = this.content(id);
     if (pin.text !== null) await clipboard.writeText(pin.text);
     else if (pin.png) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Uint8Array.from(pin.png)], { type: 'image/png' }) })]);
   }

@@ -1,3 +1,4 @@
+import { createPinboardClient } from '../client/pinboard-client';
 import { lanWebChannel } from '../contracts/lan-web';
 import { sharedClipboardChannel, sharedClipboardChanged } from '../contracts/shared-clipboard';
 import { pinboardChannels, wallContentChanged } from '../contracts/pinboard';
@@ -85,49 +86,11 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     clear: () => ipcRenderer.invoke(sharedClipboardChannel,'clear'),
     subscribe: listener => onChanged(sharedClipboardChanged,listener),
   },
-  pinboard: {
-    subscribe: listener => {
-      const notify = (_event: Electron.IpcRendererEvent, id: number) => listener(id);
-      ipcRenderer.on(wallContentChanged, notify);
-      return () => { ipcRenderer.removeListener(wallContentChanged, notify); };
-    },
-    addCollage: (wall, value) => ipcRenderer.invoke(pinboardChannels.addCollage, wall, value),
-    editFilm: (id, film) => ipcRenderer.invoke(pinboardChannels.editFilm, id, film),
-    setPocket: (id, pocketId) => ipcRenderer.invoke(pinboardChannels.setPocket, id, pocketId),
-    addCutout: (wall, data) => ipcRenderer.invoke(pinboardChannels.addCutout, wall, data),
-    cutouts: () => ipcRenderer.invoke(pinboardChannels.cutouts),
-    originalPhoto: id => ipcRenderer.invoke(pinboardChannels.originalPhoto, id),
-    rememberTasks: (id, tasks) => ipcRenderer.invoke(pinboardChannels.rememberTasks, id, tasks),
-    clearRows: (id, rows) => ipcRenderer.invoke(pinboardChannels.clearRows, id, rows),
-    links: id => ipcRenderer.invoke(pinboardChannels.links, id),
-    connect: link => ipcRenderer.invoke(pinboardChannels.connect, link),
-    disconnect: link => ipcRenderer.invoke(pinboardChannels.disconnect, link),
-    exportView: rect => ipcRenderer.invoke(pinboardChannels.exportView, rect),
-    addMark: (wallId, mark) => ipcRenderer.invoke(pinboardChannels.addMark, wallId, mark),
-    updateMark: (id, mark) => ipcRenderer.invoke(pinboardChannels.updateMark, id, mark),
-    setStationery: (id, style) => ipcRenderer.invoke(pinboardChannels.setStationery, id, style),
-    setPhotoStamp: (id, stamp) => ipcRenderer.invoke(pinboardChannels.setPhotoStamp, id, stamp),
-    addSticker: (wallId, png) => ipcRenderer.invoke(pinboardChannels.addSticker, wallId, png),
-    walls: () => ipcRenderer.invoke(pinboardChannels.walls),
-    background: id => ipcRenderer.invoke(pinboardChannels.background, id),
-    setBackground: (id, value) => ipcRenderer.invoke(pinboardChannels.setBackground, id, value),
-    createWall: name => ipcRenderer.invoke(pinboardChannels.createWall, name),
-    list: (wallId = 1) => ipcRenderer.invoke(pinboardChannels.list, wallId),
-    addText: (text, wallId = 1) => ipcRenderer.invoke(pinboardChannels.addText, text, wallId),
-    paste: (wallId = 1) => ipcRenderer.invoke(pinboardChannels.paste, wallId),
-    addPanel: (wallId, panel) => ipcRenderer.invoke(pinboardChannels.addPanel, wallId, panel),
-    updatePanel: (id, panel) => ipcRenderer.invoke(pinboardChannels.updatePanel, id, panel),
-    setLock: (id, position) => ipcRenderer.invoke(pinboardChannels.setLock, id, position),
-    setTextFont: (id, font) => ipcRenderer.invoke(pinboardChannels.setTextFont, id, font),
-    resizeTaskPanel: (id, rect) => ipcRenderer.invoke(pinboardChannels.resizeTaskPanel, id, rect),
-    resizeText: (id, rect) => ipcRenderer.invoke(pinboardChannels.resizeText, id, rect),
-    setScalePercent: (id, percent) => ipcRenderer.invoke(pinboardChannels.setScalePercent, id, percent),
-    setAngle: (id, angle) => ipcRenderer.invoke(pinboardChannels.setAngle, id, angle),
-    setPhotoStyle: (id, style) => ipcRenderer.invoke(pinboardChannels.setPhotoStyle, id, style),
-    move: (id, position) => ipcRenderer.invoke(pinboardChannels.move, id, position.x, position.y),
-    copy: id => ipcRenderer.invoke(pinboardChannels.copy, id),
-    remove: id => ipcRenderer.invoke(pinboardChannels.remove, id),
-  },
+  pinboard: createPinboardClient((op,...args) => ipcRenderer.invoke(pinboardChannels[op],...args), listener => {
+    const notify = (_event: Electron.IpcRendererEvent, id: number) => listener(id);
+    ipcRenderer.on(wallContentChanged, notify);
+    return () => { ipcRenderer.removeListener(wallContentChanged, notify); };
+  }),
   windowKind: process.argv.includes(DOCK_WINDOW_ARGUMENT) ? 'dock' : 'main',
   dock: createDockClient({ invoke: (operation, input) => ipcRenderer.invoke(dockChannels[operation], input),
     onChanged: listener => onChanged(DOCK_CHANGED_CHANNEL, listener), onNavigate: listener => onChanged(DOCK_NAVIGATE_CHANNEL, listener) }),

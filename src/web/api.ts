@@ -25,34 +25,28 @@ async function historyPage(query: HistoryQuery): Promise<ClipboardPage> {
   return (await request('history?' + params)).json();
 }
 
-const listeners = new Set<() => void>();
-let stream: AbortController | undefined;
+export function changeSubscription(route: string) {
+  const listeners = new Set<() => void>();
+  let stream: AbortController | undefined;
 
-// The desktop pushes invalidations over IPC. A single HTTP stream delivers them to this tab.
-async function watchChanges(signal: AbortSignal) {
-  while (!signal.aborted) {
-    try {
-      const res = await request('clipboard/changes', {signal});
-      const reader = res.body!.getReader();
-      while (!signal.aborted) {
-        const {done} = await reader.read();
-        if (done) break;
-        for (const load of listeners) load();
+  // The desktop pushes invalidations over IPC. A single HTTP stream delivers them to this tab.
+  async function watchChanges(signal: AbortSignal) {
+    while (!signal.aborted) {
+      try {
+        const res = await request(route, {signal});
+        const reader = res.body!.getReader();
+        while (!signal.aborted) {
+          const {done} = await reader.read();
+          if (done) break;
+          for (const load of listeners) load();
+        }
+      } catch {
+        if (!signal.aborted) for (const load of listeners) load();
       }
-    } catch {
-      if (!signal.aborted) for (const load of listeners) load();
+      if (!signal.aborted) await new Promise(resolve => setTimeout(resolve,1000));
     }
-    if (!signal.aborted) await new Promise(resolve => setTimeout(resolve,1000));
   }
-}
-export const webClipboard: Omit<SharedClipboardClient,'restore'> = {
-  list: query => historyPage(typeof query === 'number' ? {limit:query} : query),
-  state: async () => (await request('clipboard/state')).json(),
-  send: async () => (await request('clipboard/send',{method:'POST'})).json(),
-  setAuto: async enabled => { await request('clipboard/auto?enabled='+enabled,{method:'PUT'}); },
-  clear: async () => { await request('history',{method:'DELETE'}); },
-  remove: async id => { await request('history/'+id,{method:'DELETE'}); },
-  subscribe(load) {
+  return (load: () => void) => {
     listeners.add(load);
     if (!stream) {
       stream = new AbortController();
@@ -62,5 +56,14 @@ export const webClipboard: Omit<SharedClipboardClient,'restore'> = {
       listeners.delete(load);
       if (!listeners.size) { stream?.abort(); stream = undefined; }
     };
-  },
+  };
+}
+export const webClipboard: Omit<SharedClipboardClient,'restore'> = {
+  list: query => historyPage(typeof query === 'number' ? {limit:query} : query),
+  state: async () => (await request('clipboard/state')).json(),
+  send: async () => (await request('clipboard/send',{method:'POST'})).json(),
+  setAuto: async enabled => { await request('clipboard/auto?enabled='+enabled,{method:'PUT'}); },
+  clear: async () => { await request('history',{method:'DELETE'}); },
+  remove: async id => { await request('history/'+id,{method:'DELETE'}); },
+  subscribe: changeSubscription('clipboard/changes'),
 };
