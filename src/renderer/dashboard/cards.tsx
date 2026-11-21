@@ -1,3 +1,4 @@
+import { usePageEnabled } from '../lib/navigation';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
@@ -88,6 +89,7 @@ const projectSuffix: Record<ProjectCardData['type'], string> = { project: '', 'p
 const STATUS_ROWS = { m: 4, l: 6 } as const;
 
 function ProjectScopedCard({ card, navigate, tools, visible }: CardProps<ProjectCardData>) {
+  const projectsEnabled = usePageEnabled('projects');
   const project = useLive(() => api.projects.get({ id: card.projectId }), [(l) => api.projects.subscribe(l)], [card.projectId]);
   const kind = cardKinds[card.type];
   const p = project.data;
@@ -102,13 +104,13 @@ function ProjectScopedCard({ card, navigate, tools, visible }: CardProps<Project
   const status = (show: 'all' | 'services' | 'env', limit: number, dense: boolean, empty: ReactNode = null) =>
     <ProjectStatus projectId={p.id} onOpen={open} interactive={card.interactive} watch={visible} show={show} limit={limit} dense={dense} empty={empty} />;
   return <Shell icon={kind.icon} title={card.type === 'project' ? p.name : <>{p.name}<span className="muted"> · {projectSuffix[card.type]}</span></>}
-    onOpen={() => open(projectTab[card.type])} tools={tools} locked={!card.interactive}>
+    onOpen={projectsEnabled ? () => open(projectTab[card.type]) : undefined} tools={tools} locked={!card.interactive}>
     {card.type === 'project' && (size === 's' ? <ProjectSmall projectId={p.id} services={status('services', 3, true)} />
       : <><div className="dash-stats"><ProjectStats projectId={p.id} /></div>{status('all', size === 'm' ? 3 : 5, size === 'm')}</>)}
     {card.type === 'project-services' && (size === 's' ? <ServicesFigure projectId={p.id} watch={visible} />
       : status('services', STATUS_ROWS[size], size === 'm', <p className="empty-inline">这个项目还没有服务</p>))}
     {/* A small env card still names the configs: two full rows fit, and that is the whole point of the card. */}
-    {card.type === 'project-git' && <GitRows projectId={p.id} size={size} interactive={card.interactive} onOpen={() => open('git')} />}
+    {card.type === 'project-git' && <GitRows projectId={p.id} size={size} interactive={card.interactive} onOpen={projectsEnabled ? () => open('git') : undefined} />}
     {card.type === 'project-env' && status('env', size === 's' ? 2 : STATUS_ROWS[size], size === 'm', <p className="empty-inline">这个项目还没有接管 env 文件</p>)}
   </Shell>;
 }
@@ -141,7 +143,7 @@ function TodayTasksCard({ card, navigate, tools }: CardProps) {
   const zone = currentZone(), today = todayIn(zone);
   const snap = useLive(() => api.schedule.today({ date: today, timeZone: zone }), [(l) => api.schedule.subscribe(l)], [today, zone]);
   const { run, pending } = useAction();
-  const open = () => navigate({ page: 'today' });
+  const open = usePageEnabled('today') ? () => navigate({ page: 'today' }) : undefined;
   const entries = snap.data ? [...snap.data.todayTasks, ...snap.data.overdueTasks] : [];
   const overdue = snap.data?.overdueTasks.length ?? 0;
   const { shown, more } = fit(entries, card.size === 'm' ? 4 : 10);
@@ -253,7 +255,7 @@ const RowButton = ({ icon, label, busy, onClick }: { icon: IconName; label: stri
   <button type="button" className="btn btn-xs btn-icon btn-ghost subtle" aria-label={label} title={label} disabled={busy} onClick={onClick}>{busy ? <Spinner /> : <Icon name={icon} size={14} />}</button>;
 
 /** DASH-R14: each registered repository's branch and how far it is from its upstream; fetch, pull and push in place. */
-function GitRows({ projectId, size, interactive, onOpen }: { projectId: string; size: DashboardSize; interactive: boolean; onOpen: () => void }) {
+function GitRows({ projectId, size, interactive, onOpen }: { projectId: string; size: DashboardSize; interactive: boolean; onOpen?: () => void }) {
   const repos = useLive(() => api.git.list({ projectId }), [(l) => api.git.subscribe(l)], [projectId]);
   if (repos.error) return <p className="empty-inline">{errorText(repos.error)}</p>;
   if (!repos.data) return <Skeleton rows={1} />;
@@ -265,7 +267,7 @@ function GitRows({ projectId, size, interactive, onOpen }: { projectId: string; 
   </div>;
 }
 
-function GitRow({ repo, interactive, compact, onOpen }: { repo: GitRepository; interactive: boolean; compact: boolean; onOpen: () => void }) {
+function GitRow({ repo, interactive, compact, onOpen }: { repo: GitRepository; interactive: boolean; compact: boolean; onOpen?: () => void }) {
   const status = useLive(() => api.git.status({ repositoryId: repo.id }), [(l) => api.git.subscribe(l)], [repo.id]);
   const { run, pending } = useAction();
   const toast = useToast();
@@ -274,7 +276,7 @@ function GitRow({ repo, interactive, compact, onOpen }: { repo: GitRepository; i
   const act = (key: 'fetch' | 'pull' | 'push', done: string) => void run(key, () => api.git[key]({ repositoryId: repo.id })).then((result) => {
     if (!result) return;
     status.reload();
-    if (result.kind === 'done') toast('success', done); else { toast('info', '这一步需要在 Git 页处理。'); onOpen(); }
+    if (result.kind === 'done') toast('success', done); else { toast('info', '这一步需要在 Git 页处理。'); onOpen?.(); }
   });
   const ready = s?.state === 'ready' ? s : undefined;
   const tone = !s ? '' : !ready ? 'bad' : ready.conflicted.length || ready.inProgress !== 'none' ? 'bad' : ready.dirty ? 'warn' : 'ok';

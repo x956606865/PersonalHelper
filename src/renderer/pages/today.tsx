@@ -1,3 +1,4 @@
+import { usePageEnabled } from '../lib/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { TodaySnapshot, TodayTaskEntry } from '../../contracts/schedule';
@@ -84,6 +85,7 @@ function TaskMeta({ entry, zone, today }: { entry: TodayTaskEntry; zone: string;
 
 function TodayTasks({ snapshot, zone, today, onReload, onAdd, navigate }: { snapshot: TodaySnapshot; zone: string; today: string;
   onReload: () => void; onAdd: () => void; navigate: Navigate }) {
+  const todoEnabled = usePageEnabled('todo');
   const { run, pending } = useAction();
   const toast = useToast();
   const serverIds = useMemo(() => snapshot.todayTasks.map((e) => e.task.id), [snapshot]);
@@ -134,7 +136,7 @@ function TodayTasks({ snapshot, zone, today, onReload, onAdd, navigate }: { snap
           onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverId(task.id); } }}>
           <span className="grip" tabIndex={0} role="button" aria-label={`调整「${task.title}」的位置，用上下方向键移动`} onKeyDown={(e) => onGripKey(e, task.id)}><Icon name="grip" size={14} /></span>
           <CheckButton done={false} pending={pending[task.id]} label={`完成 ${task.title}`} onClick={() => complete(entry)} />
-          <button type="button" className="row-button" onClick={() => navigate({ page: 'todo', taskId: task.id, view: { kind: 'all' } })}>
+          <button type="button" className="row-button" disabled={!todoEnabled} onClick={() => navigate({ page: 'todo', taskId: task.id, view: { kind: 'all' } })}>
             <span className="row-main"><span className="row-title" data-selectable>{task.title}</span><TaskMeta entry={entry} zone={zone} today={today} /></span>
           </button>
           {project && <span className="badge">{project.name}</span>}
@@ -235,6 +237,7 @@ function TodayEvents({ snapshot, zone, today, now, onOpen }: { snapshot: TodaySn
 const sortKey = (t: ReturnType<typeof eventTimes>, today: string) => t.startDate < today ? '00:00' : t.start ?? '00:00';
 
 function TodayMilestones({ snapshot, today, onReload, navigate }: { snapshot: TodaySnapshot; today: string; onReload: () => void; navigate: Navigate }) {
+  const projectsEnabled = usePageEnabled('projects');
   const { run, pending } = useAction();
   if (!snapshot.milestones.length) return null;
   return <section className="card" aria-labelledby="h-ms">
@@ -244,7 +247,7 @@ function TodayMilestones({ snapshot, today, onReload, navigate }: { snapshot: To
       const overdue = !reached && m.targetDate !== null && m.targetDate < today;
       return <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0' }}>
         <span style={{ display: 'flex', color: reached ? 'var(--success)' : 'var(--muted-foreground)' }}><Icon name="flag" /></span>
-        <button type="button" className="row-button" onClick={() => navigate({ page: 'projects', projectId: project.id })}>
+        <button type="button" className="row-button" disabled={!projectsEnabled} onClick={() => navigate({ page: 'projects', projectId: project.id })}>
           <span className="row-main">
             <span className="row-title">{m.title}</span>
             <span className={`caption num ${reached ? 'success-text' : overdue ? 'danger-text' : 'muted'}`}>

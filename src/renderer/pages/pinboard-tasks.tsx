@@ -1,3 +1,4 @@
+import { usePageEnabled } from '../lib/navigation';
 import { useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import type { TaskTypography, WallTaskRow, WallTaskRef } from '../../contracts/pinboard';
 import type { TodayTaskEntry } from '../../contracts/schedule';
@@ -62,6 +63,7 @@ function partStyle(part: TaskTypography[keyof TaskTypography]): CSSProperties | 
 }
 
 export function WallTodayTasks({ panelId, typography = {}, tools, navigate }: { panelId: number; typography?: TaskTypography; tools: ReactNode; navigate: Navigate }) {
+  const todayEnabled = usePageEnabled('today');
   useClock();
   const zone = currentZone(), today = todayIn(zone);
   const { start, clearRows, rowsVersion } = useWallLinks();
@@ -80,7 +82,7 @@ export function WallTodayTasks({ panelId, typography = {}, tools, navigate }: { 
     }
   }
   return <Shell icon="listChecks" title={<><span style={partStyle(typography.title)}>今日待办</span> <span className="muted num" style={partStyle(typography.count)}>{snap.data?.filter(row => !row.done).length}</span></>}
-    onOpen={() => navigate({ page: 'today' })} tools={tools} locked={false}>
+    onOpen={todayEnabled ? () => navigate({ page: 'today' }) : undefined} tools={tools} locked={false}>
     <form className="quick-add wall-task-add" style={{ minHeight: typography.input?.size && Math.ceil(typography.input.size * 1.4) + 6 }} onSubmit={event => { event.preventDefault(); void add(); }}>
       <input ref={input} style={{ ...partStyle(typography.input), height: typography.input?.size && '100%' }} aria-label="新增今日待办" placeholder="添加待办，回车保存" value={title} maxLength={500} readOnly={pending.create}
         onChange={event => setTitle(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }} />

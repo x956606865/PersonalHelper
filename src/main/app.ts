@@ -1,3 +1,4 @@
+import { openNavigationSettings } from './navigation-settings';
 import { boardArity, boardOperations, changesBoard, runBoardOperation } from './pinboard-operations';
 import { lanWebChannel } from '../contracts/lan-web';
 import { LanWeb } from './lan-web';
@@ -250,6 +251,7 @@ if (!app.requestSingleInstanceLock()) {
     // A packaged app gets its icon from the bundle; a development run would otherwise show Electron's.
     if (!app.isPackaged && !smokeRun) app.dock?.setIcon(path.join(app.getAppPath(), 'build', 'icon.png'));
     await mkdir(userData, { recursive: true });
+    const navigation = await openNavigationSettings(userData);
     const smokeSource = path.join(userData, 'smoke-fixtures', 'image.png');
     if (smokeRun === 1) {
       await mkdir(path.dirname(smokeSource), { recursive: true });
@@ -344,6 +346,16 @@ if (!app.requestSingleInstanceLock()) {
       verifySender(event, args, 1);
       const input = validate(getEnvAppliedSchema, args[0]); if (!input.ok) return input;
       return success(await envApplied.get(input.value.targetId));
+    });
+    ipcMain.handle('navigation:get', (event, ...args: unknown[]) => {
+      verifySender(event, args, 0);
+      return { ok: true, value: navigation.get() };
+    });
+    ipcMain.handle('navigation:set', (event, ...args: unknown[]) => {
+      verifySender(event, args, 2);
+      return navigation.set(args[0], args[1], () => {
+        for (const window of windows.keys()) if (trusted(window)) window.webContents.send('navigation:changed');
+      });
     });
     const trusted = (window: BrowserWindow) => !window.isDestroyed() && window.webContents.getURL() === trustedURL;
     servicesHost = new ServicesHost({
@@ -518,6 +530,7 @@ if (!app.requestSingleInstanceLock()) {
       },
       openPath: directory => shell.openPath(directory),
       showProject: async (projectId) => {
+        if (!navigation.get().includes('projects')) return;
         const window = await showMainWindow();
         window?.webContents.send(DOCK_NAVIGATE_CHANNEL, { projectId });
       },

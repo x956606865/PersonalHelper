@@ -1,5 +1,6 @@
+import { NavigationContext } from './lib/navigation';
 import { LanWebSettings } from './pages/lan-web-settings';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { PRODUCT_NAME } from '../contracts/product';
 import type { TaskView } from '../contracts/tasks';
 import { api, errorText } from './lib/bridge';
@@ -54,7 +55,10 @@ export function applyTheme(theme: Theme) {
 }
 
 export function App() {
-  const [route, setRoute] = useState<Route>({ page: 'today' });
+  const enabled = useContext(NavigationContext);
+  const [requested, setRoute] = useState<Route>(() => ({ page: enabled[0]! }));
+  const route: Route = enabled.includes(requested.page) ? requested : { page: enabled[0]! };
+  if (route !== requested) setRoute(route);
   const [zone, setZone] = useState(currentZone);
   const [settings, setSettings] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
@@ -64,25 +68,25 @@ export function App() {
     const id = setInterval(() => setZone((z) => { const next = currentZone(); return next === z ? z : next; }), 60_000);
     return () => clearInterval(id);
   }, []);
-  const navigate = useCallback<Navigate>((next) => setRoute(next), []);
+  const navigate = useCallback<Navigate>((next) => { if (enabled.includes(next.page)) setRoute(next); }, [enabled]);
   // PROJECT-R38: "在 reiPanel 中打开" from the edge dock.
-  useEffect(() => api.dock.onNavigate((projectId) => setRoute({ page: 'projects', projectId })), []);
+  useEffect(() => api.dock.onNavigate((projectId) => navigate({ page: 'projects', projectId })), [navigate]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       const item = nav.find((n) => n.key === event.key);
-      if (item) { event.preventDefault(); setRoute({ page: item.page } as Route); }
+      if (item) { event.preventDefault(); navigate({ page: item.page }); }
       if (event.key === ',') { event.preventDefault(); setSettings(true); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [navigate]);
   return <ToastHost>
     <div className="shell">
       <nav className="rail" aria-label="主导航">
         <img className="rail-logo" src="./logo.png" alt={PRODUCT_NAME} width={44} height={44} draggable={false} />
-        {nav.map((n) => <button key={n.page} type="button" className="rail-item" title={`${n.label}（⌘${n.key}）`}
-          aria-current={route.page === n.page ? 'page' : undefined} onClick={() => setRoute({ page: n.page } as Route)}>
+        {nav.filter(n => enabled.includes(n.page)).map((n) => <button key={n.page} type="button" className="rail-item" title={`${n.label}（⌘${n.key}）`}
+          aria-current={route.page === n.page ? 'page' : undefined} onClick={() => navigate({ page: n.page })}>
           <Icon name={n.icon} size={20} />{n.label}
         </button>)}
         <div className="rail-spacer" />
@@ -102,6 +106,7 @@ export function App() {
 }
 
 function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onTheme: (t: Theme) => void; zone: string; onClose: () => void }) {
+  const enabled = useContext(NavigationContext);
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
   const year = Number(todayIn(zone).slice(0, 4));
   const holidays = useLive(() => api.holidays.query({ startDate: `${year}-01-01`, endDate: `${year}-12-31` }), [(l) => api.holidays.subscribe(l)], [year]);
@@ -119,6 +124,18 @@ function SettingsDialog({ theme, onTheme, zone, onClose }: { theme: Theme; onThe
         {(['system', 'light', 'dark'] as const).map((t) => <button key={t} type="button" aria-pressed={theme === t} onClick={() => onTheme(t)}>
           {t === 'system' ? '跟随系统' : t === 'light' ? '浅色' : '深色'}</button>)}
       </div>
+    </div>
+    <div className="field" role="group" aria-labelledby="navigation-label">
+      <span className="field-label" id="navigation-label">导航功能</span>
+      <div className="navigation-options">
+        {nav.map(({ page, label, icon }) => <label key={page} className="navigation-option">
+          <Icon name={icon} size={16} /><span>{label}</span>
+          <input type="checkbox" checked={enabled.includes(page)}
+            disabled={pending.navigation || (enabled.length === 1 && enabled[0] === page)}
+            onChange={event => { const checked = event.currentTarget.checked; void run('navigation', () => api.navigation.set(page, checked)); }} />
+        </label>)}
+      </div>
+      {enabled.length === 1 && <span className="caption muted">至少保留一个功能</span>}
     </div>
     <LanWebSettings />
     <div className="field">

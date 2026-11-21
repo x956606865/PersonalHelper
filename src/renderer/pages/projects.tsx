@@ -1,3 +1,4 @@
+import { usePageEnabled } from '../lib/navigation';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
@@ -133,6 +134,7 @@ export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = t
   show?: 'all' | 'services' | 'env'; interactive?: boolean; empty?: ReactNode;
   /** DASH-R9: one line per row, and at most `limit` rows with the rest counted on the last one. DASH-R10: an off-screen card stops asking for checks. */
   dense?: boolean; watch?: boolean; limit?: number }) {
+  const projectsEnabled = usePageEnabled('projects');
   const defs = useLive(() => api.services.list({ projectId }),
     [(l) => api.services.subscribe((e) => { if (e.type === 'services.changed' && e.projectId === projectId) l(); })], [projectId]);
   const targets = useLive(() => api.env.listTargets({ projectId }), [(l) => api.env.subscribe(l)], [projectId]);
@@ -154,7 +156,7 @@ export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = t
       const busy = pending[def.id] || rt?.run.state === 'stopping' || (!!rt?.background && rt.background.phase !== 'idle');
       const call = (action: 'start' | 'stop' | 'restart') => void run(def.id, () => api.services[action]({ serviceId: def.id }), { onFail: runtime.reload });
       return <div key={def.id} className="project-status-row">
-        <button type="button" className="project-status-main" onClick={() => onOpen('services')}>
+        <button type="button" className="project-status-main" disabled={!projectsEnabled} onClick={() => onOpen('services')}>
           <span className={`project-status-icon ${st.tone}`}><Icon name="server" size={14} /></span>
           <span className="project-status-text">
             <span className="ellipsis" title={def.name}>{def.name}</span>
@@ -170,12 +172,13 @@ export function ProjectStatus({ projectId, onOpen, show = 'all', interactive = t
       </div>;
     })}
     {files.map((target) => <EnvStatusRow key={target.id} target={target} onOpen={interactive ? undefined : () => onOpen('env')} />)}
-    {total > room && <button type="button" className="more-line" onClick={() => onOpen(services.length < allServices.length ? 'services' : 'env')}>还有 {total - room} 项</button>}
+    {total > room && <button type="button" className="more-line" disabled={!projectsEnabled} onClick={() => onOpen(services.length < allServices.length ? 'services' : 'env')}>还有 {total - room} 项</button>}
   </div>;
 }
 
 /** The row shows what the file holds; every env operation happens in the dialog, which is the env tab's own view of this file. With `onOpen` the row only navigates. */
 function EnvStatusRow({ target, onOpen }: { target: EnvTarget; onOpen?: () => void }) {
+  const projectsEnabled = usePageEnabled('projects');
   const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
   const applied = useEnvApplied(target.id);
   const [open, setOpen] = useState(false);
@@ -187,7 +190,7 @@ function EnvStatusRow({ target, onOpen }: { target: EnvTarget; onOpen?: () => vo
   // The last two path segments are enough to tell frontend/.env from backend/.env.
   const short = target.displayPath.split('/').slice(-2).join('/');
   return <div className="project-status-row">
-    <button type="button" className="project-status-main" aria-haspopup={onOpen ? undefined : 'dialog'} onClick={onOpen ?? (() => setOpen(true))}>
+    <button type="button" className="project-status-main" disabled={!!onOpen && !projectsEnabled} aria-haspopup={onOpen ? undefined : 'dialog'} onClick={onOpen ?? (() => setOpen(true))}>
       <span className={`project-status-icon ${st.tone}`}><Icon name="key" size={14} /></span>
       <span className="project-status-text">
         <span className="mono ellipsis" title={target.displayPath}>{short}</span>

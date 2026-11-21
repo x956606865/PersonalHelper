@@ -1,3 +1,4 @@
+import { usePageEnabled } from '../lib/navigation';
 import { useState } from 'react';
 import { PRODUCT_NAME } from '../../contracts/product';
 import type { Project, ProjectLink } from '../../contracts/organization';
@@ -28,6 +29,7 @@ function readTab(projectId: string): DockTab {
  * PROJECT-R38: 待办 / 服务 (services and env) / 链接 tabs; a tab with nothing in it is hidden, and the last tab is remembered per project.
  */
 export function DockCard({ project, interactive }: { project: Project; interactive: boolean }) {
+  const projectsEnabled = usePageEnabled('projects');
   const { run, pending } = useAction();
   const open = (target: DockDirectoryTarget, key: string) => void run(key, () => api.dock.openDirectory(target));
   const defs = useLive(() => api.services.list({ projectId: project.id }),
@@ -58,7 +60,7 @@ export function DockCard({ project, interactive }: { project: Project; interacti
       <EnvSection targets={targets} />
     </>}
     {tab === 'links' && <LinkSection items={links.data?.items} error={links.error && errorText(links.error)} interactive={interactive} />}
-    {interactive && <button type="button" className="btn btn-sm btn-secondary dock-open-main" disabled={pending.main}
+    {interactive && projectsEnabled && <button type="button" className="btn btn-sm btn-secondary dock-open-main" disabled={pending.main}
       onClick={() => void run('main', () => api.dock.openInMain({ projectId: project.id }))}>
       {pending.main ? <Spinner /> : <Icon name="arrowLeft" size={14} />}在 {PRODUCT_NAME} 中打开</button>}
   </>;

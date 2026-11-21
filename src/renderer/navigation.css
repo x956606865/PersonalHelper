@@ -1,0 +1,5 @@
+.navigation-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
+.navigation-option { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; font-size: 13px; cursor: pointer; }
+.navigation-option svg { color: var(--muted-foreground); }
+.navigation-option input { margin: 0 0 0 auto; width: 15px; height: 15px; accent-color: var(--primary); }
+.navigation-option:has(:focus-visible) { outline: 2px solid var(--primary); }

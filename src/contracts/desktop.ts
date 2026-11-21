@@ -1,3 +1,4 @@
+import type { NavigationClient } from './navigation';
 import type { LanWebClient } from './lan-web';
 import type { SharedClipboardClient } from './shared-clipboard';
 import type { PinboardClient } from './pinboard';
@@ -27,6 +28,6 @@ import type { ProjectDirectoryClient, ProjectsClient, TaskListsClient } from './
 
 export type ReiPanelBridge =
   | { mode: 'storage-spike'; diagnostics: DiagnosticsClient }
-  | { mode: 'tasks'; lanWeb: LanWebClient; sharedClipboard: SharedClipboardClient; pinboard: PinboardClient; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; envApplied: EnvAppliedClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient; dock: DockClient; dashboard: DashboardClient; docker: DockerClient; localTools: LocalToolsClient; didaImport: DidaImportClient; windowKind: WindowKind;
+  | { mode: 'tasks'; navigation: NavigationClient; lanWeb: LanWebClient; sharedClipboard: SharedClipboardClient; pinboard: PinboardClient; git: GitClient; releases: ReleasesClient; services: ServicesClient; env: EnvClient; envApplied: EnvAppliedClient; todayOrdering: TodayOrderingClient; holidays: HolidaysClient; schedule: ScheduleClient; calendarEvents: CalendarEventsClient; projectContent: ProjectContentClient; milestones: MilestonesClient; tasks: TasksClient; taskNotes: TaskNotesClient; projects: ProjectsClient; projectDirectory: ProjectDirectoryClient; taskLists: TaskListsClient; dock: DockClient; dashboard: DashboardClient; docker: DockerClient; localTools: LocalToolsClient; didaImport: DidaImportClient; windowKind: WindowKind;
       core: { info(): Promise<Result<TaskCoreInfo>> }; testing?: TaskSmokeClient };
 declare global { interface Window { reiPanel: ReiPanelBridge } }

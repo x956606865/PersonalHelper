@@ -70,7 +70,12 @@ const organization = createOrganizationClients({
   },
 });
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
-  mode: 'tasks', tasks, ...organization,
+  mode: 'tasks',
+  navigation: {
+    get: () => ipcRenderer.invoke('navigation:get'),
+    set: (page, enabled) => ipcRenderer.invoke('navigation:set', page, enabled),
+    subscribe: listener => onChanged('navigation:changed', listener),
+  }, tasks, ...organization,
   lanWeb: {
     access: () => ipcRenderer.invoke(lanWebChannel, 'access'),
     open: () => ipcRenderer.invoke(lanWebChannel, 'open'),
