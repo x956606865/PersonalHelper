@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Dialog, useToast } from '../components/ui';
 import { Icon } from '../components/icon';
+import type { MarkKind } from './pinboard-stationery';
 import { journalStickers } from './pinboard-sticker-art';
 
 async function readSticker(file: File): Promise<string> {
@@ -15,7 +16,7 @@ async function readSticker(file: File): Promise<string> {
   } finally { bitmap.close(); }
 }
 
-export function StickerDialog({ onAdd, onClose }: { onAdd: (png: string) => Promise<void>; onClose: () => void }) {
+export function StickerDialog({ onAdd, onChooseMark, onClose }: { onChooseMark: (kind: MarkKind) => void; onAdd: (png: string) => Promise<void>; onClose: () => void }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -33,6 +34,10 @@ export function StickerDialog({ onAdd, onClose }: { onAdd: (png: string) => Prom
   </>}>
     <div className="sticker-picker">{journalStickers.map(({ name, png }) =>
       <button type="button" disabled={busy} key={name} onClick={() => add(png)}><img src={png} alt="" />{name}</button>)}</div>
+    <div className="sticker-tools">
+      <button className="btn btn-secondary" disabled={busy} onClick={() => onChooseMark('label')}><Icon name="type" size={16} />题签纸条…</button>
+      <button className="btn btn-secondary" disabled={busy} onClick={() => onChooseMark('stamp')}><Icon name="stamp" size={16} />手账印章…</button>
+    </div>
     <input ref={fileInput} type="file" accept="image/png,image/webp,image/jpeg" hidden aria-label="导入贴纸图片"
       onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void add(file); }} />
   </Dialog>;

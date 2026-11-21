@@ -6,14 +6,16 @@ import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
 import { FontDialog, noteFontFamily, readDefaultFont, defaultFontKey } from './pinboard-fonts';
 import { PhotoPreview } from './pinboard-photo';
+import { MarkDialog, StationeryDialog, isStamp, type MarkKind } from './pinboard-stationery';
 import { StickerDialog } from './pinboard-stickers';
-import { WallPopover } from './pinboard-menu';
+import { WallPopover, type DecorAction } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
 import type { PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import './pinboard.css';
+import './pinboard-stationery.css';
 
 export function PinboardPage({ navigate }: { navigate: Navigate }) {
   const [walls, setWalls] = useState<Wall[]>([]);
@@ -89,6 +91,8 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   const [draft, setDraft] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
   const [photo, setPhoto] = useState<number | null>(null);
+  const [materials, setMaterials] = useState<WallPin | null>(null);
+  const [markEditor, setMarkEditor] = useState<{ kind: MarkKind; pin?: WallPin } | null>(null);
   const [stickersOpen, setStickersOpen] = useState(false);
   const [removing, setRemoving] = useState<WallPin | null>(null);
   const [saving, setSaving] = useState(false);
@@ -198,6 +202,18 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     } catch { toast('error', '照片样式保存失败'); }
   }
 
+  async function decorate(action: DecorAction, pin: WallPin, position: PinPosition) {
+    if (action === 'appearance') { setMaterials(pin); return; }
+    if (action === 'repeatStamp' && pin.markStyle && pin.text) {
+      try {
+        const copy = await api.pinboard.addMark(wallId, { style: pin.markStyle, text: pin.text });
+        await addPin(copy, { x: position.x + 20, y: position.y + 40 });
+      } catch { toast('error', '印章添加失败'); }
+      return;
+    }
+    setMarkEditor({ kind: action === 'photoStamp' || isStamp(pin.markStyle) ? 'stamp' : 'label', pin });
+  }
+
   async function copy(pin: WallPin) {
     try { await api.pinboard.copy(pin.id); toast('success', pin.preview ? '图片已复制' : '文字已复制'); }
     catch { toast('error', '复制失败，请再试一次'); }
@@ -213,9 +229,9 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
-        <PinboardNotes defaultFont={defaultFont} onChooseFont={setFontTarget} onPreviewPhoto={setPhoto} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={setFontTarget} onPreviewPhoto={setPhoto} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
-    {fontTarget && <FontDialog pin={fontTarget === 'default' ? undefined : fontTarget} defaultFont={defaultFont}
+    {fontTarget && <FontDialog pin={fontTarget === 'default' ? undefined : fontTarget} defaultFont={fontTarget !== 'default' && fontTarget.markStyle === 'embossed' ? 'mono' : defaultFont}
       onClose={() => setFontTarget(null)} onSave={async font => {
         if (fontTarget === 'default') {
           if (!font) return;
@@ -227,7 +243,26 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
         }
       }} />}
     {photo !== null && <PhotoPreview id={photo} close={() => setPhoto(null)} />}
-    {stickersOpen && <StickerDialog onClose={() => setStickersOpen(false)} onAdd={async png => {
+    {materials && <StationeryDialog pin={materials} defaultFont={defaultFont} close={() => setMaterials(null)} save={async stationery => {
+      await api.pinboard.setStationery(materials.id, stationery);
+      setPins(previous => previous.map(pin => pin.id === materials.id ? { ...pin, stationery } : pin));
+    }} />}
+    {markEditor && <MarkDialog kind={markEditor.kind} photo={!!markEditor.pin?.preview} font={defaultFont} textFont={markEditor.pin?.textFont}
+      initial={markEditor.pin?.markStyle ? { style: markEditor.pin.markStyle, text: markEditor.pin.text! } : markEditor.pin?.photoStamp ?? undefined}
+      close={() => setMarkEditor(null)} save={async mark => {
+        const edited = markEditor.pin;
+        if (edited?.preview) {
+          if (mark && mark.style !== 'date' && mark.style !== 'phrase') throw new Error('请选择印章');
+          await api.pinboard.setPhotoStamp(edited.id, mark);
+          setPins(previous => previous.map(pin => pin.id === edited.id ? { ...pin, photoStamp: mark } : pin));
+        } else if (edited && mark) {
+          await api.pinboard.updateMark(edited.id, mark);
+          setPins(previous => previous.map(pin => pin.id === edited.id ? { ...pin, markStyle: mark.style, text: mark.text } : pin));
+        } else if (mark) {
+          await addPin(await api.pinboard.addMark(wallId, mark), insertionPoint.current);
+        }
+      }} />}
+    {stickersOpen && <StickerDialog onChooseMark={kind => { setStickersOpen(false); setMarkEditor({ kind }); }} onClose={() => setStickersOpen(false)} onAdd={async png => {
       const pin = await api.pinboard.addSticker(wallId, png);
       await addPin(pin, insertionPoint.current);
     }} />}
@@ -237,7 +272,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
       <button className="btn btn-secondary" disabled={saving} onClick={() => setDraft(null)}>取消</button>
       <button className="btn btn-primary" disabled={!draft.trim() || saving} onClick={save}>钉上</button>
     </>}><textarea className="textarea" style={{ fontFamily: noteFontFamily(defaultFont) }} aria-label="便利贴内容" placeholder="写点什么…" value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></Dialog>}
-    {removing && <Dialog title={removing.panel ? "移除这张面板？" : removing.photoStyle === 'sticker' ? "移除这张贴纸？" : removing.preview ? "移除这张照片？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
+    {removing && <Dialog title={removing.markStyle ? (isStamp(removing.markStyle) ? '移除这枚印章？' : '移除这张题签？') : removing.panel ? "移除这张面板？" : removing.photoStyle === 'sticker' ? "移除这张贴纸？" : removing.preview ? "移除这张照片？" : "移除这张便利贴？"} onClose={() => setRemoving(null)} footer={<>
       <button className="btn btn-secondary" onClick={() => setRemoving(null)}>取消</button>
       <button className="btn btn-danger" onClick={remove}>移除</button>
     </>} />}

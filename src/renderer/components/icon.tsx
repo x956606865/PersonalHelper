@@ -36,6 +36,7 @@ const paths = {
   play: <path d="M6 3v18l15-9z" />,
   square: <rect x="5" y="5" width="14" height="14" rx="2" />,
   type: <path d="M4 7V4h16v3M12 4v16m-4 0h8" />,
+  stamp: <path d="M5 20h14m-15-3v-2a2 2 0 0 1 2-2h3c1.5-2 .3-3.5-.5-5a4 4 0 1 1 7 0c-.8 1.5-2 3-.5 5h3a2 2 0 0 1 2 2v2z" />,
   sticker: <><path d="M20 13V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h6z" /><path d="M13 20v-4a3 3 0 0 1 3-3h4" /></>,
   resize: <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7" />,
   rotate: <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />,

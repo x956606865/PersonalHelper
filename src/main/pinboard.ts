@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
-const fields = 'text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
+const fields = 'stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
 export class Pinboard {
   private database?: Database.Database;
@@ -64,6 +64,10 @@ export class Pinboard {
         if (db.pragma('user_version', { simple: true }) === 10) {
           db.exec('ALTER TABLE pins ADD COLUMN text_font TEXT; PRAGMA user_version = 11;');
         }
+        if (db.pragma('user_version', { simple: true }) === 11) {
+          db.exec(`ALTER TABLE pins ADD COLUMN stationery TEXT; ALTER TABLE pins ADD COLUMN mark_style TEXT;
+            ALTER TABLE pins ADD COLUMN photo_stamp TEXT; PRAGMA user_version = 12;`);
+        }
       })();
       this.database = db;
     }
@@ -93,8 +97,9 @@ export class Pinboard {
   }
 
   list(wallId: number): WallPin[] {
-    return this.db.prepare<[number], Omit<WallPin, 'panel' | 'locked'> & { locked: number; panel: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
-      .map(row => ({ ...row, locked: Boolean(row.locked), panel: row.panel ? wallPanelSchema.parse(JSON.parse(row.panel)) : null }));
+    return this.db.prepare<[number], Omit<WallPin, 'panel' | 'locked' | 'stationery' | 'photoStamp'> & { locked: number; panel: string | null; stationery: string | null; photoStamp: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
+      .map(row => ({ ...row, stationery: row.stationery ? stationerySchema.parse(JSON.parse(row.stationery)) : defaultStationery,
+        photoStamp: row.photoStamp ? stampSchema.parse(JSON.parse(row.photoStamp)) : null, locked: Boolean(row.locked), panel: row.panel ? wallPanelSchema.parse(JSON.parse(row.panel)) : null }));
   }
 
   originalPhoto(id: number): string {
@@ -159,6 +164,31 @@ export class Pinboard {
     if (!row.changes) throw new Error('找不到这张面板');
   }
 
+  addMark(wallId: number, input: unknown) {
+    const mark = wallMarkSchema.parse(input);
+    return this.insert(wallId, mark.text, null, null, null, 'print', mark.style);
+  }
+
+  updateMark(id: number, input: unknown) {
+    const mark = wallMarkSchema.parse(input);
+    if (!this.db.prepare('UPDATE pins SET text = ?, mark_style = ? WHERE id = ? AND mark_style IS NOT NULL').run(mark.text, mark.style, id).changes)
+      throw new Error('找不到这张题签或印章');
+  }
+
+  setStationery(id: number, input: unknown) {
+    const style = stationerySchema.parse(input);
+    const updated = this.db.prepare(`UPDATE pins SET stationery = ? WHERE id = ? AND mark_style IS NULL
+      AND (text IS NOT NULL OR (preview IS NOT NULL AND photo_style != 'sticker' AND ? = 'auto' AND ? = 'plain'))`)
+      .run(JSON.stringify(style), id, style.color, style.pattern);
+    if (!updated.changes) throw new Error('这张贴不支持该外观');
+  }
+
+  setPhotoStamp(id: number, input: unknown) {
+    const stamp = stampSchema.nullable().parse(input);
+    if (!this.db.prepare("UPDATE pins SET photo_stamp = ? WHERE id = ? AND png IS NOT NULL AND photo_style != 'sticker'")
+      .run(stamp ? JSON.stringify(stamp) : null, id).changes) throw new Error('找不到这张照片');
+  }
+
   addSticker(wallId: number, data: unknown): WallPin {
     if (typeof data !== 'string' || data.length > 2_000_000 || !data.startsWith('data:image/png;base64,'))
       throw new Error('无法读取贴纸图片');
@@ -167,13 +197,13 @@ export class Pinboard {
     return this.insert(wallId, null, data, png, null, 'sticker');
   }
 
-  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print'): WallPin {
+  private insert(wallId: number, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print', markStyle: WallPin['markStyle'] = null): WallPin {
     const created = Date.now();
     const tilt = 1 + Math.floor(Math.random() * 3);
     const angle = Math.random() < 0.5 ? -tilt : tilt;
-    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle);
-    return { id: Number(row.lastInsertRowid), created, text, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
+    const row = this.db.prepare('INSERT INTO pins (wall_id, created, text, preview, png, panel, angle, photo_style, mark_style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(wallId, created, text, preview, png, panel ? JSON.stringify(panel) : null, angle, photoStyle, markStyle);
+    return { id: Number(row.lastInsertRowid), created, text, markStyle, stationery: defaultStationery, photoStamp: null, textFont: null, preview, panel, locked: false, angle, scalePercent: 100, photoStyle, x: null, y: null, width: null, height: null, layer: 0 };
   }
 
   async paste(wallId: number) {
@@ -209,7 +239,7 @@ export class Pinboard {
 
   resizeText(id: number, input: unknown): void {
     const { x, y, width, height } = textNoteRect.parse(input);
-    const result = this.db.prepare('UPDATE pins SET x = ?, y = ?, width = ?, height = ? WHERE id = ? AND text IS NOT NULL AND locked = 0')
+    const result = this.db.prepare('UPDATE pins SET x = ?, y = ?, width = ?, height = ? WHERE id = ? AND text IS NOT NULL AND mark_style IS NULL AND locked = 0')
       .run(x, y, width, height, id);
     if (!result.changes) throw new Error('只能调整已解锁的文字贴尺寸');
   }

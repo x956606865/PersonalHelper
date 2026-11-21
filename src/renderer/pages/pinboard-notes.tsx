@@ -3,7 +3,8 @@ import type { PointerEvent } from 'react';
 import { noteFontFamily } from './pinboard-fonts';
 import type { NoteFont, PhotoStyle, PinPosition, ViewRect, WallPin } from '../../contracts/pinboard';
 import type { Navigate } from '../app';
-import { PinMenu, type PinAdjustment } from './pinboard-menu';
+import { MarkFace } from './pinboard-stationery';
+import { PinMenu, type DecorAction, type PinAdjustment } from './pinboard-menu';
 import { TextResizeHandle } from './pinboard-text-resize';
 import { WallPanelContent } from './pinboard-panels';
 import { useWallLinks } from './pinboard-links';
@@ -12,7 +13,8 @@ import { Icon } from '../components/icon';
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
 
-export function PinboardNotes({ pins, defaultFont, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+  onDecorate: (action: DecorAction, pin: WallPin, position: PinPosition) => void;
   defaultFont: NoteFont; onChooseFont: (pin: WallPin) => void;
   onPreviewPhoto: (id: number) => void;
   onResizeText: (id: number, rect: ViewRect) => void;
@@ -90,7 +92,8 @@ export function PinboardNotes({ pins, defaultFont, onChooseFont, onCopy, onRemov
     const angle = draft?.angle ?? pin.angle;
     const scale = (draft?.scalePercent ?? pin.scalePercent) / 100;
     const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
-    return <article key={pin.id} data-pin-id={pin.id}
+    return <article key={pin.id} data-pin-id={pin.id} data-mark={pin.markStyle ?? undefined}
+      data-paper={pin.stationery.color} data-pattern={pin.stationery.pattern} data-tape={pin.stationery.tape}
       onClick={event => {
         if (pin.preview) photoClicks.current = movedPointer.current ? 0 : event.detail === 1 ? 1 : photoClicks.current + 1;
       }}
@@ -126,18 +129,21 @@ export function PinboardNotes({ pins, defaultFont, onChooseFont, onCopy, onRemov
           e.preventDefault();
           const card = e.currentTarget.closest('article')!;
           onMove({ id: pin.id, position: { x: (pin.x ?? card.offsetLeft) + step[0], y: (pin.y ?? card.offsetTop) + step[1] } });
-        }}>{pin.locked ? <Icon name="lock" size={12} /> : !pin.preview && <Icon name="grip" size={14} />}</button>
-      {pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
+        }}>{pin.locked ? <Icon name="lock" size={12} /> : !pin.markStyle && !pin.preview && <Icon name="grip" size={14} />}</button>
+      {pin.markStyle ? <MarkFace mark={{ style: pin.markStyle, text: pin.text! }}
+        font={pin.textFont ?? (pin.markStyle === 'torn' ? defaultFont : undefined)} /> : pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
         : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }} tabIndex={0}>{pin.text}</p>}
-      {!pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
+      {pin.photoStamp && <span className="photo-imprint"><MarkFace mark={pin.photoStamp} /></span>}
+      {!pin.markStyle && !pin.panel && !pin.preview && <footer><time dateTime={new Date(pin.created).toISOString()}>{new Date(pin.created).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}</time>
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}
-      {pin.text !== null && !pin.locked && <TextResizeHandle pin={pin}
+      {pin.text !== null && !pin.markStyle && !pin.locked && <TextResizeHandle pin={pin}
         onPreview={rect => setResize(rect ? { id: pin.id, rect } : null)} onSave={rect => onResizeText(pin.id, rect)} />}
     </article>;
   })}</div>
     {menu && <PinMenu key={menu.pin.id} x={menu.x} y={menu.y} pin={menu.pin} preview={setAdjustment} apply={(property, value) => onAdjust(menu.pin.id, property, value)}
+      decorate={action => onDecorate(action, menu.pin, { x: menu.pin.x ?? menu.card.offsetLeft, y: menu.pin.y ?? menu.card.offsetTop })}
       chooseFont={() => onChooseFont(menu.pin)}
       clearCompleted={menu.pin.panel?.type === 'today-tasks' ? () => {
         const rows = Array.from(menu.card.querySelectorAll<HTMLElement>('[data-row-id][data-done]'), row => Number(row.dataset.rowId));

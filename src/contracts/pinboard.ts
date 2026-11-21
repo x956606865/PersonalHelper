@@ -22,7 +22,23 @@ export const pinScalePercent = { min: 25, max: 300 } as const;
 export const noteFontPresets = ['book', 'sans', 'mono'] as const;
 export const noteFontSchema = z.union([z.enum(noteFontPresets), z.templateLiteral(['local:', z.string().min(1).max(128)])]);
 export type NoteFont = z.infer<typeof noteFontSchema>;
-export type WallPin = { textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
+export const stationerySchema = z.strictObject({
+  color: z.enum(['auto', 'cream', 'blue', 'sage', 'rose']),
+  pattern: z.enum(['plain', 'ruled', 'grid']),
+  tape: z.enum(['auto', 'frost', 'check', 'stripe']),
+});
+export type Stationery = z.infer<typeof stationerySchema>;
+export const defaultStationery: Stationery = { color: 'auto', pattern: 'plain', tape: 'auto' };
+const shortText = z.string().trim().min(1).max(48).regex(/^[^\r\n]+$/);
+const dateStampSchema = z.strictObject({ style: z.literal('date'), text: z.iso.date() });
+const phraseStampSchema = z.strictObject({ style: z.literal('phrase'), text: shortText });
+export const stampSchema = z.discriminatedUnion('style', [dateStampSchema, phraseStampSchema]);
+export type Stamp = z.infer<typeof stampSchema>;
+export const wallMarkSchema = z.discriminatedUnion('style', [
+  z.strictObject({ style: z.enum(['torn', 'embossed']), text: shortText }), dateStampSchema, phraseStampSchema,
+]);
+export type WallMark = z.infer<typeof wallMarkSchema>;
+export type WallPin = { stationery: Stationery; markStyle: WallMark['style'] | null; photoStamp: Stamp | null; textFont: NoteFont | null; width: number | null; height: number | null; scalePercent: number; locked: boolean; angle: number; photoStyle: PhotoStyle | 'sticker'; x: number | null; y: number | null; layer: number; panel: WallPanel | null; id: number; created: number; text: string | null; preview: string | null };
 
 export const wallBackgroundPresets = ['dots', 'felt', 'felt-yellow'] as const;
 export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
@@ -46,6 +62,10 @@ export interface PinboardClient {
   connect(link: WallLink): Promise<void>;
   disconnect(link: WallLink): Promise<void>;
   exportView(rect: ViewRect): Promise<boolean>;
+  addMark(wallId: number, mark: WallMark): Promise<WallPin>;
+  updateMark(id: number, mark: WallMark): Promise<void>;
+  setStationery(id: number, style: Stationery): Promise<void>;
+  setPhotoStamp(id: number, stamp: Stamp | null): Promise<void>;
   addSticker(wallId: number, png: string): Promise<WallPin>;
   walls(): Promise<Wall[]>;
   background(wallId: number): Promise<WallBackground>;
@@ -71,6 +91,7 @@ export interface PinboardClient {
 export const pinboardChannels = {
   originalPhoto: 'pinboard:original-photo', rememberTasks: 'pinboard:remember-tasks', clearRows: 'pinboard:clear-rows',
   links: 'pinboard:links', connect: 'pinboard:connect', disconnect: 'pinboard:disconnect',
+  addMark: 'pinboard:add-mark', updateMark: 'pinboard:update-mark', setStationery: 'pinboard:set-stationery', setPhotoStamp: 'pinboard:set-photo-stamp',
   exportView: 'pinboard:export-view', addSticker: 'pinboard:add-sticker',
   background: 'pinboard:background', setBackground: 'pinboard:set-background',
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',

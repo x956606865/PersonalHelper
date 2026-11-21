@@ -1,0 +1,74 @@
+/* Keep the original paper tint when a pin has no material preference. */
+:is(.wall-note, .paper-swatch)[data-paper="cream"] { --paper: #ebc36c; }
+:is(.wall-note, .paper-swatch)[data-paper="blue"] { --paper: #7eb5dc; }
+:is(.wall-note, .paper-swatch)[data-paper="sage"] { --paper: #8eb79a; }
+:is(.wall-note, .paper-swatch)[data-paper="rose"] { --paper: #d597aa; }
+.wall-note[data-paper]:not([data-paper="auto"]) { background-color: color-mix(in srgb, var(--card) 69%, var(--paper)); }
+.wall-note[data-pattern="grid"] {
+  --ruling: color-mix(in srgb, var(--foreground) 9%, transparent);
+  background-image: linear-gradient(var(--ruling) 1px, transparent 1px), linear-gradient(90deg, var(--ruling) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+.wall-note[data-pattern="ruled"] {
+  background-image: linear-gradient(to bottom, transparent calc(100% - 1px), color-mix(in srgb, var(--foreground) 15%, transparent) 1px);
+  background-size: 100% 29.24px; background-position-y: 23px;
+}
+
+.wall-note:is([data-tape="frost"], [data-tape="stripe"], [data-tape="check"]) .wall-tape {
+  top: -9px; width: 64px; height: 23px; left: calc(50% - 32px);
+}
+.wall-note:is([data-tape="frost"], [data-tape="stripe"], [data-tape="check"]) .wall-tape::before {
+  content: ''; inset: 2px 0; border: 0; border-block: 1px solid #fff5; transform: rotate(-5deg); opacity: .9;
+  clip-path: polygon(2% 0,98% 0,97% 14%,100% 28%,97% 45%,100% 64%,98% 80%,99% 100%,1% 100%,3% 82%,0 61%,3% 43%,0 26%);
+}
+.wall-note[data-tape="frost"] .wall-tape::before { background: linear-gradient(105deg,#f7f4e299,#fffc,#efecdba6); }
+.wall-note[data-tape="stripe"] .wall-tape::before { background: repeating-linear-gradient(128deg,#ecbb99db 0 5px,#ac584edb 5px 7px); }
+.wall-note[data-tape="check"] .wall-tape::before {
+  background: repeating-linear-gradient(0deg, transparent 0 5px,#51796d88 5px 7px),
+    repeating-linear-gradient(90deg, #eef0dadb 0 5px,#7a9c89db 5px 7px);
+}
+.wall-note:not([data-locked]):is([data-tape="frost"], [data-tape="stripe"], [data-tape="check"]) .wall-tape svg { opacity: 0; }
+.wall-note:not([data-locked]):is(:hover, :focus-within) .wall-tape svg { opacity: 1; }
+
+.wall-note[data-mark] { width: max-content; max-width: none; gap: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.wall-note[data-mark] .wall-tape { opacity: 0; }
+.wall-note[data-mark] .wall-tape:focus-visible, .wall-note[data-mark][data-locked]:hover .wall-tape { opacity: 1; }
+.wall-note[data-mark] .wall-tape::before { content: none; }
+.wall-note:is([data-mark="torn"], [data-mark="embossed"]) { filter: drop-shadow(0 2px 2px #33282038); }
+.mark-face { display: inline-block; width: fit-content; max-width: 34em; overflow-wrap: anywhere; line-height: 1.2; }
+.mark-face[data-style="torn"] {
+  padding: 8px 23px 10px; font-size: 24px; letter-spacing: .055em; color: #393229;
+  background: repeating-linear-gradient(3deg, transparent 0 3px,#80694609 3px 4px),linear-gradient(105deg,#efe5ce,#fff8e6 42%,#f7edd5);
+  clip-path: polygon(1% 2%,19% 0,38% 3%,56% 0,76% 2%,98% 0,97.5% 12%,100% 23%,98% 39%,99.8% 57%,98.3% 73%,100% 91%,98.5% 98%,82% 96%,64% 100%,48% 97%,26% 100%,11% 97%,0 100%,1.6% 81%,0 68%,2% 50%,.3% 38%,1.9% 24%,0 14%);
+}
+.mark-face[data-style="embossed"] {
+  padding: 7px 15px; color: #fffdfa; background: linear-gradient(#494947,#292b29 28%,#303130 75%,#232523);
+  box-shadow: inset 0 1px #ffffff40, inset 0 -1px #141613; border-radius: 1px;
+  font: 600 18px/1.25 Menlo, Consolas, monospace; letter-spacing: .12em; text-shadow: 0 1px 0 #111, 0 -1px 1px #fff7;
+}
+.mark-face:is([data-style="date"], [data-style="phrase"]) {
+  color: #974632; border: .1em solid currentColor; border-radius: .16em; padding: .22em .52em;
+  font: 650 18px/1 Menlo, Consolas, monospace; letter-spacing: .06em;
+  mask-image: repeating-linear-gradient(161deg,#000 0 5px,#000a 5.15px,#000 5.65px);
+}
+.mark-face[data-style="phrase"] { border-style: double; border-width: .19em; font-family: Charter, "Songti SC", serif; letter-spacing: .12em; }
+.wall-photo .photo-imprint { position: absolute; bottom: 4px; right: 9px; max-width: calc(100% - 18px); pointer-events: none; transform: rotate(-2deg); }
+.photo-imprint .mark-face { display: block; max-width: 100%; line-height: 1.15; font-size: 11px; }
+.wall-photo[data-photo-style="original"] .photo-imprint { bottom: 8px; padding: 2px; background: #fff3d8df; }
+
+.sticker-tools { display: flex; gap: 8px; }
+.sticker-tools button { flex: 1; }
+.mark-preview, .stationery-preview { display: grid; place-items: center; min-height: 96px; padding: 20px;
+  border-radius: 8px; background: var(--muted); overflow: hidden; }
+.mark-preview .mark-face { max-width: 100%; transform: rotate(-2deg); }
+.stationery-preview .wall-note { cursor: default; width: 75%; transform: rotate(-1deg); }
+.stationery-preview .wall-photo { width: fit-content; max-width: 75%; }
+.stationery-preview .wall-image { max-height: 90px; }
+.stationery-preview .wall-text { min-height: 48px; max-height: 86px; }
+.stationery-choices { display: flex; flex-wrap: wrap; gap: 5px; border: 0; padding: 0; margin: 0; }
+.stationery-choices legend { padding: 0; margin-bottom: 6px; color: var(--muted-foreground); font-size: 12px; }
+.stationery-choices button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--primary); color: var(--primary); }
+.paper-swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--paper); }
+.paper-swatch[data-paper="auto"] { background: conic-gradient(#f3cb72 0 33%,#90cdb7 33% 66%,#c9abdc 66%); }
+.mark-field { display: grid; gap: 6px; font-size: 13px; }
+.stamp-remove { margin-right: auto; }
