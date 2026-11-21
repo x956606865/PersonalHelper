@@ -1,6 +1,7 @@
+import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
 const fields = 'id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
@@ -11,6 +12,7 @@ export class Pinboard {
   private get db() {
     if (!this.database) {
       const db = new Database(this.file);
+      db.pragma('foreign_keys = ON');
       db.transaction(() => {
         db.exec('CREATE TABLE IF NOT EXISTS pins (id INTEGER PRIMARY KEY, created INTEGER NOT NULL, text TEXT, preview TEXT, png BLOB)');
         if (db.pragma('user_version', { simple: true }) === 0) {
@@ -48,6 +50,17 @@ export class Pinboard {
         if (db.pragma('user_version', { simple: true }) === 8) {
           db.exec('ALTER TABLE pins ADD COLUMN width INTEGER; ALTER TABLE pins ADD COLUMN height INTEGER; PRAGMA user_version = 9;');
         }
+        if (db.pragma('user_version', { simple: true }) === 9) {
+          db.exec(`CREATE TABLE wall_task_rows (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, panel_id INTEGER NOT NULL REFERENCES pins(id) ON DELETE CASCADE,
+            task_id TEXT NOT NULL, occurrence INTEGER NOT NULL, scheduled_date TEXT NOT NULL,
+            completed_occurrence INTEGER NOT NULL, title TEXT NOT NULL,
+            UNIQUE(panel_id, task_id, occurrence, scheduled_date));
+            CREATE TABLE wall_task_links (
+              row_id INTEGER NOT NULL REFERENCES wall_task_rows(id) ON DELETE CASCADE,
+              target_id INTEGER NOT NULL REFERENCES pins(id) ON DELETE CASCADE, PRIMARY KEY(row_id, target_id));
+            PRAGMA user_version = 10;`);
+        }
       })();
       this.database = db;
     }
@@ -79,6 +92,53 @@ export class Pinboard {
   list(wallId: number): WallPin[] {
     return this.db.prepare<[number], Omit<WallPin, 'panel' | 'locked'> & { locked: number; panel: string | null }>(`SELECT ${fields} FROM pins WHERE wall_id = ? ORDER BY id DESC`).all(wallId)
       .map(row => ({ ...row, locked: Boolean(row.locked), panel: row.panel ? wallPanelSchema.parse(JSON.parse(row.panel)) : null }));
+  }
+
+  originalPhoto(id: number): string {
+    const row = this.db.prepare<[number], { png: Buffer }>("SELECT png FROM pins WHERE id = ? AND png IS NOT NULL AND photo_style != 'sticker'").get(id);
+    if (!row) throw new Error('找不到照片原图');
+    return 'data:image/png;base64,' + row.png.toString('base64');
+  }
+
+  rememberTasks(panelId: number, input: unknown): WallTaskRow[] {
+    const tasks = wallTaskRefSchema.array().parse(input);
+    if (!this.db.prepare("SELECT id FROM pins WHERE id = ? AND json_extract(panel, '$.type') = 'today-tasks'").get(panelId))
+      throw new Error('找不到待办面板');
+    const insert = this.db.prepare(`INSERT INTO wall_task_rows(panel_id, task_id, occurrence, scheduled_date, completed_occurrence, title)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(panel_id, task_id, occurrence, scheduled_date)
+      DO UPDATE SET title = excluded.title, completed_occurrence = excluded.completed_occurrence
+      WHERE title <> excluded.title OR completed_occurrence <> excluded.completed_occurrence`);
+    return this.db.transaction(() => {
+      for (const task of tasks) insert.run(panelId, task.taskId, task.occurrence, task.scheduledDate, Number(task.completedOccurrence), task.title);
+      const rows = this.db.prepare<[number], Omit<WallTaskRow, 'completedOccurrence'> & { completedOccurrence: number }>(
+        `SELECT id, task_id AS taskId, occurrence, scheduled_date AS scheduledDate, title, completed_occurrence AS completedOccurrence
+        FROM wall_task_rows WHERE panel_id = ? ORDER BY id`).all(panelId);
+      return rows.map(row => ({ ...row, completedOccurrence: Boolean(row.completedOccurrence) }));
+    })();
+  }
+
+  clearRows(panelId: number, input: unknown) {
+    const ids = z.array(z.number().int().positive()).parse(input);
+    const remove = this.db.prepare('DELETE FROM wall_task_rows WHERE panel_id = ? AND id = ?');
+    this.db.transaction(() => { for (const id of ids) remove.run(panelId, id); })();
+  }
+
+  links(wallId: number): WallLink[] {
+    return this.db.prepare<[number], WallLink>(`SELECT row_id AS rowId, target_id AS targetId FROM wall_task_links
+      JOIN pins ON pins.id = target_id WHERE wall_id = ?`).all(wallId);
+  }
+
+  connect(input: unknown) {
+    const { rowId, targetId } = wallLinkSchema.parse(input);
+    const valid = this.db.prepare(`SELECT 1 FROM wall_task_rows r JOIN pins p ON p.id = r.panel_id
+      JOIN pins t ON t.wall_id = p.wall_id AND t.id <> p.id WHERE r.id = ? AND t.id = ?`).get(rowId, targetId);
+    if (!valid) throw new Error('请选择同一面墙上的其他便利贴');
+    this.db.prepare('INSERT OR IGNORE INTO wall_task_links (row_id, target_id) VALUES (?, ?)').run(rowId, targetId);
+  }
+
+  disconnect(input: unknown) {
+    const { rowId, targetId } = wallLinkSchema.parse(input);
+    this.db.prepare('DELETE FROM wall_task_links WHERE row_id = ? AND target_id = ?').run(rowId, targetId);
   }
 
   addText(text: unknown, wallId: number) {

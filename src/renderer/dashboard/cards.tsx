@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
-import { newTaskId } from '../../contracts/result';
 import type { DockerContainer } from '../../contracts/docker';
 import type { GitRepository } from '../../contracts/git';
 import type { BrewService, CommandRun, PortUsage } from '../../contracts/local-tools';
@@ -31,8 +30,8 @@ export const cardKinds: Record<DashboardCardType, { label: string; icon: IconNam
 /** `visible` is false while the card is scrolled out of view (DASH-R10). */
 type CardProps<T extends DashboardCard = DashboardCard> = { card: T; navigate: Navigate; tools: ReactNode; visible: boolean };
 
-export function CardContent({ card, layout = 'board', ...rest }: CardProps & { layout?: 'board' | 'wall' }) {
-  return card.type === 'today-tasks' ? <TodayTasksCard card={card} {...rest} onWall={layout === 'wall'} />
+export function CardContent({ card, ...rest }: CardProps) {
+  return card.type === 'today-tasks' ? <TodayTasksCard card={card} {...rest} />
     : card.type === 'docker' ? <DockerCard card={card} {...rest} />
       : card.type === 'ports' ? <PortsCard card={card} {...rest} />
         : card.type === 'brew' ? <BrewCard card={card} {...rest} />
@@ -40,7 +39,7 @@ export function CardContent({ card, layout = 'board', ...rest }: CardProps & { l
 }
 
 /** The title opens the page the card summarizes; `tools` are the board's own size / move / remove controls. */
-function Shell({ icon, title, onOpen, tools, locked, children }: { icon: IconName; title: ReactNode; onOpen?: () => void; tools: ReactNode; locked: boolean; children: ReactNode }) {
+export function Shell({ icon, title, onOpen, tools, locked, children }: { icon: IconName; title: ReactNode; onOpen?: () => void; tools: ReactNode; locked: boolean; children: ReactNode }) {
   return <>
     <header className="dash-card-head" draggable>
       <button type="button" className="dash-card-title" disabled={!onOpen} onClick={onOpen}><Icon name={icon} size={14} className="muted" /><span className="ellipsis">{title}</span>
@@ -137,7 +136,7 @@ function ProjectSmall({ projectId, services }: { projectId: string; services: Re
 }
 
 /** DASH-R5: today's tasks first, then overdue ones; events and milestones stay on the today page. */
-function TodayTasksCard({ card, navigate, tools, onWall }: CardProps & { onWall: boolean }) {
+function TodayTasksCard({ card, navigate, tools }: CardProps) {
   useClock();
   const zone = currentZone(), today = todayIn(zone);
   const snap = useLive(() => api.schedule.today({ date: today, timeZone: zone }), [(l) => api.schedule.subscribe(l)], [today, zone]);
@@ -145,30 +144,12 @@ function TodayTasksCard({ card, navigate, tools, onWall }: CardProps & { onWall:
   const open = () => navigate({ page: 'today' });
   const entries = snap.data ? [...snap.data.todayTasks, ...snap.data.overdueTasks] : [];
   const overdue = snap.data?.overdueTasks.length ?? 0;
-  const { shown, more } = onWall ? { shown: entries, more: 0 } : fit(entries, card.size === 'm' ? 4 : 10);
-  const [title, setTitle] = useState('');
-  async function addTask() {
-    const text = title.trim();
-    if (!text) return;
-    const created = await run('create', () => api.tasks.create({ id: newTaskId(), title: text,
-      planned: { kind: 'date', date: todayIn(currentZone()) } }), { onFail: snap.reload });
-    if (created) setTitle('');
-  }
+  const { shown, more } = fit(entries, card.size === 'm' ? 4 : 10);
   return <Shell icon="listChecks" title={<>今日待办{snap.data && card.size !== 's' && <span className="muted num"> {entries.length}</span>}</>} onOpen={open} tools={tools} locked={!card.interactive}>
     {snap.error && <p className="empty-inline">{errorText(snap.error)}</p>}
     {!snap.data && !snap.error && <Skeleton rows={card.size === 'l' ? 3 : 1} />}
     {snap.data && card.size === 's' && <Figure value={entries.length} label="项待处理" note={overdue > 0 && `${overdue} 项已过期`} />}
-    {onWall && card.interactive && <form className="quick-add wall-task-add" onSubmit={event => {
-      event.preventDefault();
-      void addTask();
-    }}>
-      <input aria-label="新增今日待办" placeholder="添加待办，回车保存" value={title} maxLength={500} readOnly={pending.create}
-        onChange={event => setTitle(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }} />
-      <button type="submit" className="btn btn-xs btn-icon btn-ghost" aria-label="添加待办" title="添加待办" disabled={!title.trim() || pending.create}
-        onMouseDown={event => event.preventDefault()}><Icon name="plus" size={14} /></button>
-    </form>}
-    {!onWall && snap.data && card.size !== 's' && !entries.length && <p className="empty-inline">今天没有要处理的任务</p>}
+    {snap.data && card.size !== 's' && !entries.length && <p className="empty-inline">今天没有要处理的任务</p>}
     {card.size !== 's' && <ul className="plain-list">
       {shown.map(({ task, project }) => {
         const date = task.due ?? task.planned;

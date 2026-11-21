@@ -5,12 +5,14 @@ import type { Navigate } from '../app';
 import { PinMenu, type PinAdjustment } from './pinboard-menu';
 import { TextResizeHandle } from './pinboard-text-resize';
 import { WallPanelContent } from './pinboard-panels';
+import { useWallLinks } from './pinboard-links';
 import { Icon } from '../components/icon';
 
 type Move = { id: number; position: PinPosition };
-type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition };
+type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
 
-export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+export function PinboardNotes({ pins, onCopy, onRemove, onMove, onPreviewPhoto, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeText }: {
+  onPreviewPhoto: (id: number) => void;
   onResizeText: (id: number, rect: ViewRect) => void;
   onSetLock: (id: number, position: PinPosition | null) => void;
   onAdjust: (id: number, property: PinAdjustment, value: number) => Promise<void>;
@@ -19,6 +21,9 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
   pins: WallPin[]; onCopy: (pin: WallPin) => void; onRemove: (pin: WallPin) => void;
   onMove: (move: Move) => void;
 }) {
+  const movedPointer = useRef(false);
+  const photoClicks = useRef(0);
+  const { clearRows } = useWallLinks();
   const [resize, setResize] = useState<{ id: number; rect: ViewRect } | null>(null);
   const [adjustment, setAdjustment] = useState<Partial<Pick<WallPin, PinAdjustment>> | null>(null);
   const [menu, setMenu] = useState<{ pin: WallPin; card: HTMLElement; x: number; y: number } | null>(null);
@@ -43,19 +48,20 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
   }, [pins]);
 
   function pointerPosition(event: PointerEvent): PinPosition {
-    const world = grid.current!.parentElement!;
+    const world = grid.current!.closest<HTMLElement>('.pin-world')!;
     const rect = world.getBoundingClientRect();
     const scale = rect.width / world.offsetWidth;
     return { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale };
   }
 
   function start(event: PointerEvent<HTMLElement>, pin: WallPin) {
+    movedPointer.current = false;
     if (pin.locked || event.button !== 0 || !event.isPrimary) return;
     if ((event.target as Element).closest('.wall-text, .wall-panel-content, button:not(.wall-tape)')) return;
     const card = event.currentTarget;
     const start = { x: pin.x ?? card.offsetLeft, y: pin.y ?? card.offsetTop };
     const point = pointerPosition(event);
-    drag.current = { id: pin.id, pointerId: event.pointerId, start, grab: { x: point.x - start.x, y: point.y - start.y } };
+    drag.current = { id: pin.id, pointerId: event.pointerId, start, clientStart: { x: event.clientX, y: event.clientY }, grab: { x: point.x - start.x, y: point.y - start.y } };
     event.currentTarget.setPointerCapture(event.pointerId);
     event.preventDefault();
   }
@@ -66,6 +72,7 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
     const point = pointerPosition(event);
     const position = { x: point.x - active.grab.x, y: point.y - active.grab.y };
     const move = { id: active.id, position };
+    if (Math.hypot(event.clientX - active.clientStart.x, event.clientY - active.clientStart.y) > 4) movedPointer.current = true;
     if (drop) {
       drag.current = null;
       setPreview(null);
@@ -81,7 +88,14 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
     const angle = draft?.angle ?? pin.angle;
     const scale = (draft?.scalePercent ?? pin.scalePercent) / 100;
     const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
-    return <article key={pin.id} data-sized={rect.width != null || undefined} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
+    return <article key={pin.id} data-pin-id={pin.id}
+      onClick={event => {
+        if (pin.preview) photoClicks.current = movedPointer.current ? 0 : event.detail === 1 ? 1 : photoClicks.current + 1;
+      }}
+      onDoubleClick={event => {
+        if (pin.preview && pin.photoStyle !== 'sticker' && !(event.target as Element).closest('button') &&
+            photoClicks.current >= 2) onPreviewPhoto(pin.id);
+      }} data-sized={rect.width != null || undefined} data-locked={pin.locked || undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined}
       onContextMenu={event => {
         if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
         setAdjustment(null);
@@ -93,6 +107,7 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
         onLostPointerCapture={() => { drag.current = null; setPreview(null); }}
       style={{ width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex: moving || resize?.id === pin.id ? 2147483647 : pin.layer,
         transform: `${translation} rotate(${angle}deg) scale(${scale})` }}>
+      <i className="wall-anchor left" aria-hidden /><i className="wall-anchor right" aria-hidden />
       <button type="button" className="wall-tape" aria-label={pin.locked ? '便利贴已锁定' : '移动便利贴'}
         title={pin.locked ? '已锁定，右键可解锁' : '拖动便利贴，也可用方向键移动'}
         onKeyDown={e => {
@@ -121,6 +136,10 @@ export function PinboardNotes({ pins, onCopy, onRemove, onMove, onEditPanel, nav
     </article>;
   })}</div>
     {menu && <PinMenu key={menu.pin.id} x={menu.x} y={menu.y} pin={menu.pin} preview={setAdjustment} apply={(property, value) => onAdjust(menu.pin.id, property, value)}
+      clearCompleted={menu.pin.panel?.type === 'today-tasks' ? () => {
+        const rows = Array.from(menu.card.querySelectorAll<HTMLElement>('[data-row-id][data-done]'), row => Number(row.dataset.rowId));
+        void clearRows(menu.pin.id, rows);
+      } : undefined}
       toggleLock={() => onSetLock(menu.pin.id, menu.pin.locked ? null : {
         x: menu.pin.x ?? menu.card.offsetLeft, y: menu.pin.y ?? menu.card.offsetTop,
       })}

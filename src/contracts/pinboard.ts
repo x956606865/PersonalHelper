@@ -26,7 +26,22 @@ export type WallBackgroundPreset = typeof wallBackgroundPresets[number];
 export type WallBackground = WallBackgroundPreset | `data:image/webp;base64,${string}`;
 export type Wall = { id: number; name: string };
 
+export const wallTaskRefSchema = z.strictObject({
+  taskId: taskIdSchema, occurrence: z.number().int().min(-1), scheduledDate: z.string(),
+  completedOccurrence: z.boolean(), title: z.string().max(1000),
+});
+export type WallTaskRef = z.infer<typeof wallTaskRefSchema>;
+export type WallTaskRow = WallTaskRef & { id: number };
+export const wallLinkSchema = z.strictObject({ rowId: z.number().int().positive(), targetId: z.number().int().positive() });
+export type WallLink = z.infer<typeof wallLinkSchema>;
+
 export interface PinboardClient {
+  originalPhoto(id: number): Promise<string>;
+  rememberTasks(panelId: number, tasks: WallTaskRef[]): Promise<WallTaskRow[]>;
+  clearRows(panelId: number, ids: number[]): Promise<void>;
+  links(wallId: number): Promise<WallLink[]>;
+  connect(link: WallLink): Promise<void>;
+  disconnect(link: WallLink): Promise<void>;
   exportView(rect: ViewRect): Promise<boolean>;
   addSticker(wallId: number, png: string): Promise<WallPin>;
   walls(): Promise<Wall[]>;
@@ -50,6 +65,8 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  originalPhoto: 'pinboard:original-photo', rememberTasks: 'pinboard:remember-tasks', clearRows: 'pinboard:clear-rows',
+  links: 'pinboard:links', connect: 'pinboard:connect', disconnect: 'pinboard:disconnect',
   exportView: 'pinboard:export-view', addSticker: 'pinboard:add-sticker',
   background: 'pinboard:background', setBackground: 'pinboard:set-background',
   walls: 'pinboard:walls', createWall: 'pinboard:create-wall',

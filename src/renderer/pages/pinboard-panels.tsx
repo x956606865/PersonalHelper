@@ -4,6 +4,7 @@ import type { Navigate } from '../app';
 import { Icon } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { CardContent, cardKinds } from '../dashboard/cards';
+import { WallTodayTasks } from './pinboard-tasks';
 import { PortsField, ProjectField } from './dashboard';
 
 const types = ['today-tasks', 'project-git', 'ports'] as const;
@@ -49,11 +50,12 @@ export function WallPanelContent({ id, panel, navigate, onEdit, onRemove }: {
     observer.observe(element.current!);
     return () => observer.disconnect();
   }, []);
+  const tools = <>
+    {panel.type !== 'today-tasks' && <button className="btn btn-xs btn-icon btn-ghost" title="面板设置" aria-label="面板设置" onClick={onEdit}><Icon name="settings" size={14} /></button>}
+    <button className="btn btn-xs btn-icon btn-ghost" title="移除面板" aria-label="移除面板" onClick={onRemove}><Icon name="trash" size={14} /></button>
+  </>;
   return <div className="wall-panel-content" data-panel-type={panel.type} ref={element} onDragStart={e => e.preventDefault()}>
-    <CardContent layout="wall" card={{ ...panel, id: String(id), size: 'm', interactive: panel.type === 'today-tasks' }} navigate={navigate} visible={visible}
-      tools={<>
-        {panel.type !== 'today-tasks' && <button className="btn btn-xs btn-icon btn-ghost" title="面板设置" aria-label="面板设置" onClick={onEdit}><Icon name="settings" size={14} /></button>}
-        <button className="btn btn-xs btn-icon btn-ghost" title="移除面板" aria-label="移除面板" onClick={onRemove}><Icon name="trash" size={14} /></button>
-      </>} />
+    {panel.type === 'today-tasks' ? <WallTodayTasks panelId={id} tools={tools} navigate={navigate} /> :
+      <CardContent card={{ ...panel, id: String(id), size: 'm', interactive: false }} navigate={navigate} visible={visible} tools={tools} />}
   </div>;
 }

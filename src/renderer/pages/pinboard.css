@@ -152,3 +152,34 @@
 .sticker-picker button:hover { border-color: var(--primary); }
 .sticker-picker img { width: 72px; height: 72px; object-fit: contain; }
 body:has(.pin-surface[data-exporting]) :is(.toasts, .dialog-backdrop.leaving) { visibility: hidden; }
+
+.wall-toolbar h1 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 15px; font-weight: 650; }
+.wall-toolbar h1 span { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.wall-toolbar-actions { display: flex; align-items: center; gap: 4px; }
+.wall-toolbar-actions .wall-zoom { border-left: 1px solid var(--border); padding-left: 8px; margin-left: 5px; }
+.pin-surface .wall-switcher { position: absolute; top: 12px; left: 14px; }
+.wall-switcher > button { background: var(--card); box-shadow: 0 2px 8px #0002; }
+.pin-world { padding-top: 66px; }
+@media (max-width: 660px) { .wall-toolbar-actions > button span { display: none; } }
+.wall-photo-preview[open] { position: fixed; inset: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+  display: grid; place-items: center; border: 0; padding: 36px; background: transparent; color: white; }
+.wall-photo-preview::backdrop { background: #151418d9; }
+.wall-photo-preview > img { display: block; max-width: 100%; max-height: calc(100dvh - 72px); object-fit: contain; box-shadow: 0 8px 40px #0005; }
+.wall-photo-preview > button { position: absolute; top: 16px; right: 18px; border-radius: 50%; color: white; background: #45454b; }
+.wall-task-row { position: relative; }
+.wall-task-row[data-done] .wall-task-title { color: var(--muted-foreground); text-decoration: line-through; }
+.wall-port { position: absolute; right: -17px; width: 18px; height: 22px; padding: 0; display: grid; place-items: center;
+  border: 0; background: transparent; opacity: 0; touch-action: none; }
+.wall-port::after { content: ''; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--primary); background: var(--card); }
+.wall-task-row:hover .wall-port, .wall-task-row:focus-within .wall-port { opacity: 1; cursor: crosshair; }
+.wall-anchor { position: absolute; top: 50%; width: 0; height: 0; pointer-events: none; }
+.wall-anchor.left { left: 0; }
+.wall-anchor.right { right: 0; }
+.wall-note[data-link-target] { outline: 2px solid var(--primary); outline-offset: 3px; }
+.wall-link-events { display: contents; }
+.wall-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; fill: none; }
+.wall-wires .wire { stroke: color-mix(in srgb, var(--primary) 72%, #846857); stroke-width: 2.25; stroke-linecap: round; }
+.wall-wires .wire-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.wall-wires .wire-draft { stroke-dasharray: 5 4; }
+.pin-surface[data-exporting] :is(.wall-switcher, .wall-port, .wire-draft) { visibility: hidden; }
+.wall-panel-content[data-panel-type="today-tasks"] .dash-card-body { overflow: visible; }

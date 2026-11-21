@@ -4,6 +4,7 @@ import type { PinPosition, WallBackground } from '../../contracts/pinboard';
 import { api } from '../lib/bridge';
 import { useToast } from '../components/ui';
 import { PinboardMinimap, type WallView } from './pinboard-minimap';
+import { WallLinks } from './pinboard-links';
 import { WallPopover } from './pinboard-menu';
 import { BackgroundDialog } from './pinboard-background';
 import { Icon } from '../components/icon';
@@ -27,8 +28,8 @@ const creationActions = [
   { kind: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
-export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
-  wallId: number; children: ReactNode; switcher: ReactNode; loaded: boolean;
+export function PinboardCanvas({ wallId, pinCount, children, switcher, loaded, onAdd }: {
+  wallId: number; pinCount: number; children: ReactNode; switcher: ReactNode; loaded: boolean;
   onAdd: (kind: typeof creationActions[number]['kind'], point: PinPosition) => void;
 }) {
   const key = 'reipanel.pinboard.view.' + wallId;
@@ -130,11 +131,19 @@ export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
   const material = background.startsWith('data:') ? 'custom' : background;
   const tile = material === 'dots' ? 16 : 320;
   return <><header className="wall-toolbar">
-    {switcher}
+    <h1>便利贴墙 <span>(•ᴗ•)</span></h1>
+    <div className="wall-toolbar-actions">
+      {creationActions.slice(0, 2).map(action => <button key={action.kind} className="btn btn-xs btn-ghost" type="button"
+        title={action.label} aria-label={action.label} disabled={!loaded} onClick={() => {
+          const surface = viewport.current!;
+          onAdd(action.kind, { x: (surface.clientWidth / 2 - view.x) / view.scale - 100,
+            y: (surface.clientHeight / 2 - view.y) / view.scale - 65 });
+        }}><Icon name={action.icon} size={14} /><span>{action.label}</span></button>)}
     <div className="wall-zoom" role="group" aria-label="墙面缩放">
       <button type="button" title="缩小墙面" aria-label="缩小墙面" disabled={view.scale <= minScale} onClick={() => zoomBy(0.8)}>−</button>
       <button type="button" className="pin-reset" title="复位墙面视图" aria-label="复位墙面视图" onClick={() => setView(origin)}>{Math.round(view.scale * 100)}%</button>
       <button type="button" title="放大墙面" aria-label="放大墙面" disabled={view.scale >= maxScale} onClick={() => zoomBy(1.25)}>+</button>
+    </div>
     </div>
   </header><section data-exporting={exporting || undefined} data-material={material} ref={viewport} tabIndex={0} className={'pin-surface' + (dragging ? ' dragging' : '')} aria-label="已钉上的便利贴"
     style={material === 'custom' ? { backgroundImage: `url("${background}")`, backgroundSize: 'cover', backgroundPosition: 'center' } :
@@ -152,7 +161,8 @@ export function PinboardCanvas({ wallId, children, switcher, loaded, onAdd }: {
     }}
     onPointerDown={start} onPointerMove={move}
     onLostPointerCapture={() => { drag.current = null; setDragging(false); }}>
-    <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>{children}</div>
+    <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}><WallLinks wallId={wallId} pinCount={pinCount}>{children}</WallLinks></div>
+    {switcher}
     <PinboardMinimap world={world} surface={viewport} view={view} onView={setView} />
     {menu && <WallPopover x={menu.x} y={menu.y} label="墙面操作" close={() => setMenu(null)}>
       {creationActions.map(action => <button type="button" role="menuitem" key={action.kind} disabled={!loaded}

@@ -4,6 +4,7 @@ import type { Navigate } from '../app';
 import { WallPanelDialog } from './pinboard-panels';
 import { NameDialog } from './todo';
 import { PinboardNotes } from './pinboard-notes';
+import { PhotoPreview } from './pinboard-photo';
 import { StickerDialog } from './pinboard-stickers';
 import { WallPopover } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
@@ -77,6 +78,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [editingPanel, setEditingPanel] = useState<WallPin | 'new' | null>(null);
+  const [photo, setPhoto] = useState<number | null>(null);
   const [stickersOpen, setStickersOpen] = useState(false);
   const [removing, setRemoving] = useState<WallPin | null>(null);
   const [saving, setSaving] = useState(false);
@@ -109,7 +111,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   useEffect(() => {
     if (!loaded) return;
     const onPaste = (event: ClipboardEvent) => {
-      if (document.querySelector('.dialog-backdrop:not(.leaving) [role="dialog"]') || (event.target instanceof Element && event.target.closest('textarea,input,[contenteditable="true"]'))) return;
+      if (document.querySelector('.dialog-backdrop:not(.leaving) [role="dialog"], dialog[open]') || (event.target instanceof Element && event.target.closest('textarea,input,[contenteditable="true"]'))) return;
       event.preventDefault();
       void paste();
     };
@@ -192,7 +194,7 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
   }
 
   return <main className="page pin-wall" aria-label="便利贴墙">
-    <PinboardCanvas wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+    <PinboardCanvas pinCount={pins.length} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);
@@ -201,8 +203,9 @@ function WallPage({ wallId, children, navigate }: { wallId: number; navigate: Na
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>右键空白处添加，或按 ⌘V 粘贴。</p></div> :
-        <PinboardNotes onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
+        <PinboardNotes onPreviewPhoto={setPhoto} onResizeText={resizeText} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={pins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
+    {photo !== null && <PhotoPreview id={photo} close={() => setPhoto(null)} />}
     {stickersOpen && <StickerDialog onClose={() => setStickersOpen(false)} onAdd={async png => {
       const pin = await api.pinboard.addSticker(wallId, png);
       await addPin(pin, insertionPoint.current);

@@ -8,10 +8,11 @@ const adjustments = {
 } as const;
 export type PinAdjustment = keyof typeof adjustments;
 
-export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock }: {
+export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply, toggleLock, clearCompleted }: {
   x: number; y: number; pin: WallPin; close: () => void;
   preview: (draft: Partial<Pick<WallPin, PinAdjustment>> | null) => void;
   apply: (property: PinAdjustment, value: number) => Promise<void>;
+  clearCompleted?: () => void;
   toggleLock: () => void;
   change: (style: PhotoStyle) => void; copy: () => void; remove: () => void;
 }) {
@@ -44,6 +45,7 @@ export function PinMenu({ x, y, pin, close, change, copy, remove, preview, apply
       <div><button type="button" onClick={() => update(String(settings.reset))}>{settings.resetLabel}</button>
         <button type="submit" disabled={!isValid(draft)}>应用</button></div>
     </form> : <>
+    {clearCompleted && <button type="button" role="menuitem" onClick={() => { close(); clearCompleted(); }}><Icon name="listChecks" size={14} />清除全部已完成项</button>}
     {pin.preview && !sticker && (['print', 'original'] as const).map(option => <button type="button" role="menuitemradio" key={option}
       aria-checked={pin.photoStyle === option} onClick={() => { close(); change(option); }}>
       <span>{pin.photoStyle === option && <Icon name="check" size={14} />}</span>{option === 'print' ? '拍立得白边' : '原图'}
