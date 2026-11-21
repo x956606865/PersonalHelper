@@ -130,6 +130,13 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:focus-window', (e, ...args) => {
+    const window = BrowserWindow.fromId(owner(e, args, 0));
+    if (window && !window.isFocused()) {
+      app.focus({ steal: true });
+      window.focus();
+    }
+  });
   ipcMain.handle('terminal:set-workspace', (e, ...args) => workspace.set(owner(e, args, 1), args[0]));
   ipcMain.handle('terminal:write', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args));
   ipcMain.handle('terminal:write-binary', (e, ...args: [string, string]) => host.write(owner(e, args, 2), ...args, true));

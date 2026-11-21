@@ -161,3 +161,13 @@ Electron 主进程的终端会话管理器
 在「测试」中正常退出并确认两个旧 shell 已结束。通过 Finder 重开后，标签顺序仍为「开发」「测试」，选中「测试」。未点击窗口或标签，直接键入命令，得到新的 shell PID 7676 和原仓库目录。[Finder 重开后的第一条输入](assets/macos-terminal/tab-names-restored.png)
 
 复测命令为 `npm run package` 和 `node scripts/terminal-restore-smoke.mjs --rename`。
+
+### 打包版日用验收 · 从 Finder 拖入路径（2026-11-22）
+
+在左右分屏的打包版中，右窗格输入 `takefiles `，左窗格输入半条命令并保留焦点。从独立的 Finder 列表窗口多选 `甲 设'计.txt` 和 `乙 测'试.txt`，用系统鼠标事件从 Finder 选区拖至右窗格。两个文件名都含中文、空格和单引号。
+
+- 松开鼠标后，右窗格出现两条引用过的路径，参数记录文件尚未生成。直接按系统回车，zsh 报告 `argc=2`。读取以 NUL 分隔的参数记录，两个完整路径均与 Finder 中的原文件逐字一致。
+- 在右窗格输入 `cd `，拖入文件夹 `项目 目'录`。松开时尚未切换目录，直接按系统回车后，`pwd -P` 返回 `/private/tmp/rei-drop-RZhqUf/项目 目'录`。两次拖放后都无需点击终端来接收回车。
+- 回到左窗格，在原有的 `printf 'left-%s\n' dra` 后补上 `ft` 并按回车，输出 `left-draft`。[打包版双窗格截图](assets/macos-terminal/finder-drop.png)
+
+验收使用独立的 zsh 配置。运行 `npm run package`，再运行 `npm run test:terminal:packaged -- --finder-drop` 可复测。

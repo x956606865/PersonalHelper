@@ -95,6 +95,8 @@ const organization = createOrganizationClients({
   },
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
+  pathForFile: file => webUtils.getPathForFile(file),
+  focusWindow: () => ipcRenderer.invoke('terminal:focus-window'),
   create: (id, cols, rows, directoryFrom, cwd) => ipcRenderer.invoke('terminal:create', id, cols, rows, directoryFrom, cwd),
   getWorkspace: () => ipcRenderer.invoke('terminal:get-workspace'),
   setWorkspace: workspace => ipcRenderer.invoke('terminal:set-workspace', workspace),

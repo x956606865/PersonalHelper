@@ -25,6 +25,13 @@ function shellTheme() {
   return getComputedStyle(document.documentElement).colorScheme === 'dark' ? dark : light;
 }
 
+function quoteDroppedPath(path: string): string {
+  // Keep literal control keys (including Return and Escape) out of the terminal input stream.
+  const escaped = path.replace(/['\x00-\x1f\x7f]/g, char => char === "'" ? "'\\''"
+    : "'$'\\x" + char.charCodeAt(0).toString(16).padStart(2, '0') + "''");
+  return "'" + escaped + "'";
+}
+
 export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message'>>) => void;
 
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
@@ -151,6 +158,25 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
     style={{ left: rect.x + '%', top: rect.y + '%', width: rect.width + '%', height: rect.height + '%' }}
     data-session-id={id} data-focused={active && focused} data-state={pane.state} hidden={!active}
+    onDragOver={event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = focusAllowed && pane.state === 'running' ? 'copy' : 'none';
+    }}
+    onDrop={event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      const client = api.terminal, term = emulator.current;
+      if (!client || !term || !focusAllowed || pane.state !== 'running') return;
+      const paths = Array.from(event.dataTransfer.files, file => client.pathForFile(file));
+      if (!paths.length || paths.some(path => !path)) return;
+      if (searching) endSearch();
+      select();
+      term.focus();
+      term.paste(paths.map(quoteDroppedPath).join(' '));
+      // Finder can still own the macOS keyboard after the DOM drop has focused this pane.
+      void client.focusWindow().catch(error => toast('error', String(error)));
+    }}
     onKeyDownCapture={event => {
       if (!focusAllowed || event.nativeEvent.isComposing || event.key !== 'ArrowDown' || !event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       const term = emulator.current;
