@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import type { PinPosition, WallLink } from '../../contracts/pinboard';
 import { useToast } from '../components/ui';
@@ -20,12 +20,17 @@ export function useWallLinks() {
 type Draft = { rowId: number; panelId: number; pointerId: number; point: PinPosition; targetId?: number };
 type Curve = { link: WallLink; path: string };
 
-function curve(from: PinPosition, to: PinPosition, side: number) {
+function curve(from: PinPosition, to: PinPosition, side: number, cotton=false) {
+  if (cotton) {
+    const sag=Math.min(92, Math.max(12,Math.hypot(to.x-from.x,to.y-from.y)*.19));
+    return `M ${from.x} ${from.y} Q ${(from.x+to.x)/2} ${(from.y+to.y)/2+sag} ${to.x} ${to.y}`;
+  }
   const bend = Math.max(32, Math.min(180, Math.abs(to.x - from.x) * 0.5));
   return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x + side * bend} ${to.y}, ${to.x} ${to.y}`;
 }
 
-export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinCount: number; children: ReactNode }) {
+export function WallLinks({ wallId, pinCount, children, exporting }: { exporting:boolean; wallId: number; pinCount: number; children: ReactNode }) {
+  const knot=useId().replace(/:/g,'');
   const layer = useRef<SVGSVGElement>(null);
   const toast = useToast();
   const [links, setLinks] = useState<WallLink[]>([]);
@@ -68,7 +73,7 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
         const rect = world.querySelector(selector)?.getBoundingClientRect();
         return rect && point(rect.left + rect.width / 2, rect.top + rect.height / 2);
       }
-      function path(rowId: number, targetId?: number, cursor?: PinPosition) {
+      function path(rowId: number, targetId?: number, cursor?: PinPosition, cotton=false) {
         const port = world.querySelector<HTMLElement>(`[data-port="${rowId}"]`);
         if (!port) return '';
         const list = port.closest<HTMLElement>('[data-fixed-height] .wall-task-list');
@@ -84,12 +89,12 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
           const left = center(selector + 'left'), right = center(selector + 'right');
           if (left && right) {
             const useLeft = Math.hypot(left.x - from.x, left.y - from.y) <= Math.hypot(right.x - from.x, right.y - from.y);
-            return curve(from, useLeft ? left : right, useLeft ? -1 : 1);
+            return curve(from, useLeft ? left : right, useLeft ? -1 : 1,cotton);
           }
         }
         return cursor ? curve(from, point(cursor.x, cursor.y), -1) : '';
       }
-      setPaths(links.map(link => ({ link, path: path(link.rowId, link.targetId) })).filter(item => item.path));
+      setPaths(links.map(link => ({ link, path: path(link.rowId, link.targetId,undefined,link.style==='cotton') })).filter(item => item.path));
       setTemporary(draft ? path(draft.rowId, draft.targetId, draft.point) : '');
     }
     let frame = 0;
@@ -144,18 +149,29 @@ export function WallLinks({ wallId, pinCount, children }: { wallId: number; pinC
 
   return <Context.Provider value={{ start, clearRows, rowsVersion }}>
     <svg ref={layer} className="wall-wires" aria-label="待办连线">
+      <defs><marker id={knot} viewBox="0 0 8 8" refX="4" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse">
+        <circle cx="4" cy="4" r="3" fill="#785749" stroke="#f6e3c8" strokeWidth=".8"/>
+        <path d="M2.5 5 5 2.5" stroke="#dbc6ab" strokeWidth=".9"/></marker></defs>
       {paths.map(({ link, path }) => <g key={link.rowId + '-' + link.targetId}>
-        <path className="wire" d={path} />
+        {link.style==='cotton' ? <g className="cotton-thread" strokeLinecap="round" strokeLinejoin="round">
+          <path d={path} stroke="#564c3939" strokeWidth="4" transform="translate(0 1.3)"/>
+          <path d={path} stroke="color-mix(in srgb,var(--wall-accent,#b77861) 72%,#655245)" strokeWidth="3.5"/>
+          <path stroke="#f7e5c6" strokeOpacity=".85" strokeWidth="1.65" strokeDasharray="1.2 3.3" d={path} markerStart={`url(#${knot})`} markerEnd={`url(#${knot})`}/>
+        </g> : <path className="wire" d={path} />}
         <path className="wire-hit" stroke="transparent" d={path} onContextMenu={event => {
           event.preventDefault(); event.stopPropagation(); setMenu({ link, x: event.clientX, y: event.clientY });
         }} />
       </g>)}
-      {temporary && <path className="wire wire-draft" d={temporary} />}
+      {!exporting && temporary && <path className="wire wire-draft" d={temporary} />}
     </svg>
     <div className="wall-link-events" onPointerMove={event => update(event, false)} onPointerUp={event => update(event, true)}
       onLostPointerCapture={() => setDraft(null)} onPointerCancel={() => setDraft(null)}>{children}</div>
     {menu && <WallPopover x={menu.x} y={menu.y} close={() => setMenu(null)} label="待办连线">
-      <button type="button" role="menuitem" onClick={() => {
+      {(['curve','cotton'] as const).map(style=><button key={style} role="menuitemradio" aria-checked={(menu.link.style??'curve')===style} onClick={()=>{
+        const link={...menu.link,style};setMenu(null);
+        void api.pinboard.setLinkStyle(link).then(()=>invalidate(n=>n+1),()=>toast('error','连线样式保存失败'));
+      }}><span>{(menu.link.style??'curve')===style?'✓':''}</span>{style==='curve'?'曲线':'棉线'}</button>)}
+      <hr/><button type="button" role="menuitem" onClick={() => {
         const link = menu.link; setMenu(null);
         void api.pinboard.disconnect(link).then(() => invalidate(n => n + 1), () => toast('error', '断开连线失败'));
       }}>断开连线</button>

@@ -1,3 +1,5 @@
+import { TapeEnds } from './pinboard-crafts';
+import { PrintPhoto } from './pinboard-print';
 import { PaperLayers, PhotoTrim } from './pinboard-papers';
 import { api } from '../lib/bridge';
 import { useToast } from '../components/ui';
@@ -5,7 +7,7 @@ import { useRef, useState } from 'react';
 import { usePinGrid } from './use-pin-grid';
 import type { PointerEvent } from 'react';
 import { noteFontFamily } from './pinboard-fonts';
-import type { NoteFont, PhotoStyle, PinPosition, ViewRect, WallPin } from '../../contracts/pinboard';
+import type { CraftRect, NoteFont, PhotoStyle, PinPosition, ViewRect, WallPin } from '../../contracts/pinboard';
 import type { Navigate } from '../app';
 import { CollageFace, canStore, colorStyle } from './pinboard-collage';
 import { MarkFace } from './pinboard-stationery';
@@ -24,7 +26,8 @@ function fileSizeLabel(bytes: number) {
 type Move = { id: number; position: PinPosition };
 type Drag = { id: number; pointerId: number; grab: PinPosition; start: PinPosition; clientStart: PinPosition };
 
-export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onPocket, onPick, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeNote }: {
+export function PinboardNotes({ onReshape, pins, defaultFont, onDecorate, onChooseFont, onCopy, onRemove, onMove, onPreviewPhoto, onPocket, onPick, onEditPanel, navigate, onPhotoStyle, onAdjust, onSetLock, onResizeNote }: {
+  onReshape: (pin:WallPin,rect:CraftRect)=>void;
   onDecorate: (action: DecorAction, pin: WallPin, position: PinPosition) => void;
   defaultFont: NoteFont; onChooseFont: (pin: WallPin) => void;
   onPreviewPhoto: (id: number, source: number) => void;
@@ -44,7 +47,7 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
   const movedPointer = useRef(false);
   const photoClicks = useRef(0);
   const { clearRows } = useWallLinks();
-  const [resize, setResize] = useState<{ id: number; rect: ViewRect } | null>(null);
+  const [resize, setResize] = useState<{ id: number; rect: ViewRect & {angle?:number} } | null>(null);
   const [adjustment, setAdjustment] = useState<Partial<Pick<WallPin, PinAdjustment>> | null>(null);
   const [menu, setMenu] = useState<{ pin: WallPin; card: HTMLElement; x: number; y: number } | null>(null);
   const grid = usePinGrid(pins);
@@ -98,7 +101,12 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
     const rect = resize?.id === pin.id ? resize.rect : pin;
     const position = moving ? preview.position : rect;
     const draft = menu?.pin.id === pin.id ? adjustment : null;
-    const angle = draft?.angle ?? pin.angle;
+    const angle = draft?.angle ?? (resize?.id===pin.id ? resize.rect.angle : undefined) ?? pin.angle;
+    const backing=pin.collage?.kind==='backing', tape=pin.collage?.kind==='washi';
+    // Keep underlays below wires, ordinary notes above wires, and tape above overlays.
+    const band=pin.collage?.kind==='backing' ? (pin.collage.overlay ? 3 : 0) : tape ? 4 : 2;
+    const layer=moving || resize?.id===pin.id ? 'var(--wall-band) - 1' : pin.layer;
+    const zIndex=`calc(${band} * var(--wall-band) + ${layer})`;
     const scale = (draft?.scalePercent ?? pin.scalePercent) / 100;
     const translation = position.x === null ? '' : `translate(calc(${position.x}px - var(--slot-x)), calc(${position.y}px - var(--slot-y)))`;
     return <article key={pin.id} data-pin-id={pin.id} data-collage={pin.collage?.kind} data-drop-pocket={hoverPocket === pin.id || undefined}
@@ -121,7 +129,7 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
       className={'wall-note tint-' + (pin.id % 3) + (pin.preview ? ' wall-photo' : '')}
       onPointerDown={e => start(e, pin)} onPointerMove={e => update(e, false)} onPointerUp={e => update(e, true)}
         onLostPointerCapture={() => { drag.current = null; setPreview(null); setHoverPocket(null); }}
-      style={{ ...colorStyle(pin.stationery), width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex: moving || resize?.id === pin.id ? 2147483647 : pin.layer,
+      style={{ ...colorStyle(pin.stationery), width: rect.width ?? undefined, height: rect.height ?? undefined, zIndex,
         transform: `${translation} rotate(${angle}deg) scale(${scale})` }}>
       {pin.text !== null && !pin.markStyle && <PaperLayers style={pin.stationery}/>}
       {pin.preview && <PhotoTrim style={pin.photoStyle}/>}
@@ -146,7 +154,7 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
       {pin.collage ? <CollageFace pin={pin} pins={pins} preview={id => onPreviewPhoto(id,pin.id)} canPreview={() => !movedPointer.current}
         pick={onPick} release={id => onPocket(id,null)} edit={() => onDecorate('editFilm',pin,{x:0,y:0})} /> : pin.markStyle ? <MarkFace mark={{ style: pin.markStyle, text: pin.text! }}
         font={pin.textFont ?? (pin.markStyle === 'torn' ? defaultFont : undefined)} /> : pin.panel ? <WallPanelContent id={pin.id} panel={pin.panel} navigate={navigate} onEdit={() => onEditPanel(pin)} onRemove={() => onRemove(pin)} />
-        : pin.preview ? <img className="wall-image" draggable={false} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : pin.fileName ? <div className="wall-file">
+        : pin.preview ? <PrintPhoto finish={pin.stationery.finish} src={pin.preview} alt={pin.photoStyle === 'sticker' ? '手账贴纸' : '钉上的图片'} /> : pin.fileName ? <div className="wall-file">
           <Icon name="file" size={20}/><div><strong title={pin.fileName}>{pin.fileName}</strong>
           <small>{fileSizeLabel(pin.fileSize ?? 0)}</small></div>
           <button type="button" className="btn btn-icon btn-ghost" title="保存原文件" aria-label={'保存 ' + pin.fileName} onClick={() => saveFile(pin)}><Icon name="download" size={16}/></button>
@@ -156,8 +164,9 @@ export function PinboardNotes({ pins, defaultFont, onDecorate, onChooseFont, onC
         <button className="btn btn-xs btn-ghost" onClick={() => onCopy(pin)}><Icon name="copy" size={14} />复制</button>
         <button className="btn btn-xs btn-icon btn-ghost" title="移除便利贴" aria-label="移除便利贴" onClick={() => onRemove(pin)}><Icon name="trash" size={14} /></button>
       </footer>}
-      {((pin.text !== null && !pin.markStyle) || pin.panel?.type === 'today-tasks') && !pin.locked && <NoteResizeHandle pin={pin}
-        onPreview={rect => setResize(rect ? { id: pin.id, rect } : null)} onSave={rect => onResizeNote(pin, rect)} />}
+      {tape && !pin.locked && <TapeEnds pin={pin} preview={rect=>setResize(rect?{id:pin.id,rect}:null)} save={rect=>onReshape(pin,rect)}/>}
+      {((pin.text !== null && !pin.markStyle) || pin.panel?.type === 'today-tasks' || backing) && !pin.locked && <NoteResizeHandle pin={pin}
+        onPreview={rect => setResize(rect ? { id: pin.id, rect } : null)} onSave={rect => backing ? onReshape(pin,{...rect,angle:pin.angle}) : onResizeNote(pin, rect)} />}
     </article>;
   })}</div>
     {menu && <PinMenu key={menu.pin.id} x={menu.x} y={menu.y} pin={menu.pin} preview={setAdjustment} apply={(property, value) => onAdjust(menu.pin.id, property, value)}

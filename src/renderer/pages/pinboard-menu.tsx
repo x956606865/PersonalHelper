@@ -9,7 +9,7 @@ const adjustments = {
   angle: { label: '旋转角度', min: -360, max: 360, step: 'any', unit: '°', reset: 0, resetLabel: '恢复水平' },
   scalePercent: { label: '缩放比例', ...pinScalePercent, step: 1, unit: '%', reset: 100, resetLabel: '恢复原大小' },
 } as const;
-export type DecorAction = 'editFilm' | 'appearance' | 'editMark' | 'photoStamp' | 'repeatStamp';
+export type DecorAction = 'editCraft' | 'editFilm' | 'appearance' | 'editMark' | 'photoStamp' | 'repeatStamp';
 export type PinAdjustment = keyof typeof adjustments;
 
 export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, preview, apply, toggleLock, clearCompleted, chooseFont, restoreHeight, decorate }: {
@@ -51,10 +51,12 @@ export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, prev
       <div><button type="button" onClick={() => update(String(settings.reset))}>{settings.resetLabel}</button>
         <button type="submit" disabled={!isValid(draft)}>应用</button></div>
     </form> : <>
+    {(pin.collage?.kind === 'backing' || pin.collage?.kind === 'washi') && <button type="button" role="menuitem" onClick={()=>{close();decorate('editCraft');}}>
+      <Icon name="palette" size={14}/>{pin.collage.kind === 'backing'?'底纸材质…':'胶带花色…'}</button>}
     {pin.collage?.kind === 'film' && <button type="button" role="menuitem" onClick={() => { close(); decorate('editFilm'); }}><Icon name="pencil" size={14} />编辑胶片条…</button>}
     {pin.markStyle && <button type="button" role="menuitem" onClick={() => { close(); decorate('editMark'); }}><Icon name="pencil" size={14} />{isStamp(pin.markStyle) ? '编辑印章…' : '编辑题签…'}</button>}
     {isStamp(pin.markStyle) && <button type="button" role="menuitem" onClick={() => { close(); decorate('repeatStamp'); }}><Icon name="stamp" size={14} />再盖一枚</button>}
-    {!pin.markStyle && (pin.text !== null || (pin.preview && !sticker)) && <button type="button" role="menuitem" onClick={() => { close(); decorate('appearance'); }}><Icon name="sticker" size={14} />{pin.preview ? '照片胶带…' : '纸张与胶带…'}</button>}
+    {!pin.markStyle && (pin.text !== null || (pin.preview && !sticker)) && <button type="button" role="menuitem" onClick={() => { close(); decorate('appearance'); }}><Icon name="sticker" size={14} />{pin.preview ? '照片印刷与胶带…' : '纸张与胶带…'}</button>}
     {pin.preview && !sticker && <button type="button" role="menuitem" onClick={() => { close(); decorate('photoStamp'); }}><Icon name="stamp" size={14} />照片印章…</button>}
     {pin.panel?.type === 'today-tasks' && <button type="button" role="menuitem" onClick={() => { close(); chooseFont(); }}><Icon name="type" size={14} />待办贴字体与字号…</button>}
     {pin.text !== null && !isStamp(pin.markStyle) && <button type="button" role="menuitem" onClick={() => { close(); chooseFont(); }}><Icon name="type" size={14} />文字贴字体…</button>}

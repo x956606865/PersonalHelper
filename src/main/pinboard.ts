@@ -3,7 +3,7 @@ import { detectAttachmentMediaType } from '../core/attachment-content';
 import { z } from 'zod';
 import Database from 'better-sqlite3';
 import { clipboard, ClipboardItem, nativeImage } from 'electron';
-import { photoStyles, drawingPinSchema, wallPaletteSchema, type WallPalette, collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
+import { craftSchema, craftRectSchema, photoStyles, drawingPinSchema, wallPaletteSchema, type WallPalette, collageSchema, filmSchema, type Collage, type Film, defaultStationery, stationerySchema, wallMarkSchema, stampSchema, noteFontSchema, wallLinkSchema, wallTaskRefSchema, type WallTaskRow, type WallLink, pinScalePercent, textNoteRect, taskNoteRect, wallBackgroundPresets, wallPanelSchema, type Wall, type WallBackground, type WallPanel, type WallPin } from '../contracts/pinboard';
 
 const fields = 'file_name AS fileName, length(file_bytes) AS fileSize, film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
@@ -82,6 +82,9 @@ export class Pinboard {
         }
         if (db.pragma('user_version', { simple: true }) === 14) {
           db.exec('ALTER TABLE walls ADD COLUMN palette TEXT; PRAGMA user_version = 15;');
+        }
+        if (db.pragma('user_version', { simple: true }) === 15) {
+          db.exec("ALTER TABLE wall_task_links ADD COLUMN style TEXT NOT NULL DEFAULT 'curve'; PRAGMA user_version = 16;");
         }
       })();
       this.database = db;
@@ -171,16 +174,22 @@ export class Pinboard {
   }
 
   links(wallId: number): WallLink[] {
-    return this.db.prepare<[number], WallLink>(`SELECT row_id AS rowId, target_id AS targetId FROM wall_task_links
+    return this.db.prepare<[number], WallLink>(`SELECT row_id AS rowId, target_id AS targetId, style FROM wall_task_links
       JOIN pins ON pins.id = target_id WHERE wall_id = ?`).all(wallId);
   }
 
   connect(input: unknown) {
-    const { rowId, targetId } = wallLinkSchema.parse(input);
+    const { rowId, targetId, style = 'curve' } = wallLinkSchema.parse(input);
     const valid = this.db.prepare(`SELECT 1 FROM wall_task_rows r JOIN pins p ON p.id = r.panel_id
       JOIN pins t ON t.wall_id = p.wall_id AND t.id <> p.id WHERE r.id = ? AND t.id = ?`).get(rowId, targetId);
     if (!valid) throw new Error('请选择同一面墙上的其他便利贴');
-    this.db.prepare('INSERT OR IGNORE INTO wall_task_links (row_id, target_id) VALUES (?, ?)').run(rowId, targetId);
+    this.db.prepare('INSERT OR IGNORE INTO wall_task_links (row_id, target_id, style) VALUES (?, ?, ?)').run(rowId, targetId, style);
+  }
+
+  setLinkStyle(input: unknown) {
+    const {rowId, targetId, style} = wallLinkSchema.required().parse(input);
+    const updated = this.db.prepare('UPDATE wall_task_links SET style = ? WHERE row_id = ? AND target_id = ?').run(style, rowId, targetId);
+    if (!updated.changes) throw new Error('找不到这条连线');
   }
 
   disconnect(input: unknown) {
@@ -238,6 +247,19 @@ export class Pinboard {
     const collage = collageSchema.parse(input);
     if (collage.kind === 'film') this.checkFrames(wallId, collage);
     return this.insert(wallId, null, null, null, null, 'print', null, collage);
+  }
+
+  editCraft(id: number, input: unknown) {
+    const craft = craftSchema.parse(input);
+    const update = this.db.prepare("UPDATE pins SET collage = ? WHERE id = ? AND json_extract(collage,'$.kind') = ?");
+    if (!update.run(JSON.stringify(craft), id, craft.kind).changes) throw new Error('找不到这件拼贴');
+  }
+
+  reshapeCraft(id: number, input: unknown) {
+    const {x,y,width,height,angle} = craftRectSchema.parse(input);
+    const update = this.db.prepare(`UPDATE pins SET x = ?, y = ?, width = ?, height = ?, angle = ? WHERE id = ?
+      AND locked = 0 AND json_extract(collage,'$.kind') IN ('backing','washi')`);
+    if (!update.run(x,y,width,height,angle,id).changes) throw new Error('只能调整已解锁的底纸或胶带');
   }
 
   editFilm(id: number, input: unknown) {

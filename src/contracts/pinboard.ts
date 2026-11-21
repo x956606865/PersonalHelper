@@ -41,15 +41,25 @@ export const filmSchema = z.strictObject({ kind: z.literal('film'), direction: z
 export type Film = z.infer<typeof filmSchema>;
 export const wallPaletteSchema = z.array(hexColor).min(1).max(5).nullable();
 export type WallPalette = z.infer<typeof wallPaletteSchema>;
-const strokeSchema = z.strictObject({ brush:z.enum(['pencil','marker']), color:hexColor, points:z.array(z.tuple([z.number(),z.number()])).min(1) });
+const strokeSchema = z.strictObject({ brush:z.enum(['pencil','marker','crayon']), width:z.number().min(1).max(48).optional(), color:hexColor, points:z.array(z.tuple([z.number(),z.number()])).min(1) });
 export const drawingSchema = z.strictObject({kind:z.literal('drawing'), width:z.number().positive(), height:z.number().positive(), strokes:z.array(strokeSchema).min(1)});
 export type Drawing = z.infer<typeof drawingSchema>;
 export const drawingPinSchema = z.strictObject({x:z.number(), y:z.number(), drawing:drawingSchema});
-export const collageSchema = z.discriminatedUnion('kind', [drawingSchema, filmSchema, z.strictObject({ kind: z.literal('pocket') }),
+const backingSchema = z.strictObject({ kind: z.literal('backing'), material: z.enum(['vellum','gingham','fiber']), color: hexColor, overlay: z.boolean() });
+const washiSchema = z.strictObject({ kind: z.literal('washi'), material: z.enum(['stripe','sprig','gingham']), color: hexColor });
+export const craftSchema = z.discriminatedUnion('kind', [backingSchema, washiSchema]);
+export type Craft = z.infer<typeof craftSchema>;
+export const craftRectSchema = z.strictObject({ x: z.number(), y: z.number(), width: z.number().int().min(32).max(2048),
+  height: z.number().int().min(12).max(2048), angle: z.number().min(-360).max(360) });
+export type CraftRect = z.infer<typeof craftRectSchema>;
+export const collageSchema = z.discriminatedUnion('kind', [backingSchema, washiSchema, drawingSchema, filmSchema, z.strictObject({ kind: z.literal('pocket') }),
   z.strictObject({ kind: z.literal('palette'), colors: z.array(hexColor).min(1).max(5) })]);
 export type Collage = z.infer<typeof collageSchema>;
+export const printFinishes = ['original','matte','silver','risograph'] as const;
+export type PrintFinish = typeof printFinishes[number];
 export const stationerySchema = z.strictObject({
   color: z.enum(['auto', 'cream', 'blue', 'sage', 'rose']),
+  finish: z.enum(printFinishes).optional(),
   edge: z.enum(['straight','punched','torn']).optional(), stacked: z.boolean().optional(),
   paperColor: hexColor.optional(), tapeColor: hexColor.optional(), inkColor: hexColor.optional(),
   pattern: z.enum(['plain', 'ruled', 'grid']),
@@ -79,12 +89,16 @@ export const wallTaskRefSchema = z.strictObject({
 });
 export type WallTaskRef = z.infer<typeof wallTaskRefSchema>;
 export type WallTaskRow = WallTaskRef & { id: number };
-export const wallLinkSchema = z.strictObject({ rowId: z.number().int().positive(), targetId: z.number().int().positive() });
+export const threadStyles = ['curve','cotton'] as const;
+export const wallLinkSchema = z.strictObject({ rowId: z.number().int().positive(), targetId: z.number().int().positive(), style: z.enum(threadStyles).optional() });
 export type WallLink = z.infer<typeof wallLinkSchema>;
 
 export const wallContentChanged = 'pinboard:content-changed';
 
 export interface PinboardClient {
+  editCraft(id: number, craft: Craft): Promise<void>;
+  reshapeCraft(id: number, rect: CraftRect): Promise<void>;
+  setLinkStyle(link: WallLink): Promise<void>;
   palette(wallId: number): Promise<WallPalette>;
   setPalette(wallId: number, palette: WallPalette): Promise<void>;
   addDrawing(wallId: number, input: z.infer<typeof drawingPinSchema>): Promise<WallPin>;
@@ -131,6 +145,7 @@ export interface PinboardClient {
 }
 
 export const pinboardChannels = {
+  editCraft: 'pinboard:edit-craft', reshapeCraft: 'pinboard:reshape-craft', setLinkStyle: 'pinboard:set-link-style',
   palette:'pinboard:palette', setPalette:'pinboard:set-palette', addDrawing:'pinboard:add-drawing',
   addFile: 'pinboard:add-file', saveFile: 'pinboard:save-file',
   addCollage: 'pinboard:add-collage', editFilm: 'pinboard:edit-film', setPocket: 'pinboard:set-pocket',

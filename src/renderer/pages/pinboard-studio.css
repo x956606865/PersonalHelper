@@ -1,0 +1,43 @@
+.pin-grid {pointer-events:none}
+.pin-grid > .wall-note:not([data-collage="drawing"]) {pointer-events:auto}
+.wall-wires {z-index:var(--wall-band)}
+.wall-note:is([data-collage="backing"],[data-collage="washi"]) {position:absolute;top:0;left:0;isolation:isolate}
+.wall-note[data-collage="backing"] {width:390px;height:248px;border-radius:1px}
+.wall-note[data-collage="washi"] {width:169px;height:28px}
+.wall-note:is([data-collage="backing"],[data-collage="washi"]) > .wall-tape {opacity:0}
+.wall-note:is([data-collage="backing"],[data-collage="washi"]) > .wall-tape:focus-visible {opacity:1}
+.craft-face {position:absolute;inset:0;display:block;pointer-events:none}
+.craft-face.backing {background-color:var(--craft-color);border-radius:1px;box-shadow:1px 2px 4px #443b322e}
+.craft-face.backing[data-material="vellum"] {background:linear-gradient(132deg,#fffc 0%,#fff2 8%,transparent 47%,#fff5),color-mix(in srgb,var(--craft-color) 34%,#fff2);
+  box-shadow:inset 0 0 0 1px #fffa,1px 3px 5px #574c3e26;border-radius:1px 3px 2px 5px}
+.craft-face[data-material="gingham"] {background-color:color-mix(in srgb,var(--craft-color) 12%,#f7f2df);
+  background-image: url('../assets/paper-fibers.png'),repeating-linear-gradient(90deg,transparent 0 6px,color-mix(in srgb,var(--craft-color) 53%,transparent) 6px 12px),
+  repeating-linear-gradient(0deg,transparent 0 6px,color-mix(in srgb,var(--craft-color) 53%,transparent) 6px 12px)}
+.craft-face[data-material="fiber"] {background-image:url('../assets/paper-fibers.png'),linear-gradient(145deg,#fff2,#00000009);border-radius:3px 1px 5px 2px}
+.craft-face.washi {background-color:var(--craft-color);opacity:.85;clip-path:polygon(2px 0,calc(100% - 3px) 0,100% 9%,calc(100% - 3px) 19%,100% 30%,calc(100% - 2px) 42%,100% 57%,calc(100% - 4px) 69%,100% 82%,calc(100% - 2px) 100%,2px 100%,0 87%,4px 74%,0 60%,3px 43%,0 29%,3px 15%);border-block:1px solid #ffffff4a}
+.craft-face.washi[data-material="stripe"] {background-image:url('../assets/paper-fibers.png'),repeating-linear-gradient(125deg,transparent 0 7px,#fff8 7px 10px)}
+.craft-face.washi[data-material="sprig"] {background-image:url('../assets/washi-sprigs.svg'),url('../assets/paper-fibers.png');background-position:center}
+.washi-end {position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:13px;height:18px;padding:0;border:1px solid #fff;background:#6b6f63;border-radius:4px;opacity:0;touch-action:none;cursor:crosshair}
+.washi-end[data-side="-1"] {left:-5px}
+.washi-end[data-side="1"] {right:-5px}
+.wall-note[data-collage="backing"] .wall-resize {opacity:0}
+.wall-note:is(:hover,:focus-within) :is(.washi-end,.wall-resize) {opacity:1}
+.pin-surface[data-exporting] .washi-end {visibility:hidden}
+.craft-preview {height:138px;display:grid;place-items:center;position:relative;overflow:hidden;background:repeating-linear-gradient(90deg,#ece8de 0 1px,transparent 1px 13px),repeating-linear-gradient(#ece8de 0 1px,#f8f5ed 1px 13px);border-radius:7px}
+.craft-preview .craft-face {position:relative;inset:auto;width:60%;height:94px;transform:rotate(-4deg)}
+.craft-preview .craft-face.washi {width:61%;height:32px;transform:rotate(-7deg)}
+.scene-colors,.scene-chips,.brush-picks,.brush-size,.brush-actions,.brush-settings {display:flex;align-items:center;gap:6px}
+.scene-colors {flex-wrap:wrap}
+.scene-colors select {font:inherit;font-size:12px;color:inherit;background:var(--card);border:1px solid var(--border);border-radius:5px;padding:4px}
+.scene-colors input[type="color"] {width:24px;height:24px;padding:1px;border:1px solid var(--border);border-radius:5px;background:transparent}
+.scene-chips {gap:4px}
+.scene-chips button,.wall-art-tools .scene-chips button {display:block;width:21px;height:21px;min-width:0;padding:0;border:0;border-radius:50%;box-shadow:inset 0 0 0 1px #0001}
+.scene-chips button[aria-pressed="true"] {outline:1.5px solid var(--foreground);outline-offset:1px}
+.wall-art-tools {display:grid;gap:8px;padding:8px 10px;max-height:calc(100% - 22px);overflow:auto}
+.brush-settings {justify-content:space-between;gap:12px}
+.brush-size {font-size:12px;white-space:nowrap}
+.brush-size input {width:78px;accent-color:var(--primary)}
+.brush-size output {min-width:36px;font-size:11px;font-variant-numeric:tabular-nums}
+.brush-actions {justify-content:flex-end}
+.brush-actions button:first-child {margin-right:auto}
+@media(max-width:430px){.scene-chips {gap:3px}.scene-chips button,.wall-art-tools .scene-chips button {width:18px;height:18px}.brush-size input {width:52px}}

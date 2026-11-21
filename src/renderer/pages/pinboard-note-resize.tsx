@@ -38,7 +38,7 @@ export function NoteResizeHandle({ pin, onPreview, onSave }: {
     onPreview(null);
     if (rect.width !== active.start.rect.width || rect.height !== active.start.rect.height) onSave(rect);
   }
-  return <button type="button" className="wall-resize" aria-label={pin.panel ? '调整待办贴宽高' : '调整文字贴宽高'} title="拖动调整宽高，也可用方向键微调"
+  return <button type="button" className="wall-resize" aria-label={pin.collage?.kind === 'backing' ? '调整底纸宽高' : pin.panel ? '调整待办贴宽高' : '调整文字贴宽高'} title="拖动调整宽高，也可用方向键微调"
     onPointerDown={event => {
       if (event.button !== 0 || !event.isPrimary) return;
       event.preventDefault(); event.stopPropagation();

@@ -1,9 +1,10 @@
+import { PrintPalette } from './pinboard-print';
 import { DrawingEditor } from './pinboard-drawing';
 import { ThemePicker, paletteStyle } from './pinboard-theme';
 import { ATTACHMENT_MAX_BYTES } from '../../contracts/task-notes';
 import { PhoneShare } from './pinboard-phone';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { PinPosition, WallBackground, WallPalette, WallPin } from '../../contracts/pinboard';
 import { api } from '../lib/bridge';
 import { useToast } from '../components/ui';
@@ -19,18 +20,20 @@ const creationActions = [
   { kind: 'text', label: '写便利贴', icon: 'pencil' },
   { kind: 'paste', label: '钉上剪贴板', icon: 'pin' },
   { kind: 'sticker', label: '手账贴纸', icon: 'sticker' },
+  { kind: 'backing', label: '拼贴底纸…', icon: 'grid' },
+  { kind: 'washi', label: '自由胶带…', icon: 'sticker' },
   { kind: 'film', label: '制作胶片条…', icon: 'image' },
   { kind: 'pocket', label: '添加收纳袋', icon: 'sticker' },
   { kind: 'panel', label: '添加面板', icon: 'grid' },
 ] as const;
 
-export function PinboardCanvas({ wallId, wallName, onImported, pins, children, switcher, loaded, onAdd, onChooseFont }: {
+export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImported, pins, children, switcher, loaded, onAdd, onChooseFont }: {
+  palette:WallPalette; setPalette:(value:WallPalette)=>void;
   wallId: number; wallName: string; onImported: (pin: WallPin) => void; pins: WallPin[]; children: ReactNode; switcher: ReactNode; loaded: boolean;
   onChooseFont: () => void;
   onAdd: (kind: typeof creationActions[number]['kind'], point: PinPosition) => void;
 }) {
   const [background, setBackground] = useState<WallBackground>('dots');
-  const [palette, setPalette] = useState<WallPalette>(null);
   const [trial, setTrial] = useState<WallPalette | undefined>();
   const [drawing, setDrawing] = useState(false);
   const activePalette = trial === undefined ? palette : trial;
@@ -38,8 +41,8 @@ export function PinboardCanvas({ wallId, wallName, onImported, pins, children, s
   const toast = useToast();
   useEffect(() => {
     let active = true;
-    const load = () => Promise.all([api.pinboard.background(wallId),api.pinboard.palette(wallId)]).then(([bg,colors]) => {
-      if (active) { setBackground(bg); setPalette(colors); }
+    const load = () => api.pinboard.background(wallId).then(bg => {
+      if (active) setBackground(bg);
     },
       () => { if (active) toast('error', '墙面背景读取失败'); });
     void load();
@@ -157,9 +160,12 @@ export function PinboardCanvas({ wallId, wallName, onImported, pins, children, s
       openMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
     }}
     {...gestures}>
-    <div ref={world} className="pin-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}><WallLinks wallId={wallId} pinCount={pins.length}>{children}</WallLinks></div>
+    <div ref={world} className="pin-world" style={{
+      transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+      '--wall-band': pins.reduce((max,pin)=>Math.max(max,pin.layer),0)+2,
+    } as CSSProperties}><PrintPalette.Provider value={activePalette}><WallLinks exporting={exporting} wallId={wallId} pinCount={pins.length}>{children}</WallLinks></PrintPalette.Provider></div>
     {switcher}
-    {drawing && <DrawingEditor wallId={wallId} view={view} close={()=>setDrawing(false)} onSaved={onImported}/>}
+    {drawing && <DrawingEditor palette={activePalette} wallId={wallId} view={view} close={()=>setDrawing(false)} onSaved={onImported}/>}
     {trial !== undefined && <ThemePicker value={trial} pins={pins} preview={setTrial} close={()=>setTrial(undefined)} apply={async()=>{
       await api.pinboard.setPalette(wallId,trial);setPalette(trial);setTrial(undefined);
     }}/>}

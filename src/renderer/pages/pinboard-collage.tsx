@@ -1,3 +1,4 @@
+import { CraftFace } from './pinboard-crafts';
 import { DrawingFace } from './pinboard-drawing';
 import { useState, type CSSProperties } from 'react';
 import type { Film, WallPin, Stationery } from '../../contracts/pinboard';
@@ -84,6 +85,7 @@ export function CollageFace({ pin, pins, preview, canPreview, edit, pick, releas
 }) {
   const [open, setOpen] = useState(false);
   const collage = pin.collage!;
+  if (collage.kind === 'washi' || collage.kind === 'backing') return <CraftFace craft={collage}/>;
   if (collage.kind === 'drawing') return <DrawingFace drawing={collage}/>;
   if (collage.kind === 'palette') return <div className="sample-card">{collage.colors.map(color =>
     <button key={color} aria-label={'应用色样 ' + color} title={color} style={{background:color}} onClick={() => pick(color)} />)}</div>;

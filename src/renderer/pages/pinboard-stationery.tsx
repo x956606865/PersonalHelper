@@ -1,3 +1,5 @@
+import { PrintPhoto, finishLabels } from './pinboard-print';
+import type { WallPalette } from '../../contracts/pinboard';
 import { PaperLayers, PhotoTrim } from './pinboard-papers';
 import { useCallback, useState, type ReactNode } from 'react';
 import { type NoteFont, type WallPin, type WallMark, type Stationery, wallMarkSchema } from '../../contracts/pinboard';
@@ -59,8 +61,8 @@ export function MarkDialog({ kind, initial, font, textFont, photo, close, save }
   </Dialog>;
 }
 
-export function StationeryDialog({ pin, defaultFont, close, save }: {
-  pin: WallPin; defaultFont: NoteFont; close: () => void; save: (style: Stationery) => Promise<void>;
+export function StationeryDialog({ palette, pin, defaultFont, close, save }: {
+  palette:WallPalette; pin: WallPin; defaultFont: NoteFont; close: () => void; save: (style: Stationery) => Promise<void>;
 }) {
   const [style, setStyle] = useState(pin.stationery);
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,7 @@ export function StationeryDialog({ pin, defaultFont, close, save }: {
     setBusy(true);
     try { await save(style); close(); } catch { toast('error', '外观保存失败，请重试'); setBusy(false); }
   }
-  return <Dialog title={pin.preview ? '照片胶带' : '纸张与胶带'} onClose={onClose} footer={<>
+  return <Dialog title={pin.preview ? '照片印刷与胶带' : '纸张与胶带'} onClose={onClose} footer={<>
     <button disabled={busy} className="btn btn-secondary" onClick={close}>取消</button>
     <button disabled={busy} className="btn btn-primary" onClick={apply}>应用</button>
   </>}>
@@ -81,7 +83,7 @@ export function StationeryDialog({ pin, defaultFont, close, save }: {
         data-custom-paper={style.paperColor ? true : undefined} data-custom-tape={style.tapeColor ? true : undefined} data-photo-style={pin.preview ? pin.photoStyle : undefined} data-paper={style.color} data-pattern={style.pattern} data-tape={style.tape}>
         {pin.preview ? <PhotoTrim style={pin.photoStyle}/> : <PaperLayers style={style}/>}
         <i className="wall-tape" aria-hidden />
-        {pin.preview ? <img className="wall-image" src={pin.preview} alt="胶带预览" /> :
+        {pin.preview ? <PrintPhoto src={pin.preview} palette={palette} finish={style.finish} alt="印刷预览"/> :
           <p className="wall-text" style={{ fontFamily: noteFontFamily(pin.textFont ?? defaultFont) }}>{pin.text}</p>}
       </div>
     </div>
@@ -90,6 +92,7 @@ export function StationeryDialog({ pin, defaultFont, close, save }: {
       {!pin.markStyle && <><Choices title="纸边" labels={edges} selected={style.edge ?? 'straight'} change={edge=>setStyle({...style,edge})}/>
         <label className="paper-stack-toggle"><input type="checkbox" checked={!!style.stacked} onChange={e=>setStyle({...style,stacked:e.target.checked})}/>叠一层衬纸</label></>}
       <Choices title="底纹" labels={patterns} selected={style.pattern} change={pattern => setStyle({ ...style, pattern })} /></>}
+    {pin.preview && <Choices title="印刷质感" labels={finishLabels} selected={style.finish ?? 'original'} change={finish=>setStyle({...style,finish})}/>}
     <Choices title="胶带" labels={tapes} selected={style.tape} change={tape => setStyle({ ...style, tape, tapeColor: undefined })} />
   </Dialog>;
 }

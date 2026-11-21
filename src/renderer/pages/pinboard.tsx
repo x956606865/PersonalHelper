@@ -1,3 +1,4 @@
+import { CraftDialog, initialCraft } from './pinboard-crafts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Navigate } from '../app';
@@ -12,7 +13,7 @@ import { MarkDialog, StationeryDialog, isStamp, type MarkKind } from './pinboard
 import { StickerDialog } from './pinboard-stickers';
 import { WallPopover, type DecorAction } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
-import type { TaskTypography, PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
+import type { Craft, CraftRect, WallPalette, TaskTypography, PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -20,6 +21,7 @@ import './pinboard.css';
 import './pinboard-stationery.css';
 import './pinboard-collage.css';
 import './pinboard-art.css';
+import './pinboard-studio.css';
 
 type WallClipboard = {
   paste(wallId: number, data?: DataTransfer | null): Promise<WallPin | null | false>;
@@ -87,6 +89,8 @@ function WallSwitcher({ walls, active, onSelect, onCreate }: {
 
 function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboard: WallClipboard; wallId: number; wallName: string; navigate: Navigate; children: ReactNode }) {
   const toast = useToast();
+  const [craftEditor,setCraftEditor] = useState<{initial:Craft;pin?:WallPin} | null>(null);
+  const [palette,setPalette] = useState<WallPalette>(null);
   const [pins, setPins] = useState<WallPin[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -125,7 +129,10 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
   const [saving, setSaving] = useState(false);
   const load = useCallback(async () => {
     setFailed(false);
-    try { setPins(await api.pinboard.list(wallId)); setLoaded(true); }
+    try {
+      const [items,colors] = await Promise.all([api.pinboard.list(wallId),api.pinboard.palette(wallId)]);
+      setPins(items);setPalette(colors);setLoaded(true);
+    }
     catch { setFailed(true); }
   }, [wallId]);
   useEffect(() => {
@@ -219,6 +226,12 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
     } catch { toast('error', '便利贴尺寸保存失败'); void load(); }
   }
 
+  async function reshape(pin: WallPin, rect: CraftRect) {
+    setPins(previous => previous.map(p => p.id === pin.id ? {...p,...rect} : p));
+    try { await api.pinboard.reshapeCraft(pin.id,rect); }
+    catch { toast('error','拼贴尺寸保存失败'); void load(); }
+  }
+
   async function adjust(id: number, property: 'angle' | 'scalePercent', value: number) {
     try {
       if (property === 'angle') await api.pinboard.setAngle(id, value);
@@ -235,6 +248,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
   }
 
   async function decorate(action: DecorAction, pin: WallPin, position: PinPosition) {
+    if (action === 'editCraft' && (pin.collage?.kind === 'backing' || pin.collage?.kind === 'washi')) {setCraftEditor({initial:pin.collage,pin});return;}
     if (action === 'editFilm') { setFilmEditor(pin); return; }
     if (action === 'appearance') { setMaterials(pin); return; }
     if (action === 'repeatStamp' && pin.markStyle && pin.text) {
@@ -259,10 +273,11 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
   const visiblePins = taskFonts ? pins.map(pin => pin.id === taskFonts.id && pin.panel?.type === 'today-tasks'
     ? { ...pin, panel: { ...pin.panel, typography: taskFonts.typography } } : pin) : pins;
   return <main className="page pin-wall" aria-label="便利贴墙">
-    <PinboardCanvas wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pins={pins} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
+    <PinboardCanvas palette={palette} setPalette={setPalette} wallName={wallName} onImported={pin => void addPin(pin,null)} onChooseFont={() => setFontTarget('default')} pins={pins} wallId={wallId} switcher={children} loaded={loaded} onAdd={(kind, point) => {
       insertionPoint.current = point;
       if (kind === 'text') setDraft('');
       else if (kind === 'paste') void paste(point);
+      else if (kind === 'backing' || kind === 'washi') setCraftEditor({initial:initialCraft(kind)});
       else if (kind === 'film') setFilmEditor('new');
       else if (kind === 'pocket') void api.pinboard.addCollage(wallId,{kind:'pocket'}).then(pin => addPin(pin,point)).catch(() => toast('error','收纳袋添加失败'));
       else if (kind === 'panel') setEditingPanel('new');
@@ -270,11 +285,18 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
         : !loaded ? <Spinner /> : !pins.length ? <div className="wall-empty"><Icon name="pin" size={40} /><p>拖入文件，或右键空白处添加。</p></div> :
-        <PinboardNotes onDecorate={decorate} defaultFont={defaultFont} onChooseFont={pin => {
+        <PinboardNotes onReshape={reshape} onDecorate={decorate} defaultFont={defaultFont} onChooseFont={pin => {
           if (pin.panel?.type === 'today-tasks') setTaskFonts({ id: pin.id, typography: pin.panel.typography ?? {} });
           else setFontTarget(pin);
         }} onPreviewPhoto={previewPhoto} onPick={setSwatch} onPocket={storePin} onResizeNote={resizeNote} onSetLock={setLock} onAdjust={adjust} onPhotoStyle={changePhotoStyle} navigate={navigate} onEditPanel={setEditingPanel} pins={visiblePins} onCopy={copy} onRemove={setRemoving} onMove={move} />}
     </PinboardCanvas>
+    {craftEditor && <CraftDialog initial={craftEditor.initial} editing={!!craftEditor.pin} close={()=>setCraftEditor(null)} save={async craft=>{
+      if (craftEditor.pin) {
+        const id=craftEditor.pin.id;
+        await api.pinboard.editCraft(id,craft);
+        setPins(previous=>previous.map(pin=>pin.id===id?{...pin,collage:craft}:pin));
+      } else await addPin(await api.pinboard.addCollage(wallId,craft),insertionPoint.current);
+    }}/>}
     {taskFonts && <TaskFontDialog pinId={taskFonts.id} value={taskFonts.typography} change={typography => setTaskFonts({ id: taskFonts.id, typography })}
       close={() => setTaskFonts(null)} save={async () => {
         const panel: WallPanel = { type: 'today-tasks', typography: taskFonts.typography };
@@ -309,7 +331,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard }: { clipboa
       await api.pinboard.setStationery(target.id,stationery);
       setPins(previous => previous.map(p => p.id === target.id ? {...p,stationery} : p));
     }} />}
-    {materials && <StationeryDialog pin={materials} defaultFont={defaultFont} close={() => setMaterials(null)} save={async stationery => {
+    {materials && <StationeryDialog palette={palette} pin={materials} defaultFont={defaultFont} close={() => setMaterials(null)} save={async stationery => {
       await api.pinboard.setStationery(materials.id, stationery);
       setPins(previous => previous.map(pin => pin.id === materials.id ? { ...pin, stationery } : pin));
     }} />}
