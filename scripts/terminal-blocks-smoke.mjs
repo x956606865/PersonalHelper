@@ -31,22 +31,21 @@ export async function verifyTerminalBlocks(page, profile) {
   await page.getByRole('navigation').getByRole('button', { name: '终端', exact: true }).click();
   const pane = page.locator('.terminal-pane:visible').first();
   const rows = pane.locator('.xterm-rows > div');
-  const picker = pane.getByRole('combobox', { name: '选择命令块' });
-  const btn = name => pane.getByRole('button', { name, exact: true });
+  const frame = name => pane.getByRole('group', {name, exact:true});
+  const menu = pane.getByRole('menu', {name:'命令块操作'});
+  const item = name => menu.getByRole('menuitem', {name, exact:true});
   const send = async text => {
     await pane.locator('textarea:focus').waitFor();
     await page.keyboard.type(text);
     await page.keyboard.press('Enter');
   };
-  const select = command => picker.selectOption({label:command});
-  const status = pane.locator('.block-status');
   const has = async text => rows.filter({hasText:text}).first().waitFor();
   await send('cd ' + JSON.stringify(dir));
   const commands = ['one','two','watch'].map(mode => 'npm run build:' + mode);
   for (const cmd of commands) {
     await send(cmd);
-    await picker.locator('option', {hasText:cmd}).waitFor({state:'attached'});
-    if (cmd !== commands[2]) await status.filter({hasText:'退出 0'}).waitFor();
+    await frame(cmd).waitFor();
+    if (cmd !== commands[2]) await frame(cmd).getByLabel('退出 0').waitFor();
   }
   await has('rebuild 1');
   const count = async () => Number(await readFile(path.join(dir,'count'), 'utf8'));
@@ -58,8 +57,7 @@ export async function verifyTerminalBlocks(page, profile) {
   await globalCount.filter({hasText:/[12]\/2/}).waitFor();
   await global.fill('');
   await page.keyboard.press('Escape');
-  await select(commands[0]);
-  await btn('折叠块输出').click();
+  await frame(commands[0]).getByRole('button', {name:'折叠输出'}).click();
   await rows.filter({hasText:'original-one'}).waitFor({state:'detached'});
   // Changing the font makes xterm reflow the grid while the first block is folded.
   for (const [key, size] of [['Meta+Equal', '15px'], ['Meta+0', '14px']]) {
@@ -67,8 +65,32 @@ export async function verifyTerminalBlocks(page, profile) {
     await page.waitForFunction(size => getComputedStyle(document.querySelector('.xterm-rows')).fontSize === size, size);
     assert.equal(await rows.filter({hasText:'original-one'}).count(), 0);
   }
-  await select(commands[1]);
-  await btn('在块内搜索').click();
+  const second = rows.filter({hasText:'BUILD-CHECK two'});
+  const secondPoint = async () => {
+    const rect = await second.boundingBox();
+    return [rect.x + 30, rect.y + rect.height / 2];
+  };
+  await page.mouse.move(...await secondPoint());
+  await frame(commands[1]).getByRole('button', {name:'命令块操作'}).waitFor();
+  assert.equal(await frame(commands[1]).getAttribute('data-selected'), null);
+  await page.mouse.click(...await secondPoint());
+  assert.equal(await frame(commands[1]).getAttribute('data-selected'), 'true');
+  await frame(commands[1]).getByRole('button', {name:'命令块操作'}).click();
+  await menu.waitFor();
+  await page.screenshot({path:path.join(profile,'block-menu.png')});
+  // Verify the two clipboard payloads without replacing the user's pasteboard.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async text => { window.copiedBlockText = text; };
+  });
+  await item('复制命令').click();
+  assert.equal(await page.evaluate(() => window.copiedBlockText), commands[1]);
+  await page.mouse.click(...await secondPoint(), {button:'right'});
+  await item('复制输出').click();
+  const copied = await page.evaluate(() => window.copiedBlockText);
+  assert.ok(copied.includes('BUILD-CHECK two\nremove-two'));
+  assert.ok(!copied.includes('original-one') && !copied.includes('rebuild'));
+  await frame(commands[1]).getByRole('button', {name:'命令块操作'}).click();
+  await item('在块内搜索').click();
   const local = pane.getByRole('textbox', {name:'搜索当前块输出'});
   await local.fill('BUILD-CHECK');
   await pane.locator('.block-search output').filter({hasText:'1/1'}).waitFor();
@@ -78,13 +100,14 @@ export async function verifyTerminalBlocks(page, profile) {
   await pane.locator('.block-search output').filter({hasText:'无匹配'}).waitFor();
   await local.fill('BUILD-CHECK');
   await page.screenshot({path:path.join(profile,'block-search.png')});
-  await btn('清空块输出').click();
-  assert.equal(await status.innerText(),'退出 0');
-  await select(commands[0]);
-  await btn('展开 · ' + commands[0]).click();
+  await page.keyboard.press('Escape');
+  await page.mouse.click(...await secondPoint(), {button:'right'});
+  await item('清空此块输出').click();
+  await frame(commands[1]).getByLabel('退出 0').waitFor();
+  await frame(commands[0]).getByRole('button',{name:'展开输出'}).click();
   await has('original-one');
   await has('BUILD-CHECK one');
-  await btn('折叠块输出').click();
+  await frame(commands[0]).getByRole('button',{name:'折叠输出'}).click();
   await rows.filter({hasText:'original-one'}).waitFor({state:'detached'});
   await page.keyboard.press('Meta+f');
   await global.fill('remove-two');
@@ -96,8 +119,16 @@ export async function verifyTerminalBlocks(page, profile) {
   await waitFor(async () => (await count()) >= before + 2);
   await pane.locator('textarea:focus').waitFor();
   await page.keyboard.press('Control+c');
-  await select(commands[2]);
-  await status.filter({hasText:'退出 130'}).waitFor();
+  await frame(commands[2]).getByLabel('退出 130').waitFor();
+  await page.keyboard.press('Meta+ArrowUp');
+  assert.equal(await frame(commands[2]).getAttribute('data-selected'), 'true');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await frame(commands[1]).getAttribute('data-selected'), 'true');
+  await page.keyboard.press('Enter');
+  await menu.waitFor();
+  assert.equal(await item('清空此块输出').isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Meta+ArrowDown');
   const after = await count();
   await page.screenshot({path:path.join(profile,'block-cleared.png')});
   await send("printf 'shell-ready\\n'");

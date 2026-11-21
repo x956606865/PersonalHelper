@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { CommandBlocks } from './terminal-blocks';
+import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
@@ -49,14 +50,13 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
   const blockInput = useRef<HTMLInputElement>(null);
   const blocks = useRef<CommandBlocks | null>(null);
   const [revision, setRevision] = useState(0);
-  const [selected, setSelected] = useState<number>();
   const [scope, setScope] = useState<number>();
   const [blockQuery, setBlockQuery] = useState('');
   const [hit, setHit] = useState(0);
   const [alternate, setAlternate] = useState(false);
   const items = blocks.current?.items ?? [];
-  const block = items.find(item => item.id === selected) ?? items.at(-1);
-  const scoped = !searching && scope !== undefined && scope === block?.id && !alternate;
+  const block = items.find(item => item.id === scope);
+  const scoped = !searching && !!block && !alternate;
   const hits = useMemo(() => scoped && block ? blocks.current!.matches(block, blockQuery) : [],
     [scoped, block, blockQuery, revision]);
   const [query, setQuery] = useState('');
@@ -95,10 +95,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
       search.onDidChangeResults(setMatch);
     };
     resetSearch();
-    const history = new CommandBlocks(term, () => setRevision(n => n + 1), resetSearch, block => {
-      setScope(undefined);
-      setSelected(block.id);
-    });
+    const history = new CommandBlocks(term, () => setRevision(n => n + 1), resetSearch);
     blocks.current = history;
     term.buffer.onBufferChange(buffer => setAlternate(buffer.type === 'alternate'));
     term.open(element);
@@ -197,7 +194,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     const term = emulator.current;
     const match = hits[hit] ?? hits[0];
     if (!match) { term?.clearSelection(); return; }
-    term?.scrollToLine(match.y);
+    if (term && (match.y < term.buffer.normal.viewportY || match.y >= term.buffer.normal.viewportY + term.rows)) term.scrollToLine(match.y);
     term?.select(match.x, match.y, match.length);
   }, [hits, hit, scoped]);
 
@@ -239,57 +236,35 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     onKeyDownCapture={event => {
       if (!focusAllowed || event.nativeEvent.isComposing || event.key !== 'ArrowDown' || !event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       const term = emulator.current;
-      if (!term || term.buffer.active.type !== 'normal' || (!searching && term.buffer.active.viewportY === term.buffer.active.baseY)) return;
+      if (!term || term.buffer.active.type !== 'normal' || !searching) return;
       event.preventDefault();
       event.stopPropagation();
-      if (searching) endSearch();
+      endSearch();
       term.scrollToBottom();
       term.focus();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
-    {block && !alternate && <div className="terminal-block-tools" role="group" aria-label="命令块">
-      <select aria-label="选择命令块" title={block.command} value={block.id} onChange={event => {
-        const chosen = items.find(b => b.id === Number(event.target.value))!;
-        setSelected(chosen.id);
-        setScope(undefined);
-        emulator.current?.scrollToLine(Math.max(0, chosen.header.line));
-        emulator.current?.focus();
+    <TerminalBlockSurface term={emulator.current} history={blocks.current}
+      normal={!alternate} enabled={active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
+      searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
+        <span className="block-search-context" title={block.command}>{block.command}</span>
+        <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"
+          onChange={e => { setBlockQuery(e.target.value); setHit(0); }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter') { e.preventDefault(); nextHit(e.shiftKey ? -1 : 1); }
+            if (e.key === 'Escape') { e.preventDefault(); closeBlockSearch(); }
+          }} />
+        {blockQuery && <output>{hits.length ? (hit + 1) + '/' + hits.length : '无匹配'}</output>}
+        <button type="button" className="terminal-icon" aria-label="关闭块内搜索" onClick={closeBlockSearch}><Icon name="x" size={14} /></button>
+      </div>}
+      onSearch={chosen => {
+        blocks.current?.expand(chosen);
+        setScope(chosen.id); setHit(0); setBlockQuery('');
+        blockInput.current?.focus();
       }}>
-        {items.map(item => <option key={item.id} value={item.id}>{item.command}</option>)}
-      </select>
-      <span className="block-status" data-error={Boolean(block.status)}>
-        {block.status === undefined ? '运行中' : '退出 ' + block.status}</span>
-      <button type="button" className="terminal-icon" aria-label={block.folded ? '展开块输出' : '折叠块输出'}
-        title={block.folded ? '展开输出' : '折叠输出'} disabled={!block.end || block.cleared}
-        onClick={() => {
-          closeBlockSearch();
-          if (block.folded) blocks.current?.expand(block); else blocks.current?.collapse(block);
-        }}><Icon name={block.folded ? 'chevronRight' : 'chevronDown'} size={14} /></button>
-      <button type="button" className="terminal-icon" aria-label="在块内搜索" title="在块内搜索" disabled={!block.end || block.cleared}
-        onClick={() => {
-          if (searching) endSearch();
-          blocks.current?.expand(block);
-          setSelected(block.id); setScope(block.id); setHit(0); setBlockQuery('');
-          blockInput.current?.focus();
-        }}><Icon name="search" size={14} /></button>
-      <button type="button" className="terminal-icon" aria-label="清空块输出" title="清空此命令的输出" disabled={!block.end || block.cleared}
-        onClick={() => {
-          closeBlockSearch();
-          blocks.current?.clear(block);
-        }}><Icon name="trash" size={14} /></button>
-    </div>}
-    {scoped && <div className="block-search" role="search" aria-label="块内搜索">
-      <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"
-        onChange={e => { setBlockQuery(e.target.value); setHit(0); }}
-        onKeyDown={e => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Enter') { e.preventDefault(); nextHit(e.shiftKey ? -1 : 1); }
-          if (e.key === 'Escape') { e.preventDefault(); closeBlockSearch(); }
-        }} />
-      {blockQuery && <output>{hits.length ? (hit + 1) + '/' + hits.length : '无匹配'}</output>}
-      <button type="button" className="terminal-icon" aria-label="关闭块内搜索" onClick={closeBlockSearch}><Icon name="x" size={14} /></button>
-    </div>}
-    <div className="terminal-surface"><div className="terminal-emulator" ref={host} /></div>
+      <div className="terminal-emulator" ref={host} />
+    </TerminalBlockSurface>
     {searching && <div className="terminal-search" role="search" onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); endSearch(); }
     }}>

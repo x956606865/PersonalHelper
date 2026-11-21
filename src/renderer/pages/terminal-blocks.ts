@@ -70,7 +70,7 @@ export class CommandBlocks {
   private number = 0;
   private readonly handler;
   private limit: number;
-  constructor(private term: Terminal, private changed: () => void, private edited: () => void, select: (block: CommandBlock) => void) {
+  constructor(private term: Terminal, private changed: () => void, private edited: () => void) {
     this.limit = term.options.scrollback ?? 0;
     this.handler = term.parser.registerOscHandler(9271, data => {
       if (term.buffer.active.type !== 'normal') return true;
@@ -78,30 +78,7 @@ export class CommandBlocks {
         const header = term.registerMarker(term.buffer.normal.baseY + term.buffer.normal.cursorY > 0 ? -1 : 0);
         if (header) {
           this.running = { id: ++this.number, command: data.slice(2), header };
-          const block = this.running;
-          this.items.push(block);
-          term.registerDecoration({ marker: header })?.onRender(element => {
-            if (!element.firstChild) {
-              element.classList.add('block-gutter');
-              const button = document.createElement('button');
-              button.type = 'button';
-              button.tabIndex = -1; // Keyboard users have the block picker and toolbar.
-              button.onclick = () => {
-                select(block);
-                if (block.folded) this.expand(block); else this.collapse(block);
-                term.focus();
-              };
-              element.append(button);
-            }
-            const button = element.firstChild as HTMLButtonElement;
-            const state = block.status === undefined ? 'running' : block.cleared ? 'cleared' : block.folded ? 'folded' : 'open';
-            if (button.dataset.state !== state) {
-              button.dataset.state = state;
-              const action = { running: '运行中', cleared: '已清空', folded: '展开', open: '折叠' }[state];
-              button.title = action + ' · ' + block.command;
-              button.setAttribute('aria-label', button.title);
-            }
-          });
+          this.items.push(this.running);
           changed();
         }
       } else if (/^D;\d+$/.test(data)) this.finish(Number(data.slice(2)));
@@ -133,6 +110,33 @@ export class CommandBlocks {
     if (this.term.options.scrollback !== available) this.term.options.scrollback = available;
   }
   private first(block: CommandBlock) { return Math.max(0, block.header.line + 1); }
+  // Only visit blocks intersecting this viewport, including a block whose header has scrolled away.
+  visible(top: number, bottom: number) {
+    let lo = 0, hi = this.items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((this.items[mid]!.end?.line ?? Infinity) <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    const visible = [];
+    const liveEnd = this.term.buffer.normal.baseY + this.term.buffer.normal.cursorY + 1;
+    for (let i = lo; i < this.items.length; i++) {
+      const block = this.items[i]!;
+      const start = Math.max(0, block.header.line);
+      if (start >= bottom) break;
+      const end = Math.min(bottom, block.end?.line ?? liveEnd);
+      if (end > top && end > start) visible.push({ block, start: Math.max(top, start), end });
+    }
+    return visible;
+  }
+  output(block: CommandBlock) {
+    if (block.cleared || !block.end) return '';
+    const start = this.first(block);
+    const rows = block.folded ?? Array.from({ length: block.end.line - start },
+      (_, i) => normalBuffer(this.term).lines.get(start + i));
+    return rows.map((row, i) => row.translateToString(!rows[i + 1]?.isWrapped)
+      + (i + 1 < rows.length && !rows[i + 1]!.isWrapped ? '\n' : '')).join('');
+  }
   collapse(block: CommandBlock) {
     if (!block.end || block.folded || block.cleared) return;
     const start = this.first(block), count = block.end.line - start;

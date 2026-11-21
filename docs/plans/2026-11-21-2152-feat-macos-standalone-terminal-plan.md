@@ -202,3 +202,15 @@ GET /preview/wrapped-link?project=reiPanel&label=two%20words&tag=one&tag=two&tai
 复测运行 `npm run package` 和 `npm run test:terminal:packaged -- --blocks`。三个构建使用测试专用 zsh 配置，命令块集成由应用随包加载。
 
 另用同一打包版加载本机原有的 Oh My Zsh 和 Powerlevel10k。执行 `false` 得到退出码 1，执行 `printf` 后用键盘折叠、展开，核对原行 `theme-output` 消失并恢复。三个分屏继续接收键盘输入。另测 5 万行回滚设置下输出 2 万行，切换模块后用 ⌘F 找到第一行，回到末尾仍能输入。对应复测参数为 `--keyboard-only` 和 `--scrollback`。
+
+### 打包版日用验收 · 在命令块上操作（2026-11-22）
+
+在同一窗格重跑上述三个真实构建。点第一块左侧箭头收起六行输出，移到第二块的日志，右上角出现「⋯」。单击日志后，选中范围从第二条命令开始，一直覆盖到它输出的最后一行。通过「⋯」打开菜单，在剪贴板写入接口核对「复制命令」和「复制输出」传入的内容分别是第二条命令和它的日志。[选块与操作菜单](assets/macos-terminal/inline-block-menu.png)
+
+选择「在块内搜索」，搜索框贴在第二块上，显示命令名和 `BUILD-CHECK` 的 1/1 匹配。按 Esc 关闭，然后右键点击日志，选择「清空此块输出」。第一块展开后原文完整，第二块保留命令、成功状态和「已清空」。⌘F 搜不到第二块独有的 `remove-two`。[块内搜索](assets/macos-terminal/inline-block-search.png)
+
+第三个构建在这些操作期间从第 1 轮跑到第 3 轮，Ctrl+C 后显示退出码 130。⌘↑ 选中第三块，↑ 切到第二块，回车打开菜单，此时清空操作已禁用。Esc 关闭菜单，⌘↓ 返回输入，原 shell 执行下一条命令得到 `shell-ready`。[清空与中断结果](assets/macos-terminal/inline-block-cleared.png)
+
+复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --blocks`。鼠标选块、悬停菜单、右键以及 ⌘↑ 与方向键导航参考 [Warp 的块选择](https://docs.warp.dev/terminal/blocks/block-basics/) 和 [Warp 的块操作](https://docs.warp.dev/terminal/blocks/block-actions/)。
+
+同一打包版还通过本机 zsh 主题下的键盘分屏与选块、5 万行回滚下的 2 万行搜索，以及窄窗格中的普通拖选复制和 ⌘ 点击折行网址。点击后的本地服务收到完整查询串，回原窗格后 shell PID 仍为 37934。
