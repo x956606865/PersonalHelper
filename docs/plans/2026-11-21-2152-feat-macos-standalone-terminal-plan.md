@@ -226,3 +226,11 @@ GET /preview/wrapped-link?project=reiPanel&label=two%20words&tag=one&tag=two&tai
 运行 `npm run package`，再分别运行 `npm run test:terminal:packaged -- --editor` 和 `npm run test:terminal:packaged -- --blocks`。底部编辑器和向上堆叠的输出参考 [Warp 的输入位置](https://docs.warp.dev/terminal/appearance/input-position/)；回看长日志时的命令标题参考 [Warp 的吸顶命令标题](https://docs.warp.dev/terminal/blocks/sticky-command-header/)。
 
 Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后，路径出现在底部编辑器。按回车后两个参数逐字匹配，拖入目录并执行 `cd` 也成功。左窗格原有草稿可继续输入。窄窗格中的普通拖选和 ⌘ 点击折行链接亦通过。
+
+### 打包版日用验收 · 底部编辑器补全与历史搜索（2026-11-22）
+
+在命令中间把光标放在「构」字后，右侧已有重定向。按 Tab 后，当前窗格的 zsh 补全了带空格的文件名「构建 结果.txt」。在原位置继续输入「继续编辑」，回车前目标文件不存在，回车后文件内容为 `🍎 构建 结果.txt 继续编辑`。给测试命令注册两个 zsh 补全项，按 Tab 从 `build-debug` 切到 `build-release`，⇧Tab 回到第一项，焦点一直在底部编辑器。[切换补全候选](assets/macos-terminal/editor-completion.png)
+
+在中文草稿中选中一段文字，按 Ctrl+R 搜索 `archived-`，找到上次会话留下的两条命令。用 ↓ 切换候选，按 Esc 后草稿与原选区逐字、逐位置一致。搜索面板弹出前后，终端输出区尺寸相同。再次搜索，用 Ctrl+R 选中较早的一条，回车前结果文件不存在，回车后只写入一行 `archived-debug`。无匹配时按回车仍留在搜索框。还检索到了本次会话的 `cd` 命令，单击另一条历史命令后可以继续编辑，结果文件仍只有一行。[搜索历史时保留原草稿](assets/macos-terminal/editor-history.png)
+
+在 macOS arm64 打包版运行 `npm run test:terminal:packaged -- --editor-shell-keys`，再加 `--user-zsh` 载入本机 zsh 配置和主题，重复同一组断言。本机配置场景用 `fc -p` 在该测试 shell 内载入临时历史。

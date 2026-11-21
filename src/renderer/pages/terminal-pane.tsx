@@ -280,7 +280,7 @@ export function TerminalPane({ pane, rect, active, focused, focusAllowed, search
     onFocusCapture={select} onPointerDownCapture={select}>
     <TerminalBlockSurface term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
-      composer={docked && <TerminalCommandEditor key={prompt.marker.id} input={editor} directory={prompt.directory}
+      composer={docked && <TerminalCommandEditor term={emulator.current!} key={prompt.marker.id} input={editor} directory={prompt.directory}
         fontFamily={fontFamily} fontSize={fontSize} recent={recent.current} transfer={sendDraft}
         submit={text => {
           if (text.trim() && recent.current.at(-1) !== text) {

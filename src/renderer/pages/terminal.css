@@ -176,10 +176,10 @@
 .block-search-context { max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px Menlo, monospace; padding-right: 9px; border-right: 1px solid var(--border); }
 
 .terminal-block-workbench { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
-.terminal-entry-slot { flex: none; max-height: 40%; overflow: auto; padding: 7px 7px 3px 0; }
+.terminal-entry-slot { position: relative; display: flex; flex-direction: column; flex: none; max-height: 40%; padding: 7px 7px 3px 0; }
 .terminal-command-editor {
   border: 1px solid var(--border); border-radius: 9px; background: var(--card);
-  padding: 9px 12px; box-shadow: 0 1px 3px #0001; cursor: text;
+  min-height: 0; overflow: auto; padding: 9px 12px; box-shadow: 0 1px 3px #0001; cursor: text;
 }
 .terminal-command-editor:focus-within { border-color: color-mix(in srgb, var(--primary) 48%, var(--border)); }
 .entry-directory, .entry-line, .entry-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -219,3 +219,19 @@
 .command-frame { left: 0; }
 .terminal-surface[data-blocks] .terminal-emulator { left: 25px; }
 .docked-prompt-mask { pointer-events: none; z-index: 1; right: 15px; }
+
+.entry-directory output { margin-left: auto; }
+.entry-history {
+  position: absolute; inset: auto 7px calc(100% - 3px) 0; z-index: 4; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--popover); color: var(--foreground);
+  box-shadow: 0 3px 12px #0002;
+}
+.entry-history-query { display: flex; gap: 8px; align-items: center; color: var(--muted-foreground); }
+.entry-history-query input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--foreground); }
+.entry-history-query span, .entry-history-list > span { font-size: 11px; color: var(--muted-foreground); }
+.entry-history-list { position: relative; max-height: 12vh; overflow-y: auto; margin-top: 5px; }
+.entry-history-list button { display: block; width: 100%; border: 0; padding: 4px 7px; border-radius: 4px;
+  background: transparent; color: var(--foreground); font: 12px/1.4 Menlo, monospace; white-space: pre;
+  overflow: hidden; text-overflow: ellipsis; text-align: left; cursor: pointer; }
+.entry-history-list button[aria-selected="true"] { background: var(--secondary); }
+.entry-history-list button:hover { background: var(--secondary-hover); }

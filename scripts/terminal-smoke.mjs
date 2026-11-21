@@ -7,7 +7,7 @@ import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
-import { verifyTerminalEditor } from './terminal-editor-smoke.mjs';
+import { verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
 import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
 import { verifyTerminalLinks } from './terminal-links-smoke.mjs';
 import { _electron } from 'playwright-core';
@@ -17,7 +17,18 @@ const root = path.resolve('.cache/terminal-tests');
 await mkdir(root, { recursive: true });
 const profile = await mkdtemp(path.join(root, 'profile-'));
 await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['today', 'todo', 'terminal']));
-await writeFile(path.join(profile, '.zshrc'), "PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
+const shellKeys = process.argv.includes('--editor-shell-keys');
+const userShell = shellKeys && process.argv.includes('--user-zsh');
+await writeFile(path.join(profile, '.zshrc'), shellKeys ? [
+  "PROMPT='%1~ %# '", 'HISTFILE=$ZDOTDIR/history', 'HISTSIZE=1000', 'SAVEHIST=1000',
+  'autoload -Uz compinit', 'compinit -D',
+  'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
+].join('\n') : "PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
+if (userShell) await writeFile(path.join(profile, 'editor-setup.zsh'), [
+  'fc -p "$REI_EDITOR_FIXTURE/history"',
+  'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
+].join('\n'));
+if (shellKeys) await writeFile(path.join(profile, 'history'), 'print -r -- archived-debug >> history-result\nprint -r -- archived-release >> history-result\n');
 const keyboardOnly = process.argv.includes('--keyboard-only');
 const packaged = process.argv.includes('--packaged');
 const executablePath = packaged
@@ -25,7 +36,7 @@ const executablePath = packaged
   : (await import('electron')).default;
 const app = await _electron.launch({
   executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
-  env: keyboardOnly ? process.env : { ...process.env, ZDOTDIR: profile },
+  env: { ...process.env, ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(shellKeys && { REI_EDITOR_FIXTURE: profile }) },
 });
 const page = await app.firstWindow();
 async function verifyTerminal() {
@@ -177,6 +188,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (shellKeys) await verifyEditorShellKeys(page, profile, userShell);
   else if (process.argv.includes('--editor')) await verifyTerminalEditor(app, page, profile);
   else if (process.argv.includes('--blocks')) await verifyTerminalBlocks(page, profile);
   else if (process.argv.includes('--web-links')) await verifyTerminalLinks(app, page, profile);

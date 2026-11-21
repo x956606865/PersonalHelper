@@ -26,6 +26,66 @@ if [[ -o interactive ]]; then
     local _rei_dir=${(%):-%~}
     builtin printf '\033]9271;P;%s\007' "${(V)_rei_dir}"
   }
+  # Complete against this shell's functions, aliases and working directory.
+  _reipanel_match_word() {
+    if (( $+functions[_main_complete] )); then
+      _main_complete "$@"
+    else
+      compcall -D
+    fi
+    _rei_matches=$compstate[nmatches]
+    compstate[list]=''
+    (( _rei_matches )) && compstate[insert]=$_rei_choice
+  }
+  _reipanel_editor_request() {
+    emulate -L zsh
+    local packet value encoded entry event
+    local -a fields rows
+    local -i _rei_matches=0 cursor=0
+    # The widget consumes a whole request without inserting it into ZLE or history.
+    IFS= builtin read -r -d ';' -t 2 packet < /dev/tty || return
+    fields=("${(@s.:.)packet}")
+    local id=$fields[1] action=$fields[2] _rei_choice=$fields[4]
+    [[ $id == <-> && $fields[3] == <-> && $_rei_choice == <-> ]] || return
+    builtin printf -v value '%b' "${fields[5]//\%/\\x}"
+    if [[ $action == c ]]; then
+      local saved=$BUFFER saved_cursor=$CURSOR
+      BUFFER=$value
+      CURSOR=$fields[3]
+      zle _reipanel_complete_word
+      rows=("$BUFFER")
+      cursor=$CURSOR
+      BUFFER=$saved
+      CURSOR=$saved_cursor
+    elif [[ $action == h ]]; then
+      zmodload zsh/parameter
+      local needle=${(L)value}
+      local -A seen
+      for event in ${(Onk)history}; do
+        entry=${history[$event]}
+        [[ -n $entry && ${(L)entry} == *"${needle}"* && -z ${seen[$entry]} ]] || continue
+        seen[$entry]=1
+        rows+=("$entry")
+        (( ${#rows} >= 8 )) && break
+      done
+    else
+      return
+    fi
+    # Keep control characters and multiline commands out of the OSC framing.
+    if (( ${#rows} )); then
+      encoded=$(builtin printf '%s\0' "${rows[@]}" | /usr/bin/base64)
+    fi
+    builtin printf '\033]9272;%d:%d:%d:%s\007' "$id" "$cursor" "$_rei_matches" "$encoded"
+  }
+  _reipanel_install_editor() {
+    zle -C _reipanel_complete_word .complete-word _reipanel_match_word
+    zle -N _reipanel_editor_request
+    local map
+    for map in main emacs viins; do
+      bindkey -M "$map" $'\e[9272~' _reipanel_editor_request
+    done
+    precmd_functions=(${precmd_functions:#_reipanel_install_editor})
+  }
   preexec_functions+=(_reipanel_block_start)
-  precmd_functions=(_reipanel_block_end "${precmd_functions[@]}")
+  precmd_functions=(_reipanel_block_end "${precmd_functions[@]}" _reipanel_install_editor)
 fi

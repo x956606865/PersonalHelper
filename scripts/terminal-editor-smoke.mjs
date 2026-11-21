@@ -120,3 +120,86 @@ export async function verifyTerminalEditor(app, page, profile) {
   console.log('Multiline input used macOS Command+V');
   console.log('Pinned editor passed: multiline draft, stable dock and scroll position, sticky command, foreground input and Vim.', profile);
 }
+
+export async function verifyEditorShellKeys(page, profile, userShell) {
+  await page.getByRole('navigation').getByRole('button', {name:'终端', exact:true}).click();
+  const pane = page.locator('.terminal-pane[data-focused=true]:visible');
+  const editor = pane.getByRole('textbox', {name:'命令编辑器'});
+  const search = pane.getByRole('textbox', {name:'搜索命令历史'});
+  const ready = () => page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '命令编辑器');
+  const caret = () => editor.evaluate(el => [el.selectionStart, el.selectionEnd]);
+  const fillAt = async (text, start, end = start) => {
+    await editor.fill(text);
+    await editor.evaluate((el, [s,e]) => el.setSelectionRange(s,e), [start,end]);
+  };
+  if (userShell) {
+    await editor.waitFor({timeout:90000});
+    await editor.fill(' source "$REI_EDITOR_FIXTURE/editor-setup.zsh"');
+    await page.keyboard.press('Enter');
+  }
+  await ready();
+  await editor.fill('cd "$REI_EDITOR_FIXTURE"');
+  await page.keyboard.press('Enter'); await ready();
+  const file = '构建 结果.txt';
+  await writeFile(path.join(profile,file), 'ok');
+  const prefix = "print -r -- '🍎' 构";
+  const suffix = ' > completion-result';
+  await fillAt(prefix + suffix, prefix.length);
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => document.activeElement?.value?.includes('结果.txt'));
+  const completed = await editor.inputValue();
+  assert.ok(completed.endsWith(suffix));
+  assert.ok((await caret())[0] <= completed.length - suffix.length + 1);
+  await page.keyboard.insertText(' 继续编辑');
+  await assert.rejects(readFile(path.join(profile,'completion-result')), {code:'ENOENT'});
+  await page.keyboard.press('Enter'); await ready();
+  assert.equal(await readFile(path.join(profile,'completion-result'),'utf8'), '🍎 构建 结果.txt 继续编辑\n');
+
+  await editor.fill('rei_build bu');
+  await page.keyboard.press('Tab');
+  await pane.getByText('补全 1/2 · Tab 切换').waitFor();
+  const first = await editor.inputValue();
+  await page.keyboard.press('Tab');
+  await pane.getByText('补全 2/2 · Tab 切换').waitFor();
+  const second = await editor.inputValue();
+  assert.deepEqual([first.trim(), second.trim()].sort(), ['rei_build build-debug','rei_build build-release']);
+  await page.screenshot({path:path.join(profile,'editor-completion.png')});
+  await page.keyboard.press('Shift+Tab');
+  await pane.getByText('补全 1/2 · Tab 切换').waitFor();
+  assert.equal(await editor.inputValue(), first);
+
+  const draft = 'print -r -- 保留原草稿';
+  await fillAt(draft, 12, 15);
+  const beforeSearch = await pane.locator('.terminal-surface').boundingBox();
+  await page.keyboard.press('Control+r');
+  await search.fill('archived-');
+  const options = pane.getByRole('option');
+  await options.nth(1).waitFor();
+  assert.match(await options.nth(0).innerText(), /archived-release/);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await options.nth(1).getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await pane.locator('.terminal-surface').boundingBox(), beforeSearch);
+  await page.screenshot({path:path.join(profile,'editor-history.png')});
+  await page.keyboard.press('Escape'); await ready();
+  assert.equal(await editor.inputValue(), draft);
+  assert.deepEqual(await caret(), [12,15]);
+  const result = path.join(profile,'history-result');
+  await assert.rejects(readFile(result), {code:'ENOENT'});
+  await page.keyboard.press('Control+r');
+  await search.fill('absent-match-932');
+  await pane.getByText('无匹配命令').waitFor();
+  await page.keyboard.press('Enter');
+  assert.equal(await search.inputValue(),'absent-match-932');
+  await search.fill('archived-'); await options.nth(1).waitFor();
+  await page.keyboard.press('Control+r');
+  assert.equal(await options.nth(1).getAttribute('aria-selected'),'true');
+  await assert.rejects(readFile(result), {code:'ENOENT'});
+  await page.keyboard.press('Enter'); await ready();
+  assert.equal(await readFile(result,'utf8'), 'archived-debug\n');
+  await page.keyboard.press('Control+r'); await search.fill('cd "$REI_EDITOR_FIXTURE"'); await options.first().waitFor();
+  assert.equal(await options.first().innerText(), 'cd "$REI_EDITOR_FIXTURE"');
+  await search.fill('archived-release'); await options.first().click(); await ready();
+  assert.equal(await editor.inputValue(), 'print -r -- archived-release >> history-result');
+  assert.equal(await readFile(result,'utf8'), 'archived-debug\n');
+  console.log('Packaged editor shell keys passed: mid-line Unicode path, editing, programmed completion cycling, saved and live history, Escape selection restore and Enter-only execution.', profile);
+}
