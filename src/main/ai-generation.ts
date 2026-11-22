@@ -5,6 +5,7 @@ import type { Message, Model } from '@earendil-works/pi-ai';
 import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
 import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
+import { commandOutputTools } from './ai-command-output';
 import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
 import { projectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
@@ -49,10 +50,12 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const blockReads:string[] = [];
   const repairLog: OperationStep[] = [];
   const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
-  const tools = prompt.toolDirectory ? [...projectTools, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...projectTools, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
+    const canReadRuns = session?.outputs.hasRuns();
+    const tools = baseTools && canReadRuns ? [...baseTools,...commandOutputTools] : baseTools;
     const context = normalizeContext({systemPrompt:prompt.systemPrompt, messages, tools});
     let finished: Extract<Message, {role:'assistant'}> | undefined;
     const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
@@ -78,6 +81,12 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     messages.push(finished);
     for (const call of requests) {
       signal.throwIfAborted();
+      if (session && canReadRuns && commandOutputTools.some(tool => tool.name === call.name)) {
+        const result = session.outputs.query(call,blockReads);
+        messages.push(result);
+        for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
+        continue;
+      }
       if (prompt.blockLines?.length && blockOutputTools.some(t => t.name === call.name)) {
         const result = runBlockOutputTool(prompt.blockLines,call,blockReads);
         messages.push(result);

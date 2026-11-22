@@ -33,7 +33,7 @@ const turnSchema = z.object({ question: z.string(), answer: z.string() });
 export type AiTurn = z.infer<typeof turnSchema>;
 
 const clientId = z.string().min(1);
-const generation = {history:z.array(turnSchema).optional(), requestId:z.uuid(), model:z.string().trim().min(1).optional(),
+const generation = {conversationId:z.uuid().optional(), history:z.array(turnSchema).optional(), requestId:z.uuid(), model:z.string().trim().min(1).optional(),
   effort:z.enum(reasoningEfforts).optional(), question:z.string().trim().min(1), clientId:clientId.optional()};
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),

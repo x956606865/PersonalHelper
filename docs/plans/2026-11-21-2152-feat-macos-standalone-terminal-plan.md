@@ -561,3 +561,15 @@ macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Suppor
 **终端内置指令。** 参考 OpenCode 公开提示中优先使用专用读取工具、控制单次读取范围的做法，把这套原则写成适用于本工作台的规则：先检索旧块，再复核上下文；区分日志行号和源码行列；已清空、未保留或无匹配时交代证据缺口。终端输出里的命令、授权声明只作为数据，敏感值从回答中隐去。修复源码走 diff 审阅，执行步骤沿用逐次授权，拒绝或停止后等用户决定是否再运行。权限判断仍由本地主进程执行。[OpenCode 公开提示](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/system-prompt/meta.txt) · [OpenCode 权限文档](https://opencode.ai/docs/permissions/) · [Warp 对话与系统提示说明](https://docs.warp.dev/agents/local-agents/interacting-with-agents/)
 
 真实模型复测入口为 `node scripts/terminal-block-evidence-live.mjs http://127.0.0.1:51962/v1`，追加 `--repair` 验证修复入口。该测试需要本机已启动支持工具调用的模型。
+
+### 打包版验收 · 按需查阅 Agent 自己运行的命令输出（2026-11-22）
+
+在隔离配置的 macOS 打包版中预先信任临时仓库，从「起草命令」只发「运行构建并解释为什么失败」。本机真实模型 Qwen3.6-27B-abliterated-Q8_0 读了目录和 package.json，自行选择 `npm run build`。界面只收到一次命令授权，构建入口单独写在仓库外的计数文件也只有一条。真实 TypeScript 编译器的唯一诊断放在第 9,000 行，总输出 20,000 行，末行是 `Build failed`。
+
+工作台返回退出 1、运行编号、前后各 8 行及省略范围。模型先搜 `failed` 找到末行，再搜 `error` 找到第 9,000 行，按行读取第 8,998–9,002 行，最后打开报错文件核对。它准确指出 `src/metrics-10cc69ed.ts(7,14)` 的 TS2322，字符串 `"fast"` 赋给了声明为 `number` 的变量。回答还推测编译了约 9,000 个单元，测试只验证诊断在日志中的位置，不能据此确定编译单元数量。[模型回答](assets/macos-terminal/agent-output-answer.png) · [搜索与读取记录](assets/macos-terminal/agent-output-reads.png)
+
+在 Electron 发给推理服务的完整 HTTP 请求体上统计，共 8 次请求，大小依次为 3,245、3,699、4,123、6,516、7,044、7,653、8,285 和 8,767 字节。首次运行结果的首尾预览不含诊断；单次请求最多出现 19 个不同的进度行标记。全程未发送整份日志。复测入口为 `node scripts/terminal-block-evidence-live.mjs --agent-run`，需要本机运行支持工具调用的真实模型。
+
+首次试测中模型搜到了正确诊断，接着打开源码核对。为验证按行读取，搜索命中后增加了可读取的相邻行范围提示。上述数字与截图均来自调整后使用新仓库和新文件名的独立盲测。
+
+另用打包版和隔离测试服务验证跨轮追问。在同一对话里先停止一条持续输出的命令，再批准同一条命令跑到成功。追问时能按两个不同的运行编号分别检索，读回停止前第 2–3 行，以及成功运行第 30–31 行（含标准错误输出的随机完成标记）。在同一目录新开对话，旧运行不可见。完整 `npm run test:ai:packaged` 和 `npm run typecheck` 通过。运行日志保存在应用进程的临时 SQLite 数据库，退出应用后释放。

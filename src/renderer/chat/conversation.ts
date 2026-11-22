@@ -5,7 +5,7 @@ import { chatErrorText } from './chat-models';
 
 export interface ChatTurn extends AiTurn { complete: boolean; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
-export interface ChatConversation { turns: ChatTurn[]; selection?: ChatSelection }
+export interface ChatConversation { id?:string; turns: ChatTurn[]; selection?: ChatSelection }
 
 // The caller owns the conversation, so reopening one item can restore its turns.
 export function useChatConversation(conversation: ChatConversation) {
@@ -14,6 +14,7 @@ export function useChatConversation(conversation: ChatConversation) {
   async function respond(question: string, makeRequest: (history: AiTurn[]) => ChatRequest) {
     const history = conversation.turns.filter(turn => turn.complete || (turn.error && turn.answer && turn.question !== question)).map(({question, answer}) => ({question, answer}));
     const action = makeRequest(history);
+    if (action.kind !== 'generateSample') action.conversationId = conversation.id ??= crypto.randomUUID();
     const index = conversation.turns.length;
     let turn: ChatTurn = {question, answer:'', complete:false};
     conversation.turns.push(turn);

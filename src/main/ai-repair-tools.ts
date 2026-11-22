@@ -1,3 +1,4 @@
+import type { CommandOutputs } from './ai-command-output';
 import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -18,7 +19,7 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行失败块里的原始命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean}
+export interface CommandSession {outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 
@@ -74,6 +75,8 @@ async function runCommand(root: string, command: string, rerun: boolean, session
   const shell = resolveUserShell() ?? '/bin/zsh';
   const env = await readLoginEnvironment(shell,process.env);
   signal.throwIfAborted();
+  const transcript = session.outputs.start(command);
+  let captureError:Error | undefined;
   const child = spawnShellCommand(shell,command,root,env);
   const stop = () => { if (child.pid) signalProcessGroup(child.pid,'SIGKILL'); };
   signal.addEventListener('abort',stop,{once:true});
@@ -91,6 +94,10 @@ async function runCommand(root: string, command: string, rerun: boolean, session
     session.progress({...run, output}, stopCommand);
   };
   const append = (text: string) => {
+    if (!captureError) {
+      try { transcript.append(text); }
+      catch { captureError = new Error('无法保存本次命令的完整输出。'); }
+    }
     output += text;
     if (output.length > 16000) { truncated = true; output = output.slice(-16000); }
     if (!timer) timer = setTimeout(publish,100);
@@ -104,9 +111,13 @@ async function runCommand(root: string, command: string, rerun: boolean, session
       child.once('close',resolve);
     });
     signal.throwIfAborted();
+    if (captureError) throw captureError;
     if (userStopped) session.declined = true;
     const reason = userStopped ? '用户已停止' : status === null ? '被信号终止' : '退出 ' + status;
-    return {ok:!userStopped && status === 0, summary:command + ' · ' + reason, output:(truncated ? '（较早输出已截取）\n' : '') + output};
+    return {preview:transcript.finish(reason), ok:!userStopped && status === 0, summary:command + ' · ' + reason, output:(truncated ? '（较早输出已截取）\n' : '') + output};
+  } catch (error) {
+    transcript.discard();
+    throw error;
   } finally {
     clearTimeout(timer);
     session.progress(null);
@@ -124,7 +135,7 @@ export async function runApprovedTool(root: string, session: CommandSession, cal
       if (typeof command !== 'string' || !command.trim() || command.includes('\0')) throw new Error('需要有效的 shell 命令。');
       const outcome = await runCommand(root,command,rerun,session,signal);
       record({summary:outcome.summary, output:outcome.output});
-      return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.output}]};
+      return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.preview}]};
     }
     const args = edit.safeParse(call.arguments);
     if (!args.success) throw new Error('请提供相对路径及完整的原文行和替换行。');

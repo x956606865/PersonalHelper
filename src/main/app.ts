@@ -849,6 +849,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     const credentialDirectory = app.isPackaged || directoryArgument ? userData : path.join(app.getPath('appData'), 'reiPanel', 'development');
     const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'), path.join(credentialDirectory, 'ai-credentials.json'));
+    app.once('will-quit', () => aiSettings.commandOutputs.close());
     ipcMain.handle('ai:settings', (event, ...args: unknown[]) => {
       const owner = verifySender(event, args, 1);
       if (!mainWindows().includes(owner)) throw new Error('AI 设置仅可在主窗口使用。');

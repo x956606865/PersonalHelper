@@ -7,6 +7,7 @@ import { reasoningEfforts, searchProviders, type AiModelChoice } from '../contra
 import type { AiAction, AiReply, AiSettings, AiDelta, ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
+import { CommandOutputStore } from './ai-command-output';
 import { streamGeneration } from './ai-generation';
 import { writeJsonFile } from './json-file';
 
@@ -74,6 +75,7 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
 }
 
 export class AiSettingsHost {
+  readonly commandOutputs = new CommandOutputStore();
   private busy = false;
   private approval?: {ticket: string; finish: (allow: boolean) => void};
 
@@ -243,6 +245,7 @@ export class AiSettingsHost {
             signal.throwIfAborted();
             const confirm = this.confirmTool(action.requestId,onText);
             const session = action.kind === 'repairBlock' || action.kind === 'draftCommand' ? {
+              outputs:this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory),
               originalCommand:action.kind === 'repairBlock' ? action.block.command : undefined, confirm, report:(repairStep: OperationStep) => onText({requestId:action.requestId, repairStep}),
               progress:(runningCommand:RunningCommand | null, stop?:() => void) => {
                 this.runningCommand = runningCommand && stop ? {id:runningCommand.id, stop} : undefined;

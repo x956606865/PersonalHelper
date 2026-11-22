@@ -25,15 +25,50 @@ await writeFile(path.join(repo,'check.sh'),[
 ].join('\n'));
 const stopped = '收到用户停止命令，检查尚未完成。', completed = '收到退出 0，最后一行是完成标记 ' + marker + '。';
 const returned = [];
+const followQuestion = '核对上次停止和这次成功各自的输出。';
+const followAnswer = '已分别查阅停止和成功两次运行。';
+const outsideQuestion = '列出这段新对话能查到的旧运行。';
+const outsideAnswer = '这段新对话没有旧运行。';
 const server = createServer(async (req,res) => {
   try {
     if (req.url === '/v1/models') { res.end(JSON.stringify({data:[{id:'command-progress-fixture',reasoning:false}]})); return; }
     assert.equal(req.url,'/v1/chat/completions');
     let raw = ''; for await (const chunk of req) raw += chunk;
-    const {messages} = JSON.parse(raw);
+    const {messages,tools} = JSON.parse(raw);
     const tool = messages.find(m => m.role === 'tool');
     let delta;
-    if (tool) {
+    const question = messages.filter(m => m.role === 'user').at(-1).content;
+    const call = (name,args) => ({tool_calls:[{index:0,id:'evidence_' + messages.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+    if (question.includes(outsideQuestion)) {
+      assert.ok(!tools.some(t => t.function.name === 'list_command_outputs'));
+      assert.ok(!raw.includes(marker));
+      delta = {content:outsideAnswer};
+    } else if (question === followQuestion) {
+      const results = messages.filter(m => m.role === 'tool');
+      if (!results.length) delta = call('list_command_outputs',{});
+      else {
+        const [success,stop,...rest] = JSON.parse(results[0].content);
+        assert.equal(rest.length,0); assert.equal(success.status,'退出 0'); assert.equal(stop.status,'用户已停止');
+        assert.notEqual(success.run_id,stop.run_id);
+        if (results.length === 1) delta = call('search_command_output',{run_id:stop.run_id,query:'检查 3/30'});
+        if (results.length === 2) {
+          assert.match(results[1].content,/^3: 检查 3\/30\n/);
+          delta = call('read_command_lines',{run_id:stop.run_id,start_line:2,end_line:3});
+        }
+        if (results.length === 3) {
+          assert.equal(results[2].content,'2: 检查 2/30\n3: 检查 3/30');
+          delta = call('search_command_output',{run_id:success.run_id,query:marker});
+        }
+        if (results.length === 4) {
+          assert.ok(results[3].content.startsWith('31: 完成标记 ' + marker + '\n'));
+          delta = call('read_command_lines',{run_id:success.run_id,start_line:30,end_line:31});
+        }
+        if (results.length === 5) {
+          assert.equal(results[4].content,'30: 检查 30/30\n31: 完成标记 ' + marker);
+          delta = {content:followAnswer};
+        }
+      }
+    } else if (tool) {
       returned.push(tool.content);
       if (tool.content.includes('用户已停止')) {
         assert.match(tool.content,/检查 3\/30/); assert.ok(!tool.content.includes(marker));
@@ -47,7 +82,7 @@ const server = createServer(async (req,res) => {
     }
     const event = (delta,reason) => 'data: ' + JSON.stringify({choices:[{index:0,delta,finish_reason:reason}]}) + '\n\n';
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    res.end(event(delta,null) + event({},tool ? 'stop' : 'tool_calls') + 'data: [DONE]\n\n');
+    res.end(event(delta,null) + event({},delta.tool_calls ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
   } catch (e) {console.error(e);res.writeHead(500).end();}
 });
 server.listen(0,'127.0.0.1'); await once(server,'listening');
@@ -95,8 +130,14 @@ try {
   await finalOutput.scrollIntoViewIfNeeded();
   await finalOutput.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await chat.screenshot({path:path.join(output,'command-completed.png')});
+  await follow.fill(followQuestion); await follow.press('Enter');
+  await chat.getByText(followAnswer,{exact:true}).waitFor();
   assert.equal(returned.length,2);
   await chat.getByRole('button',{name:'关闭',exact:true}).click(); assert.equal(await editor.inputValue(),'printf draft');
+  await pane.getByRole('button',{name:'起草命令'}).click();
+  await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(outsideQuestion);
+  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByText(outsideAnswer,{exact:true}).waitFor();
   console.log('Passed: streamed progress, stopped process group, preserved partial output, both tool results prompted automatic replies, 30s completion with final stderr marker.');
 } finally {
   if (app) {
