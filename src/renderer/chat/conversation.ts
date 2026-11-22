@@ -12,7 +12,12 @@ export function useChatConversation(conversation: ChatConversation) {
   const {generate, approval, answerApproval, runningCommand} = useChatGeneration();
   const [streamingTurn, setStreamingTurn] = useState<ChatTurn>();
   async function respond(question: string, makeRequest: (history: AiTurn[]) => ChatRequest) {
-    const history = conversation.turns.filter(turn => turn.complete || (turn.error && turn.answer && turn.question !== question)).map(({question, answer}) => ({question, answer}));
+    const history = conversation.turns.flatMap(turn => {
+      const corrections = (turn.repairLog ?? []).flatMap(step =>
+        typeof step === 'object' && 'instruction' in step ? [step.instruction] : []);
+      if (!corrections.length && !turn.complete && !(turn.error && turn.answer && turn.question !== question)) return [];
+      return [{question:turn.question, answer:turn.answer, corrections}];
+    });
     const action = makeRequest(history);
     if (action.kind !== 'generateSample') action.conversationId = conversation.id ??= crypto.randomUUID();
     const index = conversation.turns.length;

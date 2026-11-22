@@ -1,4 +1,4 @@
-// Opt-in: the packaged app installs real Prettier into a disposable pnpm repository.
+// Opt-in: the packaged app installs real Prettier and ESLint into a disposable pnpm repository.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -14,7 +14,9 @@ const repo = path.join(root,'project'), profile = path.join(root,'profile'), bin
 const output = path.resolve('.cache/terminal-tests/command-redirection');
 for (const dir of [repo,profile,bin,output]) await mkdir(dir,{recursive:true});
 const globalCommand = 'npm install -g prettier', localCommand = 'pnpm add -D prettier';
-const instruction = '只装在当前项目里';
+const instruction = '只装在当前项目里', followUp = 'ESLint 也装一下', eslintCommand = 'pnpm add -D eslint';
+const prettierAnswer = 'Prettier 安装完成。', eslintAnswer = 'ESLint 安装完成。', freshAnswer = '希望将 ESLint 装在哪里？';
+let followUpUsers, freshUsers;
 const manifest = JSON.stringify({name:'format-check',version:'1.0.0',private:true}) + '\n';
 const env = {...process.env,HOME:root, XDG_CONFIG_HOME:path.join(root,'config'), XDG_DATA_HOME:path.join(root,'data'),
   XDG_CACHE_HOME:path.join(root,'cache'), COREPACK_HOME:path.join(root,'corepack'), PNPM_HOME:path.join(root,'pnpm-home'),
@@ -45,7 +47,29 @@ const server = createServer(async (req,res) => {
     const {messages} = JSON.parse(raw);
     const results = messages.filter(m => m.role === 'tool');
     let name, args, content;
-    switch (results.length) {
+    const users = messages.filter(m => m.role === 'user').map(m => m.content);
+    const first = JSON.parse(users[0]);
+    assert.equal(first.directory,repo);
+    if (first.description === followUp) {
+      assert.deepEqual(users,[users[0]]);
+      assert.ok(!JSON.stringify(messages).includes(instruction));
+      assert.ok(!messages.some(m => m.role === 'assistant' || m.role === 'tool'));
+      freshUsers = users;
+      content = freshAnswer;
+    } else if (users.at(-1) === followUp) {
+      assert.deepEqual(users,[users[0],instruction,followUp]);
+      if (!results.length) {
+        assert.deepEqual(messages.filter(m => m.role !== 'system').map(m => [m.role,m.content]),[
+          ['user',users[0]],['user',instruction],['assistant',prettierAnswer],['user',followUp],
+        ]);
+        followUpUsers = users;
+        name = 'run_command'; args = {command:eslintCommand};
+      } else {
+        assert.equal(results.length,1);
+        assert.ok(results[0].content.includes(eslintCommand + ' · 退出 0'),results[0].content);
+        content = eslintAnswer;
+      }
+    } else switch (results.length) {
       case 0:
         name = 'run_command'; args = {command:globalCommand}; break;
       case 1:
@@ -61,7 +85,7 @@ const server = createServer(async (req,res) => {
         name = 'run_command'; args = {command:results[2].content.includes('lockfileVersion:') ? localCommand : 'npm install -D prettier'}; break;
       case 4:
         assert.ok(results[3].content.includes(localCommand + ' · 退出 0'),results[3].content);
-        content = 'Prettier 已安装为当前项目的开发依赖。'; break;
+        content = prettierAnswer; break;
       default: throw Error('Unexpected request');
     }
     const delta = name ? {tool_calls:[{index:0,id:'call_'+results.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]} : {content};
@@ -114,14 +138,39 @@ try {
   assert.deepEqual(await calls(),[]);
   await chat.screenshot({path:path.join(output,'command-redirection-approval.png')});
   await card.getByRole('button',{name:'运行命令',exact:true}).click();
-  await chat.getByText('Prettier 已安装为当前项目的开发依赖。',{exact:true}).waitFor({timeout:150000});
+  await chat.getByText(prettierAnswer,{exact:true}).waitFor({timeout:150000});
   assert.deepEqual(await calls(),[localCommand]);
   const version = execFileSync(path.join(repo,'node_modules/.bin/prettier'),['--version'],{encoding:'utf8'}).trim();
   assert.match(version,/^\d+\.\d+\.\d+/);
   assert.ok(JSON.parse(await readFile(path.join(repo,'package.json'),'utf8')).devDependencies.prettier);
   assert.ok((await readFile(path.join(repo,'pnpm-lock.yaml'),'utf8')).includes('prettier@'+version));
   await chat.screenshot({path:path.join(output,'command-redirection-installed.png')});
-  console.log({repo,tickets,globalRuns:0,beforeApproval:0,localRuns:1,version});
+  await chat.getByRole('button',{name:'收起',exact:true}).click();
+  await pane.getByRole('button',{name:'Agent 已完成'}).click();
+  await chat.getByRole('textbox',{name:'追问'}).fill(followUp);
+  await chat.getByRole('textbox',{name:'追问'}).press('Enter');
+  await card.getByText(eslintCommand,{exact:true}).waitFor();
+  const allTickets = await page.evaluate(() => window.observedTickets);
+  assert.equal(new Set(allTickets).size,3);
+  assert.deepEqual(await calls(),[localCommand]);
+  assert.equal(existsSync(path.join(repo,'node_modules/.bin/eslint')),false);
+  assert.equal(JSON.parse(await readFile(path.join(repo,'package.json'),'utf8')).devDependencies.eslint,undefined);
+  await chat.getByText(followUp,{exact:true}).scrollIntoViewIfNeeded();
+  await chat.screenshot({path:path.join(output,'conversation-correction-approval.png')});
+  await card.getByRole('button',{name:'运行命令',exact:true}).click();
+  await chat.getByText(eslintAnswer,{exact:true}).waitFor({timeout:180000});
+  const eslintVersion = execFileSync(path.join(repo,'node_modules/.bin/eslint'),['--version'],{encoding:'utf8'}).trim();
+  assert.match(eslintVersion,/^v\d+\.\d+\.\d+/);
+  assert.ok(JSON.parse(await readFile(path.join(repo,'package.json'),'utf8')).devDependencies.eslint);
+  await chat.getByRole('button',{name:'关闭',exact:true}).click();
+  await pane.getByRole('button',{name:'起草命令'}).click();
+  await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(followUp);
+  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByText(freshAnswer,{exact:true}).waitFor();
+  await chat.screenshot({path:path.join(output,'conversation-correction-fresh.png')});
+  assert.ok(followUpUsers && freshUsers);
+  assert.deepEqual(await calls(),[localCommand,eslintCommand]);
+  console.log({repo,tickets:allTickets,followUpUsers,freshUsers,executed:await calls(),version,eslintVersion});
 } finally {
   if (app) {
     const closing = app.close();

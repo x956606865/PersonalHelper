@@ -624,3 +624,14 @@ Agent 执行任务时，「收起」把输入焦点还给原窗格。底部编�
 [填写新的要求](assets/macos-terminal/command-redirection.png) · [替代命令独立授权](assets/macos-terminal/command-redirection-approval.png) · [安装结果](assets/macos-terminal/command-redirection-installed.png)
 
 复测入口为 `node scripts/terminal-command-redirection-smoke.mjs`。需要 pnpm 和 npm registry 访问权限，可用 `REI_TEST_PNPM` 指定本机 pnpm 可执行文件。
+
+### 打包版验收 · 在同一段对话里记住用户纠正过的要求（2026-11-23）
+
+macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。测试服务在 HTTP 接收端检查工作台实际发送的消息。pnpm 在临时仓库真实安装 Prettier 和 ESLint，并通过项目内的可执行文件核对版本。
+
+1. 首先提出全局安装 Prettier，在授权卡里改为「只装在当前项目里」，单独批准 `pnpm add -D prettier`。模型仅回答「Prettier 安装完成。」，回答中没有复述安装范围。
+2. 安装完成后点「收起」，从原窗格点「Agent 已完成」回到对话，只输入「ESLint 也装一下」。接收端核对了消息顺序和角色：最初的用户请求、用户原话「只装在当前项目里」、助手回答「Prettier 安装完成。」、用户追问「ESLint 也装一下」。纠正原话只出现一次。
+3. `pnpm add -D eslint` 拿到新的授权编号。此时仅执行过一次 Prettier 安装，项目清单中没有 ESLint，项目内也没有 ESLint 可执行文件。点「运行命令」后 ESLint 安装一次，退出码为 0；项目内 ESLint 报告 v10.15.0，Prettier 报告 3.10.1。全程没有全局安装调用。[追问和独立授权卡](assets/macos-terminal/conversation-correction-approval.png)
+4. 关闭对话，在同一窗格、同一目录重新点「起草命令」，再次只输入「ESLint 也装一下」。新请求的用户消息只有这次描述和工作目录，整个消息列表都没有上段对话的纠正原话。测试模型询问安装范围，执行记录仍只有两次本地安装。[同一目录的新对话](assets/macos-terminal/conversation-correction-fresh.png)
+
+复测入口为 `node scripts/terminal-command-redirection-smoke.mjs`。

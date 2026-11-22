@@ -23,6 +23,8 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const messages: Message[] = [userMessage(prompt.text)];
   for (const [index, turn] of (prompt.history ?? []).entries()) {
     if (index > 0) messages.push(userMessage(turn.question));
+    for (const instruction of turn.corrections ?? []) messages.push(userMessage(instruction));
+    if (!turn.answer) continue;
     // Pi requires usage metadata even for replayed, text-only assistant messages.
     messages.push({ role: 'assistant', api: chat ? 'openai-responses' : 'openai-completions',
       provider: model.provider, model: id, content: [{type:'text', text:turn.answer}],
@@ -119,7 +121,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     }
     if (session?.redirection) {
       messages.push(userMessage(session.redirection));
-      const step = '用户要求：' + session.redirection;
+      const step = {instruction:session.redirection};
       repairLog.push(step);
       session.report(step);
       delete session.redirection;

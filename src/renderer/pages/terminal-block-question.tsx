@@ -122,7 +122,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
     enabled={editable && !!selectedModel} sendLabel={drafting && !replying ? '生成草稿' : repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;
   return <Dialog key="question" title={drafting ? '起草命令' : repairing ? '修复此命令块' : '问这个命令块'} onClose={close} wide
     onDismiss={phase === 'loading' ? collapse : close}
-    headerAction={phase === 'loading' && <button type="button" data-close className="agent-collapse btn btn-ghost btn-sm" onClick={collapse}>
+    headerAction={(phase === 'loading' || phase === 'done') && <button type="button" data-close className="agent-collapse btn btn-ghost btn-sm" onClick={collapse}>
       <Icon name="chevronDown" size={14}/>收起</button>}
     closeLabel={phase === 'done' ? '关闭' : phase === 'loading' ? '停止并关闭' : '取消'}>
     <ChatTranscript turns={turns} className={'block-ai-content' + (replying ? ' block-ai-response' : '')}>

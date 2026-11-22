@@ -29,7 +29,7 @@ export interface BlockDirectory { cwd: string; trusted: boolean; rules: string[]
 const blockSchema = z.object({ command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
 export type AiBlock = z.infer<typeof blockSchema>;
 
-const turnSchema = z.object({ question: z.string(), answer: z.string() });
+const turnSchema = z.object({ question: z.string(), corrections:z.array(z.string()).optional(), answer: z.string() });
 export type AiTurn = z.infer<typeof turnSchema>;
 
 const clientId = z.string().min(1);
@@ -80,7 +80,7 @@ export type ToolApproval = ApprovalDetails & {ticket:string};
 export type ApprovalDecision = 'allow' | 'deny' | {instruction:string};
 export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<ApprovalDecision>;
 export interface RunningCommand { id:string; command:string; cwd:string; startedAt:number; output:string }
-export type OperationStep = string | {summary:string; output:string};
+export type OperationStep = string | {instruction:string} | {summary:string; output:string};
 export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: OperationStep } | { requestId:string; runningCommand:RunningCommand | null };
 export interface AiClient {
   request(action: AiAction): Promise<AiReply>;
