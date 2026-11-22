@@ -1,4 +1,4 @@
-import type { TerminalBlockTarget, TerminalClient, TerminalEvent, TerminalReloadRequest } from '../contracts/terminal';
+import type { ApprovalReminderEvent, TerminalBlockTarget, TerminalClient, TerminalEvent, TerminalReloadRequest } from '../contracts/terminal';
 import { collectShelfFile } from './shelf-file';
 import { createPinboardClient } from '../client/pinboard-client';
 import { lanWebChannel } from '../contracts/lan-web';
@@ -98,6 +98,8 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   pathForFile: file => webUtils.getPathForFile(file),
   workingDirectory: id => ipcRenderer.invoke('terminal:working-directory', id),
   chooseDirectory: id => ipcRenderer.invoke('terminal:choose-directory', id),
+  approvalVisibility:(ticket,tabTitle,viewing) => ipcRenderer.invoke('terminal:approval-visibility',ticket,tabTitle,viewing),
+  onApprovalReminder:listener => onChanged('terminal:approval-reminder',payload => listener(payload as ApprovalReminderEvent)),
   reportCompletion: (notice, viewing) => ipcRenderer.invoke('terminal:completed', notice, viewing),
   onOpenBlock: listener => onChanged('terminal:open-block', payload => listener(payload as TerminalBlockTarget)),
   focusWindow: () => ipcRenderer.invoke('terminal:focus-window'),

@@ -593,3 +593,19 @@ Agent 执行任务时，「收起」把输入焦点还给原窗格。底部编�
 再次收起并切到待办，让构建在后台完成。测试服务根据构建的实际退出状态申请下一条命令 `node verify.cjs`。回到终端时原窗格显示「待确认」，草稿仍是 `printf half`。点入口只打开原对话，核对授权卡上的完整命令，验证脚本的执行记录此时仍不存在。点击「运行命令」后脚本确认编译产物存在并写入唯一一条执行记录。关闭回答后接着输入 `-continued`，草稿变为 `printf half-continued`。[待确认与原草稿](assets/macos-terminal/agent-collapsed-pending.png) · [恢复对话后的授权卡](assets/macos-terminal/agent-resumed-approval.png)
 
 复测入口为 `node scripts/terminal-agent-collapse-smoke.mjs`，已纳入 `npm run test:ai:packaged`。
+
+### 打包版验收 · Agent 等待授权时提醒（2026-11-23）
+
+授权卡在前台可见时保持安静。离开对话后，工作台内的提醒显示所属标签和操作类型；其他应用在前台时，由 macOS 发出包含「查看请求」操作的系统通知。命令、文件补丁及联网搜索共用同一套路由，每张授权卡按请求编号至多提醒一次。「查看请求」回到所属标签、窗格和那张授权卡，运行命令仍需在卡上单独批准。
+
+在隔离配置的 macOS 打包版中，使用本机测试模型服务申请 `npm run build`。首次授权卡在眼前，工作台和系统通知计数均为零。批准后，构建进程持续输出 30 秒，再实际运行 TypeScript 编译器。原窗格保留 `printf half` 草稿，另开一个终端标签；构建结束后，模型申请运行 `node verify.cjs` 检查编译产物。
+
+| 等待构建时所在位置 | 工作台提醒 | macOS 通知 | 点击验收 |
+|---|---:|---:|---|
+| 待办 | 1 | 0 | 点击「查看请求」返回原标签、原窗格和第二张授权卡。再次收起同一张卡、切走再回来，提醒计数仍为 1。 |
+| 同一窗口的另一个终端标签 | 1 | 0 | 点击提醒返回发起构建的标签，核对窗格会话 ID 和草稿。 |
+| Finder | 0 | 1 | 在 macOS 通知上实际触发「查看请求」系统操作，工作台被带回前台并打开原授权卡。 |
+
+三次均核对了独立的构建启动文件和验证脚本写入的执行记录。每个场景构建只启动一次；点击提醒前以及回到原窗格后，验证脚本的执行记录均不存在。单独点击「运行命令」后，脚本才找到编译产物并写入唯一一条记录，记录时间晚于批准时间。关掉回答后可在原草稿后继续输入。[待办页提醒](assets/macos-terminal/agent-approval-todo.png) · [其他终端标签](assets/macos-terminal/agent-approval-tab.png) · [macOS 系统通知](assets/macos-terminal/agent-approval-native.png) · [返回原授权卡](assets/macos-terminal/agent-approval-return.png)
+
+复测入口为 `npm run test:ai:approval-reminders`。系统通知用例需要 macOS 允许打包版发送通知，并允许自动化操作通知中心。待办用例也包含在 `npm run test:ai:packaged` 中。

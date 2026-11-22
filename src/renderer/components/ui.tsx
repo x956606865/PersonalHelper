@@ -7,7 +7,7 @@ import type { IconName } from './icon';
 
 type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string; action?: { label: string; run: () => void }; leaving?: boolean };
 const TOAST_EXIT_MS = 220;
-const ToastContext = createContext<(tone: Toast['tone'], text: string, action?: Toast['action']) => void>(() => undefined);
+const ToastContext = createContext<(tone: Toast['tone'], text: string, action?: Toast['action']) => () => void>(() => () => {});
 export const useToast = () => useContext(ToastContext);
 
 export function ToastHost({ children }: { children: ReactNode }) {
@@ -16,12 +16,14 @@ export function ToastHost({ children }: { children: ReactNode }) {
   const push = useCallback((tone: Toast['tone'], text: string, action?: Toast['action']) => {
     const id = next.current++;
     setToasts((list) => [...list.slice(-3), { id, tone, text, action }]);
-    if (action) return;
+    const dismiss = () => setToasts(list => list.filter(item => item.id !== id));
+    if (action) return dismiss;
     // Mark first so the exit animation can play, then drop it.
     setTimeout(() => {
       setToasts((list) => list.map((t) => t.id === id ? { ...t, leaving: true } : t));
       setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), TOAST_EXIT_MS);
     }, tone === 'error' ? 7000 : 3500);
+    return dismiss;
   }, []);
   const icon: Record<Toast['tone'], IconName> = { error: 'octagonX', success: 'circleCheck', info: 'info' };
   return <ToastContext.Provider value={push}>

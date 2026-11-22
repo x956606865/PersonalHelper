@@ -86,6 +86,7 @@ export class AiSettingsHost {
       const finish = (allow: boolean) => {
         signal.removeEventListener('abort', cancel);
         this.approval = undefined;
+        this.approvalEnded(ticket);
         resolve(allow);
       };
       const cancel = () => finish(false);
@@ -98,7 +99,7 @@ export class AiSettingsHost {
   private runningCommand?: {id:string; stop:() => void};
   private login?: AbortController;
   private sample?: { id: string; controller: AbortController };
-  constructor(private readonly file: string, private readonly manualFile: string) {}
+  constructor(private readonly file: string, private readonly manualFile: string, private readonly approvalEnded:(ticket:string) => void) {}
 
   private async loadSettings(): Promise<Stored> {
     try { return settingsSchema.parse(JSON.parse(await readFile(this.file, 'utf8'))); }

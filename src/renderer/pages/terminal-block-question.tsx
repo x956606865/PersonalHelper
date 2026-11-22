@@ -41,8 +41,8 @@ function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, 
 
 export type TerminalAgentStatus = 'Agent 运行中' | '待确认' | 'Agent 已完成' | '查看 Agent 对话';
 
-export function TerminalAiDialog({ target, close, visible, collapse, reportStatus }: {
-  target:TerminalAiTarget; visible:boolean; close:() => void; collapse:() => void; reportStatus:(status:TerminalAgentStatus) => void;
+export function TerminalAiDialog({ target, close, visible, collapse, reportStatus, reportTicket }: {
+  target:TerminalAiTarget; visible:boolean; close:() => void; collapse:() => void; reportStatus:(status:TerminalAgentStatus) => void; reportTicket:(ticket:string | undefined) => void;
 }) {
   const repairing = target.kind === 'repair';
   const drafting = target.kind === 'draft';
@@ -96,6 +96,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
     }
   };
   const status:TerminalAgentStatus = approval ? '待确认' : phase === 'loading' ? 'Agent 运行中' : phase === 'done' ? 'Agent 已完成' : '查看 Agent 对话';
+  useEffect(() => reportTicket(approval?.ticket),[approval?.ticket,reportTicket]);
   useEffect(() => reportStatus(status),[status,reportStatus]);
   if (!visible) return null;
   const rules = directory && <details><summary>上下文规则（{directory.rules.length}）</summary>

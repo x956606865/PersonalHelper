@@ -99,7 +99,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [agentStatus,setAgentStatus] = useState<TerminalAgentStatus>('查看 Agent 对话');
   const collapseAgent = useCallback(() => setAgentCollapsed(true), []);
   const expandAgent = useCallback(() => setAgentCollapsed(false), []);
-  const closeQuestion = useCallback(() => setAsking(undefined), []);
+  const [approvalTicket,setApprovalTicket] = useState<string>();
+  const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -164,16 +165,49 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     setSearchPane(null);
     editTab(tab.id, currentTab => ({ ...currentTab, focused: id }));
   };
+  const revealPane = (tab:TerminalTab,paneId:string) => {
+    openTerminal();
+    setCurrent(tab.id);
+    selectPane(tab,paneId);
+    setSearchPane(null);
+    setPreferencesOpen(false);
+    setRenaming(null);
+  };
+  const agentPane = asking?.paneId;
+  const agentTab = agentPane && tabs.find(tab => placeLayout(tab.layout).panes.some(({pane}) => pane.id === agentPane));
+  const approvalTabTitle = agentTab ? tabTitle(agentTab) : undefined;
+  const cardVisible = visible && !agentCollapsed && !confirm && !preferencesOpen && !savingCommand && shortcutsEnabled;
+  const showApproval = useRef<(ticket:string) => void>(() => {});
+  useLayoutEffect(() => {
+    showApproval.current = ticket => {
+      if (ticket !== approvalTicket || !agentTab || !agentPane) return;
+      revealPane(agentTab,agentPane);
+      setSavingCommand(undefined);
+      if (!closing) setConfirm(null);
+      expandAgent();
+    };
+  });
+  const dismissReminder = useRef<() => void>(undefined);
+  useEffect(() => {
+    if (!approvalTicket) return;
+    const unsubscribe = api.terminal?.onApprovalReminder(event => {
+      if (event.ticket !== approvalTicket) return;
+      const open = () => showApproval.current(event.ticket);
+      if (event.kind === 'open') open();
+      else dismissReminder.current = toast('info',event.text,{label:'查看请求',run:open});
+    });
+    return () => { unsubscribe?.(); dismissReminder.current?.(); dismissReminder.current = undefined; };
+  },[approvalTicket,toast]);
+  useEffect(() => {
+    if (!approvalTicket || !approvalTabTitle) return;
+    if (cardVisible) dismissReminder.current?.();
+    void api.terminal?.approvalVisibility(approvalTicket,approvalTabTitle,cardVisible).catch(error => toast('error',String(error)));
+  },[approvalTicket,approvalTabTitle,cardVisible,toast]);
   const [jump, setJump] = useState<TerminalBlockTarget>();
   const openBlock = (target: TerminalBlockTarget) => {
     const tab = tabs.find(item => placeLayout(item.layout).panes.some(({pane}) => pane.id === target.paneId));
     if (!tab) { toast('info', '此终端窗格已关闭'); return; }
-    openTerminal();
-    setCurrent(tab.id);
-    selectPane(tab, target.paneId);
-    setSearchPane(null);
-    setRenaming(null);
-    setPreferencesOpen(false);
+    revealPane(tab,target.paneId);
     setJump(target);
   };
   const reveal = useRef(openBlock);
@@ -393,7 +427,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
     {asking && <TerminalAiDialog visible={visible && !agentCollapsed} target={asking} close={closeQuestion}
-      collapse={collapseAgent} reportStatus={setAgentStatus}/>}
+      collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

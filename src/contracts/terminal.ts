@@ -20,7 +20,11 @@ export function completionText(notice: TerminalCompletionNotice) {
 
 export interface DiagnosticLocation { file: string; line: number; column: number }
 
+export type ApprovalReminderEvent = {kind:'open';ticket:string} | {kind:'workbench';ticket:string;text:string};
+
 export interface TerminalClient {
+  approvalVisibility(ticket:string,tabTitle:string,viewing:boolean):Promise<void>;
+  onApprovalReminder(listener:(event:ApprovalReminderEvent) => void):() => void;
   workingDirectory(id: string): Promise<string>;
   chooseDirectory(id: string): Promise<string | null>;
   openDiagnostic(cwd: string, location: DiagnosticLocation): Promise<void>;

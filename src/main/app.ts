@@ -1,4 +1,5 @@
 import { aiActionSchema } from '../contracts/ai';
+import { AgentApprovalReminder } from './agent-approval-reminder';
 import { AiSettingsHost } from './ai-settings';
 import { openTerminalDiagnostic } from './terminal-diagnostic';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -848,7 +849,15 @@ if (!app.requestSingleInstanceLock()) {
       } catch (error) { console.error('LAN web initialization failed:',error); }
     }
     const credentialDirectory = app.isPackaged || directoryArgument ? userData : path.join(app.getPath('appData'), 'reiPanel', 'development');
-    const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'), path.join(credentialDirectory, 'ai-credentials.json'));
+    const reminder = new AgentApprovalReminder();
+    app.on('did-resign-active',() => reminder.notify());
+    ipcMain.handle('terminal:approval-visibility',(event,...args:unknown[]) => {
+      const owner = verifySender(event,args,3);
+      const [ticket,title,viewing] = args;
+      if (!mainWindows().includes(owner) || typeof ticket !== 'string' || typeof title !== 'string' || typeof viewing !== 'boolean') throw new Error('无效的授权提醒。');
+      reminder.visibility(owner,ticket,title,viewing);
+    });
+    const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'), path.join(credentialDirectory, 'ai-credentials.json'),ticket => reminder.end(ticket));
     app.once('will-quit', () => aiSettings.commandOutputs.close());
     ipcMain.handle('ai:settings', (event, ...args: unknown[]) => {
       const owner = verifySender(event, args, 1);
@@ -858,7 +867,9 @@ if (!app.requestSingleInstanceLock()) {
       const sender = event.sender;
       const request = action.data;
       const deliver = (delta: import('../contracts/ai').AiDelta) => {
-        if (!sender.isDestroyed()) sender.send('ai:sample-text', delta);
+        if (sender.isDestroyed()) return;
+        if ('approval' in delta) reminder.begin(owner,delta.approval);
+        sender.send('ai:sample-text', delta);
       };
       if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand') return aiSettings.request(request, deliver);
       const cancel = () => { void aiSettings.request({kind:'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };

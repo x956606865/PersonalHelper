@@ -1,5 +1,7 @@
 // Keep the model deterministic. Build, elapsed time, process IDs and verification are real.
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -8,7 +10,10 @@ import { _electron } from 'playwright-core';
 
 const root = await mkdtemp('/private/tmp/rei-agent-collapse-');
 const repo = path.join(root,'project'), profile = path.join(root,'profile');
-const output = path.resolve('.cache/terminal-tests/agent-collapse');
+const mode = process.argv[2];
+assert.ok(!mode || ['todo','tab','native'].includes(mode));
+const output = path.resolve('.cache/terminal-tests/agent-collapse',mode ?? '.');
+const exec = promisify(execFile);
 for (const dir of [repo,profile,output]) await mkdir(dir,{recursive:true});
 await writeFile(path.join(profile,'navigation.json'),JSON.stringify(['today','todo','terminal']));
 await writeFile(path.join(root,'.zshrc'),"PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
@@ -58,6 +63,28 @@ try {
     args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,ZDOTDIR:root,CODEX_HOME:profile,PI_CODING_AGENT_DIR:profile}});
   page=await app.firstWindow();page.setDefaultTimeout(20000);
   await page.getByRole('button',{name:'设置',exact:true}).waitFor();
+  if (mode) {
+    await app.evaluate(({app,Notification,BrowserWindow})=>{
+      app.focus({steal:true});BrowserWindow.getAllWindows().find(w=>w.isVisible())?.focus();
+      globalThis.approvalNotices=[];
+      const show=Notification.prototype.show;
+      Notification.prototype.show=function(){
+        const record={title:this.title,body:this.body,actions:this.actions,opened:[]};
+        globalThis.approvalNotices.push(record);
+        this.on('action',(_event,index)=>record.opened.push('action:'+index));
+        this.on('click',()=>record.opened.push('click'));
+        return show.call(this);
+      };
+    });
+    await page.evaluate(()=>{
+      window.reminderCount=0;
+      new MutationObserver(records=>{
+        for(const r of records)for(const el of r.addedNodes){
+          if(el.nodeType===1 && el.matches('.toast') && el.textContent.includes('查看请求'))window.reminderCount++;
+        }
+      }).observe(document.querySelector('.toasts'),{childList:true});
+    });
+  }
   await page.evaluate(async url=>{
     await window.reiPanel.ai.request({kind:'saveProvider',baseUrl:url,key:'test-only'});
     window.approvals=[];
@@ -67,13 +94,25 @@ try {
   const visit=name=>nav.getByRole('button',{name,exact:true}).click();
   await visit('终端');
   const pane=page.locator('.terminal-pane[data-focused=true]:visible'), editor=pane.getByRole('textbox',{name:'命令编辑器'});
+  const title = mode==='native' ? '构建 ' + path.basename(root).slice(-6) : '前端构建';
+  const paneId=await pane.getAttribute('data-session-id');
   await editor.fill('cd '+repo);await editor.press('Enter');
   await pane.getByRole('group',{name:'cd '+repo,exact:true}).getByLabel('退出 0').waitFor();
+  if(mode) {
+    await page.getByRole('tab',{selected:true}).dblclick();
+    const field=page.getByRole('textbox',{name:'标签名称'});
+    await field.fill(title);await field.press('Enter');
+  }
   await pane.getByRole('button',{name:'起草命令'}).click();
   const chat=page.getByRole('dialog',{name:'起草命令'}), approve=chat.getByRole('button',{name:'运行命令',exact:true});
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(prompt);
   await chat.getByRole('button',{name:'生成草稿'}).click();
   await page.getByRole('button',{name:'信任并继续'}).click();
+  await approve.waitFor();
+  if(mode){
+    assert.equal(await page.evaluate(()=>window.reminderCount),0);
+    assert.deepEqual(await app.evaluate(()=>globalThis.approvalNotices),[]);
+  }
   await approve.click();
   const consoleOutput=chat.getByLabel('命令输出');
   await consoleOutput.filter({hasText:'构建中 PID'}).waitFor();
@@ -101,20 +140,62 @@ try {
   await resume.click();
   await consoleOutput.filter({hasText:'构建中 PID '+pid}).waitFor();
   assert.equal(await chat.getByText(prompt,{exact:true}).count(),1);
-  await collapse.click();await visit('待办');
-  await page.waitForFunction(()=>window.approvals.length===2,null,{timeout:45000});
+  await collapse.click();
+  if(mode) {
+    await page.keyboard.press('Meta+t');
+    await page.waitForFunction(id=>document.querySelector('.terminal-pane[data-focused=true]')?.dataset.sessionId!==id,paneId);
+  }
+  if(mode!=='tab') await visit('待办');
+  if(mode==='todo' || mode==='tab'){
+    await app.evaluate(({app,BrowserWindow})=>{
+      app.focus({steal:true});BrowserWindow.getAllWindows().find(w=>w.isVisible())?.focus();
+    });
+    assert.ok(await app.evaluate(({app})=>app.isActive()));
+  }
+  if(mode==='native'){
+    await exec('/usr/bin/open',['-a','Finder',repo]);
+    for(let i=0;i<50 && await app.evaluate(({app})=>app.isActive());i++) await new Promise(r=>setTimeout(r,100));
+    assert.equal(await app.evaluate(({app})=>app.isActive()),false);
+  }
+  await page.waitForFunction(()=>window.approvals.length===2,null,{timeout:50000});
   assert.equal(requests,2);
-  await visit('终端');
-  const pending=pane.getByRole('button',{name:'待确认',exact:true});
-  await pending.waitFor();assert.equal(await editor.inputValue(),draft);
-  assert.equal(await chat.count(),0);
-  await capturePane('collapsed-pending.png');
-  await pending.click();
+  await assert.rejects(read('verified'),{code:'ENOENT'});
+  if(!mode) {
+    await visit('终端');
+    const pending=pane.getByRole('button',{name:'待确认',exact:true});
+    await pending.waitFor();assert.equal(await editor.inputValue(),draft);
+    assert.equal(await chat.count(),0);
+    await capturePane('collapsed-pending.png');
+    await pending.click();
+  } else if(mode==='native') {
+    const result=await exec('/usr/bin/swift',['scripts/terminal-notification-click.swift',title+' · Agent 待确认',path.join(output,'native.png'),'查看请求'],{timeout:150000});
+    console.log(result.stdout.trim());
+  } else {
+    const reminder=page.locator('.toast').filter({hasText:title+' · Agent 请求运行命令'});
+    await reminder.waitFor();
+    if(mode==='todo'){
+      await visit('终端');await visit('待办');
+      assert.equal(await page.evaluate(()=>window.reminderCount),1);
+    }
+    await page.screenshot({animations:'disabled',path:path.join(output,'workbench.png')});
+    await reminder.getByRole('button',{name:'查看请求'}).click();
+  }
   const approval=chat.getByRole('region',{name:'命令授权'});
+  await approval.waitFor();
+  assert.equal(await pane.getAttribute('data-session-id'),paneId);
+  assert.equal(await editor.inputValue(),draft);
+  if(mode) assert.equal(await page.getByRole('tab',{selected:true}).innerText(),title);
   assert.equal(await approval.locator('code').textContent(),verify);
   assert.equal(await chat.getByText(prompt,{exact:true}).count(),1);
   await chat.screenshot({path:path.join(output,'resumed-approval.png')});
   await assert.rejects(read('verified'),{code:'ENOENT'});
+  if(mode==='todo'){
+    // Hide the same pending card again. Returning through the pane entry must still require approval.
+    await collapse.click(); await visit('待办'); await visit('终端');
+    await pane.getByRole('button',{name:'待确认',exact:true}).click();
+    assert.equal(await page.evaluate(()=>window.reminderCount),1);
+    await assert.rejects(read('verified'),{code:'ENOENT'});
+  }
   const approvedAt=Date.now();
   await approve.click();
   await chat.getByText(answer,{exact:true}).waitFor();
@@ -131,7 +212,25 @@ try {
   assert.ok(elapsed>=30000);
   const verified=(await read('verified')).trim().split('\n').map(Number);
   assert.equal(verified.length,1);assert.ok(verified[0]>=approvedAt);
+  if(mode){
+    const workbench=await page.evaluate(()=>window.reminderCount);
+    const native=await app.evaluate(()=>globalThis.approvalNotices);
+    console.log(JSON.stringify({mode,title,workbench,native}));
+    assert.equal(workbench,mode==='native'?0:1);
+    assert.equal(native.length,mode==='native'?1:0);
+    if(mode==='native'){
+      assert.equal(native[0].title,title+' · Agent 待确认');
+      assert.ok(native[0].actions.some(a=>a.text==='查看请求'));
+      assert.ok(native[0].opened.length>0);
+    }
+  }
   console.log(JSON.stringify({pid,elapsed,pids,starts:1,approvals,approvedAt,verified,requests,draft,output}));
+} catch(error){
+  if(mode && app && page){
+    console.error('Reminder audit',await app.evaluate(({app})=>({active:app.isActive(),native:globalThis.approvalNotices})),
+      await page.evaluate(()=>({approvals:window.approvals,workbench:window.reminderCount,toasts:document.querySelector('.toasts')?.textContent,tab:document.querySelector('[role=tab][aria-selected=true]')?.textContent})));
+  }
+  throw error;
 } finally {
   if(app){
     const closing=app.close();
