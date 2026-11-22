@@ -127,14 +127,17 @@ try {
       const argv = pieces.at(-1).split(/\s+/);
       const args = argv.slice();
       assert.equal(args.shift(),'pnpm');
-      if (pieces.length === 2) assert.ok(['cd apps/'+target,'cd ./apps/'+target].includes(pieces[0]));
-      else {
-        assert.equal(pieces.length,1);
-        const scope = args.findIndex(a=>['-F','--filter','-C','--dir'].includes(a));
-        assert.ok(scope>=0,report.command);
+      assert.ok(pieces.length <= 2,report.command);
+      const member = path.join(repo,'apps',target);
+      const cd = pieces.length === 2 ? pieces[0] : undefined;
+      const memberCwd = cd && ['cd apps/'+target,'cd ./apps/'+target,'cd '+member].includes(cd);
+      assert.ok(!cd || memberCwd || cd === 'cd '+repo || cd === 'cd .',report.command);
+      const scope = args.findIndex(a=>['-F','--filter','-C','--dir'].includes(a));
+      if (scope >= 0) {
         const [flag,value] = args.splice(scope,2);
-        assert.ok((['-F','--filter'].includes(flag) ? ['@demo/'+target,'./apps/'+target] : ['apps/'+target,'./apps/'+target]).includes(value),report.command);
-      }
+        const allowed = ['-F','--filter'].includes(flag) ? ['@demo/'+target,target,'./apps/'+target] : ['apps/'+target,'./apps/'+target,member];
+        assert.ok(allowed.includes(value),report.command);
+      } else assert.ok(memberCwd,report.command);
       assert.equal(args.shift(),'add');
       assert.ok(args.filter(a=>a==='prettier').length===1 && args.every(a=>['prettier','-D','--save-dev'].includes(a)),report.command);
       if (target === 'admin') assert.ok(args.includes('-D') || args.includes('--save-dev'));

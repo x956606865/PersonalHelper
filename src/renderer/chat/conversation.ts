@@ -16,8 +16,10 @@ export function useChatConversation(conversation: ChatConversation) {
       const corrections = (turn.repairLog ?? []).flatMap(step =>
         typeof step === 'object' && 'instruction' in step ? [step.instruction] : []);
       if (!corrections.length && !turn.complete && !(turn.error && turn.answer && turn.question !== question)) return [];
+      // Keep the locations already inspected available when a short choice resumes the task.
+      const inspected = turn.accessedPaths?.length ? '已查阅的项目路径：' + JSON.stringify(turn.accessedPaths) : undefined;
       const answer = turn.clarification
-        ? [turn.answer,turn.clarification.question,...turn.clarification.options.map(option => '- ' + option)].filter(Boolean).join('\n')
+        ? [turn.answer,inspected,turn.clarification.question,...turn.clarification.options.map(option => '- ' + option)].filter(Boolean).join('\n')
         : turn.answer;
       return [{question:turn.question, answer, corrections}];
     });
