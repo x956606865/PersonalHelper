@@ -1,5 +1,7 @@
 export type SplitAxis = 'row' | 'column';
 export interface Pane {
+  remoteDirectory?:string;
+  ssh?:import('../../contracts/ssh').SshHost;
   kind: 'pane';
   id: string;
   state: 'starting' | 'running' | 'exited' | 'failed';

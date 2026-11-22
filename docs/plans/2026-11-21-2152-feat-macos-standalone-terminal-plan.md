@@ -721,3 +721,18 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 macOS arm64 打包版使用临时用户目录和测试密钥。首次打开时两项均显示「未绑定」。分别保存 OpenAI 生图和 TypeSafe 决策后退出，重开后两项都能用各自的密钥查询模型。随后分别换绑为 Google Gemini 和 OpenAI 决策，核对了四种组合的请求地址、认证头和模型。切换提供商时密钥栏清空，取消编辑保留原绑定。单独解绑决策后重开，生图连接测试仍通过。两项都解绑后，本地凭据文件只剩原有的对话和搜索配置，文件权限为 0600。
 
 验收用固定响应模拟提供商的模型查询，保存不会发起请求。复测入口为 `node scripts/ai-capability-bindings-smoke.mjs`。[打包版设置截图](assets/macos-terminal/ai-capability-bindings.png)
+
+### 打包版验收 · SSH 主机列表、远端 zsh 与旧命令块问答（2026-11-23）
+
+macOS arm64 打包版从主机列表连接只监听回环地址的 Docker OpenSSH 服务。使用临时用户配置、密钥和已核对的主机公钥。工作台通过本次连接临时加载 zsh 集成。真实模型为本机 Huihui-Qwen3.6-27B，使用隔离的 AI 配置。
+
+| 检查 | 观察结果 |
+| --- | --- |
+| 底部编辑器 | 本机与容器的工程绝对路径相同。输入 `cat only-` 后按 Tab 得到仅存在于远端的 `cat only-remote.txt`。Ctrl+R 找到刚在远端执行的带随机标记的命令，Esc 回到底部编辑器。 |
+| 旧块与信任 | 在远端编译 src/app.c 得到退出码 1，随后 cd /tmp。切回本地留下半条草稿并将光标左移一位，再回到远端对旧块只问「为什么失败」。即使本机同路径已受信任，仍提示 SSH 用户、主机、端口和编译时的项目目录，确认前模型生成请求数为零。 |
+| 源码与诊断 | 模型实际调用 read_file 读取 src/app.c。下一次模型请求包含远端文件的唯一标记和远端 AGENTS.md 规则，没有本地源码标记或本地草稿。回答正确指出第 3 行第 10 列使用了未声明的 MISSING_SSH_PORT。 |
+| 返回本机 | 关闭对话后切回本地，草稿及光标位置与切走前一致。 |
+
+第一版远端问答支持读取文件、列目录和查看命令块日志。目录信任限于当前 SSH 连接。复测先运行 `docker build -t reipanel-ssh-smoke:local scripts/fixtures/ssh-zsh` 和 `npm run package`，再运行 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1`，模型地址需提供支持工具调用的 OpenAI 兼容接口。
+
+[主机列表](assets/macos-terminal/ssh/hosts.png) · [远端历史](assets/macos-terminal/ssh/remote-history.png) · [信任提示](assets/macos-terminal/ssh/trust.png) · [模型诊断](assets/macos-terminal/ssh/answer.png) · [工具调用与回答](assets/macos-terminal/ssh/observations.json)

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import {sshLabel} from '../../contracts/ssh';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
@@ -35,7 +36,7 @@ function shellTheme() {
   return getComputedStyle(document.documentElement).colorScheme === 'dark' ? dark : light;
 }
 
-export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message'>>) => void;
+export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message' | 'remoteDirectory'>>) => void;
 
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
@@ -47,6 +48,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
+  const {ssh}=pane;
   const { id, directoryFrom, cwd, approvalTicket } = pane;
   const onCompleted = useRef(completed);
   useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
@@ -91,6 +93,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   const toast = useToast();
   const openDiagnostic = (cwd: string, location: DiagnosticLocation) => {
     focusEntry();
+    if (ssh) { toast('info','这是 SSH 主机上的文件。'); return; }
     void api.terminal?.openDiagnostic(cwd, location).catch(error => toast('error', String(error)));
   };
 
@@ -130,10 +133,17 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       }
       setRevision(n => n + 1);
     }, resetSearch, (...args) => onCompleted.current(...args));
+    if (ssh) term.parser.registerOscHandler(9273, data => {
+      try {
+        const cwd=new TextDecoder().decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
+        if (cwd.startsWith('/')) update(id,{remoteDirectory:cwd});
+      } catch { /* Ignore incomplete directory reports. */ }
+      return true;
+    });
     term.onKey(() => {
       if (history.starting) return;
       if (history.prompt) setInlinePrompt(history.prompt.marker.id);
-      else if (!history.items.length) earlyInput = true;
+      else if (!ssh && !history.items.length) earlyInput = true;
     });
     term.registerLinkProvider({ provideLinks(row, callback) {
       callback(diagnosticLinks(term, history, row, openDiagnostic));
@@ -168,7 +178,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
     const initialCols = term.cols, initialRows = term.rows;
     const creation = approvalTicket ? client.createForApproval(approvalTicket, id, initialCols, initialRows)
-      : client.create(id, initialCols, initialRows, directoryFrom, cwd);
+      : ssh ? client.createSsh(id,initialCols,initialRows,ssh,cwd) : client.create(id, initialCols, initialRows, directoryFrom, cwd);
     void creation.then(() => {
       if (disposed || exited) return;
       live = true;
@@ -203,7 +213,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       history.dispose();
       term.dispose();
     };
-  }, [id, directoryFrom, cwd, approvalTicket, update, toast]);
+  }, [id, directoryFrom, cwd, approvalTicket, ssh, update, toast]);
 
   useLayoutEffect(() => {
     const term = emulator.current;
@@ -321,13 +331,13 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
-    <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
+    <TerminalBlockSurface remote={!!ssh} saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? fillDraft : undefined}
       onAsk={docked ? (kind, block, conversation) => openAi({
-        kind, block, conversation, fill:fillDraft, remember, destination:prompt?.directory,
+        kind, block:ssh ? {...block,remotePane:id} : block, remoteLabel:ssh && sshLabel(ssh), conversation, fill:fillDraft, remember, destination:prompt?.directory,
       }) : undefined}
-      composer={docked && <TerminalCommandEditor agentEntry={agentEntry} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
+      composer={docked && <TerminalCommandEditor remote={ssh && sshLabel(ssh)} agentEntry={agentEntry} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         draftCommand={async () => {
           try {
             const cwd = await api.terminal!.workingDirectory(id);

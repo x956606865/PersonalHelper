@@ -22,7 +22,7 @@ const clarificationSchema = z.object({question:z.string().trim().min(1),options:
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-ssh').SshConnection) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -61,7 +61,8 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const repairLog: OperationStep[] = [];
   const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
   const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
-  const baseTools = prompt.toolDirectory ? [...projectTools, askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const availableProjectTools = remote ? projectTools.filter(t => t.name !== 'search_text') : projectTools;
+  const baseTools = prompt.toolDirectory ? [...availableProjectTools, askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -131,7 +132,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
         continue;
       }
-      const result = await runProjectTool(prompt.toolDirectory,call,signal);
+      const result = remote ? await remote.projectTool(prompt.toolDirectory,call,signal) : await runProjectTool(prompt.toolDirectory,call,signal);
       messages.push(result);
       if (!result.isError) {
         accessed.add(String(call.arguments.path));

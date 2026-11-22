@@ -1,0 +1,120 @@
+import { _electron } from 'playwright-core';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+
+const base = new URL(process.argv[2] ?? 'http://127.0.0.1:51962/v1');
+assert.equal(base.hostname,'127.0.0.1');
+const root=await mkdtemp('/private/tmp/rei-ssh-live-');
+const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
+const shots=path.resolve('docs/plans/assets/macos-terminal/ssh');
+const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
+const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
+let container,app,page;
+const button=name=>page.getByRole('button',{name,exact:true});
+try {
+  await mkdir(path.join(cwd,'src'),{recursive:true}); await mkdir(shots,{recursive:true});
+  await writeFile(path.join(root,'.zshrc'),"PROMPT='local %~ %# '\n");
+  await writeFile(path.join(cwd,'src/app.c'),'// '+local+'\nint main(void) { return 0; }\n');
+  await writeFile(path.join(cwd,'only-local.txt'),'local');
+  execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',path.join(root,'key')]);
+  container=docker('run','--rm','-d','-p','127.0.0.1::22','reipanel-ssh-smoke:local');
+  const port=Number(docker('port',container,'22/tcp').split(':').at(-1));
+  const put=(file,contents) => execFileSync('docker',['exec','-i',container,'sh','-c','cat > "$1"','--',file],{input:contents});
+  const hostKey=docker('exec',container,'sh','-ec','for i in $(seq 1 50); do test -s /etc/ssh/ssh_host_ed25519_key.pub && break; sleep 0.1; done; cat /etc/ssh/ssh_host_ed25519_key.pub');
+  await writeFile(path.join(root,'known_hosts'),'[127.0.0.1]:'+port+' '+hostKey+'\n');
+  await writeFile(config,'Host fixture\n HostName 127.0.0.1\n User tester\n IdentityFile '+root+'/key\n IdentitiesOnly yes\n StrictHostKeyChecking yes\n UserKnownHostsFile '+root+'/known_hosts\n');
+  docker('exec',container,'mkdir','-p',cwd+'/src');
+  put('/home/tester/.ssh/authorized_keys',await readFile(path.join(root,'key.pub')));
+  put('/home/tester/.zshrc',"autoload -Uz compinit; compinit -D\nPROMPT='ssh %~ %# '\n");
+  put(cwd+'/src/app.c','// '+remote+'\nint main(void) {\n  return MISSING_SSH_PORT;\n}\n');
+  put(cwd+'/AGENTS.md','SSH_RULE_'+tag); put(cwd+'/only-remote.txt','remote');
+  docker('exec',container,'chmod','700','/home/tester/.ssh');
+  app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
+    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:root,PI_CODING_AGENT_DIR:root}});
+  page=await app.firstWindow(); page.setDefaultTimeout(18000); await page.emulateMedia({reducedMotion:'reduce'});
+  await app.evaluate(({net})=>{
+    const fetch=net.fetch.bind(net); globalThis.sshRequests=[];
+    net.fetch=(url,init)=>{
+      if (String(url).endsWith('/chat/completions')) globalThis.sshRequests.push(JSON.parse(init.body));
+      return fetch(url,init);
+    };
+  });
+  await page.evaluate(async ({url,cwd})=>{
+    await window.reiPanel.ai.request({kind:'saveProvider',baseUrl:url,key:''});
+    await window.reiPanel.ai.request({kind:'trustBlockDirectory',cwd});
+  },{url:base.href,cwd});
+  await button('终端').click();
+  if (!(await page.getByRole('tab').count())) await button('新建终端').first().click();
+  const pane=page.locator('.terminal-pane[data-focused=true]:visible');
+  const editor=pane.getByRole('textbox',{name:'命令编辑器'});
+  const run=async (command,status) => {
+    await editor.fill(command); await editor.press('Enter');
+    await pane.getByRole('group',{name:command,exact:true}).getByLabel('退出 '+status).waitFor();
+  };
+  await run('cd '+cwd,0);
+  const localTab=page.getByRole('tab',{selected:true}); const localId=await localTab.getAttribute('id');
+  await button('SSH 主机').click();
+  await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
+  await page.getByLabel('SSH 配置文件').fill(config); await button('保存主机').click();
+  await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  await button('连接').click();
+  await run('cd '+cwd,0);
+  await editor.fill('cat only-'); await editor.press('Tab');
+  await page.waitForFunction(()=>document.querySelector('.terminal-pane[data-focused=true] textarea[aria-label="命令编辑器"]')?.value.trim()==='cat only-remote.txt');
+  await run('print REMOTE_HISTORY_'+tag,0);
+  await editor.press('Control+r');
+  await pane.getByRole('textbox',{name:'搜索命令历史'}).fill('REMOTE_HISTORY_'+tag);
+  await pane.getByRole('option',{name:new RegExp('REMOTE_HISTORY_'+tag)}).waitFor();
+  await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
+  await page.keyboard.press('Escape');
+  const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
+  await run(build,1); await run('cd /tmp',0);
+  const remoteTab=page.getByRole('tab',{selected:true}), remoteId=await remoteTab.getAttribute('id');
+  await page.locator('#'+localId).click();
+  const draft='printf LOCAL_DRAFT_'+tag; await editor.fill(draft); await editor.press('ArrowLeft');
+  await page.locator('#'+remoteId).click();
+  await editor.press('Meta+ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
+  await page.getByRole('menuitem',{name:'问这个命令块'}).click();
+  const dialog=page.getByRole('dialog',{name:'问这个命令块'}), trust=page.getByRole('dialog',{name:'信任此 SSH 目录？'});
+  await dialog.getByRole('textbox',{name:'问题'}).fill('为什么失败');
+  await dialog.getByRole('button',{name:'发送',exact:true}).click();
+  await trust.waitFor(); assert.ok((await trust.innerText()).includes('tester@fixture:'+port+' · '+cwd));
+  assert.equal(await app.evaluate(()=>globalThis.sshRequests.length),0);
+  await trust.locator('summary').click();
+  await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  await trust.getByRole('button',{name:'信任并继续'}).click();
+  await dialog.getByRole('textbox',{name:'追问'}).waitFor({timeout:180000});
+  const answer=await dialog.locator('.block-ai-response').innerText();
+  const requests=await app.evaluate(()=>globalThis.sshRequests);
+  const messages=requests.at(-1).messages;
+  const read=messages.filter(m=>m.role==='assistant').flatMap(m=>m.tool_calls??[]).some(c=>c.function.name==='read_file' && JSON.parse(c.function.arguments).path.includes('src/app.c'));
+  assert.ok(read); assert.ok(messages.some(m=>m.role==='tool' && JSON.stringify(m).includes(remote)));
+  assert.ok(JSON.stringify(messages).includes('SSH_RULE_'+tag));
+  assert.ok(!JSON.stringify(requests).includes(local) && !JSON.stringify(requests).includes(draft));
+  assert.match(answer,/src\/app\.c/); assert.match(answer,/MISSING_SSH_PORT/); assert.match(answer,/[:：]3|第\s*3\s*行/); assert.match(answer,/未[被曾]?声明|未定义|没有.*声明|未.*定义|undeclared/i);
+  await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
+  await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.locator('#'+localId).click();
+  assert.equal(await editor.inputValue(),draft);
+  assert.equal(await editor.evaluate(el=>el.selectionStart),draft.length-1);
+  await writeFile(path.join(shots,'observations.json'),JSON.stringify({model:path.basename(requests[0].model),toolCalls:messages.flatMap(m=>(m.tool_calls??[]).map(c=>c.function)),host:'tester@fixture',cwd,build,status:1,sourceToolRead:remote,completion:'cat only-remote.txt',history:'print REMOTE_HISTORY_'+tag,requests:requests.length,answer,localDraftPreserved:true},null,2)+'\n');
+  console.log('Packaged SSH acceptance passed',requests[0].model);
+} catch(e) {
+  if(page) console.error((await page.locator('body').innerText()).slice(-2200));
+  throw e;
+} finally {
+  try {
+    if(app) {
+      const closing=app.close();
+      await page?.getByRole('button',{name:'停止并退出',exact:true}).click({timeout:4000}).catch(()=>{});
+      await closing;
+    }
+  } finally {
+    if(container) docker('stop','-t','1',container);
+    await rm(root,{recursive:true,force:true});
+  }
+}

@@ -1,3 +1,5 @@
+import { SshConnection } from './terminal-ssh';
+import type { SshHost } from '../contracts/ssh';
 import { homedir, userInfo } from 'node:os';
 import { accessSync, constants, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
@@ -47,6 +49,7 @@ function validateSize(cols: number, rows: number): void {
 }
 
 interface Session {
+  remote?: SshConnection;
   owner: number;
   process: TerminalProcess;
   exited: Promise<PaneCommandExit>;
@@ -77,6 +80,25 @@ export class TerminalHost {
     this.track(owner,id,this.spawn(cols,rows,cwd));
   }
 
+  createSsh(owner:number,id:string,cols:number,rows:number,host:SshHost,cwd?:string) {
+    this.validateNew(id,cols,rows);
+    if (cwd !== undefined && (typeof cwd !== 'string' || !isAbsolute(cwd))) throw new Error('远端目录无效。');
+    const {app}=require('electron') as typeof import('electron');
+    const hook=join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'src/main'),'terminal-zsh','.zshenv');
+    const remote = new SshConnection(host,hook);
+    try {
+      const pty=require('node-pty') as typeof import('node-pty');
+      const proc=pty.spawn('/usr/bin/ssh',remote.args(cwd),{cols,rows,name:'xterm-256color',env:terminalEnvironment(process.env,'/bin/zsh')});
+      const session=this.track(owner,id,proc);
+      session.remote=remote;
+    } catch (error) { remote.close(); throw error; }
+  }
+  remote(owner:number,id:string) {
+    const connection=this.owned(owner,id).remote;
+    if (!connection) throw new Error('这不是远端 SSH 会话。');
+    return connection;
+  }
+
   private validateNew(id:string,cols:number,rows:number) {
     if (this.quitting) throw new Error('应用正在退出。');
     if (typeof id !== 'string' || !id.length || id.length > 128 || this.sessions.has(id)) throw new Error('终端标识无效。');
@@ -103,6 +125,7 @@ export class TerminalHost {
     this.sessions.set(id,session);
     const output = terminal.onData(data => this.send(owner, { id, type: 'data', data }));
     const exit = terminal.onExit(({ exitCode, signal }) => {
+      session.remote?.close();
       this.sessions.delete(id);
       output.dispose();
       exit.dispose();
@@ -150,7 +173,7 @@ export class TerminalHost {
 
   workingDirectory(owner: number, id: string): string | undefined {
     const session = this.sessions.get(id);
-    if (session?.owner !== owner) return;
+    if (session?.owner !== owner || session.remote) return;
     try { return shellDirectory(session.process.pid); } catch { return undefined; }
   }
 

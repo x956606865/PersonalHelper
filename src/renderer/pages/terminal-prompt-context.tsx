@@ -5,8 +5,8 @@ import { api } from '../lib/bridge';
 import type { useEditorRequest } from './terminal-editor-bridge';
 import { quoteShellArgument } from './terminal-shell-argument';
 
-export function TerminalPromptContext({ paneId, directory, branch, ready, notice, request, run, focusEditor }: {
-  paneId: string; directory: string; branch?: string; ready: boolean; notice: string;
+export function TerminalPromptContext({ remote, paneId, directory, branch, ready, notice, request, run, focusEditor }: {
+  remote?:string; paneId: string; directory: string; branch?: string; ready: boolean; notice: string;
   request: ReturnType<typeof useEditorRequest>; run: (command: string) => void; focusEditor: () => void;
 }) {
   const [query, setQuery] = useState<string>();
@@ -35,9 +35,9 @@ export function TerminalPromptContext({ paneId, directory, branch, ready, notice
         e.preventDefault(); e.stopPropagation(); setQuery(undefined); focusEditor();
       }
     }}>
-    <button type="button" disabled={!ready} title={directory} aria-label={'选择工作目录 · ' + directory} onClick={chooseDirectory}>
+    <>{remote ? <span title={remote+' · '+directory}>{remote} · {directory}</span> : <button type="button" disabled={!ready} title={directory} aria-label={'选择工作目录 · ' + directory} onClick={chooseDirectory}>
       <Icon name="folder" size={14}/><span>{directory}</span>
-    </button>
+    </button>}</>
     {branch && <button type="button" disabled={!ready} title={'Git 分支 · ' + branch} aria-expanded={query !== undefined}
       onClick={openBranches}><Icon name="branch" size={14}/><span className="entry-branch">{branch}</span></button>}
     {notice && <output>{notice}</output>}

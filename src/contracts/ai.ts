@@ -36,8 +36,8 @@ export interface AiSettings {
   decision?: ModelBinding;
 }
 
-export interface BlockDirectory { cwd: string; trusted: boolean; rules: string[] }
-const blockSchema = z.object({ command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
+export interface BlockDirectory { remoteHost?:string; cwd: string; trusted: boolean; rules: string[] }
+const blockSchema = z.object({ remotePane:z.uuid().optional(), command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
 export type AiBlock = z.infer<typeof blockSchema>;
 
 const turnSchema = z.object({ question: z.string(), corrections:z.array(z.string()).optional(), answer: z.string() });
@@ -48,7 +48,7 @@ const generation = {conversationId:z.uuid().optional(), history:z.array(turnSche
   effort:z.enum(reasoningEfforts).optional(), question:z.string().trim().min(1), clientId:clientId.optional()};
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
-  z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), cwd: z.string().min(1) }),
+  z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), remotePane:z.uuid().optional(), cwd: z.string().min(1) }),
   z.object({ kind: z.literal('repairBlock'), ...generation, block: blockSchema.extend({status:z.number().int().refine(code => code !== 0)}) }),
   z.object({ kind: z.literal('askBlock'), ...generation, block: blockSchema }),
   z.object({ kind: z.literal('draftCommand'), ...generation, cwd: z.string().min(1) }),

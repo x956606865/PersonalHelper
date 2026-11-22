@@ -133,6 +133,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
+  ipcMain.handle('terminal:ssh',(e,...args:[string,number,number,import('../contracts/ssh').SshHost,string|undefined]) => host.createSsh(owner(e,args,5),...args));
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
   ipcMain.handle('terminal:working-directory', (e, ...args: [string]) => {
@@ -872,17 +873,21 @@ if (!app.requestSingleInstanceLock()) {
       if (!action.success) throw new Error('无效的 AI 设置操作。');
       const sender = event.sender;
       const request = action.data;
+      const remoteId = request.kind === 'askBlock' || request.kind === 'repairBlock' ? request.block.remotePane
+        : 'remotePane' in request ? request.remotePane : undefined;
+      const remote = remoteId ? terminals?.remote(owner.id,remoteId) : undefined;
+      if (remoteId && !remote) throw new Error('SSH 会话不可用。');
       const deliver = (delta: import('../contracts/ai').AiDelta) => {
         if (sender.isDestroyed()) return;
         if ('approval' in delta) reminder.begin(owner,delta.approval);
         sender.send('ai:sample-text', delta);
       };
-      if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver);
+      if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver,remote);
       const cancel = () => { void aiSettings.request({kind:request.kind === 'generateSticker' ? 'cancelSticker' : 'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
       sender.once('destroyed', cancel);
       sender.once('render-process-gone', cancel);
       sender.once('did-navigate', cancel);
-      return aiSettings.request(request, deliver).finally(() => {
+      return aiSettings.request(request, deliver,remote).finally(() => {
         sender.off('destroyed', cancel);
         sender.off('render-process-gone', cancel);
         sender.off('did-navigate', cancel);

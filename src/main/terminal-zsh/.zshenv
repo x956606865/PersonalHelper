@@ -19,13 +19,13 @@ if [[ -o interactive ]]; then
     typeset -g _reipanel_started=$EPOCHREALTIME
     # Snapshot the working directory before the command can change it.
     if [[ $PWD == *[[:cntrl:]]* ]]; then
-      builtin printf '\033]9271;C64;%s\007' "$(builtin printf '%s' "$PWD" | /usr/bin/base64)"
+      builtin printf '\033]9271;C64;%s\007' "$(builtin printf '%s' "$PWD" | command base64 | command tr -d '\n')"
     else
       builtin printf '\033]9271;C;%s\007' "$PWD"
     fi
     # Keep literal newlines and controls out of the OSC frame, without losing the original text.
     if [[ $1 == *[[:cntrl:]]* ]]; then
-      builtin printf '\033]9271;B64;%s\007' "$(builtin printf '%s' "$1" | /usr/bin/base64)"
+      builtin printf '\033]9271;B64;%s\007' "$(builtin printf '%s' "$1" | command base64 | command tr -d '\n')"
     else
       builtin printf '\033]9271;B;%s\007' "$1"
     fi
@@ -40,6 +40,9 @@ if [[ -o interactive ]]; then
     if (( ${+_reipanel_started} )); then
       builtin printf '\n'
       unset _reipanel_started
+    fi
+    if [[ ${REIPANEL_SSH_SESSION-} == 1 ]]; then
+      builtin printf '\033]9273;%s\007' "$(builtin printf '%s' "$PWD" | command base64 | command tr -d '\n')"
     fi
     local _rei_dir=${(%):-%~}
     builtin printf '\033]9271;P;%s\007' "${(V)_rei_dir}"
@@ -127,7 +130,7 @@ if [[ -o interactive ]]; then
     fi
     # Keep control characters and multiline commands out of the OSC framing.
     if (( ${#rows} )); then
-      encoded=$(builtin printf '%s\0' "${rows[@]}" | /usr/bin/base64)
+      encoded=$(builtin printf '%s\0' "${rows[@]}" | command base64 | command tr -d '\n')
     fi
     builtin printf '\033]9272;%d:%d:%s\007' "$id" "$_rei_matches" "$encoded"
   }

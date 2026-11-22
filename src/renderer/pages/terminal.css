@@ -354,3 +354,8 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .terminal-agent-resume { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--foreground); font-size: 12px; cursor: pointer; }
 .terminal-agent-resume:hover { background: var(--secondary-hover); }
 .terminal-agent-resume[data-pending=true] { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+
+.ssh-host-fields, .ssh-host-list { display:grid; gap:14px; }
+.ssh-host-fields label { display:grid; gap:5px; }
+.ssh-host-list > div { display:flex; align-items:center; gap:8px; }
+.ssh-host-list strong { flex:1; overflow-wrap:anywhere; }

@@ -11,6 +11,7 @@ import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/te
 
 interface Props {
   saveCommand: (command: string) => void;
+  remote?:boolean;
   openDiagnostic: (cwd: string, location: DiagnosticLocation) => void;
   jump?: TerminalBlockTarget;
   term: Terminal | null;
@@ -28,7 +29,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onAsk, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
+export function TerminalBlockSurface({ remote, saveCommand, openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onAsk, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -306,7 +307,7 @@ export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, 
         <Icon name="pencil"/>重新编辑<kbd aria-hidden="true">⌘I</kbd></button>
       <button role="menuitem" disabled={!onAsk || !actions.cwd || actions.status === undefined} onClick={() => ask('block')}>
         <Icon name="terminal"/>问这个命令块</button>
-      {!!actions.status && <button role="menuitem" disabled={!onAsk || !actions.cwd} onClick={() => ask('repair')}>
+      {!remote && !!actions.status && <button role="menuitem" disabled={!onAsk || !actions.cwd} onClick={() => ask('repair')}>
         <Icon name="pencil"/>修复此命令块</button>}
       <button role="menuitem" onClick={() => { closeMenu(); saveCommand(actions.command); }}>
         <Icon name="book"/>存为常用命令</button>

@@ -1,3 +1,5 @@
+import {SshHostsDialog} from './terminal-ssh-hosts';
+import {sshLabel,type SshHost} from '../../contracts/ssh';
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
@@ -48,7 +50,7 @@ function restoreTab(tab: TerminalWorkspace['tabs'][number]): TerminalTab {
   let focused: string | undefined;
   function restore(node: SavedLayout): Layout {
     if (node.kind === 'split') return { ...node, first: restore(node.first), second: restore(node.second) };
-    const pane = { ...newPane(), cwd: node.cwd };
+    const pane = { ...newPane(), ssh:node.ssh, cwd: node.cwd };
     if (node.id === tab.focused) focused = pane.id;
     return pane;
   }
@@ -104,6 +106,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
+  const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
   const [scrollback, setScrollback] = useState(readScrollback);
@@ -129,7 +132,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -140,11 +143,17 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     }));
   }, []);
   const addTab = (directory: TabDirectory = localStorage.getItem(tabDirectoryKey) === 'current' ? 'current' : 'home') => {
+    if (directory === 'current' && focusedPane?.ssh) { connectSsh(focusedPane.ssh,focusedPane.remoteDirectory); return; }
     const tab = makeTab(nextNumber.current++, directory === 'current' ? directorySource : undefined);
     setTabs(previous => [...previous, tab]);
     setCurrent(tab.id);
     setSearchPane(null);
   };
+  function connectSsh(host:SshHost,cwd?:string) {
+    const pane={...newPane(),ssh:host,cwd};
+    const tab={id:pane.id,number:nextNumber.current++,customTitle:sshLabel(host),focused:pane.id,layout:pane};
+    setTabs(previous=>[...previous,tab]); setCurrent(tab.id); setSearchPane(null); setSshList(false);
+  }
   const selectTab = (tab: TerminalTab) => {
     setCurrent(tab.id);
     setSearchPane(null);
@@ -224,7 +233,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }
     } catch (error) { toast('error', String(error)); }
   };
-  const splitPane = (axis: SplitAxis, tab = activeTab, source = tab?.focused, pane = newPane(directorySource)) => {
+  const splitPane = (axis: SplitAxis, tab = activeTab, source = tab?.focused, pane:Pane = focusedPane?.ssh ? {...newPane(),ssh:focusedPane.ssh,cwd:focusedPane.remoteDirectory} : newPane(directorySource)) => {
     if (!tab || !source) return;
     const splitId = crypto.randomUUID();
     editTab(tab.id, tab => ({ ...tab, maximized: false, focused: pane.id, layout: replaceNode(tab.layout, source, first => ({
@@ -234,7 +243,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   };
   const restart = (tabId: string, previous: Pane) => {
     if (asking?.paneId === previous.id) closeQuestion();
-    const pane = newPane(previous.state === 'failed' ? previous.directoryFrom : undefined);
+    const pane = previous.ssh ? {...newPane(),ssh:previous.ssh,cwd:previous.remoteDirectory} : newPane(previous.state === 'failed' ? previous.directoryFrom : undefined);
     editTab(tabId, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, previous.id, () => pane)! }));
     setSearchPane(null);
   };
@@ -377,7 +386,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           </select>
         </label>
       </div>
+      {sshList && <SshHostsDialog close={()=>setSshList(false)} connect={connectSsh}/>}
       <div className="terminal-tools">
+        <button className="terminal-icon" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/></button>
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>

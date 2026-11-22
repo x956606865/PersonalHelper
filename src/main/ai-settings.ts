@@ -176,7 +176,7 @@ export class AiSettingsHost {
     return key;
   }
 
-  async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
+  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:import('./terminal-ssh').SshConnection): Promise<AiReply> {
     if (action.kind === 'cancelSticker') {
       if (this.sticker?.id === action.requestId) this.sticker.controller.abort();
       return {settings:summary(await this.load())};
@@ -234,11 +234,14 @@ export class AiSettingsHost {
       switch (action.kind) {
         case 'inspectBlockDirectory':
         case 'trustBlockDirectory': {
-          const directory = await discoverBlockDirectory(action.cwd, data.trustedDirectories ?? []);
+          const directory = remote ? await remote.directory(action.cwd) : await discoverBlockDirectory(action.cwd, data.trustedDirectories ?? []);
           if (action.kind === 'trustBlockDirectory' && !directory.trusted) {
             if (action.cwd !== directory.cwd) throw new Error('目录已变化，请重新查看信任提示。');
-            data.trustedDirectories = [...(data.trustedDirectories ?? []), directory.cwd];
-            await writeJsonFile(this.file, data);
+            if (remote) remote.trusted.add(directory.cwd);
+            else {
+              data.trustedDirectories = [...(data.trustedDirectories ?? []), directory.cwd];
+              await writeJsonFile(this.file, data);
+            }
             directory.trusted = true;
           }
           return { settings: summary(state), directory };
@@ -276,9 +279,10 @@ export class AiSettingsHost {
           let prompt;
           if (action.kind === 'draftCommand' || action.kind === 'askBlock' || action.kind === 'repairBlock') {
             const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
-            const directory = await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
+            if (remote && action.kind !== 'askBlock') throw new Error('SSH 当前支持命令块只读问答。');
+            const directory = remote ? await remote.directory(cwd) : await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
             prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history)
-              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock');
+              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock', remote ? await remote.rules(directory.cwd) : undefined);
           }
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;
@@ -322,7 +326,7 @@ export class AiSettingsHost {
               if (!value) throw new Error('请在 AI 服务设置中填写搜索密钥。');
               return value;
             }, confirm};
-            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, search, session);
+            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, remote ? undefined : search, session,remote);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';

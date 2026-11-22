@@ -14,6 +14,7 @@ import { api } from '../lib/bridge';
 export type TerminalAiTarget = {
   conversation: ChatConversation;
   destination?: string;
+  remoteLabel?:string;
   fill: (command: string) => void;
   remember: (selection: ChatSelection) => void;
 } & ({kind:'block' | 'repair'; block:AiBlock} | {kind:'draft'; cwd:string});
@@ -47,6 +48,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
 }) {
   const repairing = target.kind === 'repair';
   const drafting = target.kind === 'draft';
+  const remotePane = drafting ? undefined : target.block.remotePane;
   const cwd = drafting ? target.cwd : target.block.cwd;
   const [directory, setDirectory] = useState<BlockDirectory>();
   const { conversation } = target;
@@ -72,8 +74,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
     setError(''); setPhase('checking');
     try {
       const reply = confirmTrust && directory
-        ? await api.ai.request({kind:'trustBlockDirectory',cwd:directory.cwd})
-        : await api.ai.request({kind:'inspectBlockDirectory',cwd});
+        ? await api.ai.request({kind:'trustBlockDirectory',remotePane,cwd:directory.cwd})
+        : await api.ai.request({kind:'inspectBlockDirectory',remotePane,cwd});
       if (!sending.current) return;
       if (!reply.directory) throw new Error('无法确认命令的运行目录。');
       setDirectory(reply.directory);
@@ -105,13 +107,13 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   if (!visible) return null;
   const rules = directory && <details><summary>上下文规则（{directory.rules.length}）</summary>
     {directory.rules.map(file => <code key={file}>{file}</code>)}</details>;
-  if (phase === 'trust' && directory) return <Dialog key="trust" title="信任此目录？" onClose={close} footer={<>
+  if (phase === 'trust' && directory) return <Dialog key="trust" title={directory.remoteHost ? '信任此 SSH 目录？' : '信任此目录？'} onClose={close} footer={<>
     <button className="btn btn-secondary" onClick={close}>取消</button>
     <button className="btn btn-primary" onClick={() => void ask(true)}>信任并继续</button>
   </>}>
     <div className="block-ai-content">
-      <code className="block-ai-command">{directory.cwd}</code>
-      <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>
+      <code className="block-ai-command">{directory.remoteHost && directory.remoteHost+' · '}{directory.cwd}</code>
+      {directory.remoteHost ? <p>信任仅对本次 SSH 连接中的此目录有效。工作台会将这条命令块、适用的远端规则和 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
       {rules}
     </div>
   </Dialog>;
@@ -130,7 +132,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
     <ChatTranscript turns={turns} className={'block-ai-content' + (replying ? ' block-ai-response' : '')}>
       <div className="ai-source">
         {!drafting && <div><Icon name="terminal" size={16}/><code className="block-ai-command">{target.block.command}</code></div>}
-        <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{directory?.cwd ?? cwd}</code></div>
+        <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{target.remoteLabel && target.remoteLabel+' · '}{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
       {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
