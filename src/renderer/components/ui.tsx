@@ -63,11 +63,13 @@ export function useAction() {
   return { run, pending };
 }
 
-export function Dialog({ title, description, children, footer, closeLabel, onClose, wide }: {
-  title: string; description?: string; children?: ReactNode; footer?: ReactNode; closeLabel?: string; onClose: () => void; wide?: boolean;
+export function Dialog({ title, description, children, footer, closeLabel, onClose, onDismiss = onClose, headerAction, wide }: {
+  title: string; description?: string; children?: ReactNode; footer?: ReactNode; closeLabel?: string; onClose: () => void; onDismiss?: () => void; headerAction?: ReactNode; wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const dismiss = useRef(onDismiss);
+  useLayoutEffect(() => { dismiss.current = onDismiss; },[onDismiss]);
   // Callers unmount dialogs directly, so the exit plays on a detached snapshot rather than delaying every close path.
   useLayoutEffect(() => () => {
     const node = backdrop.current;
@@ -91,15 +93,16 @@ export function Dialog({ title, description, children, footer, closeLabel, onClo
       // Dialogs can stack (the env dialog opens its own confirmations); Esc closes only the topmost.
       const open = document.querySelectorAll('.dialog-backdrop:not(.leaving)');
       if (open[open.length - 1] !== backdrop.current) return;
-      event.stopPropagation(); onClose();
+      event.stopPropagation(); dismiss.current();
     };
     window.addEventListener('keydown', onKey, true);
     return () => { window.removeEventListener('keydown', onKey, true); previous?.focus?.(); };
   }, [onClose]);
-  return <div ref={backdrop} className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+  return <div ref={backdrop} className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onDismiss(); }}>
     <div ref={ref} className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title">
       <div>
         {closeLabel && <button data-close className="dialog-close btn btn-ghost btn-icon btn-sm" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name="x" size={16}/></button>}
+        {headerAction}
         <h2 id="dialog-title" className="dialog-title">{title}</h2>
         {description && <p className="dialog-desc">{description}</p>}
       </div>

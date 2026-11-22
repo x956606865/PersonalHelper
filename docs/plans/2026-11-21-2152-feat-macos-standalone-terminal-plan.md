@@ -583,3 +583,13 @@ macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Suppor
 第二次构建完成后，先打开第二条引用，再展开第一条。第一条显示运行 #1、第 13–17 行的 parser 日志，并高亮第 15 行；第二条绑定运行 #2 的 formatter 日志。通过构建入口写下的计数、授权事件和本地模型服务的 HTTP 请求计数核对，展开前后均为 2 次构建、2 次授权、6 次模型生成请求（另有 1 次模型列表请求）。[打开第一条回答的引用](assets/macos-terminal/first-run-citation.png)
 
 复测入口为 `node scripts/terminal-log-citation-smoke.mjs`，已纳入 `npm run test:ai:packaged`。
+
+### 打包版验收 · 收起 Agent 对话并继续使用终端（2026-11-23）
+
+Agent 执行任务时，「收起」把输入焦点还给原窗格。底部编辑器的「起草命令」位置显示「Agent 运行中」，点它可回到同一段对话。等待命令、补丁或搜索授权时入口显示「待确认」。运行中按 Esc 或点击遮罩也会收起；明确选择「停止并关闭」仍会取消任务。
+
+在隔离的 macOS 打包版中使用本地测试模型服务，从「起草命令」要求运行构建并验证产物。批准 `npm run build`，实际构建进程每秒记录 PID 和时间，持续 30 秒后调用 TypeScript 编译器生成 `dist/main.js`。收起对话后直接通过键盘输入半条草稿 `printf half`，切到待办，观察到新的进度记录。回到终端时进程仍存活，点「Agent 运行中」看到了原问题和同一 PID 的新输出。构建耗时 30.067 秒，启动记录只有一条，所有进度记录的 PID 均为 44649。[收起后在原窗格输入](assets/macos-terminal/agent-collapsed-running.png)
+
+再次收起并切到待办，让构建在后台完成。测试服务根据构建的实际退出状态申请下一条命令 `node verify.cjs`。回到终端时原窗格显示「待确认」，草稿仍是 `printf half`。点入口只打开原对话，核对授权卡上的完整命令，验证脚本的执行记录此时仍不存在。点击「运行命令」后脚本确认编译产物存在并写入唯一一条执行记录。关闭回答后接着输入 `-continued`，草稿变为 `printf half-continued`。[待确认与原草稿](assets/macos-terminal/agent-collapsed-pending.png) · [恢复对话后的授权卡](assets/macos-terminal/agent-resumed-approval.png)
+
+复测入口为 `node scripts/terminal-agent-collapse-smoke.mjs`，已纳入 `npm run test:ai:packaged`。

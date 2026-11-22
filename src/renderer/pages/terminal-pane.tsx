@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -40,8 +40,8 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
-  openAi: (target: TerminalAiTarget) => void;
+export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  agentEntry?: ReactNode; openAi: (target: TerminalAiTarget) => void;
   saveCommand: (command: string | SavedCommand) => void;
   completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
@@ -325,7 +325,7 @@ export function TerminalPane({ openAi, saveCommand, completed, jump, pane, rect,
       onAsk={docked ? (kind, block, conversation) => openAi({
         kind, block, conversation, fill:fillDraft, remember, destination:prompt?.directory,
       }) : undefined}
-      composer={docked && <TerminalCommandEditor editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
+      composer={docked && <TerminalCommandEditor agentEntry={agentEntry} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         draftCommand={async () => {
           try {
             const cwd = await api.terminal!.workingDirectory(id);
@@ -376,6 +376,7 @@ export function TerminalPane({ openAi, saveCommand, completed, jump, pane, rect,
         onClick={() => find(true)}><Icon name="chevronDown" size={14} /></button>
       <button className="terminal-icon" aria-label="关闭搜索" title="关闭搜索（Esc）" onClick={endSearch}><Icon name="x" size={14} /></button>
     </div>}
+    {!docked && agentEntry && <div className="terminal-agent-slot">{agentEntry}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
         <button className="btn btn-secondary btn-sm" onClick={restart}>{pane.state === 'failed' ? '重试' : '重新启动'}</button>

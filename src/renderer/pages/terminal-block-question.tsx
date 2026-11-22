@@ -39,7 +39,11 @@ function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, 
   return <ChatTurnMessage turn={turn} streaming={streaming} waitingForApproval={waitingForApproval} renderCodeBlock={renderCodeBlock}/>;
 }
 
-export function TerminalAiDialog({ target, close, visible }: { target: TerminalAiTarget; visible:boolean; close: () => void }) {
+export type TerminalAgentStatus = 'Agent 运行中' | '待确认' | 'Agent 已完成' | '查看 Agent 对话';
+
+export function TerminalAiDialog({ target, close, visible, collapse, reportStatus }: {
+  target:TerminalAiTarget; visible:boolean; close:() => void; collapse:() => void; reportStatus:(status:TerminalAgentStatus) => void;
+}) {
   const repairing = target.kind === 'repair';
   const drafting = target.kind === 'draft';
   const cwd = drafting ? target.cwd : target.block.cwd;
@@ -51,8 +55,8 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
   const {respond, streamingTurn, approval, answerApproval, runningCommand} = useChatConversation(conversation);
   const questionField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (phase === 'done' || phase === 'question') questionField.current?.focus({preventScroll:true});
-  }, [phase]);
+    if (visible && (phase === 'done' || phase === 'question')) questionField.current?.focus({preventScroll:true});
+  }, [phase,visible]);
   const [error, setError] = useState('');
   const catalog = useChatModels(conversation, () => setError(''));
   const {model, service, effort, selectedModel, catalogError} = catalog;
@@ -91,6 +95,8 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
       sending.current = false;
     }
   };
+  const status:TerminalAgentStatus = approval ? '待确认' : phase === 'loading' ? 'Agent 运行中' : phase === 'done' ? 'Agent 已完成' : '查看 Agent 对话';
+  useEffect(() => reportStatus(status),[status,reportStatus]);
   if (!visible) return null;
   const rules = directory && <details><summary>上下文规则（{directory.rules.length}）</summary>
     {directory.rules.map(file => <code key={file}>{file}</code>)}</details>;
@@ -112,6 +118,9 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
     placeholder={replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
     enabled={editable && !!selectedModel} sendLabel={drafting && !replying ? '生成草稿' : repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;
   return <Dialog key="question" title={drafting ? '起草命令' : repairing ? '修复此命令块' : '问这个命令块'} onClose={close} wide
+    onDismiss={phase === 'loading' ? collapse : close}
+    headerAction={phase === 'loading' && <button type="button" data-close className="agent-collapse btn btn-ghost btn-sm" onClick={collapse}>
+      <Icon name="chevronDown" size={14}/>收起</button>}
     closeLabel={phase === 'done' ? '关闭' : phase === 'loading' ? '停止并关闭' : '取消'}>
     <ChatTranscript turns={turns} className={'block-ai-content' + (replying ? ' block-ai-response' : '')}>
       <div className="ai-source">
