@@ -11,6 +11,7 @@ import { FilmDialog, ColorDialog } from './pinboard-collage';
 import { PhotoPreview } from './pinboard-photo';
 import { MarkDialog, StationeryDialog, isStamp, type MarkKind } from './pinboard-stationery';
 import { StickerDialog } from './pinboard-stickers';
+import { GenerateStickerDialog } from './pinboard-generate-sticker';
 import { WallPopover, type DecorAction } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
 import type { Craft, CraftRect, WallPalette, TaskTypography, PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
@@ -126,6 +127,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard, inboxOpen, 
   const [materials, setMaterials] = useState<WallPin | null>(null);
   const [markEditor, setMarkEditor] = useState<{ kind: MarkKind; pin?: WallPin } | null>(null);
   const [stickersOpen, setStickersOpen] = useState(false);
+  const [generatingSticker, setGeneratingSticker] = useState(false);
   const [removing, setRemoving] = useState<WallPin | null>(null);
   const [saving, setSaving] = useState(false);
   const load = useCallback(async () => {
@@ -270,6 +272,10 @@ function WallPage({ wallId, wallName, children, navigate, clipboard, inboxOpen, 
     try { if (await clipboard.copy(pin.id, !!pin.preview) !== false) toast('success', pin.preview ? '图片已复制' : '文字已复制'); }
     catch { toast('error', '复制失败，请再试一次'); }
   }
+  async function placeSticker(png:string) {
+    const pin = await api.pinboard.addSticker(wallId,png);
+    await addPin(pin,insertionPoint.current);
+  }
 
   const visiblePins = taskFonts ? pins.map(pin => pin.id === taskFonts.id && pin.panel?.type === 'today-tasks'
     ? { ...pin, panel: { ...pin.panel, typography: taskFonts.typography } } : pin) : pins;
@@ -282,6 +288,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard, inboxOpen, 
       else if (kind === 'film') setFilmEditor('new');
       else if (kind === 'pocket') void api.pinboard.addCollage(wallId,{kind:'pocket'}).then(pin => addPin(pin,point)).catch(() => toast('error','收纳袋添加失败'));
       else if (kind === 'panel') setEditingPanel('new');
+      else if (kind === 'generateSticker') setGeneratingSticker(true);
       else setStickersOpen(true);
     }}>
       {failed ? <div className="wall-empty">读取便利贴失败<button className="btn btn-secondary" onClick={load}>重新读取</button></div>
@@ -351,10 +358,9 @@ function WallPage({ wallId, wallName, children, navigate, clipboard, inboxOpen, 
           await addPin(await api.pinboard.addMark(wallId, mark), insertionPoint.current);
         }
       }} />}
-    {stickersOpen && <StickerDialog onChooseMark={kind => { setStickersOpen(false); setMarkEditor({ kind }); }} onClose={() => setStickersOpen(false)} onAdd={async png => {
-      const pin = await api.pinboard.addSticker(wallId, png);
-      await addPin(pin, insertionPoint.current);
-    }} />}
+    {stickersOpen && <StickerDialog onChooseMark={kind => { setStickersOpen(false); setMarkEditor({ kind }); }} onClose={() => setStickersOpen(false)} onAdd={placeSticker} />}
+    {generatingSticker && <GenerateStickerDialog onClose={() => setGeneratingSticker(false)} onAdd={placeSticker}
+      onBind={() => navigate({page:'settings',section:'ai'})}/>}
     {editingPanel && <WallPanelDialog initial={editingPanel === 'new' ? undefined : editingPanel.panel ?? undefined}
       onSave={savePanel} onClose={() => setEditingPanel(null)} />}
     {draft !== null && <Dialog title="写便利贴" onClose={() => { if (!saving) setDraft(null); }} footer={<>

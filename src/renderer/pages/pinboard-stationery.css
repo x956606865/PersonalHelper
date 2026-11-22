@@ -57,6 +57,12 @@
 .wall-photo[data-photo-style="original"] .photo-imprint { bottom: 8px; padding: 2px; background: #fff3d8df; }
 
 .sticker-tools { display: flex; gap: 8px; }
+.sticker-generator, .sticker-generator label { display:grid; gap:8px; }
+.sticker-generator label { font-size:13px; }
+.sticker-generator .textarea { min-height:76px; }
+.generated-sticker-preview { display:grid; place-items:center; padding:14px; border-radius:var(--radius-md);
+  background-color:var(--muted); background-image:radial-gradient(var(--border) 1px,transparent 1px); background-size:10px 10px; }
+.generated-sticker-preview img { height:160px; max-width:100%; object-fit:contain; }
 .sticker-tools button { flex: 1; }
 .mark-preview, .stationery-preview { display: grid; place-items: center; min-height: 96px; padding: 20px;
   border-radius: 8px; background: var(--muted); overflow: hidden; }

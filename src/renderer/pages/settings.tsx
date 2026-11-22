@@ -37,7 +37,8 @@ function ShelfOption({ shelf }: { shelf: DragShelfClient }) {
   </label>;
 }
 
-export function SettingsPage({ theme, onTheme, zone, nav }: {
+export function SettingsPage({ theme, onTheme, zone, nav, initialSection }: {
+  initialSection?: Section;
   theme: Theme; onTheme: (t: Theme) => void; zone: string;
   nav: Array<{ page: NavigationPage; label: string; icon: IconName }>;
 }) {
@@ -51,7 +52,7 @@ export function SettingsPage({ theme, onTheme, zone, nav }: {
   const [importing, setImporting] = useState(false);
   const [portableVersion, setPortableVersion] = useState<string | null>(null);
   useEffect(() => { void api.portableUpdate.version().then(setPortableVersion); }, []);
-  const [section, setSection] = useState<Section>('general');
+  const [section, setSection] = useState<Section>(initialSection ?? 'general');
   return <main className="page settings-page"><div className="page-inner">
     <h1 className="page-title">设置</h1>
     <div className="settings-layout">

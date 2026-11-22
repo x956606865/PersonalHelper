@@ -21,7 +21,7 @@ interface Registration { clientId: string; subject: string; email?: string; sess
 
 export async function requestHttp(url: string, init: RequestInit = {}) {
   const response = await net.fetch(url, {
-    ...init, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000),
+    ...init, credentials: 'omit', redirect: 'error', signal: init.signal ?? AbortSignal.timeout(15000),
   }).catch(() => { throw new Error('无法连接服务，请检查地址和网络后重试。'); });
   if (response.ok) return response;
   if (response.status === 401 || response.status === 403) throw new Error('凭据无效或权限不足，请重新连接。');

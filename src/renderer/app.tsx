@@ -28,7 +28,7 @@ export type Route =
   | { page: 'todo'; view?: TaskView; taskId?: string }
   | { page: 'projects'; projectId?: string; tab?: ProjectTab }
   | { page: 'pinboard' }
-  | { page: 'settings' }
+  | { page: 'settings'; section?:'ai' }
   | { page: 'tools' }
   | { page: 'terminal' };
 export type Navigate = (route: Route) => void;
@@ -110,7 +110,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}
-      {route.page === 'settings' && <SettingsPage nav={nav} theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
+      {route.page === 'settings' && <SettingsPage initialSection={route.section} nav={nav} theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
         zone={zone} />}
     </div>
     {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}

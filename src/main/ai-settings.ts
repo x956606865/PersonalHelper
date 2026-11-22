@@ -10,6 +10,7 @@ import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-bl
 import { CommandOutputStore } from './ai-command-output';
 import { streamGeneration } from './ai-generation';
 import { writeJsonFile } from './json-file';
+import { generateSticker } from './ai-sticker';
 
 const accountSchema = z.object({
   clientId: z.string(), subject: z.string(), email: z.string().optional(), credentials: z.string().optional(),
@@ -132,6 +133,7 @@ export class AiSettingsHost {
   private runningCommand?: {id:string; stop:() => void};
   private login?: AbortController;
   private sample?: { id: string; controller: AbortController };
+  private sticker?: { id: string; controller: AbortController };
   constructor(private readonly file: string, private readonly manualFile: string, private readonly approvalEnded:(ticket:string) => void) {}
 
   private async loadSettings(): Promise<Stored> {
@@ -175,6 +177,21 @@ export class AiSettingsHost {
   }
 
   async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
+    if (action.kind === 'cancelSticker') {
+      if (this.sticker?.id === action.requestId) this.sticker.controller.abort();
+      return {settings:summary(await this.load())};
+    }
+    if (action.kind === 'generateSticker') {
+      if (this.sticker) throw new Error('已有贴纸正在生成。');
+      const controller = new AbortController();
+      this.sticker = {id:action.requestId,controller};
+      try {
+        const state = await this.load();
+        if (!state.manual.image) throw new Error('请先在「设置 → AI 服务」绑定图像生成提供商。');
+        const stickerImage = await generateSticker(state.manual.image, action.description, controller.signal);
+        return {settings:summary(state), stickerImage};
+      } finally { this.sticker = undefined; }
+    }
     if (action.kind === 'readLogCitation') {
       const logContext = this.commandOutputs.conversation(action.conversationId,action.cwd).context(action.runId,action.line);
       return {settings:summary(await this.load()),logContext};

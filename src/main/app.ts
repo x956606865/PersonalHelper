@@ -877,8 +877,8 @@ if (!app.requestSingleInstanceLock()) {
         if ('approval' in delta) reminder.begin(owner,delta.approval);
         sender.send('ai:sample-text', delta);
       };
-      if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand') return aiSettings.request(request, deliver);
-      const cancel = () => { void aiSettings.request({kind:'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
+      if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver);
+      const cancel = () => { void aiSettings.request({kind:request.kind === 'generateSticker' ? 'cancelSticker' : 'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
       sender.once('destroyed', cancel);
       sender.once('render-process-gone', cancel);
       sender.once('did-navigate', cancel);

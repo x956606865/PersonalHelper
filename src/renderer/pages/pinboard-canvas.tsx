@@ -20,6 +20,7 @@ import { useWallViewport, origin, minScale, maxScale } from './use-wall-viewport
 const creationActions = [
   { kind: 'text', group: 'quick', label: '写便利贴', icon: 'pencil' },
   { kind: 'paste', group: 'quick', label: '钉上剪贴板', icon: 'pin' },
+  { kind: 'generateSticker', group:'quick', label:'生成贴纸', icon:'sticker' },
   { kind: 'sticker', group: 'craft', label: '手账贴纸', icon: 'sticker' },
   { kind: 'backing', group: 'craft', label: '拼贴底纸…', icon: 'grid' },
   { kind: 'washi', group: 'craft', label: '自由胶带…', icon: 'sticker' },
@@ -132,7 +133,7 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
   }
 
   function creationItems(group: typeof creationActions[number]['group'], point: PinPosition) {
-    return creationActions.filter(action => action.group === group).map(action =>
+    return creationActions.filter(action => action.group === group && (action.kind !== 'generateSticker' || api.windowKind === 'main')).map(action =>
       <button type="button" role="menuitem" key={action.kind} disabled={!loaded} onClick={() => {
         setMenu(null); onAdd(action.kind, point);
       }}><Icon name={action.icon} size={14}/>{action.label}</button>);
@@ -142,7 +143,7 @@ export function PinboardCanvas({ wallId, wallName, palette, setPalette, onImport
   return <><header className="wall-toolbar">
     <h1>便利贴墙 <span>(•ᴗ•)</span></h1>
     <div className="wall-toolbar-actions">
-      {creationActions.filter(action => action.group === 'quick').map(action => <button key={action.kind} className="btn btn-xs btn-ghost" type="button"
+      {creationActions.filter(action => action.group === 'quick' && (action.kind !== 'generateSticker' || api.windowKind === 'main')).map(action => <button key={action.kind} className="btn btn-xs btn-ghost" type="button"
         title={action.label} aria-label={action.label} disabled={!loaded} onClick={() => {
           const surface = viewport.current!;
           onAdd(action.kind, { x: (surface.clientWidth / 2 - view.x) / view.scale - 100,

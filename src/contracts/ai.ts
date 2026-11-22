@@ -59,6 +59,8 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
   z.object({ kind: z.literal('saveSearch'), provider: z.enum(searchProviders), key: z.string().trim().min(1) }),
   z.object({ kind: z.literal('disableSearch') }),
+  z.object({kind:z.literal('generateSticker'), requestId:z.uuid(), description:z.string().trim().min(1).max(2000)}),
+  z.object({kind:z.literal('cancelSticker'), requestId:z.uuid()}),
   z.object({ kind:z.literal('bindCapability'), capability:z.enum(['image','decision']),
     provider:z.enum(['OpenAI','Google Gemini','TypeSafe']), model:z.string().trim().min(1), key:z.string().trim() }),
   z.object({ kind:z.enum(['unbindCapability','testCapability']), capability:z.enum(['image','decision']) }),
@@ -75,6 +77,7 @@ export interface LogContext {start:number; lines:string[]}
 export interface Clarification {question:string; options:string[]}
 
 export interface AiReply {
+  stickerImage?: string;
   clarification?:Clarification;
   citations?:LogCitation[];
   logContext?:LogContext;
