@@ -26,7 +26,7 @@ const contents = path.join(fixture, 'Contents');
 const executable = path.join(contents, 'MacOS/reiPanel');
 await writeFile(path.join(contents, 'MacOS/layout-test-launch'), [
   '#!/bin/sh', 'export ZDOTDIR=' + quote(profile), 'echo $$ > ' + quote(pidFile),
-  'exec ' + quote(executable) + ' ' + quote('--core-user-data=' + profile) + ' --remote-debugging-address=127.0.0.1 --remote-debugging-port=0',
+  'exec ' + quote(executable) + ' ' + quote('--core-user-data=' + profile) + ' --use-mock-keychain --remote-debugging-address=127.0.0.1 --remote-debugging-port=0',
 ].join('\n') + '\n', { mode: 0o755 });
 await run('/usr/libexec/PlistBuddy', ['-c', 'Set :CFBundleExecutable layout-test-launch', path.join(contents, 'Info.plist')]);
 await run('/usr/libexec/PlistBuddy', ['-c', 'Set :CFBundleIdentifier dev.reipanel.layout-test.' + path.basename(profile), path.join(contents, 'Info.plist')]);

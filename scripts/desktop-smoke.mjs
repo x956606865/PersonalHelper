@@ -28,6 +28,7 @@ function launch(run) {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(executable, [...(packaged ? [] : ['.']), `--task-smoke=${run}`, `--core-user-data=${userData}`,
+      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
       ...(nativeEnvSelection && run === 1 ? ['--env-native-selection'] : [])],
       { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';

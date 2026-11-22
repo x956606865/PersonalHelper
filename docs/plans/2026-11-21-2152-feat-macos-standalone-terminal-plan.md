@@ -401,7 +401,7 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 
 ### Pi 接入第一步 · 打包版流式生成（2026-11-22）
 
-在 macOS arm64 打包版的「设置 → AI 服务」测试账号连接，从列表选择 `gpt-6.2-sol`。Pi 用本机已绑定的 ChatGPT 套餐向 Responses API 发送内置的 TypeScript 编译报错，界面逐段显示回答。模型指出第 4 行第 7 列的类型不匹配并给出检查步骤。第二次生成收到文本后点「停止生成」，界面保留部分回答并显示已停止。运行入口为 `node scripts/ai-generation-live-smoke.mjs`，会使用已配置的服务发送示例请求。[真实账号生成截图](assets/macos-terminal/pi-chatgpt-sample.png)
+在 macOS arm64 打包版的「设置 → AI 服务」测试账号连接，从列表选择 `gpt-6.2-sol`。Pi 用本机已绑定的 ChatGPT 套餐向 Responses API 发送内置的 TypeScript 编译报错，界面逐段显示回答。模型指出第 4 行第 7 列的类型不匹配并给出检查步骤。第二次生成收到文本后点「停止生成」，界面保留部分回答并显示已停止。真实账号复测入口为 `node scripts/ai-generation-live-smoke.mjs --live`，会使用已配置的服务发送示例请求。[真实账号生成截图](assets/macos-terminal/pi-chatgpt-sample.png)
 
 自定义 API 在本机尚未配置。用隔离配置运行 `node scripts/ai-settings-smoke.mjs --packaged`，通过本地代理验证 Chat Completions 和 Responses 两条路径的请求、流式文本拼接、中途停止及两种凭据的使用。兼容服务端使用固定响应，外部服务商的真实模型仍待验证。[兼容 API 测试截图](assets/macos-terminal/pi-compatible-fixture.png)
 
@@ -415,13 +415,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 
 在问题中要求建议一条用于确认当前目录的命令。点击「填入草稿」后，B 的输入框显示 `pwd`，命令块数和 zsh 的 preexec 记录均未增加。按回车后新增一条 `pwd`，退出码为 0，终端显示 B 的目录。[回车前的 B 窗格](assets/macos-terminal/ask-block-draft.png)
 
-复测使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs`。实测脚本使用临时仓库和临时全局规则，并向打包版已配置的服务发送该构建块。
+复测使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs --live`。实测脚本使用临时仓库和临时全局规则，并向打包版已配置的服务发送该构建块。
 
 ### 打包版日用验收 · 独立的目录信任确认（2026-11-22）
 
 在 A/app 编译失败后切到 B 留下草稿。从旧命令块打开「问这个命令块」，编辑问题并点「发送」。首次向 A/app 提问时才出现独立的「信任此目录？」窗口，显示运行目录和可展开的规则来源，默认焦点在「取消」。分别点取消、按回车和按 Esc，均回到 B 的原草稿和光标，推理请求数保持为零。[提问窗口](assets/macos-terminal/ask-block-compose.png) · [目录信任窗口](assets/macos-terminal/ask-block-confirm.png)
 
-选择「信任并继续」后，应用发送刚才编辑的问题一次。回答引用 A 的编译错误，建议可以填入 B 的草稿。再次对同一块发送新问题，直接收到第二个回答。关闭后草稿仍为 `pwd`，回车前 zsh 执行记录未增加，回车后只新增一次 `pwd`。复测入口为 `node scripts/terminal-ask-block-smoke.mjs`。
+选择「信任并继续」后，应用发送刚才编辑的问题一次。回答引用 A 的编译错误，建议可以填入 B 的草稿。再次对同一块发送新问题，直接收到第二个回答。关闭后草稿仍为 `pwd`，回车前 zsh 执行记录未增加，回车后只新增一次 `pwd`。复测入口为 `node scripts/terminal-ask-block-smoke.mjs --live`。
 
 在 macOS 打包版打开 `ls` 的提问窗口，核对默认问题的文字位置。单行输入框高 44 px，上下内边距各 10 px，左右各 12 px。粘贴中文长问句并换行后，四行文本完整显示，输入框增高到 110 px。继续输入至 200 px 后可在框内滚动，删回单行后恢复 44 px。[单行提问](assets/macos-terminal/ask-block-question-short.png) · [多行提问](assets/macos-terminal/ask-block-question-multiline.png)
 
@@ -439,4 +439,10 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 
 关闭后检查原草稿、焦点和光标位置均与提问前一致。打开 B，显示 B 的命令和初始问题，对话记录为零。快速返回 A，逐条比对两轮问题和回答，与关闭前一致。追问框已聚焦，输入后「发送」可用，仅打开发起的推理请求数为零。[B 的初始提问窗口](assets/macos-terminal/followup-b.png)
 
-从 B 所在窗格填入 A 的建议 `make -n -C <A/app> check`。填回后命令块数量和 zsh 的执行记录均未增加。按回车后只新增这条命令，退出 0。测试使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs`。[回车前的草稿](assets/macos-terminal/followup-draft.png)
+从 B 所在窗格填入 A 的建议 `make -n -C <A/app> check`。填回后命令块数量和 zsh 的执行记录均未增加。按回车后只新增这条命令，退出 0。测试使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs --live`。[回车前的草稿](assets/macos-terminal/followup-draft.png)
+
+### 打包版验收 · 日常 AI 自动化的账号与钥匙串隔离（2026-11-22）
+
+连续运行两轮 `npm run test:ai:packaged`。每轮分别启动一次设置页和一次命令块验收，共四次打包版启动。设置页用模拟 OAuth 账号和 API 密钥验证生成、停止、模型参数及长回答。命令块在空账号列表的新配置里注册本机测试服务，每轮均收到两次带测试凭据的问答请求，并校验了第二次请求里的上一轮回答和本次追问。两轮均通过。测试进程内的凭据替身负责保存和取回测试值，系统钥匙串加解密不在本次验收范围。
+
+从每轮启动前到退出后轮询 macOS 可见窗口，检查授权代理的窗口归属和可用的钥匙串窗口标题。两轮分别采样 102 次和 97 次，均观测到工作台，授权窗口命中均为零，全程无需输入密码。运行真实模型验收需显式指定 `--live`。

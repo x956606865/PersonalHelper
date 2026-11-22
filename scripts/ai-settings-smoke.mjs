@@ -1,3 +1,4 @@
+import { useTestCredentials } from './ai-smoke-credentials.mjs';
 import { blockStreamFixture, verifyBlockControls } from './ai-block-controls-smoke.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -127,7 +128,8 @@ const base = 'http://127.0.0.1:' + fixture.address().port;
 let app;
 try {
   const executablePath = packaged ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`) : electron;
-  app = await _electron.launch({ executablePath, ...(blockControls && {env:{...process.env,ZDOTDIR:profile,PI_CODING_AGENT_DIR:profile}}), args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile] });
+  app = await _electron.launch({ executablePath, ...(blockControls && {env:{...process.env,ZDOTDIR:profile,PI_CODING_AGENT_DIR:profile}}), args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])] });
+  await useTestCredentials(app, profile);
   const page = await app.firstWindow();
   // Use this fixture as the HTTP proxy only in the isolated test session.
   await app.evaluate(async ({ net, session, shell }, base) => {

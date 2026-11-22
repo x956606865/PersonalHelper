@@ -66,7 +66,7 @@ const diagnosticLinks = process.argv.includes('--diagnostic-links');
 // Cursor creates a Unix socket under user-data; keep its absolute path short.
 const portableEditor = diagnosticLinks ? await mkdtemp('/private/tmp/rei-diag-editor-') : undefined;
 const launch = () => _electron.launch({
-  executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
+  executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile, '--use-mock-keychain'],
   env: { ...process.env, ...(diagnosticLinks && { VSCODE_PORTABLE: portableEditor }), ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(editorFixture && { REI_EDITOR_FIXTURE: profile }) },
 });
 let app = await launch();

@@ -1,4 +1,5 @@
-// Opt-in live test. Sends only the generated build fixture and its rules via the configured account.
+import { useTestCredentials } from './ai-smoke-credentials.mjs';
+import { startBlockFixture } from './terminal-ask-block-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -17,11 +18,26 @@ await writeFile(path.join(work,'app.c'),'int main(void) { return MISSING_THEME_A
 await writeFile(path.join(work,'Makefile'),'check:\n\t@/usr/bin/cc -fsyntax-only app.c\n');
 await writeFile(path.join(fixture,'.zshrc'),"PROMPT='%1~ %# '\nrecord_run() { builtin printf '%s\\0' \"$1\" >> \"$ZDOTDIR/runs\"; }\npreexec_functions+=(record_run)\n");
 const runs = async () => (await readFile(path.join(fixture,'runs'),'utf8')).split('\0').filter(Boolean);
+const live = process.argv.includes('--live');
+const verification = 'make -n -C ' + work + ' check';
+const profile = path.join(fixture,'profile');
+const backend = live ? undefined : await startBlockFixture(verification);
+if (!live) {
+  await mkdir(profile);
+  await writeFile(path.join(profile,'navigation.json'), JSON.stringify(['today','terminal']));
+}
 const app = await _electron.launch({executablePath:path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`),
-  args:[],env:{...process.env, ZDOTDIR:fixture, PI_CODING_AGENT_DIR:globalDir}});
+  args:live ? [] : ['--core-user-data=' + profile, '--use-mock-keychain'],env:{...process.env, ZDOTDIR:fixture, PI_CODING_AGENT_DIR:globalDir}});
 try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
+  if (backend) {
+    await useTestCredentials(app, profile);
+    const settings = await page.evaluate(async () => (await window.reiPanel.ai.request({kind:'status'})).settings);
+    assert.deepEqual(settings.accounts, []);
+    assert.equal(settings.provider, undefined);
+    await page.evaluate(provider => window.reiPanel.ai.request(provider), backend.provider);
+  }
   // Inspect the inference body only. Keep credentials and unrelated requests out of the test record.
   await app.evaluate(({net}) => {
     const fetch = net.fetch.bind(net);
@@ -67,7 +83,6 @@ try {
   const trust = page.getByRole('dialog',{name:'信任此目录？'});
   assert.equal(await dialog.locator('.block-ai-command').textContent(),'make check');
   const send = () => dialog.getByRole('button',{name:'发送',exact:true}).click();
-  const verification = 'make -n -C ' + work + ' check';
   const question = '简短列出两种可能的原因，并引用出错的标识符。第二条请分析构建命令是否遗漏了宏定义。如果我追问如何验证这一点，建议用 ' + verification + ' 打印编译参数。';
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
   await dialog.screenshot({path:path.join(output,'question.png'),mask:[dialog.locator('select')]});
@@ -158,10 +173,15 @@ try {
   await editor.press('Enter');
   await pane.getByRole('group',{name:verification,exact:true}).getByLabel('退出 0').waitFor();
   assert.deepEqual(await runs(),[...before,verification]);
+  if (backend) {
+    assert.equal(backend.count(), 2);
+    console.log('Temporary profile:', profile, 'Local fixture requests:', backend.count());
+  }
   console.log('Verified two real failures, two AI turns for A, clean B, restored A, draft/cursor and exactly one explicit verification command.',output);
 } finally {
   const page = app.windows().find(page => !page.isClosed() && page.url().includes('/renderer/index.html'));
   const closing = app.close();
   if (page) await page.getByRole('button',{name:'停止并退出',exact:true}).click({timeout:4000}).catch(() => {});
   await closing;
+  backend?.close();
 }

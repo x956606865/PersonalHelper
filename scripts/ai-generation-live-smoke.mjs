@@ -4,6 +4,10 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
 
+if (!process.argv.includes('--live')) {
+  console.error('Real model validation requires --live. For daily tests use npm run test:ai:packaged.');
+  process.exit(2);
+}
 const output = path.resolve('.cache/ai-generation');
 await mkdir(output, { recursive: true });
 const executablePath = path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`);

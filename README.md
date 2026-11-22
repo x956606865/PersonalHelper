@@ -61,6 +61,8 @@ macOS 的 zsh 窗格会把每条交互命令和它的输出归为一块。点击
 
 在终端中按 ⌘T 新建标签，⌘⇧[ / ⌘⇧] 切换标签，⌘F 搜索当前窗格，查看历史输出时按 ⌘↓ 回到末尾继续输入。终端右上角的「终端设置」可将每个窗格的回滚上限设为 1 万、5 万或 10 万行，默认 5 万行。调低上限会裁掉超出的旧行。⌘W 关闭当前窗格。⌘D 左右分屏，⌘⇧D 上下分屏，⌘⌥ 加方向键切到相邻窗格。⌘+（或 ⌘=）、⌘− 调整终端字号，⌘0 恢复默认 14 px。拖动分隔线可调整窗格大小。在分屏标签中按 ⌘⇧回车可临时最大化当前窗格，再按一次恢复原分屏比例。其他窗格的程序继续运行。退出工作台会结束本次终端会话。开发版终端回归运行 `npm run test:terminal`，macOS 打包后运行 `npm run test:terminal:packaged`。
 
+日常 AI 回归运行 `npm run test:ai:packaged`。设置页和命令块测试各用新的临时配置、测试凭据和本机服务。需要评价真实模型回答时，显式运行 `node scripts/terminal-ask-block-smoke.mjs --live`；需要用真实账号测试设置页的示例生成时，运行 `node scripts/ai-generation-live-smoke.mjs --live`。这两个入口会使用工作台已配置的服务。
+
 实测开发工具为 Node 22.20.0、npm 10.9.3。**用 `npm run setup` 安装**：当前 npm 的普通 `npm ci` 会对 better-sqlite3 13.0.3 误触发原生编译，setup 使用包内预编译文件并显式完成所需工具安装，详见[安装问题记录](docs/engineering/storage-spike.md#4-安装问题与解决方式)。
 
 ```sh

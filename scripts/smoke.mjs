@@ -17,7 +17,7 @@ const userData = await mkdtemp(path.resolve(`.spike-data/${mode}-`));
 
 function launch() {
   return new Promise((resolve, reject) => {
-    const args = [...(packaged ? [] : ['.']), '--spike-smoke', `--spike-user-data=${userData}`];
+    const args = [...(packaged ? [] : ['.']), '--spike-smoke', `--spike-user-data=${userData}`, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])];
     const env = { ...process.env };
     // A parent editor may use Electron's Node mode; tests must launch the actual app.
     delete env.ELECTRON_RUN_AS_NODE;
