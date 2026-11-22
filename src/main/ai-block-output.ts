@@ -25,10 +25,11 @@ export interface OutputLines {
 }
 type Lines = string[] | OutputLines;
 
-export function blockPreview(lines:Lines) {
+export function blockPreview(lines:Lines, observe?:(line:number,text:string) => void) {
   if (!lines.length) return '（此块没有保留的输出）';
   const numbered = (line:string,i:number) => {
     const preview = line.length <= 320 ? line : line.slice(0,160) + '…（省略第 161–' + (line.length-160) + ' 列）…' + line.slice(-160);
+    observe?.(i+1,preview);
     return (i+1) + ': ' + preview;
   };
   const edge = 8;
@@ -44,7 +45,7 @@ function* arrayLines(lines:string[],start:number) {
   for (let i=start; i<lines.length; i++) yield lines[i]!;
 }
 
-export function runBlockOutputTool(lines:Lines,call:ToolCall,reads:string[]): ToolResultMessage {
+export function runBlockOutputTool(lines:Lines,call:ToolCall,reads:string[],observe?:(line:number,text:string) => void): ToolResultMessage {
   let text:string;
   let isError = false;
   try {
@@ -63,7 +64,9 @@ export function runBlockOutputTool(lines:Lines,call:ToolCall,reads:string[]): To
         if (pos < 0) continue;
         if (numbers.length === 12) { next = number; break; }
         numbers.push(number);
-        matches.push(number + ': ' + excerpt(line,Math.max(0,pos-100),420));
+        const snippet = excerpt(line,Math.max(0,pos-100),420);
+        observe?.(number,snippet);
+        matches.push(number + ': ' + snippet);
       }
       text = matches.join('\n') || '当前范围未找到匹配。';
       if (next) text += '\n更多命中，从第 ' + next + ' 行继续。';
@@ -74,7 +77,11 @@ export function runBlockOutputTool(lines:Lines,call:ToolCall,reads:string[]): To
       const {start_line:start,end_line:end,column=1} = args.data;
       if (start > lines.length || end < start) throw Error('保留输出共 ' + lines.length + ' 行，每次可读取连续 1–20 行。');
       const last = Math.min(end,lines.length,start+19);
-      text = lines.slice(start-1,last).map((line,i) => (start+i) + ': ' + excerpt(line,column-1,640)).join('\n');
+      text = lines.slice(start-1,last).map((line,i) => {
+        const snippet = excerpt(line,column-1,640);
+        observe?.(start+i,snippet);
+        return (start+i) + ': ' + snippet;
+      }).join('\n');
       if (last < Math.min(end,lines.length)) text += '\n本次只返回前 20 行，可从第 ' + (last+1) + ' 行继续。';
       reads.push('读取第 ' + start + '–' + last + ' 行');
     }

@@ -48,12 +48,18 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
   z.object({ kind: z.literal('saveSearch'), provider: z.enum(searchProviders), key: z.string().trim().min(1) }),
   z.object({ kind: z.literal('disableSearch') }),
+  z.object({kind:z.literal('readLogCitation'), conversationId:z.uuid(), cwd:z.string().min(1), runId:z.number().int().positive(), line:z.number().int().positive()}),
   z.object({ kind: z.literal('stopCommand'), runId:z.uuid() }),
   z.object({ kind: z.literal('answerToolApproval'), ticket: z.uuid(), allow: z.boolean() }),
 ]);
 export type AiAction = z.infer<typeof aiActionSchema>;
 
+export interface LogCitation {runId:number; command:string; line:number; source?:{file:string;line:number;column?:number}}
+export interface LogContext {start:number; lines:string[]}
+
 export interface AiReply {
+  citations?:LogCitation[];
+  logContext?:LogContext;
   settings: AiSettings;
   message?: string;
   firstSignIn?: boolean;

@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../../contracts/ai';
+import type { AiTurn, LogCitation, OperationStep, ReasoningEffort, WebSearchRecord } from '../../contracts/ai';
 import { useChatGeneration, type ChatRequest } from './use-chat-generation';
 import { chatErrorText } from './chat-models';
 
-export interface ChatTurn extends AiTurn { complete: boolean; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
+export interface ChatTurn extends AiTurn { complete: boolean; logScope?:{conversationId:string;cwd:string}; citations?:LogCitation[]; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
 export interface ChatConversation { id?:string; turns: ChatTurn[]; selection?: ChatSelection }
 
@@ -17,6 +17,9 @@ export function useChatConversation(conversation: ChatConversation) {
     if (action.kind !== 'generateSample') action.conversationId = conversation.id ??= crypto.randomUUID();
     const index = conversation.turns.length;
     let turn: ChatTurn = {question, answer:'', complete:false};
+    if (action.kind === 'draftCommand' || action.kind === 'repairBlock') {
+      turn.logScope = {conversationId:action.conversationId!,cwd:action.kind === 'draftCommand' ? action.cwd : action.block.cwd};
+    }
     conversation.turns.push(turn);
     setStreamingTurn(turn);
     const update = (next: ChatTurn) => {
@@ -27,7 +30,7 @@ export function useChatConversation(conversation: ChatConversation) {
     try {
       const reply = await generate(action, text => update({...turn,answer:turn.answer + text}),
         step => update({...turn,repairLog:[...(turn.repairLog ?? []),step]}));
-      turn = {...turn, complete:true, blockReads:reply.blockReads, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
+      turn = {...turn, complete:true, citations:reply.citations, blockReads:reply.blockReads, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
       conversation.turns[index] = turn;
       return true;
     } catch (error) {

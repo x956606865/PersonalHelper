@@ -75,7 +75,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     const requests = finished?.content.filter(block => block.type === 'toolCall') ?? [];
     if (!requests.length) {
       if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
-      return {accessedPaths:[...accessed], searches, repairLog, blockReads};
+      return {accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]};
     }
     if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
     messages.push(finished);

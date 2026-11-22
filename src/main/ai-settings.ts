@@ -141,6 +141,10 @@ export class AiSettingsHost {
   }
 
   async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
+    if (action.kind === 'readLogCitation') {
+      const logContext = this.commandOutputs.conversation(action.conversationId,action.cwd).context(action.runId,action.line);
+      return {settings:summary(await this.load()),logContext};
+    }
     if (action.kind === 'stopCommand') {
       if (this.runningCommand?.id === action.runId) this.runningCommand.stop();
       return {settings:summary(await this.load())};
@@ -238,7 +242,7 @@ export class AiSettingsHost {
           }
           if (!generating) return { settings: summary(state), ...await testModels(base, key, chat) };
           const signal = action.kind === 'generateSample' ? AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]) : controller!.signal;
-          let evidence: Pick<AiReply, 'accessedPaths' | 'searches' | 'repairLog' | 'blockReads'> = {};
+          let evidence: Pick<AiReply, 'accessedPaths' | 'searches' | 'repairLog' | 'blockReads' | 'citations'> = {};
           try {
             const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');

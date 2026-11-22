@@ -3,7 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 import type { CommandBlock, CommandBlocks } from './terminal-blocks';
 
 import type { DiagnosticLocation } from '../../contracts/terminal';
-import { diagnosticLocations } from './terminal-diagnostic-links';
+import { diagnosticLocations } from '../../contracts/diagnostic-locations';
 
 export function TerminalFilterOutput({ openDiagnostic, term, history, block, keyword, top, rowHeight }: {
   openDiagnostic: (cwd: string, location: DiagnosticLocation) => void;

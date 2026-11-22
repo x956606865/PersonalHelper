@@ -1,3 +1,5 @@
+import type { LogCitation, LogContext } from '../contracts/ai';
+import { diagnosticLocations } from '../contracts/diagnostic-locations';
 import Database from 'better-sqlite3';
 import type { Tool, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 import { blockOutputTools, blockPreview, runBlockOutputTool, type OutputLines } from './ai-block-output';
@@ -34,6 +36,25 @@ export const commandOutputTools:Tool[] = [
 export class CommandOutputs {
   constructor(private db:Database.Database, private owner:string, private cwd:string) {}
 
+  // One CommandOutputs instance per generation. Offer links only to lines actually shown this turn.
+  readonly citations = new Map<string,LogCitation>();
+
+  private observe(runId:number,command:string) {
+    return (line:number,text:string) => {
+      const key = runId + ':' + line;
+      const match = diagnosticLocations(text).next().value;
+      const source = match ? {...match.location,column:match.hasColumn ? match.location.column : undefined} : undefined;
+      if (source || !this.citations.has(key)) this.citations.set(key,{runId,command,line,source});
+    };
+  }
+
+  context(runId:number,line:number):LogContext {
+    const count = this.db.prepare('SELECT lines FROM runs WHERE owner=? AND cwd=? AND id=? AND status IS NOT NULL').pluck().get(this.owner,this.cwd,runId);
+    if (typeof count !== 'number' || line > count) throw new Error('此会话中的日志原文已不可用。');
+    const start = Math.max(1,line-2);
+    return {start,lines:this.lines(runId,count).slice(start-1,Math.min(count,line+2))};
+  }
+
   hasRuns() {
     return !!this.db.prepare('SELECT 1 FROM runs WHERE owner=? AND cwd=? AND status IS NOT NULL LIMIT 1').get(this.owner,this.cwd);
   }
@@ -57,7 +78,7 @@ export class CommandOutputs {
     return {append, finish:(status:string) => {
       if (pending) insert.run(id,++length,pending);
       this.db.prepare('UPDATE runs SET status=?,lines=? WHERE id=?').run(status,length,id);
-      return 'run_id=' + id + '\n' + blockPreview(this.lines(id,length));
+      return 'run_id=' + id + '\n' + blockPreview(this.lines(id,length),this.observe(id,command));
     }, discard:this.db.transaction(() => {
       this.db.prepare('DELETE FROM output WHERE run=?').run(id);
       this.db.prepare('DELETE FROM runs WHERE id=?').run(id);
@@ -77,7 +98,7 @@ export class CommandOutputs {
     const run = this.db.prepare('SELECT lines,command FROM runs WHERE owner=? AND cwd=? AND id=? AND status IS NOT NULL').get(this.owner,this.cwd,id) as {lines:number;command:string} | undefined;
     if (!run) return result('当前对话没有这次运行的输出。',true);
     const log:string[] = [];
-    const reply = runBlockOutputTool(this.lines(id,run.lines),{...call,arguments:args},log);
+    const reply = runBlockOutputTool(this.lines(id,run.lines),{...call,arguments:args},log,this.observe(id,run.command));
     const hit = reply.content[0];
     if (call.name === 'search_command_output' && hit?.type === 'text') {
       const first = /^(\d+): /.exec(hit.text);

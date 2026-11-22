@@ -26,7 +26,7 @@
     "start:spike": "npm run build && node scripts/start.mjs --storage-spike",
     "test:desktop": "npm run build && node scripts/desktop-smoke.mjs",
     "test:desktop:packaged": "node scripts/desktop-smoke.mjs --packaged",
-    "test:ai:packaged": "node scripts/ai-settings-smoke.mjs --packaged --block-controls && node scripts/terminal-ask-block-smoke.mjs && node scripts/ai-web-search-smoke.mjs && node scripts/ai-local-credentials-smoke.mjs && node scripts/terminal-repair-smoke.mjs && node scripts/terminal-command-progress-smoke.mjs",
+    "test:ai:packaged": "node scripts/ai-settings-smoke.mjs --packaged --block-controls && node scripts/terminal-ask-block-smoke.mjs && node scripts/ai-web-search-smoke.mjs && node scripts/ai-local-credentials-smoke.mjs && node scripts/terminal-repair-smoke.mjs && node scripts/terminal-command-progress-smoke.mjs && node scripts/terminal-log-citation-smoke.mjs",
     "test:terminal": "npm run build && node scripts/terminal-smoke.mjs",
     "test:terminal:packaged": "node scripts/terminal-smoke.mjs --packaged",
     "example:organization": "node scripts/organization-example.mjs",
