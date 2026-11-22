@@ -504,3 +504,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 在临时配置中运行 `node scripts/ai-local-credentials-smoke.mjs`。从打包版「设置 → AI 服务」分别填入随机生成的模型和 Tavily 测试 Key，正常退出，再用同一配置启动新进程。本机 HTTP 测试服务依次收到获取模型列表、模型请求、搜索请求和携带搜索结果的第二轮模型请求。服务分别验证了两种 Authorization，最后的回复包含服务本次生成的随机标记。搜索请求在测试进程中定向到本机；没有使用线上账号或额度。
 
 macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Support/reiPanel/ai-credentials.json`，实测权限为 `0600`。验收未启用模拟钥匙串开关，测试在 Electron 凭据 API 入口计数并拦截意外访问。两次启动中，保存、读取和发送请求时的调用次数均为零。关闭搜索、移除模型后，凭据文件中两项均已删除。另用旧版配置和模拟密文验证：打开设置状态不解密，首次使用分别迁移对应 Key，再次请求不再解密，ChatGPT 账号原有凭据保持原值。
+
+### 打包版验收 · 从失败命令块修复并重新构建（2026-11-22）
+
+在 macOS 打包版临时仓库里运行 `make build`，TypeScript 编译器报告 `src/caption.ts` 的函数声明返回 number，实际返回字符串，make 退出 2。切到另一目录，留下 `printf DRAFT`，再从旧块菜单选择「修复此命令块」。信任提示、补丁和命令授权均指向失败块的原工作目录。
+
+本机模拟模型从真实诊断提取路径，调用项目读取工具，再根据本次随机生成的源码提出整行替换。第一次拒绝后对比文件原始内容完全相同。再次审阅时从外部改动文件，已经显示的旧补丁失效；重新按最新内容准备并批准后只改动目标行，外部添加的注释保留。[审阅补丁](assets/macos-terminal/repair-patch.png)
+
+拒绝运行后没有新的构建记录和产物。另行同意后，工作台在原目录启动独立进程运行 `make build`，得到退出 0，使用 Node 加载生成的 JavaScript 并调用函数，返回值与本次随机生成的数字相同。关闭对话后原窗格草稿仍在。模型服务和凭据使用隔离测试配置，文件写入、终端、编译器、退出状态和产物均使用实际结果。[重新构建授权](assets/macos-terminal/repair-command.png) · [最终修复记录](assets/macos-terminal/repair-success.png)
+
+复测入口为 `node scripts/terminal-repair-smoke.mjs`。完整 `npm run test:ai:packaged` 与 `npm run typecheck` 均通过。

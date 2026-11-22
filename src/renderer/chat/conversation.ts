@@ -3,7 +3,7 @@ import type { AiTurn, ReasoningEffort, WebSearchRecord } from '../../contracts/a
 import { useChatGeneration, type ChatRequest } from './use-chat-generation';
 import { chatErrorText } from './chat-models';
 
-export interface ChatTurn extends AiTurn { complete: boolean; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
+export interface ChatTurn extends AiTurn { complete: boolean; repairLog?: string[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
 export interface ChatConversation { turns: ChatTurn[]; selection?: ChatSelection }
 
@@ -18,13 +18,15 @@ export function useChatConversation(conversation: ChatConversation) {
     let turn: ChatTurn = {question, answer:'', complete:false};
     conversation.turns.push(turn);
     setStreamingTurn(turn);
+    const update = (next: ChatTurn) => {
+      turn = next;
+      conversation.turns[index] = turn;
+      setStreamingTurn(turn);
+    };
     try {
-      const reply = await generate(action, text => {
-        turn = {...turn, answer: turn.answer + text};
-        conversation.turns[index] = turn;
-        setStreamingTurn(turn);
-      });
-      turn = {...turn, complete:true, accessedPaths:reply.accessedPaths, searches:reply.searches};
+      const reply = await generate(action, text => update({...turn,answer:turn.answer + text}),
+        step => update({...turn,repairLog:[...(turn.repairLog ?? []),step]}));
+      turn = {...turn, complete:true, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
       conversation.turns[index] = turn;
       return true;
     } catch (error) {

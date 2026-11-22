@@ -4,8 +4,7 @@ import path from 'node:path';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
 import { reasoningEfforts, searchProviders, type AiModelChoice } from '../contracts/ai';
-import type { ConfirmSearch } from './ai-web-search';
-import type { AiAction, AiReply, AiSettings, AiDelta } from '../contracts/ai';
+import type { AiAction, AiReply, AiSettings, AiDelta, ConfirmTool } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
 import { streamGeneration } from './ai-generation';
@@ -78,8 +77,8 @@ export class AiSettingsHost {
   private busy = false;
   private approval?: {ticket: string; finish: (allow: boolean) => void};
 
-  private confirmSearch(requestId: string, notify: (delta: AiDelta) => void): ConfirmSearch {
-    return (provider, query, signal) => new Promise(resolve => {
+  private confirmTool(requestId: string, notify: (delta: AiDelta) => void): ConfirmTool {
+    return (details, signal) => new Promise(resolve => {
       signal.throwIfAborted();
       const ticket = randomUUID();
       const finish = (allow: boolean) => {
@@ -90,7 +89,7 @@ export class AiSettingsHost {
       const cancel = () => finish(false);
       this.approval = {ticket, finish};
       signal.addEventListener('abort', cancel, {once:true});
-      notify({requestId, approval:{ticket, provider, query}});
+      notify({requestId, approval:{ticket, ...details}});
     });
   }
 
@@ -139,8 +138,8 @@ export class AiSettingsHost {
   }
 
   async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
-    if (action.kind === 'answerSearchApproval') {
-      if (this.approval?.ticket !== action.ticket) throw new Error('本次搜索授权已结束。');
+    if (action.kind === 'answerToolApproval') {
+      if (this.approval?.ticket !== action.ticket) throw new Error('本次授权已结束。');
       this.approval.finish(action.allow);
       return {settings:summary(await this.load())};
     }
@@ -155,7 +154,7 @@ export class AiSettingsHost {
     this.busy = true;
     const login = action.kind === 'signIn' ? new AbortController() : undefined;
     this.login = login;
-    const generating = action.kind === 'generateSample' || action.kind === 'askBlock' || action.kind === 'draftCommand';
+    const generating = action.kind === 'generateSample' || action.kind === 'askBlock' || action.kind === 'repairBlock' || action.kind === 'draftCommand';
     const controller = generating ? new AbortController() : undefined;
     if (generating && controller) this.sample = { id: action.requestId, controller };
     try {
@@ -201,16 +200,17 @@ export class AiSettingsHost {
           break;
         }
         case 'draftCommand':
+        case 'repairBlock':
         case 'askBlock':
         case 'generateSample':
         case 'testProvider':
         case 'testChat': {
           let prompt;
-          if (action.kind === 'draftCommand' || action.kind === 'askBlock') {
+          if (action.kind === 'draftCommand' || action.kind === 'askBlock' || action.kind === 'repairBlock') {
             const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
             const directory = await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
             prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history)
-              : await blockPrompt(directory, action.block, action.question, action.history);
+              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock');
           }
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;
@@ -231,18 +231,22 @@ export class AiSettingsHost {
           }
           if (!generating) return { settings: summary(state), ...await testModels(base, key, chat) };
           const signal = action.kind === 'generateSample' ? AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]) : controller!.signal;
-          let evidence: Pick<AiReply, 'accessedPaths' | 'searches'> = {};
+          let evidence: Pick<AiReply, 'accessedPaths' | 'searches' | 'repairLog'> = {};
           try {
             const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
+            const confirm = this.confirmTool(action.requestId,onText);
+            const repair = action.kind === 'repairBlock' && prompt ? {
+              command:action.block.command, confirm, report:(repairStep: string) => onText({requestId:action.requestId, repairStep}),
+            } : undefined;
             const saved = manual.search;
             const search = saved && prompt && {provider:saved.provider, key:async () => {
               const value = await this.manualKey(state,saved);
               if (!value) throw new Error('请在 AI 服务设置中填写搜索密钥。');
               return value;
-            }, confirm:this.confirmSearch(action.requestId,onText)};
-            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, search);
+            }, confirm};
+            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, search, repair);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';

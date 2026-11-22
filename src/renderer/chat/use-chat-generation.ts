@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AiAction, SearchApproval } from '../../contracts/ai';
+import type { AiAction, ToolApproval } from '../../contracts/ai';
 import { api } from '../lib/bridge';
 
 type GenerationAction = Exclude<Extract<AiAction, {requestId: string}>, {kind: 'cancelSample' | 'cancelGeneration'}>;
@@ -9,11 +9,11 @@ export type ChatRequest = WithoutId<GenerationAction>;
 // A mounted consumer owns its active request, its deltas and its cancellation.
 export function useChatGeneration() {
   const active = useRef<{id: string; unsubscribe: () => void}>(undefined);
-  const [approval, setApproval] = useState<SearchApproval>();
+  const [approval, setApproval] = useState<ToolApproval>();
   async function answerApproval(allow: boolean) {
     if (!approval) return;
     const {ticket} = approval;
-    await api.ai.request({kind:'answerSearchApproval', ticket, allow});
+    await api.ai.request({kind:'answerToolApproval', ticket, allow});
     setApproval(current => current?.ticket === ticket ? undefined : current);
   }
   function stop() {
@@ -25,12 +25,13 @@ export function useChatGeneration() {
     active.current = undefined;
   }, []);
 
-  async function generate(action: ChatRequest, receive: (text: string) => void) {
+  async function generate(action: ChatRequest, receive: (text: string) => void, onStep?: (step: string) => void) {
     if (active.current) throw new Error('正在生成回答。');
     const id = crypto.randomUUID();
     const unsubscribe = api.ai.onText(delta => {
       if (delta.requestId !== id) return;
       if ('approval' in delta) setApproval(delta.approval);
+      else if ('repairStep' in delta) onStep?.(delta.repairStep);
       else receive(delta.text);
     });
     active.current = {id, unsubscribe};

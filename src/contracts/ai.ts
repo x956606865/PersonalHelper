@@ -38,6 +38,7 @@ const generation = {history:z.array(turnSchema).optional(), requestId:z.uuid(), 
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), cwd: z.string().min(1) }),
+  z.object({ kind: z.literal('repairBlock'), ...generation, block: blockSchema.extend({status:z.number().int().refine(code => code !== 0)}) }),
   z.object({ kind: z.literal('askBlock'), ...generation, block: blockSchema }),
   z.object({ kind: z.literal('draftCommand'), ...generation, cwd: z.string().min(1) }),
   z.object({ kind: z.literal('generateSample'), requestId: z.uuid(), model: z.string().trim().min(1), clientId: clientId.optional() }),
@@ -47,7 +48,7 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
   z.object({ kind: z.literal('saveSearch'), provider: z.enum(searchProviders), key: z.string().trim().min(1) }),
   z.object({ kind: z.literal('disableSearch') }),
-  z.object({ kind: z.literal('answerSearchApproval'), ticket: z.uuid(), allow: z.boolean() }),
+  z.object({ kind: z.literal('answerToolApproval'), ticket: z.uuid(), allow: z.boolean() }),
 ]);
 export type AiAction = z.infer<typeof aiActionSchema>;
 
@@ -57,12 +58,18 @@ export interface AiReply {
   firstSignIn?: boolean;
   models?: string[];
   modelChoices?: AiModelChoice[];
+  repairLog?: string[];
   accessedPaths?: string[];
   searches?: WebSearchRecord[];
   directory?: BlockDirectory;
 }
-export interface SearchApproval { ticket: string; provider: SearchProvider; query: string }
-export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: SearchApproval };
+export type ApprovalDetails =
+  | {kind:'search'; provider:SearchProvider; query:string}
+  | {kind:'patch'; cwd:string; path:string; diff:string}
+  | {kind:'command'; cwd:string; command:string};
+export type ToolApproval = ApprovalDetails & {ticket:string};
+export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<boolean>;
+export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: string };
 export interface AiClient {
   request(action: AiAction): Promise<AiReply>;
   onText(listener: (delta: AiDelta) => void): () => void;

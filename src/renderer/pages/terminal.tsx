@@ -373,7 +373,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     })}
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
-    {visible && asking && <TerminalAiDialog target={asking} close={closeQuestion}/>}
+    {asking && (visible || asking.kind === 'repair') && <TerminalAiDialog visible={visible} target={asking} close={closeQuestion}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

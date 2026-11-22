@@ -70,6 +70,7 @@ export interface CommandBlock {
   end?: IMarker;
   status?: number;
   conversation?: ChatConversation;
+  repairConversation?: ChatConversation;
   folded?: Row[];
   cleared?: boolean;
 }

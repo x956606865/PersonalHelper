@@ -322,8 +322,8 @@ export function TerminalPane({ openAi, saveCommand, completed, jump, pane, rect,
     <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? fillDraft : undefined}
-      onAsk={docked ? (block, conversation) => openAi({
-        kind:'block', block, conversation, fill:fillDraft, remember, destination:prompt?.directory,
+      onAsk={docked ? (kind, block, conversation) => openAi({
+        kind, block, conversation, fill:fillDraft, remember, destination:prompt?.directory,
       }) : undefined}
       composer={docked && <TerminalCommandEditor editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         draftCommand={async () => {

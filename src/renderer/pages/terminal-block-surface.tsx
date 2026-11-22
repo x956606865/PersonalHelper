@@ -19,7 +19,7 @@ interface Props {
   normal: boolean;
   scope?: number;
   onSearch: (block: CommandBlock) => void;
-  onAsk?: (block: AiBlock, conversation: ChatConversation) => void;
+  onAsk?: (kind:'block' | 'repair', block: AiBlock, conversation: ChatConversation) => void;
   onReedit?: (command: string) => void;
   closeSearch: () => void;
   searchBar: ReactNode;
@@ -128,6 +128,14 @@ export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, 
     closeMenu();
   };
   const actions = menu?.block;
+  const ask = (kind: 'block' | 'repair') => {
+    if (!actions?.cwd || actions.status === undefined || !history) return;
+    const text = history.output(actions);
+    const output = text.length > 16000 ? text.slice(0,8000) + '\n[…中间输出已截取…]\n' + text.slice(-8000) : text;
+    const conversation = kind === 'repair' ? actions.repairConversation ??= {turns:[]} : actions.conversation ??= {turns:[]};
+    closeMenu(); select(undefined);
+    onAsk?.(kind,{command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : output},conversation);
+  };
   const closeFilter = () => { setFilter(undefined); select(undefined); focusEntry(); };
   const openFilter = (block: CommandBlock) => {
     if (scope !== undefined) closeSearch();
@@ -298,13 +306,10 @@ export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, 
       }}>
       <button role="menuitem" aria-keyshortcuts="Meta+I" disabled={!onReedit || !actions.command} onClick={() => reedit(actions)}>
         <Icon name="pencil"/>重新编辑<kbd aria-hidden="true">⌘I</kbd></button>
-      <button role="menuitem" disabled={!onAsk || !actions.cwd || actions.status === undefined} onClick={() => {
-        if (!actions.cwd || actions.status === undefined || !history) return;
-        const text = history.output(actions);
-        const output = text.length > 16000 ? text.slice(0, 8000) + '\n[…中间输出已截取…]\n' + text.slice(-8000) : text;
-        closeMenu(); select(undefined);
-        onAsk?.({command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : output}, actions.conversation ??= {turns:[]});
-      }}><Icon name="terminal"/>问这个命令块</button>
+      <button role="menuitem" disabled={!onAsk || !actions.cwd || actions.status === undefined} onClick={() => ask('block')}>
+        <Icon name="terminal"/>问这个命令块</button>
+      {!!actions.status && <button role="menuitem" disabled={!onAsk || !actions.cwd} onClick={() => ask('repair')}>
+        <Icon name="pencil"/>修复此命令块</button>}
       <button role="menuitem" onClick={() => { closeMenu(); saveCommand(actions.command); }}>
         <Icon name="book"/>存为常用命令</button>
       <button role="menuitem" onClick={() => copy(actions.command)}><Icon name="terminal"/>复制命令</button>

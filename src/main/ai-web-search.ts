@@ -1,7 +1,7 @@
 import { net } from 'electron';
 import type { Tool, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 import { z } from 'zod';
-import type { SearchProvider, WebSearchRecord } from '../contracts/ai';
+import type { ConfirmTool, SearchProvider, WebSearchRecord } from '../contracts/ai';
 
 export const webSearchTool: Tool = {
   name: 'web_search',
@@ -10,8 +10,7 @@ export const webSearchTool: Tool = {
     required:['query','containsPrivateData'], additionalProperties:false},
 };
 
-export type ConfirmSearch = (provider: SearchProvider, query: string, signal: AbortSignal) => Promise<boolean>;
-export interface SearchConnection { provider: SearchProvider; key: () => Promise<string>; confirm: ConfirmSearch }
+export interface SearchConnection { provider: SearchProvider; key: () => Promise<string>; confirm: ConfirmTool }
 
 // Match code and local paths actually present in the model's project context.
 // Public search terms, including unfamiliar names and non-English text, pass through.
@@ -35,7 +34,7 @@ export async function runWebSearch(connection: SearchConnection, call: ToolCall,
   const record: WebSearchRecord = {provider,query,sources:[]};
   records.push(record);
   try {
-    if ((containsPrivateData || quotesProjectData(query,projectContext)) && !await connection.confirm(provider,query,signal))
+    if ((containsPrivateData || quotesProjectData(query,projectContext)) && !await connection.confirm({kind:'search',provider,query},signal))
       throw new Error('用户未允许发送这条搜索词。请使用已有资料继续。');
     signal.throwIfAborted();
     const tavily = provider === 'Tavily';

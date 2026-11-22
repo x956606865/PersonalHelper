@@ -859,7 +859,7 @@ if (!app.requestSingleInstanceLock()) {
       const deliver = (delta: import('../contracts/ai').AiDelta) => {
         if (!sender.isDestroyed()) sender.send('ai:sample-text', delta);
       };
-      if (request.kind !== 'askBlock' && request.kind !== 'draftCommand') return aiSettings.request(request, deliver);
+      if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand') return aiSettings.request(request, deliver);
       const cancel = () => { void aiSettings.request({kind:'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
       sender.once('destroyed', cancel);
       sender.once('render-process-gone', cancel);

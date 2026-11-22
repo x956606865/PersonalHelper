@@ -15,7 +15,7 @@ export type TerminalAiTarget = {
   destination?: string;
   fill: (command: string) => void;
   remember: (selection: ChatSelection) => void;
-} & ({kind:'block'; block:AiBlock} | {kind:'draft'; cwd:string});
+} & ({kind:'block' | 'repair'; block:AiBlock} | {kind:'draft'; cwd:string});
 
 function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, close}: {
   turn: ChatTurn; streaming: boolean; waitingForApproval: boolean; editable: boolean; target: TerminalAiTarget; close: () => void;
@@ -38,13 +38,14 @@ function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, 
   return <ChatTurnMessage turn={turn} streaming={streaming} waitingForApproval={waitingForApproval} renderCodeBlock={renderCodeBlock}/>;
 }
 
-export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; close: () => void }) {
+export function TerminalAiDialog({ target, close, visible }: { target: TerminalAiTarget; visible:boolean; close: () => void }) {
+  const repairing = target.kind === 'repair';
   const drafting = target.kind === 'draft';
   const cwd = drafting ? target.cwd : target.block.cwd;
   const [directory, setDirectory] = useState<BlockDirectory>();
   const { conversation } = target;
   const { turns } = conversation;
-  const [question, setQuestion] = useState(turns.length || drafting ? '' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
+  const [question, setQuestion] = useState(turns.length || drafting ? '' : repairing ? '定位失败原因，修复后重新构建验证。' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
   const {respond, streamingTurn, approval, answerApproval} = useChatConversation(conversation);
   const questionField = useRef<HTMLTextAreaElement>(null);
@@ -77,7 +78,7 @@ export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; 
       const trustedCwd = reply.directory.cwd;
       const completed = await respond(options.question, history => drafting
         ? {kind:'draftCommand', ...options, cwd:trustedCwd, history}
-        : {kind:'askBlock', ...options, block:{...target.block, cwd:trustedCwd}, history});
+        : {kind:repairing ? 'repairBlock' : 'askBlock', ...options, block:{...target.block, cwd:trustedCwd}, history});
       if (!sending.current) return;
       if (!completed) { setPhase('question'); return; }
       setQuestion(''); setPhase('done');
@@ -89,6 +90,7 @@ export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; 
       sending.current = false;
     }
   };
+  if (!visible) return null;
   const rules = directory && <details><summary>上下文规则（{directory.rules.length}）</summary>
     {directory.rules.map(file => <code key={file}>{file}</code>)}</details>;
   if (phase === 'trust' && directory) return <Dialog key="trust" title="信任此目录？" onClose={close} footer={<>
@@ -107,25 +109,37 @@ export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; 
   const controls = <ChatModelFields catalog={catalog}/>;
   const field = <ChatComposer inputRef={questionField} label={fieldLabel} value={question} onChange={setQuestion}
     placeholder={replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
-    enabled={editable && !!selectedModel} sendLabel={drafting && !replying ? '生成草稿' : '发送'} onSend={() => void ask()}/>;
-  return <Dialog key="question" title={drafting ? '起草命令' : '问这个命令块'} onClose={close} wide
+    enabled={editable && !!selectedModel} sendLabel={drafting && !replying ? '生成草稿' : repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;
+  return <Dialog key="question" title={drafting ? '起草命令' : repairing ? '修复此命令块' : '问这个命令块'} onClose={close} wide
     closeLabel={phase === 'done' ? '关闭' : phase === 'loading' ? '停止并关闭' : '取消'}>
     <ChatTranscript turns={turns} className={'block-ai-content' + (replying ? ' block-ai-response' : '')}>
       <div className="ai-source">
-        {target.kind === 'block' && <div><Icon name="terminal" size={16}/><code className="block-ai-command">{target.block.command}</code></div>}
+        {!drafting && <div><Icon name="terminal" size={16}/><code className="block-ai-command">{target.block.command}</code></div>}
         <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
-      {!replying && <><p>AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。</p>{controls}{field}</>}
+      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。改文件前会展示差异，重新运行命令也需你同意。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!approval && streamingTurn === turn} editable={editable} target={target} close={close}/>)}
     </ChatTranscript>
-    {approval && <section className="chat-search-approval" aria-label="搜索授权" key={approval.ticket}>
-      <h3><Icon name="search" size={16}/>允许将项目内容发给 {approval.provider} 搜索？</h3>
-      <code dir="auto">{approval.query}</code>
-      <div>
-        <button autoFocus type="button" className="btn btn-secondary" onClick={() => void answerApproval(false).catch(e => setError(chatErrorText(e)))}>跳过搜索</button>
-        <button type="button" className="btn btn-primary" onClick={() => void answerApproval(true).catch(e => setError(chatErrorText(e)))}>允许这一次</button>
+    {approval && <section className="chat-search-approval" aria-label={approval.kind === 'search' ? '搜索授权' : '修复授权'} key={approval.ticket}>
+      {approval.kind === 'search' ? <>
+        <h3><Icon name="search" size={16}/>允许将项目内容发给 {approval.provider} 搜索？</h3>
+        <code dir="auto">{approval.query}</code>
+      </> : <>
+        <h3><Icon name={approval.kind === 'patch' ? 'pencil' : 'terminal'} size={16}/>
+          {approval.kind === 'patch' ? '审阅文件改动' : '重新运行原命令'}</h3>
+        <span className="repair-location">{approval.cwd}</span>
+        {approval.kind === 'patch' ? <div className="repair-patch"><strong>{approval.path}</strong>
+          <pre aria-label="补丁差异">{approval.diff.split('\n').map((line,i) =>
+            <span key={i} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''}>{line}{'\n'}</span>)}</pre>
+        </div> : <code>{approval.command}</code>}
+      </>}
+      <div className="approval-buttons">
+        <button autoFocus type="button" className="btn btn-secondary" onClick={() => void answerApproval(false).catch(e => setError(chatErrorText(e)))}>
+          {approval.kind === 'search' ? '跳过搜索' : '拒绝'}</button>
+        <button type="button" className="btn btn-primary" onClick={() => void answerApproval(true).catch(e => setError(chatErrorText(e)))}>
+          {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>
       </div>
     </section>}
     {replying && editable && <div className="block-ai-content block-ai-followup">
