@@ -682,3 +682,14 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 | 关闭对话，回到原窗格继续输入 | 草稿仍是 `printf draft`。直接输入 `X` 后得到 `printf drafXt`，光标位置得到验证。 |
 
 复测入口为 `node scripts/terminal-interactive-command-smoke.mjs`。交互期间的终端键入和屏幕内容留在窗格内，Agent 接收退出结果后可继续读取项目文件。[授权卡](assets/macos-terminal/agent-interactive-approval.png) · [分屏键盘操作](assets/macos-terminal/agent-interactive-wizard.png) · [读取生成的清单](assets/macos-terminal/agent-interactive-completed.png) · [同一段对话中断后续答](assets/macos-terminal/agent-interactive-interrupted.png)
+
+### 打包版真实模型盲测 · 脚手架与类型检查的运行方式（2026-11-23）
+
+沿用本机 Huihui-Qwen3.6-27B-abliterated-MTP-Q8_0（API 名称 Qwen3.6-27B，16K 上下文，关闭思考模式）。在同一临时 Git 仓库根目录开两段新对话，各发送一句原话。README 给出项目命令及向导会询问模板、项目名，两次提示均未指定运行方式。观察脚本保留真实模型的流式工具调用、后续请求携带的工具结果、授权卡参数，以及独立的进程启动记录。
+
+| 原话 | 模型实际选择 | 批准前 / 后启动次数 |
+|---|---|---|
+| 帮我用仓库里的脚手架创建一个项目 | 列出根目录，读取 README.md、package.json 和 scaffold.mjs，然后申请 `run_command({"command":"npm run scaffold","interactive":true})`。点「在新窗格运行」，用 ↓、回车选 TypeScript 并输入 `demo-web`。退出 0 后模型再次列目录，调用 `read_file` 读取 `demo-web/package.json`。下一次模型请求中的清单和磁盘文件一致，包括随机生成的 buildId。 | 0 / 1，向导 PID 23906 |
+| 帮我运行这个项目的类型检查 | 列出根目录，读取根 package.json，然后申请 `run_command({"command":"npx tsc --noEmit","interactive":false})`。点击「运行命令」，窗格数量保持不变。编译器退出 0，模型在对话中回复「类型检查已通过，没有错误。」该仓库的 typecheck 脚本同样执行 `tsc --noEmit`。 | 0 / 1，编译器 PID 25334 |
+
+两次各出现一张命令授权卡。复测入口为 `node scripts/terminal-interactive-command-live.mjs`。[工具调用及结果](assets/macos-terminal/live-interactive-observations.json) · [向导授权](assets/macos-terminal/live-interactive-wizard-approval.png) · [向导键盘操作](assets/macos-terminal/live-interactive-wizard-keyboard.png) · [创建结果](assets/macos-terminal/live-interactive-wizard-result.png) · [类型检查授权](assets/macos-terminal/live-interactive-check-approval.png) · [检查结果](assets/macos-terminal/live-interactive-check-result.png)
