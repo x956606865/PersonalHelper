@@ -312,7 +312,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
         document.execCommand('insertText', false, command);
       } : undefined}
       composer={docked && <TerminalCommandEditor term={emulator.current!} input={editor}
-        ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'}
+        ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'} branch={prompt?.branch}
         fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
       normal={!alternate} enabled={active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">

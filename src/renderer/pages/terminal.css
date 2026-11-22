@@ -186,6 +186,7 @@
 .entry-directory, .entry-line, .entry-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .entry-directory { color: var(--muted-foreground); font: 11px/16px Menlo, monospace; margin-bottom: 5px; }
 .entry-directory span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.entry-directory .entry-branch { direction: ltr; }
 .entry-directory svg, .entry-line > svg { flex: none; }
 .entry-line { align-items: flex-start; }
 .entry-line > svg { margin-top: 3px; color: var(--primary); }

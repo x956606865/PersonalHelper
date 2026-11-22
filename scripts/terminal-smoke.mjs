@@ -6,6 +6,7 @@ import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyEditorArrows } from './terminal-arrows-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyPaneMaximize } from './terminal-maximize-smoke.mjs';
+import { verifyPromptBranch } from './terminal-branch-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalNotifications } from './terminal-notifications-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
@@ -207,6 +208,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (process.argv.includes('--git-branch')) await verifyPromptBranch(page, profile);
   else if (process.argv.includes('--maximize')) await verifyPaneMaximize(page, profile);
   else if (process.argv.includes('--notifications')) await verifyTerminalNotifications(app, page, profile);
   else if (keywordHistory) await verifyKeywordHistory(page, profile);

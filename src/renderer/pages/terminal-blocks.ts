@@ -75,7 +75,7 @@ export interface CommandBlock {
 export class CommandBlocks {
   readonly items: CommandBlock[] = [];
   starting = false;
-  prompt?: { marker: IMarker; directory: string; lastLine?: IMarker };
+  prompt?: { marker: IMarker; directory: string; branch?: string; lastLine?: IMarker };
   private commandCwd?: string;
   private running?: CommandBlock;
   private number = 0;
@@ -106,6 +106,9 @@ export class CommandBlocks {
         this.prompt?.lastLine?.dispose();
         const marker = term.registerMarker();
         this.prompt = marker ? { marker, directory: data.slice(2) } : undefined;
+        changed();
+      } else if (data.startsWith('G;') && this.prompt) {
+        this.prompt.branch = data.slice(2);
         changed();
       } else if (data.startsWith('C;') || data.startsWith('C64;')) {
         this.commandCwd = data.startsWith('C;') ? data.slice(2) : decodeFrame(data.slice(4));

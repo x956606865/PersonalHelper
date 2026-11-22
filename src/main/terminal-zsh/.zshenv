@@ -43,6 +43,10 @@ if [[ -o interactive ]]; then
     fi
     local _rei_dir=${(%):-%~}
     builtin printf '\033]9271;P;%s\007' "${(V)_rei_dir}"
+    local _rei_ref
+    if _rei_ref=$(command git symbolic-ref --quiet HEAD 2>/dev/null) && [[ $_rei_ref == refs/heads/* ]]; then
+      builtin printf '\033]9271;G;%s\007' "${_rei_ref#refs/heads/}"
+    fi
   }
   # Complete against this shell's functions, aliases and working directory.
   _reipanel_match_word() {

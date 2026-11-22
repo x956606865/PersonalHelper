@@ -342,3 +342,9 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 复测使用 `npm run test:terminal:packaged -- --keyword-history` 及同一命令加 `--user-zsh`。现有的 `--editor-shell-keys --user-zsh` 同时核对已保存的历史、空结果、Esc 恢复选区和鼠标填入。
 
 复测历史搜索中的 Tab 焦点。旧打包版按 Tab 后，键盘焦点离开搜索框，落入底部编辑器并关闭搜索。新版在两条结果间连按 Tab 可从第一项选到第二项再回到第一项，⇧Tab 可向前循环。每次按键后都核对了搜索框仍持有焦点。继续输入 `api` 筛到一条记录，再追加 `xyz` 得到空列表；两种情况下按 Tab 均能继续搜索。最后按 Esc 恢复了原草稿和光标。
+
+### 打包版日用验收 · 编辑器旁的 Git 分支（2026-11-22）
+
+在 macOS arm64 打包版中打开同一临时仓库的两个 worktree。左窗格显示 `main`，右窗格进入另一个 worktree 后显示 `test-base`。在右侧输入 `git switch feat-api-tests`，执行前仍显示 `test-base`，回车成功后更新为 `feat-api-tests`。随后执行 `git switch missing-branch`，退出码为 128，右侧保留 `feat-api-tests`，左侧仍为 `main`。分别用 Git 读取两个 worktree 的当前分支，结果与界面一致。[切换失败后的两个窗格](assets/macos-terminal/prompt-git-branch.png)
+
+右侧 `cd ..` 离开仓库后，分支提示消失，左侧继续显示 `main`。重新进入右侧 worktree 后，再次显示 `feat-api-tests`。复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --git-branch`。

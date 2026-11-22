@@ -5,10 +5,11 @@ import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { Icon } from '../components/icon';
 
-export function TerminalCommandEditor({ term, input, directory, fontFamily, fontSize, submit, transfer, ready }: {
+export function TerminalCommandEditor({ term, input, directory, branch, fontFamily, fontSize, submit, transfer, ready }: {
   term: Terminal;
   input: RefObject<HTMLTextAreaElement | null>;
   directory: string;
+  branch?: string;
   fontFamily: string;
   fontSize: number;
   submit: (text: string) => void;
@@ -111,8 +112,10 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
       </div>
     </div>}
     <div className="terminal-command-editor" onClick={() => input.current?.focus()}>
-      <div className="entry-directory" title={directory}>
-        <Icon name="folder" size={14}/><span>{queued !== undefined ? '等待 zsh 就绪后执行…' : directory}</span>{completion.notice && <output>{completion.notice}</output>}
+      <div className="entry-directory">
+        <Icon name="folder" size={14}/><span title={directory}>{queued !== undefined ? '等待 zsh 就绪后执行…' : directory}</span>
+        {branch && <><Icon name="branch" size={14}/><span className="entry-branch" title={'Git 分支 · ' + branch}>{branch}</span></>}
+        {completion.notice && <output>{completion.notice}</output>}
       </div>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
