@@ -30,7 +30,8 @@ try {
       if (String(input).endsWith('/responses') || String(input).endsWith('/chat/completions')) {
         const body = String(init?.body ?? '');
         globalThis.blockProbe.push({rules:['GLOBAL','REPO','LOCAL','OTHER'].map(tag => body.indexOf('RULE_' + tag)),
-          error:body.includes('MISSING_THEME_A'),draft:body.includes('UNSENT_DRAFT_B')});
+          roles:(JSON.parse(body).input ?? JSON.parse(body).messages).map(message => message.role),
+          history:body.includes('第二个原因'), other:body.includes('missing-B.log'), error:body.includes('MISSING_THEME_A'),draft:body.includes('UNSENT_DRAFT_B')});
       }
       return fetch(input,init);
     };
@@ -47,6 +48,7 @@ try {
   await run('cd ' + work,0);
   await run('make check',2);
   await run('cd ' + b,0);
+  await run('cat missing-B.log',1);
   const draft = 'printf UNSENT_DRAFT_B';
   await editor.fill(draft);
   await editor.press('ArrowLeft');
@@ -54,8 +56,10 @@ try {
   const start = await position();
   const before = await runs();
   const blockCount = await pane.locator('.command-frame').count();
-  const ask = async () => {
-    await editor.press('Meta+ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
+  const ask = async (block = 'A') => {
+    await editor.press('Meta+ArrowUp');
+    if (block === 'A') { await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); }
+    await page.keyboard.press('Enter');
     await pane.getByRole('menuitem',{name:'问这个命令块'}).click();
     return page.getByRole('dialog',{name:'问这个命令块'});
   };
@@ -63,7 +67,8 @@ try {
   const trust = page.getByRole('dialog',{name:'信任此目录？'});
   assert.equal(await dialog.locator('.block-ai-command').textContent(),'make check');
   const send = () => dialog.getByRole('button',{name:'发送',exact:true}).click();
-  const question = '为什么失败？引用编译器指出的未声明标识符。在回答末尾给出一条建议命令，供我在当前窗格确认目录，只用 pwd。';
+  const verification = 'make -n -C ' + work + ' check';
+  const question = '简短列出两种可能的原因，并引用出错的标识符。第二条请分析构建命令是否遗漏了宏定义。如果我追问如何验证这一点，建议用 ' + verification + ' 打印编译参数。';
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
   await dialog.screenshot({path:path.join(output,'question.png'),mask:[dialog.locator('select')]});
   await send();
@@ -98,35 +103,62 @@ try {
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
   await send();
   await trust.getByRole('button',{name:'信任并继续',exact:true}).click();
-  await dialog.getByRole('button',{name:'填入草稿'}).waitFor({timeout:95000});
-  assert.match(await dialog.locator('.block-ai-answer').innerText(),/MISSING_THEME_A/);
+  const done = () => dialog.getByRole('button',{name:'关闭',exact:true}).waitFor({timeout:95000});
+  await done();
+  const first = await dialog.locator('.block-ai-answer').innerText();
+  assert.match(first,/MISSING_THEME_A/);
+  assert.match(first,/宏定义|(?:-D)/);
   assert.equal((await sent()).length,1);
   const [request] = await sent();
-  assert.ok(request.error && !request.draft);
+  assert.ok(request.error && !request.draft && !request.other);
   const [global,root,sub,other] = request.rules;
   assert.ok(global >= 0 && global < root && root < sub && other === -1);
-  assert.equal(await dialog.locator('pre').innerText(),'pwd');
-  await dialog.screenshot({path:path.join(output,'answer.png')});
+
+  const followup = '怎么验证你说的第二个原因';
+  await dialog.getByRole('textbox',{name:'追问'}).fill(followup);
+  await send(); await done();
+  const answers = await dialog.locator('.block-ai-answer').allInnerTexts();
+  assert.equal(answers.length,2);
+  assert.equal(answers[0],first);
+  assert.match(answers[1],/宏|(?:-D)/);
+  const second = (await sent())[1];
+  assert.ok(second.history && second.error && !second.draft && !second.other);
+  assert.deepEqual(second.roles.slice(-3),['user','assistant','user']);
+  assert.equal(await dialog.locator('pre').last().innerText(),verification);
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  assert.equal(await editor.inputValue(),draft);
+  assert.deepEqual(await position(),start);
+
+  dialog = await ask('B');
+  assert.equal(await dialog.locator('.block-ai-command').textContent(),'cat missing-B.log');
+  await dialog.getByRole('textbox',{name:'问题'}).waitFor();
+  assert.equal(await dialog.locator('.block-ai-turn').count(),0);
+  await dialog.screenshot({path:path.join(output,'followup-b.png'),mask:[dialog.getByRole('combobox',{name:/^AI 服务/})]});
+  await dialog.getByRole('button',{name:'取消'}).click();
+  dialog = await ask();
+  assert.deepEqual(await dialog.locator('.block-ai-user').allTextContents(),[question,followup]);
+  assert.deepEqual(await dialog.locator('.block-ai-answer').allInnerTexts(),answers);
+  assert.equal((await sent()).length,2);
+  const field = dialog.getByRole('textbox',{name:'追问'});
+  assert.ok(await field.evaluate(el => document.activeElement === el));
+  await field.fill('继续检查');
+  await page.waitForFunction(() => {
+    const send = [...document.querySelectorAll('.dialog-foot button')].find(button => button.textContent === '发送');
+    return send && !send.disabled;
+  },undefined,{timeout:15000});
+  assert.equal(await dialog.getByRole('alert').count(),0);
+  await field.fill('');
+  await dialog.screenshot({path:path.join(output,'followup-a.png')});
   await dialog.getByRole('button',{name:'填入草稿'}).click();
   await dialog.waitFor({state:'hidden'});
-  assert.equal(await editor.inputValue(),'pwd');
+  assert.equal(await editor.inputValue(),verification);
   assert.equal(await pane.locator('.command-frame').count(),blockCount);
   assert.deepEqual(await runs(),before);
-  await pane.locator('.terminal-command-editor').screenshot({path:path.join(output,'draft.png')});
-  dialog = await ask();
-  await dialog.getByRole('textbox',{name:'问题'}).fill('只用一句话解释这个编译错误。');
-  await send();
-  await dialog.getByRole('button',{name:'关闭',exact:true}).waitFor({timeout:95000});
-  assert.equal(await trust.count(),0);
-  assert.equal((await sent()).length,2);
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  assert.equal(await editor.inputValue(),'pwd');
-  assert.deepEqual(await runs(),before);
+  await pane.locator('.terminal-command-editor').screenshot({path:path.join(output,'followup-draft.png')});
   await editor.press('Enter');
-  await pane.getByRole('group',{name:'pwd',exact:true}).getByLabel('退出 0').waitFor();
-  assert.deepEqual(await runs(),[...before,'pwd']);
-  assert.ok((await pane.locator('.xterm-rows').innerText()).includes(b));
-  console.log('A trust and rule order, zero inference on cancel, B draft/cursor, real compiler error and only explicit pwd execution passed.',output);
+  await pane.getByRole('group',{name:verification,exact:true}).getByLabel('退出 0').waitFor();
+  assert.deepEqual(await runs(),[...before,verification]);
+  console.log('Verified two real failures, two AI turns for A, clean B, restored A, draft/cursor and exactly one explicit verification command.',output);
 } finally {
   const page = app.windows().find(page => !page.isClosed() && page.url().includes('/renderer/index.html'));
   const closing = app.close();

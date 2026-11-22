@@ -432,3 +432,11 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 从第一段流式回答追加到 80 行，实测弹框始终高 560 px，底部按钮的纵向范围始终为 618–650 px。正文可滚动到最后一行。模拟服务在输出 80 行后中断，已收到的内容仍可滚动，底部可重新发送。[滚到第 80 行的回答](assets/macos-terminal/block-long-answer.png)
 
 复测命令为 `npm run package` 和 `node scripts/ai-settings-smoke.mjs --packaged --block-controls`。
+
+### 打包版验收 · 围绕同一个命令块继续追问（2026-11-22）
+
+在同一窗格用临时仓库运行两个失败块。A 的 `make check` 因 `MISSING_THEME_A` 未声明退出 2，B 的 `cat missing-B.log` 因文件不存在退出 1。在 B 留下草稿 `printf UNSENT_DRAFT_B`，把光标左移一格，再打开 A 提问。通过已连接的 ChatGPT 账号取得真实回答后，在回答下方输入「怎么验证你说的第二个原因」。模型接着解释如何查看编译参数中的宏定义。检查第二次推理请求，角色顺序为用户、助手、用户，包含 A 的报错，未包含 B 的命令或窗格草稿。[A 的追问和回答](assets/macos-terminal/followup-a.png)
+
+关闭后检查原草稿、焦点和光标位置均与提问前一致。打开 B，显示 B 的命令和初始问题，对话记录为零。快速返回 A，逐条比对两轮问题和回答，与关闭前一致。追问框已聚焦，输入后「发送」可用，仅打开发起的推理请求数为零。[B 的初始提问窗口](assets/macos-terminal/followup-b.png)
+
+从 B 所在窗格填入 A 的建议 `make -n -C <A/app> check`。填回后命令块数量和 zsh 的执行记录均未增加。按回车后只新增这条命令，退出 0。测试使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs`。[回车前的草稿](assets/macos-terminal/followup-draft.png)

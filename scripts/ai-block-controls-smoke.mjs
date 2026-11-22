@@ -48,6 +48,11 @@ export async function verifyBlockControls(page, profile, output, stream) {
     return [el.getBoundingClientRect().height, footer.y, footer.bottom];
   });
   for (const [index,chat] of [true,false,false].entries()) {
+    if (index) {
+      const command = 'printf TS2322_' + index;
+      await editor.fill(command); await editor.press('Enter');
+      await pane.getByRole('group',{name:command,exact:true}).getByLabel('退出 0').waitFor();
+    }
     await editor.press('Meta+ArrowUp'); await page.keyboard.press('Enter');
     await pane.getByRole('menuitem',{name:'问这个命令块'}).click();
     await model.locator('option[value=""]').waitFor({state:'detached'});

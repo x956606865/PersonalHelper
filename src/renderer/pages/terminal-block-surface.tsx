@@ -5,6 +5,7 @@ import { TerminalFilterOutput } from './terminal-filter-output';
 import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 
+import type { BlockConversation } from './terminal-block-question';
 import type { AiBlock } from '../../contracts/ai';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 
@@ -18,7 +19,7 @@ interface Props {
   normal: boolean;
   scope?: number;
   onSearch: (block: CommandBlock) => void;
-  onAsk?: (block: AiBlock) => void;
+  onAsk?: (block: AiBlock, conversation: BlockConversation) => void;
   onReedit?: (command: string) => void;
   closeSearch: () => void;
   searchBar: ReactNode;
@@ -302,7 +303,7 @@ export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, 
         const text = history.output(actions);
         const output = text.length > 16000 ? text.slice(0, 8000) + '\n[…中间输出已截取…]\n' + text.slice(-8000) : text;
         closeMenu(); select(undefined);
-        onAsk?.({command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : output});
+        onAsk?.({command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : output}, actions.conversation ??= {turns:[]});
       }}><Icon name="terminal"/>问这个命令块</button>
       <button role="menuitem" onClick={() => { closeMenu(); saveCommand(actions.command); }}>
         <Icon name="book"/>存为常用命令</button>

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { realpath, stat, readFile } from 'node:fs/promises';
-import type { AiBlock, BlockDirectory } from '../contracts/ai';
+import type { AiBlock, AiTurn, BlockDirectory } from '../contracts/ai';
 
 async function info(file: string) {
   try { return await stat(file); }
@@ -38,7 +38,7 @@ export async function discoverBlockDirectory(input: string, trusted: string[]): 
   return { cwd, rules, trusted: trusted.includes(cwd) };
 }
 
-export async function blockPrompt(workspace: BlockDirectory, block: AiBlock, question: string) {
+export async function blockPrompt(workspace: BlockDirectory, block: AiBlock, question: string, history: AiTurn[] = []) {
   if (!workspace.trusted) throw new Error('请先信任命令运行时的目录。');
   const rules = [];
   for (const file of workspace.rules) rules.push({ path: file, text: await readFile(file, 'utf8') });
@@ -49,7 +49,9 @@ export async function blockPrompt(workspace: BlockDirectory, block: AiBlock, que
       '建议将填入当前窗格的草稿。当前目录可能已经改变。若建议依赖文件路径，请以命令块目录为基准。若有可操作的下一步，将一条可编辑的 zsh 命令放在回答末尾唯一的 fenced zsh 代码块中。其余说明使用普通文本。',
       JSON.stringify(rules),
     ].join('\n\n'),
-    text: JSON.stringify({ question, command: block.command, directory: workspace.cwd, exitCode: block.status,
+    history,
+    nextQuestion: history.length ? question : undefined,
+    text: JSON.stringify({ question: history[0]?.question ?? question, command: block.command, directory: workspace.cwd, exitCode: block.status,
       output: block.output ?? '（此块的输出已清空）' }),
   };
 }

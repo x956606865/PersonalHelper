@@ -338,3 +338,10 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .block-ai-options select { width: 100%; }
 .dialog:has(> .block-ai-response) { height: min(560px, calc(100dvh - 48px)); overflow: hidden; }
 .block-ai-response { flex: 1; min-height: 0; align-content: start; overflow-y: auto; scrollbar-gutter: stable; }
+.block-ai-turn { display: grid; gap: 8px; min-width: 0; }
+.block-ai-user { justify-self: end; max-width: 90%; padding: 7px 12px; border-radius: var(--radius-md); background: var(--muted); white-space: pre-wrap; }
+.block-ai-turn small { color: var(--muted-foreground); }
+.block-ai-followup { flex: none; gap: 6px; max-height: 45%; overflow-y: auto; }
+.block-ai-followup .block-ai-question { margin: 0; }
+.block-ai-settings[open] { display: grid; gap: 8px; }
+.block-ai-settings summary { cursor: pointer; }

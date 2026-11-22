@@ -135,7 +135,7 @@ export class AiSettingsHost {
         case 'testProvider':
         case 'testChat': {
           const prompt = action.kind === 'askBlock'
-            ? await blockPrompt(await discoverBlockDirectory(action.block.cwd, data.trustedDirectories ?? []), action.block, action.question)
+            ? await blockPrompt(await discoverBlockDirectory(action.block.cwd, data.trustedDirectories ?? []), action.block, action.question, action.history)
             : undefined;
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;

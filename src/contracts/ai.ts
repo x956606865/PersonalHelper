@@ -20,11 +20,14 @@ export interface BlockDirectory { cwd: string; trusted: boolean; rules: string[]
 const blockSchema = z.object({ command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
 export type AiBlock = z.infer<typeof blockSchema>;
 
+const turnSchema = z.object({ question: z.string(), answer: z.string() });
+export type AiTurn = z.infer<typeof turnSchema>;
+
 const clientId = z.string().min(1);
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), cwd: z.string().min(1) }),
-  z.object({ kind: z.literal('askBlock'), model: z.string().trim().min(1).optional(), effort: z.enum(reasoningEfforts).optional(), requestId: z.uuid(), block: blockSchema, question: z.string().trim().min(1), clientId: clientId.optional() }),
+  z.object({ kind: z.literal('askBlock'), history: z.array(turnSchema).optional(), model: z.string().trim().min(1).optional(), effort: z.enum(reasoningEfforts).optional(), requestId: z.uuid(), block: blockSchema, question: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.literal('generateSample'), requestId: z.uuid(), model: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.enum(['cancelSample','cancelGeneration']), requestId: z.uuid() }),
   z.object({ kind: z.literal('signIn'), clientId: clientId.optional() }),

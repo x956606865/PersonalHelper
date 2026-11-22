@@ -1,3 +1,4 @@
+import type { BlockConversation } from './terminal-block-question';
 import { longCommandMs } from '../../contracts/terminal';
 import type { IMarker, Terminal } from '@xterm/xterm';
 
@@ -68,6 +69,7 @@ export interface CommandBlock {
   prompt?: IMarker;
   end?: IMarker;
   status?: number;
+  conversation?: BlockConversation;
   folded?: Row[];
   cleared?: boolean;
 }

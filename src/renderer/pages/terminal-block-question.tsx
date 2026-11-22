@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AiBlock, AiSettings, BlockDirectory, AiModelChoice, ReasoningEffort } from '../../contracts/ai';
+import type { AiBlock, AiTurn, AiSettings, BlockDirectory, AiModelChoice, ReasoningEffort } from '../../contracts/ai';
 import { Dialog } from '../components/ui';
 import { api } from '../lib/bridge';
 
+interface DisplayTurn extends AiTurn { complete: boolean }
+export interface BlockConversation {
+  turns: DisplayTurn[];
+  selection?: {service: string; model: string; effort: ReasoningEffort | ''};
+}
+
 export interface BlockQuestion {
+  conversation: BlockConversation;
   block: AiBlock;
   fill: (command: string) => void;
   destination?: string;
@@ -14,6 +21,23 @@ function errorText(error: unknown) { return String(error).replace(/^Error: (?:Er
 const effortNames: Record<ReasoningEffort, string> = {
   none:'关闭', minimal:'最低', low:'低', medium:'中', high:'高', xhigh:'很高', max:'最大', ultra:'超高',
 };
+
+// Rapidly opening another block can reuse the same in-flight model list request.
+const catalogRequests = new Map<string, Promise<AiModelChoice[]>>();
+function loadChoices(key: string, service: string) {
+  const existing = catalogRequests.get(key);
+  if (existing) return existing;
+  const request = api.ai.request(service ? {kind:'testChat', clientId:service} : {kind:'testProvider'})
+    .then(reply => reply.modelChoices ?? []).finally(() => catalogRequests.delete(key));
+  catalogRequests.set(key, request);
+  return request;
+}
+
+function answerContent(turn: DisplayTurn) {
+  const snippet = turn.complete && /(?:^|\n)```(?:zsh|bash|sh|shell)[ \t]*\n([\s\S]*?)\n```\s*$/i.exec(turn.answer);
+  const suggestion = snippet && !snippet[1]!.includes('```') ? snippet[1] : undefined;
+  return {body: snippet && suggestion ? turn.answer.slice(0,snippet.index) : turn.answer, suggestion};
+}
 
 export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; close: () => void }) {
   const [directory, setDirectory] = useState<BlockDirectory>();
@@ -31,36 +55,55 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
     let open = true;
     setModels([]); setModel(''); setEffort(''); setCatalogError('');
     if (!preferenceKey) return;
-    api.ai.request(service ? {kind:'testChat', clientId:service} : {kind:'testProvider'}).then(reply => {
+    loadChoices(preferenceKey, service).then(choices => {
       if (!open) return;
-      const choices = reply.modelChoices ?? [];
-      let saved: { model?: string; effort?: ReasoningEffort } | null = null;
+      let saved: { model?: string; effort?: ReasoningEffort | '' } | null = null;
       try { saved = JSON.parse(localStorage.getItem(preferenceKey) ?? 'null'); } catch { /* Use the catalog default. */ }
+      const previous = target.conversation.selection;
+      if (previous?.service === service) saved = previous;
       const initial = choices.find(item => item.id === saved?.model) ?? choices[0];
       setModels(choices); setModel(initial?.id ?? '');
       setEffort(saved?.model === initial?.id && saved?.effort && initial?.efforts.includes(saved.effort) ? saved.effort : '');
       if (!choices.length) setCatalogError('当前服务没有可用模型。');
     }, e => { if (open) setCatalogError(errorText(e)); });
     return () => { open = false; };
-  }, [service, preferenceKey, reload]);
+  }, [service, preferenceKey, reload, target.conversation]);
   function chooseModel(id: string, level: ReasoningEffort | '') {
     setModel(id); setEffort(level); setError('');
     if (preferenceKey) localStorage.setItem(preferenceKey, JSON.stringify({model:id, effort:level}));
   }
-  const [question, setQuestion] = useState(target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
-  const [answer, setAnswer] = useState('');
-  const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>('question');
+  const { conversation } = target;
+  const { turns } = conversation;
+  const [question, setQuestion] = useState(turns.length ? '' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
+  const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
+  const [streamText, setStreamText] = useState('');
+  const pending = useRef<DisplayTurn>(undefined);
+  const transcript = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const questionField = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (phase === 'done') questionField.current?.focus({preventScroll:true});
+  }, [phase]);
+  useEffect(() => {
+    const el = transcript.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [streamText, phase]);
   const [error, setError] = useState('');
   const current = useRef<string | undefined>(undefined);
   useEffect(() => {
     let open = true;
     const unsubscribe = api.ai.onText(delta => {
-      if (current.current === delta.requestId) setAnswer(old => old + delta.text);
+      if (current.current !== delta.requestId || !pending.current) return;
+      pending.current.answer += delta.text;
+      setStreamText(pending.current.answer);
     });
     api.ai.request({kind:'status'}).then(reply => {
       if (!open) return;
       setSettings(reply.settings);
-      setService(reply.settings.activeClientId ?? reply.settings.accounts.find(a => a.connected)?.clientId ?? '');
+      const prior = target.conversation.selection?.service;
+      const accounts = reply.settings.accounts.filter(a => a.connected);
+      setService(accounts.some(a => a.clientId === prior) || (prior === '' && reply.settings.provider)
+        ? prior! : reply.settings.activeClientId ?? accounts[0]?.clientId ?? '');
     }, e => { if (open) setError(errorText(e)); });
     return () => {
       open = false;
@@ -74,7 +117,7 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
     if (!selectedModel || !question.trim() || current.current) return;
     const requestId = crypto.randomUUID();
     current.current = requestId;
-    setError(''); setAnswer(''); setPhase('checking');
+    setError(''); setPhase('checking');
     try {
       const reply = confirmTrust && directory
         ? await api.ai.request({kind:'trustBlockDirectory',cwd:directory.cwd})
@@ -84,17 +127,24 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
       setDirectory(reply.directory);
       if (!reply.directory.trusted) { setPhase('trust'); return; }
 
-      setPhase('loading');
-      await api.ai.request({kind:'askBlock',requestId,model,effort:effort || undefined,block:{...target.block,cwd:reply.directory.cwd},question,clientId:service || undefined});
-      if (current.current === requestId) setPhase('done');
+      const history = turns.filter(turn => turn.complete).map(({question, answer}) => ({question, answer}));
+      const turn = { question:question.trim(), answer:'', complete:false };
+      turns.push(turn);
+      pending.current = turn;
+      conversation.selection = {service, model, effort};
+      following.current = true;
+      setStreamText(''); setPhase('loading');
+      await api.ai.request({kind:'askBlock',requestId,model,effort:effort || undefined,block:{...target.block,cwd:reply.directory.cwd},
+        history, question:turn.question,clientId:service || undefined});
+      if (current.current !== requestId) return;
+      turn.complete = true;
+      setQuestion(''); setPhase('done');
     } catch (e) {
       if (current.current === requestId) { setPhase('question'); setError(errorText(e)); }
-    } finally { if (current.current === requestId) current.current = undefined; }
+    } finally {
+      if (current.current === requestId) { current.current = undefined; pending.current = undefined; }
+    }
   };
-  // Only offer a complete shell snippet after generation finishes. Inserting it is a native draft edit.
-  const snippet = phase === 'done' ? /(?:^|\n)```(?:zsh|bash|sh|shell)[ \t]*\n([\s\S]*?)\n```\s*$/i.exec(answer) : null;
-  const suggestion = snippet && !snippet[1]!.includes('```') ? snippet[1] : undefined;
-  const body = suggestion && snippet ? answer.slice(0,snippet.index) : answer;
   const services = (settings?.accounts ?? []).filter(a => a.connected).map(a => ({ id:a.clientId, label:'ChatGPT · ' + a.label }));
   if (settings?.provider) services.push({id:'',label:'自定义 API · ' + settings.provider.baseUrl});
   const available = services.length > 0;
@@ -110,40 +160,59 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
       {rules}
     </div>
   </Dialog>;
+  const controls = <>
+    {services.length === 1 && <p>AI 服务 · {services[0]!.id ? 'ChatGPT 账号' : services[0]!.label}</p>}
+    {services.length > 1 && <label>AI 服务<select className="input" value={service} disabled={!models.length && !catalogError} onChange={e => { setModels([]); setService(e.target.value); setError(''); }}>
+      {services.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select></label>}
+    {settings && !available && <p>请先在「设置 → AI 服务」连接账号或配置 API。</p>}
+    {available && <div className="block-ai-options">
+      <label>模型<select className="input" disabled={!models.length} value={model} onChange={e => chooseModel(e.target.value, '')}>
+        {!models.length && <option value="">{catalogError ? '无可用模型' : '正在读取…'}</option>}
+        {models.map(item => <option key={item.id}>{item.id}</option>)}
+      </select></label>
+      <label>思考强度<select className="input" disabled={!selectedModel?.efforts.length} value={effort}
+        onChange={e => chooseModel(model, e.target.value as ReasoningEffort | '')}>
+        <option value="">模型默认</option>
+        {selectedModel?.efforts.map(level => <option key={level} value={level}>{effortNames[level]}</option>)}
+      </select></label>
+    </div>}
+    {catalogError && <div role="alert">{catalogError} <button className="btn btn-secondary" onClick={() => setReload(i => i+1)}>重试</button></div>}
+  </>;
+  const replying = turns.length > 0;
+  const editable = phase === 'question' || phase === 'done';
+  const field = <label className="block-ai-question">{replying ? '追问' : '问题'}
+    <textarea ref={questionField} className="textarea" rows={1} value={question} onChange={e => setQuestion(e.target.value)}/></label>;
+  const latestSuggestion = turns.length ? answerContent(turns[turns.length-1]!).suggestion : undefined;
   return <Dialog key="question" title="问这个命令块" onClose={close} wide footer={<>
     <button className="btn btn-secondary" onClick={close}>{phase === 'done' ? '关闭' : phase === 'loading' ? '停止并关闭' : '取消'}</button>
-    {phase === 'question' && <button className="btn btn-primary" disabled={!selectedModel || !question.trim()} onClick={() => void ask()}>发送</button>}
-    {suggestion && <button className="btn btn-primary" onClick={() => { target.fill(suggestion); close(); }}>填入草稿</button>}
+    {editable && latestSuggestion && <button className="btn btn-secondary" onClick={() => { target.fill(latestSuggestion); close(); }}>填入草稿</button>}
+    {editable && <button className="btn btn-primary" disabled={!selectedModel || !question.trim()} onClick={() => void ask()}>发送</button>}
   </>}>
-    <div className={'block-ai-content' + (phase === 'loading' || phase === 'done' || answer ? ' block-ai-response' : '')}>
+    <div ref={transcript} className={'block-ai-content' + (replying ? ' block-ai-response' : '')}
+      onScroll={e => { const el = e.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 4; }}>
       <code className="block-ai-command">{target.block.command}</code>
       <div>运行目录 <code>{directory?.cwd ?? target.block.cwd}</code></div>
       {directory?.trusted && rules}
-      {phase === 'question' && <>
-        {services.length === 1 && <p>AI 服务 · {services[0]!.id ? 'ChatGPT 账号' : services[0]!.label}</p>}
-        {services.length > 1 && <label>AI 服务<select className="input" value={service} disabled={!models.length && !catalogError} onChange={e => { setModels([]); setService(e.target.value); setError(''); }}>
-          {services.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select></label>}
-        {settings && !available && <p>请先在「设置 → AI 服务」连接账号或配置 API。</p>}
-        {available && <div className="block-ai-options">
-          <label>模型<select className="input" disabled={!models.length} value={model} onChange={e => chooseModel(e.target.value, '')}>
-            {!models.length && <option value="">{catalogError ? '无可用模型' : '正在读取…'}</option>}
-            {models.map(item => <option key={item.id}>{item.id}</option>)}
-          </select></label>
-          <label>思考强度<select className="input" disabled={!selectedModel?.efforts.length} value={effort}
-            onChange={e => chooseModel(model, e.target.value as ReasoningEffort | '')}>
-            <option value="">模型默认</option>
-            {selectedModel?.efforts.map(level => <option key={level} value={level}>{effortNames[level]}</option>)}
-          </select></label>
-        </div>}
-        {catalogError && <div role="alert">{catalogError} <button className="btn btn-secondary" onClick={() => setReload(i => i+1)}>重试</button></div>}
-        <label className="block-ai-question">问题<textarea className="textarea" rows={1} value={question} onChange={e => setQuestion(e.target.value)}/></label>
-      </>}
-      {phase === 'loading' && !answer && <p role="status">正在获取回答…</p>}
-      {body && <div className="block-ai-answer">{body.trimEnd().split(/(`[^`\n]+`)/g).map((part,i) =>
-        part.startsWith('`') && part.endsWith('`') && part.length > 1 ? <code key={i}>{part.slice(1,-1)}</code> : part)}</div>}
-      {suggestion && <div>建议命令 · 当前窗格 {target.destination}<pre>{suggestion}</pre></div>}
-      {error && <p role="alert" className="danger-text">{error}</p>}
+      {!replying && <>{controls}{field}</>}
+      {turns.map((turn, i) => {
+        const {body, suggestion} = answerContent(turn);
+        return <section key={i} className="block-ai-turn">
+          <p className="block-ai-user">{turn.question}</p>
+          {body && <div className="block-ai-answer">{body.trimEnd().split(/(`[^`\n]+`)/g).map((part,j) =>
+            part.startsWith('`') && part.endsWith('`') && part.length > 1 ? <code key={j}>{part.slice(1,-1)}</code> : part)}</div>}
+          {suggestion && <div>建议命令 · 当前窗格 {target.destination}<pre>{suggestion}</pre></div>}
+          {!turn.complete && <small role="status">{pending.current === turn && phase === 'loading' ? '正在获取回答…' : '回答已中断'}</small>}
+        </section>;
+      })}
     </div>
+    {replying && editable && <div className="block-ai-content block-ai-followup">
+      <details className="block-ai-settings" open={catalogError ? true : undefined}>
+        <summary>{model || '模型'} · {effort ? effortNames[effort] : '模型默认'}</summary>
+        {controls}
+      </details>
+      {field}
+    </div>}
+    {error && <p role="alert" className="danger-text">{error}</p>}
   </Dialog>;
 }

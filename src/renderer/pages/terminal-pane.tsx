@@ -319,7 +319,7 @@ export function TerminalPane({ askBlock, saveCommand, completed, jump, pane, rec
     <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? fillDraft : undefined}
-      onAsk={docked ? block => askBlock({block, fill: fillDraft, destination: prompt?.directory}) : undefined}
+      onAsk={docked ? (block, conversation) => askBlock({block, conversation, fill: fillDraft, destination: prompt?.directory}) : undefined}
       composer={docked && <TerminalCommandEditor editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         runContextCommand={command => {
           const field = editor.current;

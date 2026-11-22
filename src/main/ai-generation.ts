@@ -1,20 +1,31 @@
 import { stream as responses } from '@earendil-works/pi-ai/api/openai-responses';
 import { stream as completions } from '@earendil-works/pi-ai/api/openai-completions';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
-import type { Model } from '@earendil-works/pi-ai';
-import type { ReasoningEffort } from '../contracts/ai';
+import type { Message, Model } from '@earendil-works/pi-ai';
+import type { AiTurn, ReasoningEffort } from '../contracts/ai';
 import { net } from 'electron';
 
 // This settings probe has no workspace, terminal input, tools or project instructions.
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string} = {text: sample}, effort?: ReasoningEffort) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string} = {text: sample}, effort?: ReasoningEffort) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
-  const context = normalizeContext({ systemPrompt: prompt.systemPrompt, messages: [{ role: 'user', content: prompt.text, timestamp: Date.now() }] });
+  const userMessage = (content: string): Message => ({ role: 'user', content, timestamp: Date.now() });
+  const messages: Message[] = [userMessage(prompt.text)];
+  for (const [index, turn] of (prompt.history ?? []).entries()) {
+    if (index > 0) messages.push(userMessage(turn.question));
+    // Pi requires usage metadata even for replayed, text-only assistant messages.
+    messages.push({ role: 'assistant', api: chat ? 'openai-responses' : 'openai-completions',
+      provider: model.provider, model: id, content: [{type:'text', text:turn.answer}],
+      timestamp: Date.now(), stopReason: 'stop', usage: {input:0, output:0, cacheRead:0, cacheWrite:0, totalTokens:0,
+        cost:{...model.cost, total:0}} });
+  }
+  if (prompt.nextQuestion) messages.push(userMessage(prompt.nextQuestion));
+  const context = normalizeContext({ systemPrompt: prompt.systemPrompt, messages });
   let httpStatus: number | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
