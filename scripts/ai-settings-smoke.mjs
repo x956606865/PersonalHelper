@@ -9,7 +9,8 @@ import { _electron } from 'playwright-core';
 import electron from 'electron';
 
 const profile = await mkdtemp(path.join(tmpdir(), 'rei-ai-test-'));
-const output = path.resolve(process.argv[2] ?? '.cache/settings-screenshots');
+const output = path.resolve(process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? '.cache/settings-screenshots');
+const packaged = process.argv.includes('--packaged');
 await mkdir(output, { recursive: true });
 const { privateKey, publicKey } = await generateKeyPair('RS256');
 const jwk = { ...await exportJWK(publicKey), kid: 'fixture', alg: 'RS256' };
@@ -24,6 +25,32 @@ const fixture = createServer(async (req, res) => {
     // Chromium sends an absolute request target to an HTTP proxy. A direct request
     // to this fixture (including one made by Node fetch) would carry only a path.
     if (url.pathname !== '/authorize') assert.match(req.url, /^http:\/\//, 'AI request bypassed the proxy');
+    if (['/v1/chat/completions','/api/v1/responses'].includes(url.pathname)) {
+      const chat = url.pathname.endsWith('/responses');
+      assert.equal(req.headers.authorization, chat ? 'Bearer renewed' : 'Bearer test-only-key');
+      let body = '';
+      for await (const data of req) body += data;
+      const request = JSON.parse(body);
+      assert.equal(request.model, chat ? 'demo' : 'local-test');
+      assert.equal(request.stream, true);
+      assert.match(body, /TS2322/);
+      assert.equal(request.tools, undefined);
+      res.writeHead(200, {'Content-Type':'text/event-stream'});
+      const send = value => res.write('data: ' + JSON.stringify(value) + '\n\n');
+      if (chat) {
+        send({type:'response.output_item.added',output_index:0,item:{id:'msg',type:'message',content:[]}});
+        send({type:'response.output_text.delta',output_index:0,delta:'类型不匹配。'});
+      } else send({choices:[{index:0,delta:{content:'类型不匹配。'},finish_reason:null}]});
+      const timer = setTimeout(() => {
+        if (chat) {
+          send({type:'response.output_text.delta',output_index:0,delta:'检查变量声明。'});
+          send({type:'response.completed',response:{id:'reply',status:'completed',output:[]}});
+        } else send({choices:[{index:0,delta:{content:'检查变量声明。'},finish_reason:'stop'}]});
+        res.end('data: [DONE]\n\n');
+      }, 700);
+      res.on('close', () => clearTimeout(timer));
+      return;
+    }
     if (url.pathname === '/v1/models') {
       assert.equal(req.headers.authorization, 'Bearer test-only-key');
       res.writeHead(customStatus).end(JSON.stringify({ data: [{ id: 'local-test' }] }));
@@ -89,7 +116,8 @@ await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
 const base = 'http://127.0.0.1:' + fixture.address().port;
 let app;
 try {
-  app = await _electron.launch({ executablePath: electron, args: ['.', '--core-user-data=' + profile] });
+  const executablePath = packaged ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`) : electron;
+  app = await _electron.launch({ executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile] });
   const page = await app.firstWindow();
   // Use this fixture as the HTTP proxy only in the isolated test session.
   await app.evaluate(async ({ net, session, shell }, base) => {
@@ -108,6 +136,19 @@ try {
     };
   }, base);
   const button = name => page.getByRole('button', { name, exact: true });
+  async function verifyGeneration(kind) {
+    const probe = page.locator('.ai-generation');
+    const answer = probe.locator('.ai-sample-answer');
+    await button('用示例日志测试生成').click();
+    await page.getByText('生成完成。',{exact:true}).waitFor();
+    assert.equal(await answer.textContent(), '类型不匹配。检查变量声明。');
+    await probe.screenshot({path:path.join(output,kind+'-sample.png')});
+    await button('用示例日志测试生成').click();
+    await answer.getByText('类型不匹配。',{exact:true}).waitFor();
+    await button('停止生成').click();
+    await page.getByText('已停止生成。',{exact:true}).waitFor();
+    assert.equal(await answer.textContent(), '类型不匹配。');
+  }
   await button('设置').click();
   await page.getByRole('heading', { name: '通用' }).waitFor();
   await button('深色').click();
@@ -129,6 +170,7 @@ try {
   await button('测试连接').click();
   await page.getByText('连接成功，可用模型 1 个。').waitFor();
   await page.screenshot({ path: path.join(output, 'ai-services.png'), animations: 'disabled' });
+  await verifyGeneration('provider');
   customStatus = 401;
   await button('测试连接').click();
   await page.getByText(/凭据无效或权限不足/).waitFor();
@@ -136,6 +178,7 @@ try {
   await button('知道了').click();
   await button('测试账号连接').click();
   await page.getByText('连接成功，可用模型 1 个。').waitFor();
+  await verifyGeneration('chat');
   assert.equal(refreshCount, 1);
   await page.reload();
   await button('设置').click();

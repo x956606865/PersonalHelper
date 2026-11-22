@@ -1,0 +1,40 @@
+import { stream as responses } from '@earendil-works/pi-ai/api/openai-responses';
+import { stream as completions } from '@earendil-works/pi-ai/api/openai-completions';
+import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
+import type { Model } from '@earendil-works/pi-ai';
+import { net } from 'electron';
+
+// This settings probe has no workspace, terminal input, tools or project instructions.
+const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
+
+export async function testGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
+  signal: AbortSignal, onText: (text: string) => void) {
+  const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
+    id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
+    contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+  const context = normalizeContext({ messages: [{ role: 'user', content: sample, timestamp: Date.now() }] });
+  let httpStatus: number | undefined;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (!key) headers.delete('Authorization');
+    const result = await net.fetch(input instanceof URL ? input.href : input, {
+      ...init, headers, redirect: 'error', credentials: 'omit',
+    });
+    httpStatus = result.status;
+    return result;
+  };
+  const options = { fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: 512, cacheRetention: 'none' as const };
+  const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
+    : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
+  let hasText = false;
+  for await (const event of stream) {
+    signal.throwIfAborted();
+    if (event.type === 'error') {
+      if (httpStatus === 401 || httpStatus === 403) throw new Error('服务拒绝生成请求，请检查凭据和模型权限。');
+      throw new Error(httpStatus && httpStatus >= 400 ? '生成请求失败，HTTP ' + httpStatus : '未收到完整回答，请检查网络和模型的流式生成支持。');
+    }
+    if (event.type === 'text_delta' && event.delta) { hasText = true; onText(event.delta); }
+  }
+  if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
+}

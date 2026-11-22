@@ -847,7 +847,10 @@ if (!app.requestSingleInstanceLock()) {
       if (!mainWindows().includes(verifySender(event, args, 1))) throw new Error('AI 设置仅可在主窗口使用。');
       const action = aiActionSchema.safeParse(args[0]);
       if (!action.success) throw new Error('无效的 AI 设置操作。');
-      return aiSettings.request(action.data);
+      const sender = event.sender;
+      return aiSettings.request(action.data, delta => {
+        if (!sender.isDestroyed()) sender.send('ai:sample-text', delta);
+      });
     });
     ipcMain.handle(lanWebChannel, (event, ...args: unknown[]) => {
       const [op, enabled] = args;

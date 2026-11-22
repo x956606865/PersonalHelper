@@ -116,7 +116,14 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
 } : undefined;
 
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
-  mode: 'tasks', ai: { request: action => ipcRenderer.invoke('ai:settings', action) }, ...(terminal && { terminal }),
+  mode: 'tasks', ai: {
+    request: action => ipcRenderer.invoke('ai:settings', action),
+    onText: listener => {
+      const handler = (_: Electron.IpcRendererEvent, delta: import('../contracts/ai').AiDelta) => listener(delta);
+      ipcRenderer.on('ai:sample-text', handler);
+      return () => ipcRenderer.removeListener('ai:sample-text', handler);
+    },
+  }, ...(terminal && { terminal }),
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
     setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),

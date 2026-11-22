@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
-import type { AiAction, AiReply, AiSettings } from '../contracts/ai';
+import type { AiAction, AiReply, AiSettings, AiDelta } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
+import { testGeneration } from './ai-generation';
 import { writeJsonFile } from './json-file';
 
 const accountSchema = z.object({
@@ -43,13 +44,14 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
     ? z.object({ models: z.array(z.object({ slug: z.string().min(1), visibility: z.string().optional() })) }).safeParse(payload)
     : z.object({ data: z.array(z.object({ id: z.string().min(1) })) }).safeParse(payload);
   if (!models.success) throw new Error('模型列表格式不兼容，请检查 API 基础地址。');
-  const count = 'models' in models.data ? models.data.models.filter(m => m.visibility === 'list').length : models.data.data.length;
-  return count ? '连接成功，可用模型 ' + count + ' 个。' : '连接成功，当前没有可用模型。';
+  const ids = 'models' in models.data ? models.data.models.filter(m => m.visibility === 'list').map(m => m.slug) : models.data.data.map(m => m.id);
+  return { models: ids, message: ids.length ? '连接成功，可用模型 ' + ids.length + ' 个。' : '连接成功，当前没有可用模型。' };
 }
 
 export class AiSettingsHost {
   private busy = false;
   private login?: AbortController;
+  private sample?: { id: string; controller: AbortController };
   constructor(private readonly file: string) {}
 
   private async load(): Promise<Stored> {
@@ -59,7 +61,11 @@ export class AiSettingsHost {
       throw new Error('无法读取 AI 服务配置。');
     }
   }
-  async request(action: AiAction): Promise<AiReply> {
+  async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
+    if (action.kind === 'cancelSample') {
+      if (this.sample?.id === action.requestId) this.sample.controller.abort();
+      return { settings: summary(await this.load()) };
+    }
     if (action.kind === 'cancel') this.login?.abort();
     if (action.kind === 'usage') await shell.openExternal('https://chatgpt.com/settings/usage');
     if (['cancel', 'usage', 'status'].includes(action.kind)) return { settings: summary(await this.load()) };
@@ -67,6 +73,8 @@ export class AiSettingsHost {
     this.busy = true;
     const login = action.kind === 'signIn' ? new AbortController() : undefined;
     this.login = login;
+    const controller = action.kind === 'generateSample' ? new AbortController() : undefined;
+    if (action.kind === 'generateSample' && controller) this.sample = { id: action.requestId, controller };
     try {
       const data = await this.load();
       const account = 'clientId' in action ? data.accounts.find(a => a.clientId === action.clientId) : undefined;
@@ -88,24 +96,45 @@ export class AiSettingsHost {
           message = '已绑定 ChatGPT 账号。';
           break;
         }
-        case 'testChat':
         case 'signOut': {
           if (!account?.credentials) throw new Error('请先登录这个 ChatGPT 账号。');
-          const session: Session = sessionSchema.parse(JSON.parse(decrypt(account.credentials)));
-          if (action.kind === 'signOut') {
-            try { await revoke(account.clientId, session); message = '已断开 ChatGPT 连接。'; }
-            catch { message = '已在本机退出。远端撤销未确认，可在 ChatGPT 设置中断开连接。'; }
-            delete account.credentials;
-            if (data.activeClientId === account.clientId) data.activeClientId = data.accounts.find(a => a.credentials)?.clientId;
-            break;
+          const session = sessionSchema.parse(JSON.parse(decrypt(account.credentials)));
+          try { await revoke(account.clientId, session); message = '已断开 ChatGPT 连接。'; }
+          catch { message = '已在本机退出。远端撤销未确认，可在 ChatGPT 设置中断开连接。'; }
+          delete account.credentials;
+          if (data.activeClientId === account.clientId) data.activeClientId = data.accounts.find(a => a.credentials)?.clientId;
+          break;
+        }
+        case 'generateSample':
+        case 'testProvider':
+        case 'testChat': {
+          const chat = 'clientId' in action && !!action.clientId;
+          let base: string, key: string | undefined;
+          if (chat) {
+            if (!account?.credentials) throw new Error('请先登录这个 ChatGPT 账号。');
+            let current: Session = sessionSchema.parse(JSON.parse(decrypt(account.credentials)));
+            if (current.expires < Date.now() + 60000) {
+              current = await renew(account.clientId, current);
+              account.credentials = encrypt(JSON.stringify(current));
+              await writeJsonFile(this.file, data);
+            }
+            base = resource;
+            key = current.access;
+          } else {
+            if (!data.provider) throw new Error('请先保存服务商。');
+            base = data.provider.baseUrl;
+            key = data.provider.credentials ? decrypt(data.provider.credentials) : undefined;
           }
-          let current = session;
-          if (session.expires < Date.now() + 60000) {
-            current = await renew(account.clientId, session);
-            account.credentials = encrypt(JSON.stringify(current));
-            await writeJsonFile(this.file, data);
+          if (action.kind !== 'generateSample') return { settings: summary(data), ...await testModels(base, key, chat) };
+          const signal = AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]);
+          try {
+            await testGeneration(action.model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }));
+            message = '生成完成。';
+          } catch (error) {
+            if (controller!.signal.aborted) message = '已停止生成。';
+            else if (signal.aborted) throw new Error('生成超时，请重试。');
+            else throw error;
           }
-          message = await testModels(resource, current.access, true);
           return { settings: summary(data), message };
         }
         case 'saveProvider': {
@@ -120,18 +149,13 @@ export class AiSettingsHost {
           delete data.provider;
           message = '已移除服务商。';
           break;
-        case 'testProvider': {
-          const provider = data.provider;
-          if (!provider) throw new Error('请先保存服务商。');
-          message = await testModels(provider.baseUrl, provider.credentials ? decrypt(provider.credentials) : undefined, false);
-          return { settings: summary(data), message };
-        }
         default: throw new Error('未知 AI 设置操作。');
       }
       await writeJsonFile(this.file, data);
       return { settings: summary(data), message, firstSignIn };
     } finally {
       this.busy = false;
+      this.sample = undefined;
       this.login = undefined;
     }
   }

@@ -398,3 +398,11 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 在底部编辑器组件中填回带「端口」和「主机」的命令。将端口从 `2222` 缩短为 `22`，Tab 选中 `staging`。把主机改为 `staging-server-01`，⇧Tab 仍准确选中 `22`。再把端口改为 `12345`，Tab 选中完整的新主机名。核对提交回调只在回车时收到一次最终草稿，另核对 Esc 后的 Tab 会发起 shell 补全请求。参数位置计算也覆盖换行、中文和 emoji，读取覆盖旧的纯文本、单参数以及新的多参数记录。
 
 用户已确认本次验收通过。macOS arm64 打包完成，仓库保留 `npm run test:terminal:packaged -- --saved-command-multi` 用于复测逆序标记、正常退出重开、选区和 zsh 执行记录。本轮自动复测在启动权限审核阶段超时，未生成新的多参数截图。
+
+### Pi 接入第一步 · 打包版流式生成（2026-11-22）
+
+在 macOS arm64 打包版的「设置 → AI 服务」测试账号连接，从列表选择 `gpt-6.2-sol`。Pi 用本机已绑定的 ChatGPT 套餐向 Responses API 发送内置的 TypeScript 编译报错，界面逐段显示回答。模型指出第 4 行第 7 列的类型不匹配并给出检查步骤。第二次生成收到文本后点「停止生成」，界面保留部分回答并显示已停止。运行入口为 `node scripts/ai-generation-live-smoke.mjs`，会使用已配置的服务发送示例请求。[真实账号生成截图](assets/macos-terminal/pi-chatgpt-sample.png)
+
+自定义 API 在本机尚未配置。用隔离配置运行 `node scripts/ai-settings-smoke.mjs --packaged`，通过本地代理验证 Chat Completions 和 Responses 两条路径的请求、流式文本拼接、中途停止及两种凭据的使用。兼容服务端使用固定响应，外部服务商的真实模型仍待验证。[兼容 API 测试截图](assets/macos-terminal/pi-compatible-fixture.png)
+
+下一步接入项目时，允许发现全局和目录规则文件。首次从命令块使用 AI 时，按该块执行时的目录判断信任，说明规则可影响回答、选中的内容会发送给模型。用户信任后再启动目录 AI 会话并使用适用的全局、项目和子目录规则。本阶段的设置测试只发送固定示例。

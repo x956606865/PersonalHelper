@@ -18,9 +18,16 @@ export function AiConnections() {
   const [loadError, setLoadError] = useState('');
   const [welcome, setWelcome] = useState(false);
   const pendingLogin = useRef(false);
+  const sampleId = useRef<string | undefined>(undefined);
+  const [probe, setProbe] = useState<{ area: 'chat' | 'provider'; models: string[] }>();
+  const [model, setModel] = useState('');
+  const [answer, setAnswer] = useState('');
 
   useEffect(() => {
     let mounted = true;
+    const unsubscribe = api.ai.onText(delta => {
+      if (sampleId.current === delta.requestId) setAnswer(text => text + delta.text);
+    });
     api.ai.request({ kind: 'status' }).then(({ settings: value }) => {
       if (!mounted) return;
       setSettings(value);
@@ -29,17 +36,26 @@ export function AiConnections() {
     }, error => { if (mounted) setLoadError(failure(error)); });
     return () => {
       mounted = false;
+      unsubscribe();
+      if (sampleId.current) void api.ai.request({ kind: 'cancelSample', requestId: sampleId.current }).catch(() => {});
       if (pendingLogin.current) void api.ai.request({ kind: 'cancel' }).catch(() => {});
     };
   }, []);
 
   async function run(action: AiAction, area: 'chat' | 'provider') {
+    if (action.kind === 'generateSample') sampleId.current = action.requestId;
+    else setProbe(undefined);
+    setAnswer('');
     setBusy(action.kind);
     setFeedback(undefined);
     pendingLogin.current = action.kind === 'signIn';
     try {
       const reply = await api.ai.request(action);
       setSettings(reply.settings);
+      if (reply.models?.length) {
+        setProbe({ area, models: reply.models });
+        setModel(reply.models[0]!);
+      }
       if (action.kind === 'signIn') setSelected(reply.settings.activeClientId ?? '');
       if (action.kind === 'saveProvider' || action.kind === 'removeProvider') {
         setBaseUrl(reply.settings.provider?.baseUrl ?? '');
@@ -48,7 +64,7 @@ export function AiConnections() {
       if (reply.firstSignIn) setWelcome(true);
       if (reply.message) setFeedback({ area, message: reply.message });
     } catch (error) { setFeedback({ area, message: failure(error), error: true }); }
-    finally { pendingLogin.current = false; setBusy(undefined); }
+    finally { sampleId.current = undefined; pendingLogin.current = false; setBusy(undefined); }
   }
 
   if (loadError) return <Notice tone="error">{loadError}</Notice>;
@@ -58,12 +74,23 @@ export function AiConnections() {
   const hasSavedKey = settings.provider?.hasKey && settings.provider.baseUrl === baseUrl.trim();
   const result = (area: 'chat' | 'provider') => feedback?.area === area &&
     <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'danger-text' : 'success-text'}>{feedback.message}</p>;
+  const generation = (area: 'chat' | 'provider') => probe?.area === area && <div className="ai-block ai-generation">
+    <label>测试模型<select className="input" disabled={!!busy} value={model} onChange={e => { setModel(e.target.value); setAnswer(''); setFeedback(undefined); }}>
+      {probe.models.map(id => <option key={id}>{id}</option>)}
+    </select></label>
+    <div className="ai-actions">{busy === 'generateSample'
+      ? <button className="btn btn-secondary" onClick={() => sampleId.current && void api.ai.request({ kind: 'cancelSample', requestId: sampleId.current })}>停止生成</button>
+      : <button className="btn btn-secondary" disabled={!!busy} onClick={() => void run({
+        kind: 'generateSample', requestId: crypto.randomUUID(), model, clientId: area === 'chat' ? selected : undefined,
+      }, area)}>用示例日志测试生成</button>}</div>
+    {answer && <div className="ai-sample-answer" aria-label="示例回答">{answer}</div>}
+  </div>;
   return <>
     <section className="ai-block">
       <h3>ChatGPT 账号</h3>
       <p className="muted">通过 ChatGPT 套餐授权。连接测试仅读取可用模型。</p>
       {settings.accounts.length > 0 && <label>选择账号<select className="input" value={selected} disabled={Boolean(busy)}
-        onChange={event => { setSelected(event.target.value); setFeedback(undefined); }}>
+        onChange={event => { setSelected(event.target.value); setProbe(undefined); setFeedback(undefined); }}>
         {settings.accounts.map(a => <option key={a.clientId} value={a.clientId}>{a.label}（{a.connected ? '已绑定' : '已退出'}）</option>)}
         <option value="">绑定其他账号或工作区</option>
       </select></label>}
@@ -79,6 +106,7 @@ export function AiConnections() {
           <button className="btn btn-ghost" disabled={Boolean(busy)} onClick={() => void run({ kind: 'signOut', clientId: selected }, 'chat')}>退出账号</button>
         </>}
       </div>
+      {generation('chat')}
       {result('chat')}
     </section>
     <section className="ai-block">
@@ -97,6 +125,7 @@ export function AiConnections() {
         {settings.provider && <button className="btn btn-ghost" disabled={Boolean(busy)}
           onClick={() => void run({ kind: 'removeProvider' }, 'provider')}>移除服务商</button>}
       </div>
+      {!dirty && generation('provider')}
       {result('provider')}
     </section>
     {welcome && <Dialog title="已连接 ChatGPT 套餐" onClose={() => setWelcome(false)} footer={
