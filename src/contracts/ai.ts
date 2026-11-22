@@ -24,12 +24,12 @@ const turnSchema = z.object({ question: z.string(), answer: z.string() });
 export type AiTurn = z.infer<typeof turnSchema>;
 
 const clientId = z.string().min(1);
-const generation = {requestId:z.uuid(), model:z.string().trim().min(1).optional(),
+const generation = {history:z.array(turnSchema).optional(), requestId:z.uuid(), model:z.string().trim().min(1).optional(),
   effort:z.enum(reasoningEfforts).optional(), question:z.string().trim().min(1), clientId:clientId.optional()};
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), cwd: z.string().min(1) }),
-  z.object({ kind: z.literal('askBlock'), ...generation, history: z.array(turnSchema).optional(), block: blockSchema }),
+  z.object({ kind: z.literal('askBlock'), ...generation, block: blockSchema }),
   z.object({ kind: z.literal('draftCommand'), ...generation, cwd: z.string().min(1) }),
   z.object({ kind: z.literal('generateSample'), requestId: z.uuid(), model: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.enum(['cancelSample','cancelGeneration']), requestId: z.uuid() }),

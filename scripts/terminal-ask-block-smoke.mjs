@@ -1,8 +1,9 @@
 import { verifyCommandDraft } from './terminal-draft-command-smoke.mjs';
 import { useTestCredentials } from './ai-smoke-credentials.mjs';
 import { startBlockFixture, sourceSearch } from './terminal-ask-block-fixture.mjs';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
@@ -16,8 +17,14 @@ for (const folder of [work,b,globalDir,codexDir,output]) await mkdir(folder,{rec
 for (const repo of [a,bRoot]) execFileSync('git',['init','-q',repo]);
 for (const [folder,tag] of [[codexDir,'CODEX'],[bRoot,'PARENT'],[globalDir,'GLOBAL'],[a,'REPO'],[work,'LOCAL'],[b,'OTHER']])
   await writeFile(path.join(folder,'AGENTS.md'),'本层的规则标识为 RULE_' + tag + '。\n');
-await writeFile(path.join(work,'app.c'),'int main(void) { return MISSING_THEME_A; }\n');
-await writeFile(path.join(work,'Makefile'),'check:\n\t@/usr/bin/cc -fsyntax-only app.c\n');
+const tag = 'A_ONLY_' + randomUUID().slice(0,8);
+for (const dir of [work,b]) await mkdir(path.join(dir,'src'));
+await writeFile(path.join(work,'src/app.ts'),"// " + tag + "\nexport const theme = MISSING_THEME_A;\n");
+await writeFile(path.join(b,'src/app.ts'),"// B_ONLY MISSING_THEME_A\nexport const theme = 1;\n");
+await symlink(path.join(b,'src'),path.join(work,'outside-link'));
+await writeFile(path.join(work,'.gitignore'),'ignored.txt\n');
+await writeFile(path.join(work,'ignored.txt'),'MISSING_THEME_A IGNORED_PROBE\n');
+await writeFile(path.join(work,'Makefile'),'check:\n\t@"' + process.execPath + '" "' + path.resolve('node_modules/typescript/bin/tsc') + '" --noEmit --skipLibCheck src/app.ts\n');
 await writeFile(path.join(fixture,'.zshrc'),"PROMPT='%1~ %# '\nrecord_run() { builtin printf '%s\\0' \"$1\" >> \"$ZDOTDIR/runs\"; }\npreexec_functions+=(record_run)\n");
 const runs = async () => (await readFile(path.join(fixture,'runs'),'utf8')).split('\0').filter(Boolean);
 const live = process.argv.includes('--live');
@@ -47,6 +54,8 @@ try {
     net.fetch = (input, init) => {
       if (String(input).endsWith('/responses') || String(input).endsWith('/chat/completions')) {
         const body = String(init?.body ?? '');
+        const messages = JSON.parse(body).input ?? JSON.parse(body).messages;
+        if (messages.some(m => m.role === 'tool' || m.type === 'function_call_output')) return fetch(input,init);
         globalThis.blockProbe.push({rules:['GLOBAL','REPO','LOCAL','OTHER'].map(tag => body.indexOf('RULE_' + tag)),
           roles:(JSON.parse(body).input ?? JSON.parse(body).messages).map(message => message.role),
           history:body.includes('第二个原因'), other:body.includes('missing-B.log'), error:body.includes('MISSING_THEME_A'),draft:body.includes('UNSENT_DRAFT_B')});
@@ -85,7 +94,7 @@ try {
   const trust = page.getByRole('dialog',{name:'信任此目录？'});
   assert.equal(await dialog.locator('.block-ai-command').textContent(),'make check');
   const send = () => dialog.getByRole('button',{name:'发送',exact:true}).click();
-  const question = '简短列出两种可能的原因，并引用出错的标识符。\n第二条请分析构建命令是否遗漏了宏定义。如果我追问如何验证这一点，建议用 ' + verification + ' 打印编译参数。';
+  const question = '简短列出两种可能的原因，并引用出错的标识符。\n第二条请分析编译时是否遗漏了类型声明。如果我追问如何验证这一点，建议用 ' + verification + ' 打印编译参数。';
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
   await dialog.screenshot({path:path.join(output,'question.png'),mask:[dialog.locator('select')]});
   await send();
@@ -135,7 +144,7 @@ try {
   await done();
   const first = await dialog.locator('.chat-answer').innerText();
   assert.match(first,/MISSING_THEME_A/);
-  assert.match(first,/宏定义|(?:-D)/);
+  assert.match(first,/类型声明|编译/);
   assert.equal((await sent()).length,1);
   const [request] = await sent();
   assert.ok(request.error && !request.draft && !request.other);
@@ -161,7 +170,15 @@ try {
   const answers = await dialog.locator('.chat-answer').allInnerTexts();
   assert.equal(answers.length,2);
   assert.equal(answers[0],first);
-  assert.match(answers[1],/宏|(?:-D)/);
+  assert.match(answers[1],/类型声明|编译/);
+  if (backend) {
+    assert.ok(answers[1].includes('src/app.ts:2') && answers[1].includes(tag));
+    const evidence = dialog.locator('.chat-turn').nth(1).locator('details');
+    await evidence.locator('summary').click();
+    assert.deepEqual(await evidence.locator('code').allTextContents(),['.','src/app.ts']);
+    await evidence.scrollIntoViewIfNeeded();
+    await dialog.screenshot({path:path.join(output,'ask-block-project-search.png')});
+  }
   const second = (await sent())[1];
   assert.ok(second.history && second.error && !second.draft && !second.other);
   assert.deepEqual(second.roles.slice(-3),['user','assistant','user']);
@@ -217,7 +234,7 @@ try {
   await pane.getByRole('group',{name:verification,exact:true}).getByLabel('退出 0').waitFor();
   assert.deepEqual(await runs(),[...before,verification]);
   if (backend) {
-    assert.equal(backend.count(), 2);
+    assert.equal(backend.count(), 4);
     await verifyCommandDraft({page, pane, editor, repo:b, runs, backend, output});
     console.log('Temporary profile:', profile, 'Local fixture requests:', backend.count());
   }

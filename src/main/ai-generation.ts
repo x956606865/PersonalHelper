@@ -3,7 +3,7 @@ import { stream as completions } from '@earendil-works/pi-ai/api/openai-completi
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import type { Message, Model } from '@earendil-works/pi-ai';
 import type { AiTurn, ReasoningEffort } from '../contracts/ai';
-import { draftTools, runDraftTool } from './ai-draft-tools';
+import { projectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
 
 // This settings probe has no workspace, terminal input, tools or project instructions.
@@ -45,7 +45,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   let calls = 0;
   while (true) {
     signal.throwIfAborted();
-    const context = normalizeContext({systemPrompt:prompt.systemPrompt, messages, tools:prompt.toolDirectory ? draftTools : undefined});
+    const context = normalizeContext({systemPrompt:prompt.systemPrompt, messages, tools:prompt.toolDirectory ? projectTools : undefined});
     let finished: Extract<Message, {role:'assistant'}> | undefined;
     const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
       : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
@@ -70,7 +70,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     for (const call of requests) {
       signal.throwIfAborted();
       if (++calls > 12) throw new Error('项目查询次数已达上限，请缩小描述范围后重试。');
-      const result = await runDraftTool(prompt.toolDirectory,call);
+      const result = await runProjectTool(prompt.toolDirectory,call,signal);
       messages.push(result);
       if (!result.isError) accessed.add(String(call.arguments.path));
     }

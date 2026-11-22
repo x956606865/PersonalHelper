@@ -330,7 +330,7 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .ai-source svg { flex: none; align-self: start; margin-top: 3px; color: var(--muted-foreground); }
 .ai-source .block-ai-command { padding: 0; font-weight: 550; }
 .ai-source-directory { font-size: 12px; color: var(--muted-foreground); }
-.block-ai-response, .command-draft-preview { user-select: text; padding-inline-end: 14px; scrollbar-gutter: stable; }
+.block-ai-response { user-select: text; padding-inline-end: 14px; scrollbar-gutter: stable; }
 .ai-command-choices { display: grid; gap: 8px; margin-block: 8px; }
 .ai-command-suggestion { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
 .ai-command-suggestion pre { margin: 0; padding: 10px 12px; border-radius: 0; font-size: 13px; }
@@ -348,5 +348,3 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .block-ai-settings summary { cursor: pointer; }
 
 .terminal-prompt-bar > .entry-ai-draft { flex: none; color: var(--muted-foreground); font-size: 11px; }
-
-.command-draft-preview { min-height: 0; overflow-y: auto; max-height: min(55vh, 400px); }

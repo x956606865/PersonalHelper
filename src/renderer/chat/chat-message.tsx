@@ -43,6 +43,8 @@ export function ChatTurnMessage({turn, streaming, renderCodeBlock}: {
   return <section className="chat-turn">
     <p className="chat-user">{turn.question}</p>
     {turn.answer && <ChatMessage text={turn.answer} complete={turn.complete} renderCodeBlock={renderCodeBlock}/>}
+    {turn.accessedPaths && turn.accessedPaths.length > 0 && <details><summary>已查阅的项目路径（{turn.accessedPaths.length}）</summary>
+      {turn.accessedPaths.map(file => <code key={file}>{file}</code>)}</details>}
     {!turn.complete && <small role="status">{streaming ? '正在获取回答…' : '回答已中断'}</small>}
   </section>;
 }

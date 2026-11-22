@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { AiTurn, ReasoningEffort } from '../../contracts/ai';
 import { useChatGeneration, type ChatRequest } from './use-chat-generation';
 
-export interface ChatTurn extends AiTurn { complete: boolean }
+export interface ChatTurn extends AiTurn { complete: boolean; accessedPaths?: string[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
 export interface ChatConversation { turns: ChatTurn[]; selection?: ChatSelection }
 
@@ -14,7 +14,7 @@ export function useChatConversation(conversation: ChatConversation) {
     const history = conversation.turns.filter(turn => turn.complete).map(({question, answer}) => ({question, answer}));
     const action = makeRequest(history);
     const index = conversation.turns.length;
-    let turn = {question, answer:'', complete:false};
+    let turn: ChatTurn = {question, answer:'', complete:false};
     conversation.turns.push(turn);
     setStreamingTurn(turn);
     try {
@@ -23,7 +23,7 @@ export function useChatConversation(conversation: ChatConversation) {
         conversation.turns[index] = turn;
         setStreamingTurn(turn);
       });
-      turn = {...turn, complete:true};
+      turn = {...turn, complete:true, accessedPaths:reply.accessedPaths};
       conversation.turns[index] = turn;
       return {turn, reply};
     } finally {

@@ -56,6 +56,9 @@ if (process.platform === 'win32') buildWinShelf();
 if (process.platform === 'darwin') {
   await prepareMacPty();
   await mkdir('dist/native', { recursive: true });
+  const { rgPath } = await import('@vscode/ripgrep');
+  await copyFile(rgPath, 'dist/native/rg');
+  await copyFile(path.resolve(path.dirname(rgPath), '../LICENSE'), 'dist/third-party/ripgrep-LICENSE');
   const nativeFlags = ['-arch', process.arch === 'x64' ? 'x86_64' : 'arm64', '-mmacosx-version-min=12.0',
     '-O2', '-bundle', '-undefined', 'dynamic_lookup', '-I', path.resolve(path.dirname(process.execPath), '../include/node')];
   execFileSync('xcrun', ['clang', ...nativeFlags, 'src/native/terminal-cwd.c', '-o', 'dist/native/terminal-cwd.node']);

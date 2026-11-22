@@ -139,7 +139,7 @@ export class AiSettingsHost {
           if (action.kind === 'draftCommand' || action.kind === 'askBlock') {
             const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
             const directory = await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
-            prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question)
+            prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history)
               : await blockPrompt(directory, action.block, action.question, action.history);
           }
           const chat = 'clientId' in action && !!action.clientId;

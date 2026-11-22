@@ -8,6 +8,7 @@ export const description = '找出当前仓库最近一天改过的 TypeScript �
 export const oneDay = "find . -name .git -prune -o -type f -name '*.ts' -mtime -1d -print";
 
 export async function verifyCommandDraft({page, pane, editor, repo, runs, backend, output}) {
+  const initialRequests = backend.count();
   for (const [name,hours] of [['today.ts',2],['two-days.ts',48],['four-days.ts',96],['notes.md',2]]) {
     const file = path.join(repo,name);
     await writeFile(file,'');
@@ -38,7 +39,7 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
   await assert.rejects(page.evaluate(({cwd, question}) => window.reiPanel.ai.request({
     kind:'draftCommand',requestId:crypto.randomUUID(),cwd,question,
   }), {cwd:repo, question:description}), /请先信任/);
-  assert.equal(backend.count(),2);
+  assert.equal(backend.count(),initialRequests);
   await open();
   await trust.getByRole('button',{name:'信任并继续'}).click();
   await dialog.locator('.ai-command-suggestion').nth(1).waitFor();
@@ -50,9 +51,24 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
   await dialog.locator('.ai-command-suggestion').nth(1).waitFor();
   assert.deepEqual(await dialog.locator('pre').allTextContents(),['pwd',oneDay]);
   await dialog.screenshot({path:path.join(output,'natural-command-preview.png')});
+  const followup = dialog.getByRole('textbox',{name:'追问'});
+  await followup.fill('把刚才的时间范围改成三天');
+  await followup.press('Enter');
+  const revised = dialog.locator('.chat-turn').nth(1);
+  const threeDays = oneDay.replace('-1d','-3d');
+  await revised.locator('.ai-command-suggestion').waitFor();
+  assert.equal(await revised.locator('pre').innerText(),threeDays);
+  assert.deepEqual(await dialog.locator('.chat-turn').first().locator('pre').allTextContents(),['pwd',oneDay]);
+  assert.deepEqual(await runs(),before);
+  await dialog.screenshot({path:path.join(output,'draft-command-followup.png')});
+  await revised.getByRole('button',{name:'填入草稿'}).click();
+  assert.equal(await editor.inputValue(),threeDays);
+  assert.deepEqual(await runs(),before);
+  assert.equal(await pane.locator('.command-frame').count(),count);
+  // Reopen a fresh draft and verify manual editing still works after accepting a revision.
+  await open();
   await dialog.locator('.ai-command-suggestion').nth(1).getByRole('button',{name:'填入草稿'}).click();
   assert.equal(await editor.inputValue(),oneDay);
-  const threeDays = oneDay.replace('-1d','-3d');
   await editor.evaluate(el => {
     const digit = el.value.indexOf('-1d') + 1;
     el.setSelectionRange(digit,digit+1);
@@ -60,7 +76,6 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
   await page.keyboard.type('3');
   assert.equal(await editor.inputValue(),threeDays);
   assert.deepEqual(await runs(),before);
-  assert.equal(await pane.locator('.command-frame').count(),count);
   await pane.locator('.terminal-command-editor').screenshot({path:path.join(output,'natural-command-edited.png')});
   await editor.press('Enter');
   await pane.getByRole('group',{name:threeDays,exact:true}).getByLabel('退出 0').waitFor();
@@ -68,7 +83,7 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
   const rows = await pane.locator('.xterm-rows').innerText();
   for (const name of ['today.ts','two-days.ts']) assert.ok(rows.includes('./'+name),name);
   for (const name of ['four-days.ts','notes.md']) assert.ok(!rows.includes('./'+name),name);
-  assert.equal(backend.count(),4);
+  assert.equal(backend.count(),initialRequests + 4);
   const script = 'typecheck-' + randomUUID().slice(0,8);
   await writeFile(path.join(repo,'package.json'),JSON.stringify({scripts:{[script]:'tsc --noEmit'}}));
   const after = await runs();
