@@ -1,0 +1,99 @@
+// Opt-in live test, pointing the packaged app at a running, loopback OpenAI-compatible model.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import { _electron } from 'playwright-core';
+
+const repair = process.argv.includes('--repair');
+const base = new URL(process.argv.slice(2).find(arg => arg !== '--repair') ?? 'http://127.0.0.1:51962/v1');
+assert.equal(base.hostname,'127.0.0.1');
+const root = await mkdtemp('/private/tmp/rei-block-evidence-');
+const repo = path.join(root,'workspace'), profile = path.join(root,'profile');
+const output = path.resolve('.cache/terminal-tests/block-evidence',path.basename(root));
+for (const dir of [path.join(repo,'src'),profile,output]) await mkdir(dir,{recursive:true});
+execFileSync('git',['init','-q',repo]);
+const filename = 'src/metrics-' + randomUUID().slice(0,8) + '.ts';
+await writeFile(path.join(repo,filename),'// metrics\n'.repeat(6) + 'export const timeoutMs: number = "fast";\n');
+const build = [
+  "const {spawnSync} = require('node:child_process');",
+  "const fs = require('node:fs');",
+  'const result = spawnSync(process.execPath,' + JSON.stringify([path.resolve('node_modules/typescript/bin/tsc'),'--pretty','false','--noEmit','--skipLibCheck',filename]) + ",{encoding:'utf8'});",
+  "const diagnostic = result.stdout.trim();",
+  "if (!result.status || diagnostic.split('\\n').length !== 1 || !diagnostic.includes('TS2322')) throw Error(diagnostic || result.stderr);",
+  "for (let i=1; i<=20000; i++) fs.writeSync(1,(i===9000 ? diagnostic : i===20000 ? 'Build failed' : 'compile unit ' + String(i).padStart(5,'0'))+'\\n');",
+  "process.exitCode = result.status;",
+].join('\n');
+await writeFile(path.join(repo,'build.cjs'),build);
+await writeFile(path.join(profile,'navigation.json'),JSON.stringify(['today','terminal']));
+await writeFile(path.join(root,'.zshrc'),"PROMPT='%1~ %# '\nHISTFILE=/dev/null\nexport PATH='" + path.dirname(process.execPath) + "':$PATH\n");
+const question = '为什么失败', original = 'node build.cjs';
+const entry = repair ? '修复此命令块' : '问这个命令块';
+let app,page,chat;
+try {
+  app = await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-' + process.arch + '/Rei 工作台.app/Contents/MacOS/reiPanel'),
+    args:['--core-user-data=' + profile,'--use-mock-keychain'],env:{...process.env,ZDOTDIR:root,CODEX_HOME:profile,PI_CODING_AGENT_DIR:profile}});
+  page = await app.firstWindow(); page.setDefaultTimeout(30000);
+  // Count marker lines in the complete request body. Only record measurements, tool arguments and the initial preview.
+  await app.evaluate(({net},{url,filename}) => {
+    globalThis.evidenceTrace = [];
+    const fetch = net.fetch.bind(net);
+    net.fetch = (input,init) => {
+      if (String(input) === url + '/chat/completions') {
+        const raw = String(init.body), body = JSON.parse(raw);
+        const user = JSON.parse(body.messages.find(m => m.role === 'user').content);
+        globalThis.evidenceTrace.push({
+          model:body.model, bytes:Buffer.byteLength(raw), suppliedLines:[...new Set(raw.match(/compile unit \d{5}/g))].length,
+          sawDiagnostic:raw.includes(filename), preview:user.output,question:user.question,
+          steps:body.messages.filter(m => m.role === 'assistant').flatMap(m => (m.tool_calls ?? []).map(c => c.function)),
+          toolResults:body.messages.filter(m => m.role === 'tool').map(m => m.content),
+        });
+      }
+      return fetch(input,init);
+    };
+  },{url:base.href,filename});
+  await page.getByRole('button',{name:'设置',exact:true}).waitFor();
+  await page.evaluate(baseUrl => window.reiPanel.ai.request({kind:'saveProvider',baseUrl,key:''}),base.href);
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'终端',exact:true}).click();
+  const pane = page.locator('.terminal-pane[data-focused=true]:visible'), editor = pane.getByRole('textbox',{name:'命令编辑器'});
+  async function run(command,status) {
+    await editor.fill(command); await editor.press('Enter');
+    await pane.getByRole('group',{name:command,exact:true}).getByLabel(status === 0 ? '退出 0' : /^退出 [1-9]\d*$/).waitFor();
+  }
+  await run('cd ' + repo,0); await run(original,'failed');
+  await editor.press('Meta+ArrowUp'); await page.keyboard.press('Enter');
+  await pane.getByRole('menuitem',{name:entry}).click();
+  chat = page.getByRole('dialog',{name:entry});
+  await chat.getByRole('textbox',{name:'问题'}).fill(question);
+  await chat.getByRole('button',{name:repair ? '开始修复' : '发送',exact:true}).click();
+  await page.getByRole('button',{name:'信任并继续'}).click();
+  await chat.getByRole('button',{name:'关闭',exact:true}).waitFor({timeout:600000});
+  const trace = await app.evaluate(()=>globalThis.evidenceTrace);
+  const answer = await chat.locator('.chat-answer').innerText();
+  await writeFile(path.join(output,'measurements.json'),JSON.stringify({filename,answer,trace},null,2));
+  console.log(JSON.stringify({output,filename,answer,requests:trace.map(r=>[r.bytes,r.suppliedLines]),steps:trace.at(-1)?.steps,preview:trace[0]?.preview},null,2));
+  assert.equal(trace[0].question,question); assert.equal(trace[0].sawDiagnostic,false);
+  assert.match(trace[0].preview,/省略第 9–19992 行/);assert.match(trace[0].preview,/20000: Build failed/);
+  assert.ok(trace.every(r => r.suppliedLines < 200 && r.bytes < 100000));
+  const steps = trace.at(-1).steps.map(s=>s.name);
+  assert.ok(steps.includes('search_block_output') && steps.includes('read_block_lines'));
+  assert.ok(trace.at(-1).toolResults.some(text => text.includes('9000: ' + filename + '(7,')));
+  assert.ok(trace.at(-1).toolResults.some(text => text.includes('8999: ') && text.includes('9000: ' + filename) && text.includes('9001: ')));
+  assert.ok(!steps.some(name => ['edit_lines','run_command','rerun_command'].includes(name)));
+  assert.ok(answer.includes(path.basename(filename)));assert.match(answer,/\b7\b|第\s*7\s*行/);
+  assert.match(answer,/TS2322/); assert.match(answer,/\b14\b|第\s*14\s*列/);
+  assert.match(answer,/string|字符串/i); assert.match(answer,/number|数字|数值/i);
+  const reads = chat.locator('summary').filter({hasText:'已查阅的命令块输出'});
+  await chat.getByText(filename,{exact:false}).first().scrollIntoViewIfNeeded();
+  await chat.screenshot({path:path.join(output,'block-evidence-answer.png')});
+  await reads.click();
+  await reads.locator('..').locator('code').last().scrollIntoViewIfNeeded();
+  await chat.screenshot({path:path.join(output,'block-evidence-live.png')});
+} finally {
+  if (app) {
+    const closing=app.close();
+    if(page) await page.getByRole('button',{name:'停止并退出',exact:true}).click({timeout:3000}).catch(()=>{});
+    await closing;
+  }
+}

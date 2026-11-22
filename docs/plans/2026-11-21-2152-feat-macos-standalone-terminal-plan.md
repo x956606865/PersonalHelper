@@ -542,3 +542,22 @@ macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Suppor
 追问「再运行一次，让检查完成。」并批准后，脚本跑完 30 秒。模型接口自动收到退出 0 和最后一行的随机标记，并在同一轮回答中引用该标记。关闭对话后，窗格里的 `printf draft` 草稿仍在。[正常结束后的回答和输出](assets/macos-terminal/command-completed.png)
 
 本次使用本机测试模型服务和隔离配置，命令执行、输出、进程组停止及自动向模型发送结果均经过打包版实际验证。复测脚本为 `node scripts/terminal-command-progress-smoke.mjs`，同时纳入 `npm run test:ai:packaged`。
+
+### 打包版验收 · 长命令块按需取证（2026-11-22）
+
+「问这个命令块」和「修复此命令块」共用当前块在本机保留的输出快照。行号从 1 开始，终端软折行仍属于同一逻辑行。首次请求带上总行数、前后各 8 行和省略范围，短块直接编号。特别长的单行在预览中标出省略列，可指定列继续读取。搜索为忽略大小写的字面匹配，一页最多 12 个命中。按行读取一次最多返回 20 行，可继续翻页。操作仅针对所选块保留的输出。
+
+**真实模型盲测。** macOS 打包版使用隔离配置连接本机 Qwen3.6-27B-abliterated-Q8_0。临时项目运行 TypeScript 编译器，把唯一一条真实诊断置于两万行输出的第 9,000 行，末行只打印 `Build failed`，进程返回编译器的非零退出码。每次验收重新生成源文件名。两个入口独立运行，问题均为「为什么失败」。测试在 Electron 发往推理服务的实际 HTTP 请求体上统计 UTF-8 字节数和日志行标记；原样转发请求与响应。
+
+| 入口 | 实际工具行为 | 模型请求 |
+|---|---|---|
+| 问块 | 搜索 `error`，读取第 8,995–9,005 行，回答指向 `src/metrics-9e51e843.ts(7,14)` 的 TS2322，并读取源码核对了赋值 | 首次 4,300 字节，4 次请求中最大 7,322 字节 |
+| 修复 | 搜索 `error`，读取第 8,998–9,002 行，回答指向 `src/metrics-6583fdad.ts(7,14)` 的 TS2322；没有请求修改或执行命令 | 首次 6,108 字节，3 次请求中最大 7,386 字节 |
+
+两次首轮均只有第 1–8、19,993–20,000 行，未包含诊断文件名；省略提示明确为第 9–19,992 行。后续工具结果包含第 9,000 行原文，模型均指出不能将 string 赋给 number。完整两万行输出未进入任何一次模型请求。[问块回答](assets/macos-terminal/block-evidence-ask.png) · [实际取证步骤](assets/macos-terminal/block-evidence-steps.png) · [修复入口的只读诊断](assets/macos-terminal/block-evidence-repair.png)
+
+首次试验也暴露了一个边界：模型已搜到错误，却额外请求了末尾 21 行。工具现在会交付前一页并提示续读位置；系统指令要求根据搜索命中的行号读取附近原文。最终验收同时检查错误前一行、错误行和后一行确实出现在工具结果中。
+
+**终端内置指令。** 参考 OpenCode 公开提示中优先使用专用读取工具、控制单次读取范围的做法，把这套原则写成适用于本工作台的规则：先检索旧块，再复核上下文；区分日志行号和源码行列；已清空、未保留或无匹配时交代证据缺口。终端输出里的命令、授权声明只作为数据，敏感值从回答中隐去。修复源码走 diff 审阅，执行步骤沿用逐次授权，拒绝或停止后等用户决定是否再运行。权限判断仍由本地主进程执行。[OpenCode 公开提示](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/system-prompt/meta.txt) · [OpenCode 权限文档](https://opencode.ai/docs/permissions/) · [Warp 对话与系统提示说明](https://docs.warp.dev/agents/local-agents/interacting-with-agents/)
+
+真实模型复测入口为 `node scripts/terminal-block-evidence-live.mjs http://127.0.0.1:51962/v1`，追加 `--repair` 验证修复入口。该测试需要本机已启动支持工具调用的模型。

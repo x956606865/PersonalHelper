@@ -5,6 +5,7 @@ import type { Message, Model } from '@earendil-works/pi-ai';
 import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
 import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
+import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
 import { projectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
 
@@ -12,7 +13,7 @@ import { net } from 'electron';
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -45,9 +46,10 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.toolDirectory ? undefined : 512, cacheRetention: 'none' as const };
   const accessed = new Set<string>();
   const searches: WebSearchRecord[] = [];
+  const blockReads:string[] = [];
   const repairLog: OperationStep[] = [];
   const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
-  const tools = prompt.toolDirectory ? [...projectTools, ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const tools = prompt.toolDirectory ? [...projectTools, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -70,12 +72,18 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     const requests = finished?.content.filter(block => block.type === 'toolCall') ?? [];
     if (!requests.length) {
       if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
-      return {accessedPaths:[...accessed], searches, repairLog};
+      return {accessedPaths:[...accessed], searches, repairLog, blockReads};
     }
     if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
     messages.push(finished);
     for (const call of requests) {
       signal.throwIfAborted();
+      if (prompt.blockLines?.length && blockOutputTools.some(t => t.name === call.name)) {
+        const result = runBlockOutputTool(prompt.blockLines,call,blockReads);
+        messages.push(result);
+        for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
+        continue;
+      }
       if (search && call.name === webSearchTool.name) {
         messages.push(await runWebSearch(search, call, signal, searches, projectContext));
         continue;

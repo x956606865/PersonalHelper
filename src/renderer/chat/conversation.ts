@@ -3,7 +3,7 @@ import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '..
 import { useChatGeneration, type ChatRequest } from './use-chat-generation';
 import { chatErrorText } from './chat-models';
 
-export interface ChatTurn extends AiTurn { complete: boolean; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
+export interface ChatTurn extends AiTurn { complete: boolean; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
 export interface ChatConversation { turns: ChatTurn[]; selection?: ChatSelection }
 
@@ -26,7 +26,7 @@ export function useChatConversation(conversation: ChatConversation) {
     try {
       const reply = await generate(action, text => update({...turn,answer:turn.answer + text}),
         step => update({...turn,repairLog:[...(turn.repairLog ?? []),step]}));
-      turn = {...turn, complete:true, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
+      turn = {...turn, complete:true, blockReads:reply.blockReads, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
       conversation.turns[index] = turn;
       return true;
     } catch (error) {

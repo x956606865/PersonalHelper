@@ -40,11 +40,14 @@ const server = createServer(async (req,res) => {
     let name, args = {}, content;
     if (!result) {
       if (lastQuestion === '重新验证构建') name = 'rerun_command';
-      else {
-        const diagnostic = first.output.match(/(src\/[\w/-]+\.ts)\(\d+,\d+\): error TS2322/);
-        assert.ok(diagnostic);
-        name = 'read_file'; args = {path:diagnostic[1]};
-      }
+      else { name = 'search_block_output'; args = {query:'TS2322'}; }
+    } else if (result.content.includes('error TS2322')) {
+      const diagnostic = result.content.match(/^(\d+): (src\/[\w/-]+\.ts)\(\d+,\d+\): error TS2322/m);
+      assert.ok(diagnostic);
+      if (!messages.some(m => m.tool_calls?.some(c => c.function.name === 'read_block_lines'))) {
+        name = 'read_block_lines';
+        args = {start_line:Number(diagnostic[1]),end_line:Number(diagnostic[1])};
+      } else { name = 'read_file'; args = {path:diagnostic[2]}; }
     } else if (result.content.includes('export function sampleRate')) {
       const match = result.content.match(/^  return "(\d+)";$/m);
       assert.ok(match);

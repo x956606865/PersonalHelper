@@ -130,11 +130,9 @@ export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, 
   const actions = menu?.block;
   const ask = (kind: 'block' | 'repair') => {
     if (!actions?.cwd || actions.status === undefined || !history) return;
-    const text = history.output(actions);
-    const output = text.length > 16000 ? text.slice(0,8000) + '\n[…中间输出已截取…]\n' + text.slice(-8000) : text;
     const conversation = kind === 'repair' ? actions.repairConversation ??= {turns:[]} : actions.conversation ??= {turns:[]};
     closeMenu(); select(undefined);
-    onAsk?.(kind,{command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : output},conversation);
+    onAsk?.(kind,{command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : history.output(actions)},conversation);
   };
   const closeFilter = () => { setFilter(undefined); select(undefined); focusEntry(); };
   const openFilter = (block: CommandBlock) => {

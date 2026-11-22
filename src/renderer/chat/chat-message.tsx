@@ -51,6 +51,8 @@ export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCode
   return <section className="chat-turn">
     <p className="chat-user">{turn.question}</p>
     {turn.answer && <ChatMessage text={turn.answer} complete={turn.complete} renderCodeBlock={renderCodeBlock}/>}
+    {!!turn.blockReads?.length && <details><summary>已查阅的命令块输出（{turn.blockReads.length}）</summary>
+      {turn.blockReads.map((read,i) => <code key={i}>{read}</code>)}</details>}
     {turn.accessedPaths && turn.accessedPaths.length > 0 && <details><summary>已查阅的项目路径（{turn.accessedPaths.length}）</summary>
       {turn.accessedPaths.map(file => <code key={file}>{file}</code>)}</details>}
     {turn.searches && turn.searches.length > 1 ? <details className="chat-search-group">

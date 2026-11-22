@@ -236,7 +236,7 @@ export class AiSettingsHost {
           }
           if (!generating) return { settings: summary(state), ...await testModels(base, key, chat) };
           const signal = action.kind === 'generateSample' ? AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]) : controller!.signal;
-          let evidence: Pick<AiReply, 'accessedPaths' | 'searches' | 'repairLog'> = {};
+          let evidence: Pick<AiReply, 'accessedPaths' | 'searches' | 'repairLog' | 'blockReads'> = {};
           try {
             const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');

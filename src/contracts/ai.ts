@@ -60,6 +60,7 @@ export interface AiReply {
   models?: string[];
   modelChoices?: AiModelChoice[];
   repairLog?: OperationStep[];
+  blockReads?:string[];
   accessedPaths?: string[];
   searches?: WebSearchRecord[];
   directory?: BlockDirectory;
