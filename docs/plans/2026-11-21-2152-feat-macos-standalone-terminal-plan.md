@@ -524,3 +524,11 @@ macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Suppor
 从「起草命令」直接要求安装仓库内的 csv-preview skill。读取定义后，模型申请将目录复制到项目的 `.pi/skills/`。同意前目标文件不存在，同意后其内容与源文件完全一致。本项验证覆盖项目内文件安装，未调用 Pi 加载该 skill。
 
 复测入口为 `node scripts/terminal-install-smoke.mjs`。模型和凭据均为隔离测试配置，包下载、子进程、文件变化和退出状态来自实际运行。
+
+### 打包版盲测 · 真实模型自行恢复项目依赖（2026-11-22）
+
+隔离的 macOS 打包版接入本机 Qwen3.6-27B-abliterated-Q8_0。临时 Git 仓库已提交声明 Prettier 3.6.2 的清单、npm 锁文件和格式正确的 example.json，初始没有 node_modules。终端执行 `./node_modules/.bin/prettier --check example.json` 返回 127。在失败块里只问「帮我把这个检查修好」。测试未指定包管理器、安装命令或工具调用顺序。
+
+模型列出根目录，看到 package-lock.json，读取 package.json 后申请 `npm install`。首次拒绝后没有再次弹出执行请求。比对仓库根目录条目、四个项目文件的 SHA-256 和 Git 状态，均与基线一致。[第一次安装申请](assets/macos-terminal/blind-npm-install.png)
+
+在同一对话只回复「现在同意，请继续。」。模型再次申请安装，批准后 npm 退出 0。收到安装结果后，模型自行申请重跑原检查，批准后 Prettier 输出 `All matched files use Prettier code style!`，退出 0。实测本地二进制版本为 3.6.2。package.json 和 package-lock.json 的 SHA-256 均与基线一致，Git 无差异。npm 更新了锁文件的修改时间。[重跑原命令的授权](assets/macos-terminal/blind-prettier-rerun.png)
