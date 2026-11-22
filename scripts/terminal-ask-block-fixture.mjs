@@ -29,7 +29,7 @@ export async function startBlockFixture(verification, draftDirectory) {
       const latest = messages.filter(m => m.role === 'user').at(-1).content;
       const results = messages.filter(m => m.role === 'tool');
       const offered = JSON.parse(raw).tools.map(t => t.function.name);
-      assert.deepEqual(offered,['list_directory','search_text','read_file']);
+      assert.deepEqual(offered,['list_directory','search_text','read_file',...(context.description ? ['run_command'] : [])]);
       let content = first, tool;
       if (context.command && latest === '怎么验证你说的第二个原因') {
         assert.equal(messages[2].content,first);

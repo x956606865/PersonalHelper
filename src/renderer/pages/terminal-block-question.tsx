@@ -118,17 +118,17 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
         <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
-      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。改文件前会展示差异，重新运行命令也需你同意。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
+      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!approval && streamingTurn === turn} editable={editable} target={target} close={close}/>)}
     </ChatTranscript>
-    {approval && <section className="chat-search-approval" aria-label={approval.kind === 'search' ? '搜索授权' : '修复授权'} key={approval.ticket}>
+    {approval && <section className="chat-search-approval" aria-label={approval.kind === 'search' ? '搜索授权' : approval.kind === 'command' && !approval.rerun ? '命令授权' : '修复授权'} key={approval.ticket}>
       {approval.kind === 'search' ? <>
         <h3><Icon name="search" size={16}/>允许将项目内容发给 {approval.provider} 搜索？</h3>
         <code dir="auto">{approval.query}</code>
       </> : <>
         <h3><Icon name={approval.kind === 'patch' ? 'pencil' : 'terminal'} size={16}/>
-          {approval.kind === 'patch' ? '审阅文件改动' : '重新运行原命令'}</h3>
+          {approval.kind === 'patch' ? '审阅文件改动' : approval.rerun ? '重新运行原命令' : '运行这条命令？'}</h3>
         <span className="repair-location">{approval.cwd}</span>
         {approval.kind === 'patch' ? <div className="repair-patch"><strong>{approval.path}</strong>
           <pre aria-label="补丁差异">{approval.diff.split('\n').map((line,i) =>

@@ -40,7 +40,7 @@ const fixture = createServer(async (req, res) => {
       for await (const data of req) body += data;
       const request = JSON.parse(body);
       if (blockStream && chat && body.includes('按项目文件起草')) {
-        assert.deepEqual(request.tools.map(t => t.name),['list_directory','search_text','read_file']);
+        assert.deepEqual(request.tools.map(t => t.name),['list_directory','search_text','read_file','run_command']);
         const results = request.input.filter(item => item.type === 'function_call_output');
         res.writeHead(200, {'Content-Type':'text/event-stream'});
         const send = event => res.write('data: ' + JSON.stringify(event) + '\n\n');

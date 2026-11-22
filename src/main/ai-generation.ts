@@ -4,7 +4,7 @@ import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import type { Message, Model } from '@earendil-works/pi-ai';
 import type { AiTurn, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
 import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
-import { repairTools, runRepairTool, type RepairSession } from './ai-repair-tools';
+import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
 import { projectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
 
@@ -12,7 +12,7 @@ import { net } from 'electron';
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, repair?: RepairSession) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -46,7 +46,8 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const accessed = new Set<string>();
   const searches: WebSearchRecord[] = [];
   const repairLog: string[] = [];
-  const tools = prompt.toolDirectory ? [...projectTools, ...(search ? [webSearchTool] : []), ...(repair ? repairTools : [])] : undefined;
+  const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
+  const tools = prompt.toolDirectory ? [...projectTools, ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -79,9 +80,9 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         messages.push(await runWebSearch(search, call, signal, searches, projectContext));
         continue;
       }
-      if (repair && repairTools.some(tool => tool.name === call.name)) {
-        const result = await runRepairTool(prompt.toolDirectory,repair,call,signal,step => {
-          repairLog.push(step); repair.report(step);
+      if (session && approvalTools.some(tool => tool.name === call.name)) {
+        const result = await runApprovedTool(prompt.toolDirectory,session,call,signal,step => {
+          repairLog.push(step); session.report(step);
         });
         messages.push(result);
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);

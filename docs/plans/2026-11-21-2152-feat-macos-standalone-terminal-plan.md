@@ -514,3 +514,13 @@ macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Suppor
 拒绝运行后没有新的构建记录和产物。另行同意后，工作台在原目录启动独立进程运行 `make build`，得到退出 0，使用 Node 加载生成的 JavaScript 并调用函数，返回值与本次随机生成的数字相同。关闭对话后原窗格草稿仍在。模型服务和凭据使用隔离测试配置，文件写入、终端、编译器、退出状态和产物均使用实际结果。[重新构建授权](assets/macos-terminal/repair-command.png) · [最终修复记录](assets/macos-terminal/repair-success.png)
 
 复测入口为 `node scripts/terminal-repair-smoke.mjs`。完整 `npm run test:ai:packaged` 与 `npm run typecheck` 均通过。
+
+### 打包版验收 · Agent 申请安装工具并继续验证（2026-11-22）
+
+在临时项目的打包版终端运行 `./node_modules/.bin/prettier --check example.json`，zsh 返回 127。打开失败块的修复对话，模型读取项目清单，申请在该目录运行 `npm install --save-dev --save-exact prettier@3.6.2`。授权卡展示了完整命令和工作目录，初始焦点位于「拒绝」。拒绝后，项目清单逐字节相同，也没有生成锁文件或依赖目录。[安装授权](assets/macos-terminal/install-approval.png)
+
+在同一对话中重新要求安装。批准后，npm 从官方源下载 Prettier，实测本地二进制版本为 3.6.2。收到 npm 输出后，模型单独申请重新运行原检查。批准后记录退出 0，模型收到格式检查通过的输出。关闭对话后原窗格的 `printf draft` 仍在。[对话中的验证结果](assets/macos-terminal/install-verified.png)
+
+从「起草命令」直接要求安装仓库内的 csv-preview skill。读取定义后，模型申请将目录复制到项目的 `.pi/skills/`。同意前目标文件不存在，同意后其内容与源文件完全一致。本项验证覆盖项目内文件安装，未调用 Pi 加载该 skill。
+
+复测入口为 `node scripts/terminal-install-smoke.mjs`。模型和凭据均为隔离测试配置，包下载、子进程、文件变化和退出状态来自实际运行。

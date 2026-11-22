@@ -66,7 +66,7 @@ export interface AiReply {
 export type ApprovalDetails =
   | {kind:'search'; provider:SearchProvider; query:string}
   | {kind:'patch'; cwd:string; path:string; diff:string}
-  | {kind:'command'; cwd:string; command:string};
+  | {kind:'command'; cwd:string; command:string; rerun:boolean};
 export type ToolApproval = ApprovalDetails & {ticket:string};
 export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<boolean>;
 export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: string };

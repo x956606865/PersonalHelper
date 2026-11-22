@@ -237,8 +237,8 @@ export class AiSettingsHost {
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
             const confirm = this.confirmTool(action.requestId,onText);
-            const repair = action.kind === 'repairBlock' && prompt ? {
-              command:action.block.command, confirm, report:(repairStep: string) => onText({requestId:action.requestId, repairStep}),
+            const session = action.kind === 'repairBlock' || action.kind === 'draftCommand' ? {
+              originalCommand:action.kind === 'repairBlock' ? action.block.command : undefined, confirm, report:(repairStep: string) => onText({requestId:action.requestId, repairStep}),
             } : undefined;
             const saved = manual.search;
             const search = saved && prompt && {provider:saved.provider, key:async () => {
@@ -246,7 +246,7 @@ export class AiSettingsHost {
               if (!value) throw new Error('请在 AI 服务设置中填写搜索密钥。');
               return value;
             }, confirm};
-            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, search, repair);
+            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, search, session);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';
