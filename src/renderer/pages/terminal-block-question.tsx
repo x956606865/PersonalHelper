@@ -4,6 +4,7 @@ import { commandBlocks, isShellLanguage } from './terminal-command-suggestions';
 import { Icon } from '../components/icon';
 import { ChatTurnMessage } from '../chat/chat-message';
 import { ChatTranscript } from '../chat/chat-transcript';
+import { RunningCommandCard } from '../chat/running-command';
 import { ChatComposer } from '../chat/chat-composer';
 import { useChatModels, ChatModelFields, chatErrorText } from '../chat/chat-models';
 import { useChatConversation, type ChatConversation, type ChatTurn, type ChatSelection } from '../chat/conversation';
@@ -47,7 +48,7 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
   const { turns } = conversation;
   const [question, setQuestion] = useState(turns.length || drafting ? '' : repairing ? '定位失败原因，修复后重新构建验证。' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
-  const {respond, streamingTurn, approval, answerApproval} = useChatConversation(conversation);
+  const {respond, streamingTurn, approval, answerApproval, runningCommand} = useChatConversation(conversation);
   const questionField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (phase === 'done' || phase === 'question') questionField.current?.focus({preventScroll:true});
@@ -120,7 +121,7 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
       {directory?.trusted && rules}
       {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
-        waitingForApproval={!!approval && streamingTurn === turn} editable={editable} target={target} close={close}/>)}
+        waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}/>)}
     </ChatTranscript>
     {approval && <section className="chat-search-approval" aria-label={approval.kind === 'search' ? '搜索授权' : approval.kind === 'command' && !approval.rerun ? '命令授权' : '修复授权'} key={approval.ticket}>
       {approval.kind === 'search' ? <>
@@ -142,6 +143,8 @@ export function TerminalAiDialog({ target, close, visible }: { target: TerminalA
           {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>
       </div>
     </section>}
+    {runningCommand && <RunningCommandCard key={runningCommand.id} run={runningCommand}
+      stop={() => void api.ai.request({kind:'stopCommand',runId:runningCommand.id}).catch(e => setError(chatErrorText(e)))}/>}
     {replying && editable && <div className="block-ai-content block-ai-followup">
       <details className="block-ai-settings" open={catalogError ? true : undefined}>
         <summary>{catalog.summary}</summary>

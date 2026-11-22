@@ -57,7 +57,9 @@ export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCode
       <summary>联网搜索（{turn.searches.length} 次）</summary>{searches}
     </details> : searches}
     {!!turn.repairLog?.length && <details open><summary>操作记录</summary>
-      {turn.repairLog.map((entry,i) => <code key={i}>{entry}</code>)}</details>}
+      {turn.repairLog.map((entry,i) => typeof entry === 'string' || !entry.output
+        ? <code key={i}>{typeof entry === 'string' ? entry : entry.summary}</code>
+        : <details key={i} className="chat-command-result"><summary>{entry.summary}</summary><pre>{entry.output}</pre></details>)}</details>}
     {turn.error ? <small role="alert">{turn.error}</small>
       : !turn.complete && !waitingForApproval && <small role="status">{streaming ? '正在获取回答…' : '回答已中断'}</small>}
   </section>;

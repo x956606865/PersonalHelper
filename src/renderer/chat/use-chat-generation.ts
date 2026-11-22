@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AiAction, ToolApproval } from '../../contracts/ai';
+import type { AiAction, ToolApproval, OperationStep, RunningCommand } from '../../contracts/ai';
 import { api } from '../lib/bridge';
 
 type GenerationAction = Exclude<Extract<AiAction, {requestId: string}>, {kind: 'cancelSample' | 'cancelGeneration'}>;
@@ -10,6 +10,7 @@ export type ChatRequest = WithoutId<GenerationAction>;
 export function useChatGeneration() {
   const active = useRef<{id: string; unsubscribe: () => void}>(undefined);
   const [approval, setApproval] = useState<ToolApproval>();
+  const [runningCommand, setRunningCommand] = useState<RunningCommand>();
   async function answerApproval(allow: boolean) {
     if (!approval) return;
     const {ticket} = approval;
@@ -25,12 +26,13 @@ export function useChatGeneration() {
     active.current = undefined;
   }, []);
 
-  async function generate(action: ChatRequest, receive: (text: string) => void, onStep?: (step: string) => void) {
+  async function generate(action: ChatRequest, receive: (text: string) => void, onStep?: (step: OperationStep) => void) {
     if (active.current) throw new Error('正在生成回答。');
     const id = crypto.randomUUID();
     const unsubscribe = api.ai.onText(delta => {
       if (delta.requestId !== id) return;
       if ('approval' in delta) setApproval(delta.approval);
+      else if ('runningCommand' in delta) setRunningCommand(delta.runningCommand ?? undefined);
       else if ('repairStep' in delta) onStep?.(delta.repairStep);
       else receive(delta.text);
     });
@@ -44,8 +46,9 @@ export function useChatGeneration() {
         unsubscribe();
         active.current = undefined;
         setApproval(undefined);
+        setRunningCommand(undefined);
       }
     }
   }
-  return {generate, stop, approval, answerApproval};
+  return {generate, stop, approval, answerApproval, runningCommand};
 }

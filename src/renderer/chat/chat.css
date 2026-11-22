@@ -40,3 +40,12 @@
 .repair-patch pre { margin: 0; padding: 8px 10px; max-height: min(26vh, 180px); overflow: auto; font: 12px/1.6 var(--font-mono); user-select: text; }
 .repair-patch .added { background: color-mix(in srgb, #28a35a 19%, transparent); }
 .repair-patch .removed { background: color-mix(in srgb, #db5367 18%, transparent); }
+
+.chat-running-command header { display: flex; align-items: center; gap: 8px; }
+.chat-running-command header span { color: var(--muted-foreground); font: 12px var(--font-mono); }
+.chat-running-command header button { margin-left: auto; }
+.chat-command-console { background: var(--muted); border-radius: var(--radius-sm); min-width: 0; overflow: hidden; }
+.chat-command-console code { max-height: 12vh; overflow: auto; font-weight: 600; }
+.chat-command-console pre, .chat-command-result pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: min(17vh, 8em); margin: 0; padding: 8px 12px; font: 12px/1.5 var(--font-mono); user-select: text; }
+.chat-command-console pre { border-top: 1px solid var(--border); }
+.chat-command-result summary { overflow-wrap: anywhere; font-family: var(--font-mono); }

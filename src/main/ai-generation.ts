@@ -2,7 +2,7 @@ import { stream as responses } from '@earendil-works/pi-ai/api/openai-responses'
 import { stream as completions } from '@earendil-works/pi-ai/api/openai-completions';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import type { Message, Model } from '@earendil-works/pi-ai';
-import type { AiTurn, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
+import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
 import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
 import { projectTools, runProjectTool } from './ai-project-tools';
@@ -45,7 +45,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.toolDirectory ? undefined : 512, cacheRetention: 'none' as const };
   const accessed = new Set<string>();
   const searches: WebSearchRecord[] = [];
-  const repairLog: string[] = [];
+  const repairLog: OperationStep[] = [];
   const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
   const tools = prompt.toolDirectory ? [...projectTools, ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];

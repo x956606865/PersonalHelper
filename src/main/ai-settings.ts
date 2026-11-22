@@ -4,7 +4,7 @@ import path from 'node:path';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
 import { reasoningEfforts, searchProviders, type AiModelChoice } from '../contracts/ai';
-import type { AiAction, AiReply, AiSettings, AiDelta, ConfirmTool } from '../contracts/ai';
+import type { AiAction, AiReply, AiSettings, AiDelta, ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
 import { streamGeneration } from './ai-generation';
@@ -93,6 +93,7 @@ export class AiSettingsHost {
     });
   }
 
+  private runningCommand?: {id:string; stop:() => void};
   private login?: AbortController;
   private sample?: { id: string; controller: AbortController };
   constructor(private readonly file: string, private readonly manualFile: string) {}
@@ -138,6 +139,10 @@ export class AiSettingsHost {
   }
 
   async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
+    if (action.kind === 'stopCommand') {
+      if (this.runningCommand?.id === action.runId) this.runningCommand.stop();
+      return {settings:summary(await this.load())};
+    }
     if (action.kind === 'answerToolApproval') {
       if (this.approval?.ticket !== action.ticket) throw new Error('本次授权已结束。');
       this.approval.finish(action.allow);
@@ -238,7 +243,11 @@ export class AiSettingsHost {
             signal.throwIfAborted();
             const confirm = this.confirmTool(action.requestId,onText);
             const session = action.kind === 'repairBlock' || action.kind === 'draftCommand' ? {
-              originalCommand:action.kind === 'repairBlock' ? action.block.command : undefined, confirm, report:(repairStep: string) => onText({requestId:action.requestId, repairStep}),
+              originalCommand:action.kind === 'repairBlock' ? action.block.command : undefined, confirm, report:(repairStep: OperationStep) => onText({requestId:action.requestId, repairStep}),
+              progress:(runningCommand:RunningCommand | null, stop?:() => void) => {
+                this.runningCommand = runningCommand && stop ? {id:runningCommand.id, stop} : undefined;
+                onText({requestId:action.requestId, runningCommand});
+              },
             } : undefined;
             const saved = manual.search;
             const search = saved && prompt && {provider:saved.provider, key:async () => {

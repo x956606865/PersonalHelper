@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import type { AiTurn, ReasoningEffort, WebSearchRecord } from '../../contracts/ai';
+import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../../contracts/ai';
 import { useChatGeneration, type ChatRequest } from './use-chat-generation';
 import { chatErrorText } from './chat-models';
 
-export interface ChatTurn extends AiTurn { complete: boolean; repairLog?: string[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
+export interface ChatTurn extends AiTurn { complete: boolean; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
 export interface ChatConversation { turns: ChatTurn[]; selection?: ChatSelection }
 
 // The caller owns the conversation, so reopening one item can restore its turns.
 export function useChatConversation(conversation: ChatConversation) {
-  const {generate, approval, answerApproval} = useChatGeneration();
+  const {generate, approval, answerApproval, runningCommand} = useChatGeneration();
   const [streamingTurn, setStreamingTurn] = useState<ChatTurn>();
   async function respond(question: string, makeRequest: (history: AiTurn[]) => ChatRequest) {
     const history = conversation.turns.filter(turn => turn.complete || (turn.error && turn.answer && turn.question !== question)).map(({question, answer}) => ({question, answer}));
@@ -36,5 +36,5 @@ export function useChatConversation(conversation: ChatConversation) {
       setStreamingTurn(undefined);
     }
   }
-  return {respond, streamingTurn, approval, answerApproval};
+  return {respond, streamingTurn, approval, answerApproval, runningCommand};
 }

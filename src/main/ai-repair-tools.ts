@@ -4,8 +4,8 @@ import { chmod, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/
 import path from 'node:path';
 import type { Tool, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 import { z } from 'zod';
-import type { ConfirmTool } from '../contracts/ai';
-import { readLoginEnvironment, resolveUserShell, signalProcessGroup, spawnShellCommand } from './service-shell';
+import type { ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai';
+import { processGroupAlive, readLoginEnvironment, resolveUserShell, signalProcessGroup, spawnShellCommand } from './service-shell';
 
 export const runCommandTool: Tool = {
   name:'run_command', description:'请求在当前任务的工作目录中运行一条新的非交互 shell 命令。用户看到完整命令并同意后执行，返回退出状态和输出。每次调用只请求一个步骤。',
@@ -18,7 +18,7 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行失败块里的原始命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {originalCommand?:string; confirm:ConfirmTool; report:(step: string) => void; declined?:boolean}
+export interface CommandSession {originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 
@@ -78,32 +78,52 @@ async function runCommand(root: string, command: string, rerun: boolean, session
   const stop = () => { if (child.pid) signalProcessGroup(child.pid,'SIGKILL'); };
   signal.addEventListener('abort',stop,{once:true});
   let output = '', truncated = false;
+  let userStopped = false;
+  const run = {id:randomUUID(), command, cwd:root, startedAt:Date.now()};
+  const stopCommand = () => {
+    if (!child.pid || !processGroupAlive(child.pid)) return;
+    userStopped = true;
+    stop();
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const publish = () => {
+    timer = undefined;
+    session.progress({...run, output}, stopCommand);
+  };
   const append = (text: string) => {
     output += text;
     if (output.length > 16000) { truncated = true; output = output.slice(-16000); }
+    if (!timer) timer = setTimeout(publish,100);
   };
   child.stdout.setEncoding('utf8').on('data',append);
   child.stderr.setEncoding('utf8').on('data',append);
   try {
+    publish();
     const status = await new Promise<number | null>((resolve,reject) => {
       child.once('error',reject);
       child.once('close',resolve);
     });
     signal.throwIfAborted();
-    return {ok:status === 0, summary:command + ' · ' + (status === null ? '被信号终止' : '退出 ' + status), output:(truncated ? '（较早输出已截取）\n' : '') + output};
-  } finally { signal.removeEventListener('abort',stop); }
+    if (userStopped) session.declined = true;
+    const reason = userStopped ? '用户已停止' : status === null ? '被信号终止' : '退出 ' + status;
+    return {ok:!userStopped && status === 0, summary:command + ' · ' + reason, output:(truncated ? '（较早输出已截取）\n' : '') + output};
+  } finally {
+    clearTimeout(timer);
+    session.progress(null);
+    signal.removeEventListener('abort',stop);
+  }
 }
 
-export async function runApprovedTool(root: string, session: CommandSession, call: ToolCall, signal: AbortSignal, record: (step: string) => void): Promise<ToolResultMessage> {
+export async function runApprovedTool(root: string, session: CommandSession, call: ToolCall, signal: AbortSignal, record: (step: OperationStep) => void): Promise<ToolResultMessage> {
   const result = {role:'toolResult' as const,toolCallId:call.id,toolName:call.name,timestamp:Date.now()};
   try {
-    if (session.declined) throw new Error('用户已拒绝，本轮不再修改或执行。');
+    if (session.declined) throw new Error('用户已拒绝或停止操作，本轮不再修改或执行。');
     if (call.name === 'rerun_command' || call.name === 'run_command') {
       const rerun = call.name === 'rerun_command';
       const command = rerun ? session.originalCommand : call.arguments.command;
       if (typeof command !== 'string' || !command.trim() || command.includes('\0')) throw new Error('需要有效的 shell 命令。');
       const outcome = await runCommand(root,command,rerun,session,signal);
-      record(outcome.summary);
+      record({summary:outcome.summary, output:outcome.output});
       return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.output}]};
     }
     const args = edit.safeParse(call.arguments);

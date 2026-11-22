@@ -532,3 +532,13 @@ macOS 打包版默认将手动 Key 明文保存在 `~/Library/Application Suppor
 模型列出根目录，看到 package-lock.json，读取 package.json 后申请 `npm install`。首次拒绝后没有再次弹出执行请求。比对仓库根目录条目、四个项目文件的 SHA-256 和 Git 状态，均与基线一致。[第一次安装申请](assets/macos-terminal/blind-npm-install.png)
 
 在同一对话只回复「现在同意，请继续。」。模型再次申请安装，批准后 npm 退出 0。收到安装结果后，模型自行申请重跑原检查，批准后 Prettier 输出 `All matched files use Prettier code style!`，退出 0。实测本地二进制版本为 3.6.2。package.json 和 package-lock.json 的 SHA-256 均与基线一致，Git 无差异。npm 更新了锁文件的修改时间。[重跑原命令的授权](assets/macos-terminal/blind-prettier-rerun.png)
+
+### 打包版验收 · 查看运行中的命令，停止后继续对话（2026-11-22）
+
+在临时项目中从「起草命令」运行 `sh check.sh`。脚本每秒写一行进度，共 30 行，最后向标准错误写入本次随机生成的完成标记。批准运行后，对话内显示工作目录、命令、用时和滚动输出。[运行中](assets/macos-terminal/command-running.png)
+
+在第 3 行出现时点击「停止命令」。通过 PID 核对执行脚本的 shell 和工作子进程都已退出，进度文件也停止增长。同一轮模型请求自动收到「用户已停止」和停止前的输出。对话保留，可展开查看当时的进度，也可直接追问。[停止后的回答和输出](assets/macos-terminal/command-stopped.png)
+
+追问「再运行一次，让检查完成。」并批准后，脚本跑完 30 秒。模型接口自动收到退出 0 和最后一行的随机标记，并在同一轮回答中引用该标记。关闭对话后，窗格里的 `printf draft` 草稿仍在。[正常结束后的回答和输出](assets/macos-terminal/command-completed.png)
+
+本次使用本机测试模型服务和隔离配置，命令执行、输出、进程组停止及自动向模型发送结果均经过打包版实际验证。复测脚本为 `node scripts/terminal-command-progress-smoke.mjs`，同时纳入 `npm run test:ai:packaged`。

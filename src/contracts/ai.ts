@@ -48,6 +48,7 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
   z.object({ kind: z.literal('saveSearch'), provider: z.enum(searchProviders), key: z.string().trim().min(1) }),
   z.object({ kind: z.literal('disableSearch') }),
+  z.object({ kind: z.literal('stopCommand'), runId:z.uuid() }),
   z.object({ kind: z.literal('answerToolApproval'), ticket: z.uuid(), allow: z.boolean() }),
 ]);
 export type AiAction = z.infer<typeof aiActionSchema>;
@@ -58,7 +59,7 @@ export interface AiReply {
   firstSignIn?: boolean;
   models?: string[];
   modelChoices?: AiModelChoice[];
-  repairLog?: string[];
+  repairLog?: OperationStep[];
   accessedPaths?: string[];
   searches?: WebSearchRecord[];
   directory?: BlockDirectory;
@@ -69,7 +70,9 @@ export type ApprovalDetails =
   | {kind:'command'; cwd:string; command:string; rerun:boolean};
 export type ToolApproval = ApprovalDetails & {ticket:string};
 export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<boolean>;
-export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: string };
+export interface RunningCommand { id:string; command:string; cwd:string; startedAt:number; output:string }
+export type OperationStep = string | {summary:string; output:string};
+export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: OperationStep } | { requestId:string; runningCommand:RunningCommand | null };
 export interface AiClient {
   request(action: AiAction): Promise<AiReply>;
   onText(listener: (delta: AiDelta) => void): () => void;
