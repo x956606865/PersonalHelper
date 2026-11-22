@@ -43,17 +43,17 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const session = original.current;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
-    if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      if (!session) lookup(true);
-      else if (!updating && menu?.rows[menu.selected]) accept(menu.rows[menu.selected]!);
+    const tab = e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (tab && !session) {
+      lookup(true);
     } else if (plain && session && e.key === 'Escape') {
       const field = input.current!;
       field.value = session.text;
       field.setSelectionRange(session.start, session.end, session.direction);
       close();
-    } else if (plain && session && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
+    } else if (session && (tab || (plain && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)))) {
       if (menu?.rows.length && !updating) {
-        const previous = e.key === 'ArrowUp' || e.key === 'PageUp';
+        const previous = (tab && e.shiftKey) || e.key === 'ArrowUp' || e.key === 'PageUp';
         const step = e.key.startsWith('Page') ? menu.rows.length : 1;
         const next = (menu.offset + menu.selected + (previous ? -step : step) + menu.total) % menu.total;
         if (next >= menu.offset && next < menu.offset + menu.rows.length) {
@@ -64,7 +64,11 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
           lookup(false, Math.floor(next / size) * size, next % size);
         }
       }
-    } else if (plain && session && e.key === 'Enter') {
+    } else if (session && e.key === 'Enter' && !e.shiftKey) {
+      // Keep the menu open through repeated Return presses.
+      e.preventDefault();
+      return true;
+    } else if (plain && session && (e.key === 'ArrowRight' || (e.key === ' ' && menu?.rows.length))) {
       if (!updating && menu?.rows[menu.selected]) accept(menu.rows[menu.selected]!);
     } else {
       if (session && (['ArrowLeft','ArrowRight','Home','End'].includes(e.key) || (e.ctrlKey && ['r','c','d','z','l'].includes(e.key)))) close();
@@ -76,7 +80,7 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
   const activeOption = menu?.rows.length ? listId + '-' + menu.selected : undefined;
   const popup = menu && <div className="entry-history entry-completion">
     <div className="entry-completion-heading"><span>补全{menu.total > menu.rows.length ? ` · ${menu.offset + 1}–${menu.offset + menu.rows.length} / ${menu.total}` : ''}</span>
-      <span>↑↓ 选择 · Tab 填入 · Esc 返回</span></div>
+      <span>Tab / ↑↓ 选择 · 空格 / → 填入 · Esc 返回</span></div>
     <div className="entry-history-list" role="listbox" id={listId} aria-busy={updating} aria-label="补全候选">
       {menu.rows.map((row, i) => <button type="button" role="option" tabIndex={-1} key={i} id={listId + '-' + i}
         aria-selected={menu.selected === i} ref={menu.selected === i ? selectedRow : undefined}

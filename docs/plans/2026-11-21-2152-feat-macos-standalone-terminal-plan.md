@@ -310,3 +310,9 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 加载本机现有 zsh 配置和主题，用 `fc -p` 在测试窗格中切到隔离的历史文件。输入 `ls`，连续按 ↑ 得到 `lsof -i:3000`、`ls -al`，按 ↓ 原路返回。退回 `ls` 时，实际文本只有两个字符，后面没有建议后缀。另将光标放在 `l` 和 `s` 中间，重复 ↑↓ 后光标仍在中间。输入无匹配的 `lsof -i:30009`，按 ↑ 后文本、光标和焦点都保持原样。执行一条其他命令后，再按 ↑ 仍能查到同一份 zsh 历史。[↑ 调出历史](assets/macos-terminal/editor-arrows-history.png) · [↓ 恢复草稿](assets/macos-terminal/editor-arrows-draft.png)
 
 复测使用 `npm run test:terminal:packaged -- --editor-arrows`，加 `--user-zsh` 核对个人主题。另通过打包版的 `--editor`、`--editor-shell-keys --user-zsh` 和 `--history-suggestion --user-zsh`，覆盖多行粘贴、前台交互、Vim、Tab、Ctrl+R 和行内建议。
+
+### 打包版日用验收 · 命令名补全与 Tab 切换（2026-11-22）
+
+使用本机 zsh 配置，在底部输入 `ls`，不加空格直接按 Tab。旧打包版的前四项是 `s、a、o、r`；新版显示完整的 `ls、lsa、lsappinfo、lsar`。从第一项按 ⇧Tab 到最后一项，再按 Tab 回到第一项。再按一次 Tab 选中 `lsa`，此时草稿仍为 `ls`。连续按两次回车，再模拟长按回车产生重复按键事件，列表一直打开，选中项仍为 `lsa`，草稿仍为 `ls`，命令块数量保持不变。按空格后列表关闭，草稿填入 `lsa`，焦点留在编辑器。重新选中同一项并按 →，两种按键得到的完整草稿和光标位置一致。追加参数后核对草稿为 `lsa -l`。[Tab 选中第二项时的实际画面](assets/macos-terminal/command-completion-cycle.png)
+
+在临时仓库补全五个同前缀的分支，筛选后按 → 填入 `feat-api-tests`，仍可追加 `--quiet`。核对 HEAD 仍为 main，再按回车才切到目标分支。另测带空格的中文文件名、205 个候选的翻页以及 Esc 恢复原草稿和光标。复测使用 `npm run test:terminal:packaged -- --completion-menu`、同一命令加 `--user-zsh`，以及 `--editor-shell-keys --user-zsh`。

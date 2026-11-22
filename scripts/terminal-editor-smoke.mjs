@@ -161,8 +161,8 @@ export async function verifyEditorShellKeys(page, profile, userShell) {
   await candidates.waitFor();
   assert.deepEqual(await candidates.getByRole('option').allTextContents(), ['build-debug','build-release']);
   assert.equal(await editor.inputValue(), 'rei_build bu');
-  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
   assert.equal((await editor.inputValue()).trim(), 'rei_build build-release');
 
   await editor.fill('touch candidate-{001..205}'); await page.keyboard.press('Enter'); await ready();
@@ -170,7 +170,7 @@ export async function verifyEditorShellKeys(page, profile, userShell) {
   await candidates.getByRole('option',{name:'candidate-001',exact:true}).waitFor();
   await page.keyboard.press('ArrowUp');
   await candidates.getByRole('option',{name:'candidate-205',selected:true,exact:true}).waitFor();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
   assert.equal(await editor.inputValue(), 'cat candidate-205');
 
   const draft = 'print -r -- 保留原草稿';
@@ -243,6 +243,55 @@ export async function verifyCompletionMenu(page, profile) {
   const main = 'ref: refs/heads/main';
   assert.equal(await head(), main);
 
+  // At command position the dock must show whole names, even for one-word buffers.
+  await keyboard.type('ls');
+  await keyboard.press('Tab');
+  await options.nth(1).waitFor();
+  const commands = await options.allTextContents();
+  assert.ok(commands.includes('ls') && commands.includes('lsof'), JSON.stringify(commands));
+  const initialBlocks = await pane.locator('.command-frame').count();
+  assert.equal(await selected(), commands[0]);
+  await keyboard.press('Shift+Tab');
+  assert.equal(await selected(), commands.at(-1));
+  await keyboard.press('Tab');
+  assert.equal(await selected(), commands[0]);
+  await keyboard.press('Tab');
+  assert.equal(await selected(), commands[1]);
+  assert.equal(await editor.inputValue(), 'ls');
+  await keyboard.press('Enter');
+  await keyboard.press('Enter');
+  await keyboard.down('Enter');
+  await keyboard.down('Enter');  // Playwright marks repeated keydowns as auto-repeat.
+  await keyboard.up('Enter');
+  assert.ok(await list.isVisible());
+  assert.equal(await selected(), commands[1]);
+  assert.equal(await editor.inputValue(), 'ls');
+  assert.equal(await pane.locator('.command-frame').count(), initialBlocks);
+  assert.ok(await pane.getByRole('button',{name:'执行命令',exact:true}).isDisabled());
+  await page.screenshot({path:path.join(profile,'command-completion-cycle.png')});
+  await keyboard.press('Space');
+  await list.waitFor({state:'detached'});
+  assert.equal((await editor.inputValue()).trimEnd(), commands[1]);
+  assert.equal(await pane.locator('.command-frame').count(), initialBlocks);
+  assert.ok(await focused());
+  // Use the same candidate with Right to verify Space adds no extra separator.
+  const spaceDraft = await editor.inputValue();
+  const spaceCaret = await caret();
+  await keyboard.press('Meta+a');
+  await keyboard.type('ls');
+  await keyboard.press('Tab');
+  await options.nth(1).waitFor();
+  await keyboard.press('Tab');
+  await keyboard.press('ArrowRight');
+  await list.waitFor({state:'detached'});
+  assert.equal(await editor.inputValue(), spaceDraft);
+  assert.deepEqual(await caret(), spaceCaret);
+  if (!spaceDraft.endsWith(' ')) await keyboard.press('Space');
+  await keyboard.type('-l');
+  assert.equal(await editor.inputValue(), commands[1] + ' -l');
+  await keyboard.press('Meta+a');
+  await keyboard.press('Backspace');
+
   // Keep a second shell command to the right of the caret throughout completion.
   const prefix = 'git switch feat-';
   const suffix = ' && git branch --show-current';
@@ -275,7 +324,7 @@ export async function verifyCompletionMenu(page, profile) {
   await keyboard.press('ArrowDown');
   assert.equal(await selected(),'feat-api-tests');
   assert.equal(await head(),main);
-  await keyboard.press('Tab');
+  await keyboard.press('ArrowRight');
   await list.waitFor({state:'detached'});
   const filled = 'git switch feat-api-tests';
   assert.equal(await editor.inputValue(), filled + suffix);
@@ -288,7 +337,7 @@ export async function verifyCompletionMenu(page, profile) {
   await keyboard.press('Enter');
   await pane.locator('.xterm-rows > div').filter({hasText:/^feat-api-tests\s*$/}).waitFor();
   assert.equal(await head(),'ref: refs/heads/feat-api-tests');
-  console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
+  console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab cycles command names, repeated Enter leaves the list open, Right fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
 }
 
 export async function verifyHistorySuggestion(page, profile) {

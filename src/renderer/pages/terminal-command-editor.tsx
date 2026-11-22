@@ -135,8 +135,8 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
               }
               if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') navigation.current = undefined;
               if (event.key === 'Tab' || event.key === 'Escape') suggestion.dismiss();
-              if (plain && event.key === 'ArrowRight' && suggestion.accept()) { event.preventDefault(); return; }
               if (completion.onKey(event)) { navigation.current = undefined; return; }
+              if (plain && event.key === 'ArrowRight' && suggestion.accept()) { event.preventDefault(); return; }
               if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {
                 event.preventDefault();
                 returnSelection.current = [field.selectionStart, field.selectionEnd];
@@ -165,7 +165,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
         </div>
         <div className="entry-actions">
           <span title="Shift + Return">⇧↵ 换行</span>
-          <button type="button" aria-label="执行命令" title="执行命令（↵）" onClick={event => { event.stopPropagation(); execute(); }}>↵</button>
+          <button type="button" disabled={completion.active} aria-label="执行命令" title="执行命令（↵）" onClick={event => { event.stopPropagation(); execute(); }}>↵</button>
         </div>
       </div>
     </div>

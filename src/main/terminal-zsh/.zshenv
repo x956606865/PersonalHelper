@@ -54,7 +54,7 @@ if [[ -o interactive ]]; then
   _reipanel_editor_request() {
     emulate -L zsh
     local packet value encoded entry event
-    local -a fields rows
+    local -a fields rows tokens
     local -i _rei_matches=0 index
     # The widget consumes a whole request without inserting it into ZLE or history.
     IFS= builtin read -r -d ';' -t 2 packet < /dev/tty || return
@@ -70,7 +70,9 @@ if [[ -o interactive ]]; then
       # Walk ZLE's existing menu. Each result retains native quoting, suffix and cursor.
       for (( index=1; _rei_offset + index <= _rei_matches && index <= 200; index++ )); do
         (( index > 1 )) && zle .menu-complete -n 1
-        rows+=("${${(z)LBUFFER}[-1]}" "$LBUFFER" "$RBUFFER")
+        # Keep a one-word command as an array so [-1] selects the word.
+        tokens=("${(@z)LBUFFER}")
+        rows+=("${tokens[-1]}" "$LBUFFER" "$RBUFFER")
       done
       BUFFER=$saved
       CURSOR=$saved_cursor
