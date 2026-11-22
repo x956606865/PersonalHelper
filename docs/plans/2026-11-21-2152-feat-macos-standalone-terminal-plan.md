@@ -330,3 +330,15 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 最终打包版按文件的完整 URL 查询 macOS，未改动文件关联。本机的 TypeScript 文件关联 Warp，JSON 文件关联 Cursor。从 B 点击 A 的 `src/app.ts:4:9`，核对交给系统的是 A 的绝对路径，系统打开成功，Warp 成为前台应用。这条路径只验证打开文件。VS Code 和 Cursor 使用各自的行列定位接口，其他应用按 Finder 的方式打开文件。
 
 另在两个仓库各放一份 `src/app.json`。A 的 JSON 第 4 行使用单引号，TypeScript 报 TS1327。切换到 B 后，从旧块拖选复制得到 `src/app.json:4:9`。⌘ 点击后，在独立 Cursor 测试窗口中读到活动文档路径 `repo-A/src/app.json` 和状态栏 `Ln 4, Col 9`。该测试配置的首次登录页覆盖了编辑器画面，行列由工作区的活动文档和状态栏核对。回到原窗格续写并执行，输出 `draft-ok`。折行及过滤后的 JSON 报错也定位到第 2 行第 7 列。[B 目录中两种文件类型的报错](assets/macos-terminal/diagnostic-default-terminal.png)
+
+### 打包版日用验收 · Ctrl+R 多关键词历史搜索（2026-11-22）
+
+在 macOS arm64 打包版的同一窗格里使用独立 zsh 历史，实际执行 `git switch feat-api-tests`、`git switch feat-cli-tests`，再切回 main。底部输入 `git status --short`，把光标向左移一格。按 Ctrl+R，颠倒词序、改用大写并带多余空格搜索，仍能找到两条分支命令。按 Esc 后逐字核对原草稿和光标位置；编辑器仍有焦点。
+
+再次按 Ctrl+R 输入 `switch tests`，用 ↑↓ 选中 `git switch feat-api-tests`。连续按两次回车，搜索列表仍然打开，选中项、原草稿和命令块数量保持不变。直接读取临时仓库的 `.git/HEAD`，仍为 main。[连续回车后的列表](assets/macos-terminal/keyword-history-search.png)
+
+按 → 把命令填回底部，光标位于末尾。追加 ` --quiet` 后核对 HEAD 仍为 main，按回车后才变为 feat-api-tests。[执行前的草稿](assets/macos-terminal/keyword-history-draft.png)
+
+复测使用 `npm run test:terminal:packaged -- --keyword-history` 及同一命令加 `--user-zsh`。现有的 `--editor-shell-keys --user-zsh` 同时核对已保存的历史、空结果、Esc 恢复选区和鼠标填入。
+
+复测历史搜索中的 Tab 焦点。旧打包版按 Tab 后，键盘焦点离开搜索框，落入底部编辑器并关闭搜索。新版在两条结果间连按 Tab 可从第一项选到第二项再回到第一项，⇧Tab 可向前循环。每次按键后都核对了搜索框仍持有焦点。继续输入 `api` 筛到一条记录，再追加 `xyz` 得到空列表；两种情况下按 Tab 均能继续搜索。最后按 Esc 恢复了原草稿和光标。

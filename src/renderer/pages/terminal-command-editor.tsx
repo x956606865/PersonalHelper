@@ -28,7 +28,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
   useLayoutEffect(() => {
     selectedRow.current?.scrollIntoView({ block: 'nearest' });
   }, [matches, selected]);
-  const returnSelection = useRef([0, 0]);
+  const returnSelection = useRef<[number, number, HTMLTextAreaElement['selectionDirection']]>([0, 0, 'none']);
   const findHistory = (text: string) => {
     setQuery(text); setSelected(0); setMatches([]); setLoading(true);
     request('h', text, 0, reply => { setLoading(false); setMatches(reply.rows); });
@@ -37,7 +37,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
     const field = input.current!;
     setQuery(undefined);
     field.focus();
-    if (replacement === undefined) field.setSelectionRange(returnSelection.current[0]!, returnSelection.current[1]!);
+    if (replacement === undefined) field.setSelectionRange(...returnSelection.current);
     else {
       field.value = replacement;
       field.setSelectionRange(replacement.length, replacement.length);
@@ -89,19 +89,22 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
         <input autoFocus value={query} aria-label="搜索命令历史" placeholder="搜索命令历史"
           onChange={e => findHistory(e.target.value)} onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            const tab = e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey;
             if (e.key === 'Escape') { e.preventDefault(); closeHistory(); }
-            else if (e.key === 'Enter') {
+            else if (e.key === 'Enter') e.preventDefault();
+            else if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
               e.preventDefault();
-              if (matches[selected] !== undefined) submit(matches[selected]!);
-            } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'r')) {
+              if (matches[selected] !== undefined) closeHistory(matches[selected]);
+            } else if (tab || e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'r')) {
               e.preventDefault();
-              if (matches.length) setSelected(i => (i + matches.length + (e.key === 'ArrowUp' ? -1 : 1)) % matches.length);
+              const step = e.key === 'ArrowUp' || (tab && e.shiftKey) ? -1 : 1;
+              if (matches.length) setSelected(i => (i + matches.length + step) % matches.length);
             }
           }}/>
-        <span>↵ 执行 · Esc 返回</span>
+        <span>Tab / ↑↓ 选择 · → 填入 · Esc 返回</span>
       </div>
       <div className="entry-history-list" role="listbox" aria-label="匹配的命令">
-        {matches.map((command, i) => <button type="button" role="option" key={command}
+        {matches.map((command, i) => <button type="button" role="option" tabIndex={-1} key={command}
           aria-selected={selected === i} title={command} ref={i === selected ? selectedRow : undefined}
           onMouseDown={e => e.preventDefault()} onClick={() => closeHistory(command)}>{command}</button>)}
         {!matches.length && <span>{loading ? '正在搜索…' : '无匹配命令'}</span>}
@@ -139,7 +142,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
               if (plain && event.key === 'ArrowRight' && suggestion.accept()) { event.preventDefault(); return; }
               if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {
                 event.preventDefault();
-                returnSelection.current = [field.selectionStart, field.selectionEnd];
+                returnSelection.current = [field.selectionStart, field.selectionEnd, field.selectionDirection];
                 findHistory(''); return;
               }
               if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey) {
@@ -165,7 +168,7 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
         </div>
         <div className="entry-actions">
           <span title="Shift + Return">⇧↵ 换行</span>
-          <button type="button" disabled={completion.active} aria-label="执行命令" title="执行命令（↵）" onClick={event => { event.stopPropagation(); execute(); }}>↵</button>
+          <button type="button" disabled={completion.active || query !== undefined} aria-label="执行命令" title="执行命令（↵）" onClick={event => { event.stopPropagation(); execute(); }}>↵</button>
         </div>
       </div>
     </div>

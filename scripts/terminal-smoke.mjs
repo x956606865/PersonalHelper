@@ -10,7 +10,7 @@ import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalNotifications } from './terminal-notifications-smoke.mjs';
 import { verifyTerminalQuit } from './terminal-quit-smoke.mjs';
 import { verifyTerminalDrop } from './terminal-drop-smoke.mjs';
-import { verifyCompletionMenu, verifyHistorySuggestion, verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
+import { verifyKeywordHistory, verifyCompletionMenu, verifyHistorySuggestion, verifyEditorShellKeys, verifyTerminalEditor } from './terminal-editor-smoke.mjs';
 import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
 import { verifyBlockReedit } from './terminal-reedit-smoke.mjs';
 import { verifyBlockFilter } from './terminal-filter-smoke.mjs';
@@ -27,7 +27,8 @@ const shellKeys = process.argv.includes('--editor-shell-keys');
 const completionMenu = process.argv.includes('--completion-menu');
 const historySuggestion = process.argv.includes('--history-suggestion');
 const editorArrows = process.argv.includes('--editor-arrows');
-const editorFixture = shellKeys || completionMenu || historySuggestion || editorArrows;
+const keywordHistory = process.argv.includes('--keyword-history');
+const editorFixture = keywordHistory || shellKeys || completionMenu || historySuggestion || editorArrows;
 const userShell = editorFixture && process.argv.includes('--user-zsh');
 await writeFile(path.join(profile, '.zshrc'), editorFixture ? [
   "PROMPT='%1~ %# '", 'HISTFILE=$ZDOTDIR/history', 'HISTSIZE=1000', 'SAVEHIST=1000',
@@ -208,6 +209,7 @@ try {
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
   else if (process.argv.includes('--maximize')) await verifyPaneMaximize(page, profile);
   else if (process.argv.includes('--notifications')) await verifyTerminalNotifications(app, page, profile);
+  else if (keywordHistory) await verifyKeywordHistory(page, profile);
   else if (historySuggestion) await verifyHistorySuggestion(page, profile);
   else if (completionMenu) await verifyCompletionMenu(page, profile);
   else if (editorArrows) await verifyEditorArrows(page, profile, userShell);

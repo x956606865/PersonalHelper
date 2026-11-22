@@ -84,7 +84,12 @@ if [[ -o interactive ]]; then
       CURSOR=$saved_cursor
     elif [[ $action == h || $action == s || $action == p ]]; then
       zmodload zsh/parameter
-      local needle=${(L)value}
+      local -a keywords
+      local keyword folded
+      if [[ $action == h ]]; then
+        folded=${(L)value}
+        keywords=(${(s: :)folded})
+      fi
       local -A seen
       for event in ${(Onk)history}; do
         entry=${history[$event]}
@@ -101,7 +106,10 @@ if [[ -o interactive ]]; then
           (( ++_rei_matches >= _rei_offset )) && break
           continue
         fi
-        [[ ${(L)entry} == *"${needle}"* ]] || continue
+        folded=${(L)entry}
+        for keyword in "${keywords[@]}"; do
+          [[ $folded == *"$keyword"* ]] || continue 2
+        done
         seen[$entry]=1
         rows+=("$entry")
         (( ${#rows} >= 8 )) && break

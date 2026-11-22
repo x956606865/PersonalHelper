@@ -199,6 +199,9 @@ export async function verifyEditorShellKeys(page, profile, userShell) {
   await page.keyboard.press('Control+r');
   assert.equal(await options.nth(1).getAttribute('aria-selected'),'true');
   await assert.rejects(readFile(result), {code:'ENOENT'});
+  await page.keyboard.press('ArrowRight'); await ready();
+  assert.equal(await editor.inputValue(), 'print -r -- archived-debug >> history-result');
+  await assert.rejects(readFile(result), {code:'ENOENT'});
   await page.keyboard.press('Enter'); await ready();
   assert.equal(await readFile(result,'utf8'), 'archived-debug\n');
   await page.keyboard.press('Control+r'); await search.fill('cd "$REI_EDITOR_FIXTURE"'); await options.first().waitFor();
@@ -338,6 +341,83 @@ export async function verifyCompletionMenu(page, profile) {
   await pane.locator('.xterm-rows > div').filter({hasText:/^feat-api-tests\s*$/}).waitFor();
   assert.equal(await head(),'ref: refs/heads/feat-api-tests');
   console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab cycles command names, repeated Enter leaves the list open, Right fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
+}
+
+export async function verifyKeywordHistory(page, profile) {
+  const { keyboard, pane, editor, run, head, focused } = await prepareBranchFixture(page, profile);
+  const search = pane.getByRole('textbox',{name:'搜索命令历史'});
+  const options = pane.getByRole('listbox',{name:'匹配的命令'}).getByRole('option');
+  const apiTests = 'git switch feat-api-tests';
+  const cliTests = 'git switch feat-cli-tests';
+  const main = 'ref: refs/heads/main';
+  const caret = () => editor.evaluate(el => [el.selectionStart, el.selectionEnd]);
+  await run('fc -p "$REI_EDITOR_FIXTURE/keyword-history"');
+  await run(apiTests);
+  await run(cliTests);
+  await run('git switch main');
+  assert.equal(await head(),main);
+
+  const draft = 'git status --short';
+  await keyboard.type(draft);
+  await keyboard.press('ArrowLeft');
+  await keyboard.press('Control+r');
+  await keyboard.type('  TESTS   switch  ');
+  await options.nth(1).waitFor();
+  assert.deepEqual(await options.allTextContents(),[cliTests,apiTests]);
+  const checkSearchFocus = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+  for (const [key, command] of [['Tab',apiTests], ['Tab',cliTests], ['Shift+Tab',apiTests]]) {
+    await keyboard.press(key);
+    assert.equal(await checkSearchFocus(),'搜索命令历史');
+    assert.equal(await pane.getByRole('option',{selected:true}).innerText(),command);
+  }
+  await keyboard.type('api');
+  await pane.getByRole('option',{name:apiTests,exact:true,selected:true}).waitFor();
+  assert.deepEqual(await options.allTextContents(),[apiTests]);
+  await keyboard.press('Tab');
+  assert.equal(await checkSearchFocus(),'搜索命令历史');
+  await keyboard.type('xyz');
+  await pane.getByText('无匹配命令').waitFor();
+  await keyboard.press('Tab');
+  await keyboard.press('Shift+Tab');
+  assert.equal(await checkSearchFocus(),'搜索命令历史');
+  assert.equal(await search.inputValue(),'  TESTS   switch  apixyz');
+  await keyboard.press('Escape');
+  assert.equal(await editor.inputValue(),draft);
+  assert.deepEqual(await caret(),[draft.length - 1,draft.length - 1]);
+  assert.ok(await focused());
+
+  await keyboard.press('Control+r');
+  await keyboard.type('switch tests');
+  const target = pane.getByRole('option',{name:apiTests, selected:true, exact:true});
+  await options.nth(1).waitFor();
+  await keyboard.press('ArrowDown');
+  await target.waitFor();
+  await keyboard.press('ArrowUp');
+  assert.equal(await options.first().getAttribute('aria-selected'),'true');
+  await keyboard.press('ArrowDown');
+  await target.waitFor();
+  const blocks = await pane.locator('.command-frame').count();
+  await keyboard.press('Enter');
+  await keyboard.press('Enter');
+  assert.ok(await target.isVisible());
+  assert.ok(await search.evaluate(el => el === document.activeElement));
+  assert.equal(await editor.inputValue(),draft);
+  assert.equal(await pane.locator('.command-frame').count(),blocks);
+  assert.equal(await head(),main);
+  await page.screenshot({path:path.join(profile,'keyword-history-search.png')});
+
+  await keyboard.press('ArrowRight');
+  await search.waitFor({state:'detached'});
+  assert.equal(await editor.inputValue(),apiTests);
+  assert.deepEqual(await caret(),[apiTests.length,apiTests.length]);
+  assert.ok(await focused());
+  await keyboard.type(' --quiet');
+  assert.equal(await editor.inputValue(),apiTests + ' --quiet');
+  assert.equal(await head(),main);
+  await page.screenshot({path:path.join(profile,'keyword-history-draft.png')});
+  await run('');
+  assert.equal(await head(),'ref: refs/heads/feat-api-tests');
+  console.log('Ctrl+R matched both words, Escape restored caret, double Enter stayed on main, Right filled, edited command switched to feat-api-tests.',profile);
 }
 
 export async function verifyHistorySuggestion(page, profile) {
