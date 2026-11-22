@@ -284,6 +284,10 @@
   max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   padding: 10px; border-radius: 5px; background: var(--secondary); font: 12px/1.5 Menlo, monospace;
 }
+textarea.saved-command-preview { width: 100%; field-sizing: content; resize: none; margin: 10px 0; border: 0; color: inherit; }
+.saved-parameter-fields { display: flex; align-items: end; gap: 8px; }
+.saved-parameter-fields label { flex: 1; min-width: 0; }
+.saved-parameter { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--foreground); border-radius: 2px; }
 .terminal-prompt-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
 .terminal-prompt-bar > .entry-directory { flex: 1; margin-bottom: 0; }
 .saved-command-picker { flex: none; color: var(--muted-foreground); font-size: 11px; }

@@ -5,7 +5,7 @@ import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { TerminalDraftHighlight } from './terminal-draft-highlight';
 import { Icon } from '../components/icon';
-import { SavedCommandPicker } from './terminal-saved-commands';
+import { SavedCommandPicker, type CommandParameter } from './terminal-saved-commands';
 import { TerminalPromptContext } from './terminal-prompt-context';
 
 export function TerminalCommandEditor({ term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
@@ -47,12 +47,12 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
     setQuery(text); setSelected(0); setMatches([]); setLoading(true);
     request('h', text, 0, reply => { setLoading(false); setMatches(reply.rows); });
   };
-  const fillDraft = (command: string) => {
+  const fillDraft = (command: string, parameter?: CommandParameter) => {
     const field = input.current!;
     field.focus();
     field.value = command;
     syncDraft();
-    field.setSelectionRange(command.length, command.length);
+    field.setSelectionRange(parameter?.start ?? command.length, parameter?.end ?? command.length);
     navigation.current = undefined;
   };
   const closeHistory = (replacement?: string) => {

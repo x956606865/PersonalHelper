@@ -374,3 +374,11 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 正常退出，确认「停止并退出」，用同一份独立测试配置重开应用并新建窗格。按命令原文搜索 `第二行|保留`，点击结果，核对多行草稿与保存前逐字一致。再按名称搜「端口」，得到「查端口占用」。在列表中连续按两次回车后，搜索框和原草稿仍在。[重开后按名称搜索](assets/macos-terminal/saved-command-search.png)
 
 按 → 填入 `lsof -i:3000`，焦点回到编辑器，光标在末尾。选中端口改为 `5173`。回车前，新窗格的命令块数为 0，zsh 执行记录没有新增。回车后恰好出现一个命令块，zsh 只新增一条 `lsof -i:5173`。复测使用 `npm run package` 和 `npm run test:terminal:packaged -- --saved-commands`。
+
+### 打包版日用验收 · 常用命令的可替换参数（2026-11-22）
+
+在 macOS arm64 打包版中，将 `lsof -i:3000` 存为「查端口占用」。用键盘选中 `3000`，核对输入字符无法改写命令原文。再用鼠标双击同一段数字，标记并命名为「端口」。[保存时标记端口](assets/macos-terminal/saved-command-parameter.png)
+
+正常退出后重开，在新窗格搜「端口」，按 → 填回。核对焦点在底部编辑器，选区恰好是 `3000`。直接键入 `5173` 后，新窗格仍有 0 个命令块，zsh 执行记录未增加。回车后只有一个新块，zsh 也只记录了一次 `lsof -i:5173`。再点选收藏，草稿恢复为 `lsof -i:3000`，四位默认端口再次被选中。[重开后选中的默认值](assets/macos-terminal/saved-command-parameter-draft.png)
+
+另核对了无参数的多行命令，填回后保留原文，光标位于末尾。复测命令为 `npm run test:terminal:packaged -- --saved-commands`。

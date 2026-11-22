@@ -23,8 +23,29 @@ export async function saveCommands(page, profile) {
     await pane.getByRole('menuitem', {name:'存为常用命令'}).click();
     const dialog = page.getByRole('dialog', {name:'存为常用命令'});
     await dialog.getByRole('textbox', {name:'名称'}).fill(title);
-    assert.equal(await dialog.locator('pre').textContent(), command);
-    if (command === original) await dialog.screenshot({path:path.join(profile,'save-command.png')});
+    const source = dialog.getByRole('textbox', {name:'命令原文'});
+    assert.equal(await source.inputValue(), command);
+    if (command === original) {
+      await source.press('Meta+a');
+      await source.press('ArrowRight');
+      for (const digit of '3000') await source.press('Shift+ArrowLeft');
+      assert.equal(await source.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), '3000');
+      await source.press('x');
+      assert.equal(await source.inputValue(), original);
+      const port = await source.evaluate(el => {
+        const style = getComputedStyle(el);
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.font = style.font;
+        return { x: parseFloat(style.paddingLeft) + canvas.measureText('lsof -i:30').width, y: el.clientHeight / 2 };
+      });
+      await source.dblclick({position:port});
+      assert.equal(await source.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), '3000');
+      await dialog.getByRole('button', {name:'将选中文字设为参数'}).click();
+      assert.equal(await dialog.locator('mark').innerText(), '3000');
+      assert.ok(await dialog.getByRole('button', {name:'保存',exact:true}).isDisabled());
+      await dialog.getByRole('textbox', {name:'参数名称'}).fill('端口');
+      await dialog.screenshot({path:path.join(profile,'saved-command-parameter.png')});
+    }
     await dialog.getByRole('button', {name:'保存',exact:true}).click();
     await dialog.waitFor({state:'hidden'});
   }
@@ -48,6 +69,7 @@ export async function recallCommands(page, profile, previousPane) {
   await search.fill('第二行|保留');
   await options.getByRole('option').click();
   assert.equal(await editor.inputValue(), multiline);
+  assert.deepEqual(await editor.evaluate(el => [el.selectionStart, el.selectionEnd]), [multiline.length, multiline.length]);
   await open.click();
   await search.fill('端口');
   assert.equal(await options.getByRole('option').count(), 1);
@@ -60,8 +82,11 @@ export async function recallCommands(page, profile, previousPane) {
   await page.screenshot({path:path.join(profile,'saved-command-search.png')});
   await search.press('ArrowRight');
   assert.equal(await editor.inputValue(), original);
-  assert.ok(await editor.evaluate(el => el === document.activeElement && el.selectionEnd === el.value.length));
-  for (const digit of '3000') await page.keyboard.press('Shift+ArrowLeft');
+  const checkSelection = async () => assert.deepEqual(await editor.evaluate(el =>
+    [document.activeElement === el, el.selectionStart, el.selectionEnd, el.value.slice(el.selectionStart, el.selectionEnd)]),
+    [true, original.indexOf('3000'), original.length, '3000']);
+  await checkSelection();
+  await pane.locator('.terminal-command-editor').screenshot({path:path.join(profile,'saved-command-parameter-draft.png')});
   await page.keyboard.type('5173');
   assert.equal(await editor.inputValue(), edited);
   assert.equal(await blocks.count(), 0);
@@ -70,5 +95,12 @@ export async function recallCommands(page, profile, previousPane) {
   await pane.getByRole('group', {name:edited,exact:true}).getByLabel(/^退出 /).waitFor();
   assert.equal(await blocks.count(), 1);
   assert.deepEqual(await commandsRun(profile), [...before, edited]);
-  console.log('Saved commands survived a normal quit and relaunch. Both searches, verbatim multiline insertion and one edited execution passed.', profile);
+  await open.click();
+  await search.fill('端口');
+  await options.getByRole('option').click();
+  assert.equal(await editor.inputValue(), original);
+  await checkSelection();
+  assert.equal(await blocks.count(), 1);
+  assert.deepEqual(await commandsRun(profile), [...before, edited]);
+  console.log('Parameter selection survived relaunch. Typing replaced only the default; recall selected 3000 again. Plain multiline recall and shell execution counts passed.', profile);
 }
