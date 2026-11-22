@@ -200,15 +200,25 @@
 .entry-line > svg { margin-top: 3px; color: var(--primary); }
 .entry-draft { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.55; }
 .entry-draft > * { grid-area: 1 / 1; }
-.entry-suggestion {
-  min-width: 0; min-height: 0; max-height: 7lh; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
-  color: transparent; pointer-events: none; user-select: none;
+.entry-draft-colors {
+  min-width: 0; min-height: 0; max-height: 7lh; overflow: hidden;
+  pointer-events: none; user-select: none;
 }
+.entry-draft-colors, .entry-line textarea { white-space: pre-wrap; overflow-wrap: break-word; scrollbar-width: none; font-variant-ligatures: none; }
+.entry-draft-colors::after { content: '\200b'; }
+.entry-draft [data-syntax=command] { color: light-dark(#215b92, #91c8ff); }
+.entry-draft [data-syntax=string] { color: light-dark(#346735, #a4d59b); }
+.entry-draft [data-syntax=operator] { color: light-dark(#963451, #f7a2bd); }
+.entry-draft [data-syntax=variable] { color: light-dark(#794796, #d1a7ef); }
+.entry-draft [data-syntax=option] { color: light-dark(#89590d, #efc281); }
 .entry-suggestion-suffix { color: var(--muted-foreground); }
 .entry-line textarea {
   z-index: 0; min-width: 0; field-sizing: content; resize: none; min-height: 23px; max-height: 7lh;
-  padding: 0; border: 0; outline: 0; background: transparent; color: var(--foreground); line-height: 1.55;
+  padding: 0; border: 0; outline: 0; background: transparent; color: transparent; caret-color: var(--foreground); line-height: 1.55;
 }
+.entry-line textarea::selection { background: color-mix(in srgb, var(--primary) 26%, transparent); color: transparent; }
+.entry-draft[data-composing] .entry-draft-colors { visibility: hidden; }
+.entry-draft[data-composing] textarea { color: var(--foreground); }
 .entry-actions { align-self: flex-end; flex: none; color: var(--muted-foreground); font-size: 11px; }
 .entry-actions button { min-width: 30px; border: 1px solid var(--border); border-radius: 5px; background: var(--secondary); color: var(--foreground); }
 .docked-prompt-mask { position: absolute; inset-inline: 0; background: light-dark(#fcfbfa, #1c1b1e); }

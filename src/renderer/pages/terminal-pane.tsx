@@ -65,6 +65,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
     const draft = contextDraft.current, field = editor.current;
     if (!docked || !draft || !field) return;
     field.value = draft.text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
     field.setSelectionRange(draft.start, draft.end, draft.direction);
     contextDraft.current = undefined;
   }, [docked]);
@@ -285,6 +286,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
       if (editor.current) {
         editor.current.focus();
         editor.current.setRangeText(quoted, editor.current.selectionStart, editor.current.selectionEnd, 'end');
+        editor.current.dispatchEvent(new Event('input', { bubbles: true }));
       } else {
         term.focus();
         term.paste(quoted);

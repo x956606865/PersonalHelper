@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 import { useEditorRequest } from './terminal-editor-bridge';
 import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
+import { TerminalDraftHighlight } from './terminal-draft-highlight';
 import { Icon } from '../components/icon';
 import { TerminalPromptContext } from './terminal-prompt-context';
 
@@ -22,9 +23,17 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
   const navigation = useRef<{ draft: string; cursor: number; index: number }>(undefined);
   const [queued, setQueued] = useState<string>();
   const request = useEditorRequest(term, ready);
-  const completion = useTerminalCompletion(input, request);
+  const [draft, setDraft] = useState('');
+  const [composing, setComposing] = useState(false);
+  const overlay = useRef<HTMLDivElement>(null);
+  const syncDraft = () => setDraft(input.current?.value ?? '');
+  const syncScroll = () => {
+    if (overlay.current && input.current) overlay.current.scrollTop = input.current.scrollTop;
+  };
+  const completion = useTerminalCompletion(input, request, syncDraft);
   const [query, setQuery] = useState<string>();
   const suggestion = useHistorySuggestion(input, request, !ready || completion.active || query !== undefined || queued !== undefined);
+  useLayoutEffect(syncScroll, [draft, suggestion.suffix]);
   const [matches, setMatches] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -44,6 +53,7 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
     if (replacement === undefined) field.setSelectionRange(...returnSelection.current);
     else {
       field.value = replacement;
+      syncDraft();
       field.setSelectionRange(replacement.length, replacement.length);
       navigation.current = undefined;
     }
@@ -68,6 +78,7 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
     if (!index) {
       if (previous) {
         field.value = draft;
+        syncDraft();
         field.setSelectionRange(cursor, cursor);
         suggestion.dismiss();
       }
@@ -81,6 +92,7 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
       if (!count || rows[0] === undefined) { navigation.current = undefined; return; }
       step.index = count;
       field.value = rows[0];
+      syncDraft();
       field.setSelectionRange(field.value.length, field.value.length);
       suggestion.dismiss();
     }, index);
@@ -120,16 +132,19 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
         run={runContextCommand} focusEditor={() => input.current?.focus()}/>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
-        <div className="entry-draft" style={{fontFamily, fontSize}}>
-          {suggestion.preview}
+        <div className="entry-draft" style={{fontFamily, fontSize}} data-composing={composing || undefined}>
+          <div className="entry-draft-colors" ref={overlay} aria-hidden="true">
+            <TerminalDraftHighlight text={draft}/>{suggestion.suffix && <><wbr/><span className="entry-suggestion-suffix">{suggestion.suffix}</span></>}
+          </div>
           <textarea ref={input} aria-label="命令编辑器" rows={1} readOnly={queued !== undefined} spellCheck={false}
             autoCapitalize="off" autoCorrect="off" placeholder="输入命令"
             aria-autocomplete="both" aria-controls={completion.listId} aria-activedescendant={completion.activeOption}
             onBlur={() => { navigation.current = undefined; completion.close(); suggestion.blur(); }}
             onPointerDown={() => { navigation.current = undefined; completion.close(); }}
-            onInput={() => { navigation.current = undefined; completion.onInput(); suggestion.refresh(); }}
-            onSelect={suggestion.refresh} onScroll={suggestion.syncScroll}
-            onCompositionStart={() => suggestion.compose(true)} onCompositionEnd={() => suggestion.compose(false)}
+            onInput={() => { syncDraft(); navigation.current = undefined; completion.onInput(); suggestion.refresh(); }}
+            onSelect={suggestion.refresh} onScroll={syncScroll}
+            onCompositionStart={() => { setComposing(true); suggestion.compose(true); }}
+            onCompositionEnd={() => { setComposing(false); suggestion.compose(false); syncDraft(); }}
             onFocus={() => { if (query !== undefined) setQuery(undefined); suggestion.refresh(); }}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;

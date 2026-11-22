@@ -6,6 +6,7 @@ import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyEditorArrows } from './terminal-arrows-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyPaneMaximize } from './terminal-maximize-smoke.mjs';
+import { verifyDraftSyntax } from './terminal-syntax-smoke.mjs';
 import { verifyPromptBranch } from './terminal-branch-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
 import { verifyTerminalNotifications } from './terminal-notifications-smoke.mjs';
@@ -29,7 +30,8 @@ const completionMenu = process.argv.includes('--completion-menu');
 const historySuggestion = process.argv.includes('--history-suggestion');
 const editorArrows = process.argv.includes('--editor-arrows');
 const keywordHistory = process.argv.includes('--keyword-history');
-const editorFixture = keywordHistory || shellKeys || completionMenu || historySuggestion || editorArrows;
+const syntax = process.argv.includes('--draft-syntax');
+const editorFixture = syntax || keywordHistory || shellKeys || completionMenu || historySuggestion || editorArrows;
 const userShell = editorFixture && process.argv.includes('--user-zsh');
 await writeFile(path.join(profile, '.zshrc'), editorFixture ? [
   "PROMPT='%1~ %# '", 'HISTFILE=$ZDOTDIR/history', 'HISTSIZE=1000', 'SAVEHIST=1000',
@@ -208,6 +210,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (syntax) await verifyDraftSyntax(app, page, profile);
   else if (process.argv.includes('--git-branch')) await verifyPromptBranch(app, page, profile);
   else if (process.argv.includes('--maximize')) await verifyPaneMaximize(page, profile);
   else if (process.argv.includes('--notifications')) await verifyTerminalNotifications(app, page, profile);

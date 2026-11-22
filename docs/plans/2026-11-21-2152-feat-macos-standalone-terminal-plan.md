@@ -358,3 +358,11 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 点击目录打开 macOS 系统目录选择框。按 Esc 取消后，焦点回到草稿，没有新增命令块。重新打开，选中仓库外带空格和单引号的目录 `team's folder`，右侧执行了一次 `cd`，显示所选目录并隐藏分支。左侧仍为 `main`，右侧草稿仍在。[选择目录后的命令块与草稿](assets/macos-terminal/prompt-directory-changed.png)
 
 复测使用 `npm run package` 和 `npm run test:terminal:packaged -- --git-branch`，原生目录面板使用系统键盘事件操作。
+
+### 打包版日用验收 · 底部命令语法高亮（2026-11-22）
+
+在 macOS arm64 打包版中用 ⌘D 左右分屏，缩窄右侧窗格。用 ⌘V 粘贴两行命令，第一行用 `cat --` 读取单引号括起的中文路径，第二行用 `tee "$PWD/实际输出.txt"` 保存管道输出。路径在引号内自动折行，文件名中的竖线显示为字符串颜色，两条命令间的管道显示为操作符颜色。未接受的历史后缀紧接在草稿末尾，保持灰色。[窄窗格中的折行、光标与灰字](assets/macos-terminal/draft-syntax-suggestion.png)
+
+点击着色文字“开发草稿”的第一个字，读取原生输入框的光标偏移，正好落在“开”前。按四次 ⇧→ 后，原生选区为“开发草稿”。替换为“发布终稿”后，光标停在“稿”后。按回车，命令块记录的原文与修改后的多行草稿逐字一致，输出文件的内容也与目标中文路径下的输入文件一致。[中文选区](assets/macos-terminal/draft-syntax-selection.png)
+
+分别手动输入和用 Tab 候选填入同一条命令，核对每个高亮片段的文字、类别、实际颜色。另用 Ctrl+R 找回刚执行的多行命令，与执行前的完整草稿及高亮片段逐一比对。复测使用 `npm run package` 和 `npm run test:terminal:packaged -- --draft-syntax`。

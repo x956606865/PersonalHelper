@@ -4,7 +4,7 @@ import type { useEditorRequest } from './terminal-editor-bridge';
 interface Candidate { label: string; left: string; right: string }
 interface Menu { rows: Candidate[]; total: number; offset: number; selected: number }
 
-export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | null>, request: ReturnType<typeof useEditorRequest>) {
+export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | null>, request: ReturnType<typeof useEditorRequest>, syncDraft: () => void) {
   const original = useRef<{ text: string; start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] } | null>(null);
   const [menu, setMenu] = useState<Menu>();
   const [updating, setUpdating] = useState(false);
@@ -19,6 +19,7 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
     const field = input.current!;
     field.value = candidate.left + candidate.right;
     field.setSelectionRange(candidate.left.length, candidate.left.length);
+    syncDraft();
     close();
   };
   const lookup = (opening: boolean, offset = 0, selected = 0) => {
@@ -58,6 +59,7 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
       const field = input.current!;
       field.value = session.text;
       field.setSelectionRange(session.start, session.end, session.direction);
+      syncDraft();
       close();
     } else if (session && (tab || (plain && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)))) {
       if (menu?.rows.length && !updating) {
