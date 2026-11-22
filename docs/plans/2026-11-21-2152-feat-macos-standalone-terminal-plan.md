@@ -300,3 +300,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 再次按 ⌘⇧回车后，右侧 PTY 恢复为 39 列，分屏比例恢复为 65% / 35%。分隔线左缘切换前后均为 857.390625 CSS 像素，两次测得的右窗格位置和尺寸相同。焦点和光标仍在右侧编辑器，直接追加「完成」并按回车，输出「右侧草稿完成」。左边同时可见 PID 97075 在隐藏期间产生的计数。[恢复后在原窗格执行](assets/macos-terminal/pane-maximize-restored.png)
 
 复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --maximize`。
+
+### 打包版日用验收 · 底部输入框启动与 ↑↓ 历史（2026-11-22）
+
+旧打包版在延迟加载的 zsh 配置中没有显示底部编辑器。首个提示符输入 `ls` 再按 ↑，焦点转到了 xterm 的原生输入框。执行过命令后，同一按键改查编辑器自己记录的历史。查不到时，文本框执行了默认的向上移动光标操作。旧版偶发的实心后缀未单独复现。
+
+新版在隔离的启动脚本里暂停 zsh，直接在底部输入 `ls` 并按 ↑。放行启动脚本后，原编辑器获得匹配记录。在另一个新标签里提前按回车，核对文件在放行前不存在，放行后恰好写入一行。另测启动脚本主动用 `read` 提问，点击终端输出区可以作答，脚本完成后底部草稿和焦点均保留。[启动期间编辑草稿](assets/macos-terminal/editor-arrows-startup.png)
+
+加载本机现有 zsh 配置和主题，用 `fc -p` 在测试窗格中切到隔离的历史文件。输入 `ls`，连续按 ↑ 得到 `lsof -i:3000`、`ls -al`，按 ↓ 原路返回。退回 `ls` 时，实际文本只有两个字符，后面没有建议后缀。另将光标放在 `l` 和 `s` 中间，重复 ↑↓ 后光标仍在中间。输入无匹配的 `lsof -i:30009`，按 ↑ 后文本、光标和焦点都保持原样。执行一条其他命令后，再按 ↑ 仍能查到同一份 zsh 历史。[↑ 调出历史](assets/macos-terminal/editor-arrows-history.png) · [↓ 恢复草稿](assets/macos-terminal/editor-arrows-draft.png)
+
+复测使用 `npm run test:terminal:packaged -- --editor-arrows`，加 `--user-zsh` 核对个人主题。另通过打包版的 `--editor`、`--editor-shell-keys --user-zsh` 和 `--history-suggestion --user-zsh`，覆盖多行粘贴、前台交互、Vim、Tab、Ctrl+R 和行内建议。

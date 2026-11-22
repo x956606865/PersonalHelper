@@ -68,6 +68,7 @@ export interface CommandBlock {
 
 export class CommandBlocks {
   readonly items: CommandBlock[] = [];
+  starting = false;
   prompt?: { marker: IMarker; directory: string; lastLine?: IMarker };
   private running?: CommandBlock;
   private number = 0;
@@ -82,6 +83,7 @@ export class CommandBlocks {
     // A shell prompt can only accept an editor draft once that handoff is ready.
     this.pasteMode = term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, params => {
       if (this.prompt && !this.prompt.lastLine && params.includes(2004)) {
+        this.starting = false;
         this.prompt.lastLine = term.registerMarker();
         changed();
       }
@@ -89,7 +91,10 @@ export class CommandBlocks {
     });
     this.handler = term.parser.registerOscHandler(9271, data => {
       if (term.buffer.active.type !== 'normal') return true;
-      if (data.startsWith('P;')) {
+      if (data === 'S') {
+        this.starting = true;
+        changed();
+      } else if (data.startsWith('P;')) {
         this.prompt?.marker.dispose();
         this.prompt?.lastLine?.dispose();
         const marker = term.registerMarker();

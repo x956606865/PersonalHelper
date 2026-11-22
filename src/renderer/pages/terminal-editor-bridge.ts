@@ -9,8 +9,15 @@ interface EditorReply {
 let sequence = 0;
 
 // A request is local to one docked prompt. Later keystrokes can supersede it.
-export function useEditorRequest(term: Terminal) {
+export function useEditorRequest(term: Terminal, ready: boolean) {
   const pending = useRef<{ id: number; accept: (reply: EditorReply) => void } | undefined>(undefined);
+  const deferred = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (ready && deferred.current) {
+      term.input(deferred.current, false);
+      deferred.current = undefined;
+    }
+  }, [ready, term]);
   useLayoutEffect(() => {
     const handler = term.parser.registerOscHandler(9272, data => {
       const request = pending.current;
@@ -27,9 +34,11 @@ export function useEditorRequest(term: Terminal) {
     });
     return () => { pending.current = undefined; handler.dispose(); };
   }, [term]);
-  return useCallback((action: 'c' | 'h' | 's', text: string, cursor: number, accept: (reply: EditorReply) => void, offset = 0) => {
+  return useCallback((action: 'c' | 'h' | 's' | 'p', text: string, cursor: number, accept: (reply: EditorReply) => void, offset = 0) => {
     const id = ++sequence;
     pending.current = { id, accept };
-    term.input(`\x1b[9272~${id}:${action}:${cursor}:${offset}:${encodeURIComponent(text)};`, false);
-  }, [term]);
+    const packet = `\x1b[9272~${id}:${action}:${cursor}:${offset}:${encodeURIComponent(text)};`;
+    if (ready) term.input(packet, false);
+    else deferred.current = packet;
+  }, [term, ready]);
 }

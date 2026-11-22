@@ -5,7 +5,7 @@ import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { Icon } from '../components/icon';
 
-export function TerminalCommandEditor({ term, input, directory, fontFamily, fontSize, submit, transfer, recent }: {
+export function TerminalCommandEditor({ term, input, directory, fontFamily, fontSize, submit, transfer, ready }: {
   term: Terminal;
   input: RefObject<HTMLTextAreaElement | null>;
   directory: string;
@@ -13,14 +13,14 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
   fontSize: number;
   submit: (text: string) => void;
   transfer: (text: string, afterCursor: number, key: string) => void;
-  recent: readonly string[];
+  ready: boolean;
 }) {
-  const historyIndex = useRef<number | undefined>(undefined);
-  const savedDraft = useRef('');
-  const request = useEditorRequest(term);
+  const navigation = useRef<{ draft: string; cursor: number; index: number }>(undefined);
+  const [queued, setQueued] = useState<string>();
+  const request = useEditorRequest(term, ready);
   const completion = useTerminalCompletion(input, request);
   const [query, setQuery] = useState<string>();
-  const suggestion = useHistorySuggestion(input, request, completion.active || query !== undefined);
+  const suggestion = useHistorySuggestion(input, request, !ready || completion.active || query !== undefined || queued !== undefined);
   const [matches, setMatches] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -41,10 +41,46 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
     else {
       field.value = replacement;
       field.setSelectionRange(replacement.length, replacement.length);
-      historyIndex.current = undefined;
+      navigation.current = undefined;
     }
   };
-  const execute = () => submit(input.current!.value);
+  const execute = () => {
+    const text = input.current!.value;
+    if (ready) submit(text);
+    else setQueued(text);
+  };
+  useLayoutEffect(() => {
+    if (ready && queued !== undefined) {
+      setQueued(undefined);
+      submit(queued);
+    }
+  }, [ready, queued, submit]);
+  const moveHistory = (field: HTMLTextAreaElement, older: boolean) => {
+    const previous = navigation.current;
+    const index = Math.max(0, (previous?.index ?? 0) + (older ? 1 : -1));
+    const draft = previous?.draft ?? field.value;
+    const cursor = previous?.cursor ?? field.selectionStart;
+    suggestion.dismiss();
+    if (!index) {
+      if (previous) {
+        field.value = draft;
+        field.setSelectionRange(cursor, cursor);
+        suggestion.dismiss();
+      }
+      navigation.current = undefined;
+      return;
+    }
+    const step = {draft, cursor, index};
+    navigation.current = step;
+    request('p', draft, 0, ({rows, count}) => {
+      if (navigation.current !== step) return;
+      if (!count || rows[0] === undefined) { navigation.current = undefined; return; }
+      step.index = count;
+      field.value = rows[0];
+      field.setSelectionRange(field.value.length, field.value.length);
+      suggestion.dismiss();
+    }, index);
+  };
   return <>
     {completion.popup}
     {query !== undefined && <div className="entry-history" role="search" aria-label="命令历史">
@@ -73,17 +109,18 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
     </div>}
     <div className="terminal-command-editor" onClick={() => input.current?.focus()}>
       <div className="entry-directory" title={directory}>
-        <Icon name="folder" size={14}/><span>{directory}</span>{completion.notice && <output>{completion.notice}</output>}
+        <Icon name="folder" size={14}/><span>{queued !== undefined ? '等待 zsh 就绪后执行…' : directory}</span>{completion.notice && <output>{completion.notice}</output>}
       </div>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
         <div className="entry-draft" style={{fontFamily, fontSize}}>
           {suggestion.preview}
-          <textarea ref={input} aria-label="命令编辑器" rows={1} spellCheck={false}
+          <textarea ref={input} aria-label="命令编辑器" rows={1} readOnly={queued !== undefined} spellCheck={false}
             autoCapitalize="off" autoCorrect="off" placeholder="输入命令"
             aria-autocomplete="both" aria-controls={completion.listId} aria-activedescendant={completion.activeOption}
-            onBlur={() => { completion.close(); suggestion.blur(); }} onPointerDown={completion.close}
-            onInput={() => { historyIndex.current = undefined; completion.onInput(); suggestion.refresh(); }}
+            onBlur={() => { navigation.current = undefined; completion.close(); suggestion.blur(); }}
+            onPointerDown={() => { navigation.current = undefined; completion.close(); }}
+            onInput={() => { navigation.current = undefined; completion.onInput(); suggestion.refresh(); }}
             onSelect={suggestion.refresh} onScroll={suggestion.syncScroll}
             onCompositionStart={() => suggestion.compose(true)} onCompositionEnd={() => suggestion.compose(false)}
             onFocus={() => { if (query !== undefined) setQuery(undefined); suggestion.refresh(); }}
@@ -91,9 +128,15 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               const field = event.currentTarget;
               const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+              if (queued !== undefined) {
+                if (event.key === 'Escape') setQueued(undefined);
+                if (!event.metaKey) event.preventDefault();
+                return;
+              }
+              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') navigation.current = undefined;
               if (event.key === 'Tab' || event.key === 'Escape') suggestion.dismiss();
               if (plain && event.key === 'ArrowRight' && suggestion.accept()) { event.preventDefault(); return; }
-              if (completion.onKey(event)) { historyIndex.current = undefined; return; }
+              if (completion.onKey(event)) { navigation.current = undefined; return; }
               if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {
                 event.preventDefault();
                 returnSelection.current = [field.selectionStart, field.selectionEnd];
@@ -106,20 +149,9 @@ export function TerminalCommandEditor({ term, input, directory, fontFamily, font
               if (!event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey &&
                   (backward || event.key === 'ArrowDown') && field.selectionStart === field.selectionEnd &&
                   !(backward ? field.value.slice(0, field.selectionStart) : field.value.slice(field.selectionEnd)).includes('\n')) {
-                if (backward && !recent.length) {
-                  event.preventDefault();
-                  transfer(field.value, Array.from(field.value.slice(field.selectionEnd)).length, '\x1b[A');
-                  return;
-                }
-                const at = historyIndex.current ?? recent.length;
-                const next = at + (backward ? -1 : 1);
-                if (next >= 0 && next <= recent.length) {
-                  if (historyIndex.current === undefined) savedDraft.current = field.value;
-                  field.value = recent[next] ?? savedDraft.current;
-                  historyIndex.current = next;
-                  field.setSelectionRange(field.value.length, field.value.length);
-                  event.preventDefault(); return;
-                }
+                event.preventDefault();
+                moveHistory(field, backward);
+                return;
               }
               let key: string | undefined;
               if (event.ctrlKey && !event.metaKey && ['c', 'd', 'z', 'l'].includes(event.key)) {

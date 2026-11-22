@@ -211,7 +211,8 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
         onChange={e => setKeyword(e.target.value)} />
       <button className="terminal-icon" title="关闭过滤（Esc）" aria-label="关闭过滤" onClick={closeFilter}><Icon name="x" size={14}/></button>
     </div>}
-    <div className="terminal-surface" style={{'--history-offset': offset + 'px'} as CSSProperties} ref={surface} data-blocks={normal && !!history?.items.length || undefined}
+    <div className="terminal-surface" style={{'--history-offset': offset + 'px'} as CSSProperties} ref={surface}
+    data-blocks={normal && (history?.starting || !!history?.prompt || !!history?.items.length) || undefined}
     onMouseMove={event => {
       if (!menu && !event.buttons) setHover(atPointer(event)?.id);
     }}
@@ -223,7 +224,8 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
       if ((event.target as Element).closest('button, [role="menu"], [role="search"], .block-filter-output') || event.metaKey || term?.hasSelection()) return;
       if (scope !== undefined) closeSearch();
       select(atPointer(event));
-      focusEntry();
+      // A login script may itself be waiting for an answer on the TTY.
+      if (history?.starting) term?.focus(); else focusEntry();
     }}
     onContextMenuCapture={event => {
       if ((event.target as Element).closest('[role="menu"]') || (term?.hasSelection() && scope === undefined)) return;

@@ -1,5 +1,8 @@
 # Only the initial lookup uses this directory. The remaining login files, history
 # and child shells use the user's original ZDOTDIR.
+if [[ -o interactive ]]; then
+  builtin printf '\033]9271;S\007'
+fi
 if (( ${+REIPANEL_USER_ZDOTDIR} )); then
   export ZDOTDIR="$REIPANEL_USER_ZDOTDIR"
   unset REIPANEL_USER_ZDOTDIR
@@ -71,7 +74,7 @@ if [[ -o interactive ]]; then
       done
       BUFFER=$saved
       CURSOR=$saved_cursor
-    elif [[ $action == h || $action == s ]]; then
+    elif [[ $action == h || $action == s || $action == p ]]; then
       zmodload zsh/parameter
       local needle=${(L)value}
       local -A seen
@@ -82,7 +85,15 @@ if [[ -o interactive ]]; then
           rows=("$entry")
           break
         fi
-        [[ -n $entry && ${(L)entry} == *"${needle}"* && -z ${seen[$entry]} ]] || continue
+        [[ -n $entry && -z ${seen[$entry]} ]] || continue
+        if [[ $action == p ]]; then
+          [[ $entry == "$value"* ]] || continue
+          seen[$entry]=1
+          rows=("$entry")
+          (( ++_rei_matches >= _rei_offset )) && break
+          continue
+        fi
+        [[ ${(L)entry} == *"${needle}"* ]] || continue
         seen[$entry]=1
         rows+=("$entry")
         (( ${#rows} >= 8 )) && break

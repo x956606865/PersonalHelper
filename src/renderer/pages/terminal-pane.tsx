@@ -51,7 +51,6 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
   const onCompleted = useRef(completed);
   useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const recent = useRef<string[]>([]);
   const [inlinePrompt, setInlinePrompt] = useState<number>();
   const finder = useRef<SearchAddon | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -63,7 +62,9 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
   const [hit, setHit] = useState(0);
   const [alternate, setAlternate] = useState(false);
   const prompt = blocks.current?.prompt;
-  const docked = !!prompt?.lastLine && !alternate && pane.state === 'running' && inlinePrompt !== prompt.marker.id;
+  const starting = !!blocks.current?.starting;
+  const docked = !alternate && (pane.state === 'starting' || pane.state === 'running') &&
+    (starting || (!!prompt?.lastLine && inlinePrompt !== prompt.marker.id));
   const focusEntry = () => { if (editor.current) editor.current.focus(); else emulator.current?.focus(); };
   const items = blocks.current?.items ?? [];
   const block = items.find(item => item.id === scope);
@@ -115,6 +116,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
       setRevision(n => n + 1);
     }, resetSearch, (...args) => onCompleted.current(...args));
     term.onKey(() => {
+      if (history.starting) return;
       if (history.prompt) setInlinePrompt(history.prompt.marker.id);
       else if (!history.items.length) earlyInput = true;
     });
@@ -201,7 +203,11 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
     if (searching) { setScope(undefined); input.current?.focus(); input.current?.select(); }
     else if (scoped) blockInput.current?.focus();
     else focusEntry();
-  }, [active, focused, focusAllowed, searching, scoped, docked]);
+  }, [active, focused, focusAllowed, searching, scoped, docked, starting]);
+
+  useLayoutEffect(() => {
+    if (emulator.current) emulator.current.options.cursorInactiveStyle = docked ? 'none' : 'outline';
+  }, [docked]);
 
   useEffect(() => {
     if (searching && query) {
@@ -236,6 +242,10 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
   };
   const sendDraft = (text: string, afterCursor: number, key: string) => {
     const term = emulator.current;
+    if (term && starting && !prompt?.lastLine) {
+      term.input(key, true);
+      return;
+    }
     if (!term || !prompt || !editor.current || !docked) return;
     // Hand input ownership to the PTY before a foreground program can ask for it.
     setInlinePrompt(prompt.marker.id);
@@ -293,15 +303,9 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
         // Replace the draft as one native edit so Command-Z restores it.
         document.execCommand('insertText', false, command);
       } : undefined}
-      composer={docked && <TerminalCommandEditor term={emulator.current!} key={prompt.marker.id} input={editor} directory={prompt.directory}
-        fontFamily={fontFamily} fontSize={fontSize} recent={recent.current} transfer={sendDraft}
-        submit={text => {
-          if (text.trim() && recent.current.at(-1) !== text) {
-            recent.current.push(text);
-            if (recent.current.length > 200) recent.current.shift();
-          }
-          sendDraft(text, 0, '\r');
-        }}/>}
+      composer={docked && <TerminalCommandEditor term={emulator.current!} input={editor}
+        ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'}
+        fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
       normal={!alternate} enabled={active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
         <span className="block-search-context" title={block.command}>{block.command}</span>

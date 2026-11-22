@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
+import { verifyEditorArrows } from './terminal-arrows-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyPaneMaximize } from './terminal-maximize-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
@@ -24,10 +25,15 @@ await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['today', 
 const shellKeys = process.argv.includes('--editor-shell-keys');
 const completionMenu = process.argv.includes('--completion-menu');
 const historySuggestion = process.argv.includes('--history-suggestion');
-const editorFixture = shellKeys || completionMenu || historySuggestion;
+const editorArrows = process.argv.includes('--editor-arrows');
+const editorFixture = shellKeys || completionMenu || historySuggestion || editorArrows;
 const userShell = editorFixture && process.argv.includes('--user-zsh');
 await writeFile(path.join(profile, '.zshrc'), editorFixture ? [
   "PROMPT='%1~ %# '", 'HISTFILE=$ZDOTDIR/history', 'HISTSIZE=1000', 'SAVEHIST=1000',
+  ...(editorArrows ? [
+    'for i in {1..400}; do [[ -e "$ZDOTDIR/startup-ready" ]] && break; sleep 0.05; done',
+    'if [[ -e "$ZDOTDIR/startup-question" ]]; then print startup-question; read -r reply; print -r -- "$reply" > "$ZDOTDIR/startup-answer"; fi',
+  ] : []),
   'autoload -Uz compinit', 'compinit -D', "zstyle ':completion:*' menu select",
   'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
 ].join('\n') : "PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
@@ -35,6 +41,7 @@ if (userShell && shellKeys) await writeFile(path.join(profile, 'editor-setup.zsh
   'fc -p "$REI_EDITOR_FIXTURE/history"',
   'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
 ].join('\n'));
+if (editorArrows) await writeFile(path.join(profile,'history'), 'ls -al\nlsof -i:3000\nprint unrelated\n');
 if (shellKeys) await writeFile(path.join(profile, 'history'), 'print -r -- archived-debug >> history-result\nprint -r -- archived-release >> history-result\n');
 const keyboardOnly = process.argv.includes('--keyboard-only');
 const packaged = process.argv.includes('--packaged');
@@ -199,6 +206,7 @@ try {
   else if (process.argv.includes('--notifications')) await verifyTerminalNotifications(app, page, profile);
   else if (historySuggestion) await verifyHistorySuggestion(page, profile);
   else if (completionMenu) await verifyCompletionMenu(page, profile);
+  else if (editorArrows) await verifyEditorArrows(page, profile, userShell);
   else if (shellKeys) await verifyEditorShellKeys(page, profile, userShell);
   else if (process.argv.includes('--editor')) await verifyTerminalEditor(app, page, profile);
   else if (process.argv.includes('--blocks')) await verifyTerminalBlocks(page, profile);
