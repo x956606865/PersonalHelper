@@ -19,7 +19,7 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行失败块里的原始命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean}
+export interface CommandSession {outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 
@@ -50,7 +50,7 @@ async function editFile(root: string, args: z.infer<typeof edit>, session: Comma
   const first = start + 1 - contextBefore.length;
   const diff = [`@@ -${first},${oldCount} +${newCount ? first : first-1},${newCount} @@`, ...contextBefore.map(s => ' ' + s),
     ...args.oldLines.map(s => '-' + s), ...args.newLines.map(s => '+' + s), ...contextAfter.map(s => ' ' + s)].join('\n');
-  if (!await session.confirm({kind:'patch',cwd:root,path:relative,diff},signal)) {
+  if (await session.confirm({kind:'patch',cwd:root,path:relative,diff},signal) !== 'allow') {
     session.declined = true;
     throw new Error('已拒绝补丁，文件未修改。');
   }
@@ -67,7 +67,12 @@ async function editFile(root: string, args: z.infer<typeof edit>, session: Comma
 }
 
 async function runCommand(root: string, command: string, rerun: boolean, session: CommandSession, signal: AbortSignal) {
-  if (!await session.confirm({kind:'command',cwd:root,command,rerun},signal)) {
+  const decision = await session.confirm({kind:'command',cwd:root,command,rerun},signal);
+  if (typeof decision === 'object') {
+    session.redirection = decision.instruction;
+    throw new Error('已拒绝运行 ' + command + '。用户要求换个做法。');
+  }
+  if (decision === 'deny') {
     session.declined = true;
     throw new Error('已拒绝运行，命令未执行。');
   }

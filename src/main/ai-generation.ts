@@ -81,6 +81,11 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     messages.push(finished);
     for (const call of requests) {
       signal.throwIfAborted();
+      if (session?.redirection) {
+        messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,
+          content:[{type:'text',text:'用户已要求换个做法，跳过原方案的后续步骤。'}]});
+        continue;
+      }
       if (session && canReadRuns && commandOutputTools.some(tool => tool.name === call.name)) {
         const result = session.outputs.query(call,blockReads);
         messages.push(result);
@@ -111,6 +116,13 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         accessed.add(String(call.arguments.path));
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
       }
+    }
+    if (session?.redirection) {
+      messages.push(userMessage(session.redirection));
+      const step = '用户要求：' + session.redirection;
+      repairLog.push(step);
+      session.report(step);
+      delete session.redirection;
     }
   }
 }

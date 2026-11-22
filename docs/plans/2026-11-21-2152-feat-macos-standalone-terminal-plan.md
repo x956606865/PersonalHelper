@@ -609,3 +609,18 @@ Agent 执行任务时，「收起」把输入焦点还给原窗格。底部编�
 三次均核对了独立的构建启动文件和验证脚本写入的执行记录。每个场景构建只启动一次；点击提醒前以及回到原窗格后，验证脚本的执行记录均不存在。单独点击「运行命令」后，脚本才找到编译产物并写入唯一一条记录，记录时间晚于批准时间。关掉回答后可在原草稿后继续输入。[待办页提醒](assets/macos-terminal/agent-approval-todo.png) · [其他终端标签](assets/macos-terminal/agent-approval-tab.png) · [macOS 系统通知](assets/macos-terminal/agent-approval-native.png) · [返回原授权卡](assets/macos-terminal/agent-approval-return.png)
 
 复测入口为 `npm run test:ai:approval-reminders`。系统通知用例需要 macOS 允许打包版发送通知，并允许自动化操作通知中心。待办用例也包含在 `npm run test:ai:packaged` 中。
+
+### 打包版验收 · 拒绝命令时告诉 Agent 怎么改（2026-11-23）
+
+在 macOS 打包版的临时 Git 仓库中，用 pnpm 生成初始锁文件。项目清单未指定包管理器，未安装 Prettier。验收使用隔离配置、测试凭据和本机确定性模型服务。服务通过实际工具结果决定下一步，工作台负责授权、启动进程和返回退出码。测试包装器记录两种安装命令的调用次数，全局安装入口即使误触也会记录并退出。
+
+| 操作 | 打包版实测 |
+|---|---|
+| 申请全局安装 | 授权卡显示 `npm install -g prettier`，保留一键「拒绝」。点「换个做法」后空白要求无法发送，可点「返回」再编辑。 |
+| 输入「只装在当前项目里」并点「拒绝并发送」 | 模型服务在同一轮收到原命令被拒绝的工具结果及一条独立的用户消息。随后列出当前目录，读取实际的 `pnpm-lock.yaml`，申请 `pnpm add -D prettier`。两张卡的请求编号不同。 |
+| 暂停在新授权卡 | 全局和项目安装进程调用次数均为 0。清单和锁文件逐字节一致，项目中没有 Prettier 可执行文件。 |
+| 单独点「运行命令」 | 全局调用仍为 0，实际的 `pnpm add -D prettier` 调用 1 次，退出码为 0。Prettier 写入项目的开发依赖和锁文件，项目内的可执行文件报告版本 3.10.1。 |
+
+[填写新的要求](assets/macos-terminal/command-redirection.png) · [替代命令独立授权](assets/macos-terminal/command-redirection-approval.png) · [安装结果](assets/macos-terminal/command-redirection-installed.png)
+
+复测入口为 `node scripts/terminal-command-redirection-smoke.mjs`。需要 pnpm 和 npm registry 访问权限，可用 `REI_TEST_PNPM` 指定本机 pnpm 可执行文件。

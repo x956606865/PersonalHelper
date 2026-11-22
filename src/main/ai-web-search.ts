@@ -34,7 +34,7 @@ export async function runWebSearch(connection: SearchConnection, call: ToolCall,
   const record: WebSearchRecord = {provider,query,sources:[]};
   records.push(record);
   try {
-    if ((containsPrivateData || quotesProjectData(query,projectContext)) && !await connection.confirm({kind:'search',provider,query},signal))
+    if ((containsPrivateData || quotesProjectData(query,projectContext)) && await connection.confirm({kind:'search',provider,query},signal) !== 'allow')
       throw new Error('用户未允许发送这条搜索词。请使用已有资料继续。');
     signal.throwIfAborted();
     const tavily = provider === 'Tavily';

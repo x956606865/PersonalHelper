@@ -53,6 +53,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
   const [question, setQuestion] = useState(turns.length || drafting ? '' : repairing ? '定位失败原因，修复后重新构建验证。' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
   const {respond, streamingTurn, approval, answerApproval, runningCommand} = useChatConversation(conversation);
+  const [redirect, setRedirect] = useState<{ticket:string; text:string}>();
+  const focusDirection = useCallback((el:HTMLTextAreaElement | null) => el?.focus(),[]);
   const questionField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (visible && (phase === 'done' || phase === 'question')) questionField.current?.focus({preventScroll:true});
@@ -146,12 +148,18 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
             <span key={i} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''}>{line}{'\n'}</span>)}</pre>
         </div> : <code>{approval.command}</code>}
       </>}
-      <div className="approval-buttons">
-        <button autoFocus type="button" className="btn btn-secondary" onClick={() => void answerApproval(false).catch(e => setError(chatErrorText(e)))}>
+      {redirect && approval.kind === 'command' && redirect.ticket === approval.ticket
+        ? <ChatComposer inputRef={focusDirection} label="新的要求" placeholder="希望 Agent 怎么改？" value={redirect.text}
+            onChange={text => setRedirect({...redirect,text})} onBack={() => setRedirect(undefined)} enabled
+            sendLabel="拒绝并发送" onSend={() => void answerApproval({instruction:redirect.text.trim()}).catch(e => setError(chatErrorText(e)))}/>
+        : <div className="approval-buttons">
+        <button autoFocus type="button" className="btn btn-secondary" onClick={() => void answerApproval('deny').catch(e => setError(chatErrorText(e)))}>
           {approval.kind === 'search' ? '跳过搜索' : '拒绝'}</button>
-        <button type="button" className="btn btn-primary" onClick={() => void answerApproval(true).catch(e => setError(chatErrorText(e)))}>
+        {approval.kind === 'command' && <button type="button" className="btn btn-secondary"
+          onClick={() => setRedirect({ticket:approval.ticket,text:''})}>换个做法</button>}
+        <button type="button" className="btn btn-primary" onClick={() => void answerApproval('allow').catch(e => setError(chatErrorText(e)))}>
           {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>
-      </div>
+      </div>}
     </section>}
     {runningCommand && <RunningCommandCard key={runningCommand.id} run={runningCommand}
       stop={() => void api.ai.request({kind:'stopCommand',runId:runningCommand.id}).catch(e => setError(chatErrorText(e)))}/>}

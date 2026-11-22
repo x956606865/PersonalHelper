@@ -4,7 +4,7 @@ import path from 'node:path';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
 import { reasoningEfforts, searchProviders, type AiModelChoice } from '../contracts/ai';
-import type { AiAction, AiReply, AiSettings, AiDelta, ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai';
+import type { AiAction, AiReply, AiSettings, AiDelta, ApprovalDecision, ApprovalDetails, ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
 import { CommandOutputStore } from './ai-command-output';
@@ -77,20 +77,20 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
 export class AiSettingsHost {
   readonly commandOutputs = new CommandOutputStore();
   private busy = false;
-  private approval?: {ticket: string; finish: (allow: boolean) => void};
+  private approval?: {ticket: string; kind:ApprovalDetails['kind']; finish: (decision: ApprovalDecision) => void};
 
   private confirmTool(requestId: string, notify: (delta: AiDelta) => void): ConfirmTool {
     return (details, signal) => new Promise(resolve => {
       signal.throwIfAborted();
       const ticket = randomUUID();
-      const finish = (allow: boolean) => {
+      const finish = (decision: ApprovalDecision) => {
         signal.removeEventListener('abort', cancel);
         this.approval = undefined;
         this.approvalEnded(ticket);
-        resolve(allow);
+        resolve(decision);
       };
-      const cancel = () => finish(false);
-      this.approval = {ticket, finish};
+      const cancel = () => finish('deny');
+      this.approval = {ticket, kind:details.kind, finish};
       signal.addEventListener('abort', cancel, {once:true});
       notify({requestId, approval:{ticket, ...details}});
     });
@@ -150,9 +150,12 @@ export class AiSettingsHost {
       if (this.runningCommand?.id === action.runId) this.runningCommand.stop();
       return {settings:summary(await this.load())};
     }
-    if (action.kind === 'answerToolApproval') {
+    if (action.kind === 'answerToolApproval' || action.kind === 'redirectCommand') {
       if (this.approval?.ticket !== action.ticket) throw new Error('本次授权已结束。');
-      this.approval.finish(action.allow);
+      if (action.kind === 'redirectCommand') {
+        if (this.approval.kind !== 'command') throw new Error('只有命令授权可以更换做法。');
+        this.approval.finish({instruction:action.instruction});
+      } else this.approval.finish(action.allow ? 'allow' : 'deny');
       return {settings:summary(await this.load())};
     }
     if (action.kind === 'cancelSample' || action.kind === 'cancelGeneration') {

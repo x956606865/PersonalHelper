@@ -50,6 +50,7 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disableSearch') }),
   z.object({kind:z.literal('readLogCitation'), conversationId:z.uuid(), cwd:z.string().min(1), runId:z.number().int().positive(), line:z.number().int().positive()}),
   z.object({ kind: z.literal('stopCommand'), runId:z.uuid() }),
+  z.object({kind:z.literal('redirectCommand'), ticket:z.uuid(), instruction:z.string().trim().min(1)}),
   z.object({ kind: z.literal('answerToolApproval'), ticket: z.uuid(), allow: z.boolean() }),
 ]);
 export type AiAction = z.infer<typeof aiActionSchema>;
@@ -76,7 +77,8 @@ export type ApprovalDetails =
   | {kind:'patch'; cwd:string; path:string; diff:string}
   | {kind:'command'; cwd:string; command:string; rerun:boolean};
 export type ToolApproval = ApprovalDetails & {ticket:string};
-export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<boolean>;
+export type ApprovalDecision = 'allow' | 'deny' | {instruction:string};
+export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<ApprovalDecision>;
 export interface RunningCommand { id:string; command:string; cwd:string; startedAt:number; output:string }
 export type OperationStep = string | {summary:string; output:string};
 export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: OperationStep } | { requestId:string; runningCommand:RunningCommand | null };

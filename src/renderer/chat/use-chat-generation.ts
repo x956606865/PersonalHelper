@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AiAction, ToolApproval, OperationStep, RunningCommand } from '../../contracts/ai';
+import type { AiAction, ApprovalDecision, ToolApproval, OperationStep, RunningCommand } from '../../contracts/ai';
 import { api } from '../lib/bridge';
 
 type GenerationAction = Exclude<Extract<AiAction, {requestId: string}>, {kind: 'cancelSample' | 'cancelGeneration'}>;
@@ -11,10 +11,12 @@ export function useChatGeneration() {
   const active = useRef<{id: string; unsubscribe: () => void}>(undefined);
   const [approval, setApproval] = useState<ToolApproval>();
   const [runningCommand, setRunningCommand] = useState<RunningCommand>();
-  async function answerApproval(allow: boolean) {
+  async function answerApproval(decision: ApprovalDecision) {
     if (!approval) return;
     const {ticket} = approval;
-    await api.ai.request({kind:'answerToolApproval', ticket, allow});
+    await api.ai.request(typeof decision === 'object'
+      ? {kind:'redirectCommand',ticket,instruction:decision.instruction}
+      : {kind:'answerToolApproval',ticket,allow:decision === 'allow'});
     setApproval(current => current?.ticket === ticket ? undefined : current);
   }
   function stop() {
