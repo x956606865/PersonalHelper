@@ -76,9 +76,9 @@ const fixture = createServer(async (req, res) => {
       } else send({choices:[{index:0,delta:{content:'类型不匹配。'},finish_reason:null}]});
       const timer = setTimeout(() => {
         if (chat) {
-          send({type:'response.output_text.delta',output_index:0,delta:'检查变量声明。'});
+          send({type:'response.output_text.delta',output_index:0,delta:'检查变量 `name` 的声明。'});
           send({type:'response.completed',response:{id:'reply',status:'completed',output:[]}});
-        } else send({choices:[{index:0,delta:{content:'检查变量声明。'},finish_reason:'stop'}]});
+        } else send({choices:[{index:0,delta:{content:'检查变量 `name` 的声明。'},finish_reason:'stop'}]});
         res.end('data: [DONE]\n\n');
       }, 700);
       res.on('close', () => clearTimeout(timer));
@@ -175,7 +175,8 @@ try {
     const answer = probe.locator('.ai-sample-answer');
     await button('用示例日志测试生成').click();
     await page.getByText('生成完成。',{exact:true}).waitFor();
-    assert.equal(await answer.textContent(), '类型不匹配。检查变量声明。');
+    assert.equal(await answer.locator('code').innerText(), 'name');
+    assert.equal(await answer.innerText(), '类型不匹配。检查变量 name 的声明。');
     await probe.screenshot({path:path.join(output,kind+'-sample.png')});
     await button('用示例日志测试生成').click();
     await answer.getByText('类型不匹配。',{exact:true}).waitFor();

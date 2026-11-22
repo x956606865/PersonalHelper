@@ -5,7 +5,7 @@ import { TerminalFilterOutput } from './terminal-filter-output';
 import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 
-import type { BlockConversation } from './terminal-block-question';
+import type { ChatConversation } from '../chat/conversation';
 import type { AiBlock } from '../../contracts/ai';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 
@@ -19,7 +19,7 @@ interface Props {
   normal: boolean;
   scope?: number;
   onSearch: (block: CommandBlock) => void;
-  onAsk?: (block: AiBlock, conversation: BlockConversation) => void;
+  onAsk?: (block: AiBlock, conversation: ChatConversation) => void;
   onReedit?: (command: string) => void;
   closeSearch: () => void;
   searchBar: ReactNode;

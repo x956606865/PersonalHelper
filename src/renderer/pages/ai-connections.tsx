@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import chatgptLogo from '../assets/chatgpt-logo-white.svg';
 import type { AiAction, AiSettings } from '../../contracts/ai';
+import { ChatMessage } from '../chat/chat-message';
+import { useChatGeneration, type ChatRequest } from '../chat/use-chat-generation';
 import { api } from '../lib/bridge';
 import { Dialog, Notice, Spinner } from '../components/ui';
 
@@ -18,16 +20,13 @@ export function AiConnections() {
   const [loadError, setLoadError] = useState('');
   const [welcome, setWelcome] = useState(false);
   const pendingLogin = useRef(false);
-  const sampleId = useRef<string | undefined>(undefined);
+  const {generate, stop} = useChatGeneration();
   const [probe, setProbe] = useState<{ area: 'chat' | 'provider'; models: string[] }>();
   const [model, setModel] = useState('');
   const [answer, setAnswer] = useState('');
 
   useEffect(() => {
     let mounted = true;
-    const unsubscribe = api.ai.onText(delta => {
-      if (sampleId.current === delta.requestId) setAnswer(text => text + delta.text);
-    });
     api.ai.request({ kind: 'status' }).then(({ settings: value }) => {
       if (!mounted) return;
       setSettings(value);
@@ -36,21 +35,20 @@ export function AiConnections() {
     }, error => { if (mounted) setLoadError(failure(error)); });
     return () => {
       mounted = false;
-      unsubscribe();
-      if (sampleId.current) void api.ai.request({ kind: 'cancelSample', requestId: sampleId.current }).catch(() => {});
       if (pendingLogin.current) void api.ai.request({ kind: 'cancel' }).catch(() => {});
     };
   }, []);
 
-  async function run(action: AiAction, area: 'chat' | 'provider') {
-    if (action.kind === 'generateSample') sampleId.current = action.requestId;
-    else setProbe(undefined);
+  async function run(action: Exclude<AiAction, {kind:'generateSample'}> | Extract<ChatRequest, {kind:'generateSample'}>, area: 'chat' | 'provider') {
+    if (action.kind !== 'generateSample') setProbe(undefined);
     setAnswer('');
     setBusy(action.kind);
     setFeedback(undefined);
     pendingLogin.current = action.kind === 'signIn';
     try {
-      const reply = await api.ai.request(action);
+      const reply = action.kind === 'generateSample'
+        ? await generate(action, delta => setAnswer(text => text + delta))
+        : await api.ai.request(action);
       setSettings(reply.settings);
       if (reply.models?.length) {
         setProbe({ area, models: reply.models });
@@ -64,7 +62,7 @@ export function AiConnections() {
       if (reply.firstSignIn) setWelcome(true);
       if (reply.message) setFeedback({ area, message: reply.message });
     } catch (error) { setFeedback({ area, message: failure(error), error: true }); }
-    finally { sampleId.current = undefined; pendingLogin.current = false; setBusy(undefined); }
+    finally { pendingLogin.current = false; setBusy(undefined); }
   }
 
   if (loadError) return <Notice tone="error">{loadError}</Notice>;
@@ -79,11 +77,11 @@ export function AiConnections() {
       {probe.models.map(id => <option key={id}>{id}</option>)}
     </select></label>
     <div className="ai-actions">{busy === 'generateSample'
-      ? <button className="btn btn-secondary" onClick={() => sampleId.current && void api.ai.request({ kind: 'cancelSample', requestId: sampleId.current })}>停止生成</button>
+      ? <button className="btn btn-secondary" onClick={stop}>停止生成</button>
       : <button className="btn btn-secondary" disabled={!!busy} onClick={() => void run({
-        kind: 'generateSample', requestId: crypto.randomUUID(), model, clientId: area === 'chat' ? selected : undefined,
+        kind: 'generateSample', model, clientId: area === 'chat' ? selected : undefined,
       }, area)}>用示例日志测试生成</button>}</div>
-    {answer && <div className="ai-sample-answer" aria-label="示例回答">{answer}</div>}
+    {answer && <div className="ai-sample-answer" aria-label="示例回答"><ChatMessage text={answer} complete={busy !== 'generateSample'}/></div>}
   </div>;
   return <>
     <section className="ai-block">

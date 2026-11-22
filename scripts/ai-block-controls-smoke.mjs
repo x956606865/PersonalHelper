@@ -44,8 +44,8 @@ export async function verifyBlockControls(page, profile, output, stream) {
   const dialog = page.getByRole('dialog',{name:'问这个命令块'});
   const model = dialog.getByRole('combobox',{name:/^模型/}), effort = dialog.getByRole('combobox',{name:/^思考强度/});
   const layout = () => dialog.evaluate(el => {
-    const footer = el.querySelector('.dialog-foot').getBoundingClientRect();
-    return [el.getBoundingClientRect().height, footer.y, footer.bottom];
+    const close = el.querySelector('[data-close]').getBoundingClientRect();
+    return [el.getBoundingClientRect().height, close.y, close.bottom];
   });
   for (const [index,chat] of [true,false,false].entries()) {
     if (index) {
@@ -77,7 +77,8 @@ export async function verifyBlockControls(page, profile, output, stream) {
     assert.equal(request.model, chosen);
     assert.equal(chat ? request.reasoning.effort : request.reasoning_effort, level || undefined);
     stream.append();
-    await dialog.getByText(/80\. 检查/).waitFor();
+    await dialog.locator('.chat-answer ol li').nth(79).waitFor();
+    assert.equal(await dialog.locator('.chat-answer ol li').count(),80);
     assert.deepEqual(await layout(),first);
     const scroller = dialog.locator('.block-ai-response');
     assert.ok(await scroller.evaluate(el => el.scrollHeight > el.clientHeight));
@@ -95,6 +96,6 @@ export async function verifyBlockControls(page, profile, output, stream) {
     assert.deepEqual(await layout(), first);
     if (chat) await dialog.screenshot({path:path.join(output,'block-long-answer.png')});
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-    console.log(chosen, level, 'dialog height / footer bounds',first);
+    console.log(chosen, level, 'dialog height / close button bounds',first);
   }
 }

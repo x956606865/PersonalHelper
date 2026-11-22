@@ -1,6 +1,6 @@
 import { verifyCommandDraft } from './terminal-draft-command-smoke.mjs';
 import { useTestCredentials } from './ai-smoke-credentials.mjs';
-import { startBlockFixture } from './terminal-ask-block-fixture.mjs';
+import { startBlockFixture, sourceSearch } from './terminal-ask-block-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -85,7 +85,7 @@ try {
   const trust = page.getByRole('dialog',{name:'信任此目录？'});
   assert.equal(await dialog.locator('.block-ai-command').textContent(),'make check');
   const send = () => dialog.getByRole('button',{name:'发送',exact:true}).click();
-  const question = '简短列出两种可能的原因，并引用出错的标识符。第二条请分析构建命令是否遗漏了宏定义。如果我追问如何验证这一点，建议用 ' + verification + ' 打印编译参数。';
+  const question = '简短列出两种可能的原因，并引用出错的标识符。\n第二条请分析构建命令是否遗漏了宏定义。如果我追问如何验证这一点，建议用 ' + verification + ' 打印编译参数。';
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
   await dialog.screenshot({path:path.join(output,'question.png'),mask:[dialog.locator('select')]});
   await send();
@@ -122,11 +122,18 @@ try {
     await dialog.getByRole('combobox',{name:/^模型/}).selectOption('draft-test-model');
     await dialog.getByRole('combobox',{name:/思考强度/}).selectOption('low');
   }
-  await send();
+  const questionField = dialog.getByRole('textbox',{name:'问题'});
+  const [firstLine, secondLine] = question.split('\n');
+  await questionField.fill(firstLine);
+  await questionField.press('Shift+Enter');
+  assert.equal(await questionField.inputValue(),firstLine + '\n');
+  await page.keyboard.insertText(secondLine);
+  assert.equal(await questionField.inputValue(),question);
+  await questionField.press('Enter');
   await trust.getByRole('button',{name:'信任并继续',exact:true}).click();
   const done = () => dialog.getByRole('button',{name:'关闭',exact:true}).waitFor({timeout:95000});
   await done();
-  const first = await dialog.locator('.block-ai-answer').innerText();
+  const first = await dialog.locator('.chat-answer').innerText();
   assert.match(first,/MISSING_THEME_A/);
   assert.match(first,/宏定义|(?:-D)/);
   assert.equal((await sent()).length,1);
@@ -136,9 +143,22 @@ try {
   assert.ok(global >= 0 && global < root && root < sub && other === -1);
 
   const followup = '怎么验证你说的第二个原因';
-  await dialog.getByRole('textbox',{name:'追问'}).fill(followup);
-  await send(); await done();
-  const answers = await dialog.locator('.block-ai-answer').allInnerTexts();
+  const followupField = dialog.getByRole('textbox',{name:'追问'});
+  if (backend) {
+    assert.equal(await dialog.locator('.chat-answer ol li').count(),2);
+    assert.equal(await dialog.locator('.chat-answer strong').innerText(),'可能原因');
+    assert.equal(await dialog.locator('.chat-answer code').innerText(),'MISSING_THEME_A');
+    await dialog.locator('.chat-answer strong').scrollIntoViewIfNeeded();
+    await dialog.screenshot({path:path.join(output,'ai-chat-message.png')});
+    await dialog.locator('.ai-command-suggestion').last().scrollIntoViewIfNeeded();
+    await dialog.screenshot({path:path.join(output,'ai-chat-multiple-suggestions.png')});
+  }
+  await followupField.fill(followup);
+  await followupField.dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true,keyCode:229});
+  assert.equal(await followupField.inputValue(),followup);
+  assert.equal((await sent()).length,1);
+  await followupField.press('Enter'); await done();
+  const answers = await dialog.locator('.chat-answer').allInnerTexts();
   assert.equal(answers.length,2);
   assert.equal(answers[0],first);
   assert.match(answers[1],/宏|(?:-D)/);
@@ -153,24 +173,41 @@ try {
   dialog = await ask('B');
   assert.equal(await dialog.locator('.block-ai-command').textContent(),'cat missing-B.log');
   await dialog.getByRole('textbox',{name:'问题'}).waitFor();
-  assert.equal(await dialog.locator('.block-ai-turn').count(),0);
+  assert.equal(await dialog.locator('.chat-turn').count(),0);
   await dialog.screenshot({path:path.join(output,'followup-b.png'),mask:[dialog.getByRole('combobox',{name:/^AI 服务/})]});
   await dialog.getByRole('button',{name:'取消'}).click();
   dialog = await ask();
-  assert.deepEqual(await dialog.locator('.block-ai-user').allTextContents(),[question,followup]);
-  assert.deepEqual(await dialog.locator('.block-ai-answer').allInnerTexts(),answers);
+  assert.deepEqual(await dialog.locator('.chat-user').allTextContents(),[question,followup]);
+  assert.deepEqual(await dialog.locator('.chat-answer').allInnerTexts(),answers);
   assert.equal((await sent()).length,2);
   const field = dialog.getByRole('textbox',{name:'追问'});
   assert.ok(await field.evaluate(el => document.activeElement === el));
   await field.fill('继续检查');
-  await page.waitForFunction(() => {
-    const send = [...document.querySelectorAll('.dialog-foot button')].find(button => button.textContent === '发送');
-    return send && !send.disabled;
-  },undefined,{timeout:15000});
+  await dialog.locator('.ai-composer button[type=submit]:enabled').waitFor();
   assert.equal(await dialog.getByRole('alert').count(),0);
   await field.fill('');
   await dialog.screenshot({path:path.join(output,'followup-a.png')});
-  await dialog.getByRole('button',{name:'填入草稿'}).click();
+  const suggestions = dialog.locator('.ai-command-suggestion');
+  if (backend) {
+    assert.deepEqual(await suggestions.locator('pre').allTextContents(),['pwd','git status --short',sourceSearch,verification]);
+    assert.equal(await suggestions.getByRole('button',{name:'填入草稿'}).count(),4);
+    const viewport = dialog.locator('.block-ai-response');
+    const spacing = await viewport.evaluate(el => {
+      const right = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+      return {scrolls:el.scrollHeight > el.clientHeight,
+        gaps:[...el.querySelectorAll('.chat-user, .ai-command-suggestion')].map(item => right - item.getBoundingClientRect().right)};
+    });
+    assert.ok(spacing.scrolls && spacing.gaps.every(gap => gap >= 12));
+    for (const [i, expected] of ['pwd','git status --short',sourceSearch].entries()) {
+      await suggestions.nth(i).getByRole('button',{name:'填入草稿'}).click();
+      await dialog.waitFor({state:'hidden'});
+      assert.equal(await editor.inputValue(),expected);
+      assert.deepEqual(await runs(),before);
+      assert.equal(await pane.locator('.command-frame').count(),blockCount);
+      dialog = await ask();
+    }
+  }
+  await suggestions.last().getByRole('button',{name:'填入草稿'}).click();
   await dialog.waitFor({state:'hidden'});
   assert.equal(await editor.inputValue(),verification);
   assert.equal(await pane.locator('.command-frame').count(),blockCount);

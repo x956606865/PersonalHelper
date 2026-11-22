@@ -29,4 +29,4 @@
   .settings-panel { padding: 18px; }
 }
 
-.ai-sample-answer { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: var(--radius-sm); background: var(--muted); }
+.ai-sample-answer { overflow-wrap: anywhere; padding: 12px; border-radius: var(--radius-sm); background: var(--muted); }

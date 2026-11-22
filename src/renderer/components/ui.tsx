@@ -63,8 +63,8 @@ export function useAction() {
   return { run, pending };
 }
 
-export function Dialog({ title, description, children, footer, onClose, wide }: {
-  title: string; description?: string; children?: ReactNode; footer: ReactNode; onClose: () => void; wide?: boolean;
+export function Dialog({ title, description, children, footer, closeLabel, onClose, wide }: {
+  title: string; description?: string; children?: ReactNode; footer?: ReactNode; closeLabel?: string; onClose: () => void; wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
@@ -99,11 +99,12 @@ export function Dialog({ title, description, children, footer, onClose, wide }: 
   return <div ref={backdrop} className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
     <div ref={ref} className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title">
       <div>
+        {closeLabel && <button data-close className="dialog-close btn btn-ghost btn-icon btn-sm" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name="x" size={16}/></button>}
         <h2 id="dialog-title" className="dialog-title">{title}</h2>
         {description && <p className="dialog-desc">{description}</p>}
       </div>
       {children}
-      <div className="dialog-foot">{footer}</div>
+      {footer && <div className="dialog-foot">{footer}</div>}
     </div>
   </div>;
 }

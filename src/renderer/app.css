@@ -244,6 +244,7 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
   border-radius: var(--radius-xl); box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline); padding: 24px;
   display: flex; flex-direction: column; gap: 16px; animation: dialog-in var(--dur-slow) var(--ease-out); }
 .dialog.wide { max-width: 640px; }
+.dialog-close { float: right; }
 .dialog-title { font-size: 18px; line-height: 28px; font-weight: 600; }
 .dialog-desc { color: var(--muted-foreground); margin-top: 4px !important; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }

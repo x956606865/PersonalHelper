@@ -25,8 +25,9 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
     const model = dialog.getByRole('combobox',{name:/^模型/});
     await model.locator('option:checked').filter({hasText:'draft-test-model'}).waitFor({state:'attached'});
     assert.equal(await dialog.getByRole('combobox',{name:/思考强度/}).inputValue(),'low');
-    await dialog.getByRole('textbox',{name:'描述你想做什么'}).fill(request);
-    await dialog.getByRole('button',{name:'生成草稿'}).click();
+    const descriptionField = dialog.getByRole('textbox',{name:'描述你想做什么'});
+    await descriptionField.fill(request);
+    await descriptionField.press('Enter');
   };
   const trust = page.getByRole('dialog',{name:'信任此目录？'});
   await open();
@@ -40,14 +41,16 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
   assert.equal(backend.count(),2);
   await open();
   await trust.getByRole('button',{name:'信任并继续'}).click();
-  assert.equal(await dialog.locator('pre').innerText(),oneDay);
+  await dialog.locator('.ai-command-suggestion').nth(1).waitFor();
+  assert.deepEqual(await dialog.locator('pre').allTextContents(),['pwd',oneDay]);
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   assert.deepEqual(await cursor(),start);
   assert.equal(await editor.inputValue(),draft);
   await open();
-  assert.equal(await dialog.locator('pre').innerText(),oneDay);
+  await dialog.locator('.ai-command-suggestion').nth(1).waitFor();
+  assert.deepEqual(await dialog.locator('pre').allTextContents(),['pwd',oneDay]);
   await dialog.screenshot({path:path.join(output,'natural-command-preview.png')});
-  await dialog.getByRole('button',{name:'填入草稿'}).click();
+  await dialog.locator('.ai-command-suggestion').nth(1).getByRole('button',{name:'填入草稿'}).click();
   assert.equal(await editor.inputValue(),oneDay);
   const threeDays = oneDay.replace('-1d','-3d');
   await editor.evaluate(el => {

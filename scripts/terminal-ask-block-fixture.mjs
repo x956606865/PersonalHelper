@@ -3,9 +3,10 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 
+export const sourceSearch = "find . -name '*.c' |\n  sort";
 export async function startBlockFixture(verification, draftDirectory) {
   const model = 'block-test-model';
-  const first = 'MISSING_THEME_A 未声明。可能原因是一、缺少声明，二、构建时遗漏了宏定义。';
+  const first = '编译器报告 `MISSING_THEME_A` 未声明。\n\n**可能原因**\n\n1. 头文件缺少声明。\n2. 构建命令遗漏了宏定义。\n\n```zsh\npwd\ngit status --short\n```\n\n检查参与编译的源文件：\n\n```sh\n' + sourceSearch + '\n```';
   const key = 'block-test-credential';
   let calls = 0;
   const server = createServer(async (req, res) => {
@@ -39,7 +40,7 @@ export async function startBlockFixture(verification, draftDirectory) {
         const offered = JSON.parse(raw).tools.map(t => t.function.name);
         assert.deepEqual(offered,['list_directory','read_file']);
         if (request === description) {
-          content = '按文件修改时间筛选最近 24 小时的 .ts 文件。\n\n```zsh\n' + oneDay + '\n```';
+          content = '按文件修改时间筛选最近 24 小时的 .ts 文件。\n\n```zsh\npwd\n' + oneDay + '\n```';
         } else {
           assert.equal(request,projectDescription);
           const results = messages.filter(m => m.role === 'tool');

@@ -1,0 +1,25 @@
+.ai-composer { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px 8px; }
+.ai-composer:focus-within { border-color: color-mix(in srgb, var(--primary) 60%, var(--border)); }
+.ai-composer textarea { display: block; width: 100%; field-sizing: content; min-height: 38px; max-height: min(24vh, 180px); padding: 0; border: 0; resize: none; outline: none; background: transparent; color: inherit; font: inherit; line-height: 1.55; }
+.ai-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ai-composer-actions > span { font-size: 11px; color: var(--muted-foreground); }
+.ai-composer-actions button span { font-size: 12px; opacity: .75; }
+.chat-answer { min-width: 0; line-height: 1.65; }
+.chat-answer :is(p, ul, ol, blockquote, pre, table) { margin: .45em 0; }
+.chat-answer :is(ul,ol) { padding-left: 1.65em; }
+.chat-answer :is(h1,h2,h3,h4,h5,h6) { font-size: 1.05em; margin: .7em 0 .25em; }
+.chat-answer blockquote { border-left: 2px solid var(--border); padding-left: 10px; color: var(--muted-foreground); }
+.chat-answer code { padding: 1px 4px; border-radius: 4px; background: var(--muted); font-size: .93em; }
+.chat-answer pre { overflow-x: auto; }
+.chat-answer pre code { padding: 0; white-space: pre; }
+.chat-answer table { border-collapse: collapse; }
+.chat-answer :is(td,th) { border: 1px solid var(--border); padding: 4px 8px; }
+.chat-model-options { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.chat-model-options select { width: 100%; }
+.chat-turn { display: grid; gap: 10px; min-width: 0; }
+.chat-user { justify-self: end; max-width: 88%; padding: 8px 12px; border-radius: var(--radius-md); background: var(--muted); white-space: pre-wrap; }
+.chat-turn small { color: var(--muted-foreground); }
+
+.chat-model-options label { display: grid; gap: 4px; }
+.chat-answer :is(pre, code) { font-family: var(--font-mono); }
+.chat-answer pre { border-radius: var(--radius-sm); padding: 8px 10px; background: var(--muted); }
