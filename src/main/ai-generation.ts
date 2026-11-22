@@ -3,13 +3,14 @@ import { stream as completions } from '@earendil-works/pi-ai/api/openai-completi
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import type { Message, Model } from '@earendil-works/pi-ai';
 import type { AiTurn, ReasoningEffort } from '../contracts/ai';
+import { draftTools, runDraftTool } from './ai-draft-tools';
 import { net } from 'electron';
 
 // This settings probe has no workspace, terminal input, tools or project instructions.
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string} = {text: sample}, effort?: ReasoningEffort) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string} = {text: sample}, effort?: ReasoningEffort) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -25,7 +26,6 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         cost:{...model.cost, total:0}} });
   }
   if (prompt.nextQuestion) messages.push(userMessage(prompt.nextQuestion));
-  const context = normalizeContext({ systemPrompt: prompt.systemPrompt, messages });
   let httpStatus: number | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
@@ -41,17 +41,38 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     ...(chat ? { reasoning: { effort } } : { reasoning_effort: effort }),
   }) : undefined;
   const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.systemPrompt ? 1600 : 512, cacheRetention: 'none' as const };
-  const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
-    : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
-  let hasText = false;
-  for await (const event of stream) {
+  const accessed = new Set<string>();
+  let calls = 0;
+  while (true) {
     signal.throwIfAborted();
-    if (event.type === 'error') {
-      if (httpStatus === 401 || httpStatus === 403) throw new Error('服务拒绝生成请求，请检查凭据和模型权限。');
-      if (httpStatus === 400 && effort) throw new Error('服务拒绝了生成参数，可改用默认思考强度或其他模型后重试。');
-      throw new Error(httpStatus && httpStatus >= 400 ? '生成请求失败，HTTP ' + httpStatus : '未收到完整回答，请检查网络和模型的流式生成支持。');
+    const context = normalizeContext({systemPrompt:prompt.systemPrompt, messages, tools:prompt.toolDirectory ? draftTools : undefined});
+    let finished: Extract<Message, {role:'assistant'}> | undefined;
+    const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
+      : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
+    let hasText = false;
+    for await (const event of stream) {
+      signal.throwIfAborted();
+      if (event.type === 'error') {
+        if (httpStatus === 401 || httpStatus === 403) throw new Error('服务拒绝生成请求，请检查凭据和模型权限。');
+        if (httpStatus === 400 && effort) throw new Error('服务拒绝了生成参数，可改用默认思考强度或其他模型后重试。');
+        throw new Error(httpStatus && httpStatus >= 400 ? '生成请求失败，HTTP ' + httpStatus : '未收到完整回答，请检查网络和模型的流式生成支持。');
+      }
+      if (event.type === 'done') finished = event.message;
+      if (event.type === 'text_delta' && event.delta) { hasText = true; onText(event.delta); }
     }
-    if (event.type === 'text_delta' && event.delta) { hasText = true; onText(event.delta); }
+    const requests = finished?.content.filter(block => block.type === 'toolCall') ?? [];
+    if (!requests.length) {
+      if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
+      return [...accessed];
+    }
+    if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
+    messages.push(finished);
+    for (const call of requests) {
+      signal.throwIfAborted();
+      if (++calls > 12) throw new Error('项目查询次数已达上限，请缩小描述范围后重试。');
+      const result = await runDraftTool(prompt.toolDirectory,call);
+      messages.push(result);
+      if (!result.isError) accessed.add(String(call.arguments.path));
+    }
   }
-  if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
 }

@@ -8,7 +8,8 @@ import { Icon } from '../components/icon';
 import { resizeParameter, SavedCommandPicker, type CommandParameter, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPromptContext } from './terminal-prompt-context';
 
-export function TerminalCommandEditor({ editSavedCommand, term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
+export function TerminalCommandEditor({ draftCommand, editSavedCommand, term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
+  draftCommand: () => void;
   editSavedCommand: (entry: SavedCommand) => void;
   term: Terminal;
   paneId: string;
@@ -152,6 +153,9 @@ export function TerminalCommandEditor({ editSavedCommand, term, input, paneId, d
         <TerminalPromptContext paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
         branch={branch} ready={ready && queued === undefined} notice={completion.notice} request={request}
         run={runContextCommand} focusEditor={() => input.current?.focus()}/>
+        <button type="button" className="entry-ai-draft" disabled={!ready || queued !== undefined}
+          onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); input.current?.focus(); draftCommand(); }}>
+          <Icon name="pencil" size={14}/>起草命令</button>
         <SavedCommandPicker edit={editSavedCommand} disabled={!ready || queued !== undefined} onOpen={() => setQuery(undefined)}
           focusEditor={() => input.current?.focus()} fill={fillDraft}/>
       </div>

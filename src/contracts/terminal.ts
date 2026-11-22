@@ -21,6 +21,7 @@ export function completionText(notice: TerminalCompletionNotice) {
 export interface DiagnosticLocation { file: string; line: number; column: number }
 
 export interface TerminalClient {
+  workingDirectory(id: string): Promise<string>;
   chooseDirectory(id: string): Promise<string | null>;
   openDiagnostic(cwd: string, location: DiagnosticLocation): Promise<void>;
   reportCompletion(notice: TerminalCompletionNotice, viewing: boolean): Promise<'workbench' | 'native' | 'quiet'>;

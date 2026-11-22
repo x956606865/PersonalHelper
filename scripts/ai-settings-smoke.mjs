@@ -1,7 +1,7 @@
 import { useTestCredentials } from './ai-smoke-credentials.mjs';
 import { blockStreamFixture, verifyBlockControls } from './ai-block-controls-smoke.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
@@ -39,6 +39,28 @@ const fixture = createServer(async (req, res) => {
       let body = '';
       for await (const data of req) body += data;
       const request = JSON.parse(body);
+      if (blockStream && chat && request.tools?.length) {
+        assert.deepEqual(request.tools.map(t => t.name),['list_directory','read_file']);
+        const results = request.input.filter(item => item.type === 'function_call_output');
+        res.writeHead(200, {'Content-Type':'text/event-stream'});
+        const send = event => res.write('data: ' + JSON.stringify(event) + '\n\n');
+        if (!results.length) {
+          // One allowed file and a symlink to a sibling of the trusted directory.
+          for (const [i,file] of ['example.txt','outside-link'].entries()) {
+            const item = {type:'function_call',id:'fc_' + i,call_id:'call_' + i,name:'read_file',arguments:JSON.stringify({path:file})};
+            send({type:'response.output_item.added',output_index:i,item});
+            send({type:'response.output_item.done',output_index:i,item});
+          }
+        } else {
+          assert.equal(results.length,2);
+          assert.match(JSON.stringify(results[0].output), /fixture-project-command/);
+          assert.match(JSON.stringify(results[1].output), /路径超出当前信任目录/);
+          send({type:'response.output_item.added',output_index:0,item:{id:'msg',type:'message',content:[]}});
+          send({type:'response.output_text.delta',output_index:0,delta:'```zsh\nfixture-project-command\n```'});
+        }
+        send({type:'response.completed',response:{id:'reply',status:'completed',output:[]}});
+        res.end('data: [DONE]\n\n'); return;
+      }
       if (blockStream) { blockStream.serve(res,chat,request); return; }
       assert.equal(request.model, chat ? 'demo' : 'local-test');
       assert.equal(request.stream, true);
@@ -128,7 +150,7 @@ const base = 'http://127.0.0.1:' + fixture.address().port;
 let app;
 try {
   const executablePath = packaged ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`) : electron;
-  app = await _electron.launch({ executablePath, ...(blockControls && {env:{...process.env,ZDOTDIR:profile,PI_CODING_AGENT_DIR:profile}}), args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])] });
+  app = await _electron.launch({ executablePath, ...(blockControls && {env:{...process.env,ZDOTDIR:profile,PI_CODING_AGENT_DIR:profile,CODEX_HOME:path.join(profile,'mock-codex')}}), args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])] });
   await useTestCredentials(app, profile);
   const page = await app.firstWindow();
   // Use this fixture as the HTTP proxy only in the isolated test session.
@@ -196,6 +218,17 @@ try {
     customStatus = 200;
     blockStream = blockStreamFixture();
     await verifyBlockControls(page,profile,output,blockStream);
+    const cwd = path.join(profile,'project');
+    await mkdir(cwd);
+    await writeFile(path.join(cwd,'example.txt'),'fixture-project-command');
+    await symlink(path.join(profile,'.zshrc'), path.join(cwd,'outside-link'));
+    const result = await page.evaluate(async ({cwd,clientId}) => {
+      const dir = (await window.reiPanel.ai.request({kind:'inspectBlockDirectory',cwd})).directory;
+      await window.reiPanel.ai.request({kind:'trustBlockDirectory',cwd:dir.cwd});
+      return window.reiPanel.ai.request({kind:'draftCommand',cwd:dir.cwd,clientId,model:'chat-reasoner',question:'按项目文件起草',requestId:crypto.randomUUID()});
+    },{cwd,clientId});
+    assert.deepEqual(result.accessedPaths,['example.txt']);
+    console.log('Responses tool round trip and trusted directory boundary passed.');
   } else {
     await page.reload();
     await button('设置').click();

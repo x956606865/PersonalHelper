@@ -134,6 +134,11 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:working-directory', (e, ...args: [string]) => {
+    const directory = host.workingDirectory(owner(e, args, 1), args[0]);
+    if (!directory) throw new Error('无法读取当前窗格的工作目录。');
+    return directory;
+  });
   ipcMain.handle('terminal:choose-directory', async (e, ...args: [string]) => {
     const windowId = owner(e, args, 1);
     const defaultPath = host.workingDirectory(windowId, args[0]);

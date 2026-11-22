@@ -1,3 +1,4 @@
+import { verifyCommandDraft } from './terminal-draft-command-smoke.mjs';
 import { useTestCredentials } from './ai-smoke-credentials.mjs';
 import { startBlockFixture } from './terminal-ask-block-fixture.mjs';
 import assert from 'node:assert/strict';
@@ -7,12 +8,13 @@ import path from 'node:path';
 import { _electron } from 'playwright-core';
 
 const fixture = await mkdtemp('/private/tmp/rei-ask-');
-const a = path.join(fixture,'A'), work = path.join(a,'app'), b = path.join(fixture,'B');
+const a = path.join(fixture,'A'), work = path.join(a,'app'), bRoot = path.join(fixture,'B'), b = path.join(bRoot,'module');
+const codexDir = path.join(fixture,'codex');
 const globalDir = path.join(fixture,'global');
 const output = path.resolve('.cache/terminal-tests/ask-block');
-for (const folder of [work,b,globalDir,output]) await mkdir(folder,{recursive:true});
-for (const repo of [a,b]) execFileSync('git',['init','-q',repo]);
-for (const [folder,tag] of [[globalDir,'GLOBAL'],[a,'REPO'],[work,'LOCAL'],[b,'OTHER']])
+for (const folder of [work,b,globalDir,codexDir,output]) await mkdir(folder,{recursive:true});
+for (const repo of [a,bRoot]) execFileSync('git',['init','-q',repo]);
+for (const [folder,tag] of [[codexDir,'CODEX'],[bRoot,'PARENT'],[globalDir,'GLOBAL'],[a,'REPO'],[work,'LOCAL'],[b,'OTHER']])
   await writeFile(path.join(folder,'AGENTS.md'),'本层的规则标识为 RULE_' + tag + '。\n');
 await writeFile(path.join(work,'app.c'),'int main(void) { return MISSING_THEME_A; }\n');
 await writeFile(path.join(work,'Makefile'),'check:\n\t@/usr/bin/cc -fsyntax-only app.c\n');
@@ -21,13 +23,13 @@ const runs = async () => (await readFile(path.join(fixture,'runs'),'utf8')).spli
 const live = process.argv.includes('--live');
 const verification = 'make -n -C ' + work + ' check';
 const profile = path.join(fixture,'profile');
-const backend = live ? undefined : await startBlockFixture(verification);
+const backend = live ? undefined : await startBlockFixture(verification,b);
 if (!live) {
   await mkdir(profile);
   await writeFile(path.join(profile,'navigation.json'), JSON.stringify(['today','terminal']));
 }
 const app = await _electron.launch({executablePath:path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`),
-  args:live ? [] : ['--core-user-data=' + profile, '--use-mock-keychain'],env:{...process.env, ZDOTDIR:fixture, PI_CODING_AGENT_DIR:globalDir}});
+  args:live ? [] : ['--core-user-data=' + profile, '--use-mock-keychain'],env:{...process.env, ZDOTDIR:fixture, PI_CODING_AGENT_DIR:globalDir, CODEX_HOME:codexDir}});
 try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
@@ -95,7 +97,7 @@ try {
   const cancel = trust.getByRole('button',{name:'取消',exact:true});
   assert.ok(await cancel.evaluate(el => el === document.activeElement));
   await trust.locator('summary').click();
-  assert.deepEqual(await trust.locator('details code').allTextContents(), [globalDir,a,work].map(dir=>path.join(dir,'AGENTS.md')));
+  assert.deepEqual(await trust.locator('details code').allTextContents(), [codexDir,globalDir,a,work].map(dir=>path.join(dir,'AGENTS.md')));
   await trust.screenshot({path:path.join(output,'trust.png')});
   await cancel.click();
   const checkCancelled = async () => {
@@ -116,6 +118,10 @@ try {
   assert.deepEqual(await sent(),[]);
   dialog = await ask();
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
+  if (backend) {
+    await dialog.getByRole('combobox',{name:/^模型/}).selectOption('draft-test-model');
+    await dialog.getByRole('combobox',{name:/思考强度/}).selectOption('low');
+  }
   await send();
   await trust.getByRole('button',{name:'信任并继续',exact:true}).click();
   const done = () => dialog.getByRole('button',{name:'关闭',exact:true}).waitFor({timeout:95000});
@@ -175,6 +181,7 @@ try {
   assert.deepEqual(await runs(),[...before,verification]);
   if (backend) {
     assert.equal(backend.count(), 2);
+    await verifyCommandDraft({page, pane, editor, repo:b, runs, backend, output});
     console.log('Temporary profile:', profile, 'Local fixture requests:', backend.count());
   }
   console.log('Verified two real failures, two AI turns for A, clean B, restored A, draft/cursor and exactly one explicit verification command.',output);

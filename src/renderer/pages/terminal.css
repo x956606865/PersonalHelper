@@ -299,11 +299,11 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .terminal-prompt-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
 .terminal-prompt-bar > .entry-directory { flex: 1; margin-bottom: 0; }
 .saved-command-picker { flex: none; color: var(--muted-foreground); font-size: 11px; }
-.saved-command-picker > button {
+.entry-ai-draft, .saved-command-picker > button {
   display: flex; align-items: center; gap: 5px; padding: 2px 5px; border: 0;
   border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer;
 }
-.saved-command-picker > button:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--foreground); background: var(--secondary-hover); }
+.entry-ai-draft:is(:hover, :focus-visible), .saved-command-picker > button:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--foreground); background: var(--secondary-hover); }
 .saved-command-picker .entry-history-list { max-height: min(28vh, 14rem); }
 .saved-command-picker .entry-history-list strong, .saved-command-picker .entry-history-list code {
   display: block; overflow: hidden; text-overflow: ellipsis;
@@ -345,3 +345,7 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .block-ai-followup .block-ai-question { margin: 0; }
 .block-ai-settings[open] { display: grid; gap: 8px; }
 .block-ai-settings summary { cursor: pointer; }
+
+.terminal-prompt-bar > .entry-ai-draft { flex: none; color: var(--muted-foreground); font-size: 11px; }
+
+.command-draft-preview { min-height: 0; overflow-y: auto; max-height: min(55vh, 400px); }

@@ -9,7 +9,7 @@ import { CommandBlocks } from './terminal-blocks';
 import { quoteShellArgument } from './terminal-shell-argument';
 import type { SavedCommand } from './terminal-saved-commands';
 import { TerminalCommandEditor } from './terminal-command-editor';
-import type { BlockQuestion } from './terminal-block-question';
+import type { BlockConversation, TerminalAiTarget } from './terminal-block-question';
 import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
@@ -39,8 +39,8 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ askBlock, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
-  askBlock: (target: BlockQuestion) => void;
+export function TerminalPane({ openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  openAi: (target: TerminalAiTarget) => void;
   saveCommand: (command: string | SavedCommand) => void;
   completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
@@ -50,6 +50,8 @@ export function TerminalPane({ askBlock, saveCommand, completed, jump, pane, rec
   const onCompleted = useRef(completed);
   useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const aiSelection = useRef<BlockConversation['selection']>(undefined);
+  const remember = (selection: NonNullable<BlockConversation['selection']>) => { aiSelection.current = selection; };
   const contextDraft = useRef<{ text: string; start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] }>(undefined);
   const [inlinePrompt, setInlinePrompt] = useState<number>();
   const finder = useRef<SearchAddon | null>(null);
@@ -319,8 +321,16 @@ export function TerminalPane({ askBlock, saveCommand, completed, jump, pane, rec
     <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? fillDraft : undefined}
-      onAsk={docked ? (block, conversation) => askBlock({block, conversation, fill: fillDraft, destination: prompt?.directory}) : undefined}
+      onAsk={docked ? (block, conversation) => openAi({
+        kind:'block', block, conversation, fill:fillDraft, remember, destination:prompt?.directory,
+      }) : undefined}
       composer={docked && <TerminalCommandEditor editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
+        draftCommand={async () => {
+          try {
+            const cwd = await api.terminal!.workingDirectory(id);
+            openAi({kind:'draft', cwd, conversation:{turns:[], selection:aiSelection.current}, fill:fillDraft, remember});
+          } catch (error) { toast('error', String(error)); }
+        }}
         runContextCommand={command => {
           const field = editor.current;
           if (!field) return;

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { reasoningEfforts, type AiModelChoice } from '../contracts/ai';
 import type { AiAction, AiReply, AiSettings, AiDelta } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
-import { blockPrompt, discoverBlockDirectory } from './ai-block-context';
+import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
 import { streamGeneration } from './ai-generation';
 import { writeJsonFile } from './json-file';
 
@@ -86,7 +86,7 @@ export class AiSettingsHost {
     this.busy = true;
     const login = action.kind === 'signIn' ? new AbortController() : undefined;
     this.login = login;
-    const generating = action.kind === 'generateSample' || action.kind === 'askBlock';
+    const generating = action.kind === 'generateSample' || action.kind === 'askBlock' || action.kind === 'draftCommand';
     const controller = generating ? new AbortController() : undefined;
     if (generating && controller) this.sample = { id: action.requestId, controller };
     try {
@@ -130,13 +130,18 @@ export class AiSettingsHost {
           if (data.activeClientId === account.clientId) data.activeClientId = data.accounts.find(a => a.credentials)?.clientId;
           break;
         }
+        case 'draftCommand':
         case 'askBlock':
         case 'generateSample':
         case 'testProvider':
         case 'testChat': {
-          const prompt = action.kind === 'askBlock'
-            ? await blockPrompt(await discoverBlockDirectory(action.block.cwd, data.trustedDirectories ?? []), action.block, action.question, action.history)
-            : undefined;
+          let prompt;
+          if (action.kind === 'draftCommand' || action.kind === 'askBlock') {
+            const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
+            const directory = await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
+            prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question)
+              : await blockPrompt(directory, action.block, action.question, action.history);
+          }
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;
           if (chat) {
@@ -154,20 +159,21 @@ export class AiSettingsHost {
             base = data.provider.baseUrl;
             key = data.provider.credentials ? decrypt(data.provider.credentials) : undefined;
           }
-          if (action.kind !== 'generateSample' && action.kind !== 'askBlock') return { settings: summary(data), ...await testModels(base, key, chat) };
+          if (!generating) return { settings: summary(data), ...await testModels(base, key, chat) };
           const signal = AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]);
+          let accessedPaths: string[] | undefined;
           try {
             const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
-            await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'askBlock' ? action.effort : undefined);
+            accessedPaths = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';
             else if (signal.aborted) throw new Error('生成超时，请重试。');
             else throw error;
           }
-          return { settings: summary(data), message };
+          return { settings: summary(data), message, accessedPaths };
         }
         case 'saveProvider': {
           const baseUrl = endpoint(action.baseUrl);

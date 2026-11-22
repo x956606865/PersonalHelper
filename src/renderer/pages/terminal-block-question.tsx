@@ -9,12 +9,12 @@ export interface BlockConversation {
   selection?: {service: string; model: string; effort: ReasoningEffort | ''};
 }
 
-export interface BlockQuestion {
+export type TerminalAiTarget = {
   conversation: BlockConversation;
-  block: AiBlock;
-  fill: (command: string) => void;
   destination?: string;
-}
+  fill: (command: string) => void;
+  remember: (selection: NonNullable<BlockConversation['selection']>) => void;
+} & ({kind:'block'; block:AiBlock} | {kind:'draft'; cwd:string});
 
 function errorText(error: unknown) { return String(error).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, ''); }
 
@@ -39,7 +39,10 @@ function answerContent(turn: DisplayTurn) {
   return {body: snippet && suggestion ? turn.answer.slice(0,snippet.index) : turn.answer, suggestion};
 }
 
-export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; close: () => void }) {
+export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; close: () => void }) {
+  const drafting = target.kind === 'draft';
+  const cwd = drafting ? target.cwd : target.block.cwd;
+  const [accessed, setAccessed] = useState<string[]>([]);
   const [directory, setDirectory] = useState<BlockDirectory>();
   const [settings, setSettings] = useState<AiSettings>();
   const [service, setService] = useState('');
@@ -74,7 +77,7 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
   }
   const { conversation } = target;
   const { turns } = conversation;
-  const [question, setQuestion] = useState(turns.length ? '' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
+  const [question, setQuestion] = useState(turns.length || drafting ? '' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
   const [streamText, setStreamText] = useState('');
   const pending = useRef<DisplayTurn>(undefined);
@@ -82,8 +85,8 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
   const following = useRef(true);
   const questionField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (phase === 'done') questionField.current?.focus({preventScroll:true});
-  }, [phase]);
+    if (phase === 'done' || (drafting && phase === 'question')) questionField.current?.focus({preventScroll:true});
+  }, [phase, drafting]);
   useEffect(() => {
     const el = transcript.current;
     if (el && following.current) el.scrollTop = el.scrollHeight;
@@ -121,7 +124,7 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
     try {
       const reply = confirmTrust && directory
         ? await api.ai.request({kind:'trustBlockDirectory',cwd:directory.cwd})
-        : await api.ai.request({kind:'inspectBlockDirectory',cwd:target.block.cwd});
+        : await api.ai.request({kind:'inspectBlockDirectory',cwd});
       if (current.current !== requestId) return;
       if (!reply.directory) throw new Error('无法确认命令的运行目录。');
       setDirectory(reply.directory);
@@ -132,15 +135,22 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
       turns.push(turn);
       pending.current = turn;
       conversation.selection = {service, model, effort};
+      target.remember(conversation.selection);
       following.current = true;
       setStreamText(''); setPhase('loading');
-      await api.ai.request({kind:'askBlock',requestId,model,effort:effort || undefined,block:{...target.block,cwd:reply.directory.cwd},
-        history, question:turn.question,clientId:service || undefined});
+      const options = {requestId, model, effort:effort || undefined, question:turn.question, clientId:service || undefined};
+      const generated = await api.ai.request(drafting ? {kind:'draftCommand', ...options, cwd:reply.directory.cwd}
+        : {kind:'askBlock', ...options, block:{...target.block,cwd:reply.directory.cwd}, history});
       if (current.current !== requestId) return;
+      setAccessed(generated.accessedPaths ?? []);
       turn.complete = true;
+      if (drafting && !answerContent(turn).suggestion?.trim()) throw new Error('模型没有返回可填入的命令，请调整描述后重试。');
       setQuestion(''); setPhase('done');
     } catch (e) {
-      if (current.current === requestId) { setPhase('question'); setError(errorText(e)); }
+      if (current.current === requestId) {
+        if (drafting) turns.length = 0;
+        setPhase('question'); setError(errorText(e));
+      }
     } finally {
       if (current.current === requestId) { current.current = undefined; pending.current = undefined; }
     }
@@ -156,7 +166,7 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
   </>}>
     <div className="block-ai-content">
       <code className="block-ai-command">{directory.cwd}</code>
-      <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和选中的命令块发送给所选 AI 服务。</p>
+      <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。</p>
       {rules}
     </div>
   </Dialog>;
@@ -181,19 +191,22 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
   </>;
   const replying = turns.length > 0;
   const editable = phase === 'question' || phase === 'done';
-  const field = <label className="block-ai-question">{replying ? '追问' : '问题'}
+  const field = <label className="block-ai-question">{drafting ? '描述你想做什么' : replying ? '追问' : '问题'}
     <textarea ref={questionField} className="textarea" rows={1} value={question} onChange={e => setQuestion(e.target.value)}/></label>;
   const latestSuggestion = turns.length ? answerContent(turns[turns.length-1]!).suggestion : undefined;
-  return <Dialog key="question" title="问这个命令块" onClose={close} wide footer={<>
+  return <Dialog key="question" title={drafting ? '起草命令' : '问这个命令块'} onClose={close} wide footer={<>
     <button className="btn btn-secondary" onClick={close}>{phase === 'done' ? '关闭' : phase === 'loading' ? '停止并关闭' : '取消'}</button>
-    {editable && latestSuggestion && <button className="btn btn-secondary" onClick={() => { target.fill(latestSuggestion); close(); }}>填入草稿</button>}
-    {editable && <button className="btn btn-primary" disabled={!selectedModel || !question.trim()} onClick={() => void ask()}>发送</button>}
+    {editable && latestSuggestion && <button className={drafting ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => { target.fill(latestSuggestion); close(); }}>填入草稿</button>}
+    {editable && !(drafting && replying) && <button className="btn btn-primary" disabled={!selectedModel || !question.trim()} onClick={() => void ask()}>{drafting ? '生成草稿' : '发送'}</button>}
   </>}>
-    <div ref={transcript} className={'block-ai-content' + (replying ? ' block-ai-response' : '')}
+    <div ref={transcript} className={'block-ai-content' + (replying ? (drafting ? ' command-draft-preview' : ' block-ai-response') : '')}
       onScroll={e => { const el = e.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 4; }}>
-      <code className="block-ai-command">{target.block.command}</code>
-      <div>运行目录 <code>{directory?.cwd ?? target.block.cwd}</code></div>
+      {target.kind === 'block' && <code className="block-ai-command">{target.block.command}</code>}
+      <div>运行目录 <code>{directory?.cwd ?? cwd}</code></div>
       {directory?.trusted && rules}
+      {drafting && !replying && <p>起草时，AI 可在当前目录列出文件，并将查阅的项目文本发送给所选服务。</p>}
+      {accessed.length > 0 && <details><summary>已查阅的项目路径（{accessed.length}）</summary>
+        {accessed.map(file => <code key={file}>{file}</code>)}</details>}
       {!replying && <>{controls}{field}</>}
       {turns.map((turn, i) => {
         const {body, suggestion} = answerContent(turn);
@@ -201,12 +214,12 @@ export function BlockQuestionDialog({ target, close }: { target: BlockQuestion; 
           <p className="block-ai-user">{turn.question}</p>
           {body && <div className="block-ai-answer">{body.trimEnd().split(/(`[^`\n]+`)/g).map((part,j) =>
             part.startsWith('`') && part.endsWith('`') && part.length > 1 ? <code key={j}>{part.slice(1,-1)}</code> : part)}</div>}
-          {suggestion && <div>建议命令 · 当前窗格 {target.destination}<pre>{suggestion}</pre></div>}
+          {suggestion && <div>{drafting ? '命令草稿' : '建议命令 · 当前窗格 ' + (target.destination ?? '')}<pre>{suggestion}</pre></div>}
           {!turn.complete && <small role="status">{pending.current === turn && phase === 'loading' ? '正在获取回答…' : '回答已中断'}</small>}
         </section>;
       })}
     </div>
-    {replying && editable && <div className="block-ai-content block-ai-followup">
+    {!drafting && replying && editable && <div className="block-ai-content block-ai-followup">
       <details className="block-ai-settings" open={catalogError ? true : undefined}>
         <summary>{model || '模型'} · {effort ? effortNames[effort] : '模型默认'}</summary>
         {controls}
