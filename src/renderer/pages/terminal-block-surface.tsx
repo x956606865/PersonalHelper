@@ -5,9 +5,10 @@ import { TerminalFilterOutput } from './terminal-filter-output';
 import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 
-import type { TerminalBlockTarget } from '../../contracts/terminal';
+import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 
 interface Props {
+  openDiagnostic: (cwd: string, location: DiagnosticLocation) => void;
   jump?: TerminalBlockTarget;
   term: Terminal | null;
   history: CommandBlocks | null;
@@ -23,7 +24,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ jump, term, history, enabled, normal, scope, onSearch, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
+export function TerminalBlockSurface({ openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -273,7 +274,7 @@ export function TerminalBlockSurface({ jump, term, history, enabled, normal, sco
               }}><Icon name="more" size={16}/></button>
           </div>
           {filter === block && keyword && history && term && <TerminalFilterOutput
-            term={term} history={history} block={block} keyword={keyword} rowHeight={grid.height}
+            openDiagnostic={openDiagnostic} term={term} history={history} block={block} keyword={keyword} rowHeight={grid.height}
             top={Math.max(pinned ? 1 : 0, block.header.line + 1 - start) * grid.height}/>}
         </div>;
       })}

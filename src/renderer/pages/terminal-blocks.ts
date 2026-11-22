@@ -55,9 +55,15 @@ function replaceHistory(term: Terminal, start: number, remove: number, insert: R
   core._onScroll.fire({ position: buffer.ydisp });
 }
 
+function decodeFrame(base64: string) {
+  try { return new TextDecoder().decode(Uint8Array.from(atob(base64), ch => ch.charCodeAt(0))); }
+  catch { return undefined; }
+}
+
 export interface CommandBlock {
   id: number;
   command: string;
+  cwd?: string;
   header: IMarker;
   prompt?: IMarker;
   end?: IMarker;
@@ -70,6 +76,7 @@ export class CommandBlocks {
   readonly items: CommandBlock[] = [];
   starting = false;
   prompt?: { marker: IMarker; directory: string; lastLine?: IMarker };
+  private commandCwd?: string;
   private running?: CommandBlock;
   private number = 0;
   private started = 0;
@@ -100,16 +107,20 @@ export class CommandBlocks {
         const marker = term.registerMarker();
         this.prompt = marker ? { marker, directory: data.slice(2) } : undefined;
         changed();
+      } else if (data.startsWith('C;') || data.startsWith('C64;')) {
+        this.commandCwd = data.startsWith('C;') ? data.slice(2) : decodeFrame(data.slice(4));
       } else if (data.startsWith('B;') || data.startsWith('B64;')) {
         let command = data.slice(2);
         if (data.startsWith('B64;')) {
-          try { command = new TextDecoder().decode(Uint8Array.from(atob(data.slice(4)), ch => ch.charCodeAt(0))); }
-          catch { return true; }
+          const decoded = decodeFrame(data.slice(4));
+          if (decoded === undefined) return true;
+          command = decoded;
         }
         const header = term.registerMarker(term.buffer.normal.baseY + term.buffer.normal.cursorY > 0 ? -1 : 0);
         if (header) {
           this.started = performance.now();
-          this.running = { id: ++this.number, command, header, prompt: this.prompt?.marker };
+          this.running = { id: ++this.number, command, cwd: this.commandCwd, header, prompt: this.prompt?.marker };
+          this.commandCwd = undefined;
           this.prompt?.lastLine?.dispose();
           this.prompt = undefined;
           this.items.push(this.running);

@@ -17,6 +17,12 @@ if [[ -o interactive ]]; then
   _reipanel_block_start() {
     emulate -L zsh
     typeset -g _reipanel_started=$EPOCHREALTIME
+    # Snapshot the working directory before the command can change it.
+    if [[ $PWD == *[[:cntrl:]]* ]]; then
+      builtin printf '\033]9271;C64;%s\007' "$(builtin printf '%s' "$PWD" | /usr/bin/base64)"
+    else
+      builtin printf '\033]9271;C;%s\007' "$PWD"
+    fi
     # Keep literal newlines and controls out of the OSC frame, without losing the original text.
     if [[ $1 == *[[:cntrl:]]* ]]; then
       builtin printf '\033]9271;B64;%s\007' "$(builtin printf '%s' "$1" | /usr/bin/base64)"

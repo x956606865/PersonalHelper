@@ -8,7 +8,7 @@ import { waitFor } from './terminal-stream-fixture.mjs';
 const run = promisify(execFile);
 
 // Use the rendered glyph positions so the click lands on a continuation row after reflow.
-async function pointInRow(row, column) {
+export async function pointInRow(row, column) {
   return row.evaluate((element, offset) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {

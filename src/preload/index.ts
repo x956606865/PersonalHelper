@@ -99,6 +99,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   reportCompletion: (notice, viewing) => ipcRenderer.invoke('terminal:completed', notice, viewing),
   onOpenBlock: listener => onChanged('terminal:open-block', payload => listener(payload as TerminalBlockTarget)),
   focusWindow: () => ipcRenderer.invoke('terminal:focus-window'),
+  openDiagnostic: (cwd, location) => ipcRenderer.invoke('terminal:open-diagnostic', cwd, location),
   openWebLink: url => ipcRenderer.invoke('terminal:open-web-link', url),
   create: (id, cols, rows, directoryFrom, cwd) => ipcRenderer.invoke('terminal:create', id, cols, rows, directoryFrom, cwd),
   getWorkspace: () => ipcRenderer.invoke('terminal:get-workspace'),

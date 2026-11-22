@@ -18,7 +18,10 @@ export function completionText(notice: TerminalCompletionNotice) {
   return { title, body };
 }
 
+export interface DiagnosticLocation { file: string; line: number; column: number }
+
 export interface TerminalClient {
+  openDiagnostic(cwd: string, location: DiagnosticLocation): Promise<void>;
   reportCompletion(notice: TerminalCompletionNotice, viewing: boolean): Promise<'workbench' | 'native' | 'quiet'>;
   onOpenBlock(listener: (target: TerminalBlockTarget) => void): () => void;
   pathForFile(file: File): string;

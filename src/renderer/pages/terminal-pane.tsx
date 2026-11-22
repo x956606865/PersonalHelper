@@ -3,7 +3,8 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import type { TerminalBlockTarget } from '../../contracts/terminal';
+import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
+import { diagnosticLinks } from './terminal-diagnostic-links';
 import { CommandBlocks } from './terminal-blocks';
 import { TerminalCommandEditor } from './terminal-command-editor';
 import { TerminalBlockSurface } from './terminal-block-surface';
@@ -78,6 +79,10 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
   const initialOptions = useRef({ fontFamily, fontSize, scrollback });
   const fitPane = useRef<() => void>(undefined);
   const toast = useToast();
+  const openDiagnostic = (cwd: string, location: DiagnosticLocation) => {
+    focusEntry();
+    void api.terminal?.openDiagnostic(cwd, location).catch(error => toast('error', String(error)));
+  };
 
   useLayoutEffect(() => {
     const client = api.terminal;
@@ -120,6 +125,9 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
       if (history.prompt) setInlinePrompt(history.prompt.marker.id);
       else if (!history.items.length) earlyInput = true;
     });
+    term.registerLinkProvider({ provideLinks(row, callback) {
+      callback(diagnosticLinks(term, history, row, openDiagnostic));
+    } });
     blocks.current = history;
     term.buffer.onBufferChange(buffer => setAlternate(buffer.type === 'alternate'));
     term.open(element);
@@ -293,7 +301,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
       focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
-    <TerminalBlockSurface jump={jump} term={emulator.current} history={blocks.current}
+    <TerminalBlockSurface openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? command => {
         const field = editor.current;

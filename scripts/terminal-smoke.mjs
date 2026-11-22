@@ -14,6 +14,7 @@ import { verifyCompletionMenu, verifyHistorySuggestion, verifyEditorShellKeys, v
 import { verifyTerminalBlocks } from './terminal-blocks-smoke.mjs';
 import { verifyBlockReedit } from './terminal-reedit-smoke.mjs';
 import { verifyBlockFilter } from './terminal-filter-smoke.mjs';
+import { verifyDiagnosticLinks } from './terminal-diagnostic-smoke.mjs';
 import { verifyTerminalLinks } from './terminal-links-smoke.mjs';
 import { _electron } from 'playwright-core';
 
@@ -48,9 +49,12 @@ const packaged = process.argv.includes('--packaged');
 const executablePath = packaged
   ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`)
   : (await import('electron')).default;
+const diagnosticLinks = process.argv.includes('--diagnostic-links');
+// Cursor creates a Unix socket under user-data; keep its absolute path short.
+const portableEditor = diagnosticLinks ? await mkdtemp('/private/tmp/rei-diag-editor-') : undefined;
 const app = await _electron.launch({
   executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
-  env: { ...process.env, ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(editorFixture && { REI_EDITOR_FIXTURE: profile }) },
+  env: { ...process.env, ...(diagnosticLinks && { VSCODE_PORTABLE: portableEditor }), ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(editorFixture && { REI_EDITOR_FIXTURE: profile }) },
 });
 const page = await app.firstWindow();
 async function verifyTerminal() {
@@ -212,6 +216,7 @@ try {
   else if (process.argv.includes('--blocks')) await verifyTerminalBlocks(page, profile);
   else if (process.argv.includes('--reedit')) await verifyBlockReedit(page, profile);
   else if (process.argv.includes('--filter')) await verifyBlockFilter(page, profile);
+  else if (diagnosticLinks) await verifyDiagnosticLinks(app, page, profile, portableEditor);
   else if (process.argv.includes('--web-links')) await verifyTerminalLinks(app, page, profile);
   else if (process.argv.includes('--finder-drop')) await verifyTerminalDrop(app, page, profile);
   else if (process.argv.includes('--quit')) await verifyTerminalQuit(app, page, profile, process.argv.includes('--close-window'));

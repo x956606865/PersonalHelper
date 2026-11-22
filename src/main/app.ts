@@ -1,3 +1,4 @@
+import { openTerminalDiagnostic } from './terminal-diagnostic';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { portableLayout } from './portable-layout';
 import { preparePortableUpdate } from './portable-update';
@@ -18,7 +19,7 @@ import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
 import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
 import { confirmMacQuit } from './mac-quit-prompt';
-import { completionText, longCommandMs, terminalFontShortcut, type TerminalCompletionNotice } from '../contracts/terminal';
+import { completionText, longCommandMs, terminalFontShortcut, type DiagnosticLocation, type TerminalCompletionNotice } from '../contracts/terminal';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
 import { ENV_APPLIED_CHANNEL, getEnvAppliedSchema } from '../contracts/env-applied';
@@ -131,6 +132,10 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:open-diagnostic', (e, ...args: [string, DiagnosticLocation]) => {
+    owner(e, args, 2);
+    return openTerminalDiagnostic(...args);
+  });
   ipcMain.handle('terminal:open-web-link', (e, ...args: [unknown]) => {
     owner(e, args, 1);
     const [value] = args;

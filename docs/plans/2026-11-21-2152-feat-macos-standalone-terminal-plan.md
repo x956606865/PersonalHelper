@@ -316,3 +316,17 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 使用本机 zsh 配置，在底部输入 `ls`，不加空格直接按 Tab。旧打包版的前四项是 `s、a、o、r`；新版显示完整的 `ls、lsa、lsappinfo、lsar`。从第一项按 ⇧Tab 到最后一项，再按 Tab 回到第一项。再按一次 Tab 选中 `lsa`，此时草稿仍为 `ls`。连续按两次回车，再模拟长按回车产生重复按键事件，列表一直打开，选中项仍为 `lsa`，草稿仍为 `ls`，命令块数量保持不变。按空格后列表关闭，草稿填入 `lsa`，焦点留在编辑器。重新选中同一项并按 →，两种按键得到的完整草稿和光标位置一致。追加参数后核对草稿为 `lsa -l`。[Tab 选中第二项时的实际画面](assets/macos-terminal/command-completion-cycle.png)
 
 在临时仓库补全五个同前缀的分支，筛选后按 → 填入 `feat-api-tests`，仍可追加 `--quiet`。核对 HEAD 仍为 main，再按回车才切到目标分支。另测带空格的中文文件名、205 个候选的翻页以及 Esc 恢复原草稿和光标。复测使用 `npm run test:terminal:packaged -- --completion-menu`、同一命令加 `--user-zsh`，以及 `--editor-shell-keys --user-zsh`。
+
+### 打包版日用验收 · ⌘ 点击报错路径（2026-11-22）
+
+初版使用 VS Code 验证行列跳转。在 macOS arm64 打包版中创建两个 Git 仓库，各放一份 `src/app.ts`。A 的第 4 行把字符串赋给 number，B 的对应行赋值为 42。在 A 运行 TypeScript 编译器，得到 `src/app.ts:4:9` 和 TS2322。随后在原窗格执行 `cd ../repo-B`，留下一半草稿 `print -r -- 'draft`。[B 目录的草稿和 A 的失败块](assets/macos-terminal/diagnostic-terminal.png)
+
+普通拖选并按 ⌘C，从 macOS 剪贴板读回完整的 `src/app.ts:4:9`。⌘ 点击旧报错后，从真实 VS Code 窗口读取活动文件路径，结尾为 `repo-A/src/app.ts`，状态栏为 `Ln 4, Col 9`。切回工作台，直接续写并执行，原窗格输出 `draft-ok`。[VS Code 打开的文件与光标](assets/macos-terminal/diagnostic-editor.png)
+
+另在 B 构建一个路径含中文和空格的文件，使用 TypeScript 的 `文件名(2,7)` 格式。在自动折行的续行上 ⌘ 点击，打开正确文件的第 2 行第 7 列。手动将编辑器光标移到第 1 列，过滤命令块输出后再次 ⌘ 点击，光标返回第 7 列。复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --diagnostic-links`。验收使用独立 VS Code 配置目录。
+
+#### 使用 Finder 的文件关联
+
+最终打包版按文件的完整 URL 查询 macOS，未改动文件关联。本机的 TypeScript 文件关联 Warp，JSON 文件关联 Cursor。从 B 点击 A 的 `src/app.ts:4:9`，核对交给系统的是 A 的绝对路径，系统打开成功，Warp 成为前台应用。这条路径只验证打开文件。VS Code 和 Cursor 使用各自的行列定位接口，其他应用按 Finder 的方式打开文件。
+
+另在两个仓库各放一份 `src/app.json`。A 的 JSON 第 4 行使用单引号，TypeScript 报 TS1327。切换到 B 后，从旧块拖选复制得到 `src/app.json:4:9`。⌘ 点击后，在独立 Cursor 测试窗口中读到活动文档路径 `repo-A/src/app.json` 和状态栏 `Ln 4, Col 9`。该测试配置的首次登录页覆盖了编辑器画面，行列由工作区的活动文档和状态栏核对。回到原窗格续写并执行，输出 `draft-ok`。折行及过滤后的 JSON 报错也定位到第 2 行第 7 列。[B 目录中两种文件类型的报错](assets/macos-terminal/diagnostic-default-terminal.png)
