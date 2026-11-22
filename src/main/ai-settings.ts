@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
+import { reasoningEfforts, type AiModelChoice } from '../contracts/ai';
 import type { AiAction, AiReply, AiSettings, AiDelta } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory } from './ai-block-context';
@@ -42,12 +43,22 @@ function endpoint(input: string) {
 async function testModels(baseUrl: string, key: string | undefined, chat: boolean) {
   const response = await requestHttp(baseUrl + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {} });
   const payload = await response.json().catch(() => null);
+  const metadata = z.object({
+    supported_reasoning_levels: z.unknown().optional(), supported_reasoning_efforts: z.unknown().optional(), reasoning: z.boolean().optional().catch(undefined),
+  });
   const models = chat
-    ? z.object({ models: z.array(z.object({ slug: z.string().min(1), visibility: z.string().optional() })) }).safeParse(payload)
-    : z.object({ data: z.array(z.object({ id: z.string().min(1) })) }).safeParse(payload);
+    ? z.object({ models: z.array(metadata.extend({ slug: z.string().min(1), visibility: z.string().optional() })) }).safeParse(payload)
+    : z.object({ data: z.array(metadata.extend({ id: z.string().min(1) })) }).safeParse(payload);
   if (!models.success) throw new Error('模型列表格式不兼容，请检查 API 基础地址。');
-  const ids = 'models' in models.data ? models.data.models.filter(m => m.visibility === 'list').map(m => m.slug) : models.data.data.map(m => m.id);
-  return { models: ids, message: ids.length ? '连接成功，可用模型 ' + ids.length + ' 个。' : '连接成功，当前没有可用模型。' };
+  const items = 'models' in models.data ? models.data.models.filter(m => m.visibility === 'list') : models.data.data;
+  const modelChoices: AiModelChoice[] = items.map(m => {
+    const levels = m.supported_reasoning_levels ?? m.supported_reasoning_efforts;
+    const advertised = Array.isArray(levels) ? levels.map(v => typeof v === 'string' ? v : v?.effort) : undefined;
+    return { id: 'slug' in m ? m.slug : m.id, efforts: advertised ? reasoningEfforts.filter(value => advertised.includes(value))
+      : m.reasoning === false ? [] : ['low','medium','high'] };
+  });
+  const ids = modelChoices.map(m => m.id);
+  return { models: ids, modelChoices, message: ids.length ? '连接成功，可用模型 ' + ids.length + ' 个。' : '连接成功，当前没有可用模型。' };
 }
 
 export class AiSettingsHost {
@@ -146,10 +157,10 @@ export class AiSettingsHost {
           if (action.kind !== 'generateSample' && action.kind !== 'askBlock') return { settings: summary(data), ...await testModels(base, key, chat) };
           const signal = AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]);
           try {
-            const model = action.kind === 'askBlock' ? (await testModels(base, key, chat)).models[0] : action.model;
+            const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
-            await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt);
+            await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'askBlock' ? action.effort : undefined);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';

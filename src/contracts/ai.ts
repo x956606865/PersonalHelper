@@ -6,6 +6,10 @@ export interface ChatAccount {
   connected: boolean;
 }
 
+export const reasoningEfforts = ['none','minimal','low','medium','high','xhigh','max','ultra'] as const;
+export type ReasoningEffort = typeof reasoningEfforts[number];
+export interface AiModelChoice { id: string; efforts: ReasoningEffort[] }
+
 export interface AiSettings {
   accounts: ChatAccount[];
   activeClientId?: string;
@@ -20,7 +24,7 @@ const clientId = z.string().min(1);
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), cwd: z.string().min(1) }),
-  z.object({ kind: z.literal('askBlock'), requestId: z.uuid(), block: blockSchema, question: z.string().trim().min(1), clientId: clientId.optional() }),
+  z.object({ kind: z.literal('askBlock'), model: z.string().trim().min(1).optional(), effort: z.enum(reasoningEfforts).optional(), requestId: z.uuid(), block: blockSchema, question: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.literal('generateSample'), requestId: z.uuid(), model: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.enum(['cancelSample','cancelGeneration']), requestId: z.uuid() }),
   z.object({ kind: z.literal('signIn'), clientId: clientId.optional() }),
@@ -34,6 +38,7 @@ export interface AiReply {
   message?: string;
   firstSignIn?: boolean;
   models?: string[];
+  modelChoices?: AiModelChoice[];
   directory?: BlockDirectory;
 }
 export interface AiDelta { requestId: string; text: string }

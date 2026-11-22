@@ -2,13 +2,14 @@ import { stream as responses } from '@earendil-works/pi-ai/api/openai-responses'
 import { stream as completions } from '@earendil-works/pi-ai/api/openai-completions';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import type { Model } from '@earendil-works/pi-ai';
+import type { ReasoningEffort } from '../contracts/ai';
 import { net } from 'electron';
 
 // This settings probe has no workspace, terminal input, tools or project instructions.
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string} = {text: sample}) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string} = {text: sample}, effort?: ReasoningEffort) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -24,7 +25,11 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     httpStatus = result.status;
     return result;
   };
-  const options = { fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.systemPrompt ? 1600 : 512, cacheRetention: 'none' as const };
+  // Forward the exact catalog level, including provider levels outside Pi's built-in enum.
+  const onPayload = effort ? (payload: unknown) => ({ ...(payload as Record<string, unknown>),
+    ...(chat ? { reasoning: { effort } } : { reasoning_effort: effort }),
+  }) : undefined;
+  const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.systemPrompt ? 1600 : 512, cacheRetention: 'none' as const };
   const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
     : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
   let hasText = false;
@@ -32,6 +37,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     signal.throwIfAborted();
     if (event.type === 'error') {
       if (httpStatus === 401 || httpStatus === 403) throw new Error('服务拒绝生成请求，请检查凭据和模型权限。');
+      if (httpStatus === 400 && effort) throw new Error('服务拒绝了生成参数，可改用默认思考强度或其他模型后重试。');
       throw new Error(httpStatus && httpStatus >= 400 ? '生成请求失败，HTTP ' + httpStatus : '未收到完整回答，请检查网络和模型的流式生成支持。');
     }
     if (event.type === 'text_delta' && event.delta) { hasText = true; onText(event.delta); }

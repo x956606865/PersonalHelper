@@ -416,3 +416,19 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 在问题中要求建议一条用于确认当前目录的命令。点击「填入草稿」后，B 的输入框显示 `pwd`，命令块数和 zsh 的 preexec 记录均未增加。按回车后新增一条 `pwd`，退出码为 0，终端显示 B 的目录。[回车前的 B 窗格](assets/macos-terminal/ask-block-draft.png)
 
 复测使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs`。实测脚本使用临时仓库和临时全局规则，并向打包版已配置的服务发送该构建块。
+
+### 打包版日用验收 · 独立的目录信任确认（2026-11-22）
+
+在 A/app 编译失败后切到 B 留下草稿。从旧命令块打开「问这个命令块」，编辑问题并点「发送」。首次向 A/app 提问时才出现独立的「信任此目录？」窗口，显示运行目录和可展开的规则来源，默认焦点在「取消」。分别点取消、按回车和按 Esc，均回到 B 的原草稿和光标，推理请求数保持为零。[提问窗口](assets/macos-terminal/ask-block-compose.png) · [目录信任窗口](assets/macos-terminal/ask-block-confirm.png)
+
+选择「信任并继续」后，应用发送刚才编辑的问题一次。回答引用 A 的编译错误，建议可以填入 B 的草稿。再次对同一块发送新问题，直接收到第二个回答。关闭后草稿仍为 `pwd`，回车前 zsh 执行记录未增加，回车后只新增一次 `pwd`。复测入口为 `node scripts/terminal-ask-block-smoke.mjs`。
+
+在 macOS 打包版打开 `ls` 的提问窗口，核对默认问题的文字位置。单行输入框高 44 px，上下内边距各 10 px，左右各 12 px。粘贴中文长问句并换行后，四行文本完整显示，输入框增高到 110 px。继续输入至 200 px 后可在框内滚动，删回单行后恢复 44 px。[单行提问](assets/macos-terminal/ask-block-question-short.png) · [多行提问](assets/macos-terminal/ask-block-question-multiline.png)
+
+### 打包版验收 · 提问时选择模型和思考强度（2026-11-22）
+
+在 macOS arm64 打包版打开命令块提问，使用隔离配置和本地协议测试服务核对实际请求。ChatGPT Responses 收到所选模型和 `reasoning.effort=high`，自定义 API 收到所选模型和 `reasoning_effort=low`。重新打开提问窗口能恢复该服务的选择。服务明确标记不支持思考强度时，强度控件禁用。选择「模型默认」时，请求省略强度参数。[提问窗口](assets/macos-terminal/block-model-options.png)
+
+从第一段流式回答追加到 80 行，实测弹框始终高 560 px，底部按钮的纵向范围始终为 618–650 px。正文可滚动到最后一行。模拟服务在输出 80 行后中断，已收到的内容仍可滚动，底部可重新发送。[滚到第 80 行的回答](assets/macos-terminal/block-long-answer.png)
+
+复测命令为 `npm run package` 和 `node scripts/ai-settings-smoke.mjs --packaged --block-controls`。

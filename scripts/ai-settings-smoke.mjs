@@ -1,5 +1,6 @@
+import { blockStreamFixture, verifyBlockControls } from './ai-block-controls-smoke.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
@@ -18,6 +19,12 @@ const clientId = 'oaiapp_fixture';
 const issuer = 'https://auth.openai.com';
 const scopes = 'openid email profile offline_access resource.invoke chatgpt.tokens.use.direct';
 let pending, firstHost, tokenCount = 0, refreshCount = 0, revoked = false;
+const blockControls = process.argv.includes('--block-controls');
+let blockStream;
+if (blockControls) {
+  await writeFile(path.join(profile,'navigation.json'),JSON.stringify(['today','terminal']));
+  await writeFile(path.join(profile,'.zshrc'),"PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
+}
 let customStatus = 200, wrongNonce = false;
 const fixture = createServer(async (req, res) => {
   try {
@@ -31,10 +38,13 @@ const fixture = createServer(async (req, res) => {
       let body = '';
       for await (const data of req) body += data;
       const request = JSON.parse(body);
+      if (blockStream) { blockStream.serve(res,chat,request); return; }
       assert.equal(request.model, chat ? 'demo' : 'local-test');
       assert.equal(request.stream, true);
       assert.match(body, /TS2322/);
       assert.equal(request.tools, undefined);
+      assert.equal(request.reasoning_effort, undefined);
+      assert.equal(request.reasoning?.effort, undefined);
       res.writeHead(200, {'Content-Type':'text/event-stream'});
       const send = value => res.write('data: ' + JSON.stringify(value) + '\n\n');
       if (chat) {
@@ -53,7 +63,7 @@ const fixture = createServer(async (req, res) => {
     }
     if (url.pathname === '/v1/models') {
       assert.equal(req.headers.authorization, 'Bearer test-only-key');
-      res.writeHead(customStatus).end(JSON.stringify({ data: [{ id: 'local-test' }] }));
+      res.writeHead(customStatus).end(JSON.stringify({ data: [{ id: 'local-test', reasoning:false }, ...(blockStream ? [{id:'api-reasoner',supported_reasoning_efforts:['low','medium']}] : [])] }));
       return;
     }
     if (url.pathname === '/authorize') {
@@ -102,7 +112,7 @@ const fixture = createServer(async (req, res) => {
       res.end(JSON.stringify({ keys: [jwk] })); return;
     } else if (url.pathname === '/api/v1/models') {
       assert.equal(req.headers.authorization, 'Bearer renewed');
-      res.end(JSON.stringify({ models: [{ visibility: 'list', slug: 'demo' }] })); return;
+      res.end(JSON.stringify({ models: [{ visibility: 'list', slug: 'demo',supported_reasoning_levels:[] }, ...(blockStream ? [{slug:'chat-reasoner',visibility:'list',supported_reasoning_levels:[{effort:'high'},{effort:'ultra'}]}] : [])] })); return;
     } else if (url.pathname.endsWith('/oauth/revoke')) {
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -117,7 +127,7 @@ const base = 'http://127.0.0.1:' + fixture.address().port;
 let app;
 try {
   const executablePath = packaged ? path.resolve(`out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`) : electron;
-  app = await _electron.launch({ executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile] });
+  app = await _electron.launch({ executablePath, ...(blockControls && {env:{...process.env,ZDOTDIR:profile,PI_CODING_AGENT_DIR:profile}}), args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile] });
   const page = await app.firstWindow();
   // Use this fixture as the HTTP proxy only in the isolated test session.
   await app.evaluate(async ({ net, session, shell }, base) => {
@@ -180,27 +190,36 @@ try {
   await page.getByText('连接成功，可用模型 1 个。').waitFor();
   await verifyGeneration('chat');
   assert.equal(refreshCount, 1);
-  await page.reload();
-  await button('设置').click();
-  await button('AI 服务').click();
-  await button('退出账号').click();
-  await page.getByText('已断开 ChatGPT 连接。').waitFor();
-  assert.ok(revoked);
-  await button('Continue with ChatGPT').click();
-  await page.getByText('已绑定 ChatGPT 账号。').waitFor();
-  assert.equal(tokenCount, 2);
-  wrongNonce = true;
-  await button('重新授权').click();
-  await page.getByText('登录身份与本次授权不一致。').waitFor();
-  assert.equal(await button('退出账号').count(), 1);
-  const stored = await readFile(path.join(profile, 'ai-settings.json'), 'utf8');
-  for (const secret of ['test-only-key', 'test-access', 'test-refresh']) assert.ok(!stored.includes(secret));
-  await button('移除服务商').click();
-  await page.getByText('已移除服务商。').waitFor();
-  assert.equal(await page.getByLabel('API 基础地址').inputValue(), '');
-  console.log('Settings navigation, proxied provider and ChatGPT requests, OAuth callback, token validation, refresh, sign-out and returning login passed.');
+  if (blockControls) {
+    customStatus = 200;
+    blockStream = blockStreamFixture();
+    await verifyBlockControls(page,profile,output,blockStream);
+  } else {
+    await page.reload();
+    await button('设置').click();
+    await button('AI 服务').click();
+    await button('退出账号').click();
+    await page.getByText('已断开 ChatGPT 连接。').waitFor();
+    assert.ok(revoked);
+    await button('Continue with ChatGPT').click();
+    await page.getByText('已绑定 ChatGPT 账号。').waitFor();
+    assert.equal(tokenCount, 2);
+    wrongNonce = true;
+    await button('重新授权').click();
+    await page.getByText('登录身份与本次授权不一致。').waitFor();
+    assert.equal(await button('退出账号').count(), 1);
+    const stored = await readFile(path.join(profile, 'ai-settings.json'), 'utf8');
+    for (const secret of ['test-only-key', 'test-access', 'test-refresh']) assert.ok(!stored.includes(secret));
+    await button('移除服务商').click();
+    await page.getByText('已移除服务商。').waitFor();
+    assert.equal(await page.getByLabel('API 基础地址').inputValue(), '');
+    console.log('Settings navigation, proxied provider and ChatGPT requests, OAuth callback, token validation, refresh, sign-out and returning login passed.');
+  }
 } finally {
-  await app?.close();
+  const page = app?.windows().find(w => !w.isClosed() && w.url().includes('/renderer/index.html'));
+  const closing = app?.close();
+  if (page && blockControls) await page.getByRole('button',{name:'停止并退出',exact:true}).click({timeout:4000}).catch(() => {});
+  await closing;
   fixture.close();
   fixture.closeAllConnections();
 }
