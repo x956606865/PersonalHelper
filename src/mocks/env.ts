@@ -30,6 +30,7 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
   const targets = new Map<string, { target: EnvTarget; locationKey: string; accepted: EnvSnapshot }>();
   const originals = new Map<string, Uint8Array>();
   const configs = new Map<string, EnvConfig>();
+  const presets = new Map<string, env.EnvPreset>();
   const imports = new Map<string, { targetId: string; observationRevision: number }>();
   const preparations = new Map<string, { value: EnvPreparation; targetRevision: number; preferenceRevision: number }>();
   const operations = new Map<string, { value: EnvOperation; before: EnvSnapshot; intendedDigest: string }>();
@@ -171,6 +172,28 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
         const record = find(value.targetId);
         return record ? success((await observeRecord(record)).target) : notFound(value.targetId);
       }),
+      listPresets: input => run(env.envTargetLookupSchema, input, ({ targetId }) => find(targetId)
+        ? success([...presets.values()].filter(p => p.targetId === targetId).sort((a, b) => a.name.localeCompare(b.name))) : notFound(targetId)),
+      savePreset: input => run(env.saveEnvPresetSchema, input, ({ expectedRevision, ...fields }) => {
+        const target = find(fields.targetId)?.target;
+        if (!target || fields.configIds.some(id => configs.get(id)?.targetId !== fields.targetId)) return notFound(fields.targetId);
+        const prior = presets.get(fields.id);
+        if ((prior?.revision ?? null) !== expectedRevision || (prior && prior.targetId !== target.id)) return conflict(target.id);
+        if ([...presets.values()].some(p => p.id !== fields.id && p.targetId === target.id && p.name === fields.name))
+          return fail('ENV_ALREADY_EXISTS', '已有同名预设。', target.id);
+        const preset = { ...fields, revision: (expectedRevision ?? 0) + 1 };
+        presets.set(preset.id, preset);
+        emit({ type: 'env.changed', targetId: target.id, revision: target.revision, reason: 'preset' });
+        return success(preset);
+      }),
+      deletePreset: input => run(env.deleteEnvPresetSchema, input, ({ id, targetId, expectedRevision }) => {
+        const target = find(targetId)?.target; if (!target) return notFound(targetId);
+        const prior = presets.get(id);
+        if (!prior || prior.targetId !== targetId || prior.revision !== expectedRevision) return conflict(targetId);
+        presets.delete(id);
+        emit({ type: 'env.changed', targetId, revision: target.revision, reason: 'preset' });
+        return success({ id, targetId });
+      }),
       listConfigs: input => run(env.envTargetLookupSchema, input, value => find(value.targetId)
         ? success([...configs.values()].filter(config => config.targetId === value.targetId).sort((a, b) => a.id.localeCompare(b.id)))
         : notFound(value.targetId)),
@@ -222,7 +245,7 @@ export function createMockEnvWorkspace(options: MockEnvOptions) {
           if (config.targetId !== value.targetId || config.revision !== ref.revision) return conflict(value.targetId);
           selected.push(config);
         }
-        const merged = mergeEnvConfigs(selected, preferences.laterWins, value.choices);
+        const merged = mergeEnvConfigs(selected, !value.explicitConflicts && preferences.laterWins, value.choices);
         return merged.ok ? prepare(record.value, 'apply', merged.value, value.overwriteObservationRevision) : merged;
       }),
       prepareRestore: input => run(env.prepareEnvRestoreSchema, input, async value => {

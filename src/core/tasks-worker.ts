@@ -76,6 +76,9 @@ try {
         case 'env.registerFile': return env.registerFile(input);
         case 'env.getTarget': return env.getTarget(input);
         case 'env.listTargets': return env.listTargets(input);
+        case 'env.listPresets': return env.listPresets(input);
+        case 'env.savePreset': return env.savePreset(input);
+        case 'env.deletePreset': return env.deletePreset(input);
         case 'env.listConfigs': return env.listConfigs(input);
         case 'env.createConfig': return env.createConfig(input);
         case 'env.updateConfig': return env.updateConfig(input);

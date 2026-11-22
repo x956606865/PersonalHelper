@@ -116,7 +116,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
 } : undefined;
 
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
-  mode: 'tasks', ...(terminal && { terminal }),
+  mode: 'tasks', ai: { request: action => ipcRenderer.invoke('ai:settings', action) }, ...(terminal && { terminal }),
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
     setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),

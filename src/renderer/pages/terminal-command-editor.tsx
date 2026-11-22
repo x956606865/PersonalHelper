@@ -5,6 +5,7 @@ import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { TerminalDraftHighlight } from './terminal-draft-highlight';
 import { Icon } from '../components/icon';
+import { SavedCommandPicker } from './terminal-saved-commands';
 import { TerminalPromptContext } from './terminal-prompt-context';
 
 export function TerminalCommandEditor({ term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
@@ -46,16 +47,20 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
     setQuery(text); setSelected(0); setMatches([]); setLoading(true);
     request('h', text, 0, reply => { setLoading(false); setMatches(reply.rows); });
   };
-  const closeHistory = (replacement?: string) => {
+  const fillDraft = (command: string) => {
     const field = input.current!;
-    setQuery(undefined);
     field.focus();
-    if (replacement === undefined) field.setSelectionRange(...returnSelection.current);
+    field.value = command;
+    syncDraft();
+    field.setSelectionRange(command.length, command.length);
+    navigation.current = undefined;
+  };
+  const closeHistory = (replacement?: string) => {
+    setQuery(undefined);
+    if (replacement !== undefined) fillDraft(replacement);
     else {
-      field.value = replacement;
-      syncDraft();
-      field.setSelectionRange(replacement.length, replacement.length);
-      navigation.current = undefined;
+      input.current!.focus();
+      input.current!.setSelectionRange(...returnSelection.current);
     }
   };
   const execute = () => {
@@ -127,9 +132,13 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
       </div>
     </div>}
     <div className="terminal-command-editor" onClick={() => input.current?.focus()}>
-      <TerminalPromptContext paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
+      <div className="terminal-prompt-bar">
+        <TerminalPromptContext paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
         branch={branch} ready={ready && queued === undefined} notice={completion.notice} request={request}
         run={runContextCommand} focusEditor={() => input.current?.focus()}/>
+        <SavedCommandPicker disabled={!ready || queued !== undefined} onOpen={() => setQuery(undefined)}
+          focusEditor={() => input.current?.focus()} fill={fillDraft}/>
+      </div>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
         <div className="entry-draft" style={{fontFamily, fontSize}} data-composing={composing || undefined}>

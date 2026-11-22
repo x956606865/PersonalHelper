@@ -1,0 +1,107 @@
+import { useEffect, useRef, useState } from 'react';
+import chatgptLogo from '../assets/chatgpt-logo-white.svg';
+import type { AiAction, AiSettings } from '../../contracts/ai';
+import { api } from '../lib/bridge';
+import { Dialog, Notice, Spinner } from '../components/ui';
+
+function failure(error: unknown) {
+  return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : '操作未完成，请重试。';
+}
+
+export function AiConnections() {
+  const [settings, setSettings] = useState<AiSettings>();
+  const [selected, setSelected] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState<AiAction['kind']>();
+  const [feedback, setFeedback] = useState<{ area: 'chat' | 'provider'; message: string; error?: boolean }>();
+  const [loadError, setLoadError] = useState('');
+  const [welcome, setWelcome] = useState(false);
+  const pendingLogin = useRef(false);
+
+  useEffect(() => {
+    let mounted = true;
+    api.ai.request({ kind: 'status' }).then(({ settings: value }) => {
+      if (!mounted) return;
+      setSettings(value);
+      setSelected(value.activeClientId ?? value.accounts[0]?.clientId ?? '');
+      setBaseUrl(value.provider?.baseUrl ?? '');
+    }, error => { if (mounted) setLoadError(failure(error)); });
+    return () => {
+      mounted = false;
+      if (pendingLogin.current) void api.ai.request({ kind: 'cancel' }).catch(() => {});
+    };
+  }, []);
+
+  async function run(action: AiAction, area: 'chat' | 'provider') {
+    setBusy(action.kind);
+    setFeedback(undefined);
+    pendingLogin.current = action.kind === 'signIn';
+    try {
+      const reply = await api.ai.request(action);
+      setSettings(reply.settings);
+      if (action.kind === 'signIn') setSelected(reply.settings.activeClientId ?? '');
+      if (action.kind === 'saveProvider' || action.kind === 'removeProvider') {
+        setBaseUrl(reply.settings.provider?.baseUrl ?? '');
+        setKey('');
+      }
+      if (reply.firstSignIn) setWelcome(true);
+      if (reply.message) setFeedback({ area, message: reply.message });
+    } catch (error) { setFeedback({ area, message: failure(error), error: true }); }
+    finally { pendingLogin.current = false; setBusy(undefined); }
+  }
+
+  if (loadError) return <Notice tone="error">{loadError}</Notice>;
+  if (!settings) return <Spinner />;
+  const account = settings.accounts.find(a => a.clientId === selected);
+  const dirty = baseUrl.trim() !== (settings.provider?.baseUrl ?? '') || Boolean(key);
+  const hasSavedKey = settings.provider?.hasKey && settings.provider.baseUrl === baseUrl.trim();
+  const result = (area: 'chat' | 'provider') => feedback?.area === area &&
+    <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'danger-text' : 'success-text'}>{feedback.message}</p>;
+  return <>
+    <section className="ai-block">
+      <h3>ChatGPT 账号</h3>
+      <p className="muted">通过 ChatGPT 套餐授权。连接测试仅读取可用模型。</p>
+      {settings.accounts.length > 0 && <label>选择账号<select className="input" value={selected} disabled={Boolean(busy)}
+        onChange={event => { setSelected(event.target.value); setFeedback(undefined); }}>
+        {settings.accounts.map(a => <option key={a.clientId} value={a.clientId}>{a.label}（{a.connected ? '已绑定' : '已退出'}）</option>)}
+        <option value="">绑定其他账号或工作区</option>
+      </select></label>}
+      <div className="ai-actions">
+        <button className="btn chatgpt-login" data-oai-siwc-button="" disabled={Boolean(busy)} onClick={() => void run({ kind: 'signIn', clientId: selected || undefined }, 'chat')}>
+          {busy !== 'signIn' && <img src={chatgptLogo} width={18} height={18} alt="" />}
+          {busy === 'signIn' ? <><Spinner />等待浏览器授权</> : account?.connected ? '重新授权' : 'Continue with ChatGPT'}
+        </button>
+        {busy === 'signIn' && <button className="btn btn-secondary" onClick={() => void api.ai.request({ kind: 'cancel' })}>取消登录</button>}
+        {account?.connected && <>
+          <button className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => void run({ kind: 'testChat', clientId: selected }, 'chat')}>测试账号连接</button>
+          <button className="btn btn-ghost" disabled={Boolean(busy)} onClick={() => void run({ kind: 'usage' }, 'chat')}>管理用量</button>
+          <button className="btn btn-ghost" disabled={Boolean(busy)} onClick={() => void run({ kind: 'signOut', clientId: selected }, 'chat')}>退出账号</button>
+        </>}
+      </div>
+      {result('chat')}
+    </section>
+    <section className="ai-block">
+      <h3>自定义 API 服务商</h3>
+      <p className="muted">支持提供 OpenAI 兼容模型列表的服务。</p>
+      <label>API 基础地址<input type="url" className="input mono" placeholder="https://api.example.com/v1" spellCheck={false}
+        value={baseUrl} disabled={Boolean(busy)} onChange={e => { setBaseUrl(e.target.value); setFeedback(undefined); }} /></label>
+      <label>API 密钥<input type="password" className="input" autoComplete="new-password" spellCheck={false}
+        placeholder={hasSavedKey ? '已保存，留空保留原密钥' : '无需鉴权的服务可留空'} disabled={Boolean(busy)}
+        value={key} onChange={e => { setKey(e.target.value); setFeedback(undefined); }} /></label>
+      <div className="ai-actions">
+        <button className="btn btn-primary" disabled={Boolean(busy) || !baseUrl.trim() || !dirty}
+          onClick={() => void run({ kind: 'saveProvider', baseUrl, key }, 'provider')}>保存服务商</button>
+        <button className="btn btn-secondary" disabled={Boolean(busy) || !settings.provider || dirty}
+          onClick={() => void run({ kind: 'testProvider' }, 'provider')}>{busy === 'testProvider' && <Spinner />}测试连接</button>
+        {settings.provider && <button className="btn btn-ghost" disabled={Boolean(busy)}
+          onClick={() => void run({ kind: 'removeProvider' }, 'provider')}>移除服务商</button>}
+      </div>
+      {result('provider')}
+    </section>
+    {welcome && <Dialog title="已连接 ChatGPT 套餐" onClose={() => setWelcome(false)} footer={
+      <button className="btn btn-primary" onClick={() => setWelcome(false)}>知道了</button>}>
+      符合条件的 AI 请求将使用你的 ChatGPT 套餐。你可以在 ChatGPT 设置中管理用量。
+    </Dialog>}
+  </>;
+}

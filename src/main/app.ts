@@ -1,3 +1,5 @@
+import { aiActionSchema } from '../contracts/ai';
+import { AiSettingsHost } from './ai-settings';
 import { openTerminalDiagnostic } from './terminal-diagnostic';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { portableLayout } from './portable-layout';
@@ -840,6 +842,13 @@ if (!app.requestSingleInstanceLock()) {
         web.start();
       } catch (error) { console.error('LAN web initialization failed:',error); }
     }
+    const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'));
+    ipcMain.handle('ai:settings', (event, ...args: unknown[]) => {
+      if (!mainWindows().includes(verifySender(event, args, 1))) throw new Error('AI 设置仅可在主窗口使用。');
+      const action = aiActionSchema.safeParse(args[0]);
+      if (!action.success) throw new Error('无效的 AI 设置操作。');
+      return aiSettings.request(action.data);
+    });
     ipcMain.handle(lanWebChannel, (event, ...args: unknown[]) => {
       const [op, enabled] = args;
       verifySender(event, args, op === 'requireCode' ? 2 : 1);

@@ -8,6 +8,7 @@ import { useToast } from '../components/ui';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 
 interface Props {
+  saveCommand: (command: string) => void;
   openDiagnostic: (cwd: string, location: DiagnosticLocation) => void;
   jump?: TerminalBlockTarget;
   term: Terminal | null;
@@ -24,7 +25,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
+export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -294,6 +295,8 @@ export function TerminalBlockSurface({ openDiagnostic, jump, term, history, enab
       }}>
       <button role="menuitem" aria-keyshortcuts="Meta+I" disabled={!onReedit || !actions.command} onClick={() => reedit(actions)}>
         <Icon name="pencil"/>重新编辑<kbd aria-hidden="true">⌘I</kbd></button>
+      <button role="menuitem" onClick={() => { closeMenu(); saveCommand(actions.command); }}>
+        <Icon name="book"/>存为常用命令</button>
       <button role="menuitem" onClick={() => copy(actions.command)}><Icon name="terminal"/>复制命令</button>
       <button role="menuitem" disabled={!hasOutput(actions)} onClick={() => copy(history!.output(actions))}><Icon name="copy"/>复制输出</button>
       <hr/>

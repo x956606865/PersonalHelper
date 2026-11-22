@@ -279,3 +279,21 @@
   background: light-dark(#fcfbfa, #1c1b1e); color: var(--foreground);
 }
 .block-filter-output > span { color: var(--muted-foreground); }
+
+.saved-command-preview {
+  max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: 10px; border-radius: 5px; background: var(--secondary); font: 12px/1.5 Menlo, monospace;
+}
+.terminal-prompt-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+.terminal-prompt-bar > .entry-directory { flex: 1; margin-bottom: 0; }
+.saved-command-picker { flex: none; color: var(--muted-foreground); font-size: 11px; }
+.saved-command-picker > button {
+  display: flex; align-items: center; gap: 5px; padding: 2px 5px; border: 0;
+  border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.saved-command-picker > button:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--foreground); background: var(--secondary-hover); }
+.saved-command-picker .entry-history-list { max-height: min(28vh, 14rem); }
+.saved-command-picker .entry-history-list strong, .saved-command-picker .entry-history-list code {
+  display: block; overflow: hidden; text-overflow: ellipsis;
+}
+.saved-command-picker .entry-history-list code { color: var(--muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }

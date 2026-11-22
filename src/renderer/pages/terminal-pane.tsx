@@ -37,7 +37,8 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+export function TerminalPane({ saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  saveCommand: (command: string) => void;
   completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
@@ -305,7 +306,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
       focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
-    <TerminalBlockSurface openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
+    <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? command => {
         const field = editor.current;

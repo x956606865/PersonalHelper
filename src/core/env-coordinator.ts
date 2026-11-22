@@ -210,6 +210,9 @@ export class EnvCoordinator {
       return success(refreshed);
     });
   }
+  listPresets(input: unknown) { return this.run(() => this.store.listPresets(input)); }
+  savePreset(input: unknown) { return this.run(() => this.store.savePreset(input)); }
+  deletePreset(input: unknown) { return this.run(() => this.store.deletePreset(input)); }
   listConfigs(input: unknown): Promise<Result<EnvConfig[]>> { return this.run(() => this.store.listConfigs(input)); }
   createConfig(input: unknown): Promise<Result<EnvConfig>> { return this.run(() => this.store.createConfig(input)); }
   updateConfig(input: unknown): Promise<Result<EnvConfig>> { return this.run(() => this.store.updateConfig(input)); }
@@ -294,7 +297,7 @@ export class EnvCoordinator {
           return envFailure('ENV_CONFLICT', '所选配置已改变或属于另一目标。', value.targetId);
         configs.push(config.value);
       }
-      const merged = mergeEnvConfigs(configs, preferences.value.laterWins, value.choices); if (!merged.ok) return merged;
+      const merged = mergeEnvConfigs(configs, !value.explicitConflicts && preferences.value.laterWins, value.choices); if (!merged.ok) return merged;
       return this.savePreparation(record.value, preferences.value.revision, 'apply', merged.value.text,
         value.overwriteObservationRevision, merged.value.conflicts, merged.value.diagnostics);
     });

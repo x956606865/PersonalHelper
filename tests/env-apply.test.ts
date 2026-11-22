@@ -98,3 +98,27 @@ test('external overwrite consent binds one observation; unsupported single text 
   take(await f.core.commit({ operationId: id(10), preparationId: approved.id }));
   assert.equal(await readFile(f.sourcePath, 'utf8'), raw);
 });
+
+test('presets persist config IDs and conflict sources across edits and restart', async t => {
+  const f = await envFixture(t, { text: 'MODE=old\n' }), targetId = id(2);
+  const second = take(await f.core.createConfig({ id: id(3), targetId, name: 'Other', text: 'MODE=other\n' }));
+  const original = take(await f.core.listConfigs({ targetId }))[0]!;
+  const preset = take(await f.core.savePreset({ id: id(8), targetId, name: 'Local', expectedRevision: null,
+    configIds: [original.id, second.id], sources: [{ key: 'MODE', configId: original.id }] }));
+  take(await f.core.updateConfig({ id: original.id, expectedRevision: original.revision,
+    changes: { name: 'Renamed', text: 'MODE=updated\nADDED=yes\n' } }));
+  await f.restart();
+  assert.deepEqual(take(await f.core.listPresets({ targetId })), [preset]);
+  const configs = take(await f.core.listConfigs({ targetId })).map(({ id, revision }) => ({ id, revision }));
+  const prefs = take(await f.core.setPreferences({ laterWins: true, expectedRevision: 1 }));
+  const input = { targetId, configs, preferenceRevision: prefs.revision, explicitConflicts: true as const };
+  const conflict = take(await f.core.prepareApply({ ...input, choices: [] })).conflicts[0]!;
+  const source = conflict.sources.find(s => s.configId === preset.sources[0]!.configId)!;
+  const ready = take(await f.core.prepareApply({ ...input, choices: [{ key: conflict.key, ...source }] }));
+  assert.equal(ready.text, 'MODE=updated\nADDED=yes\n');
+  assert.equal(take(await f.core.commit({ preparationId: ready.id, operationId: id(9) })).outcome, 'committed');
+  const stale = await f.core.deletePreset({ id: preset.id, targetId, expectedRevision: 2 });
+  assert.equal(!stale.ok && stale.error.code, 'ENV_CONFLICT');
+  take(await f.core.deletePreset({ id: preset.id, targetId, expectedRevision: preset.revision }));
+  assert.deepEqual(take(await f.core.listPresets({ targetId })), []);
+});

@@ -1,0 +1,30 @@
+.settings-page .page-inner { max-width: 1024px; gap: 26px; }
+.settings-layout { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 32px; align-items: start; }
+.settings-menu { display: grid; gap: 3px; position: sticky; top: 0; }
+.settings-menu button { display: flex; gap: 12px; align-items: center; text-align: left; padding: 11px 14px;
+  background: transparent; color: var(--muted-foreground); border: 0; border-radius: var(--radius-md); }
+.settings-menu button:hover { background: var(--muted); }
+.settings-menu button[aria-current] { background: var(--accent); color: var(--accent-foreground); font-weight: 600; }
+.rail-icon[aria-current] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); opacity: 1; }
+.settings-panel { min-width: 0; padding: 24px 28px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
+.settings-panel h2 { font-size: 19px; line-height: 26px; letter-spacing: -.02em; }
+.settings-panel > .field, .settings-panel > .ai-block { padding: 22px 0; border-bottom: 1px solid var(--border); }
+.settings-panel > :last-child { border-bottom: 0; padding-bottom: 0; }
+.settings-panel .caption:last-child { padding-top: 4px; }
+.settings-panel .segmented { align-self: flex-start; width: fit-content; }
+.settings-panel .navigation-options { margin-top: 3px; gap: 8px; }
+.settings-panel .navigation-option { padding: 10px 12px; }
+.ai-block { display: grid; gap: 12px; }
+.ai-block h3 { font-size: 15px; line-height: 22px; }
+.ai-block label { display: grid; gap: 5px; font-size: 13px; }
+.ai-block .input { min-width: 0; width: 100%; }
+.chatgpt-login { background: #111; color: #fff; gap: 8px; }
+.chatgpt-login:hover { background: #282828; }
+.ai-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ai-block .caption { line-height: 1.5; }
+@media (max-width: 780px) {
+  .settings-layout { grid-template-columns: 1fr; gap: 16px; }
+  .settings-menu { position: static; display: flex; flex-wrap: wrap; }
+  .settings-menu button { padding: 7px 10px; gap: 6px; }
+  .settings-panel { padding: 18px; }
+}

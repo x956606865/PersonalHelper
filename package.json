@@ -1,8 +1,9 @@
 {
   "name": "reipanel",
   "productName": "Rei 工作台",
-  "version": "0.0.18",
+  "version": "0.0.19",
   "private": true,
+  "license": "MIT",
   "description": "Local macOS workspace with a typed Electron task core",
   "main": "dist/main/index.cjs",
   "engines": {
@@ -48,6 +49,7 @@
     "@js-temporal/polyfill": "0.5.1",
     "better-sqlite3": "13.0.3",
     "html-to-image": "1.11.13",
+    "jose": "6.2.18",
     "node-pty": "1.1.0",
     "qrcode-generator": "2.0.4",
     "zod": "4.6.7"

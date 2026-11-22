@@ -189,6 +189,52 @@ export class EnvStore {
       const ready = this.find(id); return ready.ok ? success(ready.value.target) : ready;
     });
   }
+  listPresets(input: unknown): Result<env.EnvPreset[]> {
+    const parsed = validate(env.envTargetLookupSchema, input); if (!parsed.ok) return parsed;
+    return this.ports.read(() => {
+      const target = this.find(parsed.value.targetId); if (!target.ok) return target;
+      const rows = this.ports.db.prepare('SELECT id,target_id,name,config_ids,sources,revision FROM env_presets WHERE target_id=? ORDER BY name')
+        .all(target.value.id) as { id: string; target_id: string; name: string; config_ids: string; sources: string; revision: number }[];
+      return success(rows.map(r => env.envPresetSchema.parse({ id: r.id, targetId: r.target_id, name: r.name,
+        configIds: JSON.parse(r.config_ids), sources: JSON.parse(r.sources), revision: r.revision })));
+    });
+  }
+  savePreset(input: unknown): Result<env.EnvPreset> {
+    const parsed = validate(env.saveEnvPresetSchema, input); if (!parsed.ok) return parsed;
+    const { expectedRevision, ...fields } = parsed.value;
+    const { id, targetId, name, configIds, sources } = fields;
+    return this.write((mark, events) => {
+      const owner = this.find(targetId); if (!owner.ok) return owner;
+      for (const configId of configIds) {
+        const config = this.findConfig(configId);
+        if (!config.ok || config.value.targetId !== targetId) return envFailure('ENV_NOT_FOUND', '预设引用的配置不存在。', targetId);
+      }
+      const prior = this.ports.db.prepare('SELECT target_id,revision FROM env_presets WHERE id=?').get(id) as
+        { target_id: string; revision: number } | undefined;
+      if ((prior?.revision ?? null) !== expectedRevision || (prior && prior.target_id !== targetId))
+        return envFailure('ENV_CONFLICT', '预设已改变，请刷新后重试。', targetId);
+      if (this.ports.db.prepare('SELECT 1 FROM env_presets WHERE target_id=? AND name=? AND id<>?').get(targetId, name, id))
+        return envFailure('ENV_ALREADY_EXISTS', '已有同名预设。', targetId);
+      const revision = (expectedRevision ?? 0) + 1;
+      mark(); this.ports.db.prepare(`INSERT INTO env_presets(id,target_id,name,config_ids,sources,revision) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name,config_ids=excluded.config_ids,sources=excluded.sources,revision=excluded.revision`)
+        .run(id, targetId, name, JSON.stringify(configIds), JSON.stringify(sources), revision);
+      events.push({ type: 'env.changed', targetId, revision: owner.value.target.revision, reason: 'preset' });
+      return success({ ...fields, revision });
+    });
+  }
+  deletePreset(input: unknown): Result<{ id: string; targetId: string }> {
+    const parsed = validate(env.deleteEnvPresetSchema, input); if (!parsed.ok) return parsed;
+    const { id, targetId, expectedRevision } = parsed.value;
+    return this.write((mark, events) => {
+      const target = this.find(targetId); if (!target.ok) return target;
+      const prior = this.ports.db.prepare('SELECT revision FROM env_presets WHERE id=? AND target_id=?').get(id, targetId) as { revision: number } | undefined;
+      if (!prior || prior.revision !== expectedRevision) return envFailure('ENV_CONFLICT', '预设已改变，请刷新后重试。', targetId);
+      mark(); this.ports.db.prepare('DELETE FROM env_presets WHERE id=?').run(id);
+      events.push({ type: 'env.changed', targetId, revision: target.value.target.revision, reason: 'preset' });
+      return success({ id, targetId });
+    });
+  }
   listConfigs(input: unknown): Result<EnvConfig[]> {
     const parsed = validate(env.envTargetLookupSchema, input); if (!parsed.ok) return parsed;
     return this.ports.read(() => {

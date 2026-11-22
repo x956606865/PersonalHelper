@@ -5,6 +5,7 @@ import type { DashboardCard, DashboardCardType, DashboardSize } from '../../cont
 import type { DockerContainer } from '../../contracts/docker';
 import type { GitRepository } from '../../contracts/git';
 import type { BrewService, CommandRun, PortUsage } from '../../contracts/local-tools';
+import { ComfyBody } from './comfy-body';
 import { api, errorText } from '../lib/bridge';
 import { useClock, useLive } from '../lib/live';
 import { currentZone, displayTaskDate, taskDateLabel, todayIn } from '../lib/time';
@@ -21,6 +22,7 @@ export const cardKinds: Record<DashboardCardType, { label: string; icon: IconNam
   project: { label: '项目', icon: 'folder', initial: 'l', needsProject: true },
   'project-services': { label: '项目服务', icon: 'server', initial: 'm', needsProject: true },
   'project-env': { label: '项目 env', icon: 'key', initial: 'm', needsProject: true },
+  comfyui: { label: 'ComfyUI', icon: 'server', initial: 'm', needsProject: false },
   docker: { label: 'Docker', icon: 'box', initial: 'm', needsProject: false },
   'project-git': { label: '项目 Git', icon: 'branch', initial: 'm', needsProject: true },
   ports: { label: '端口占用', icon: 'link', initial: 'm', needsProject: false },
@@ -32,6 +34,9 @@ export const cardKinds: Record<DashboardCardType, { label: string; icon: IconNam
 type CardProps<T extends DashboardCard = DashboardCard> = { card: T; navigate: Navigate; tools: ReactNode; visible: boolean };
 
 export function CardContent({ card, ...rest }: CardProps) {
+  if (card.type === 'comfyui') return <Shell icon="server" title={card.title} tools={rest.tools} locked>
+    {rest.visible && <ComfyBody key={JSON.stringify([card.address, card.size, card.sealedKey])} card={card} />}
+  </Shell>;
   return card.type === 'today-tasks' ? <TodayTasksCard card={card} {...rest} />
     : card.type === 'docker' ? <DockerCard card={card} {...rest} />
       : card.type === 'ports' ? <PortsCard card={card} {...rest} />

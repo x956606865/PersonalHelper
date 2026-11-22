@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyEditorArrows } from './terminal-arrows-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyPaneMaximize } from './terminal-maximize-smoke.mjs';
+import { saveCommands, recallCommands } from './terminal-saved-commands-smoke.mjs';
 import { verifyDraftSyntax } from './terminal-syntax-smoke.mjs';
 import { verifyPromptBranch } from './terminal-branch-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
@@ -48,6 +49,11 @@ if (userShell && shellKeys) await writeFile(path.join(profile, 'editor-setup.zsh
 ].join('\n'));
 if (editorArrows) await writeFile(path.join(profile,'history'), 'ls -al\nlsof -i:3000\nprint unrelated\n');
 if (shellKeys) await writeFile(path.join(profile, 'history'), 'print -r -- archived-debug >> history-result\nprint -r -- archived-release >> history-result\n');
+const savedCommands = process.argv.includes('--saved-commands');
+if (savedCommands) await appendFile(path.join(profile, '.zshrc'), [
+  `record_saved_run() { builtin printf '%s\\0' "$1" >> "$ZDOTDIR/saved-runs"; }`,
+  'preexec_functions+=(record_saved_run)', '',
+].join('\n'));
 const keyboardOnly = process.argv.includes('--keyboard-only');
 const packaged = process.argv.includes('--packaged');
 const executablePath = packaged
@@ -56,11 +62,12 @@ const executablePath = packaged
 const diagnosticLinks = process.argv.includes('--diagnostic-links');
 // Cursor creates a Unix socket under user-data; keep its absolute path short.
 const portableEditor = diagnosticLinks ? await mkdtemp('/private/tmp/rei-diag-editor-') : undefined;
-const app = await _electron.launch({
+const launch = () => _electron.launch({
   executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile],
   env: { ...process.env, ...(diagnosticLinks && { VSCODE_PORTABLE: portableEditor }), ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(editorFixture && { REI_EDITOR_FIXTURE: profile }) },
 });
-const page = await app.firstWindow();
+let app = await launch();
+let page = await app.firstWindow();
 async function verifyTerminal() {
   const nav = page.getByRole('navigation', { name: '主导航' });
   await nav.getByRole('button', { name: '终端', exact: true }).click();
@@ -207,9 +214,27 @@ async function verifyTerminal() {
   console.log('Passed: independent shells, background output, retained draft, quit cancellation, scoped close, split resizing, search and natural exit.');
 }
 
+async function quit() {
+  if (!page.isClosed()) {
+    const stopped = app.waitForEvent('close', { timeout: 20000 });
+    await app.evaluate(({ app }) => app.quit()).catch(() => {});
+    await Promise.race([stopped, page.getByRole('button', { name: '停止并退出', exact: true }).click()
+      .catch(error => { if (!page.isClosed()) throw error; })]);
+    await stopped;
+  }
+}
+
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
+  else if (savedCommands) {
+    const previous = await saveCommands(page, profile);
+    await quit();
+    app = await launch();
+    page = await app.firstWindow();
+    page.setDefaultTimeout(12000);
+    await recallCommands(page, profile, previous);
+  }
   else if (syntax) await verifyDraftSyntax(app, page, profile);
   else if (process.argv.includes('--git-branch')) await verifyPromptBranch(app, page, profile);
   else if (process.argv.includes('--maximize')) await verifyPaneMaximize(page, profile);
@@ -238,11 +263,5 @@ try {
   }
   throw error;
 } finally {
-  if (!page.isClosed()) {
-    const stopped = app.waitForEvent('close', { timeout: 20000 });
-    await app.evaluate(({ app }) => app.quit()).catch(() => {});
-    await Promise.race([stopped, page.getByRole('button', { name: '停止并退出', exact: true }).click()
-      .catch(error => { if (!page.isClosed()) throw error; })]);
-    await stopped;
-  }
+  await quit();
 }

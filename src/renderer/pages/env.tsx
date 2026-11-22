@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
-import type { EnvConfig, EnvConflict, EnvPreparation, EnvTarget } from '../../contracts/env';
+import type { EnvClient, EnvConfig, EnvConflict, EnvPreparation, EnvPreset, EnvTarget } from '../../contracts/env';
 import type { EnvApplied } from '../../contracts/env-applied';
 import { api, errorText } from '../lib/bridge';
 import { editVisibleSource, hiddenValue, parseEnv, serialize } from '../lib/env-display';
@@ -10,6 +10,9 @@ import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 import { NameDialog } from './todo';
+import { mergeEnvConfigs } from '../../core/env-merge';
+import { PresetDialog, presetChoices } from './env-presets';
+import type { PresetDraft } from './env-presets';
 
 export function targetStatus(t: EnvTarget, configs?: EnvConfig[]): { tone: 'ok' | 'warn' | 'bad' | ''; text: string } {
   if (t.initialization === 'fault') return { tone: 'bad', text: '接管时出错，请重新选择文件' };
@@ -82,10 +85,10 @@ function TargetButton({ target, current, onSelect }: { target: EnvTarget; curren
   </button>;
 }
 
+type ApplyRequest = Parameters<EnvClient['prepareApply']>[0];
 type Step =
-  | { kind: 'conflicts'; prep: EnvPreparation; choices: Record<string, string> }
-  | { kind: 'overwrite'; prep: EnvPreparation; restore: boolean; choices: Record<string, string> }
-  | { kind: 'preview'; prep: EnvPreparation; restore: boolean }
+  | { kind: 'conflicts'; prep: EnvPreparation; request: ApplyRequest; choices: EnvPreset['sources'] }
+  | { kind: 'overwrite' | 'preview'; prep: EnvPreparation; request: ApplyRequest | null }
   | { kind: 'diagnostics'; prep: EnvPreparation };
 
 function subscribeVisibility(listener: () => void) {
@@ -114,6 +117,9 @@ function useHiddenVariables(targetId: string) {
 /** Also shown in a dialog from the project overview (PROJECT-R44). */
 export function TargetView({ target }: { target: EnvTarget }) {
   const configs = useLive(() => api.env.listConfigs({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
+  const presets = useLive(() => api.env.listPresets({ targetId: target.id }), [(l) => api.env.subscribe(l)], [target.id]);
+  const [presetDraft, setPresetDraft] = useState<PresetDraft>();
+  const [deletingPreset, setDeletingPreset] = useState<EnvPreset>();
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
   const applied = useEnvApplied(target.id);
   const { run, pending } = useAction();
@@ -133,37 +139,47 @@ export function TargetView({ target }: { target: EnvTarget }) {
   const now = applied.data !== undefined ? appliedState(target, applied.data, configs.data) : undefined;
 
   const move = (id: string, d: -1 | 1) => setPicked((p) => { const i = p.indexOf(id), j = i + d; if (j < 0 || j >= p.length) return p; const n = [...p]; n[i] = n[j]!; n[j] = id; return n; });
-  const choicesFor = (prep: EnvPreparation, chosen: Record<string, string>) => prep.conflicts.map((c) => {
-    const source = c.sources.find((s) => `${s.configId}:${s.occurrenceId}` === chosen[c.key]) ?? c.sources[c.sources.length - 1]!;
-    return { key: c.key, configId: source.configId, revision: source.revision, occurrenceId: source.occurrenceId };
-  });
-
-  // Every apply/restore is prepare → (resolve conflicts / confirm overwrite) → preview → commit.
-  const handle = (prep: EnvPreparation, restore: boolean, chosen: Record<string, string>) => {
-    if (prep.diagnostics.some((d) => d.severity === 'error')) { setStep({ kind: 'diagnostics', prep }); return; }
-    if (prep.text === null && prep.conflicts.length) {
-      const preset = Object.fromEntries(prep.conflicts.map((c) => [c.key, chosen[c.key] ?? `${c.sources[c.sources.length - 1]!.configId}:${c.sources[c.sources.length - 1]!.occurrenceId}`]));
-      setStep({ kind: 'conflicts', prep, choices: preset }); return;
-    }
-    if (prep.requiresOverwrite) { setStep({ kind: 'overwrite', prep, restore, choices: chosen }); return; }
-    if (prep.ready) setStep({ kind: 'preview', prep, restore });
-    else { setStep(undefined); toast('error', '现在还不能写入，请稍后重新准备。'); }
-  };
-  const prepareApply = async (chosen: Record<string, string> = {}, overwrite?: number, base?: EnvPreparation) => {
-    if (!prefs.data) return;
+  const prepare = async (request: ApplyRequest | null, overwriteObservationRevision?: number) => {
     setBusy(true);
-    const r = await api.env.prepareApply({ targetId: target.id, configs: picked.map((id) => ({ id, revision: byId.get(id)!.revision })),
-      preferenceRevision: prefs.data.revision, choices: base ? choicesFor(base, chosen) : [], ...(overwrite ? { overwriteObservationRevision: overwrite } : {}) });
+    const overwrite = overwriteObservationRevision === undefined ? {} : { overwriteObservationRevision };
+    const r = request ? await api.env.prepareApply({ ...request, ...overwrite }) : await api.env.prepareRestore({ targetId: target.id, ...overwrite });
     setBusy(false);
     if (!r.ok) { toast('error', errorText(r.error)); configs.reload(); prefs.reload(); setStep(undefined); return; }
-    handle(r.value, false, chosen);
+    const prep = r.value;
+    if (prep.diagnostics.some(d => d.severity === 'error')) setStep({ kind: 'diagnostics', prep });
+    else if (request && prep.text === null && prep.conflicts.length) {
+      const choices = prep.conflicts.map(c => ({ key: c.key, configId: c.sources.at(-1)!.configId }));
+      setStep({ kind: 'conflicts', prep, request, choices });
+    } else if (prep.requiresOverwrite) setStep({ kind: 'overwrite', prep, request });
+    else if (prep.ready) setStep({ kind: 'preview', prep, request });
+    else { setStep(undefined); toast('error', '现在还不能写入，请重新准备。'); }
   };
-  const prepareRestore = async (overwrite?: number) => {
+  const applyConfigs = (selected: EnvConfig[], explicitChoices?: ApplyRequest['choices']) => {
+    if (!prefs.data) return;
+    return prepare({ targetId: target.id, configs: selected.map(({ id, revision }) => ({ id, revision })),
+      preferenceRevision: prefs.data.revision, choices: explicitChoices ?? [], ...(explicitChoices && { explicitConflicts: true }) });
+  };
+  const chosenConfigs = picked.map(id => byId.get(id)).filter((c): c is EnvConfig => !!c);
+  const configurePreset = (selected: EnvConfig[], preset?: EnvPreset, applyAfterSave = false) => {
+    const merge = mergeEnvConfigs(selected, false, []);
+    if (!merge.ok) { toast('error', errorText(merge.error)); return; }
+    const conflicts = merge.value.conflicts;
+    const sources = preset?.sources ?? (prefs.data?.laterWins ? conflicts.map(c => ({ key: c.key, configId: c.sources.at(-1)!.configId })) : []);
+    const choices = presetChoices(conflicts, sources);
+    if (applyAfterSave && choices.length === conflicts.length) return applyConfigs(selected, choices);
+    setPresetDraft({ configs: selected, sources, existing: preset, applyAfterSave });
+  };
+  const openPreset = async (preset: EnvPreset, apply: boolean) => {
     setBusy(true);
-    const r = await api.env.prepareRestore({ targetId: target.id, ...(overwrite ? { overwriteObservationRevision: overwrite } : {}) });
+    const r = await api.env.listConfigs({ targetId: target.id });
     setBusy(false);
-    if (!r.ok) { toast('error', errorText(r.error)); setStep(undefined); return; }
-    handle(r.value, true, {});
+    if (!r.ok) { toast('error', errorText(r.error)); return; }
+    const current = new Map(r.value.map(c => [c.id, c]));
+    const selected = preset.configIds.flatMap(id => current.get(id) ?? []);
+    if (!apply) { setPresetDraft({ configs: selected, sources: preset.sources, existing: preset }); return; }
+    if (selected.length !== preset.configIds.length) { toast('error', '预设中的配置已删除，请编辑预设并替换或移除它。'); return; }
+    setPicked(preset.configIds);
+    await configurePreset(selected, preset, apply);
   };
   const commit = async (prep: EnvPreparation, restore: boolean) => {
     setBusy(true);
@@ -236,13 +252,30 @@ export function TargetView({ target }: { target: EnvTarget }) {
         <span className="caption muted num grow" style={{ flex: '1 1 240px' }}>
           {picked.length ? `将完整替换 ${target.displayPath}，只写入选中的 ${picked.length} 套配置${picked.length > 1 ? (prefs.data?.laterWins ? '；同名变量用排在后面的值' : '；同名变量会请你选值') : ''}` : '至少勾选一套配置'}
         </span>
+        <button type="button" className="btn btn-secondary" disabled={busy || !chosenConfigs.length}
+          onClick={() => void configurePreset(chosenConfigs)}>存为预设</button>
         <button type="button" className="btn btn-danger" disabled={busy || target.observed.state === 'unavailable' || target.original.state !== 'present'} title={target.original.state === 'present' ? undefined : '首次接管时没有原始文件，无法恢复'}
-          onClick={() => void prepareRestore()}><Icon name="rotate" />恢复原始内容</button>
-        <button type="button" className="btn btn-primary" disabled={busy || target.observed.state === 'unavailable' || !picked.length || !prefs.data || target.initialization !== 'ready'} onClick={() => void prepareApply()}>
+          onClick={() => void prepare(null)}><Icon name="rotate" />恢复原始内容</button>
+        <button type="button" className="btn btn-primary" disabled={busy || target.observed.state === 'unavailable' || !picked.length || !prefs.data || target.initialization !== 'ready'} onClick={() => void applyConfigs(chosenConfigs)}>
           {busy && <Spinner />}{picked.length > 1 ? `组合应用 ${picked.length} 套` : '应用'}</button>
       </div>
     </section>
 
+    {presets.error && <LoadError message={errorText(presets.error)} onRetry={presets.reload} />}
+    {!!presets.data?.length && <section className="card" aria-label="预设">
+      <h2 className="card-title">预设</h2>
+      <ul className="plain-list">{presets.data.map(p => <li key={p.id} className="row">
+        <div className="row-main grow" style={{ minWidth: 0 }}><span className="row-title ellipsis">{p.name}</span>
+          <span className="caption muted ellipsis">{p.configIds.map(id => byId.get(id)?.name ?? '已删除的配置').join(' → ')}</span></div>
+        <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label={`编辑预设 ${p.name}`}
+          disabled={busy} onClick={() => void openPreset(p, false)}><Icon name="pencil" size={14} /></button>
+        <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label={`删除预设 ${p.name}`}
+          onClick={() => setDeletingPreset(p)}><Icon name="trash" size={14} /></button>
+        <button type="button" className="btn btn-sm btn-secondary" aria-label={`应用预设 ${p.name}`}
+          disabled={busy || !prefs.data || target.initialization !== 'ready' || target.observed.state === 'unavailable'}
+          onClick={() => void openPreset(p, true)}>应用预设</button>
+      </li>)}</ul>
+    </section>}
     {focused && <ConfigEditor key={focused.id} config={focused} hidden={hidden} setHidden={setHidden} onDeleted={() => { setFocus(undefined); configs.reload(); }} />}
 
     {creating && <NameDialog title="新建配置" label="配置名称" confirm="创建" onClose={() => setCreating(false)}
@@ -251,12 +284,12 @@ export function TargetView({ target }: { target: EnvTarget }) {
     {step?.kind === 'conflicts' && <Dialog wide title="这些变量在多套配置里都有，用哪个值？" description="选好后会重新生成预览。也可以在设置里改成总用排在后面的值。"
       onClose={() => setStep(undefined)} footer={<>
         <button type="button" className="btn btn-ghost" data-close onClick={() => setStep(undefined)}>取消</button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void prepareApply(step.choices, undefined, step.prep)}>{busy && <Spinner />}继续</button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void prepare({ ...step.request, choices: presetChoices(step.prep.conflicts, step.choices) })}>{busy && <Spinner />}继续</button>
       </>}>
       {step.prep.conflicts.map((c: EnvConflict) => <fieldset key={c.key} style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <legend className="mono" style={{ fontWeight: 500, marginBottom: 4 }}>{c.key}</legend>
-        {c.sources.map((s) => { const id = `${s.configId}:${s.occurrenceId}`; return <label key={id} className="checkbox-label">
-          <input type="radio" name={c.key} checked={step.choices[c.key] === id} onChange={() => setStep({ ...step, choices: { ...step.choices, [c.key]: id } })} />
+        {c.sources.map((s) => { return <label key={s.configId} className="checkbox-label">
+          <input type="radio" name={c.key} checked={step.choices.some(rule => rule.key === c.key && rule.configId === s.configId)} onChange={() => setStep({ ...step, choices: step.choices.map(rule => rule.key === c.key ? { ...rule, configId: s.configId } : rule) })} />
           <span>{byId.get(s.configId)?.name ?? '配置'}</span><span className="mono muted ellipsis" style={{ maxWidth: 300 }}>{valueOf(s.configId, c.key) ?? ''}</span>
         </label>; })}
       </fieldset>)}
@@ -264,21 +297,38 @@ export function TargetView({ target }: { target: EnvTarget }) {
     {step?.kind === 'overwrite' && <Dialog title="文件刚被其他工具改过" description={`继续的话，${target.displayPath} 里现在的内容会被替换。没导入的外部修改会丢失。`}
       onClose={() => setStep(undefined)} footer={<>
         <button type="button" className="btn btn-ghost" data-close onClick={() => setStep(undefined)}>取消</button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void (step.restore ? prepareRestore(step.prep.observationRevision)
-          : prepareApply(step.choices, step.prep.observationRevision, Object.keys(step.choices).length ? step.prep : undefined))}>{busy && <Spinner />}仍然继续</button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void prepare(step.request, step.prep.observationRevision)}>{busy && <Spinner />}仍然继续</button>
       </>} />}
     {step?.kind === 'diagnostics' && <Dialog title="配置里有写法错误，没法合并" onClose={() => setStep(undefined)}
       footer={<button type="button" className="btn btn-secondary" data-close onClick={() => setStep(undefined)}>知道了</button>}>
       {step.prep.diagnostics.map((d, i) => <p key={i} className={`diag-line ${d.severity === 'error' ? 'danger-text' : 'muted'}`}>第 {d.line} 行：{d.message}</p>)}
     </Dialog>}
-    {step?.kind === 'preview' && <Dialog wide title={step.restore ? '恢复为首次接管时的内容？' : `写入 ${target.displayPath}？`}
+    {step?.kind === 'preview' && <Dialog wide title={!step.request ? '恢复为首次接管时的内容？' : `写入 ${target.displayPath}？`}
       description="文件会被完整替换，只保留读写执行权限，不保留 ACL 和扩展属性。" onClose={() => setStep(undefined)} footer={<>
         <button type="button" className="btn btn-ghost" data-close onClick={() => setStep(undefined)}>取消</button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void commit(step.prep, step.restore)}>{busy && <Spinner />}{step.restore ? '恢复' : '写入'}</button>
+        {step.request && <button type="button" className="btn btn-secondary" onClick={() => {
+          const request = step.request!;
+          const selected = request.configs.flatMap(ref => byId.get(ref.id)?.revision === ref.revision ? [byId.get(ref.id)!] : []);
+          if (selected.length !== request.configs.length) { toast('error', '所选配置已改变，请重新预览。'); return; }
+          const sources = step.prep.conflicts.map(c => ({ key: c.key,
+            configId: request.choices.find(rule => rule.key === c.key)?.configId ?? c.sources.at(-1)!.configId }));
+          setPresetDraft({ configs: selected, sources });
+        }}>存为预设</button>}
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void commit(step.prep, !step.request)}>{busy && <Spinner />}{!step.request ? '恢复' : '写入'}</button>
       </>}>
       <pre className="preview" data-selectable>{step.prep.text ? serialize(parseEnv(step.prep.text), hidden) : '（空文件）'}</pre>
       {step.prep.diagnostics.length > 0 && step.prep.diagnostics.map((d, i) => <p key={i} className="diag-line muted">第 {d.line} 行：{d.message}</p>)}
     </Dialog>}
+    {presetDraft && <PresetDialog draft={presetDraft} targetId={target.id} configs={all} onClose={() => setPresetDraft(undefined)} onSaved={preset => {
+      setPresetDraft(undefined); presets.reload(); toast('success', '预设已保存');
+      if (presetDraft.applyAfterSave) void openPreset(preset, true);
+    }} />}
+    {deletingPreset && <Dialog title={`删除预设「${deletingPreset.name}」？`} onClose={() => setDeletingPreset(undefined)} footer={<>
+      <button type="button" className="btn btn-ghost" data-close onClick={() => setDeletingPreset(undefined)}>取消</button>
+      <button type="button" className="btn btn-danger" disabled={pending.deletePreset} onClick={async () => {
+        const r = await run('deletePreset', () => api.env.deletePreset({ id: deletingPreset.id, targetId: target.id, expectedRevision: deletingPreset.revision }));
+        if (r) { setDeletingPreset(undefined); presets.reload(); }
+      }}>删除预设</button></>} />}
   </>;
 }
 

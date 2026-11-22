@@ -646,3 +646,17 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 .project-dir > svg { flex: none; }
 .project-dir .mono { min-width: 0; max-width: 520px; font-size: 12px; color: var(--foreground); }
 .project-dir .strike { text-decoration: line-through; color: var(--muted-foreground); }
+
+.comfy-body { display: flex; flex-direction: column; gap: 5px; padding: 1px 8px; font-size: 13px; line-height: 18px; }
+.comfy-key-row .input { flex: 1; min-width: 0; }
+.comfy-state { font-size: 30px; line-height: 40px; }
+.comfy-row, .comfy-status, .comfy-util { display: flex; align-items: center; gap: 8px; }
+.comfy-row { justify-content: space-between; }
+.comfy-row > :last-child { flex-shrink: 0; }
+.comfy-progress { display: block; width: 100%; height: 5px; appearance: none; }
+.comfy-progress::-webkit-progress-bar { background: var(--muted); border-radius: 5px; }
+.comfy-progress::-webkit-progress-value { background: var(--primary); border-radius: 5px; }
+.comfy-util { gap: 16px; color: var(--muted-foreground); }
+.comfy-large { flex: 1; gap: 10px; padding-bottom: 8px; }
+.comfy-device { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+.comfy-history { display: grid; gap: 4px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }

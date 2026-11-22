@@ -59,7 +59,7 @@ export const envOperationSchema = z.strictObject({
 export type EnvOperation = z.infer<typeof envOperationSchema>;
 export const envChangedSchema = z.strictObject({
   type: z.literal('env.changed'), targetId: taskIdSchema.nullable(), revision: revisionSchema,
-  reason: z.enum(['registered', 'config', 'preferences', 'observation', 'applied', 'restored', 'imported', 'ignored']),
+  reason: z.enum(['registered', 'config', 'preferences', 'preset', 'observation', 'applied', 'restored', 'imported', 'ignored']),
 });
 export type EnvChanged = z.infer<typeof envChangedSchema>;
 export const envSelectionSchema = z.strictObject({
@@ -81,9 +81,21 @@ export const updateEnvConfigSchema = z.strictObject({
 export const deleteEnvConfigSchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema });
 export const setEnvPreferencesSchema = z.strictObject({ expectedRevision: revisionSchema, laterWins: z.boolean() });
 export const envConfigRefSchema = z.strictObject({ id: taskIdSchema, revision: revisionSchema });
+const presetFields = {
+  id: taskIdSchema, targetId: taskIdSchema, name: envNameSchema,
+  configIds: z.array(taskIdSchema).min(1).refine(ids => new Set(ids).size === ids.length),
+  sources: z.array(z.strictObject({ key: envKeySchema, configId: taskIdSchema })),
+};
+const validPresetSources = (p: { configIds: string[]; sources: { key: string; configId: string }[] }) =>
+  new Set(p.sources.map(s => s.key)).size === p.sources.length && p.sources.every(s => p.configIds.includes(s.configId));
+export const envPresetSchema = z.strictObject({ ...presetFields, revision: revisionSchema }).refine(validPresetSources);
+export type EnvPreset = z.infer<typeof envPresetSchema>;
+export const saveEnvPresetSchema = z.strictObject({ ...presetFields, expectedRevision: revisionSchema.nullable() }).refine(validPresetSources);
+export const deleteEnvPresetSchema = z.strictObject({ id: taskIdSchema, targetId: taskIdSchema, expectedRevision: revisionSchema });
 export const prepareEnvApplySchema = z.strictObject({
   targetId: taskIdSchema, configs: z.array(envConfigRefSchema).min(1)
     .refine(configs => new Set(configs.map(c => c.id)).size === configs.length),
+  explicitConflicts: z.literal(true).optional(),
   preferenceRevision: revisionSchema, choices: z.array(envChoiceSchema),
   overwriteObservationRevision: revisionSchema.optional(),
 });
@@ -101,6 +113,9 @@ export interface EnvClient {
   registerTarget(input: z.input<typeof registerEnvTargetSchema>): Promise<Result<EnvTarget>>;
   listTargets(input: z.input<typeof listEnvTargetsSchema>): Promise<Result<EnvTarget[]>>;
   getTarget(input: z.input<typeof envTargetLookupSchema>): Promise<Result<EnvTarget>>;
+  listPresets(input: { targetId: string }): Promise<Result<EnvPreset[]>>;
+  savePreset(input: z.input<typeof saveEnvPresetSchema>): Promise<Result<EnvPreset>>;
+  deletePreset(input: z.input<typeof deleteEnvPresetSchema>): Promise<Result<{ id: string; targetId: string }>>;
   listConfigs(input: z.input<typeof envTargetLookupSchema>): Promise<Result<EnvConfig[]>>;
   createConfig(input: z.input<typeof createEnvConfigSchema>): Promise<Result<EnvConfig>>;
   updateConfig(input: z.input<typeof updateEnvConfigSchema>): Promise<Result<EnvConfig>>;

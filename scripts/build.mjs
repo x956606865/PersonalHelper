@@ -45,6 +45,7 @@ await Promise.all([
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
   copyFile('src/web/index.html', 'dist/web/index.html'),
+  copyFile('LICENSE', 'dist/LICENSE'),
   copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),
   copyFile('src/renderer/logo.png', 'dist/renderer/logo.png'),

@@ -8,6 +8,9 @@ export const envInputSchemas = {
   'env.registerTarget': env.registerEnvTargetSchema,
   'env.listTargets': env.listEnvTargetsSchema,
   'env.getTarget': env.envTargetLookupSchema,
+  'env.listPresets': env.envTargetLookupSchema,
+  'env.savePreset': env.saveEnvPresetSchema,
+  'env.deletePreset': env.deleteEnvPresetSchema,
   'env.listConfigs': env.envTargetLookupSchema,
   'env.createConfig': env.createEnvConfigSchema,
   'env.updateConfig': env.updateEnvConfigSchema,
@@ -32,6 +35,9 @@ export const envOutputSchemas = {
   'env.registerTarget': env.envTargetSchema,
   'env.listTargets': z.array(env.envTargetSchema),
   'env.getTarget': env.envTargetSchema,
+  'env.listPresets': z.array(env.envPresetSchema),
+  'env.savePreset': env.envPresetSchema,
+  'env.deletePreset': z.strictObject({ id: taskIdSchema, targetId: taskIdSchema }),
   'env.listConfigs': z.array(env.envConfigSchema),
   'env.createConfig': env.envConfigSchema,
   'env.updateConfig': env.envConfigSchema,
@@ -69,6 +75,10 @@ export function parseEnvReply(operation: EnvWireOperation, input: unknown, reque
   switch (operation) {
     case 'env.listTargets': return (reply.value as env.EnvTarget[]).every(t => t.projectId === req.projectId)
       && uniqueIds(reply.value as env.EnvTarget[]) ? reply : undefined;
+    case 'env.listPresets': return (reply.value as env.EnvPreset[]).every(p => p.targetId === req.targetId)
+      && uniqueIds(reply.value as env.EnvPreset[]) ? reply : undefined;
+    case 'env.savePreset':
+    case 'env.deletePreset': if (value.id !== req.id || value.targetId !== req.targetId) return undefined; break;
     case 'env.listConfigs': return (reply.value as env.EnvConfig[]).every(c => c.targetId === req.targetId)
       && uniqueIds(reply.value as env.EnvConfig[]) ? reply : undefined;
     // Registration may return an existing owner in another project.
@@ -124,7 +134,7 @@ export function parseEnvCoreReply(operation: EnvCoreOperation, input: unknown, r
   const parsed = resultSchema(env.envTargetSchema).safeParse(input);
   return parsed.success ? parsed.data : undefined;
 }
-const writes: readonly string[] = ['env.registerFile', 'env.registerTarget', 'env.createConfig', 'env.updateConfig',
+const writes: readonly string[] = ['env.savePreset', 'env.deletePreset', 'env.registerFile', 'env.registerTarget', 'env.createConfig', 'env.updateConfig',
     'env.deleteConfig', 'env.setPreferences', 'env.commit', 'env.importObserved', 'env.ignoreObserved'];
 export const isEnvMutation = (operation: EnvWireOperation | EnvCoreOperation): boolean => writes.includes(operation);
 export function interruptedEnv(operation: EnvWireOperation | EnvCoreOperation, request?: unknown): Result<never> {

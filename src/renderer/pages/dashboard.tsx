@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DASHBOARD_BOARD_LIMIT, DASHBOARD_CARD_LIMIT, dashboardCardSchema } from '../../contracts/dashboard';
 import type { DashboardBoard, DashboardCard, DashboardCardType, DashboardSize } from '../../contracts/dashboard';
+import { comfyAddressSchema, comfyApiKeySchema } from '../../contracts/comfy-monitor';
 import { newTaskId } from '../../contracts/result';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
-import { Dialog, LoadError, Notice, Skeleton, useToast } from '../components/ui';
+import { Dialog, LoadError, Notice, Skeleton, useAction, useToast } from '../components/ui';
 import { CardContent, cardKinds } from '../dashboard/cards';
 import { NameDialog } from './todo';
 import type { Navigate } from '../app';
@@ -23,6 +24,7 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
   const [activeId, setActiveId] = useState(readBoard);
   const [dialog, setDialog] = useState<'add-card' | 'new-board' | 'board'>();
   const [editing, setEditing] = useState<string>();
+  const closeCardSettings = useCallback(() => setEditing(undefined), []);
   const [dragId, setDragId] = useState<string>();
   const [overId, setOverId] = useState<string>();
   const toast = useToast();
@@ -87,7 +89,7 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
             onClick={() => setEditing(card.id)}><Icon name="settings" size={14} /></button>} />)}
       </div>}
     </div>
-    {edited && cards && boards && board && <CardSettingsDialog card={edited} index={cards.indexOf(edited)} count={cards.length} onClose={() => setEditing(undefined)}
+    {edited && cards && boards && board && <CardSettingsDialog card={edited} index={cards.indexOf(edited)} count={cards.length} onClose={closeCardSettings}
       onChange={(next) => save(cards.map((c) => c.id === next.id ? next : c))}
       onMove={(by) => move(cards.indexOf(edited), by)}
       onRemove={() => { setEditing(undefined); save(cards.filter((c) => c.id !== edited.id)); }}
@@ -162,12 +164,38 @@ function BoardCard({ card, navigate, tools, state, onDragStart, onDragEnd, onDra
 type Config = Record<string, unknown>;
 const initialConfig: Record<DashboardCardType, Config> = {
   'today-tasks': {}, project: {}, 'project-services': {}, 'project-env': {}, 'project-git': {},
+  comfyui: { title: 'ComfyUI', address: '' },
   docker: { scope: { kind: 'all' } }, ports: {}, brew: { names: [] }, command: { title: '', command: '', projectId: null, intervalSeconds: 0 },
 };
 const complete = (base: { id: string; size: DashboardSize; interactive: boolean; type: DashboardCardType }, config: Config): DashboardCard | undefined => {
   const parsed = dashboardCardSchema.safeParse({ ...config, ...base });
   return parsed.success ? parsed.data : undefined;
 };
+
+/** Only the draft input holds the plaintext. The layout receives a key encrypted for this card and address. */
+function useComfyKeyDraft() {
+  const [value, setValue] = useState('');
+  const { run, pending } = useAction();
+  async function apply(card: DashboardCard, done: (next: DashboardCard) => void) {
+    if (card.type !== 'comfyui' || !value.trim()) { done(card); return; }
+    const sealedKey = await run('seal', () => api.dashboard.sealComfyKey({ cardId: card.id, address: card.address, apiKey: value }));
+    if (sealedKey) done({ ...card, sealedKey });
+  }
+  return { value, setValue, apply, busy: !!pending.seal, invalid: !!value.trim() && !comfyApiKeySchema.safeParse(value).success };
+}
+
+function ComfyKeyField({ draft, saved, remove }: { draft: ReturnType<typeof useComfyKeyDraft>; saved?: boolean; remove?: () => void }) {
+  return <div className="field">
+    <label className="field-label" htmlFor="comfy-key">API Key（可选）</label>
+    <div className="field-row comfy-key-row">
+      <input id="comfy-key" type="password" autoComplete="new-password" spellCheck={false} className="input"
+        maxLength={4096} placeholder={saved ? '已保存，输入可替换' : '留空使用无认证连接'} value={draft.value}
+        aria-invalid={draft.invalid} onChange={e => draft.setValue(e.target.value)} />
+      {saved && <button type="button" className="btn btn-ghost btn-sm" onClick={remove}>移除密钥</button>}
+    </div>
+    {draft.invalid && <span className="caption danger-text">请输入有效的 API Key。</span>}
+  </div>;
+}
 
 /** DASH-R3, R6: everything about one card: what it shows and its place on the board. Each valid change is saved as it is made. */
 function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onRemove, otherBoards, onSend }: { card: DashboardCard; index: number; count: number; onClose: () => void;
@@ -177,11 +205,20 @@ function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onR
   // An unfinished choice (no container ticked, a half-typed port) stays in the dialog; the card keeps what it showed.
   const changeConfig = (next: Config) => { setConfig(next); const done = complete(base, next); if (done) onChange(done); };
   const valid = !!complete(base, config);
+  const keyDraft = useComfyKeyDraft();
+  const finish = () => {
+    if (card.type !== 'comfyui' || !keyDraft.value.trim()) { onClose(); return; }
+    const next = complete(base, config);
+    if (next) void keyDraft.apply(next, updated => { onChange(updated); onClose(); });
+  };
   return <Dialog title={`${cardKinds[card.type].label}卡片`} onClose={onClose} footer={<>
     <button type="button" className="btn btn-ghost danger-text dash-remove" onClick={onRemove}><Icon name="trash" />删除卡片</button>
-    <button type="button" className="btn btn-secondary" data-close onClick={onClose}>完成</button>
+    <button type="button" className="btn btn-secondary" data-close disabled={keyDraft.busy || keyDraft.invalid || (!!keyDraft.value.trim() && !valid)} onClick={finish}>完成</button>
   </>}>
     <ConfigFields type={card.type} config={config} onChange={changeConfig} live={false} />
+    {card.type === 'comfyui' && <ComfyKeyField draft={keyDraft} saved={!!config.sealedKey} remove={() => {
+      keyDraft.setValue(''); changeConfig({ ...config, sealedKey: undefined });
+    }} />}
     {!valid && <p className="caption muted">这部分还没填完，卡片暂时保持原样。</p>}
     <div className="field">
       <span className="field-label">尺寸</span>
@@ -204,27 +241,29 @@ function CardSettingsDialog({ card, index, count, onClose, onChange, onMove, onR
         <option value="">留在这个看板</option>
         {otherBoards.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select></div>}
-    <label className="checkbox-label">
+    {card.type !== 'comfyui' && <label className="checkbox-label">
       <input type="checkbox" checked={!card.interactive} onChange={(e) => onChange({ ...card, interactive: !e.target.checked })} />
       只读：不显示启动、停止、勾选这类操作
-    </label>
+    </label>}
   </Dialog>;
 }
 
 function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: DashboardCard) => void }) {
   const [id] = useState(newTaskId);
+  const keyDraft = useComfyKeyDraft();
   const [type, setType] = useState<DashboardCardType>('today-tasks');
   const [config, setConfig] = useState<Config>(initialConfig['today-tasks']);
-  const card = complete({ id, size: cardKinds[type].initial, interactive: true, type }, config);
+  const card = complete({ id, size: cardKinds[type].initial, interactive: type !== 'comfyui', type }, config);
   return <Dialog title="添加卡片" onClose={onClose} footer={<>
     <button type="button" className="btn btn-ghost" data-close onClick={onClose}>取消</button>
-    <button type="button" className="btn btn-primary" disabled={!card} onClick={() => card && onAdd(card)}>添加</button>
+    <button type="button" className="btn btn-primary" disabled={!card || keyDraft.busy || keyDraft.invalid} onClick={() => card && void keyDraft.apply(card, onAdd)}>添加</button>
   </>}>
     <div className="dash-kinds" role="radiogroup" aria-label="卡片类型">
       {(Object.keys(cardKinds) as DashboardCardType[]).map((t) => <button key={t} type="button" role="radio" aria-checked={type === t}
-        className="dash-kind" onClick={() => { setType(t); setConfig(initialConfig[t]); }}><Icon name={cardKinds[t].icon} size={16} />{cardKinds[t].label}</button>)}
+        className="dash-kind" onClick={() => { setType(t); setConfig(initialConfig[t]); keyDraft.setValue(''); }}><Icon name={cardKinds[t].icon} size={16} />{cardKinds[t].label}</button>)}
     </div>
     <ConfigFields key={type} type={type} config={config} onChange={setConfig} live />
+    {type === 'comfyui' && <ComfyKeyField draft={keyDraft} />}
   </Dialog>;
 }
 
@@ -235,6 +274,7 @@ function AddCardDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (card: 
  */
 function ConfigFields({ type, config, onChange, live }: { type: DashboardCardType; config: Config; onChange: (config: Config) => void; live: boolean }) {
   if (cardKinds[type].needsProject) return <ProjectField value={config.projectId as string | undefined} onChange={(projectId) => onChange({ ...config, projectId })} />;
+  if (type === 'comfyui') return <ComfyFields config={config} onChange={onChange} live={live} />;
   if (type === 'docker') return <DockerConfig scope={config.scope as DockerScope | undefined} onChange={(scope) => onChange({ ...config, scope })} />;
   if (type === 'ports') return <PortsField ports={config.ports as number[] | undefined} onChange={(ports) => onChange({ ...config, ports })} />;
   if (type === 'brew') return <BrewField names={config.names as string[]} onChange={(names) => onChange({ ...config, names })} />;
@@ -245,7 +285,21 @@ function ConfigFields({ type, config, onChange, live }: { type: DashboardCardTyp
 /** A text box that keeps what is being typed and reports it as typed (`live`) or when the field is left. */
 function useTyped(initial: string, report: (text: string) => void, live: boolean) {
   const [text, setText] = useState(initial);
-  return { value: text, onChange: (e: { target: { value: string } }) => { setText(e.target.value); if (live) report(e.target.value); }, onBlur: () => { if (!live) report(text); } };
+  return { value: text, onChange: (e: { target: { value: string } }) => { setText(e.target.value); if (live) report(e.target.value); }, onBlur: () => { if (!live && text !== initial) report(text); } };
+}
+
+function ComfyFields({ config, onChange, live }: { config: Config; onChange: (config: Config) => void; live: boolean }) {
+  const title = useTyped(config.title as string, value => onChange({ ...config, title: value }), live);
+  const address = useTyped(config.address as string, value => onChange({ ...config, address: value, sealedKey: value.trim() === config.address ? config.sealedKey : undefined }), live);
+  const invalid = !!address.value && !comfyAddressSchema.safeParse(address.value).success;
+  return <>
+    <div className="field"><label className="field-label" htmlFor="comfy-title">实例名称</label>
+      <input id="comfy-title" className="input full" maxLength={40} {...title} /></div>
+    <div className="field"><label className="field-label" htmlFor="comfy-address">实例地址</label>
+      <input id="comfy-address" type="url" className="input full" spellCheck={false} placeholder="http://192.168.1.20:8188" {...address} aria-invalid={invalid}
+        aria-describedby={invalid ? 'comfy-url-help' : undefined} />
+      {invalid && <span id="comfy-url-help" className="caption danger-text">请输入以 http:// 或 https:// 开头的实例地址，省略账号、密码、查询参数和锚点。</span>}</div>
+  </>;
 }
 
 const COMMON_PORTS = [3000, 5173, 8080, 8000, 5432, 3306, 6379, 27017];

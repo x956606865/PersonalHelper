@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { taskIdSchema } from './result';
 import type { Result } from './result';
+import { comfyAddressSchema, comfySealedKeySchema, type ComfySnapshot } from './comfy-monitor';
 import { dockerNameSchema } from './docker';
 import { brewServiceNameSchema, watchedPortsSchema } from './local-tools';
 import { serviceCommandSchema } from './services';
@@ -27,6 +28,7 @@ export const dashboardCardSchema = z.discriminatedUnion('type', [
     // Names, not ids: a recreated container keeps its name but gets a new id.
     z.strictObject({ kind: z.literal('names'), names: z.array(dockerNameSchema).min(1).max(DASHBOARD_CARD_LIMIT) }),
   ]) }),
+  z.strictObject({ ...common, type: z.literal('comfyui'), title: z.string().trim().min(1).max(40), address: comfyAddressSchema, sealedKey: comfySealedKeySchema.optional() }),
   // DASH-R11: the ports to watch.
   z.strictObject({ ...common, type: z.literal('ports'), ports: watchedPortsSchema }),
   // DASH-R12: an empty list means every Homebrew service.
@@ -59,6 +61,8 @@ export const DEFAULT_BOARD_NAME = '看板';
 
 /** `window.reiPanel.dashboard`. Only the main window shows the board, so a write simply replaces the layout. */
 export interface DashboardClient {
+  sealComfyKey(input: { cardId: string; address: string; apiKey: string }): Promise<Result<string>>;
+  comfySnapshot(input: { cardId: string }): Promise<Result<ComfySnapshot>>;
   getLayout(): Promise<Result<DashboardLayout>>;
   setLayout(input: z.input<typeof dashboardLayoutSchema>): Promise<Result<DashboardLayout>>;
 }
