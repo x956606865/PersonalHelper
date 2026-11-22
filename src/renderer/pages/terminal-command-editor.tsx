@@ -5,10 +5,11 @@ import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { TerminalDraftHighlight } from './terminal-draft-highlight';
 import { Icon } from '../components/icon';
-import { SavedCommandPicker, type CommandParameter } from './terminal-saved-commands';
+import { resizeParameter, SavedCommandPicker, type CommandParameter, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPromptContext } from './terminal-prompt-context';
 
-export function TerminalCommandEditor({ term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
+export function TerminalCommandEditor({ editSavedCommand, term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
+  editSavedCommand: (entry: SavedCommand) => void;
   term: Terminal;
   paneId: string;
   runContextCommand: (command: string) => void;
@@ -25,15 +26,28 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
   const [queued, setQueued] = useState<string>();
   const request = useEditorRequest(term, ready);
   const [draft, setDraft] = useState('');
+  const [slots, setSlots] = useState<{ text: string; parameters: CommandParameter[]; index: number }>();
+  const activeSlot = slots?.parameters[slots.index];
   const [composing, setComposing] = useState(false);
   const overlay = useRef<HTMLDivElement>(null);
-  const syncDraft = () => setDraft(input.current?.value ?? '');
+  const syncDraft = () => {
+    const text = input.current?.value ?? '';
+    setDraft(text);
+    if (!slots || !activeSlot || text === slots.text) return;
+    const end = activeSlot.end + text.length - slots.text.length;
+    if (end < activeSlot.start || !text.startsWith(slots.text.slice(0, activeSlot.start)) ||
+        !text.endsWith(slots.text.slice(activeSlot.end))) {
+      setSlots(undefined);
+      return;
+    }
+    setSlots({ ...slots, text, parameters: resizeParameter(slots.parameters, slots.index, text.length - slots.text.length) });
+  };
   const syncScroll = () => {
     if (overlay.current && input.current) overlay.current.scrollTop = input.current.scrollTop;
   };
   const completion = useTerminalCompletion(input, request, syncDraft);
   const [query, setQuery] = useState<string>();
-  const suggestion = useHistorySuggestion(input, request, !ready || completion.active || query !== undefined || queued !== undefined);
+  const suggestion = useHistorySuggestion(input, request, !ready || !!slots || completion.active || query !== undefined || queued !== undefined);
   useLayoutEffect(syncScroll, [draft, suggestion.suffix]);
   const [matches, setMatches] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
@@ -47,12 +61,14 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
     setQuery(text); setSelected(0); setMatches([]); setLoading(true);
     request('h', text, 0, reply => { setLoading(false); setMatches(reply.rows); });
   };
-  const fillDraft = (command: string, parameter?: CommandParameter) => {
+  const fillDraft = (command: string, parameters: CommandParameter[] = []) => {
     const field = input.current!;
     field.focus();
     field.value = command;
     syncDraft();
-    field.setSelectionRange(parameter?.start ?? command.length, parameter?.end ?? command.length);
+    const first = parameters[0];
+    field.setSelectionRange(first?.start ?? command.length, first?.end ?? command.length);
+    setSlots(parameters.length > 1 ? { text: command, parameters, index: 0 } : undefined);
     navigation.current = undefined;
   };
   const closeHistory = (replacement?: string) => {
@@ -136,9 +152,12 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
         <TerminalPromptContext paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
         branch={branch} ready={ready && queued === undefined} notice={completion.notice} request={request}
         run={runContextCommand} focusEditor={() => input.current?.focus()}/>
-        <SavedCommandPicker disabled={!ready || queued !== undefined} onOpen={() => setQuery(undefined)}
+        <SavedCommandPicker edit={editSavedCommand} disabled={!ready || queued !== undefined} onOpen={() => setQuery(undefined)}
           focusEditor={() => input.current?.focus()} fill={fillDraft}/>
       </div>
+      {slots && activeSlot && <div className="entry-parameter-hint">
+        <strong>{activeSlot.label}</strong><span>{slots.index + 1} / {slots.parameters.length}</span><span>Tab 下一项 · ⇧Tab 上一项 · Esc 结束</span>
+      </div>}
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
         <div className="entry-draft" style={{fontFamily, fontSize}} data-composing={composing || undefined}>
@@ -148,8 +167,8 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
           <textarea ref={input} aria-label="命令编辑器" rows={1} readOnly={queued !== undefined} spellCheck={false}
             autoCapitalize="off" autoCorrect="off" placeholder="输入命令"
             aria-autocomplete="both" aria-controls={completion.listId} aria-activedescendant={completion.activeOption}
-            onBlur={() => { navigation.current = undefined; completion.close(); suggestion.blur(); }}
-            onPointerDown={() => { navigation.current = undefined; completion.close(); }}
+            onBlur={() => { setSlots(undefined); navigation.current = undefined; completion.close(); suggestion.blur(); }}
+            onPointerDown={() => { setSlots(undefined); navigation.current = undefined; completion.close(); }}
             onInput={() => { syncDraft(); navigation.current = undefined; completion.onInput(); suggestion.refresh(); }}
             onSelect={suggestion.refresh} onScroll={syncScroll}
             onCompositionStart={() => { setComposing(true); suggestion.compose(true); }}
@@ -166,6 +185,21 @@ export function TerminalCommandEditor({ term, input, paneId, directory, branch, 
               }
               if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') navigation.current = undefined;
               if (event.key === 'Tab' || event.key === 'Escape') suggestion.dismiss();
+              if (slots && activeSlot) {
+                if (event.key === 'Escape') {
+                  event.preventDefault(); setSlots(undefined); return;
+                }
+                if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey &&
+                    field.value === slots.text && field.selectionStart >= activeSlot.start && field.selectionEnd <= activeSlot.end) {
+                  event.preventDefault();
+                  const index = (slots.index + (event.shiftKey ? -1 : 1) + slots.parameters.length) % slots.parameters.length;
+                  const next = slots.parameters[index]!;
+                  setSlots({ ...slots, index });
+                  field.setSelectionRange(next.start, next.end);
+                  return;
+                }
+                if (event.key === 'Tab' || event.ctrlKey || ['ArrowUp', 'ArrowDown'].includes(event.key)) setSlots(undefined);
+              }
               if (completion.onKey(event)) { navigation.current = undefined; return; }
               if (plain && event.key === 'ArrowRight' && suggestion.accept()) { event.preventDefault(); return; }
               if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'r') {

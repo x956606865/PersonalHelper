@@ -6,7 +6,7 @@ import { completionText, terminalFontShortcut, type TerminalBlockTarget } from '
 import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } from '../../contracts/terminal-workspace';
 import { adjacentPane, newPane, placeLayout, replaceNode } from './terminal-layout';
 import type { Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
-import { SaveCommandDialog } from './terminal-saved-commands';
+import { SaveCommandDialog, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
 import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
@@ -93,7 +93,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
   const [searchPane, setSearchPane] = useState<string | null>(null);
-  const [savingCommand, setSavingCommand] = useState<string>();
+  const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
@@ -370,7 +370,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     })}
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
-    {visible && savingCommand !== undefined && <SaveCommandDialog command={savingCommand} close={closeSaveCommand}/>}
+    {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>
     }>

@@ -6,7 +6,7 @@ import { verifyTerminalScrollback } from './terminal-scrollback-smoke.mjs';
 import { verifyEditorArrows } from './terminal-arrows-smoke.mjs';
 import { verifyTerminalKeyboard } from './terminal-keyboard-smoke.mjs';
 import { verifyPaneMaximize } from './terminal-maximize-smoke.mjs';
-import { saveCommands, recallCommands } from './terminal-saved-commands-smoke.mjs';
+import { saveCommands, recallCommands, editSavedCommands, recallEditedCommand, saveMultipleParameters, recallMultipleParameters } from './terminal-saved-commands-smoke.mjs';
 import { verifyDraftSyntax } from './terminal-syntax-smoke.mjs';
 import { verifyPromptBranch } from './terminal-branch-smoke.mjs';
 import { verifyTerminalReload } from './terminal-reload-smoke.mjs';
@@ -32,7 +32,8 @@ const historySuggestion = process.argv.includes('--history-suggestion');
 const editorArrows = process.argv.includes('--editor-arrows');
 const keywordHistory = process.argv.includes('--keyword-history');
 const syntax = process.argv.includes('--draft-syntax');
-const editorFixture = syntax || keywordHistory || shellKeys || completionMenu || historySuggestion || editorArrows;
+const multiParameters = process.argv.includes('--saved-command-multi');
+const editorFixture = multiParameters || syntax || keywordHistory || shellKeys || completionMenu || historySuggestion || editorArrows;
 const userShell = editorFixture && process.argv.includes('--user-zsh');
 await writeFile(path.join(profile, '.zshrc'), editorFixture ? [
   "PROMPT='%1~ %# '", 'HISTFILE=$ZDOTDIR/history', 'HISTSIZE=1000', 'SAVEHIST=1000',
@@ -49,8 +50,10 @@ if (userShell && shellKeys) await writeFile(path.join(profile, 'editor-setup.zsh
 ].join('\n'));
 if (editorArrows) await writeFile(path.join(profile,'history'), 'ls -al\nlsof -i:3000\nprint unrelated\n');
 if (shellKeys) await writeFile(path.join(profile, 'history'), 'print -r -- archived-debug >> history-result\nprint -r -- archived-release >> history-result\n');
-const savedCommands = process.argv.includes('--saved-commands');
+const editCommands = process.argv.includes('--edit-saved-commands');
+const savedCommands = multiParameters || editCommands || process.argv.includes('--saved-commands');
 if (savedCommands) await appendFile(path.join(profile, '.zshrc'), [
+  '',
   `record_saved_run() { builtin printf '%s\\0' "$1" >> "$ZDOTDIR/saved-runs"; }`,
   'preexec_functions+=(record_saved_run)', '',
 ].join('\n'));
@@ -228,12 +231,15 @@ try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
   else if (savedCommands) {
-    const previous = await saveCommands(page, profile);
+    const previous = multiParameters ? await saveMultipleParameters(page, profile) : await saveCommands(page, profile);
+    if (editCommands) await editSavedCommands(page, profile);
     await quit();
     app = await launch();
     page = await app.firstWindow();
     page.setDefaultTimeout(12000);
-    await recallCommands(page, profile, previous);
+    if (multiParameters) await recallMultipleParameters(page, profile);
+    else if (editCommands) await recallEditedCommand(page, profile);
+    else await recallCommands(page, profile, previous);
   }
   else if (syntax) await verifyDraftSyntax(app, page, profile);
   else if (process.argv.includes('--git-branch')) await verifyPromptBranch(app, page, profile);

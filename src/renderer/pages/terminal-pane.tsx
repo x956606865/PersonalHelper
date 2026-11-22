@@ -7,6 +7,7 @@ import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/te
 import { diagnosticLinks } from './terminal-diagnostic-links';
 import { CommandBlocks } from './terminal-blocks';
 import { quoteShellArgument } from './terminal-shell-argument';
+import type { SavedCommand } from './terminal-saved-commands';
 import { TerminalCommandEditor } from './terminal-command-editor';
 import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
@@ -38,7 +39,7 @@ const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
 export function TerminalPane({ saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
-  saveCommand: (command: string) => void;
+  saveCommand: (command: string | SavedCommand) => void;
   completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
@@ -316,7 +317,7 @@ export function TerminalPane({ saveCommand, completed, jump, pane, rect, active,
         // Replace the draft as one native edit so Command-Z restores it.
         document.execCommand('insertText', false, command);
       } : undefined}
-      composer={docked && <TerminalCommandEditor term={emulator.current!} input={editor} paneId={id}
+      composer={docked && <TerminalCommandEditor editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         runContextCommand={command => {
           const field = editor.current;
           if (!field) return;

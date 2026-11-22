@@ -284,9 +284,17 @@
   max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   padding: 10px; border-radius: 5px; background: var(--secondary); font: 12px/1.5 Menlo, monospace;
 }
-textarea.saved-command-preview { width: 100%; field-sizing: content; resize: none; margin: 10px 0; border: 0; color: inherit; }
-.saved-parameter-fields { display: flex; align-items: end; gap: 8px; }
-.saved-parameter-fields label { flex: 1; min-width: 0; }
+.saved-command-form { display: grid; gap: 10px; }
+.saved-command-form > button { justify-self: start; }
+.saved-command-form .saved-command-preview { margin: 0; }
+textarea.saved-command-preview { width: 100%; field-sizing: content; resize: none; border: 0; color: inherit; }
+.saved-parameter-fields {
+  display: grid; grid-template: auto auto / minmax(0, 1fr) auto; gap: 6px 8px; align-items: start;
+}
+.saved-parameter-fields:has(.saved-parameter-default) { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.saved-parameter-fields label { grid-row: span 2; grid-template-rows: subgrid; min-width: 0; }
+.saved-parameter-fields .input { width: 100%; padding: 5px 10px; line-height: 20px; }
+.saved-parameter-fields > button { grid-column: -2; grid-row: 2; }
 .saved-parameter { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--foreground); border-radius: 2px; }
 .terminal-prompt-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
 .terminal-prompt-bar > .entry-directory { flex: 1; margin-bottom: 0; }
@@ -301,3 +309,12 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
   display: block; overflow: hidden; text-overflow: ellipsis;
 }
 .saved-command-picker .entry-history-list code { color: var(--muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.saved-command-row { display: flex; align-items: center; gap: 4px; }
+.saved-command-row [role=option] { min-width: 0; }
+.saved-command-row .saved-command-edit { flex: none; width: 28px; height: 28px; display: grid; place-items: center; color: var(--muted-foreground); }
+.saved-parameter-fields .saved-parameter-default { resize: none; field-sizing: content; height: auto; min-height: 32px; max-height: 8em; }
+
+.entry-parameter-hint { display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted-foreground); font-size: 11px; margin-bottom: 4px; }
+.entry-parameter-hint strong { color: var(--foreground); }
+.saved-command-form { max-height: 64vh; overflow-y: auto; padding: 3px; }
