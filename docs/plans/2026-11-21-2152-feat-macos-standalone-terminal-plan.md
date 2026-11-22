@@ -715,3 +715,9 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 | 批准「运行命令」 | 编译器只增加 1 次启动（首次 PID 97930，复验 PID 1543），原命令退出 0。模型在原对话报告验证通过。比对修复前后的文件路径和内容哈希，除 Git 元数据外检查整个临时仓库，唯一变化是 `tools/ports.ts`。 |
 
 复测入口为 `node scripts/terminal-interactive-command-live.mjs --repair-followup`，可用 `REI_TEST_PNPM` 选择已安装的 pnpm。[补丁差异](assets/macos-terminal/project-typecheck-repair-diff.png) · [重跑授权](assets/macos-terminal/project-typecheck-repair-rerun.png) · [同一对话中的结果](assets/macos-terminal/project-typecheck-repair-result.png) · [实际模型调用与启动记录](assets/macos-terminal/project-typecheck-repair-observations.json)
+
+### 打包版验收 · 图像生成与快速决策的独立绑定（2026-11-23）
+
+macOS arm64 打包版使用临时用户目录和测试密钥。首次打开时两项均显示「未绑定」。分别保存 OpenAI 生图和 TypeSafe 决策后退出，重开后两项都能用各自的密钥查询模型。随后分别换绑为 Google Gemini 和 OpenAI 决策，核对了四种组合的请求地址、认证头和模型。切换提供商时密钥栏清空，取消编辑保留原绑定。单独解绑决策后重开，生图连接测试仍通过。两项都解绑后，本地凭据文件只剩原有的对话和搜索配置，文件权限为 0600。
+
+验收用固定响应模拟提供商的模型查询，保存不会发起请求。复测入口为 `node scripts/ai-capability-bindings-smoke.mjs`。[打包版设置截图](assets/macos-terminal/ai-capability-bindings.png)

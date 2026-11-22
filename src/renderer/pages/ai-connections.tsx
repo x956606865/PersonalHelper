@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import chatgptLogo from '../assets/chatgpt-logo-white.svg';
-import {searchProviders, type AiAction, type AiSettings, type SearchProvider} from '../../contracts/ai';
+import {capabilityNames, searchProviders, type AiAction, type AiSettings, type ModelCapability, type SearchProvider} from '../../contracts/ai';
+import { CapabilityBinding } from './ai-capability-binding';
 import { ChatMessage } from '../chat/chat-message';
 import { useChatGeneration, type ChatRequest } from '../chat/use-chat-generation';
 import { api } from '../lib/bridge';
@@ -10,6 +11,7 @@ function failure(error: unknown) {
   return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : '操作未完成，请重试。';
 }
 
+type Area = 'chat' | 'provider' | 'search' | ModelCapability;
 export function AiConnections() {
   const [settings, setSettings] = useState<AiSettings>();
   const [selected, setSelected] = useState('');
@@ -18,7 +20,7 @@ export function AiConnections() {
   const [searchProvider, setSearchProvider] = useState<SearchProvider>('Tavily');
   const [searchKey, setSearchKey] = useState('');
   const [busy, setBusy] = useState<AiAction['kind']>();
-  const [feedback, setFeedback] = useState<{ area: 'chat' | 'provider' | 'search'; message: string; error?: boolean }>();
+  const [feedback, setFeedback] = useState<{ area: Area; message: string; error?: boolean }>();
   const [loadError, setLoadError] = useState('');
   const [welcome, setWelcome] = useState(false);
   const pendingLogin = useRef(false);
@@ -42,7 +44,7 @@ export function AiConnections() {
     };
   }, []);
 
-  async function run(action: Exclude<AiAction, {kind:'generateSample'}> | Extract<ChatRequest, {kind:'generateSample'}>, area: 'chat' | 'provider' | 'search') {
+  async function run(action: Exclude<AiAction, {kind:'generateSample'}> | Extract<ChatRequest, {kind:'generateSample'}>, area: Area) {
     if (action.kind !== 'generateSample') setProbe(undefined);
     setAnswer('');
     setBusy(action.kind);
@@ -53,7 +55,7 @@ export function AiConnections() {
         ? await generate(action, delta => setAnswer(text => text + delta))
         : await api.ai.request(action);
       setSettings(reply.settings);
-      if (reply.models?.length && area !== 'search') {
+      if (reply.models?.length && (area === 'provider' || area === 'chat')) {
         setProbe({ area, models: reply.models });
         setModel(reply.models[0]!);
       }
@@ -65,7 +67,8 @@ export function AiConnections() {
       }
       if (reply.firstSignIn) setWelcome(true);
       if (reply.message) setFeedback({ area, message: reply.message });
-    } catch (error) { setFeedback({ area, message: failure(error), error: true }); }
+      return true;
+    } catch (error) { setFeedback({ area, message: failure(error), error: true }); return false; }
     finally { pendingLogin.current = false; setBusy(undefined); }
   }
 
@@ -74,7 +77,7 @@ export function AiConnections() {
   const account = settings.accounts.find(a => a.clientId === selected);
   const dirty = baseUrl.trim() !== (settings.provider?.baseUrl ?? '') || Boolean(key);
   const hasSavedKey = settings.provider?.hasKey && settings.provider.baseUrl === baseUrl.trim();
-  const result = (area: 'chat' | 'provider' | 'search') => feedback?.area === area &&
+  const result = (area: Area) => feedback?.area === area &&
     <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'danger-text' : 'success-text'}>{feedback.message}</p>;
   const generation = (area: 'chat' | 'provider') => probe?.area === area && <div className="ai-block ai-generation">
     <label>测试模型<select className="input" disabled={!!busy} value={model} onChange={e => { setModel(e.target.value); setAnswer(''); setFeedback(undefined); }}>
@@ -149,6 +152,11 @@ export function AiConnections() {
       </div>
       {result('search')}
     </section>
+    {(['image','decision'] as const).map(capability => <section className="ai-block" aria-label={capabilityNames[capability]} key={capability}>
+      <CapabilityBinding capability={capability} saved={settings[capability]} busy={!!busy}
+        clearFeedback={() => setFeedback(undefined)} run={action => run(action,capability)}/>
+      {result(capability)}
+    </section>)}
     {welcome && <Dialog title="已连接 ChatGPT 套餐" onClose={() => setWelcome(false)} footer={
       <button className="btn btn-primary" onClick={() => setWelcome(false)}>知道了</button>}>
       符合条件的 AI 请求将使用你的 ChatGPT 套餐。你可以在 ChatGPT 设置中管理用量。

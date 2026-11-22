@@ -11,6 +11,15 @@ export type ReasoningEffort = typeof reasoningEfforts[number];
 export interface AiModelChoice { id: string; efforts: ReasoningEffort[] }
 export const searchProviders = ['Tavily', 'DeepSeek'] as const;
 export type SearchProvider = typeof searchProviders[number];
+export const capabilityNames = {image:'图像生成', decision:'快速决策'} as const;
+export const capabilityProviders = {image:['OpenAI','Google Gemini'], decision:['TypeSafe','OpenAI']} as const;
+export type ModelCapability = keyof typeof capabilityNames;
+export type CapabilityProvider = typeof capabilityProviders[ModelCapability][number];
+export interface ModelBinding { provider: CapabilityProvider; model: string }
+export const capabilityDefaults = {
+  image:{OpenAI:'gpt-image-2.5-flare', 'Google Gemini':'gemini-nano-banana-2.1'},
+  decision:{TypeSafe:'jev-latest', OpenAI:'gpt-6-luna'},
+} satisfies { [C in ModelCapability]: Record<typeof capabilityProviders[C][number], string> };
 export interface WebSearchRecord {
   provider: SearchProvider;
   query: string;
@@ -23,6 +32,8 @@ export interface AiSettings {
   activeClientId?: string;
   provider?: { baseUrl: string; hasKey: boolean };
   searchProvider?: SearchProvider;
+  image?: ModelBinding;
+  decision?: ModelBinding;
 }
 
 export interface BlockDirectory { cwd: string; trusted: boolean; rules: string[] }
@@ -48,6 +59,9 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
   z.object({ kind: z.literal('saveSearch'), provider: z.enum(searchProviders), key: z.string().trim().min(1) }),
   z.object({ kind: z.literal('disableSearch') }),
+  z.object({ kind:z.literal('bindCapability'), capability:z.enum(['image','decision']),
+    provider:z.enum(['OpenAI','Google Gemini','TypeSafe']), model:z.string().trim().min(1), key:z.string().trim() }),
+  z.object({ kind:z.enum(['unbindCapability','testCapability']), capability:z.enum(['image','decision']) }),
   z.object({kind:z.literal('readLogCitation'), conversationId:z.uuid(), cwd:z.string().min(1), runId:z.number().int().positive(), line:z.number().int().positive()}),
   z.object({ kind: z.literal('stopCommand'), runId:z.uuid() }),
   z.object({kind:z.literal('redirectCommand'), ticket:z.uuid(), instruction:z.string().trim().min(1)}),

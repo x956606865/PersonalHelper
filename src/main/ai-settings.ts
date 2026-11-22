@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
-import { reasoningEfforts, searchProviders, type AiModelChoice } from '../contracts/ai';
+import { capabilityProviders, reasoningEfforts, searchProviders, type AiModelChoice, type ModelBinding } from '../contracts/ai';
 import type { AiAction, AiReply, AiSettings, AiDelta, ToolDecision, PaneCommandExit, ApprovalDetails, ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
@@ -25,7 +25,10 @@ type Stored = z.infer<typeof settingsSchema>;
 // Older versions kept safeStorage ciphertext in ai-settings.json. An untouched
 // key can stay sealed while the other provider is changed or removed.
 const keyFields = {key:z.string().optional(), credentials:z.string().optional()};
+const bindingFields = {model:z.string().min(1), key:z.string().min(1)};
 const manualSchema = z.object({
+  image:z.object({provider:z.enum(capabilityProviders.image), ...bindingFields}).optional(),
+  decision:z.object({provider:z.enum(capabilityProviders.decision), ...bindingFields}).optional(),
   provider:z.object({baseUrl:z.string(), ...keyFields}).optional(),
   search:z.object({provider:z.enum(searchProviders), ...keyFields}).optional(),
 });
@@ -40,9 +43,30 @@ function encrypt(value: string) {
 function decrypt(value: string) { return safeStorage.decryptString(Buffer.from(value, 'base64')); }
 
 function summary({data,manual}: State): AiSettings {
-  return { searchProvider:manual.search?.provider, activeClientId: data.activeClientId, accounts: data.accounts.map((a, index) => ({
+  const publicBinding = (binding?: ModelBinding) => binding && {provider:binding.provider, model:binding.model};
+  return { image:publicBinding(manual.image), decision:publicBinding(manual.decision),
+    searchProvider:manual.search?.provider, activeClientId: data.activeClientId, accounts: data.accounts.map((a, index) => ({
     clientId: a.clientId, label: (a.email ?? 'ChatGPT 账号') + ' · ' + (index + 1), connected: Boolean(a.credentials),
   })), provider: manual.provider && { baseUrl: manual.provider.baseUrl, hasKey: Boolean(manual.provider.key || manual.provider.credentials) } };
+}
+
+async function testCapability(binding: ModelBinding & {key:string}) {
+  const {provider, model, key} = binding;
+  let visible: boolean;
+  if (provider === 'TypeSafe') {
+    const response = await requestHttp('https://api.typesafe.ai/v1/models', {headers:{Authorization:'Bearer ' + key}});
+    const list = z.object({models:z.array(z.object({name:z.string()}))}).safeParse(await response.json().catch(() => null));
+    visible = list.success && list.data.models.some(entry => entry.name === model);
+  } else {
+    const google = provider === 'Google Gemini';
+    const base = google ? 'https://generativelanguage.googleapis.com/v1beta/models/' : 'https://api.openai.com/v1/models/';
+    const response = await requestHttp(base + encodeURIComponent(model), {headers:google ? {'x-goog-api-key':key} : {Authorization:'Bearer ' + key}});
+    const metadata = await response.json().catch(() => null);
+    // A lookup by alias may return the canonical model name.
+    visible = google ? typeof metadata?.name === 'string' && metadata.name.startsWith('models/') : Boolean(metadata?.id && typeof metadata.id === 'string');
+  }
+  if (!visible) throw new Error('当前凭据查不到这个模型，请检查模型名称和访问权限。');
+  return '连接成功，当前密钥可访问 ' + model + ' 的模型信息。';
 }
 
 function endpoint(input: string) {
@@ -290,6 +314,24 @@ export class AiSettingsHost {
           }
           return { settings: summary(state), message, ...evidence };
         }
+        case 'bindCapability': {
+          const {capability,provider,model} = action;
+          const saved = manual[capability];
+          const key = action.key || (saved?.provider === provider ? saved.key : undefined);
+          if (!key) throw new Error('请填写所选提供商的 API 密钥。');
+          if (capability === 'image' && provider !== 'TypeSafe') manual.image = {provider, model, key};
+          else if (capability === 'decision' && provider !== 'Google Gemini') manual.decision = {provider, model, key};
+          else throw new Error('该提供商不支持所选能力。');
+          break;
+        }
+        case 'unbindCapability':
+          delete manual[action.capability];
+          break;
+        case 'testCapability': {
+          const binding = manual[action.capability];
+          if (!binding) throw new Error('请先绑定提供商。');
+          return {settings:summary(state), message:await testCapability(binding)};
+        }
         case 'saveSearch':
           manual.search = {provider:action.provider, key:action.key};
           message = '已启用 ' + action.provider + ' 搜索。';
@@ -311,7 +353,7 @@ export class AiSettingsHost {
           break;
         default: throw new Error('未知 AI 设置操作。');
       }
-      if (['saveSearch','disableSearch','saveProvider','removeProvider'].includes(action.kind)) await this.saveManual(state);
+      if (['bindCapability','unbindCapability','saveSearch','disableSearch','saveProvider','removeProvider'].includes(action.kind)) await this.saveManual(state);
       else await writeJsonFile(this.file, data);
       return { settings: summary(state), message, firstSignIn };
     } finally {
