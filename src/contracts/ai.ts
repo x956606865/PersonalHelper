@@ -12,11 +12,17 @@ export interface AiSettings {
   provider?: { baseUrl: string; hasKey: boolean };
 }
 
+export interface BlockDirectory { cwd: string; trusted: boolean; rules: string[] }
+const blockSchema = z.object({ command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
+export type AiBlock = z.infer<typeof blockSchema>;
+
 const clientId = z.string().min(1);
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
+  z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), cwd: z.string().min(1) }),
+  z.object({ kind: z.literal('askBlock'), requestId: z.uuid(), block: blockSchema, question: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.literal('generateSample'), requestId: z.uuid(), model: z.string().trim().min(1), clientId: clientId.optional() }),
-  z.object({ kind: z.literal('cancelSample'), requestId: z.uuid() }),
+  z.object({ kind: z.enum(['cancelSample','cancelGeneration']), requestId: z.uuid() }),
   z.object({ kind: z.literal('signIn'), clientId: clientId.optional() }),
   z.object({ kind: z.enum(['signOut', 'testChat']), clientId }),
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
@@ -28,6 +34,7 @@ export interface AiReply {
   message?: string;
   firstSignIn?: boolean;
   models?: string[];
+  directory?: BlockDirectory;
 }
 export interface AiDelta { requestId: string; text: string }
 export interface AiClient {

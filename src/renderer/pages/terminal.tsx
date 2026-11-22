@@ -6,6 +6,7 @@ import { completionText, terminalFontShortcut, type TerminalBlockTarget } from '
 import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } from '../../contracts/terminal-workspace';
 import { adjacentPane, newPane, placeLayout, replaceNode } from './terminal-layout';
 import type { Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
+import { BlockQuestionDialog, type BlockQuestion } from './terminal-block-question';
 import { SaveCommandDialog, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
 import { LocalFontSelect } from './pinboard-local-fonts';
@@ -93,6 +94,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
   const [searchPane, setSearchPane] = useState<string | null>(null);
+  const [asking, setAsking] = useState<BlockQuestion>();
+  const closeQuestion = useCallback(() => setAsking(undefined), []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -120,7 +123,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !preferencesOpen && savingCommand === undefined;
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !preferencesOpen && savingCommand === undefined && !asking;
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -358,7 +361,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           fontFamily={fontFamily} fontSize={fontSize} scrollback={scrollback}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
           jump={jump?.paneId === pane.id ? jump : undefined}
-          saveCommand={setSavingCommand}
+          askBlock={setAsking} saveCommand={setSavingCommand}
           completed={(blockId, elapsedMs, status) => void completed(tab, pane.id, blockId, elapsedMs, status)}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
@@ -370,6 +373,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     })}
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
+    {visible && asking && <BlockQuestionDialog target={asking} close={closeQuestion}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

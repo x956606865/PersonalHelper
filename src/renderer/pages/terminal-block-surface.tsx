@@ -5,6 +5,7 @@ import { TerminalFilterOutput } from './terminal-filter-output';
 import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 
+import type { AiBlock } from '../../contracts/ai';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 
 interface Props {
@@ -17,6 +18,7 @@ interface Props {
   normal: boolean;
   scope?: number;
   onSearch: (block: CommandBlock) => void;
+  onAsk?: (block: AiBlock) => void;
   onReedit?: (command: string) => void;
   closeSearch: () => void;
   searchBar: ReactNode;
@@ -25,7 +27,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
+export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, history, enabled, normal, scope, onSearch, onAsk, onReedit, closeSearch, searchBar, composer, focusEntry, children }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<CommandBlock>();
@@ -295,6 +297,13 @@ export function TerminalBlockSurface({ saveCommand, openDiagnostic, jump, term, 
       }}>
       <button role="menuitem" aria-keyshortcuts="Meta+I" disabled={!onReedit || !actions.command} onClick={() => reedit(actions)}>
         <Icon name="pencil"/>重新编辑<kbd aria-hidden="true">⌘I</kbd></button>
+      <button role="menuitem" disabled={!onAsk || !actions.cwd || actions.status === undefined} onClick={() => {
+        if (!actions.cwd || actions.status === undefined || !history) return;
+        const text = history.output(actions);
+        const output = text.length > 16000 ? text.slice(0, 8000) + '\n[…中间输出已截取…]\n' + text.slice(-8000) : text;
+        closeMenu(); select(undefined);
+        onAsk?.({command:actions.command, cwd:actions.cwd, status:actions.status, output:actions.cleared ? null : output});
+      }}><Icon name="terminal"/>问这个命令块</button>
       <button role="menuitem" onClick={() => { closeMenu(); saveCommand(actions.command); }}>
         <Icon name="book"/>存为常用命令</button>
       <button role="menuitem" onClick={() => copy(actions.command)}><Icon name="terminal"/>复制命令</button>

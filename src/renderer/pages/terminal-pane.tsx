@@ -9,6 +9,7 @@ import { CommandBlocks } from './terminal-blocks';
 import { quoteShellArgument } from './terminal-shell-argument';
 import type { SavedCommand } from './terminal-saved-commands';
 import { TerminalCommandEditor } from './terminal-command-editor';
+import type { BlockQuestion } from './terminal-block-question';
 import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
@@ -38,7 +39,8 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+export function TerminalPane({ askBlock, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  askBlock: (target: BlockQuestion) => void;
   saveCommand: (command: string | SavedCommand) => void;
   completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
@@ -267,6 +269,13 @@ export function TerminalPane({ saveCommand, completed, jump, pane, rect, active,
     if (text) term.paste(text);
     term.input('\x1b[D'.repeat(afterCursor) + key, true);
   };
+  const fillDraft = (command: string) => {
+    const field = editor.current;
+    if (!field) return;
+    field.focus();
+    field.select();
+    document.execCommand('insertText', false, command);
+  };
   return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
     style={{ left: rect.x + '%', top: rect.y + '%', width: rect.width + '%', height: rect.height + '%' }}
     data-session-id={id} data-focused={active && focused} data-state={pane.state} hidden={!active}
@@ -309,14 +318,8 @@ export function TerminalPane({ saveCommand, completed, jump, pane, rect, active,
     onFocusCapture={select} onPointerDownCapture={select}>
     <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
-      onReedit={docked ? command => {
-        const field = editor.current;
-        if (!field) return;
-        field.focus();
-        field.select();
-        // Replace the draft as one native edit so Command-Z restores it.
-        document.execCommand('insertText', false, command);
-      } : undefined}
+      onReedit={docked ? fillDraft : undefined}
+      onAsk={docked ? block => askBlock({block, fill: fillDraft, destination: prompt?.directory}) : undefined}
       composer={docked && <TerminalCommandEditor editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         runContextCommand={command => {
           const field = editor.current;

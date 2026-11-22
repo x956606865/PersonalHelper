@@ -4,13 +4,15 @@ import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
 import type { AiAction, AiReply, AiSettings, AiDelta } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
-import { testGeneration } from './ai-generation';
+import { blockPrompt, discoverBlockDirectory } from './ai-block-context';
+import { streamGeneration } from './ai-generation';
 import { writeJsonFile } from './json-file';
 
 const accountSchema = z.object({
   clientId: z.string(), subject: z.string(), email: z.string().optional(), credentials: z.string().optional(),
 });
 const settingsSchema = z.object({
+  trustedDirectories: z.array(z.string()).optional(),
   hostId: z.string(), accounts: z.array(accountSchema), activeClientId: z.string().optional(),
   provider: z.object({ baseUrl: z.string(), credentials: z.string().optional() }).optional(),
 });
@@ -62,7 +64,7 @@ export class AiSettingsHost {
     }
   }
   async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
-    if (action.kind === 'cancelSample') {
+    if (action.kind === 'cancelSample' || action.kind === 'cancelGeneration') {
       if (this.sample?.id === action.requestId) this.sample.controller.abort();
       return { settings: summary(await this.load()) };
     }
@@ -73,14 +75,26 @@ export class AiSettingsHost {
     this.busy = true;
     const login = action.kind === 'signIn' ? new AbortController() : undefined;
     this.login = login;
-    const controller = action.kind === 'generateSample' ? new AbortController() : undefined;
-    if (action.kind === 'generateSample' && controller) this.sample = { id: action.requestId, controller };
+    const generating = action.kind === 'generateSample' || action.kind === 'askBlock';
+    const controller = generating ? new AbortController() : undefined;
+    if (generating && controller) this.sample = { id: action.requestId, controller };
     try {
       const data = await this.load();
       const account = 'clientId' in action ? data.accounts.find(a => a.clientId === action.clientId) : undefined;
       let message: string | undefined;
       let firstSignIn = false;
       switch (action.kind) {
+        case 'inspectBlockDirectory':
+        case 'trustBlockDirectory': {
+          const directory = await discoverBlockDirectory(action.cwd, data.trustedDirectories ?? []);
+          if (action.kind === 'trustBlockDirectory' && !directory.trusted) {
+            if (action.cwd !== directory.cwd) throw new Error('目录已变化，请重新查看信任提示。');
+            data.trustedDirectories = [...(data.trustedDirectories ?? []), directory.cwd];
+            await writeJsonFile(this.file, data);
+            directory.trusted = true;
+          }
+          return { settings: summary(data), directory };
+        }
         case 'signIn': {
           if (action.clientId && !account) throw new Error('找不到已保存的账号。');
           await writeJsonFile(this.file, data); // Persist the host before the first browser handoff.
@@ -105,9 +119,13 @@ export class AiSettingsHost {
           if (data.activeClientId === account.clientId) data.activeClientId = data.accounts.find(a => a.credentials)?.clientId;
           break;
         }
+        case 'askBlock':
         case 'generateSample':
         case 'testProvider':
         case 'testChat': {
+          const prompt = action.kind === 'askBlock'
+            ? await blockPrompt(await discoverBlockDirectory(action.block.cwd, data.trustedDirectories ?? []), action.block, action.question)
+            : undefined;
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;
           if (chat) {
@@ -125,10 +143,13 @@ export class AiSettingsHost {
             base = data.provider.baseUrl;
             key = data.provider.credentials ? decrypt(data.provider.credentials) : undefined;
           }
-          if (action.kind !== 'generateSample') return { settings: summary(data), ...await testModels(base, key, chat) };
+          if (action.kind !== 'generateSample' && action.kind !== 'askBlock') return { settings: summary(data), ...await testModels(base, key, chat) };
           const signal = AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]);
           try {
-            await testGeneration(action.model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }));
+            const model = action.kind === 'askBlock' ? (await testModels(base, key, chat)).models[0] : action.model;
+            if (!model) throw new Error('当前服务没有可用模型。');
+            signal.throwIfAborted();
+            await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';

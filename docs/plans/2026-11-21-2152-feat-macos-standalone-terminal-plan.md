@@ -406,3 +406,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 自定义 API 在本机尚未配置。用隔离配置运行 `node scripts/ai-settings-smoke.mjs --packaged`，通过本地代理验证 Chat Completions 和 Responses 两条路径的请求、流式文本拼接、中途停止及两种凭据的使用。兼容服务端使用固定响应，外部服务商的真实模型仍待验证。[兼容 API 测试截图](assets/macos-terminal/pi-compatible-fixture.png)
 
 下一步接入项目时，允许发现全局和目录规则文件。首次从命令块使用 AI 时，按该块执行时的目录判断信任，说明规则可影响回答、选中的内容会发送给模型。用户信任后再启动目录 AI 会话并使用适用的全局、项目和子目录规则。本阶段的设置测试只发送固定示例。
+
+### 打包版日用验收 · 问这个命令块（2026-11-22）
+
+在临时 Git 仓库 A 的 `app` 子目录执行 `make check`，真实 C 编译器在 `app.c:1:25` 报告未声明的标识符 `MISSING_THEME_A`。切换到仓库 B，留下草稿 `printf UNSENT_DRAFT_B` 并将光标向左移动一个字符。打开旧构建块的菜单，信任提示显示 `A/app`，可展开查看全局、A 根目录、A/app 的三份规则文件。取消后，编辑器焦点、草稿和光标选区与打开前一致。直接向主进程提交未信任目录的问答也被拒绝，推理请求计数为零。[目录信任与规则来源](assets/macos-terminal/ask-block-trust.png)
+
+再次打开旧块，信任并发送。通过已绑定的 ChatGPT 账号取得回答。核对真实推理请求体，三层规则按上述次序出现，同时包含 A 的编译错误；B 的规则和未发送草稿均未进入请求。回答引用了具体文件位置和标识符。[回答及建议命令](assets/macos-terminal/ask-block-answer.png)
+
+在问题中要求建议一条用于确认当前目录的命令。点击「填入草稿」后，B 的输入框显示 `pwd`，命令块数和 zsh 的 preexec 记录均未增加。按回车后新增一条 `pwd`，退出码为 0，终端显示 B 的目录。[回车前的 B 窗格](assets/macos-terminal/ask-block-draft.png)
+
+复测使用 `npm run package` 和 `node scripts/terminal-ask-block-smoke.mjs`。实测脚本使用临时仓库和临时全局规则，并向打包版已配置的服务发送该构建块。
