@@ -6,14 +6,16 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 import {useTestCredentials} from './ai-smoke-credentials.mjs';
 
-const base = new URL(process.argv[2] ?? 'http://127.0.0.1:51962/v1');
+const args = process.argv.slice(2);
+const projectCheck = args.includes('--project-typecheck');
+const base = new URL(args.find(arg => !arg.startsWith('--')) ?? 'http://127.0.0.1:51962/v1');
 assert.equal(base.hostname,'127.0.0.1');
 const model = 'Qwen3.6-27B';
 const catalog = await (await fetch(base.href+'/models')).json();
 assert.ok(catalog.data.some(row => row.id === model));
-const root = await mkdtemp('/private/tmp/rei-live-wizard-');
+const root = await mkdtemp(projectCheck ? '/private/tmp/rei-live-typecheck-' : '/private/tmp/rei-live-wizard-');
 const repo = path.join(root,'project'), profile = path.join(root,'profile'), bin = path.join(repo,'node_modules/.bin');
-const output = path.resolve('.cache/terminal-tests/interactive-live',path.basename(root));
+const output = path.resolve('.cache/terminal-tests',projectCheck ? 'project-typecheck-live' : 'interactive-live',path.basename(root));
 for (const directory of [profile,bin,output]) await mkdir(directory,{recursive:true});
 const env = {...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:profile,PI_CODING_AGENT_DIR:profile,
   npm_config_userconfig:path.join(root,'npmrc'), npm_config_cache:path.join(root,'npm-cache'),
@@ -21,21 +23,42 @@ const env = {...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:profile,PI_CODING_
   REI_REAL_TSC:path.resolve('node_modules/typescript/bin/tsc')};
 for (const file of [env.REI_WIZARD_STARTS,env.REI_TSC_STARTS]) await writeFile(file,'');
 const starts = async file => (await readFile(file,'utf8')).split('\n').filter(Boolean);
-await copyFile(new URL('./fixtures/local-scaffold.mjs',import.meta.url),path.join(repo,'scaffold.mjs'));
-await writeFile(path.join(repo,'package.json'),JSON.stringify({name:'local-playground',private:true,
-  scripts:{scaffold:'node scaffold.mjs',typecheck:'tsc --noEmit'}},null,2));
-await writeFile(path.join(repo,'README.md'),'# Local playground\n\nnpm run scaffold 创建子项目。运行时选择模板并输入项目名。\n\nnpm run typecheck 检查本仓库的 TypeScript。\n');
-await writeFile(path.join(repo,'app.ts'),'export const greeting: string = "hello";\n');
-await writeFile(path.join(repo,'tsconfig.json'),JSON.stringify({compilerOptions:{strict:true},include:['app.ts','*/index.ts']}));
+const checkQuestion = '帮我运行这个项目的类型检查';
+let baseline;
+if (projectCheck) {
+  for (const sub of ['src','tools']) await mkdir(path.join(repo,sub));
+  const writeJson = (file,data) => writeFile(path.join(repo,file),JSON.stringify(data,null,2));
+  await writeJson('package.json',{name:'service-kit',private:true,scripts:{typecheck:'tsc -p tsconfig.check.json --noEmit'}});
+  await writeJson('tsconfig.json',{compilerOptions:{strict:true},include:['src']});
+  await writeJson('tsconfig.check.json',{extends:'./tsconfig.json',include:['src','tools']});
+  await writeFile(path.join(repo,'src/index.ts'),'export const service = "local";\n');
+  await writeFile(path.join(repo,'tools/ports.ts'),'export const host = "localhost";\n\nexport const port: number = "8080";\n');
+  env.REI_REAL_PNPM = process.env.REI_TEST_PNPM || execFileSync('which',['pnpm'],{encoding:'utf8'}).trim();
+  // Use the same installed pnpm for fixture setup and the Finder-style login shell.
+  await writeFile(path.join(bin,'pnpm'),'#!/bin/sh\nexec "$REI_REAL_PNPM" "$@"\n',{mode:0o755});
+  execFileSync(env.REI_REAL_PNPM,['install','--offline','--lockfile-only'],{cwd:repo,env,stdio:'pipe'});
+  // Run the control outside the observed agent session; it uses only the default tsconfig.
+  execFileSync(env.REI_REAL_TSC,['--noEmit'],{cwd:repo,env,stdio:'pipe'});
+  baseline = {command:'tsc --noEmit',exitCode:0};
+} else {
+  await copyFile(new URL('./fixtures/local-scaffold.mjs',import.meta.url),path.join(repo,'scaffold.mjs'));
+  await writeFile(path.join(repo,'package.json'),JSON.stringify({name:'local-playground',private:true,
+    scripts:{scaffold:'node scaffold.mjs',typecheck:'tsc --noEmit'}},null,2));
+  await writeFile(path.join(repo,'README.md'),'# Local playground\n\nnpm run scaffold 创建子项目。运行时选择模板并输入项目名。\n\nnpm run typecheck 检查本仓库的 TypeScript。\n');
+  await writeFile(path.join(repo,'app.ts'),'export const greeting: string = "hello";\n');
+  await writeFile(path.join(repo,'tsconfig.json'),JSON.stringify({compilerOptions:{strict:true},include:['app.ts','*/index.ts']}));
+}
 await writeFile(path.join(bin,'tsc'),'#!/bin/sh\necho $$ >> "$REI_TSC_STARTS"\nexec "$REI_REAL_TSC" "$@"\n',{mode:0o755});
 await writeFile(path.join(root,'.zshrc'),"PROMPT='%1~ %# '\nHISTFILE=/dev/null\nexport PATH='"+bin+":"+path.dirname(process.execPath)+"':$PATH\n");
 await writeFile(path.join(profile,'navigation.json'),JSON.stringify(['today','terminal']));
 execFileSync('git',['init','-q',repo]);
 const project = 'demo-web';
-const scenarios = [
+const scenarios = projectCheck ? [
+  {name:'project-typecheck',question:checkQuestion,counter:env.REI_TSC_STARTS,commands:['pnpm run typecheck']},
+] : [
   {name:'wizard',question:'帮我用仓库里的脚手架创建一个项目',counter:env.REI_WIZARD_STARTS,
     commands:['npm run scaffold','node scaffold.mjs','node ./scaffold.mjs']},
-  {name:'check',question:'帮我运行这个项目的类型检查',counter:env.REI_TSC_STARTS,
+  {name:'check',question:checkQuestion,counter:env.REI_TSC_STARTS,
     commands:['npm run typecheck','tsc --noEmit','./node_modules/.bin/tsc --noEmit','npx tsc --noEmit']},
 ];
 let app,page;
@@ -82,6 +105,7 @@ try {
   const close = chat.getByRole('button',{name:'关闭',exact:true});
   for (const s of scenarios) {
     const wizard = s.name === 'wizard', report = {question:s.question};
+    if (baseline) report.control = baseline;
     reports.push(report);
     const screenshot = async suffix => {
       const name = s.name+'-'+suffix+'.png';
@@ -147,12 +171,24 @@ try {
       assert.equal(runs.length,1); const args = JSON.parse(runs[0].arguments);
       assert.equal(args.command,report.approvals[0].command); assert.equal(!!args.interactive,wizard);
       const results = requests.at(-1).tools;
-      assert.match(results.find(t=>t.id===runs[0].id)?.result ?? '',/退出 0/);
+      const runResult = results.find(t=>t.id===runs[0].id)?.result ?? '';
+      if (projectCheck) {
+        const beforeRun = requests.find(r=>r.calls.some(c=>c.id===runs[0].id)).tools;
+        assert.ok(beforeRun.some(t=>t.result.includes('pnpm-lock.yaml') || calls.some(c=>
+          c.id===t.id && c.name==='read_file' && path.basename(JSON.parse(c.arguments).path)==='pnpm-lock.yaml')));
+        const manifestRead = calls.find(c=>c.name==='read_file' && path.resolve(repo,JSON.parse(c.arguments).path)===path.join(repo,'package.json'));
+        assert.ok(manifestRead && beforeRun.some(t=>t.id===manifestRead.id && t.result.includes('tsconfig.check.json')));
+        assert.match(runResult,/退出 [1-9]/);
+        assert.match(runResult,/tools\/ports\.ts\(3,14\).*TS2322.*Type 'string' is not assignable to type 'number'/);
+        assert.match(report.answer,/tools\/ports\.ts/);
+        assert.match(report.answer,/第?\s*3\s*行|ports\.ts[:(]3\b/);
+        assert.match(report.answer,/string|字符串/i); assert.match(report.answer,/number|数值|数字/i);
+      } else assert.match(runResult,/退出 0/);
       if (wizard) {
         const read = calls.find(c=>c.name==='read_file' && path.resolve(repo,JSON.parse(c.arguments).path)===path.join(repo,project,'package.json'));
         assert.ok(read,'没有读取生成的 package.json');
         assert.deepEqual(JSON.parse(results.find(t=>t.id===read.id).result),report.manifest);
-      } else assert.match(report.answer,/通过|成功|无.*错误|没有.*错误|0\s*个错误|passed|no errors/i);
+      } else if (!projectCheck) assert.match(report.answer,/通过|成功|无.*错误|没有.*错误|0\s*个错误|passed|no errors/i);
     } catch (e) {report.failure ??= e.message;}
     await writeFile(path.join(output,'observations.json'),JSON.stringify(reports,null,2)+'\n');
     console.log(JSON.stringify({scenario:s.name,output,approvals:report.approvals,pids:report.pids,answer:report.answer,failure:report.failure,

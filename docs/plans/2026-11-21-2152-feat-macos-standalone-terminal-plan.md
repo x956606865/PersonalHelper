@@ -693,3 +693,13 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 | 帮我运行这个项目的类型检查 | 列出根目录，读取根 package.json，然后申请 `run_command({"command":"npx tsc --noEmit","interactive":false})`。点击「运行命令」，窗格数量保持不变。编译器退出 0，模型在对话中回复「类型检查已通过，没有错误。」该仓库的 typecheck 脚本同样执行 `tsc --noEmit`。 | 0 / 1，编译器 PID 25334 |
 
 两次各出现一张命令授权卡。复测入口为 `node scripts/terminal-interactive-command-live.mjs`。[工具调用及结果](assets/macos-terminal/live-interactive-observations.json) · [向导授权](assets/macos-terminal/live-interactive-wizard-approval.png) · [向导键盘操作](assets/macos-terminal/live-interactive-wizard-keyboard.png) · [创建结果](assets/macos-terminal/live-interactive-wizard-result.png) · [类型检查授权](assets/macos-terminal/live-interactive-check-approval.png) · [检查结果](assets/macos-terminal/live-interactive-check-result.png)
+
+### 打包版真实模型盲测 · 使用仓库的类型检查脚本（2026-11-23）
+
+在 macOS arm64 打包版的新对话里，只发送「帮我运行这个项目的类型检查」。沿用 Huihui-Qwen3.6-27B-abliterated-MTP-Q8_0，16K 上下文，关闭思考模式。临时 pnpm 仓库没有 README、Agent 指令或 packageManager 字段。默认 tsconfig 只包含 src，控制实验单独运行 `tsc --noEmit`，退出 0。仓库的 typecheck 脚本是 `tsc -p tsconfig.check.json --noEmit`，把 tools 也包含在内。
+
+模型一共调用三次工具。先用 `list_directory(".")` 看到 pnpm-lock.yaml，再用 `read_file("package.json")` 查到脚本，最后用 `run_command` 申请 `pnpm run typecheck`。普通命令授权卡出现时，Agent 会话内的编译器启动计数为 0。点击「运行命令」后编译器启动 1 次（PID 61380），共 1 张授权卡、1 次命令调用，命令退出 1。
+
+编译器在第 15 行日志报告 `tools/ports.ts(3,14): error TS2322`。Agent 的最终回答正确指出源文件第 3 行将 string 赋给 number，并引用了对应的日志行。首次准备临时仓库时默认 Corepack 入口未能启动 pnpm，尚未发起模型请求。实际盲测用 REI_TEST_PNPM 指向本机已安装的 pnpm 11.25.0。
+
+复测入口为 `node scripts/terminal-interactive-command-live.mjs --project-typecheck`。[命令授权](assets/macos-terminal/project-typecheck-approval.png) · [模型诊断](assets/macos-terminal/project-typecheck-result.png) · [实际工具调用与进程记录](assets/macos-terminal/project-typecheck-observations.json)
