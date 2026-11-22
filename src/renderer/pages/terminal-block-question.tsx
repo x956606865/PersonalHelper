@@ -17,8 +17,8 @@ export type TerminalAiTarget = {
   remember: (selection: ChatSelection) => void;
 } & ({kind:'block'; block:AiBlock} | {kind:'draft'; cwd:string});
 
-function TerminalAnswer({turn, streaming, editable, target, close}: {
-  turn: ChatTurn; streaming: boolean; editable: boolean; target: TerminalAiTarget; close: () => void;
+function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, close}: {
+  turn: ChatTurn; streaming: boolean; waitingForApproval: boolean; editable: boolean; target: TerminalAiTarget; close: () => void;
 }) {
   const blocks = useMemo(() => turn.complete ? commandBlocks(turn.answer) : undefined, [turn.complete, turn.answer]);
   const renderCodeBlock = useCallback((language: string, source: string) => {
@@ -35,7 +35,7 @@ function TerminalAnswer({turn, streaming, editable, target, close}: {
       </div>
     </div>)}</div>;
   }, [blocks, editable, target, close]);
-  return <ChatTurnMessage turn={turn} streaming={streaming} renderCodeBlock={renderCodeBlock}/>;
+  return <ChatTurnMessage turn={turn} streaming={streaming} waitingForApproval={waitingForApproval} renderCodeBlock={renderCodeBlock}/>;
 }
 
 export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; close: () => void }) {
@@ -46,7 +46,7 @@ export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; 
   const { turns } = conversation;
   const [question, setQuestion] = useState(turns.length || drafting ? '' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
-  const {respond, streamingTurn} = useChatConversation(conversation);
+  const {respond, streamingTurn, approval, answerApproval} = useChatConversation(conversation);
   const questionField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (phase === 'done' || phase === 'question') questionField.current?.focus({preventScroll:true});
@@ -75,10 +75,11 @@ export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; 
       setPhase('loading');
       const options = {model, effort:effort || undefined, question:question.trim(), clientId:service || undefined};
       const trustedCwd = reply.directory.cwd;
-      await respond(options.question, history => drafting
+      const completed = await respond(options.question, history => drafting
         ? {kind:'draftCommand', ...options, cwd:trustedCwd, history}
         : {kind:'askBlock', ...options, block:{...target.block, cwd:trustedCwd}, history});
       if (!sending.current) return;
+      if (!completed) { setPhase('question'); return; }
       setQuestion(''); setPhase('done');
     } catch (e) {
       if (sending.current) {
@@ -117,8 +118,16 @@ export function TerminalAiDialog({ target, close }: { target: TerminalAiTarget; 
       {directory?.trusted && rules}
       {!replying && <><p>AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
-        editable={editable} target={target} close={close}/>)}
+        waitingForApproval={!!approval && streamingTurn === turn} editable={editable} target={target} close={close}/>)}
     </ChatTranscript>
+    {approval && <section className="chat-search-approval" aria-label="搜索授权" key={approval.ticket}>
+      <h3><Icon name="search" size={16}/>允许将项目内容发给 {approval.provider} 搜索？</h3>
+      <code dir="auto">{approval.query}</code>
+      <div>
+        <button autoFocus type="button" className="btn btn-secondary" onClick={() => void answerApproval(false).catch(e => setError(chatErrorText(e)))}>跳过搜索</button>
+        <button type="button" className="btn btn-primary" onClick={() => void answerApproval(true).catch(e => setError(chatErrorText(e)))}>允许这一次</button>
+      </div>
+    </section>}
     {replying && editable && <div className="block-ai-content block-ai-followup">
       <details className="block-ai-settings" open={catalogError ? true : undefined}>
         <summary>{catalog.summary}</summary>

@@ -9,11 +9,20 @@ export interface ChatAccount {
 export const reasoningEfforts = ['none','minimal','low','medium','high','xhigh','max','ultra'] as const;
 export type ReasoningEffort = typeof reasoningEfforts[number];
 export interface AiModelChoice { id: string; efforts: ReasoningEffort[] }
+export const searchProviders = ['Tavily', 'DeepSeek'] as const;
+export type SearchProvider = typeof searchProviders[number];
+export interface WebSearchRecord {
+  provider: SearchProvider;
+  query: string;
+  sources: {title: string; url: string}[];
+  error?: string;
+}
 
 export interface AiSettings {
   accounts: ChatAccount[];
   activeClientId?: string;
   provider?: { baseUrl: string; hasKey: boolean };
+  searchProvider?: SearchProvider;
 }
 
 export interface BlockDirectory { cwd: string; trusted: boolean; rules: string[] }
@@ -36,6 +45,9 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('signIn'), clientId: clientId.optional() }),
   z.object({ kind: z.enum(['signOut', 'testChat']), clientId }),
   z.object({ kind: z.literal('saveProvider'), baseUrl: z.string(), key: z.string() }),
+  z.object({ kind: z.literal('saveSearch'), provider: z.enum(searchProviders), key: z.string().trim().min(1) }),
+  z.object({ kind: z.literal('disableSearch') }),
+  z.object({ kind: z.literal('answerSearchApproval'), ticket: z.uuid(), allow: z.boolean() }),
 ]);
 export type AiAction = z.infer<typeof aiActionSchema>;
 
@@ -46,9 +58,11 @@ export interface AiReply {
   models?: string[];
   modelChoices?: AiModelChoice[];
   accessedPaths?: string[];
+  searches?: WebSearchRecord[];
   directory?: BlockDirectory;
 }
-export interface AiDelta { requestId: string; text: string }
+export interface SearchApproval { ticket: string; provider: SearchProvider; query: string }
+export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: SearchApproval };
 export interface AiClient {
   request(action: AiAction): Promise<AiReply>;
   onText(listener: (delta: AiDelta) => void): () => void;

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { safeStorage, shell } from 'electron';
 import { z } from 'zod';
-import { reasoningEfforts, type AiModelChoice } from '../contracts/ai';
+import { reasoningEfforts, searchProviders, type AiModelChoice } from '../contracts/ai';
+import type { ConfirmSearch } from './ai-web-search';
 import type { AiAction, AiReply, AiSettings, AiDelta } from '../contracts/ai';
 import { requestHttp, resource, renew, revoke, sessionSchema, signIn, type Session } from './chatgpt-auth';
 import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-block-context';
@@ -14,10 +16,21 @@ const accountSchema = z.object({
 });
 const settingsSchema = z.object({
   trustedDirectories: z.array(z.string()).optional(),
+  search: z.object({provider:z.enum(searchProviders), credentials:z.string()}).optional(),
   hostId: z.string(), accounts: z.array(accountSchema), activeClientId: z.string().optional(),
   provider: z.object({ baseUrl: z.string(), credentials: z.string().optional() }).optional(),
 });
 type Stored = z.infer<typeof settingsSchema>;
+
+// Older versions kept safeStorage ciphertext in ai-settings.json. An untouched
+// key can stay sealed while the other provider is changed or removed.
+const keyFields = {key:z.string().optional(), credentials:z.string().optional()};
+const manualSchema = z.object({
+  provider:z.object({baseUrl:z.string(), ...keyFields}).optional(),
+  search:z.object({provider:z.enum(searchProviders), ...keyFields}).optional(),
+});
+type Manual = z.infer<typeof manualSchema>;
+type State = {data:Stored; manual:Manual};
 
 function encrypt(value: string) {
   if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'))
@@ -26,10 +39,10 @@ function encrypt(value: string) {
 }
 function decrypt(value: string) { return safeStorage.decryptString(Buffer.from(value, 'base64')); }
 
-function summary(data: Stored): AiSettings {
-  return { activeClientId: data.activeClientId, accounts: data.accounts.map((a, index) => ({
+function summary({data,manual}: State): AiSettings {
+  return { searchProvider:manual.search?.provider, activeClientId: data.activeClientId, accounts: data.accounts.map((a, index) => ({
     clientId: a.clientId, label: (a.email ?? 'ChatGPT 账号') + ' · ' + (index + 1), connected: Boolean(a.credentials),
-  })), provider: data.provider && { baseUrl: data.provider.baseUrl, hasKey: Boolean(data.provider.credentials) } };
+  })), provider: manual.provider && { baseUrl: manual.provider.baseUrl, hasKey: Boolean(manual.provider.key || manual.provider.credentials) } };
 }
 
 function endpoint(input: string) {
@@ -63,18 +76,74 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
 
 export class AiSettingsHost {
   private busy = false;
+  private approval?: {ticket: string; finish: (allow: boolean) => void};
+
+  private confirmSearch(requestId: string, notify: (delta: AiDelta) => void): ConfirmSearch {
+    return (provider, query, signal) => new Promise(resolve => {
+      signal.throwIfAborted();
+      const ticket = randomUUID();
+      const finish = (allow: boolean) => {
+        signal.removeEventListener('abort', cancel);
+        this.approval = undefined;
+        resolve(allow);
+      };
+      const cancel = () => finish(false);
+      this.approval = {ticket, finish};
+      signal.addEventListener('abort', cancel, {once:true});
+      notify({requestId, approval:{ticket, provider, query}});
+    });
+  }
+
   private login?: AbortController;
   private sample?: { id: string; controller: AbortController };
-  constructor(private readonly file: string) {}
+  constructor(private readonly file: string, private readonly manualFile: string) {}
 
-  private async load(): Promise<Stored> {
+  private async loadSettings(): Promise<Stored> {
     try { return settingsSchema.parse(JSON.parse(await readFile(this.file, 'utf8'))); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { hostId: 'urn:uuid:' + randomUUID(), accounts: [] };
       throw new Error('无法读取 AI 服务配置。');
     }
   }
+  private async load(): Promise<State> {
+    const data = await this.loadSettings();
+    try {
+      const manual = manualSchema.parse(JSON.parse(await readFile(this.manualFile, 'utf8')));
+      return {data,manual};
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取本地 AI 凭据文件。');
+      return {data,manual:{provider:data.provider, search:data.search}};
+    }
+  }
+
+  private async saveManual({data,manual}: State) {
+    await mkdir(path.dirname(this.manualFile), {recursive:true, mode:0o700});
+    await writeJsonFile(this.manualFile, manual);
+    // Only retire the old settings after the replacement file is in place.
+    if (data.provider || data.search) {
+      delete data.provider;
+      delete data.search;
+      await writeJsonFile(this.file, data);
+    }
+  }
+
+  private async manualKey(state: State, entry: {key?:string; credentials?:string}) {
+    if (!entry.credentials) return entry.key;
+    let key: string;
+    try { key = decrypt(entry.credentials); }
+    catch { throw new Error('无法解锁旧版 API 密钥，请在 AI 服务设置中重新填写。'); }
+    entry.key = key;
+    delete entry.credentials;
+    await this.saveManual(state);
+    return key;
+  }
+
   async request(action: AiAction, onText: (delta: AiDelta) => void): Promise<AiReply> {
+    if (action.kind === 'answerSearchApproval') {
+      if (this.approval?.ticket !== action.ticket) throw new Error('本次搜索授权已结束。');
+      this.approval.finish(action.allow);
+      return {settings:summary(await this.load())};
+    }
     if (action.kind === 'cancelSample' || action.kind === 'cancelGeneration') {
       if (this.sample?.id === action.requestId) this.sample.controller.abort();
       return { settings: summary(await this.load()) };
@@ -90,7 +159,8 @@ export class AiSettingsHost {
     const controller = generating ? new AbortController() : undefined;
     if (generating && controller) this.sample = { id: action.requestId, controller };
     try {
-      const data = await this.load();
+      const state = await this.load();
+      const {data,manual} = state;
       const account = 'clientId' in action ? data.accounts.find(a => a.clientId === action.clientId) : undefined;
       let message: string | undefined;
       let firstSignIn = false;
@@ -104,7 +174,7 @@ export class AiSettingsHost {
             await writeJsonFile(this.file, data);
             directory.trusted = true;
           }
-          return { settings: summary(data), directory };
+          return { settings: summary(state), directory };
         }
         case 'signIn': {
           if (action.clientId && !account) throw new Error('找不到已保存的账号。');
@@ -155,42 +225,56 @@ export class AiSettingsHost {
             base = resource;
             key = current.access;
           } else {
-            if (!data.provider) throw new Error('请先保存服务商。');
-            base = data.provider.baseUrl;
-            key = data.provider.credentials ? decrypt(data.provider.credentials) : undefined;
+            if (!manual.provider) throw new Error('请先保存服务商。');
+            base = manual.provider.baseUrl;
+            key = await this.manualKey(state, manual.provider);
           }
-          if (!generating) return { settings: summary(data), ...await testModels(base, key, chat) };
-          const signal = AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]);
-          let accessedPaths: string[] | undefined;
+          if (!generating) return { settings: summary(state), ...await testModels(base, key, chat) };
+          const signal = action.kind === 'generateSample' ? AbortSignal.any([controller!.signal, AbortSignal.timeout(90000)]) : controller!.signal;
+          let evidence: Pick<AiReply, 'accessedPaths' | 'searches'> = {};
           try {
             const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
-            accessedPaths = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort);
+            const saved = manual.search;
+            const search = saved && prompt && {provider:saved.provider, key:async () => {
+              const value = await this.manualKey(state,saved);
+              if (!value) throw new Error('请在 AI 服务设置中填写搜索密钥。');
+              return value;
+            }, confirm:this.confirmSearch(action.requestId,onText)};
+            evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, action.kind === 'generateSample' ? undefined : action.effort, search);
             message = '生成完成。';
           } catch (error) {
             if (controller!.signal.aborted) message = '已停止生成。';
             else if (signal.aborted) throw new Error('生成超时，请重试。');
             else throw error;
           }
-          return { settings: summary(data), message, accessedPaths };
+          return { settings: summary(state), message, ...evidence };
         }
+        case 'saveSearch':
+          manual.search = {provider:action.provider, key:action.key};
+          message = '已启用 ' + action.provider + ' 搜索。';
+          break;
+        case 'disableSearch':
+          delete manual.search;
+          message = '已关闭联网搜索。';
+          break;
         case 'saveProvider': {
           const baseUrl = endpoint(action.baseUrl);
           const key = action.key.trim();
-          const credentials = key ? encrypt(key) : data.provider?.baseUrl === baseUrl ? data.provider.credentials : undefined;
-          data.provider = { baseUrl, credentials };
+          if (key || manual.provider?.baseUrl !== baseUrl) manual.provider = {baseUrl, key:key || undefined};
           message = '已保存服务商。';
           break;
         }
         case 'removeProvider':
-          delete data.provider;
+          delete manual.provider;
           message = '已移除服务商。';
           break;
         default: throw new Error('未知 AI 设置操作。');
       }
-      await writeJsonFile(this.file, data);
-      return { settings: summary(data), message, firstSignIn };
+      if (['saveSearch','disableSearch','saveProvider','removeProvider'].includes(action.kind)) await this.saveManual(state);
+      else await writeJsonFile(this.file, data);
+      return { settings: summary(state), message, firstSignIn };
     } finally {
       this.busy = false;
       this.sample = undefined;

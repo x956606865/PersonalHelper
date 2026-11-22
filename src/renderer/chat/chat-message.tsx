@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import type { ChatTurn } from './conversation';
+import { api } from '../lib/bridge';
 import './chat.css';
 import { Streamdown, type Components } from 'streamdown';
 
@@ -37,14 +38,25 @@ export function ChatMessage({text, complete, renderCodeBlock}: {text: string; co
   </div>;
 }
 
-export function ChatTurnMessage({turn, streaming, renderCodeBlock}: {
-  turn: ChatTurn; streaming: boolean; renderCodeBlock?: RenderCodeBlock;
+export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCodeBlock}: {
+  turn: ChatTurn; streaming: boolean; waitingForApproval?: boolean; renderCodeBlock?: RenderCodeBlock;
 }) {
+  const searches = turn.searches?.map((search,i) => <details key={i} className="chat-search">
+      <summary>{search.provider} · {search.query}</summary>
+      {search.error ? <p>{search.error}</p> : search.sources.length ? <ul>{search.sources.map((source,j) =>
+        <li key={j}><a href={source.url} title={source.url} onClick={event => {
+          event.preventDefault(); void api.taskNotes.openLink({url:source.url});
+        }}>{source.title}</a> <small>{new URL(source.url).hostname}</small></li>)}</ul> : <p>未找到结果</p>}
+    </details>);
   return <section className="chat-turn">
     <p className="chat-user">{turn.question}</p>
     {turn.answer && <ChatMessage text={turn.answer} complete={turn.complete} renderCodeBlock={renderCodeBlock}/>}
     {turn.accessedPaths && turn.accessedPaths.length > 0 && <details><summary>已查阅的项目路径（{turn.accessedPaths.length}）</summary>
       {turn.accessedPaths.map(file => <code key={file}>{file}</code>)}</details>}
-    {!turn.complete && <small role="status">{streaming ? '正在获取回答…' : '回答已中断'}</small>}
+    {turn.searches && turn.searches.length > 1 ? <details className="chat-search-group">
+      <summary>联网搜索（{turn.searches.length} 次）</summary>{searches}
+    </details> : searches}
+    {turn.error ? <small role="alert">{turn.error}</small>
+      : !turn.complete && !waitingForApproval && <small role="status">{streaming ? '正在获取回答…' : '回答已中断'}</small>}
   </section>;
 }

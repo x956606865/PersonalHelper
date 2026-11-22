@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import chatgptLogo from '../assets/chatgpt-logo-white.svg';
-import type { AiAction, AiSettings } from '../../contracts/ai';
+import {searchProviders, type AiAction, type AiSettings, type SearchProvider} from '../../contracts/ai';
 import { ChatMessage } from '../chat/chat-message';
 import { useChatGeneration, type ChatRequest } from '../chat/use-chat-generation';
 import { api } from '../lib/bridge';
@@ -15,8 +15,10 @@ export function AiConnections() {
   const [selected, setSelected] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [key, setKey] = useState('');
+  const [searchProvider, setSearchProvider] = useState<SearchProvider>('Tavily');
+  const [searchKey, setSearchKey] = useState('');
   const [busy, setBusy] = useState<AiAction['kind']>();
-  const [feedback, setFeedback] = useState<{ area: 'chat' | 'provider'; message: string; error?: boolean }>();
+  const [feedback, setFeedback] = useState<{ area: 'chat' | 'provider' | 'search'; message: string; error?: boolean }>();
   const [loadError, setLoadError] = useState('');
   const [welcome, setWelcome] = useState(false);
   const pendingLogin = useRef(false);
@@ -32,6 +34,7 @@ export function AiConnections() {
       setSettings(value);
       setSelected(value.activeClientId ?? value.accounts[0]?.clientId ?? '');
       setBaseUrl(value.provider?.baseUrl ?? '');
+      setSearchProvider(value.searchProvider ?? 'Tavily');
     }, error => { if (mounted) setLoadError(failure(error)); });
     return () => {
       mounted = false;
@@ -39,7 +42,7 @@ export function AiConnections() {
     };
   }, []);
 
-  async function run(action: Exclude<AiAction, {kind:'generateSample'}> | Extract<ChatRequest, {kind:'generateSample'}>, area: 'chat' | 'provider') {
+  async function run(action: Exclude<AiAction, {kind:'generateSample'}> | Extract<ChatRequest, {kind:'generateSample'}>, area: 'chat' | 'provider' | 'search') {
     if (action.kind !== 'generateSample') setProbe(undefined);
     setAnswer('');
     setBusy(action.kind);
@@ -50,11 +53,12 @@ export function AiConnections() {
         ? await generate(action, delta => setAnswer(text => text + delta))
         : await api.ai.request(action);
       setSettings(reply.settings);
-      if (reply.models?.length) {
+      if (reply.models?.length && area !== 'search') {
         setProbe({ area, models: reply.models });
         setModel(reply.models[0]!);
       }
       if (action.kind === 'signIn') setSelected(reply.settings.activeClientId ?? '');
+      if (area === 'search') setSearchKey('');
       if (action.kind === 'saveProvider' || action.kind === 'removeProvider') {
         setBaseUrl(reply.settings.provider?.baseUrl ?? '');
         setKey('');
@@ -70,7 +74,7 @@ export function AiConnections() {
   const account = settings.accounts.find(a => a.clientId === selected);
   const dirty = baseUrl.trim() !== (settings.provider?.baseUrl ?? '') || Boolean(key);
   const hasSavedKey = settings.provider?.hasKey && settings.provider.baseUrl === baseUrl.trim();
-  const result = (area: 'chat' | 'provider') => feedback?.area === area &&
+  const result = (area: 'chat' | 'provider' | 'search') => feedback?.area === area &&
     <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'danger-text' : 'success-text'}>{feedback.message}</p>;
   const generation = (area: 'chat' | 'provider') => probe?.area === area && <div className="ai-block ai-generation">
     <label>测试模型<select className="input" disabled={!!busy} value={model} onChange={e => { setModel(e.target.value); setAnswer(''); setFeedback(undefined); }}>
@@ -125,6 +129,25 @@ export function AiConnections() {
       </div>
       {!dirty && generation('provider')}
       {result('provider')}
+    </section>
+    <section className="ai-block">
+      <h3>联网搜索</h3>
+      <label>搜索服务<select className="input" value={searchProvider} disabled={!!busy}
+        onChange={event => {setSearchProvider(event.target.value as SearchProvider); setSearchKey(''); setFeedback(undefined);}}>
+        {searchProviders.map(provider => <option key={provider}>{provider}</option>)}
+      </select></label>
+      <label>搜索密钥<input className="input" type="password" autoComplete="new-password" value={searchKey} disabled={!!busy}
+        placeholder={settings.searchProvider === searchProvider ? '已保存，可输入新密钥' : searchProvider + ' API Key'}
+        onChange={event => setSearchKey(event.target.value)}/></label>
+      <div className="ai-actions">
+        <button className="btn btn-primary" disabled={!!busy || !searchKey.trim()}
+          onClick={() => void run({kind:'saveSearch', provider:searchProvider, key:searchKey}, 'search')}>
+          {settings.searchProvider === searchProvider ? '更新密钥' : '启用搜索'}
+        </button>
+        {settings.searchProvider && <button className="btn btn-ghost" disabled={!!busy}
+          onClick={() => void run({kind:'disableSearch'}, 'search')}>关闭 {settings.searchProvider} 搜索</button>}
+      </div>
+      {result('search')}
     </section>
     {welcome && <Dialog title="已连接 ChatGPT 套餐" onClose={() => setWelcome(false)} footer={
       <button className="btn btn-primary" onClick={() => setWelcome(false)}>知道了</button>}>

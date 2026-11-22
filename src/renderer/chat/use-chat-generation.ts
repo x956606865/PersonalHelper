@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import type { AiAction } from '../../contracts/ai';
+import { useEffect, useRef, useState } from 'react';
+import type { AiAction, SearchApproval } from '../../contracts/ai';
 import { api } from '../lib/bridge';
 
 type GenerationAction = Exclude<Extract<AiAction, {requestId: string}>, {kind: 'cancelSample' | 'cancelGeneration'}>;
@@ -9,6 +9,13 @@ export type ChatRequest = WithoutId<GenerationAction>;
 // A mounted consumer owns its active request, its deltas and its cancellation.
 export function useChatGeneration() {
   const active = useRef<{id: string; unsubscribe: () => void}>(undefined);
+  const [approval, setApproval] = useState<SearchApproval>();
+  async function answerApproval(allow: boolean) {
+    if (!approval) return;
+    const {ticket} = approval;
+    await api.ai.request({kind:'answerSearchApproval', ticket, allow});
+    setApproval(current => current?.ticket === ticket ? undefined : current);
+  }
   function stop() {
     if (active.current) void api.ai.request({kind:'cancelGeneration', requestId:active.current.id}).catch(() => {});
   }
@@ -21,7 +28,11 @@ export function useChatGeneration() {
   async function generate(action: ChatRequest, receive: (text: string) => void) {
     if (active.current) throw new Error('正在生成回答。');
     const id = crypto.randomUUID();
-    const unsubscribe = api.ai.onText(delta => { if (delta.requestId === id) receive(delta.text); });
+    const unsubscribe = api.ai.onText(delta => {
+      if (delta.requestId !== id) return;
+      if ('approval' in delta) setApproval(delta.approval);
+      else receive(delta.text);
+    });
     active.current = {id, unsubscribe};
     try {
       const reply = await api.ai.request({...action, requestId:id});
@@ -31,8 +42,9 @@ export function useChatGeneration() {
       if (active.current?.id === id) {
         unsubscribe();
         active.current = undefined;
+        setApproval(undefined);
       }
     }
   }
-  return {generate, stop};
+  return {generate, stop, approval, answerApproval};
 }

@@ -2,7 +2,8 @@ import { stream as responses } from '@earendil-works/pi-ai/api/openai-responses'
 import { stream as completions } from '@earendil-works/pi-ai/api/openai-completions';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import type { Message, Model } from '@earendil-works/pi-ai';
-import type { AiTurn, ReasoningEffort } from '../contracts/ai';
+import type { AiTurn, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
+import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { projectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
 
@@ -10,7 +11,7 @@ import { net } from 'electron';
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string} = {text: sample}, effort?: ReasoningEffort) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -40,12 +41,14 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const onPayload = effort ? (payload: unknown) => ({ ...(payload as Record<string, unknown>),
     ...(chat ? { reasoning: { effort } } : { reasoning_effort: effort }),
   }) : undefined;
-  const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.systemPrompt ? 1600 : 512, cacheRetention: 'none' as const };
+  const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.toolDirectory ? undefined : 512, cacheRetention: 'none' as const };
   const accessed = new Set<string>();
-  let calls = 0;
+  const searches: WebSearchRecord[] = [];
+  const tools = prompt.toolDirectory ? (search ? [...projectTools, webSearchTool] : projectTools) : undefined;
+  const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
-    const context = normalizeContext({systemPrompt:prompt.systemPrompt, messages, tools:prompt.toolDirectory ? projectTools : undefined});
+    const context = normalizeContext({systemPrompt:prompt.systemPrompt, messages, tools});
     let finished: Extract<Message, {role:'assistant'}> | undefined;
     const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
       : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
@@ -60,19 +63,26 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
       if (event.type === 'done') finished = event.message;
       if (event.type === 'text_delta' && event.delta) { hasText = true; onText(event.delta); }
     }
+    if (finished?.stopReason === 'length') throw new Error('模型服务已达到输出上限，已保留收到的内容。');
     const requests = finished?.content.filter(block => block.type === 'toolCall') ?? [];
     if (!requests.length) {
       if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
-      return [...accessed];
+      return {accessedPaths:[...accessed], searches};
     }
     if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
     messages.push(finished);
     for (const call of requests) {
       signal.throwIfAborted();
-      if (++calls > 12) throw new Error('项目查询次数已达上限，请缩小描述范围后重试。');
+      if (search && call.name === webSearchTool.name) {
+        messages.push(await runWebSearch(search, call, signal, searches, projectContext));
+        continue;
+      }
       const result = await runProjectTool(prompt.toolDirectory,call,signal);
       messages.push(result);
-      if (!result.isError) accessed.add(String(call.arguments.path));
+      if (!result.isError) {
+        accessed.add(String(call.arguments.path));
+        for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
+      }
     }
   }
 }

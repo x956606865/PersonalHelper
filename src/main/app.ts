@@ -847,14 +847,27 @@ if (!app.requestSingleInstanceLock()) {
         web.start();
       } catch (error) { console.error('LAN web initialization failed:',error); }
     }
-    const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'));
+    const credentialDirectory = app.isPackaged || directoryArgument ? userData : path.join(app.getPath('appData'), 'reiPanel', 'development');
+    const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'), path.join(credentialDirectory, 'ai-credentials.json'));
     ipcMain.handle('ai:settings', (event, ...args: unknown[]) => {
-      if (!mainWindows().includes(verifySender(event, args, 1))) throw new Error('AI 设置仅可在主窗口使用。');
+      const owner = verifySender(event, args, 1);
+      if (!mainWindows().includes(owner)) throw new Error('AI 设置仅可在主窗口使用。');
       const action = aiActionSchema.safeParse(args[0]);
       if (!action.success) throw new Error('无效的 AI 设置操作。');
       const sender = event.sender;
-      return aiSettings.request(action.data, delta => {
+      const request = action.data;
+      const deliver = (delta: import('../contracts/ai').AiDelta) => {
         if (!sender.isDestroyed()) sender.send('ai:sample-text', delta);
+      };
+      if (request.kind !== 'askBlock' && request.kind !== 'draftCommand') return aiSettings.request(request, deliver);
+      const cancel = () => { void aiSettings.request({kind:'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
+      sender.once('destroyed', cancel);
+      sender.once('render-process-gone', cancel);
+      sender.once('did-navigate', cancel);
+      return aiSettings.request(request, deliver).finally(() => {
+        sender.off('destroyed', cancel);
+        sender.off('render-process-gone', cancel);
+        sender.off('did-navigate', cancel);
       });
     });
     ipcMain.handle(lanWebChannel, (event, ...args: unknown[]) => {
