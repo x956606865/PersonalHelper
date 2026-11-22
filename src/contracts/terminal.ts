@@ -33,6 +33,7 @@ export interface TerminalClient {
   pathForFile(file: File): string;
   focusWindow(): Promise<void>;
   openWebLink(url: string): Promise<void>;
+  createForApproval(ticket:string,id:string,cols:number,rows:number):Promise<void>;
   create(id: string, cols: number, rows: number, directoryFrom?: string, cwd?: string): Promise<void>;
   getWorkspace(): Promise<TerminalWorkspace | null>;
   setWorkspace(workspace: TerminalWorkspace | null): Promise<void>;

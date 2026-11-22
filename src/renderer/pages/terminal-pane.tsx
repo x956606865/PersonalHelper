@@ -47,7 +47,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
-  const { id, directoryFrom, cwd } = pane;
+  const { id, directoryFrom, cwd, approvalTicket } = pane;
   const onCompleted = useRef(completed);
   useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -66,7 +66,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   const [alternate, setAlternate] = useState(false);
   const prompt = blocks.current?.prompt;
   const starting = !!blocks.current?.starting;
-  const docked = !alternate && (pane.state === 'starting' || pane.state === 'running') &&
+  const docked = !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
     (starting || (!!prompt?.lastLine && inlinePrompt !== prompt.marker.id));
   useLayoutEffect(() => {
     const draft = contextDraft.current, field = editor.current;
@@ -167,7 +167,9 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     // Register output before spawn so even a one-shot shell's first and last chunks reach the screen.
     const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
     const initialCols = term.cols, initialRows = term.rows;
-    void client.create(id, initialCols, initialRows, directoryFrom, cwd).then(() => {
+    const creation = approvalTicket ? client.createForApproval(approvalTicket, id, initialCols, initialRows)
+      : client.create(id, initialCols, initialRows, directoryFrom, cwd);
+    void creation.then(() => {
       if (disposed || exited) return;
       live = true;
       update(id, { state: 'running' });
@@ -201,7 +203,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       history.dispose();
       term.dispose();
     };
-  }, [id, directoryFrom, cwd, update, toast]);
+  }, [id, directoryFrom, cwd, approvalTicket, update, toast]);
 
   useLayoutEffect(() => {
     const term = emulator.current;
@@ -340,7 +342,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
         }}
         ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'} branch={prompt?.branch}
         fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
-      normal={!alternate} enabled={active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
+      normal={!alternate && !approvalTicket} enabled={!approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
         <span className="block-search-context" title={block.command}>{block.command}</span>
         <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"

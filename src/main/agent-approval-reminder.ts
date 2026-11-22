@@ -19,6 +19,10 @@ export class AgentApprovalReminder {
     this.pending = {window,approval,viewing:false,notified:false};
   }
 
+  owns(window:BrowserWindow,ticket:string) {
+    return this.pending?.window === window && this.pending.approval.ticket === ticket;
+  }
+
   end(ticket:string) {
     if (this.pending?.approval.ticket !== ticket) return;
     const previous = this.pending;

@@ -6,6 +6,7 @@ export interface Pane {
   title: string;
   message: string;
   directoryFrom?: string;
+  approvalTicket?: string;
   cwd?: string;
 }
 export interface Split {

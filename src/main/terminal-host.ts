@@ -3,7 +3,8 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import type { IPty } from 'node-pty';
 import type { TerminalEvent } from '../contracts/terminal';
-import { shellEnvironment } from './service-shell';
+import type { PaneCommandExit } from '../contracts/ai';
+import { readLoginEnvironment, shellEnvironment } from './service-shell';
 
 type TerminalProcess = Pick<IPty, 'pid' | 'onData' | 'onExit' | 'write' | 'resize' | 'kill'>;
 export type SpawnTerminal = (cols: number, rows: number, cwd: string) => TerminalProcess;
@@ -48,7 +49,8 @@ function validateSize(cols: number, rows: number): void {
 interface Session {
   owner: number;
   process: TerminalProcess;
-  exited: Promise<void>;
+  exited: Promise<PaneCommandExit>;
+  interruptKey:boolean;
   stopping?: Promise<void>;
 }
 
@@ -60,9 +62,7 @@ export class TerminalHost {
     private readonly spawn: SpawnTerminal = startShell) {}
 
   create(owner: number, id: string, cols: number, rows: number, directoryFrom?: string, restoredCwd?: string): void {
-    if (this.quitting) throw new Error('应用正在退出。');
-    if (typeof id !== 'string' || !id.length || id.length > 128 || this.sessions.has(id)) throw new Error('终端标识无效。');
-    validateSize(cols, rows);
+    this.validateNew(id,cols,rows);
     let cwd = homedir();
     if (directoryFrom !== undefined) {
       const source = this.owned(owner, directoryFrom);
@@ -74,24 +74,50 @@ export class TerminalHost {
         if (statSync(restoredCwd).isDirectory()) cwd = restoredCwd;
       } catch { /* A moved or unavailable directory reopens at home. */ }
     }
-    const terminal = this.spawn(cols, rows, cwd);
-    let resolveExit!: () => void;
-    const exited = new Promise<void>(resolve => { resolveExit = resolve; });
-    this.sessions.set(id, { owner, process: terminal, exited });
+    this.track(owner,id,this.spawn(cols,rows,cwd));
+  }
+
+  private validateNew(id:string,cols:number,rows:number) {
+    if (this.quitting) throw new Error('应用正在退出。');
+    if (typeof id !== 'string' || !id.length || id.length > 128 || this.sessions.has(id)) throw new Error('终端标识无效。');
+    validateSize(cols, rows);
+  }
+
+  async createCommand(owner:number,id:string,cols:number,rows:number,cwd:string,command:string,signal:AbortSignal) {
+    const shell = userInfo().shell || '/bin/zsh';
+    const env = terminalEnvironment(await readLoginEnvironment(shell,process.env),shell);
+    signal.throwIfAborted();
+    this.validateNew(id,cols,rows);
+    const pty = require('node-pty') as typeof import('node-pty');
+    const child = pty.spawn(shell,['-c',command],{cols,rows,cwd,env,name:'xterm-256color'});
+    const session = this.track(owner,id,child);
+    const stop = () => { void this.stop(session); };
+    signal.addEventListener('abort',stop,{once:true});
+    return {exited:session.exited.finally(() => signal.removeEventListener('abort',stop))};
+  }
+
+  private track(owner:number,id:string,terminal:TerminalProcess):Session {
+    let resolveExit!: (result:PaneCommandExit) => void;
+    const exited = new Promise<PaneCommandExit>(resolve => { resolveExit = resolve; });
+    const session:Session = {owner,process:terminal,exited,interruptKey:false};
+    this.sessions.set(id,session);
     const output = terminal.onData(data => this.send(owner, { id, type: 'data', data }));
     const exit = terminal.onExit(({ exitCode, signal }) => {
       this.sessions.delete(id);
       output.dispose();
       exit.dispose();
-      resolveExit();
-      this.send(owner, { id, type: 'exit', code: signal ? 128 + signal : exitCode });
+      const code = signal ? 128 + signal : exitCode;
+      resolveExit({code,closed:!!session.stopping,interruptKey:session.interruptKey});
+      this.send(owner, { id, type: 'exit', code });
     });
+    return session;
   }
 
   write(owner: number, id: string, data: string, binary = false): void {
     if (typeof data !== 'string') throw new Error('终端输入无效。');
     const session = this.owned(owner, id);
     // xterm's legacy mouse protocol encodes coordinates as one byte per JS character.
+    if (!binary && data) session.interruptKey = data === '\x03';
     if (!session.stopping) session.process.write(binary ? Buffer.from(data, 'latin1') : data);
   }
 
@@ -138,7 +164,7 @@ export class TerminalHost {
     if (!session.stopping) {
       session.process.kill('SIGHUP');
       const timer = setTimeout(() => session.process.kill('SIGKILL'), 1500);
-      session.stopping = session.exited.finally(() => clearTimeout(timer));
+      session.stopping = session.exited.then(() => clearTimeout(timer));
     }
     return session.stopping;
   }

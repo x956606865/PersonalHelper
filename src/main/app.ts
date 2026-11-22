@@ -858,6 +858,12 @@ if (!app.requestSingleInstanceLock()) {
       reminder.visibility(owner,ticket,title,viewing);
     });
     const aiSettings = new AiSettingsHost(path.join(userData, 'ai-settings.json'), path.join(credentialDirectory, 'ai-credentials.json'),ticket => reminder.end(ticket));
+    ipcMain.handle('terminal:approved-pane',(event,...args:[string,string,number,number]) => {
+      const owner = verifySender(event,args,4);
+      const [ticket,id,cols,rows] = args;
+      if (!terminals || !mainWindows().includes(owner) || !reminder.owns(owner,ticket)) throw new Error('当前窗口没有这条命令的授权请求。');
+      return aiSettings.startApprovedPane(ticket,(cwd,command,signal) => terminals.createCommand(owner.id,id,cols,rows,cwd,command,signal));
+    });
     app.once('will-quit', () => aiSettings.commandOutputs.close());
     ipcMain.handle('ai:settings', (event, ...args: unknown[]) => {
       const owner = verifySender(event, args, 1);

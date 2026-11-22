@@ -34,6 +34,7 @@ export function useChatGeneration() {
     const unsubscribe = api.ai.onText(delta => {
       if (delta.requestId !== id) return;
       if ('approval' in delta) setApproval(delta.approval);
+      else if ('approvalEnded' in delta) setApproval(current => current?.ticket === delta.approvalEnded ? undefined : current);
       else if ('runningCommand' in delta) setRunningCommand(delta.runningCommand ?? undefined);
       else if ('repairStep' in delta) onStep?.(delta.repairStep);
       else receive(delta.text);

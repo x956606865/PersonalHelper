@@ -9,8 +9,8 @@ import type { ConfirmTool, OperationStep, RunningCommand } from '../contracts/ai
 import { processGroupAlive, readLoginEnvironment, resolveUserShell, signalProcessGroup, spawnShellCommand } from './service-shell';
 
 export const runCommandTool: Tool = {
-  name:'run_command', description:'请求在当前任务的工作目录中运行一条新的非交互 shell 命令。用户看到完整命令并同意后执行，返回退出状态和输出。每次调用只请求一个步骤。',
-  parameters:{type:'object',properties:{command:{type:'string'}},required:['command'],additionalProperties:false},
+  name:'run_command', description:'请求在当前任务的工作目录中运行一条 shell 命令。若命令运行期间需要用户操作（如安装向导、模板选择或输入名称），设置 interactive=true，让用户在新终端窗格操作。用户看到完整命令并同意后执行，返回退出状态和输出。每次调用只请求一个步骤。',
+  parameters:{type:'object',properties:{command:{type:'string'},interactive:{type:'boolean'}},required:['command'],additionalProperties:false},
 };
 
 export const repairTools: Tool[] = [
@@ -66,8 +66,18 @@ async function editFile(root: string, args: z.infer<typeof edit>, session: Comma
   return '已修改 ' + relative;
 }
 
-async function runCommand(root: string, command: string, rerun: boolean, session: CommandSession, signal: AbortSignal) {
-  const decision = await session.confirm({kind:'command',cwd:root,command,rerun},signal);
+async function runCommand(root: string, command: string, rerun: boolean, interactive:boolean, session: CommandSession, signal: AbortSignal) {
+  const decision = await session.confirm({kind:'command',cwd:root,command,rerun,interactive},signal);
+  if (typeof decision === 'object' && 'inPane' in decision) {
+    session.report('已在新窗格启动：' + command);
+    const exit = await decision.inPane;
+    signal.throwIfAborted();
+    const interrupted = exit.code === 130 || exit.interruptKey;
+    if (exit.closed || interrupted) session.declined = true;
+    const reason = exit.closed ? '用户关闭了窗格' : interrupted ? '用户中断（Ctrl+C）' : '交互式命令结束';
+    const summary = command + ' · ' + reason + ' · 退出 ' + exit.code;
+    return {ok:!exit.closed && !interrupted && exit.code === 0,summary,output:'',preview:'请根据退出状态和实际项目文件核对结果。'};
+  }
   if (typeof decision === 'object') {
     session.redirection = decision.instruction;
     throw new Error('已拒绝运行 ' + command + '。用户要求换个做法。');
@@ -138,7 +148,7 @@ export async function runApprovedTool(root: string, session: CommandSession, cal
       const rerun = call.name === 'rerun_command';
       const command = rerun ? session.originalCommand : call.arguments.command;
       if (typeof command !== 'string' || !command.trim() || command.includes('\0')) throw new Error('需要有效的 shell 命令。');
-      const outcome = await runCommand(root,command,rerun,session,signal);
+      const outcome = await runCommand(root,command,rerun,call.arguments.interactive === true,session,signal);
       record({summary:outcome.summary, output:outcome.output});
       return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.preview}]};
     }

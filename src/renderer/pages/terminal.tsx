@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
 import { Dialog, useToast } from '../components/ui';
@@ -223,11 +224,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }
     } catch (error) { toast('error', String(error)); }
   };
-  const splitPane = (axis: SplitAxis) => {
-    if (!activeTab) return;
-    const pane = newPane(directorySource);
+  const splitPane = (axis: SplitAxis, tab = activeTab, source = tab?.focused, pane = newPane(directorySource)) => {
+    if (!tab || !source) return;
     const splitId = crypto.randomUUID();
-    editTab(activeTab.id, tab => ({ ...tab, maximized: false, focused: pane.id, layout: replaceNode(tab.layout, tab.focused, first => ({
+    editTab(tab.id, tab => ({ ...tab, maximized: false, focused: pane.id, layout: replaceNode(tab.layout, source, first => ({
       kind: 'split', id: splitId, axis, ratio: 0.5, first, second: pane,
     }))! }));
     setSearchPane(null);
@@ -427,7 +427,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
     {asking && <TerminalAiDialog visible={visible && !agentCollapsed} target={asking} close={closeQuestion}
-      collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
+      openCommandPane={(ticket, cwd) => {
+        if (!agentTab || !agentPane) return;
+        // Let the dialog restore its previous focus before transferring the keyboard to the PTY.
+        flushSync(collapseAgent);
+        splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, cwd});
+        setCurrent(agentTab.id);
+      }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

@@ -669,3 +669,16 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 两次均在独立授权卡上逐字节比对了根清单、两份应用清单和锁文件，确认尚无改动。批准后均退出 0，仅目标应用的清单新增 Prettier 开发依赖，锁文件随之更新。两个用例都从目标目录的可执行文件核对到版本 3.10.1，另一个应用没有 Prettier 可执行文件。[选择目标](assets/macos-terminal/install-target-web-question.png) · [web 授权](assets/macos-terminal/install-target-web-approval.png) · [web 结果](assets/macos-terminal/install-target-web-installed.png) · [admin 授权](assets/macos-terminal/install-target-admin-approval.png) · [admin 结果](assets/macos-terminal/install-target-admin-installed.png)
 
 修正过程里曾遇到额外询问依赖类型、只给草稿，以及选 web 后猜错包管理器和路径。最终版本让澄清后的对话沿用先前查阅的项目路径，并用成员清单确认包名。复测脚本也补充识别切回仓库根目录再使用 pnpm 过滤器的等价写法；仍逐项核对命令、进程调用次数及两份清单的实际结果。复测入口为 `node scripts/terminal-agent-clarification-live.mjs`。
+
+### 打包版验收 · 在新窗格操作交互式命令（2026-11-23）
+
+在 macOS arm64 打包版中，用隔离配置、测试凭据和本地测试模型运行脚手架。两次操作在同一段 Agent 对话中完成。键盘事件经 xterm 和真实 PTY 送到 Node 向导，向导自行选择模板、写入项目并退出。测试模型用于核对实际收到的工具结果，未使用个人模型账号。
+
+| 操作 | 核对结果 |
+|---|---|
+| 原窗格留有 `printf draft`，光标停在最后一个 `t` 前。点「在新窗格运行」 | 授权前启动次数为 0。焦点直接进入新窗格，可以用 ↓ 选 TypeScript，用回车确认后输入 `demo-web`。原窗格仍显示原草稿。 |
+| 提交项目名 | 向导只启动 1 次（PID 22781），退出码为 0。Agent 自动在本轮调用 `list_directory` 和 `read_file`，实际请求里的 `demo-web/package.json` 和磁盘文件一致，包括本次生成的随机 buildId。 |
+| 原对话追问「再运行一次向导」，再次授权，输入 `aborted-app` 后按 Ctrl+C | 第二次批准前累计启动 1 次，批准后累计 2 次（新 PID 22876）。Agent 收到「用户中断（Ctrl+C）· 退出 130」，回复本次没有创建项目。目录中没有 `aborted-app`，前一次的清单内容一致。 |
+| 关闭对话，回到原窗格继续输入 | 草稿仍是 `printf draft`。直接输入 `X` 后得到 `printf drafXt`，光标位置得到验证。 |
+
+复测入口为 `node scripts/terminal-interactive-command-smoke.mjs`。交互期间的终端键入和屏幕内容留在窗格内，Agent 接收退出结果后可继续读取项目文件。[授权卡](assets/macos-terminal/agent-interactive-approval.png) · [分屏键盘操作](assets/macos-terminal/agent-interactive-wizard.png) · [读取生成的清单](assets/macos-terminal/agent-interactive-completed.png) · [同一段对话中断后续答](assets/macos-terminal/agent-interactive-interrupted.png)

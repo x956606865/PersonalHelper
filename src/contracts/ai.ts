@@ -78,13 +78,15 @@ export interface AiReply {
 export type ApprovalDetails =
   | {kind:'search'; provider:SearchProvider; query:string}
   | {kind:'patch'; cwd:string; path:string; diff:string}
-  | {kind:'command'; cwd:string; command:string; rerun:boolean};
+  | {kind:'command'; cwd:string; command:string; rerun:boolean; interactive?:boolean};
 export type ToolApproval = ApprovalDetails & {ticket:string};
 export type ApprovalDecision = 'allow' | 'deny' | {instruction:string};
-export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<ApprovalDecision>;
+export interface PaneCommandExit {code:number; closed:boolean; interruptKey:boolean}
+export type ToolDecision = ApprovalDecision | {inPane:Promise<PaneCommandExit>};
+export type ConfirmTool = (details: ApprovalDetails, signal: AbortSignal) => Promise<ToolDecision>;
 export interface RunningCommand { id:string; command:string; cwd:string; startedAt:number; output:string }
 export type OperationStep = string | {instruction:string} | {summary:string; output:string};
-export type AiDelta = { requestId: string; text: string } | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: OperationStep } | { requestId:string; runningCommand:RunningCommand | null };
+export type AiDelta = { requestId: string; text: string } | {requestId:string; approvalEnded:string} | { requestId: string; approval: ToolApproval } | { requestId: string; repairStep: OperationStep } | { requestId:string; runningCommand:RunningCommand | null };
 export interface AiClient {
   request(action: AiAction): Promise<AiReply>;
   onText(listener: (delta: AiDelta) => void): () => void;

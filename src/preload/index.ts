@@ -105,6 +105,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   focusWindow: () => ipcRenderer.invoke('terminal:focus-window'),
   openDiagnostic: (cwd, location) => ipcRenderer.invoke('terminal:open-diagnostic', cwd, location),
   openWebLink: url => ipcRenderer.invoke('terminal:open-web-link', url),
+  createForApproval:(ticket,id,cols,rows) => ipcRenderer.invoke('terminal:approved-pane',ticket,id,cols,rows),
   create: (id, cols, rows, directoryFrom, cwd) => ipcRenderer.invoke('terminal:create', id, cols, rows, directoryFrom, cwd),
   getWorkspace: () => ipcRenderer.invoke('terminal:get-workspace'),
   setWorkspace: workspace => ipcRenderer.invoke('terminal:set-workspace', workspace),

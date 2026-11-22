@@ -41,7 +41,8 @@ function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, 
 
 export type TerminalAgentStatus = 'Agent 运行中' | '待确认' | '待回复' | 'Agent 已完成' | '查看 Agent 对话';
 
-export function TerminalAiDialog({ target, close, visible, collapse, reportStatus, reportTicket }: {
+export function TerminalAiDialog({ target, close, visible, collapse, openCommandPane, reportStatus, reportTicket }: {
+  openCommandPane:(ticket:string, cwd:string) => void;
   target:TerminalAiTarget; visible:boolean; close:() => void; collapse:() => void; reportStatus:(status:TerminalAgentStatus) => void; reportTicket:(ticket:string | undefined) => void;
 }) {
   const repairing = target.kind === 'repair';
@@ -159,8 +160,10 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
           {approval.kind === 'search' ? '跳过搜索' : '拒绝'}</button>
         {approval.kind === 'command' && <button type="button" className="btn btn-secondary"
           onClick={() => setRedirect({ticket:approval.ticket,text:''})}>换个做法</button>}
-        <button type="button" className="btn btn-primary" onClick={() => void answerApproval('allow').catch(e => setError(chatErrorText(e)))}>
-          {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>
+        {approval.kind === 'command' && <button type="button" className={approval.interactive ? 'btn btn-primary' : 'btn btn-secondary'}
+          onClick={() => openCommandPane(approval.ticket, approval.cwd)}>在新窗格运行</button>}
+        {!(approval.kind === 'command' && approval.interactive) && <button type="button" className="btn btn-primary" onClick={() => void answerApproval('allow').catch(e => setError(chatErrorText(e)))}>
+          {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>}
       </div>}
     </section>}
     {runningCommand && <RunningCommandCard key={runningCommand.id} run={runningCommand}
