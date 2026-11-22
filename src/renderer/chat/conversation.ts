@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import type { AiTurn, LogCitation, OperationStep, ReasoningEffort, WebSearchRecord } from '../../contracts/ai';
+import type { AiTurn, Clarification, LogCitation, OperationStep, ReasoningEffort, WebSearchRecord } from '../../contracts/ai';
 import { useChatGeneration, type ChatRequest } from './use-chat-generation';
 import { chatErrorText } from './chat-models';
 
-export interface ChatTurn extends AiTurn { complete: boolean; logScope?:{conversationId:string;cwd:string}; citations?:LogCitation[]; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
+export interface ChatTurn extends AiTurn { clarification?:Clarification; complete: boolean; logScope?:{conversationId:string;cwd:string}; citations?:LogCitation[]; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
 export interface ChatConversation { id?:string; turns: ChatTurn[]; selection?: ChatSelection }
 
@@ -16,7 +16,10 @@ export function useChatConversation(conversation: ChatConversation) {
       const corrections = (turn.repairLog ?? []).flatMap(step =>
         typeof step === 'object' && 'instruction' in step ? [step.instruction] : []);
       if (!corrections.length && !turn.complete && !(turn.error && turn.answer && turn.question !== question)) return [];
-      return [{question:turn.question, answer:turn.answer, corrections}];
+      const answer = turn.clarification
+        ? [turn.answer,turn.clarification.question,...turn.clarification.options.map(option => '- ' + option)].filter(Boolean).join('\n')
+        : turn.answer;
+      return [{question:turn.question, answer, corrections}];
     });
     const action = makeRequest(history);
     if (action.kind !== 'generateSample') action.conversationId = conversation.id ??= crypto.randomUUID();
@@ -35,7 +38,7 @@ export function useChatConversation(conversation: ChatConversation) {
     try {
       const reply = await generate(action, text => update({...turn,answer:turn.answer + text}),
         step => update({...turn,repairLog:[...(turn.repairLog ?? []),step]}));
-      turn = {...turn, complete:true, citations:reply.citations, blockReads:reply.blockReads, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
+      turn = {...turn, complete:true, clarification:reply.clarification, citations:reply.citations, blockReads:reply.blockReads, repairLog:reply.repairLog, accessedPaths:reply.accessedPaths, searches:reply.searches};
       conversation.turns[index] = turn;
       return true;
     } catch (error) {

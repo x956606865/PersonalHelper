@@ -69,8 +69,8 @@ export function ChatMessage({text, complete, renderCodeBlock, citations, logScop
   </div>;
 }
 
-export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCodeBlock}: {
-  turn: ChatTurn; streaming: boolean; waitingForApproval?: boolean; renderCodeBlock?: RenderCodeBlock;
+export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCodeBlock, onClarify}: {
+  turn: ChatTurn; streaming: boolean; waitingForApproval?: boolean; renderCodeBlock?: RenderCodeBlock; onClarify?:(choice:string) => void;
 }) {
   const searches = turn.searches?.map((search,i) => <details key={i} className="chat-search">
       <summary>{search.provider} · {search.query}</summary>
@@ -96,6 +96,11 @@ export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCode
         return entry.output ? <details key={i} className="chat-command-result"><summary>{entry.summary}</summary><pre>{entry.output}</pre></details>
           : <code key={i}>{entry.summary}</code>;
       })}</details>}
+    {turn.clarification && <div className="chat-clarification" role="group" aria-label={turn.clarification.question}>
+      <strong>{turn.clarification.question}</strong>
+      {onClarify && <div className="chat-clarification-options">{turn.clarification.options.map(option =>
+        <button key={option} className="btn btn-secondary" type="button" onClick={() => onClarify(option)}>{option}</button>)}</div>}
+    </div>}
     {turn.error ? <small role="alert">{turn.error}</small>
       : !turn.complete && !waitingForApproval && <small role="status">{streaming ? '正在获取回答…' : '回答已中断'}</small>}
   </section>;

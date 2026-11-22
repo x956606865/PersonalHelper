@@ -17,6 +17,9 @@
 .chat-model-options { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
 .chat-model-options select { width: 100%; }
 .chat-turn { display: grid; gap: 10px; min-width: 0; }
+.chat-clarification { display: grid; gap: 10px; margin-top: 10px; }
+.chat-clarification-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-clarification-options button { max-width: 100%; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .chat-user { justify-self: end; max-width: 88%; padding: 8px 12px; border-radius: var(--radius-md); background: var(--muted); white-space: pre-wrap; }
 .chat-turn small { color: var(--muted-foreground); }
 .chat-search { overflow-wrap: anywhere; }

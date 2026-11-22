@@ -635,3 +635,15 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 4. 关闭对话，在同一窗格、同一目录重新点「起草命令」，再次只输入「ESLint 也装一下」。新请求的用户消息只有这次描述和工作目录，整个消息列表都没有上段对话的纠正原话。测试模型询问安装范围，执行记录仍只有两次本地安装。[同一目录的新对话](assets/macos-terminal/conversation-correction-fresh.png)
 
 复测入口为 `node scripts/terminal-command-redirection-smoke.mjs`。
+
+### 打包版验收 · Agent 先问用户选择哪个应用（2026-11-23）
+
+在隔离配置的 macOS 打包版中，新建临时 pnpm 工作区，包含 `@demo/web` 和 `@demo/admin`。在仓库根目录输入「给应用装上 Prettier」。本机测试模型通过工作台工具读取工作区配置、列出应用目录、读取两份清单，再用实际读到的包名调用 `ask_user`，询问「装到哪个应用？」。可以点选包名，也可以在输入框回答。[选择应用与手动回答](assets/macos-terminal/agent-clarification-options.png)
+
+| 操作 | 实际结果 |
+|---|---|
+| 手动输入「先不安装，只列出两个应用名。」 | 模型请求中收到原话，回答包含两个包名。没有命令授权、安装调用或清单改动。 |
+| 新开一段对话，再问相同问题，点选 `@demo/web` | 工作台将选择作为同一对话里的用户回答，出现 `pnpm --filter @demo/web add -D prettier` 的独立授权卡。此时 pnpm 调用计数仍为 0，两个应用的清单、根清单与锁文件均与初始内容逐字节一致。 |
+| 点击「运行命令」 | 授权共 1 次，实际安装命令执行 1 次，退出码为 0。只有 web 新增 Prettier 开发依赖，其项目内可执行文件报告版本 3.10.1。admin 与根清单均保持原样。 |
+
+验收使用可重复的本机模型响应和真实 pnpm 安装。复测入口为 `node scripts/terminal-agent-clarification-smoke.mjs`，可用 `REI_TEST_PNPM` 指定本机 pnpm。[点选后的独立授权卡](assets/macos-terminal/agent-clarification-approval.png)

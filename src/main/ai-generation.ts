@@ -1,7 +1,8 @@
 import { stream as responses } from '@earendil-works/pi-ai/api/openai-responses';
 import { stream as completions } from '@earendil-works/pi-ai/api/openai-completions';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
-import type { Message, Model } from '@earendil-works/pi-ai';
+import { z } from 'zod';
+import type { Message, Model, Tool } from '@earendil-works/pi-ai';
 import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
 import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
@@ -9,6 +10,13 @@ import { commandOutputTools } from './ai-command-output';
 import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
 import { projectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
+
+const askUserTool:Tool = {
+  name:'ask_user', description:'需要用户在几个真实可行的方案中选择时，提出一个问题并等待回复。选项是简短、可独立理解的答案。回答只明确意图，运行命令或修改文件仍需单独授权。',
+  parameters:{type:'object',properties:{question:{type:'string'},options:{type:'array',minItems:2,maxItems:6,items:{type:'string'}}},
+    required:['question','options'],additionalProperties:false},
+};
+const clarificationSchema = z.object({question:z.string().trim().min(1),options:z.array(z.string().trim().min(1)).min(2).max(6)});
 
 // This settings probe has no workspace, terminal input, tools or project instructions.
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
@@ -51,8 +59,9 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const searches: WebSearchRecord[] = [];
   const blockReads:string[] = [];
   const repairLog: OperationStep[] = [];
+  const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
   const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
-  const baseTools = prompt.toolDirectory ? [...projectTools, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...projectTools, askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -77,9 +86,19 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     const requests = finished?.content.filter(block => block.type === 'toolCall') ?? [];
     if (!requests.length) {
       if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
-      return {accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]};
+      return evidence();
     }
     if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
+    const question = requests.find(call => call.name === askUserTool.name);
+    if (question) {
+      const clarification = clarificationSchema.safeParse(question.arguments);
+      if (clarification.success && new Set(clarification.data.options).size === clarification.data.options.length)
+        return {...evidence(),clarification:clarification.data};
+      messages.push(finished);
+      for (const call of requests) messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,
+        content:[{type:'text',text:'请单独调用 ask_user，提供一个问题和 2–6 个不同的非空选项。其他步骤尚未执行。'}]});
+      continue;
+    }
     messages.push(finished);
     for (const call of requests) {
       signal.throwIfAborted();

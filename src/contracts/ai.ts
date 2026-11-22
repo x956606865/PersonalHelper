@@ -58,7 +58,10 @@ export type AiAction = z.infer<typeof aiActionSchema>;
 export interface LogCitation {runId:number; command:string; line:number; source?:{file:string;line:number;column?:number}}
 export interface LogContext {start:number; lines:string[]}
 
+export interface Clarification {question:string; options:string[]}
+
 export interface AiReply {
+  clarification?:Clarification;
   citations?:LogCitation[];
   logContext?:LogContext;
   settings: AiSettings;

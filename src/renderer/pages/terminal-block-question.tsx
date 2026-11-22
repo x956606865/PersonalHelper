@@ -18,8 +18,8 @@ export type TerminalAiTarget = {
   remember: (selection: ChatSelection) => void;
 } & ({kind:'block' | 'repair'; block:AiBlock} | {kind:'draft'; cwd:string});
 
-function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, close}: {
-  turn: ChatTurn; streaming: boolean; waitingForApproval: boolean; editable: boolean; target: TerminalAiTarget; close: () => void;
+function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, close, onClarify}: {
+  turn: ChatTurn; streaming: boolean; waitingForApproval: boolean; editable: boolean; target: TerminalAiTarget; close: () => void; onClarify?:(choice:string) => void;
 }) {
   const blocks = useMemo(() => turn.complete ? commandBlocks(turn.answer) : undefined, [turn.complete, turn.answer]);
   const renderCodeBlock = useCallback((language: string, source: string) => {
@@ -36,10 +36,10 @@ function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, 
       </div>
     </div>)}</div>;
   }, [blocks, editable, target, close]);
-  return <ChatTurnMessage turn={turn} streaming={streaming} waitingForApproval={waitingForApproval} renderCodeBlock={renderCodeBlock}/>;
+  return <ChatTurnMessage turn={turn} streaming={streaming} waitingForApproval={waitingForApproval} renderCodeBlock={renderCodeBlock} onClarify={onClarify}/>;
 }
 
-export type TerminalAgentStatus = 'Agent 运行中' | '待确认' | 'Agent 已完成' | '查看 Agent 对话';
+export type TerminalAgentStatus = 'Agent 运行中' | '待确认' | '待回复' | 'Agent 已完成' | '查看 Agent 对话';
 
 export function TerminalAiDialog({ target, close, visible, collapse, reportStatus, reportTicket }: {
   target:TerminalAiTarget; visible:boolean; close:() => void; collapse:() => void; reportStatus:(status:TerminalAgentStatus) => void; reportTicket:(ticket:string | undefined) => void;
@@ -65,8 +65,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
   const sending = useRef(false);
   useEffect(() => () => { sending.current = false; }, [target]);
 
-  const ask = async (confirmTrust = false) => {
-    if (!selectedModel || !question.trim() || sending.current) return;
+  const ask = async (confirmTrust = false, text = question) => {
+    if (!selectedModel || !text.trim() || sending.current) return;
     sending.current = true;
     setError(''); setPhase('checking');
     try {
@@ -81,7 +81,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
       conversation.selection = {service, model, effort};
       target.remember(conversation.selection);
       setPhase('loading');
-      const options = {model, effort:effort || undefined, question:question.trim(), clientId:service || undefined};
+      const options = {model, effort:effort || undefined, question:text.trim(), clientId:service || undefined};
       const trustedCwd = reply.directory.cwd;
       const completed = await respond(options.question, history => drafting
         ? {kind:'draftCommand', ...options, cwd:trustedCwd, history}
@@ -97,7 +97,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
       sending.current = false;
     }
   };
-  const status:TerminalAgentStatus = approval ? '待确认' : phase === 'loading' ? 'Agent 运行中' : phase === 'done' ? 'Agent 已完成' : '查看 Agent 对话';
+  const clarification = turns.at(-1)?.clarification;
+  const status:TerminalAgentStatus = approval ? '待确认' : phase === 'loading' ? 'Agent 运行中' : clarification ? '待回复' : phase === 'done' ? 'Agent 已完成' : '查看 Agent 对话';
   useEffect(() => reportTicket(approval?.ticket),[approval?.ticket,reportTicket]);
   useEffect(() => reportStatus(status),[status,reportStatus]);
   if (!visible) return null;
@@ -115,10 +116,10 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
   </Dialog>;
   const replying = turns.length > 0;
   const editable = phase === 'question' || phase === 'done';
-  const fieldLabel = replying ? '追问' : drafting ? '描述你想做什么' : '问题';
+  const fieldLabel = clarification ? '你的回答' : replying ? '追问' : drafting ? '描述你想做什么' : '问题';
   const controls = <ChatModelFields catalog={catalog}/>;
   const field = <ChatComposer inputRef={questionField} label={fieldLabel} value={question} onChange={setQuestion}
-    placeholder={replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
+    placeholder={clarification ? '也可以输入自己的回答…' : replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
     enabled={editable && !!selectedModel} sendLabel={drafting && !replying ? '生成草稿' : repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;
   return <Dialog key="question" title={drafting ? '起草命令' : repairing ? '修复此命令块' : '问这个命令块'} onClose={close} wide
     onDismiss={phase === 'loading' ? collapse : close}
@@ -133,7 +134,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, reportStatu
       {directory?.trusted && rules}
       {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
-        waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}/>)}
+        waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}
+        onClarify={i === turns.length - 1 && editable && selectedModel ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}
     </ChatTranscript>
     {approval && <section className="chat-search-approval" aria-label={approval.kind === 'search' ? '搜索授权' : approval.kind === 'command' && !approval.rerun ? '命令授权' : '修复授权'} key={approval.ticket}>
       {approval.kind === 'search' ? <>
