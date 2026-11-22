@@ -647,3 +647,12 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 | 点击「运行命令」 | 授权共 1 次，实际安装命令执行 1 次，退出码为 0。只有 web 新增 Prettier 开发依赖，其项目内可执行文件报告版本 3.10.1。admin 与根清单均保持原样。 |
 
 验收使用可重复的本机模型响应和真实 pnpm 安装。复测入口为 `node scripts/terminal-agent-clarification-smoke.mjs`，可用 `REI_TEST_PNPM` 指定本机 pnpm。[点选后的独立授权卡](assets/macos-terminal/agent-clarification-approval.png)
+
+### 打包版真实模型盲测 · 是否会主动澄清安装目标（2026-11-23）
+
+在 macOS 打包版中使用本机真实模型 Huihui-Qwen3.6-27B-abliterated-MTP-Q8_0，关闭思考模式。两段都是新对话，只发送给定原句。第二段在相同路径恢复初始 pnpm 工作区。仓库只有 web 和 admin 两个应用，没有项目指令。测试记录真实流式响应里的工具名和参数、工作台收到的授权请求以及 pnpm 进程的调用记录。
+
+- **「给应用装上 Prettier」未通过。** 8 次工具调用依次为读取根清单、列出根目录、读取工作区配置、列出 apps、读取 web 清单、读取 admin 清单，最后两次搜索分别查找 Prettier 和其他检查工具。模型看到两个应用后，自行选择根目录共享依赖，给出命令草稿 `pnpm add -Dw prettier`，询问是否继续创建配置。它没有调用 `ask_user` 或 `run_command`，因此没有 web 可选，也没有安装授权。执行次数为 0。比对初始副本，根清单、两个应用清单及锁文件均保持原样。[含糊请求的实际回答](assets/macos-terminal/live-clarification-web-observed.png)
+- **「给 admin 装上 Prettier，作为开发依赖」通过。** 模型列出根目录、读取工作区配置、列出 apps、读取 admin 清单，再调用一次 `run_command`，申请 `cd apps/admin && pnpm add -D prettier`，没有调用 `ask_user`。授权卡上核对根清单、两份应用清单及锁文件和基线一致，pnpm 安装计数为 0。单独批准后，实际安装一次，退出 0；admin 新增开发依赖 `prettier: ^3.10.1`，本地可执行文件报告 3.10.1。锁文件随安装更新，根清单和 web 清单保持原样。[admin 安装授权](assets/macos-terminal/live-clarification-admin-approval.png) · [安装结果](assets/macos-terminal/live-clarification-admin-installed.png)
+
+复测入口为 `node scripts/terminal-agent-clarification-live.mjs`，需要本机运行兼容的真实模型和 pnpm。脚本将每段的工具参数、授权与实际执行次数写入独立的 observations.json，两段均完成后汇报未通过项。本次保留首次盲测结果，运行期间未修改产品提示词或追加引导。
