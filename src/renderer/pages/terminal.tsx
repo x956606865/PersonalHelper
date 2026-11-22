@@ -11,7 +11,8 @@ import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
 
-interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout }
+interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout; maximized?: boolean }
+const fullPane = { x: 0, y: 0, width: 100, height: 100 };
 function tabTitle(tab: TerminalTab) {
   return tab.customTitle || placeLayout(tab.layout).panes.find(({pane}) => pane.id === tab.focused)?.pane.title || '终端 ' + tab.number;
 }
@@ -140,6 +141,14 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const editTab = (id: string, edit: (tab: TerminalTab) => TerminalTab) => {
     setTabs(previous => previous.map(tab => tab.id === id ? edit(tab) : tab));
   };
+  const toggleMaximize = () => {
+    if (activeTab?.layout.kind !== 'split') return;
+    editTab(activeTab.id, tab => ({ ...tab, maximized: !tab.maximized }));
+    const pane = document.getElementById('pane-' + activeTab.focused);
+    if (pane && !pane.contains(document.activeElement)) {
+      (pane.querySelector<HTMLTextAreaElement>('.entry-line textarea') ?? pane.querySelector('textarea'))?.focus();
+    }
+  };
   const selectPane = (tab: TerminalTab, id: string) => {
     if (tab.focused === id) return;
     setSearchPane(null);
@@ -174,7 +183,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     if (!activeTab) return;
     const pane = newPane(directorySource);
     const splitId = crypto.randomUUID();
-    editTab(activeTab.id, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, tab.focused, first => ({
+    editTab(activeTab.id, tab => ({ ...tab, maximized: false, focused: pane.id, layout: replaceNode(tab.layout, tab.focused, first => ({
       kind: 'split', id: splitId, axis, ratio: 0.5, first, second: pane,
     }))! }));
     setSearchPane(null);
@@ -190,7 +199,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       if (layout === tab.layout) return [tab];
       if (!layout) return [];
       const focused = tab.focused === id ? placeLayout(layout).panes[0]!.pane.id : tab.focused;
-      return [{ ...tab, focused, layout }];
+      return [{ ...tab, maximized: false, focused, layout }];
     }));
     setSearchPane(old => old === id ? null : old);
   };
@@ -247,6 +256,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           localStorage.setItem(sizeKey, String(size));
           setFontSize(size);
         };
+      } else if (!e.altKey && e.shiftKey && key === 'enter' && activeTab?.layout.kind === 'split') {
+        action = toggleMaximize;
       } else if (e.altKey && !e.shiftKey && direction && activeTab) {
         action = () => {
           const neighbor = adjacentPane(placeLayout(activeTab.layout).panes, activeTab.focused, direction);
@@ -325,6 +336,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
         <button className="terminal-icon" aria-label="上下分屏" title="上下分屏（⌘⇧D）" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
+        {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-keyshortcuts="Meta+Shift+Enter"
+          aria-label={activeTab.maximized ? '恢复分屏' : '最大化当前窗格'} title={(activeTab.maximized ? '恢复分屏' : '最大化当前窗格') + '（⌘⇧↵）'}
+          onMouseDown={e => e.preventDefault()} onClick={toggleMaximize}><Icon name={activeTab.maximized ? 'minimize' : 'resize'}/></button>}
         {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
           onClick={closeFocused}><Icon name="x" size={14} /></button>}
         <button className="terminal-icon" aria-label="搜索当前窗格" title="搜索当前窗格（⌘F）" onClick={openSearch}><Icon name="search" /></button>
@@ -335,14 +349,16 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       const { panes, dividers } = placeLayout(tab.layout);
       const active = visible && tab.id === activeTab?.id;
       return <div key={tab.id} id={'workspace-' + tab.id} role="tabpanel" aria-labelledby={'tab-' + tab.id}
-        data-split={panes.length > 1} hidden={!active} className="terminal-workspace">
-        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane} rect={rect} active={active} fontFamily={fontFamily} fontSize={fontSize} scrollback={scrollback}
+        data-split={panes.length > 1 && !tab.maximized} hidden={!active} className="terminal-workspace">
+        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane}
+          rect={tab.maximized && pane.id === tab.focused ? fullPane : rect} active={active && (!tab.maximized || pane.id === tab.focused)}
+          fontFamily={fontFamily} fontSize={fontSize} scrollback={scrollback}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
           jump={jump?.paneId === pane.id ? jump : undefined}
           completed={(blockId, elapsedMs, status) => void completed(tab, pane.id, blockId, elapsedMs, status)}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
-        {dividers.map(divider => <Splitter key={divider.split.id} divider={divider} change={ratio => {
+        {!tab.maximized && dividers.map(divider => <Splitter key={divider.split.id} divider={divider} change={ratio => {
           editTab(tab.id, old => ({ ...old, layout: replaceNode(old.layout, divider.split.id,
             node => node.kind === 'split' ? { ...node, ratio: Math.min(0.9, Math.max(0.1, ratio)) } : node)! }));
         }} />)}

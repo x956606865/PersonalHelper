@@ -290,3 +290,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 按 Esc 后，第 2、3 轮的 INFO 和 ERROR 都按原顺序可见。按 Ctrl+C 后命令退出码为 130，原窗格的底部编辑器获得焦点。直接执行 `print filter-shell-ready` 得到 `filter-shell-ready`。[恢复完整输出、中断并继续输入](assets/macos-terminal/block-filter-restored.png)
 
 另测一条关键词在终端右边缘折行的日志，将其推入 120 行 INFO 之前的回滚区后再过滤，仍能找回完整的 `ERROR wrapped-line`。复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --filter`。
+
+### 打包版日用验收 · 临时最大化当前窗格（2026-11-22）
+
+在 macOS arm64 打包版开两个左右窗格，将分隔线调到左 65%、右 35%。左边运行一个每 0.3 秒打印 PID 和计数的 Perl 进程。右边输入 `print -r -- '右侧'`，把光标移到末尾的单引号前。[切换前的分屏和草稿](assets/macos-terminal/pane-maximize-before.png)
+
+按 ⌘⇧回车后，右窗格边界与整个标签页内容区一致。读取右侧 PTY，实际宽度由 39 列增至 131 列。在原光标处输入「草稿」。左侧计数进程的日志显示，它在隐藏期间从第 2 次递增至第 5 次，PID 一直是 97075。[最大化后继续编辑](assets/macos-terminal/pane-maximized.png)
+
+再次按 ⌘⇧回车后，右侧 PTY 恢复为 39 列，分屏比例恢复为 65% / 35%。分隔线左缘切换前后均为 857.390625 CSS 像素，两次测得的右窗格位置和尺寸相同。焦点和光标仍在右侧编辑器，直接追加「完成」并按回车，输出「右侧草稿完成」。左边同时可见 PID 97075 在隐藏期间产生的计数。[恢复后在原窗格执行](assets/macos-terminal/pane-maximize-restored.png)
+
+复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --maximize`。
