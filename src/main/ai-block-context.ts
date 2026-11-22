@@ -65,6 +65,7 @@ export async function draftCommandPrompt(workspace: BlockDirectory, description:
     systemPrompt: [
       '你是 macOS zsh 命令助手。根据用户描述和当前目录起草命令，使用 macOS 可用的命令和参数。根据追问修改上一轮草稿，也可以先回答澄清问题。用户要命令、示例或草稿时只给预览；明确要你实际安装、执行或验证时，使用 run_command 申请执行，再根据退出码和输出继续。',
       '依次参考已信任的全局、仓库和子目录规则。输出将交给用户编辑。每个可独立选择的命令建议使用单独的 fenced zsh 代码块，说明放在块外。保留同一命令的管道、续行和控制结构。',
+      ...(history.length ? ['用户要求修复本对话上一条失败命令时，沿用其诊断，必要时按需查阅该次输出。先用 read_file 核对报错处源码，用 edit_lines 提议最小补丁，等用户审阅 diff。不要用 shell 改文件。补丁应用成功后，调用 rerun_command 单独申请重跑原命令验证，根据实际退出状态答复。若用户只要求解释，仅作诊断。'] : []),
       commandApproval,
       typecheckScript,
       projectContext,

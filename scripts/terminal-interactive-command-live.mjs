@@ -1,13 +1,15 @@
 // Packaged blind test against a real loopback model. The observer only clones HTTP responses.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {copyFile, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {copyFile, mkdir, mkdtemp, readdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {_electron} from 'playwright-core';
 import {useTestCredentials} from './ai-smoke-credentials.mjs';
 
 const args = process.argv.slice(2);
-const projectCheck = args.includes('--project-typecheck');
+const repairFollowup = args.includes('--repair-followup');
+const projectCheck = repairFollowup || args.includes('--project-typecheck');
 const base = new URL(args.find(arg => !arg.startsWith('--')) ?? 'http://127.0.0.1:51962/v1');
 assert.equal(base.hostname,'127.0.0.1');
 const model = 'Qwen3.6-27B';
@@ -63,6 +65,68 @@ const scenarios = projectCheck ? [
 ];
 let app,page;
 const reports = [];
+const takeRequests = () => app.evaluate(async () => {
+  const rows = globalThis.rounds.splice(0);
+  await Promise.all(rows.map(r=>r.done));
+  return rows.map(({done,...r})=>r);
+});
+
+async function projectSnapshot(directory=repo) {
+  const files = {};
+  for (const entry of await readdir(directory,{withFileTypes:true})) {
+    if (entry.name === '.git') continue;
+    const file = path.join(directory,entry.name);
+    if (entry.isDirectory()) Object.assign(files,await projectSnapshot(file));
+    else files[path.relative(repo,file)] = createHash('sha256').update(await readFile(file)).digest('hex');
+  }
+  return files;
+}
+
+async function verifyRepair(chat, report, screenshot) {
+  const target = 'tools/ports.ts';
+  const readSource = () => readFile(path.join(repo,target),'utf8');
+  const original = await readSource(), before = await projectSnapshot();
+  const expected = original.replace('"8080"','8080');
+  const approval = chat.locator('.chat-search-approval');
+  const finished = chat.getByRole('button',{name:'关闭',exact:true});
+  const waitForCard = async () => {
+    await approval.or(finished).or(chat.getByRole('alert')).first().waitFor({timeout:300000});
+    assert.ok(await approval.isVisible(),'模型结束回答或报错，未展示预期授权卡');
+  };
+  const follow = chat.getByRole('textbox',{name:'追问'});
+  await follow.fill(report.question); await follow.press('Enter');
+  await chat.getByText(report.question,{exact:true}).first().waitFor();
+  await waitForCard();
+  const patch = (await page.evaluate(()=>window.cards))[0];
+  assert.equal(patch.kind,'patch'); assert.equal(patch.path,target);
+  const diff = await approval.getByLabel('补丁差异').textContent();
+  assert.deepEqual(diff.trimEnd().split('\n').filter(line=>/^[+-]/.test(line)),
+    ['-export const port: number = "8080";','+export const port: number = 8080;']);
+  assert.deepEqual(await projectSnapshot(),before);
+  report.beforePatch = await starts(env.REI_TSC_STARTS);
+  assert.equal(report.beforePatch.length,1);
+  await screenshot('repair-diff');
+  await approval.getByRole('button',{name:'应用补丁',exact:true}).click();
+  await chat.getByLabel('补丁差异').waitFor({state:'hidden'});
+  await waitForCard();
+  const rerun = (await page.evaluate(()=>window.cards))[1];
+  assert.equal(rerun.kind,'command'); assert.equal(rerun.command,'pnpm run typecheck');
+  assert.equal(await readSource(),expected);
+  report.beforeRerun = await starts(env.REI_TSC_STARTS);
+  assert.deepEqual(report.beforeRerun,report.beforePatch);
+  await screenshot('repair-rerun');
+  await approval.getByRole('button',{name:'运行命令',exact:true}).click();
+  await approval.waitFor({state:'hidden'});
+  await finished.or(approval).or(chat.getByRole('alert')).first().waitFor({timeout:300000});
+  assert.ok(await finished.isVisible() && !(await approval.isVisible()));
+  report.answer = await chat.locator('.chat-answer').last().innerText();
+  assert.equal(await readSource(),expected);
+  const after = await projectSnapshot();
+  report.changedFiles = [...new Set([...Object.keys(before),...Object.keys(after)])].filter(file=>before[file]!==after[file]);
+  assert.deepEqual(report.changedFiles,[target]);
+  await screenshot('repair-result');
+}
+
 try {
   app = await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain'],env});
@@ -154,11 +218,7 @@ try {
         await screenshot('observed');
       }
     }
-    report.requests = await app.evaluate(async ()=>{
-      const rows = globalThis.rounds.splice(0);
-      await Promise.all(rows.map(r=>r.done));
-      return rows.map(({done,...r})=>r);
-    });
+    report.requests = await takeRequests();
     report.approvals = await page.evaluate(()=>window.cards.splice(0));
     report.pids = await starts(s.counter);
     try {
@@ -193,6 +253,38 @@ try {
     await writeFile(path.join(output,'observations.json'),JSON.stringify(reports,null,2)+'\n');
     console.log(JSON.stringify({scenario:s.name,output,approvals:report.approvals,pids:report.pids,answer:report.answer,failure:report.failure,
       calls:report.requests.flatMap(r=>r.calls)}));
+    if (repairFollowup && !report.failure) {
+      const repair = {question:'修一下'};
+      reports.push(repair);
+      try {
+        await verifyRepair(chat,repair,screenshot);
+        repair.requests = await takeRequests();
+        const calls = repair.requests.flatMap(row=>row.calls);
+        assert.ok(repair.requests.every(row=>row.model===model && row.users.at(-1)===repair.question));
+        const edit = calls.find(call=>call.name==='edit_lines');
+        assert.ok(edit);
+        const read = calls.slice(0,calls.indexOf(edit)).find(call=>call.name==='read_file' &&
+          path.resolve(repo,JSON.parse(call.arguments).path)===path.join(repo,'tools/ports.ts'));
+        assert.ok(read && repair.requests.find(row=>row.calls.includes(edit)).tools.some(t=>t.id===read.id && t.result.includes('"8080"')));
+        const runs = calls.filter(call=>['run_command','rerun_command'].includes(call.name));
+        assert.equal(runs.length,1);
+        const result = repair.requests.at(-1).tools.find(t=>t.id===runs[0].id);
+        assert.match(result.result,/pnpm run typecheck · 退出 0/);
+        assert.match(repair.answer,/通过|成功|退出.{0,3}0|没有.*错误/);
+        repair.pids = await starts(s.counter);
+        assert.equal(repair.pids.length,2);
+        repair.approvals = await page.evaluate(()=>window.cards.splice(0));
+        assert.deepEqual(repair.approvals.map(a=>a.kind),['patch','command']);
+      } catch (error) {
+        repair.failure = error.message;
+        repair.requests ??= await takeRequests();
+        repair.approvals ??= await page.evaluate(()=>window.cards);
+        await screenshot('repair-observed');
+      }
+      await writeFile(path.join(output,'observations.json'),JSON.stringify(reports,null,2)+'\n');
+      console.log(JSON.stringify({answer:repair.answer,changedFiles:repair.changedFiles,pids:repair.pids,failure:repair.failure,
+        calls:repair.requests.flatMap(r=>r.calls)}));
+    }
     if (await chat.isVisible()) await chat.locator('.dialog-close').click();
     await chat.waitFor({state:'hidden'});
   }

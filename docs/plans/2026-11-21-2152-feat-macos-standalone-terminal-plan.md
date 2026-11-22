@@ -703,3 +703,15 @@ macOS 打包版使用临时 pnpm 仓库、隔离配置和本机测试模型。�
 编译器在第 15 行日志报告 `tools/ports.ts(3,14): error TS2322`。Agent 的最终回答正确指出源文件第 3 行将 string 赋给 number，并引用了对应的日志行。首次准备临时仓库时默认 Corepack 入口未能启动 pnpm，尚未发起模型请求。实际盲测用 REI_TEST_PNPM 指向本机已安装的 pnpm 11.25.0。
 
 复测入口为 `node scripts/terminal-interactive-command-live.mjs --project-typecheck`。[命令授权](assets/macos-terminal/project-typecheck-approval.png) · [模型诊断](assets/macos-terminal/project-typecheck-result.png) · [实际工具调用与进程记录](assets/macos-terminal/project-typecheck-observations.json)
+
+### 打包版真实模型复测 · 在原对话修复 Agent 自己运行的命令（2026-11-23）
+
+在 macOS arm64 打包版中，沿用本机 Huihui-Qwen3.6-27B-abliterated-MTP-Q8_0、16K 上下文、关闭思考模式及临时 pnpm 仓库。第一轮只发送「帮我运行这个项目的类型检查」。单独批准后，`pnpm run typecheck` 退出 1，编译器报告 `tools/ports.ts(3,14): error TS2322`。第二轮在同一个对话里只输入「修一下」。
+
+| 操作 | 观察结果 |
+|---|---|
+| 查看补丁 | 模型先调用 `read_file("tools/ports.ts")`，获得完整源码，再调用 `edit_lines`。diff 仅将第 3 行声明里的 `"8080"` 改为 `8080`，保留 `number` 类型。在卡片可见时，比对项目文件内容与追问前的快照完全一致，编译器累计启动 1 次。 |
+| 批准「应用补丁」 | 源文件已写入该一行修改。模型调用无参数的 `rerun_command`，工作台从同一对话、同一目录的失败运行记录取出 `pnpm run typecheck`，单独显示命令授权卡。此时累计编译次数仍为 1。 |
+| 批准「运行命令」 | 编译器只增加 1 次启动（首次 PID 97930，复验 PID 1543），原命令退出 0。模型在原对话报告验证通过。比对修复前后的文件路径和内容哈希，除 Git 元数据外检查整个临时仓库，唯一变化是 `tools/ports.ts`。 |
+
+复测入口为 `node scripts/terminal-interactive-command-live.mjs --repair-followup`，可用 `REI_TEST_PNPM` 选择已安装的 pnpm。[补丁差异](assets/macos-terminal/project-typecheck-repair-diff.png) · [重跑授权](assets/macos-terminal/project-typecheck-repair-rerun.png) · [同一对话中的结果](assets/macos-terminal/project-typecheck-repair-result.png) · [实际模型调用与启动记录](assets/macos-terminal/project-typecheck-repair-observations.json)

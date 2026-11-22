@@ -59,6 +59,12 @@ export class CommandOutputs {
     return !!this.db.prepare('SELECT 1 FROM runs WHERE owner=? AND cwd=? AND status IS NOT NULL LIMIT 1').get(this.owner,this.cwd);
   }
 
+  latestFailedCommand():string | undefined {
+    const run = this.db.prepare('SELECT command,status FROM runs WHERE owner=? AND cwd=? AND status IS NOT NULL ORDER BY id DESC LIMIT 1')
+      .get(this.owner,this.cwd) as {command:string; status:string} | undefined;
+    return run && /^退出 [1-9]\d*$/.test(run.status) ? run.command : undefined;
+  }
+
   private lines(id:number,length:number):OutputLines {
     const rows = this.db.prepare('SELECT text FROM output WHERE run=? AND line BETWEEN ? AND ? ORDER BY line').pluck();
     return {length, slice:(start,end) => rows.all(id,start+1,end) as string[],

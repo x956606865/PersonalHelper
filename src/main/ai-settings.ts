@@ -264,9 +264,12 @@ export class AiSettingsHost {
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
             const confirm = this.confirmTool(action.requestId,onText);
-            const session = action.kind === 'repairBlock' || action.kind === 'draftCommand' ? {
-              outputs:this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory),
-              originalCommand:action.kind === 'repairBlock' ? action.block.command : undefined, confirm, report:(repairStep: OperationStep) => onText({requestId:action.requestId, repairStep}),
+            const outputs = action.kind === 'repairBlock' || action.kind === 'draftCommand'
+              ? this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory) : undefined;
+            const session = outputs ? {
+              outputs,
+              originalCommand:action.kind === 'repairBlock' ? action.block.command : prompt?.nextQuestion ? outputs.latestFailedCommand() : undefined,
+              confirm, report:(repairStep: OperationStep) => onText({requestId:action.requestId, repairStep}),
               progress:(runningCommand:RunningCommand | null, stop?:() => void) => {
                 this.runningCommand = runningCommand && stop ? {id:runningCommand.id, stop} : undefined;
                 onText({requestId:action.requestId, runningCommand});

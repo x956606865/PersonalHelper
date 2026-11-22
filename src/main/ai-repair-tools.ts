@@ -16,7 +16,7 @@ export const runCommandTool: Tool = {
 export const repairTools: Tool[] = [
   {name:'edit_lines', description:'修改一个已存在的项目文本文件。oldLines 必须是文件中唯一的一段完整连续行，逐行保留缩进；newLines 是替换行。工作台先显示 diff，获准后才写入。',
     parameters:{type:'object',properties:{path:{type:'string'},oldLines:{type:'array',items:{type:'string'}},newLines:{type:'array',items:{type:'string'}}},required:['path','oldLines','newLines'],additionalProperties:false}},
-  {name:'rerun_command', description:'请求在原工作目录重新执行失败块里的原始命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
+  {name:'rerun_command', description:'请求在原工作目录重新执行当前修复所针对的失败命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
 export interface CommandSession {outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
