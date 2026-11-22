@@ -132,6 +132,15 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:choose-directory', async (e, ...args: [string]) => {
+    const windowId = owner(e, args, 1);
+    const defaultPath = host.workingDirectory(windowId, args[0]);
+    if (!defaultPath) throw new Error('无法读取当前窗格的工作目录。');
+    const result = await dialog.showOpenDialog(BrowserWindow.fromId(windowId)!, {
+      title: '选择工作目录', defaultPath, properties: ['openDirectory', 'dontAddToRecent'],
+    });
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  });
   ipcMain.handle('terminal:open-diagnostic', (e, ...args: [string, DiagnosticLocation]) => {
     owner(e, args, 2);
     return openTerminalDiagnostic(...args);

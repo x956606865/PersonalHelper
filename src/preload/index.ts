@@ -96,6 +96,7 @@ const organization = createOrganizationClients({
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
   pathForFile: file => webUtils.getPathForFile(file),
+  chooseDirectory: id => ipcRenderer.invoke('terminal:choose-directory', id),
   reportCompletion: (notice, viewing) => ipcRenderer.invoke('terminal:completed', notice, viewing),
   onOpenBlock: listener => onChanged('terminal:open-block', payload => listener(payload as TerminalBlockTarget)),
   focusWindow: () => ipcRenderer.invoke('terminal:focus-window'),

@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 import { diagnosticLinks } from './terminal-diagnostic-links';
 import { CommandBlocks } from './terminal-blocks';
+import { quoteShellArgument } from './terminal-shell-argument';
 import { TerminalCommandEditor } from './terminal-command-editor';
 import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
@@ -31,13 +32,6 @@ function shellTheme() {
   return getComputedStyle(document.documentElement).colorScheme === 'dark' ? dark : light;
 }
 
-function quoteDroppedPath(path: string): string {
-  // Keep literal control keys (including Return and Escape) out of the terminal input stream.
-  const escaped = path.replace(/['\x00-\x1f\x7f]/g, char => char === "'" ? "'\\''"
-    : "'$'\\x" + char.charCodeAt(0).toString(16).padStart(2, '0') + "''");
-  return "'" + escaped + "'";
-}
-
 export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message'>>) => void;
 
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
@@ -52,6 +46,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
   const onCompleted = useRef(completed);
   useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const contextDraft = useRef<{ text: string; start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] }>(undefined);
   const [inlinePrompt, setInlinePrompt] = useState<number>();
   const finder = useRef<SearchAddon | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -66,6 +61,13 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
   const starting = !!blocks.current?.starting;
   const docked = !alternate && (pane.state === 'starting' || pane.state === 'running') &&
     (starting || (!!prompt?.lastLine && inlinePrompt !== prompt.marker.id));
+  useLayoutEffect(() => {
+    const draft = contextDraft.current, field = editor.current;
+    if (!docked || !draft || !field) return;
+    field.value = draft.text;
+    field.setSelectionRange(draft.start, draft.end, draft.direction);
+    contextDraft.current = undefined;
+  }, [docked]);
   const focusEntry = () => { if (editor.current) editor.current.focus(); else emulator.current?.focus(); };
   const items = blocks.current?.items ?? [];
   const block = items.find(item => item.id === scope);
@@ -279,7 +281,7 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
       if (!paths.length || paths.some(path => !path)) return;
       if (searching) endSearch();
       select();
-      const quoted = paths.map(quoteDroppedPath).join(' ');
+      const quoted = paths.map(quoteShellArgument).join(' ');
       if (editor.current) {
         editor.current.focus();
         editor.current.setRangeText(quoted, editor.current.selectionStart, editor.current.selectionEnd, 'end');
@@ -311,7 +313,13 @@ export function TerminalPane({ completed, jump, pane, rect, active, focused, foc
         // Replace the draft as one native edit so Command-Z restores it.
         document.execCommand('insertText', false, command);
       } : undefined}
-      composer={docked && <TerminalCommandEditor term={emulator.current!} input={editor}
+      composer={docked && <TerminalCommandEditor term={emulator.current!} input={editor} paneId={id}
+        runContextCommand={command => {
+          const field = editor.current;
+          if (!field) return;
+          contextDraft.current = { text: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
+          sendDraft(command, 0, '\r');
+        }}
         ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'} branch={prompt?.branch}
         fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
       normal={!alternate} enabled={active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}

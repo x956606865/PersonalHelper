@@ -348,3 +348,13 @@ Finder 多选两个含中文、空格和单引号的文件，拖入右窗格后�
 在 macOS arm64 打包版中打开同一临时仓库的两个 worktree。左窗格显示 `main`，右窗格进入另一个 worktree 后显示 `test-base`。在右侧输入 `git switch feat-api-tests`，执行前仍显示 `test-base`，回车成功后更新为 `feat-api-tests`。随后执行 `git switch missing-branch`，退出码为 128，右侧保留 `feat-api-tests`，左侧仍为 `main`。分别用 Git 读取两个 worktree 的当前分支，结果与界面一致。[切换失败后的两个窗格](assets/macos-terminal/prompt-git-branch.png)
 
 右侧 `cd ..` 离开仓库后，分支提示消失，左侧继续显示 `main`。重新进入右侧 worktree 后，再次显示 `feat-api-tests`。复测命令为 `npm run package` 和 `npm run test:terminal:packaged -- --git-branch`。
+
+### 打包版日用验收 · 补全回车与可点击的目录、分支（2026-11-22）
+
+在 macOS arm64 打包版中输入 `ls`，按 Tab 打开补全列表，再按 Tab 选中下一项。分别用空格、→ 和回车填入同一候选，核对草稿和光标一致。用回车填入时长按并紧接着再按一次，命令块数量保持不变，仍能追加参数。复测使用 `npm run test:terminal:packaged -- --completion-menu`，加 `--user-zsh` 使用现有 zsh 配置也通过。
+
+在同一仓库的两个 worktree 中，右侧留有草稿 `echo preserve-me`。点击分支，搜索 `API` 得到两个本地分支，当前分支带勾，远端独有的分支没有出现在列表。点击 `feat/api's-v2` 后，右侧执行了一次 `git switch`，Git 与编辑器均显示新分支，左侧仍为 `main`。草稿和光标位置均恢复。[搜索本地分支](assets/macos-terminal/prompt-branch-picker.png)
+
+点击目录打开 macOS 系统目录选择框。按 Esc 取消后，焦点回到草稿，没有新增命令块。重新打开，选中仓库外带空格和单引号的目录 `team's folder`，右侧执行了一次 `cd`，显示所选目录并隐藏分支。左侧仍为 `main`，右侧草稿仍在。[选择目录后的命令块与草稿](assets/macos-terminal/prompt-directory-changed.png)
+
+复测使用 `npm run package` 和 `npm run test:terminal:packaged -- --git-branch`，原生目录面板使用系统键盘事件操作。

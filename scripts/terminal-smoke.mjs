@@ -208,7 +208,7 @@ async function verifyTerminal() {
 try {
   page.setDefaultTimeout(12000);
   if (keyboardOnly) await verifyTerminalKeyboard(app, page, profile);
-  else if (process.argv.includes('--git-branch')) await verifyPromptBranch(page, profile);
+  else if (process.argv.includes('--git-branch')) await verifyPromptBranch(app, page, profile);
   else if (process.argv.includes('--maximize')) await verifyPaneMaximize(page, profile);
   else if (process.argv.includes('--notifications')) await verifyTerminalNotifications(app, page, profile);
   else if (keywordHistory) await verifyKeywordHistory(page, profile);

@@ -4,9 +4,12 @@ import { useEditorRequest } from './terminal-editor-bridge';
 import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { Icon } from '../components/icon';
+import { TerminalPromptContext } from './terminal-prompt-context';
 
-export function TerminalCommandEditor({ term, input, directory, branch, fontFamily, fontSize, submit, transfer, ready }: {
+export function TerminalCommandEditor({ term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
   term: Terminal;
+  paneId: string;
+  runContextCommand: (command: string) => void;
   input: RefObject<HTMLTextAreaElement | null>;
   directory: string;
   branch?: string;
@@ -112,11 +115,9 @@ export function TerminalCommandEditor({ term, input, directory, branch, fontFami
       </div>
     </div>}
     <div className="terminal-command-editor" onClick={() => input.current?.focus()}>
-      <div className="entry-directory">
-        <Icon name="folder" size={14}/><span title={directory}>{queued !== undefined ? '等待 zsh 就绪后执行…' : directory}</span>
-        {branch && <><Icon name="branch" size={14}/><span className="entry-branch" title={'Git 分支 · ' + branch}>{branch}</span></>}
-        {completion.notice && <output>{completion.notice}</output>}
-      </div>
+      <TerminalPromptContext paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
+        branch={branch} ready={ready && queued === undefined} notice={completion.notice} request={request}
+        run={runContextCommand} focusEditor={() => input.current?.focus()}/>
       <div className="entry-line">
         <Icon name="chevronRight" size={16}/>
         <div className="entry-draft" style={{fontFamily, fontSize}}>

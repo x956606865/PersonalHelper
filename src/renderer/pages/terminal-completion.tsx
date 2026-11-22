@@ -11,6 +11,7 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
   const [notice, setNotice] = useState('');
   const listId = useId();
   const selectedRow = useRef<HTMLButtonElement>(null);
+  const acceptedReturnAt = useRef<number | undefined>(undefined);
   useLayoutEffect(() => { selectedRow.current?.scrollIntoView({ block: 'nearest' }); }, [menu]);
 
   const close = () => { original.current = null; setMenu(undefined); setUpdating(false); setNotice(''); };
@@ -44,6 +45,13 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
     const session = original.current;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     const tab = e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey;
+    // A held or bouncing Return that just filled a candidate must not submit it.
+    if (plain && e.key === 'Enter' && acceptedReturnAt.current !== undefined &&
+        (e.repeat || e.timeStamp - acceptedReturnAt.current < 300)) {
+      e.preventDefault();
+      return true;
+    }
+    acceptedReturnAt.current = undefined;
     if (tab && !session) {
       lookup(true);
     } else if (plain && session && e.key === 'Escape') {
@@ -65,9 +73,10 @@ export function useTerminalCompletion(input: RefObject<HTMLTextAreaElement | nul
         }
       }
     } else if (session && e.key === 'Enter' && !e.shiftKey) {
-      // Keep the menu open through repeated Return presses.
-      e.preventDefault();
-      return true;
+      if (plain && !updating && menu?.rows[menu.selected]) {
+        accept(menu.rows[menu.selected]!);
+        acceptedReturnAt.current = e.timeStamp;
+      }
     } else if (plain && session && (e.key === 'ArrowRight' || (e.key === ' ' && menu?.rows.length))) {
       if (!updating && menu?.rows[menu.selected]) accept(menu.rows[menu.selected]!);
     } else {

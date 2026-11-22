@@ -86,6 +86,10 @@ if [[ -o interactive ]]; then
       done
       BUFFER=$saved
       CURSOR=$saved_cursor
+    elif [[ $action == b ]]; then
+      local branches
+      branches=$(command git for-each-ref --format='%(refname:lstrip=2)' refs/heads/ 2>/dev/null) || _rei_matches=-1
+      rows=(${(f)branches})
     elif [[ $action == h || $action == s || $action == p ]]; then
       zmodload zsh/parameter
       local -a keywords

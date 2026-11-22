@@ -34,7 +34,7 @@ export function useEditorRequest(term: Terminal, ready: boolean) {
     });
     return () => { pending.current = undefined; handler.dispose(); };
   }, [term]);
-  return useCallback((action: 'c' | 'h' | 's' | 'p', text: string, cursor: number, accept: (reply: EditorReply) => void, offset = 0) => {
+  return useCallback((action: 'c' | 'h' | 's' | 'p' | 'b', text: string, cursor: number, accept: (reply: EditorReply) => void, offset = 0) => {
     const id = ++sequence;
     pending.current = { id, accept };
     const packet = `\x1b[9272~${id}:${action}:${cursor}:${offset}:${encodeURIComponent(text)};`;

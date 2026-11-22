@@ -261,15 +261,6 @@ export async function verifyCompletionMenu(page, profile) {
   await keyboard.press('Tab');
   assert.equal(await selected(), commands[1]);
   assert.equal(await editor.inputValue(), 'ls');
-  await keyboard.press('Enter');
-  await keyboard.press('Enter');
-  await keyboard.down('Enter');
-  await keyboard.down('Enter');  // Playwright marks repeated keydowns as auto-repeat.
-  await keyboard.up('Enter');
-  assert.ok(await list.isVisible());
-  assert.equal(await selected(), commands[1]);
-  assert.equal(await editor.inputValue(), 'ls');
-  assert.equal(await pane.locator('.command-frame').count(), initialBlocks);
   assert.ok(await pane.getByRole('button',{name:'执行命令',exact:true}).isDisabled());
   await page.screenshot({path:path.join(profile,'command-completion-cycle.png')});
   await keyboard.press('Space');
@@ -289,6 +280,20 @@ export async function verifyCompletionMenu(page, profile) {
   await list.waitFor({state:'detached'});
   assert.equal(await editor.inputValue(), spaceDraft);
   assert.deepEqual(await caret(), spaceCaret);
+  await keyboard.press('Meta+a');
+  await keyboard.type('ls');
+  await keyboard.press('Tab');
+  await options.nth(1).waitFor();
+  await keyboard.press('Tab');
+  await keyboard.down('Enter');
+  await keyboard.down('Enter');
+  await keyboard.up('Enter');
+  await keyboard.press('Enter');
+  await list.waitFor({state:'detached'});
+  assert.equal(await editor.inputValue(), spaceDraft);
+  assert.deepEqual(await caret(), spaceCaret);
+  assert.equal(await pane.locator('.command-frame').count(), initialBlocks);
+  assert.ok(await focused());
   if (!spaceDraft.endsWith(' ')) await keyboard.press('Space');
   await keyboard.type('-l');
   assert.equal(await editor.inputValue(), commands[1] + ' -l');
@@ -340,7 +345,7 @@ export async function verifyCompletionMenu(page, profile) {
   await keyboard.press('Enter');
   await pane.locator('.xterm-rows > div').filter({hasText:/^feat-api-tests\s*$/}).waitFor();
   assert.equal(await head(),'ref: refs/heads/feat-api-tests');
-  console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab cycles command names, repeated Enter leaves the list open, Right fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
+  console.log('Keyboard-only: five Git branches, filter, arrows, Escape restores mid-line caret, Tab cycles command names, Enter fills without executing on repeat, Right fills, continued editing, HEAD main until Enter → feat-api-tests.',profile);
 }
 
 export async function verifyKeywordHistory(page, profile) {

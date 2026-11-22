@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-export async function verifyPromptBranch(page, profile) {
+function answerDirectorySheet(app, directory) {
+  execFileSync('/usr/bin/swift', ['scripts/terminal-directory-sheet.swift', String(app.process().pid),
+    ...(directory ? [directory] : [])], {timeout:30000});
+}
+
+export async function verifyPromptBranch(app, page, profile) {
   const root = await mkdtemp('/tmp/rei-worktrees-');
   const main = path.join(root, 'main');
   const tests = path.join(root, 'tests');
@@ -51,6 +56,51 @@ export async function verifyPromptBranch(page, profile) {
     await check(left, main, 'main');
     await run(right, 'cd tests');
     await check(right, tests, 'feat-api-tests');
+    const targetBranch = "feat/api's-v2";
+    git(main, 'branch', targetBranch);
+    git(main, 'update-ref', 'refs/remotes/origin/remote-only', 'HEAD');
+    const draft = 'echo preserve-me';
+    await editor(right).fill(draft);
+    await editor(right).press('ArrowLeft');
+    const branchButton = right.getByTitle('Git 分支 · feat-api-tests', { exact: true });
+    await branchButton.click();
+    const picker = right.getByRole('dialog', {name:'切换本地分支'});
+    const lookup = picker.getByRole('textbox');
+    await picker.getByRole('button', {name:'main',exact:true}).waitFor();
+    assert.equal(await picker.getByRole('button', {name:/remote-only/}).count(), 0);
+    await lookup.fill('no-such-branch');
+    await picker.getByText('无匹配分支').waitFor();
+    await lookup.press('Escape');
+    assert.equal(await editor(right).inputValue(), draft);
+    await branchButton.click();
+    await lookup.fill('API');
+    const choice = picker.getByRole('button', {name:targetBranch,exact:true});
+    await choice.waitFor();
+    assert.equal(await picker.getByRole('button').count(), 2);
+    await page.screenshot({path:path.join(profile, 'prompt-branch-picker.png')});
+    await choice.click();
+    await check(right, tests, targetBranch);
+    await check(left, main, 'main');
+    assert.equal(await editor(right).inputValue(), draft);
+    assert.equal(await editor(right).evaluate(el => el.selectionStart), draft.length - 1);
+
+    const targetDir = path.join(root, "team's folder");
+    await mkdir(targetDir);
+    const directoryButton = right.getByRole('button', {name:/^选择工作目录/});
+    const blocks = await right.locator('.command-frame').count();
+    await directoryButton.click();
+    answerDirectorySheet(app);
+    await editor(right).and(page.locator(':focus')).waitFor();
+    assert.equal(await right.locator('.command-frame').count(), blocks);
+    assert.equal(await editor(right).inputValue(), draft);
+    await directoryButton.click();
+    answerDirectorySheet(app, targetDir);
+    await directoryButton.filter({hasText:"team's folder"}).waitFor();
+    assert.equal(await right.locator('.entry-branch').count(), 0);
+    assert.equal(await editor(right).inputValue(), draft);
+    assert.equal(await right.locator('.command-frame').count(), blocks + 1);
+    await check(left, main, 'main');
+    await page.screenshot({path:path.join(profile, 'prompt-directory-changed.png')});
     console.log('Packaged prompt checks passed for independent worktrees, switch success/failure and leaving the repo.', { profile });
   } finally {
     await rm(root, { recursive: true, force: true });
