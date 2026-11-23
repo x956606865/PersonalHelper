@@ -112,10 +112,10 @@ try {
   const editor = pane.getByRole('textbox',{name:'命令编辑器'});
   await editor.fill('cd '+repo); await editor.press('Enter');
   await pane.getByRole('group',{name:'cd '+repo,exact:true}).getByLabel('退出 0').waitFor();
-  await pane.getByRole('button',{name:'起草命令'}).click();
-  const chat = page.getByRole('dialog',{name:'起草命令'});
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
+  const chat = page.getByRole('dialog',{name:'终端 Agent'});
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill('帮我全局安装 Prettier。');
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await page.getByRole('button',{name:'信任并继续'}).click();
   const card = chat.getByRole('region',{name:'命令授权'}), change = card.getByRole('button',{name:'换个做法'});
   await card.getByText(globalCommand,{exact:true}).waitFor();
@@ -163,9 +163,9 @@ try {
   assert.match(eslintVersion,/^v\d+\.\d+\.\d+/);
   assert.ok(JSON.parse(await readFile(path.join(repo,'package.json'),'utf8')).devDependencies.eslint);
   await chat.getByRole('button',{name:'关闭',exact:true}).click();
-  await pane.getByRole('button',{name:'起草命令'}).click();
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(followUp);
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await chat.getByText(freshAnswer,{exact:true}).waitFor();
   await chat.screenshot({path:path.join(output,'conversation-correction-fresh.png')});
   assert.ok(followUpUsers && freshUsers);

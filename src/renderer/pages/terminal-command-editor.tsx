@@ -8,9 +8,8 @@ import { Icon } from '../components/icon';
 import { resizeParameter, SavedCommandPicker, type CommandParameter, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPromptContext } from './terminal-prompt-context';
 
-export function TerminalCommandEditor({ remote, agentEntry, draftCommand, editSavedCommand, term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
+export function TerminalCommandEditor({ remote, agentEntry, editSavedCommand, term, input, paneId, directory, branch, fontFamily, fontSize, submit, runContextCommand, transfer, ready }: {
   agentEntry?: ReactNode;
-  draftCommand: () => void;
   editSavedCommand: (entry: SavedCommand) => void;
   term: Terminal;
   paneId: string;
@@ -155,9 +154,7 @@ export function TerminalCommandEditor({ remote, agentEntry, draftCommand, editSa
         <TerminalPromptContext remote={remote} paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
         branch={branch} ready={ready && queued === undefined} notice={completion.notice} request={request}
         run={runContextCommand} focusEditor={() => input.current?.focus()}/>
-        {agentEntry || <button type="button" className="entry-ai-draft" disabled={!ready || queued !== undefined}
-          onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); input.current?.focus(); draftCommand(); }}>
-          <Icon name="pencil" size={14}/>起草命令</button>}
+        {agentEntry}
         <SavedCommandPicker edit={editSavedCommand} disabled={!ready || queued !== undefined} onOpen={() => setQuery(undefined)}
           focusEditor={() => input.current?.focus()} fill={fillDraft}/>
       </div>

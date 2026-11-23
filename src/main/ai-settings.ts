@@ -246,7 +246,7 @@ export class AiSettingsHost {
     return key;
   }
 
-  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:import('./terminal-ssh').SshConnection): Promise<AiReply> {
+  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:import('./terminal-ssh').SshConnection,readPane?:import('./ai-repair-tools').CommandSession['readPane']): Promise<AiReply> {
     if (action.kind === 'listCapabilityModels' || action.kind === 'listProviderModels') {
       const state = await this.load();
       let catalog:{models:string[]; imageModels:string[]};
@@ -396,10 +396,10 @@ export class AiSettingsHost {
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
             const confirm = this.confirmTool(action.requestId,onText);
-            const outputs = action.kind === 'repairBlock' || (action.kind === 'draftCommand' && !remote)
+            const outputs = action.kind === 'repairBlock' || action.kind === 'draftCommand'
               ? this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory) : undefined;
             const session = outputs ? {
-              outputs, remote,
+              outputs, remote, general:action.kind==='draftCommand',readPane,
               originalCommand:action.kind === 'repairBlock' ? action.block.command : prompt?.nextQuestion ? outputs.latestFailedCommand() : undefined,
               confirm, report:(repairStep: OperationStep) => onText({requestId:action.requestId, repairStep}),
               progress:(runningCommand:RunningCommand | null, stop?:() => void) => {

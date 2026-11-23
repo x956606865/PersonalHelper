@@ -436,7 +436,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           </button>}
           openFiles={setTransferTarget} openAi={target => {
             if (asking) {
-              if (asking.paneId === pane.id && (asking.conversation === target.conversation || (asking.kind === 'draft' && target.kind === 'draft'))) expandAgent();
+              if (asking.paneId === pane.id && (asking.conversation === target.conversation || (asking.kind === 'agent' && target.kind === 'agent'))) expandAgent();
               else toast('info','请先关闭已有的 Agent 对话，再打开新对话。');
               return;
             }

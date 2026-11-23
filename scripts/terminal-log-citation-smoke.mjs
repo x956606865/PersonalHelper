@@ -74,10 +74,10 @@ try {
   const pane=page.locator('.terminal-pane[data-focused=true]:visible'), editor=pane.getByRole('textbox',{name:'命令编辑器'});
   await editor.fill('cd '+repo); await editor.press('Enter');
   await pane.getByRole('group',{name:'cd '+repo,exact:true}).getByLabel('退出 0').waitFor();
-  await pane.getByRole('button',{name:'起草命令'}).click();
-  const chat=page.getByRole('dialog',{name:'起草命令'});
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
+  const chat=page.getByRole('dialog',{name:'终端 Agent'});
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill('运行构建并解释为什么失败');
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await page.getByRole('button',{name:'信任并继续'}).click();
   const approve=chat.getByRole('button',{name:'运行命令',exact:true});
   await approve.click();

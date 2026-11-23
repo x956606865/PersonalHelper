@@ -24,16 +24,16 @@ export async function checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,
   const command='pnpm run typecheck';
   const getRequests=()=>app.evaluate(()=>globalThis.sshRequests);
   const runs=()=>remoteExec('sh','-c','if test -f /home/tester/draft-runs; then cat /home/tester/draft-runs; fi');
-  const entry=pane.getByRole('button',{name:'起草命令'});
-  const dialog=page.getByRole('dialog',{name:'起草命令'});
+  const entry=pane.getByRole('button',{name:'终端 Agent'});
+  const dialog=page.getByRole('dialog',{name:'终端 Agent'});
   const trust=page.getByRole('dialog',{name:'信任此 SSH 目录？'});
   const send=async (source,needsTrust=true)=>{
     await entry.click();
-    const rules=dialog.getByRole('combobox',{name:/全局规则/});
-    assert.equal(await rules.inputValue(),'remote');
-    await rules.selectOption(source);
+    const rules=dialog.getByRole('group',{name:'全局规则来源'});
+    assert.ok(await rules.getByLabel('SSH 主机').isChecked());
+    await rules.getByLabel(source === 'mac' ? '我的 Mac' : 'SSH 主机').check();
     await dialog.getByRole('textbox',{name:'描述你想做什么'}).fill(question);
-    await dialog.getByRole('button',{name:'生成草稿'}).click();
+    await dialog.getByRole('button',{name:'发送'}).click();
     if (!needsTrust) return;
     await trust.waitFor();
     assert.ok((await trust.innerText()).includes('tester@fixture:'+port+' · '+cwd));

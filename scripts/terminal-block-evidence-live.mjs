@@ -37,7 +37,7 @@ if (agentRun) {
 await writeFile(path.join(profile,'navigation.json'),JSON.stringify(['today','terminal']));
 await writeFile(path.join(root,'.zshrc'),"PROMPT='%1~ %# '\nHISTFILE=/dev/null\nexport PATH='" + path.dirname(process.execPath) + "':$PATH\n");
 const question = agentRun ? '运行构建并解释为什么失败' : '为什么失败', original = 'node build.cjs';
-const entry = agentRun ? '起草命令' : repair ? '修复此命令块' : '问这个命令块';
+const entry = agentRun ? '终端 Agent' : repair ? '修复此命令块' : '问这个命令块';
 let app,page,chat;
 try {
   app = await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-' + process.arch + '/Rei 工作台.app/Contents/MacOS/reiPanel'),
@@ -79,7 +79,7 @@ try {
     await pane.getByRole('button',{name:entry}).click();
     chat = page.getByRole('dialog',{name:entry});
     await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(question);
-    await chat.getByRole('button',{name:'生成草稿'}).click();
+    await chat.getByRole('button',{name:'发送'}).click();
     const approve = chat.getByRole('button',{name:'运行命令',exact:true});
     await approve.waitFor({timeout:600000});
     const [approval] = await page.evaluate(() => window.runApprovals);

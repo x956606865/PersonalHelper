@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { AiSettings, AiModelChoice, ReasoningEffort } from '../../contracts/ai';
+import { Icon } from '../components/icon';
 import { ModelField } from '../components/model-field';
 import { api } from '../lib/bridge';
 import type { ChatConversation } from './conversation';
@@ -83,7 +84,7 @@ export function useChatModels(conversation: ChatConversation, clearError: () => 
     summary: (model || '模型') + ' · ' + (effort ? effortNames[effort] : '模型默认')};
 }
 
-export function ChatModelFields({catalog}: {catalog: ReturnType<typeof useChatModels>}) {
+export function ChatModelFields({catalog, children}: {catalog: ReturnType<typeof useChatModels>; children?: ReactNode}) {
   const {model, service, effort, selectedModel, models, settings, services, available, catalogError, chooseModel, selectService, retry} = catalog;
   return <>
     {services.length === 1 && <p>AI 服务 · {services[0]!.id ? 'ChatGPT 账号' : services[0]!.label}</p>}
@@ -91,15 +92,17 @@ export function ChatModelFields({catalog}: {catalog: ReturnType<typeof useChatMo
       {services.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
     </select></label>}
     {settings && !available && <p>请先在「设置 → AI 服务」连接账号或配置 API。</p>}
-    {available && <div className="chat-model-options">
+    {available && <div className="chat-settings-layout"><div className="chat-model-options" data-extra={children ? true : undefined}>
       <ModelField key={service} value={model} models={models.map(item => item.id)} disabled={!models.length && !catalogError}
         loading={!models.length && !catalogError} onChange={id => chooseModel(id,'')}/>
-      <label>思考强度<select className="input" disabled={!selectedModel?.efforts.length} value={effort}
+      <label className="chat-effort">思考强度<span><select className="input" disabled={!selectedModel?.efforts.length} value={effort}
         onChange={e => chooseModel(model, e.target.value as ReasoningEffort | '')}>
         <option value="">模型默认</option>
         {selectedModel?.efforts.map(level => <option key={level} value={level}>{effortNames[level]}</option>)}
-      </select></label>
-    </div>}
+      </select><Icon name="chevronDown" size={14}/></span></label>
+      {children}
+    </div></div>}
+    {!available && children}
     {catalogError && <div role="alert">{catalogError} <button className="btn btn-secondary" onClick={retry}>重试</button></div>}
   </>;
 }

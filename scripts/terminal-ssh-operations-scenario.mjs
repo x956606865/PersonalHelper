@@ -41,7 +41,7 @@ export async function checkOperations({page,app,button,pane,editor,run,container
   await page.screenshot({path:path.join(shots,'disconnected.png')});
   await button('重新连接').click();
   await page.waitForFunction(()=>document.querySelector('.terminal-pane[data-focused=true] textarea[aria-label=命令编辑器]')?.value==='echo my draft');
-  await pane.getByRole('button',{name:'起草命令'}).waitFor();
+  await pane.getByRole('button',{name:'终端 Agent'}).waitFor();
   assert.equal(await editor.evaluate(el=>el.selectionStart),4);
   assert.equal(await pane.getAttribute('data-session-id'),paneId);
   await pane.getByRole('group',{name:'echo keep-this-output',exact:true}).waitFor();

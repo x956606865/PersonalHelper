@@ -18,11 +18,12 @@ const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
 const catalog=process.argv.includes('--catalog');
 const programInput=process.argv.includes('--program-input');
+const paneAgent=process.argv.includes('--pane-agent');
 const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -107,13 +108,17 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (paneAgent) {
+    await (await import('./terminal-pane-agent-scenario.mjs')).checkPaneAgent({page,app,pane,editor,cwd,localId,remoteExec,shots,port});
+    return;
+  }
   if (operations) {
     await (await import('./terminal-ssh-operations-scenario.mjs')).checkOperations({page,app,button,pane,editor,run,container,docker,remoteExec,root,cwd,shots,localId});
     return;
@@ -208,10 +213,10 @@ async function accept() {
   await editor.press('Meta+ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
   await page.getByRole('menuitem',{name:'问这个命令块'}).click();
   const dialog=page.getByRole('dialog',{name:'问这个命令块'}), trust=page.getByRole('dialog',{name:'信任此 SSH 目录？'});
-  const selector=dialog.getByRole('combobox',{name:/全局规则/});
+  const selector=dialog.getByRole('group',{name:'全局规则来源'});
   if (ruleSources) {
-    assert.equal(await selector.inputValue(),'remote');
-    await selector.selectOption('mac');
+    assert.ok(await selector.getByLabel('SSH 主机').isChecked());
+    await selector.getByLabel('我的 Mac').check();
     await dialog.screenshot({path:path.join(shots,'chat.png'),animations:'disabled'});
   }
   await dialog.getByRole('textbox',{name:'问题'}).fill('为什么失败');
@@ -250,8 +255,9 @@ async function accept() {
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
     await editor.press('Meta+ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
     await page.getByRole('menuitem',{name:'问这个命令块'}).click();
-    assert.equal(await selector.inputValue(),'mac');
-    await selector.selectOption('remote');
+    await dialog.locator('.block-ai-settings summary').click();
+    assert.ok(await selector.getByLabel('我的 Mac').isChecked());
+    await selector.getByLabel('SSH 主机').check();
     await follow.fill('请用一句话概括刚才的编译错误。'); await follow.press('Enter');
     await page.waitForFunction(()=>!document.querySelector('textarea[aria-label="追问"]'));
     await follow.waitFor({timeout:180000});

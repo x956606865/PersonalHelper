@@ -20,9 +20,9 @@ export async function verifyCommandDraft({page, pane, editor, repo, runs, backen
   await editor.press('ArrowLeft');
   const cursor = () => editor.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]);
   const before = await runs(), start = await cursor(), count = await pane.locator('.command-frame').count();
-  const dialog = page.getByRole('dialog',{name:'起草命令',exact:true});
+  const dialog = page.getByRole('dialog',{name:'终端 Agent',exact:true});
   const open = async (request = description) => {
-    await pane.getByRole('button',{name:'起草命令'}).click();
+    await pane.getByRole('button',{name:'终端 Agent'}).click();
     await dialog.locator('input[role="combobox"][value="draft-test-model"]').waitFor();
     assert.equal(await dialog.getByRole('combobox',{name:/思考强度/}).inputValue(),'low');
     const descriptionField = dialog.getByRole('textbox',{name:'描述你想做什么'});

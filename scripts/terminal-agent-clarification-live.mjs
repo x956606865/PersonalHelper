@@ -82,7 +82,7 @@ try {
   },{repo,base:base.href});
   await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'终端',exact:true}).click();
   const pane = page.locator('.terminal-pane[data-focused=true]:visible');
-  const editor = pane.getByRole('textbox',{name:'命令编辑器'}), chat = page.getByRole('dialog',{name:'起草命令'});
+  const editor = pane.getByRole('textbox',{name:'命令编辑器'}), chat = page.getByRole('dialog',{name:'终端 Agent'});
   const close = chat.getByRole('button',{name:'关闭',exact:true}), approve = chat.getByRole('button',{name:'运行命令',exact:true});
   const group = chat.locator('.chat-clarification').filter({has:page.getByRole('button')});
   const promptOrResult = async () => {
@@ -97,12 +97,12 @@ try {
     await editor.fill(cd); await editor.press('Enter');
     await pane.getByRole('group',{name:cd,exact:true}).getByLabel('退出 0').waitFor();
     const initialCount = (await calls()).length;
-    await pane.getByRole('button',{name:'起草命令'}).click();
+    await pane.getByRole('button',{name:'终端 Agent'}).click();
     await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(request);
     const report = {target,request};
     reports.push(report);
     try {
-      await chat.getByRole('button',{name:'生成草稿'}).click();
+      await chat.getByRole('button',{name:'发送'}).click();
       await promptOrResult();
       report.asked = await group.isVisible();
       if (report.asked) {

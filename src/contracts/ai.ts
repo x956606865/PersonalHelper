@@ -60,7 +60,7 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), remotePane:z.uuid().optional(), sshRuleSource:sshRuleSourceSchema.optional(), cwd: z.string().min(1) }),
   z.object({ kind: z.literal('repairBlock'), ...generation, sshRuleSource:sshRuleSourceSchema.optional(), block: blockSchema.extend({status:z.number().int().refine(code => code !== 0)}) }),
   z.object({ kind: z.literal('askBlock'), ...generation, sshRuleSource:sshRuleSourceSchema.optional(), block: blockSchema }),
-  z.object({ kind: z.literal('draftCommand'), ...generation, cwd: z.string().min(1), remotePane:z.uuid().optional(), sshRuleSource:sshRuleSourceSchema.optional() }),
+  z.object({ kind: z.literal('draftCommand'), ...generation, paneId:z.uuid().optional(), cwd: z.string().min(1), remotePane:z.uuid().optional(), sshRuleSource:sshRuleSourceSchema.optional() }),
   z.object({ kind: z.literal('generateSample'), requestId: z.uuid(), model: z.string().trim().min(1), clientId: clientId.optional() }),
   z.object({ kind: z.enum(['cancelSample','cancelGeneration']), requestId: z.uuid() }),
   z.object({ kind: z.literal('signIn'), clientId: clientId.optional() }),

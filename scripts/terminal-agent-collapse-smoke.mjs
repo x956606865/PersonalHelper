@@ -103,10 +103,10 @@ try {
     const field=page.getByRole('textbox',{name:'标签名称'});
     await field.fill(title);await field.press('Enter');
   }
-  await pane.getByRole('button',{name:'起草命令'}).click();
-  const chat=page.getByRole('dialog',{name:'起草命令'}), approve=chat.getByRole('button',{name:'运行命令',exact:true});
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
+  const chat=page.getByRole('dialog',{name:'终端 Agent'}), approve=chat.getByRole('button',{name:'运行命令',exact:true});
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(prompt);
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await page.getByRole('button',{name:'信任并继续'}).click();
   await approve.waitFor();
   if(mode){

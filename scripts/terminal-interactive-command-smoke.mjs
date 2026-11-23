@@ -73,10 +73,10 @@ try {
   const draft = 'printf draft';
   await editor.fill(draft); await editor.press('ArrowLeft');
   const caret = await editor.evaluate(el => el.selectionStart);
-  const chat = page.getByRole('dialog',{name:'起草命令'});
-  await origin.getByRole('button',{name:'起草命令'}).click();
+  const chat = page.getByRole('dialog',{name:'终端 Agent'});
+  await origin.getByRole('button',{name:'终端 Agent'}).click();
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill('运行本地脚手架，我来选模板和项目名。');
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await page.getByRole('button',{name:'信任并继续'}).click();
   const pane = page.locator('.terminal-pane[data-focused=true]');
   const row = text => pane.locator('.xterm-rows > div').filter({hasText:text});

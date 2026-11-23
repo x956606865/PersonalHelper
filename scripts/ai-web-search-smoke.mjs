@@ -92,10 +92,10 @@ try {
   await editor.fill('cd ' + root); await editor.press('Enter');
   await pane.getByRole('group',{name:'cd ' + root,exact:true}).getByLabel('退出 0').waitFor();
   await editor.fill('printf original');
-  await pane.getByRole('button',{name:'起草命令'}).click();
-  const chat = page.getByRole('dialog',{name:'起草命令'});
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
+  const chat = page.getByRole('dialog',{name:'终端 Agent'});
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill('查一下 TypeScript TS2322 的文档');
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   const details = chat.locator('.chat-search');
   await details.locator('summary').click();
   await chat.getByRole('link',{name:'TypeScript 编译器选项'}).click();

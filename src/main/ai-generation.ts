@@ -13,6 +13,10 @@ import { detectAgentTools } from './terminal-agent-tools';
 import { installedUtilityTools, runUtilityTool } from './ai-utility-tools';
 import { net } from 'electron';
 
+const paneProcessTool:Tool={
+  name:'list_pane_processes',description:'读取当前对话绑定的终端窗格中 shell 和子孙进程的 PID 与程序名，包括前后台任务。仅在需要时调用。',
+  parameters:{type:'object',properties:{},additionalProperties:false},
+};
 const askUserTool:Tool = {
   name:'ask_user', description:'需要用户在几个真实可行的方案中选择时，提出一个问题并等待回复。选项是简短、可独立理解的答案。回答只明确意图，运行命令或修改文件仍需单独授权。',
   parameters:{type:'object',properties:{question:{type:'string'},options:{type:'array',minItems:2,maxItems:6,items:{type:'string'}}},
@@ -62,11 +66,11 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const blockReads:string[] = [];
   const repairLog: OperationStep[] = [];
   const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
-  const approvalTools = session ? [...(remote ? [] : [runCommandTool]), ...(session.originalCommand !== undefined ? repairTools : [])] : [];
+  const approvalTools = session ? [...(!remote || session.general ? [runCommandTool] : []), ...repairTools.filter(tool=>session.originalCommand!==undefined || (session.general && tool.name==='edit_lines'))] : [];
   const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
     ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
-  const baseTools = prompt.toolDirectory ? [...availableProjectTools, ...utilities.map(entry=>entry.tool), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...availableProjectTools, ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -121,6 +125,17 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
       if (session?.redirection) {
         messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,
           content:[{type:'text',text:'用户已要求换个做法，跳过原方案的后续步骤。'}]});
+        continue;
+      }
+      if (session?.readPane && call.name===paneProcessTool.name) {
+        try {
+          const text=JSON.stringify(await session.readPane(signal));
+          projectContext.push(text);
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:false,content:[{type:'text',text}]});
+        } catch {
+          signal.throwIfAborted();
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,content:[{type:'text',text:'无法获取原窗格进程，请说明此限制。'}]});
+        }
         continue;
       }
       if (session && canReadRuns && commandOutputTools.some(tool => tool.name === call.name)) {

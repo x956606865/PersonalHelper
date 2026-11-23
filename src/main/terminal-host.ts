@@ -1,3 +1,4 @@
+import {localPaneProcesses} from './terminal-pane-processes';
 import {ProcessSampler} from './terminal-process-list';
 import { PerformanceSampler } from './terminal-performance';
 import { sshEndpoint } from '../contracts/ssh';
@@ -111,6 +112,14 @@ export class TerminalHost {
     return connection;
   }
 
+  paneProcessReader(owner:number,id:string,remote?:SshConnection) {
+    const session=this.owned(owner,id);
+    if (session.remote!==remote) throw new Error('窗格与 AI 目标主机不一致。');
+    return async (signal:AbortSignal)=>{
+      if (this.owned(owner,id)!==session) throw new Error('原终端会话已结束。');
+      return remote ? remote.paneProcesses(signal) : localPaneProcesses(session.process.pid,signal);
+    };
+  }
   remoteProcesses(owner:number,id:string,seconds:number) {
     const session=this.owned(owner,id), remote=session.remote;
     if (!remote || !session.performance) throw new Error('远端会话不可用。');

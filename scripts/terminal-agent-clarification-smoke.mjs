@@ -112,12 +112,12 @@ try {
   const editor = pane.getByRole('textbox',{name:'命令编辑器'});
   await editor.fill('cd '+repo); await editor.press('Enter');
   await pane.getByRole('group',{name:'cd '+repo,exact:true}).getByLabel('退出 0').waitFor();
-  const draft = pane.getByRole('button',{name:'起草命令'});
-  const chat = page.getByRole('dialog',{name:'起草命令'});
+  const draft = pane.getByRole('button',{name:'终端 Agent'});
+  const chat = page.getByRole('dialog',{name:'终端 Agent'});
   async function ask(trust) {
     await draft.click();
     await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(request);
-    await chat.getByRole('button',{name:'生成草稿'}).click();
+    await chat.getByRole('button',{name:'发送'}).click();
     if (trust) await page.getByRole('button',{name:'信任并继续'}).click();
     const group = chat.getByRole('group',{name:question,exact:true});
     await group.getByRole('button',{name:target,exact:true}).waitFor();

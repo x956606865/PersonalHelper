@@ -944,11 +944,13 @@ if (!app.requestSingleInstanceLock()) {
         sender.send('ai:sample-text', delta);
       };
       if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver,remote);
+      const readPane=request.kind==='draftCommand' && request.paneId
+        ? terminals?.paneProcessReader(owner.id,request.paneId,remote) : undefined;
       const cancel = () => { void aiSettings.request({kind:request.kind === 'generateSticker' ? 'cancelSticker' : 'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
       sender.once('destroyed', cancel);
       sender.once('render-process-gone', cancel);
       sender.once('did-navigate', cancel);
-      return aiSettings.request(request, deliver,remote).finally(() => {
+      return aiSettings.request(request, deliver,remote,readPane).finally(() => {
         sender.off('destroyed', cancel);
         sender.off('render-process-gone', cancel);
         sender.off('did-navigate', cancel);

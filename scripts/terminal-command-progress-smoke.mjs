@@ -99,10 +99,10 @@ try {
   await editor.fill(cd); await editor.press('Enter');
   await pane.getByRole('group',{name:cd,exact:true}).getByLabel('退出 0').waitFor();
   await editor.fill('printf draft');
-  await pane.getByRole('button',{name:'起草命令'}).click();
-  const chat = page.getByRole('dialog',{name:'起草命令'});
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
+  const chat = page.getByRole('dialog',{name:'终端 Agent'});
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill('运行项目检查。');
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await page.getByRole('button',{name:'信任并继续'}).click();
   const approve = chat.getByRole('button',{name:'运行命令'}), live = chat.getByRole('region',{name:'正在运行的命令'});
   await approve.click();
@@ -134,9 +134,9 @@ try {
   await chat.getByText(followAnswer,{exact:true}).waitFor();
   assert.equal(returned.length,2);
   await chat.getByRole('button',{name:'关闭',exact:true}).click(); assert.equal(await editor.inputValue(),'printf draft');
-  await pane.getByRole('button',{name:'起草命令'}).click();
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
   await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(outsideQuestion);
-  await chat.getByRole('button',{name:'生成草稿'}).click();
+  await chat.getByRole('button',{name:'发送'}).click();
   await chat.getByText(outsideAnswer,{exact:true}).waitFor();
   console.log('Passed: streamed progress, stopped process group, preserved partial output, both tool results prompted automatic replies, 30s completion with final stderr marker.');
 } finally {

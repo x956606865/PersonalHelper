@@ -358,11 +358,26 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   };
   const fillDraft = (command: string) => {
     const field = editor.current;
-    if (!field) return;
+    if (!field) {
+      contextDraft.current={text:command,start:command.length,end:command.length,direction:'none'};
+      toast('info','返回命令行后将填入草稿。');
+      return;
+    }
     field.focus();
     field.select();
     document.execCommand('insertText', false, command);
   };
+  const openAgent=async()=>{
+    try {
+      const cwd=ssh ? pane.remoteDirectory : await api.terminal!.workingDirectory(id);
+      if (!cwd) throw new Error('尚未取得当前工作目录。');
+      openAi({kind:'agent',paneId:id,cwd,remotePane:ssh ? id : undefined,remoteLabel:ssh && sshLabel(ssh),
+        conversation:{turns:[],selection:aiSelection.current},fill:fillDraft,remember});
+    } catch(error) {toast('error',String(error));}
+  };
+  const agentButton=agentEntry || <button type="button" className="entry-ai-draft" disabled={pane.state!=='running' || (!!ssh && !pane.remoteDirectory)}
+    onMouseDown={e=>e.preventDefault()} onClick={e=>{e.stopPropagation();void openAgent();}}>
+    <Icon name="chat" size={14}/>终端 Agent</button>;
   return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
     style={{ left: rect.x + '%', top: rect.y + '%', width: rect.width + '%', height: rect.height + '%' }}
     data-session-id={id} data-focused={active && focused} data-state={pane.state} hidden={!active}
@@ -414,15 +429,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       onAsk={docked ? (kind, block, conversation) => openAi({
         kind, block:ssh ? {...block,remotePane:id} : block, remoteLabel:ssh && sshLabel(ssh), conversation, fill:fillDraft, remember, destination:prompt?.directory,
       }) : undefined}
-      composer={docked && <TerminalCommandEditor remote={ssh && sshLabel(ssh)} agentEntry={agentEntry} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
-        draftCommand={async () => {
-          try {
-            const cwd = ssh ? pane.remoteDirectory : await api.terminal!.workingDirectory(id);
-            if (!cwd) throw new Error('尚未取得当前工作目录。');
-            openAi({kind:'draft', cwd, remotePane:ssh ? id : undefined, remoteLabel:ssh && sshLabel(ssh),
-              conversation:{turns:[], selection:aiSelection.current}, fill:fillDraft, remember});
-          } catch (error) { toast('error', String(error)); }
-        }}
+      composer={docked && <TerminalCommandEditor remote={ssh && sshLabel(ssh)} agentEntry={agentButton} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         runContextCommand={command => {
           const field = editor.current;
           if (!field) return;
@@ -480,7 +487,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       <div><button ref={basicButton} className="btn btn-secondary" onClick={()=>answerSetup.current?.(false)}>使用 {sshOffer.shell === 'bash' ? 'Bash' : 'sh'}</button>
         <button className="btn btn-primary" onClick={()=>answerSetup.current?.(true)}>安装并重连</button></div>
     </section>}
-    {!docked && agentEntry && <div className="terminal-agent-slot">{agentEntry}</div>}
+    {!docked && (agentEntry || (!approvalTicket && pane.state==='running' && !sshOffer)) && <div className="terminal-agent-slot">{agentButton}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
         <button className="btn btn-secondary btn-sm" onClick={ssh ? ()=>reconnect.current?.() : restart}>{ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>

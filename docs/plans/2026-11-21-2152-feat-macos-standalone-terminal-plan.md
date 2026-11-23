@@ -881,3 +881,13 @@ Docker Linux SSH 窗格的内存总量和磁盘容量分别与远端 /proc/memin
 - 从 Finder 拖入普通文件，或点 SSH 工具栏的文件夹按钮打开收发窗口。目标取自该窗格上报的远端目录。打包版用来自本机真实文件的拖放事件传入带中文、空格和单引号的 512 KiB 二进制文件，确认上传前远端无文件；上传后远端逐字节一致，再次上传同名文件保持原内容。通过远端文件列表下载，结果逐字节一致，草稿保持原样。保存面板由验收脚本预选隔离目录。[上传](assets/macos-terminal/ssh-operations/upload.png) · [下载](assets/macos-terminal/ssh-operations/download.png)
 
 复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --operations` 和 `node scripts/terminal-performance-smoke.mjs`。
+
+### 从当前窗格直接询问终端 Agent
+
+底部「终端 Agent」支持提问、交办任务和起草命令。前台程序占用输入时，入口仍留在原窗格。询问运行状态时，Agent 可以按需取得这一个 shell 及其子孙进程的 PID 和程序名。任务沿用目录信任、模型选择、补丁审阅和逐条命令授权。SSH 窗格使用该连接的远端目录及规则。
+
+打包版使用隔离的测试模型和 Docker SSH 主机。两端在相同路径运行前台脚本，从该窗格提问「当前终端正在跑哪些程序？」。实际工具返回本机 sleep 的 PID 24017，远端为 104，与脚本记录一致。首次询问远端时，信任确认之前模型请求数未增加。继续交办验证任务，先拒绝，再单独批准；本机和远端分别只向各自的记录写入一次。另行回归原命令草稿流程，取消保留草稿和光标，填入后修改时间范围，回车后仅运行修改后的命令。
+
+复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pane-agent` 和 `node scripts/terminal-ask-block-smoke.mjs`。[本机进程问答](assets/macos-terminal/pane-agent/local-question.png) · [SSH 进程问答](assets/macos-terminal/pane-agent/remote-question.png) · [远端命令授权](assets/macos-terminal/pane-agent/remote-approval.png)
+
+SSH 对话将全局规则来源与模型、思考强度放在同一组设置中。打包版连接 Docker 测试主机后，验证了默认宽度下三个控件等高对齐，460 px 视口下模型独占一行，其余两项并排。左右方向键可在 SSH 主机和我的 Mac 之间切换，Tab 可回到提问框。本地窗格仅显示模型和思考强度。[常规宽度](assets/macos-terminal/pane-agent/ssh-settings.png) · [窄窗口](assets/macos-terminal/pane-agent/ssh-settings-narrow.png)

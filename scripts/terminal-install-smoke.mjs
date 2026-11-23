@@ -118,10 +118,10 @@ try {
   await chat.getByRole('button',{name:'关闭',exact:true}).click();
   assert.equal(await editor.inputValue(),'printf draft');
 
-  await pane.getByRole('button',{name:'起草命令'}).click();
-  const draft = page.getByRole('dialog',{name:'起草命令'});
+  await pane.getByRole('button',{name:'终端 Agent'}).click();
+  const draft = page.getByRole('dialog',{name:'终端 Agent'});
   await draft.getByRole('textbox',{name:'描述你想做什么'}).fill('把仓库里的 csv-preview 安装为当前项目的 Pi skill。');
-  await draft.getByRole('button',{name:'生成草稿'}).click();
+  await draft.getByRole('button',{name:'发送'}).click();
   const skillCard = await review(draft,copy);
   assert.equal(existsSync(path.join(repo,target)),false);
   await skillCard.getByRole('button',{name:'运行命令'}).click();

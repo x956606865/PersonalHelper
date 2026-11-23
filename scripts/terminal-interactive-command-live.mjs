@@ -165,7 +165,7 @@ try {
   const origin = page.locator('.terminal-pane').first(), editor = origin.getByRole('textbox',{name:'命令编辑器'});
   await editor.fill('cd '+repo); await editor.press('Enter');
   await origin.getByRole('group',{name:'cd '+repo,exact:true}).getByLabel('退出 0').waitFor();
-  const chat = page.getByRole('dialog',{name:'起草命令'}), card = chat.getByRole('region',{name:'命令授权'});
+  const chat = page.getByRole('dialog',{name:'终端 Agent'}), card = chat.getByRole('region',{name:'命令授权'});
   const close = chat.getByRole('button',{name:'关闭',exact:true});
   for (const s of scenarios) {
     const wizard = s.name === 'wizard', report = {question:s.question};
@@ -176,9 +176,9 @@ try {
       await (suffix === 'keyboard' ? page : chat).screenshot({path:path.join(output,name)});
     };
     try {
-      await origin.getByRole('button',{name:'起草命令'}).click();
+      await origin.getByRole('button',{name:'终端 Agent'}).click();
       await chat.getByRole('textbox',{name:'描述你想做什么'}).fill(s.question);
-      await chat.getByRole('button',{name:'生成草稿'}).click();
+      await chat.getByRole('button',{name:'发送'}).click();
       await card.or(close).or(chat.getByRole('alert')).first().waitFor({timeout:300000});
       assert.ok(await card.isVisible(),'本轮结束前没有命令授权');
       const [approval] = await page.evaluate(()=>window.cards);

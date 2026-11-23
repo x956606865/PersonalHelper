@@ -1,6 +1,7 @@
 import {processProbe} from './terminal-process-list';
 import { systemProbe, parseRemoteReading } from './terminal-performance-ssh';
-import { createHash } from 'node:crypto';
+import {paneProcesses} from './terminal-pane-processes';
+import { createHash,randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
@@ -20,6 +21,7 @@ export class SshConnection {
   readonly label:string;
   readonly trusted = new Set<string>();
   private readonly dir:string;
+  private readonly integrationDir='/tmp/reipanel-zsh-'+randomUUID();
   private readonly socket:string;
   private readonly options:string[];
   private passwordServer?:Server;
@@ -59,7 +61,8 @@ export class SshConnection {
       'set -e',
       ...(cwd ? ['cd ' + quote(cwd) + ' || { cd "$HOME"; echo "原目录不可用，已回到主目录。" >&2; }'] : []),
       readFileSync(join(dirname(this.hook),'ssh-bootstrap.sh'),'utf8'),
-      'd=$(mktemp -d)', 'trap \'rm -rf -- "$d"\' EXIT',
+      'd='+quote(this.integrationDir), '(umask 077 && mkdir "$d")', 'trap \'rm -rf -- "$d"\' EXIT',
+      'echo "$$" > "$d/session.pid"',
       'printf %s ' + quote(readFileSync(this.hook,'utf8')) + ' > "$d/.zshenv"',
       'if [ "${ZDOTDIR+x}" ]; then export REIPANEL_USER_ZDOTDIR="$ZDOTDIR"; fi',
       'REIPANEL_SSH_SESSION=1 ZDOTDIR="$d" zsh -il',
@@ -79,6 +82,12 @@ export class SshConnection {
   }
   async readFileNames(script:string,args:string[]) {
     return (await run('/usr/bin/ssh',this.transferArgs(script,args),{timeout:15000,maxBuffer:4*1024*1024})).stdout;
+  }
+  async paneProcesses(signal:AbortSignal) {
+    const script='cat "$1/session.pid" || exit 1; case "$(uname -s)" in Darwin) exec /bin/ps -A -o pid=,ppid=,ucomm=;; Linux) ps -e -o pid,ppid,comm 2>/dev/null || ps -o pid,ppid,comm;; *) exit 1;; esac';
+    const {stdout}=await run('/usr/bin/ssh',this.transferArgs(script,[this.integrationDir]),{signal,timeout:8000,maxBuffer:4*1024*1024});
+    const end=stdout.indexOf('\n');
+    return paneProcesses(Number(stdout.slice(0,end)),stdout.slice(end+1));
   }
   async processReading() {
     return (await run('/usr/bin/ssh',this.channel('sh -c '+quote(processProbe)),{timeout:8000,maxBuffer:4*1024*1024})).stdout;

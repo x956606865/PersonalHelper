@@ -15,7 +15,21 @@
 .chat-answer table { border-collapse: collapse; }
 .chat-answer :is(td,th) { border: 1px solid var(--border); padding: 4px 8px; }
 .chat-model-options { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
-.chat-model-options select { width: 100%; }
+.chat-settings-layout { container-type: inline-size; min-width: 0; }
+.chat-model-options[data-extra] { grid-template-columns: minmax(0, 1fr) 100px 156px; }
+.chat-model-options { align-items: start; color: var(--muted-foreground); font-size: 12px; }
+.chat-model-options .model-field, .chat-model-options .chat-effort { gap: 5px; line-height: 16px; }
+.chat-model-options .input { color: var(--foreground); }
+.chat-effort > span { position: relative; }
+.chat-effort select { appearance: none; width: 100%; padding-right: 28px; }
+.chat-effort svg { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+@container (max-width: 470px) {
+  .chat-model-options[data-extra] { grid-template-columns: minmax(0, 1fr) minmax(150px, 1fr); }
+  .chat-model-options[data-extra] .model-field { grid-column: 1 / -1; }
+}
+@container (max-width: 265px) {
+  .chat-model-options, .chat-model-options[data-extra] { grid-template-columns: minmax(0, 1fr); }
+}
 .chat-turn { display: grid; gap: 10px; min-width: 0; }
 .chat-clarification { display: grid; gap: 10px; margin-top: 10px; }
 .chat-clarification-options { display: flex; flex-wrap: wrap; gap: 8px; }
