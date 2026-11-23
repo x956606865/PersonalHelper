@@ -2,6 +2,7 @@ import { TerminalToolPicker, type TerminalTool } from './terminal-tool-picker';
 import { TerminalBackground } from './terminal-background';
 import { TerminalTunnels } from './terminal-tunnels';
 import { TerminalDocker } from './terminal-docker';
+import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
@@ -159,6 +160,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' && !focusedPane.container ? focusedPane.id : undefined;
+  const container = focusedPane?.container;
+  const backgroundPane = container && focusedPane.state === 'running' && focusedPane.remoteDirectory && !focusedPane.approvalTicket
+    ? focusedPane.id : directorySource;
+  const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
   const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -579,7 +584,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
-    {visible && backgroundOpen && <TerminalBackground pane={directorySource} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
+    {visible && backgroundOpen && <TerminalBackground pane={backgroundPane} host={backgroundHost}
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
     {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} close={()=>setTunnelPane(undefined)}/>}
     {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}

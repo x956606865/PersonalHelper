@@ -18,7 +18,7 @@ case "$1" in
   info) printf 'isolated-engine\\t29.0\\n';;
   ps) echo '{"ID":"0123456789ab","Names":"remote-web","Image":"example/web:fixture","State":"running","Status":"Up 1 minute"}';;
   logs) [ "$5" = 0123456789ab ] || exit 15; echo REMOTE_LOG_ONLY;;
-  exec) [ "$2 $3" = '-it 0123456789ab' ] || exit 16; shift 3; exec "$@";;
+  exec) [ "$2 $3" = '-it 0123456789ab' ] || exit 16; shift 3; export REI_DOCKER_FIXTURE=remote-web; exec "$@";;
   *) exit 12;;
 esac
 `);
@@ -31,6 +31,18 @@ esac
   const source=await page.getByRole('tab',{selected:true}).getAttribute('id');
   await row.getByRole('button',{name:'打开 Shell 标签'}).click();await panel.waitFor({state:'hidden'});
   const terminal=page.locator('.terminal-pane[data-focused=true]').getByLabel('命令编辑器');
+  await terminal.fill('echo container-draft');
+  await openTerminalTool(page,'后台任务中心');
+  const tasks=page.getByRole('dialog',{name:'后台任务中心'});
+  const location=await tasks.locator('.background-source').innerText();
+  assert.ok(location.includes('remote-web') && location.includes('ssh-fixture') && location.includes('tester@fixture'),location);
+  await tasks.getByLabel('后台命令').fill('printf "%s" "$REI_DOCKER_FIXTURE" > ~/background-result; pwd; exit 3');
+  await tasks.getByRole('button',{name:'在后台运行'}).click();
+  await tasks.getByText('退出码 3',{exact:true}).waitFor();
+  assert.match(await tasks.locator('.background-detail pre').innerText(),/^\/home\/tester\r?$/m);
+  assert.equal(remoteExec('cat','/home/tester/background-result'),'remote-web');
+  await tasks.getByRole('button',{name:'关闭',exact:true}).click();
+  assert.equal(await terminal.inputValue(),'echo container-draft');
   await terminal.fill('pwd; echo remote-shell > ~/container-shell-result; exit');
   await terminal.press('Enter');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
   assert.equal(remoteExec('cat','/home/tester/container-shell-result'),'remote-shell');
@@ -41,6 +53,6 @@ esac
   assert.equal(await editor.inputValue(),'echo remote-draft');
   const calls=remoteExec('cat','/home/tester/docker-calls');
   assert.match(calls,/--context ssh-fixture logs --tail 300 --timestamps 0123456789ab/);
-  assert.equal(calls.split('\n').filter(line=>line.includes(' exec -it 0123456789ab ')).length,1);
-  console.log('PASS: SSH missing CLI, remote listing, logs, immediate typing in the container tab and original SSH draft');
+  assert.equal(calls.split('\n').filter(line=>line.includes(' exec -it 0123456789ab ')).length,2);
+  console.log('PASS: SSH missing CLI, remote listing, logs, container shell and background task via the same remote Docker context, both drafts retained');
 }

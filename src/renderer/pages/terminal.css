@@ -544,8 +544,10 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .terminal-background form {display:grid;gap:8px;}
 .terminal-background textarea {min-height:56px;font-family:monospace;}
 .terminal-background form>button {justify-self:end;}
-.background-source,.background-detail header {display:flex;align-items:center;gap:8px;}
-.background-source code {min-width:0;overflow-wrap:anywhere;}
+.background-detail header {display:flex;align-items:center;gap:8px;}
+.background-source {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:2px 8px;}
+.background-source strong,.background-source code {overflow-wrap:anywhere;}
+.background-source code {grid-column:2;}
 .background-source code,.terminal-background small,.background-detail header span {color:var(--muted-foreground);font-size:12px;}
 .background-list {max-height:clamp(174px,28vh,280px);overflow-y:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:3px;}
 .background-list>button {min-width:0;width:100%;background:transparent;border:1px solid transparent;border-radius:6px;text-align:left;color:inherit;padding:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;}

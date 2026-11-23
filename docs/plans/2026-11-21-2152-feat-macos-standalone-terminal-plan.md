@@ -1020,3 +1020,11 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 把一个标签拖到另一个标签上，两组窗格左右并排。把窗格右上角的拖动手柄拖到标签栏的「+」，或点击手柄，即可拆为独立标签。移动保留原有会话、草稿、命令块和滚动记录。开启布局恢复后，混合标签中的本机和 SSH 窗格仍可保存，容器会话按原有规则仅限本次运行。
 
 打包版使用真实 Docker 容器持续计数，本机窗格保留半条草稿。合并标签再拆出容器窗格，核对同一窗格 ID、同一任务 PID、计数继续增长，再用 Ctrl+C 中断。拆出后原来的失败块仍可查看，本机草稿仍可编辑。复测在 `node scripts/terminal-docker-smoke.mjs --container-agent` 内完成。[运行中合并的两个窗格](assets/macos-terminal/container-agent/merged.png)
+
+### 从容器窗格启动后台任务
+
+在容器窗格里打开「工具 → 后台任务中心」，顶部显示容器名、Docker context、宿主和工作目录。启动的命令在该容器的当前目录运行。从同一工作台窗口的其他标签也可以查看输出和停止任务。启动入口使用容器 zsh 集成上报的目录，原生 Bash 或 sh 模式下仍可查看已有任务。
+
+打包版在 Mac 和真实 Docker 容器的同一路径放置两个输出不同的监控脚本。从容器启动后，标准输出和标准错误都出现在任务中心。切到「今日」，再从 Mac 标签打开，计数继续增长，容器内记录的 PID 仍存活，启动记录只有一条，Mac 脚本没有执行。点「停止任务」后在容器内核对 PID 已消失。另一条命令输出错误并以 7 退出，面板保留错误原文和退出码。两个窗格都保留了原草稿。[打包版截图](assets/macos-terminal/container-background/running.png)
+
+SSH 路径用真实 SSH 连接和远端 Docker CLI 替身验证。前台 Shell 和后台任务均使用选定的远端 context 和容器 ID。后台命令返回远端目录、写出替身独有的标记并以 3 退出。本机及普通 SSH 后台任务回归通过。复测入口分别为 `terminal-docker-smoke.mjs --container-background` 和 `terminal-ssh-live.mjs` 的 `--container-workspace`、`--background-tasks` 场景。

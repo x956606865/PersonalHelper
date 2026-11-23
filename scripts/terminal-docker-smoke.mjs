@@ -7,7 +7,8 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const install=process.argv.includes('--install-zsh');
-const integrated=install || process.argv.includes('--container-agent');
+const background=process.argv.includes('--container-background');
+const integrated=install || background || process.argv.includes('--container-agent');
 const image=integrated && !install ? 'reipanel-ssh-smoke:local' : 'debian:bookworm-slim';
 const root=await mkdtemp('/private/tmp/rei-docker-ui-');
 const project='reiworkspace'+randomUUID().slice(0,8), container=project+'-web';
@@ -17,7 +18,7 @@ const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
 assert.ok(socket.startsWith('unix://'),'This fixture expects a local Docker socket');
 let app;
-try {
+async function run() {
   await mkdir(path.resolve('docs/plans/assets/macos-terminal/container-agent'),{recursive:true});await mkdir(shellShots,{recursive:true});await mkdir(shots,{recursive:true});await mkdir(cwd);
   await writeFile(path.join(root,'.zshrc'),"PROMPT='local %~ %# '\n");
   const config=path.join(root,'.docker');
@@ -71,6 +72,10 @@ try {
   assert.equal(await containerTab.getAttribute('aria-selected'),'true');
   const pane=page.locator('.terminal-pane[data-focused=true]');
   const shellEditor=pane.getByRole('textbox',{name:'命令编辑器'});
+  if(background) {
+    const {checkContainerBackground}=await import('./terminal-container-background-scenario.mjs');
+    return checkContainerBackground({page,editor:shellEditor,sourceTab,containerTab,container,cwd,docker});
+  }
   if(install) {
     // The install fixture needs only the signed base suite, which contains zsh.
     const sources=path.join(root,'debian.sources');
@@ -167,7 +172,10 @@ try {
   assert.equal(docker('image','ls','-q',ref),'');
   await button('关闭',panel).click();assert.equal(await editor.inputValue(),'echo original-draft');
   console.log('PASS: packaged Compose, cancellation, logs (stdout/stderr), interactive shell, lifecycle, usage, image removal and draft preservation');
- } catch (error) {
+}
+try {
+  await run();
+} catch (error) {
   console.error((await app?.windows()[0]?.locator('body').innerText())?.slice(-3000));
   throw error;
 } finally {

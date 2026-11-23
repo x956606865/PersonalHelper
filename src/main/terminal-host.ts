@@ -166,17 +166,17 @@ export class TerminalHost {
   }
 
   async startBackground(owner:number,pane:string,cwd:string,command:string) {
-    const source=this.owned(owner,pane), remote=source.remote;
+    const source=this.owned(owner,pane), remote=source.agentTarget;
     if(typeof command!=='string' || !command.trim() || command.includes('\0') || command.length>65536) throw new Error('后台命令无效。');
     if(typeof cwd!=='string' || !isAbsolute(cwd) || cwd.includes('\0')) throw new Error('工作目录无效。');
     const shell=userInfo().shell || '/bin/sh';
-    const env=terminalEnvironment(remote ? process.env : await localToolEnvironment(),shell);
+    const env=terminalEnvironment(remote?.env ?? await localToolEnvironment(),shell);
     if(this.owned(owner,pane)!==source || source.stopping) throw new Error('来源窗格已关闭。');
     const id=randomUUID();
     this.validateNew(id,100,30);
     const pty=require('node-pty') as typeof import('node-pty');
-    const args=remote ? remote.transferArgs('cd "$1" && exec "${SHELL:-/bin/sh}" -lc "$2"',[cwd,command],true) : ['-lc',command];
-    const child=pty.spawn(remote ? '/usr/bin/ssh' : shell,args,{env,cwd:remote ? homedir() : cwd,cols:100,rows:30,name:'xterm-256color'});
+    const args=remote ? remote.backgroundArgs(cwd,command) : ['-lc',command];
+    const child=pty.spawn(remote?.binary ?? shell,args,{env,cwd:remote ? homedir() : cwd,cols:100,rows:30,name:'xterm-256color'});
     const task:BackgroundTask={id,command,host:remote?.label ?? '本机 Mac',cwd,started:Date.now(),status:'running'};
     const entry={owner,task,output:'',truncated:false};
     this.backgroundTasks.set(id,entry);

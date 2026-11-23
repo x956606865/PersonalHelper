@@ -115,6 +115,12 @@ export abstract class RemoteShell {
     const script = 'builtin cd -P -- "$1" && [[ $PWD = "$1" ]] && eval "$2"';
     return this.channel('zsh -lc '+quote(script)+' -- '+quote(cwd)+' '+quote(command),tty);
   }
+  backgroundArgs(cwd:string,command:string) {
+    if (this.kind === 'container') {
+      return this.channel('exec zsh -lc '+quote('builtin cd -- "$1" && eval "$2"')+' -- '+quote(cwd)+' '+quote(command),true);
+    }
+    return this.transferArgs('cd "$1" && exec "${SHELL:-/bin/sh}" -lc "$2"',[cwd,command],true);
+  }
   spawnRerun(cwd:string, command:string) {
     return spawn(this.binary,this.commandArgs(cwd,command,false),
       {env:this.env,detached:true,stdio:['ignore','pipe','pipe']});
