@@ -30,6 +30,8 @@ const shellKeys = process.argv.includes('--editor-shell-keys');
 const completionMenu = process.argv.includes('--completion-menu');
 const historySuggestion = process.argv.includes('--history-suggestion');
 const editorArrows = process.argv.includes('--editor-arrows');
+const quietPrompt = process.argv.includes('--quiet-prompt');
+const powerlevel = quietPrompt && process.argv.includes('--powerlevel10k');
 const keywordHistory = process.argv.includes('--keyword-history');
 const syntax = process.argv.includes('--draft-syntax');
 const multiParameters = process.argv.includes('--saved-command-multi');
@@ -44,6 +46,15 @@ await writeFile(path.join(profile, '.zshrc'), editorFixture ? [
   'autoload -Uz compinit', 'compinit -D', "zstyle ':completion:*' menu select",
   'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
 ].join('\n') : "PROMPT='%1~ %# '\nHISTFILE=/dev/null\n");
+if (quietPrompt) await appendFile(path.join(profile,'.zshrc'),[
+  '', 'print "Shell environment ready"',
+  ...(powerlevel ? [
+    'autoload -Uz is-at-least add-zsh-hook',
+    'source "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/themes/powerlevel10k/powerlevel10k.zsh-theme" || exit 1',
+    '[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh',
+  ] : ["theme_repaint() { PROMPT=$'THEME_LEFT\\nTHEME_ARROW '; RPROMPT='THEME_RIGHT' }",'precmd_functions+=(theme_repaint)']),
+  '',
+].join('\n'));
 if (userShell && shellKeys) await writeFile(path.join(profile, 'editor-setup.zsh'), [
   'fc -p "$REI_EDITOR_FIXTURE/history"',
   'rei_build() { print -r -- "$@" }', "compdef '_values target build-debug build-release' rei_build",
@@ -67,7 +78,7 @@ const diagnosticLinks = process.argv.includes('--diagnostic-links');
 const portableEditor = diagnosticLinks ? await mkdtemp('/private/tmp/rei-diag-editor-') : undefined;
 const launch = () => _electron.launch({
   executablePath, args: [...(packaged ? [] : ['.']), '--core-user-data=' + profile, '--use-mock-keychain'],
-  env: { ...process.env, ...(diagnosticLinks && { VSCODE_PORTABLE: portableEditor }), ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...(editorFixture && { REI_EDITOR_FIXTURE: profile }) },
+  env: { ...process.env, ...(diagnosticLinks && { VSCODE_PORTABLE: portableEditor }), ...(!keyboardOnly && !userShell && { ZDOTDIR: profile }), ...((editorFixture || quietPrompt) && { REI_EDITOR_FIXTURE: profile }), ...(quietPrompt && {XDG_CACHE_HOME:path.join(profile,"cache")}) },
 });
 let app = await launch();
 let page = await app.firstWindow();
@@ -241,6 +252,7 @@ try {
     else if (editCommands) await recallEditedCommand(page, profile);
     else await recallCommands(page, profile, previous);
   }
+  else if (quietPrompt) await (await import('./terminal-prompt-smoke.mjs')).verifyQuietPrompt(page,profile,powerlevel);
   else if (syntax) await verifyDraftSyntax(app, page, profile);
   else if (process.argv.includes('--git-branch')) await verifyPromptBranch(app, page, profile);
   else if (process.argv.includes('--maximize')) await verifyPaneMaximize(page, profile);

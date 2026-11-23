@@ -14,6 +14,9 @@ if [[ -r "${ZDOTDIR-$HOME}/.zshenv" ]]; then
 fi
 if [[ -o interactive ]]; then
   zmodload zsh/datetime
+  # The dock supplies the prompt. Prevent p10k's cached prompt from painting
+  # before the login files and our first precmd have finished.
+  typeset -g POWERLEVEL9K_DISABLE_INSTANT_PROMPT=true
   _reipanel_block_start() {
     emulate -L zsh
     typeset -g _reipanel_started=$EPOCHREALTIME
@@ -146,14 +149,32 @@ if [[ -o interactive ]]; then
     fi
     builtin printf '\033]9272;%d:%d:%s\007' "$id" "$_rei_matches" "$encoded"
   }
+  _reipanel_clear_prompt() {
+    PROMPT=''
+    RPROMPT=''
+  }
+  _reipanel_line_init() {
+    # A user's precmd hook can still set the prompt on the first startup pass.
+    if [[ -n $PROMPT || -n $RPROMPT ]]; then
+      _reipanel_clear_prompt
+      zle reset-prompt
+    fi
+  }
   _reipanel_install_editor() {
+    # Stop the theme's asynchronous repaints in this integrated shell only.
+    if (( $+functions[powerlevel10k_plugin_unload] )); then
+      powerlevel10k_plugin_unload
+    fi
+    _reipanel_clear_prompt
+    autoload -Uz add-zle-hook-widget
+    add-zle-hook-widget line-init _reipanel_line_init
     zle -C _reipanel_complete_word .complete-word _reipanel_match_word
     zle -N _reipanel_editor_request
     local map
     for map in main emacs viins; do
       bindkey -M "$map" $'\e[9272~' _reipanel_editor_request
     done
-    precmd_functions=(${precmd_functions:#_reipanel_install_editor})
+    precmd_functions=(${precmd_functions:#_reipanel_install_editor} _reipanel_clear_prompt)
   }
   preexec_functions+=(_reipanel_block_start)
   precmd_functions=(_reipanel_block_end "${precmd_functions[@]}" _reipanel_install_editor)

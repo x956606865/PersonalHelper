@@ -972,6 +972,11 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 
 打包版补测了同一目录从无配置、YAML 损坏到配置有效的切换。无配置时显示项目目录提示，配置损坏时保留解析诊断，修正后点击刷新即可查看服务。[Compose 空状态](assets/macos-terminal/container-workspace/compose-empty.png)
 
+### 已确定的后续方向
+
+- **数据库（DB）模块**。作为工作台独立模块推进。首批数据库类型和操作范围待定。
+- **终端内的 PM2 可视化管理**。从当前终端环境查看和管理 PM2 进程。本机与 SSH 主机按各自环境取数。
+
 ### 后续交互待办（暂缓）
 
 - **节点式容器编排**。参考 n8n 的拖拽画布，通过服务节点和连线编辑 Compose 服务及依赖关系。
@@ -1044,3 +1049,9 @@ SSH 路径用真实 SSH 连接和远端 Docker CLI 替身验证。前台 Shell �
 打包版使用两个真实 Docker 容器和隔离的模型测试服务。两个容器都打印 `startup failed`，一个在前一行记录 8080 地址占用，另一个缺少 `/etc/api.yaml` 并以 1 退出。分别核对了信任取消后生成请求为零、首次请求只带选中行、按行查询返回对应容器的原因，以及另一容器的错误没有进入请求。又向第一个容器追加 310 行，返回实时日志确认原文已移出最近 300 行，重新打开上次回答，引用仍高亮原来的端口错误，且没有新增模型请求。关闭面板后原窗格草稿保留。
 
 复测入口为 `node scripts/terminal-docker-smoke.mjs --ask-logs`。原有日志跟踪、暂停、筛选和 SSH 容器工作区回归通过。[在日志行提问](assets/macos-terminal/container-log-agent/selection.png) · [查看诊断引用](assets/macos-terminal/container-log-agent/citation.png)
+
+### 集成 zsh 使用底部编辑器显示提示信息
+
+工作台的 zsh 集成在当前 shell 中停用 Powerlevel10k 的即时提示和主题重绘，并清空左右提示符。启动脚本的输出继续显示，历史命令由命令块展示，当前目录和 Git 分支显示在底部编辑器。用户的 zsh 配置文件无需修改。
+
+打包版分别加载了本机安装的 Powerlevel10k 和用户的主题配置，以及一个在每次 precmd 重写左右提示符的多行主题。两种场景都验证了启动横幅、切换目录、命令块、Git 分支、失败退出码、进入 Vim 并退出后继续输入。底部补全、历史搜索和中文路径编辑回归通过。复测入口为 `terminal-smoke.mjs --packaged --quiet-prompt`，Powerlevel10k 场景附加 `--powerlevel10k`。[打包版截图](assets/macos-terminal/docked-prompt/terminal.png)
