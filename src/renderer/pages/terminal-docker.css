@@ -33,4 +33,7 @@
 .docker-error,.docker-log {white-space:pre-wrap;overflow-wrap:anywhere;}
 .docker-error {color:var(--destructive);margin:0;}
 .docker-log {background:#212127;color:#f4f3f1;border-radius:8px;padding:12px;}
-.docker-log {font:12px/1.55 monospace;margin:0;}
+.docker-log-head {flex-wrap:wrap;}
+.docker-log-head strong {overflow-wrap:anywhere;min-width:0;}
+.docker-log-head button:last-child {margin-left:auto;}
+.docker-log {font:12px/1.55 monospace;margin:0;overflow:auto;min-height:5em;max-height:50vh;scrollbar-gutter:stable;}

@@ -1028,3 +1028,11 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 打包版在 Mac 和真实 Docker 容器的同一路径放置两个输出不同的监控脚本。从容器启动后，标准输出和标准错误都出现在任务中心。切到「今日」，再从 Mac 标签打开，计数继续增长，容器内记录的 PID 仍存活，启动记录只有一条，Mac 脚本没有执行。点「停止任务」后在容器内核对 PID 已消失。另一条命令输出错误并以 7 退出，面板保留错误原文和退出码。两个窗格都保留了原草稿。[打包版截图](assets/macos-terminal/container-background/running.png)
 
 SSH 路径用真实 SSH 连接和远端 Docker CLI 替身验证。前台 Shell 和后台任务均使用选定的远端 context 和容器 ID。后台命令返回远端目录、写出替身独有的标记并以 3 退出。本机及普通 SSH 后台任务回归通过。复测入口分别为 `terminal-docker-smoke.mjs --container-background` 和 `terminal-ssh-live.mjs` 的 `--container-workspace`、`--background-tasks` 场景。
+
+### 容器日志自动更新与筛选
+
+在「容器工作区 → 容器 → 日志」里查看最近 300 行标准输出和标准错误。每次读取完成后等两秒再更新，筛选不区分大小写。「暂停更新」冻结当前内容，此时仍可筛选；点击「继续更新」立即读取最新 300 行。返回容器列表后保留原列表筛选。
+
+打包版在真实 Docker 容器内分别写入 INFO 和 ERROR 日志。输入 `error` 后只显示错误行，暂停期间新增的错误未改变画面，恢复后两条错误各显示一次。清空筛选后重新看到 INFO，关闭面板后原窗格草稿保留。另用真实 SSH 和远端 Docker CLI 替身核对了调用次数，暂停和返回列表后均未再读取日志。[打包版截图](assets/macos-terminal/container-logs/follow.png)
+
+复测入口为 `node scripts/terminal-docker-smoke.mjs --follow-logs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --container-workspace`。

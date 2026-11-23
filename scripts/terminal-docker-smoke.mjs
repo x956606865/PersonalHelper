@@ -8,11 +8,12 @@ import {_electron} from 'playwright-core';
 
 const install=process.argv.includes('--install-zsh');
 const background=process.argv.includes('--container-background');
+const logs=process.argv.includes('--follow-logs');
 const integrated=install || background || process.argv.includes('--container-agent');
 const image=integrated && !install ? 'reipanel-ssh-smoke:local' : 'debian:bookworm-slim';
 const root=await mkdtemp('/private/tmp/rei-docker-ui-');
 const project='reiworkspace'+randomUUID().slice(0,8), container=project+'-web';
-const ref=project+':fixture', cwd=path.join(root,'compose'), shots=integrated || process.argv.includes('--shell-tabs') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal/container-workspace');
+const ref=project+':fixture', cwd=path.join(root,'compose'), shots=logs || integrated || process.argv.includes('--shell-tabs') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal/container-workspace');
 const shellShots=path.resolve('docs/plans/assets/macos-terminal', integrated ? 'container-agent' : 'container-shell-tabs');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
@@ -64,6 +65,34 @@ async function run() {
   const row=panel.getByRole('article',{name:container,exact:true});
   await button('日志',row).click();await panel.locator('pre').getByText(/workspace-ready/).waitFor();
   assert.match(await panel.locator('pre').innerText(),/workspace-stderr/);
+  if(logs) {
+    const output=panel.getByLabel('容器日志'), filter=panel.getByLabel('筛选日志');
+    const write=(line,fd=1)=>docker('exec',container,'sh','-c','echo "$1" > /proc/1/fd/"$2"','sh',line,String(fd));
+    write('INFO  worker started');
+    write('ERROR database connection timed out',2);
+    await output.filter({hasText:'connection timed out'}).waitFor();
+    await filter.fill('error');
+    assert.doesNotMatch(await output.innerText(),/worker started|workspace-ready/);
+    await button('暂停更新',panel).click();
+    const snapshot=await output.innerText();
+    write('ERROR retry limit exceeded',2);
+    await page.waitForTimeout(2400);
+    assert.equal(await output.innerText(),snapshot);
+    await button('继续更新',panel).click();
+    await output.filter({hasText:'retry limit exceeded'}).waitFor();
+    const evidence=await output.innerText();
+    assert.equal(evidence.split('\n').length,2);
+    assert.match(evidence,/connection timed out/);
+    const dir=path.resolve('docs/plans/assets/macos-terminal/container-logs');
+    await mkdir(dir,{recursive:true});await panel.screenshot({path:path.join(dir,'follow.png')});
+    await filter.fill('absent-fixture');await output.getByText('没有匹配的日志').waitFor();
+    await filter.fill('');await output.filter({hasText:'worker started'}).waitFor();
+    await button('返回容器',panel).click();
+    assert.equal(await panel.getByLabel('筛选列表').inputValue(),container);
+    await button('关闭',panel).click();assert.equal(await editor.inputValue(),'echo original-draft');
+    console.log('PASS: real Docker stdout/stderr, live updates, paused snapshot, filtered catch-up, original list and draft');
+    return;
+  }
   await button('返回容器').click();await panel.getByRole('textbox',{name:'筛选列表'}).fill(container);
   const sourceTab=await page.getByRole('tab',{selected:true}).getAttribute('id');
   await button('打开 Shell 标签',row).click();

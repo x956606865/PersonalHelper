@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DockerRequest,DockerTarget,DockerView,DockerSection } from '../../contracts/terminal-docker';
 import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
@@ -10,6 +10,47 @@ const diskNames:Record<string,string>={'Images':'镜像','Containers':'容器','
 const message=(error:unknown)=>(error instanceof Error ? error.message : String(error))
   .replace(/^(?:Error: )?Error invoking remote method 'terminal:docker-[^']+': (?:Error: )?/, '');
 const client=()=>api.terminal!;
+
+function DockerLogs({pane,token,id,name,back}:{pane:string;token:string;id:string;name:string;back:()=>void}) {
+  const [output,setOutput]=useState<string>();
+  const [following,setFollowing]=useState(true),[filter,setFilter]=useState(''),[error,setError]=useState('');
+  const scroll=useRef<HTMLPreElement>(null),atEnd=useRef(true);
+  useEffect(()=>{
+    if(!following) return;
+    let active=true, timer:ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const result=await client().dockerRequest(pane,token,{kind:'logs',id});
+        if(!active || result?.kind!=='logs') return;
+        setOutput(result.output);
+        timer=setTimeout(read,2000);
+      } catch(e) {
+        if(active){setError(message(e));setFollowing(false);}
+      }
+    }
+    void read();
+    return ()=>{active=false;clearTimeout(timer);};
+  },[pane,token,id,following]);
+  const keyword=filter.trim().toLowerCase();
+  const visible=keyword ? output?.split('\n').filter(line=>line.toLowerCase().includes(keyword)).join('\n') : output;
+  useLayoutEffect(()=>{
+    if(atEnd.current && scroll.current) scroll.current.scrollTop=scroll.current.scrollHeight;
+  },[visible]);
+  return <>
+    <div className="docker-detail-head docker-log-head">
+      <button type="button" className="btn btn-secondary btn-icon btn-sm" onClick={back} aria-label="返回容器" title="返回容器"><Icon name="arrowLeft" size={14}/></button>
+      <strong>{name}</strong><span>最近 300 行</span>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={following && output===undefined}
+        onClick={()=>{if(!following) atEnd.current=true;setError('');setFollowing(!following);}}>{following?'暂停更新':error?'重试':'继续更新'}</button>
+    </div>
+    <label className="docker-filter"><Icon name="search" size={14}/>
+      <input aria-label="筛选日志" placeholder="按关键词筛选日志…" value={filter} onChange={e=>{atEnd.current=true;setFilter(e.target.value);}}/></label>
+    {error && <p className="docker-error" role="alert">{error}</p>}
+    <pre ref={scroll} className="docker-log" tabIndex={0} aria-label="容器日志" onScroll={e=>{
+      const el=e.currentTarget;atEnd.current=el.scrollHeight-el.clientHeight-el.scrollTop<4;
+    }}>{visible || (output===undefined ? (error?'': '正在读取…') : keyword && output ? '没有匹配的日志' : '还没有日志')}</pre>
+  </>;
+}
 
 type Action={label:string;subject:string;request:DockerRequest};
 export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
@@ -30,10 +71,10 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
     return ()=>{active=false;};
   },[pane,cwd,context,reconnect]);
   useEffect(()=>{
-    if(!target) return;
+    if(!target || detail) return;
     let active=true;
     setLoading(true);setError('');
-    const request:DockerRequest=detail ? {kind:'logs',id:detail.id} : {kind:'read',section};
+    const request:DockerRequest={kind:'read',section};
     void client().dockerRequest(pane,target.token,request).then(data=>{if(active)setView(data);})
       .catch(e=>{if(active){setView(null);setError(message(e));}}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
@@ -57,10 +98,10 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
     <div className="docker-workspace">
       <header className="docker-environment"><Icon name="server" size={16}/><strong>{host}</strong>
         {target && <><code>{target.context}</code><span title={target.engine}>Docker {target.version}</span></>}
-        <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
-          onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>
+        {!detail && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
+          onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {detail ? <div className="docker-detail-head">{small('返回容器',()=>navigate('containers'))}<strong>{detail.name}</strong><span>最近 300 行日志</span></div>
+      {detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} back={()=>setDetail(undefined)}/>
         : <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
           disabled={busy} onClick={()=>navigate(s)}>{sections[s]}</button>)}</nav>}
       {!detail && (section==='containers'||section==='images') && target && <div className="docker-filter"><Icon name="search" size={14}/>
@@ -69,10 +110,9 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
       {confirm && <div className="docker-confirm" role="group" aria-label="确认 Docker 操作">
         <strong>{confirm.label} {confirm.subject}？</strong><div>{small('取消',()=>setConfirm(undefined))}
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void apply()}>{busy?'执行中…':'确认'+confirm.label}</button></div></div>}
-      <div className="docker-content" aria-busy={loading}>
+      {!detail && <div className="docker-content" aria-busy={loading}>
         {loading && !view && <p className="muted">正在读取…</p>}
-        {detail && view?.kind==='logs' && <pre className="docker-log">{view.output || '还没有日志'}</pre>}
-        {!detail && section==='containers' && view?.kind==='containers' && <>
+        {section==='containers' && view?.kind==='containers' && <>
           {view.containers.filter(c=>match(c.name+' '+c.image)).map(c=><article className="docker-row" key={c.id} aria-label={c.name}>
             <div className="docker-row-title"><i data-running={c.state==='running'}/><strong>{c.name}</strong><span>{c.status}</span></div>
             <code>{c.image}{c.composeProject && ' · '+c.composeProject+'/'+c.composeService}</code>{c.ports && <small>{c.ports}</small>}
@@ -82,7 +122,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
                 {small('启动',()=>ask('启动',c.name,{kind:'container',action:'start',id:c.id}))}
                 {small('删除',()=>ask('删除',c.name,{kind:'container',action:'rm',id:c.id}))}</>}</div></article>)}
           {!view.containers.some(c=>match(c.name+' '+c.image)) && <p className="muted">没有匹配的容器</p>}</>}
-        {!detail && section==='images' && view?.kind==='images' && <>
+        {section==='images' && view?.kind==='images' && <>
           <form className="docker-pull" onSubmit={e=>{e.preventDefault();ask('拉取',pull.trim(),{kind:'image',action:'pull',ref:pull.trim()});}}>
             <input className="input" value={pull} placeholder="仓库/镜像:标签" aria-label="要拉取的镜像" onChange={e=>setPull(e.target.value)}/>
             <button className="btn btn-secondary btn-sm" disabled={!pull.trim()||busy}>拉取镜像</button></form>
@@ -90,13 +130,13 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
             <div><strong>{i.name}</strong><small>{i.id} · {i.age}</small></div><span>{i.size}</span>
             {small('移除',()=>ask('移除',i.name,{kind:'image',action:'rm',ref:i.name}))}</article>)}
           {!view.images.some(i=>match(i.name+' '+i.id)) && <p className="muted">没有匹配的镜像</p>}</>}
-        {!detail && section==='usage' && view?.kind==='usage' && <>
+        {section==='usage' && view?.kind==='usage' && <>
           <h3>磁盘使用</h3><table><thead><tr><th>资源</th><th>已占用</th><th>可回收</th></tr></thead><tbody>
           {view.disk.map(d=><tr key={d.type}><td>{diskNames[d.type]||d.type}</td><td>{d.size}</td><td>{d.reclaimable}</td></tr>)}</tbody></table>
           <h3>运行中的容器</h3><table><thead><tr><th>容器</th><th>CPU</th><th>内存 / 限额</th><th>网络收 / 发</th></tr></thead><tbody>
           {view.stats.map(s=><tr key={s.name}><td>{s.name}</td><td>{s.cpu}</td><td>{s.memory}</td><td>{s.network}</td></tr>)}</tbody></table>
           {!view.stats.length && <p className="muted">没有运行中的容器</p>}</>}
-        {!detail && section==='compose' && target && <>
+        {section==='compose' && target && <>
           <div className="docker-path"><Icon name="folder" size={14}/><code>{target.directory||'工作目录未知'}</code></div>
           {view?.kind==='composeMissing' && <p className="muted" role="status">未找到 Compose 配置。请在终端进入含有 <code>compose.yaml</code> 或 <code>docker-compose.yml</code> 的项目目录，再打开容器工作区。</p>}
           {view?.kind==='compose' && <><div className="docker-detail-head"><strong>{view.project || '当前项目'}</strong>
@@ -106,7 +146,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
               {small('启动',()=>ask('启动',s.name,{kind:'compose',action:'up',service:s.name}))}
               {small('重启',()=>ask('重启',s.name,{kind:'compose',action:'restart',service:s.name}))}
               {small('停止',()=>ask('停止',s.name,{kind:'compose',action:'stop',service:s.name}))}</article>)}</>}</>}
-      </div>
+      </div>}
     </div>
   </Dialog>;
 }

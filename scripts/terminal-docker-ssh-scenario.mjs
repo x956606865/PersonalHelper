@@ -17,7 +17,7 @@ shift 2
 case "$1" in
   info) printf 'isolated-engine\\t29.0\\n';;
   ps) echo '{"ID":"0123456789ab","Names":"remote-web","Image":"example/web:fixture","State":"running","Status":"Up 1 minute"}';;
-  logs) [ "$5" = 0123456789ab ] || exit 15; echo REMOTE_LOG_ONLY;;
+  logs) [ "$5" = 0123456789ab ] || exit 15; echo REMOTE_LOG_ONLY; [ ! -f "$HOME/extra-log" ] || cat "$HOME/extra-log";;
   exec) [ "$2 $3" = '-it 0123456789ab' ] || exit 16; shift 3; export REI_DOCKER_FIXTURE=remote-web; exec "$@";;
   *) exit 12;;
 esac
@@ -27,7 +27,17 @@ esac
   const row=panel.getByRole('article',{name:'remote-web'});
   await row.waitFor();
   await row.getByRole('button',{name:'日志'}).click();
-  await panel.getByText('REMOTE_LOG_ONLY').waitFor();await button('返回容器').click();
+  await panel.getByText('REMOTE_LOG_ONLY').waitFor();
+  put('/home/tester/extra-log','ERROR remote service unavailable\n');
+  await panel.getByLabel('容器日志').filter({hasText:'remote service unavailable'}).waitFor();
+  const logReads=()=>remoteExec('cat','/home/tester/docker-calls').split('\n').filter(line=>line.includes(' logs ')).length;
+  await button('暂停更新').click();
+  const paused=logReads();await page.waitForTimeout(2400);assert.equal(logReads(),paused);
+  put('/home/tester/extra-log','INFO remote service restored\n');
+  await button('继续更新').click();
+  await panel.getByLabel('容器日志').filter({hasText:'remote service restored'}).waitFor();
+  await button('返回容器').click();await row.waitFor();
+  const closed=logReads();await page.waitForTimeout(2400);assert.equal(logReads(),closed);
   const source=await page.getByRole('tab',{selected:true}).getAttribute('id');
   await row.getByRole('button',{name:'打开 Shell 标签'}).click();await panel.waitFor({state:'hidden'});
   const terminal=page.locator('.terminal-pane[data-focused=true]').getByLabel('命令编辑器');
