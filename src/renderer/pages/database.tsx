@@ -5,6 +5,7 @@ import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 import {savedHosts} from './terminal-ssh-hosts';
+import {StatementStatsPanel} from './database-statement-stats';
 import {ActivityPanel} from './database-activity';
 import {SqlEditor} from './database-sql';
 import './database.css';
@@ -118,7 +119,7 @@ function TableBrowser({session,schema,name}:{session:string;schema:string;name:s
   </section>;
 }
 
-type DatabaseView='tables'|'sql'|'activity';
+type DatabaseView='tables'|'sql'|'activity'|'stats';
 function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
   const [attempt,setAttempt]=useState(0),[session,setSession]=useState(''),[catalog,setCatalog]=useState<Catalog>();
   const [schema,setSchema]=useState(''),[table,setTable]=useState(''),[error,setError]=useState('');
@@ -147,8 +148,9 @@ function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;
       : !catalog ? <p role="status">正在打开数据库…</p> : <><div className="db-tabs" aria-label="数据库视图">
       <button aria-pressed={view==='tables'} onClick={()=>setView('tables')}>表浏览</button>
       <button aria-pressed={view==='sql'} onClick={()=>setView('sql')}>SQL 查询</button>
-      <button aria-pressed={view==='activity'} onClick={()=>setView('activity')}>活动与锁等待</button></div>
-      {view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlEditor session={session} profile={profile}/>:<div className="db-work">
+      <button aria-pressed={view==='activity'} onClick={()=>setView('activity')}>活动与锁等待</button>
+      <button aria-pressed={view==='stats'} onClick={()=>setView('stats')}>SQL 耗时排行</button></div>
+      {view==='stats'?<StatementStatsPanel key={session} session={session}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlEditor session={session} profile={profile}/>:<div className="db-work">
       <aside className="db-objects"><label>Schema<select aria-label="Schema" className="input" value={schema} onChange={e=>{const next=e.target.value;setSchema(next);setTable(catalog.tables.find(t=>t.schema===next)?.name ?? '');}}>
         {catalog.schemas.map(name=><option key={name}>{name}</option>)}</select></label>
         <h3>表</h3>{catalog.tables.filter(t=>t.schema===schema).map(t=><button key={t.name} aria-pressed={t.name===table}

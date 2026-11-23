@@ -11,7 +11,8 @@ const filterSort=process.argv.includes('--filter-sort');
 const sqlQueries=process.argv.includes('--sql');
 const savedSql=process.argv.includes('--saved-sql');
 const activity=process.argv.includes('--activity');
-const shots=filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const statementStats=process.argv.includes('--statement-stats');
+const shots=statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -64,7 +65,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(savedSql)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(savedSql || statementStats)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -105,6 +106,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(statementStats)await (await import('./database-statement-stats.mjs')).verifyStatementStats(page,psql,local,remote);
   if(activity)await (await import('./database-activity.mjs')).verifyActivity(page,psql,local,remote);
   if(filterSort)await (await import('./database-table-filters.mjs')).verifyTableFilters(page);
   if(sqlQueries)await (await import('./database-readonly-sql.mjs')).verifySql(page,psql,local,remote);
@@ -124,6 +126,15 @@ try{
   await switchTo('本机开发库');await preview('本机开发库','LOCAL');
   await page.getByRole('button',{name:'下一页'}).click();await rows().first().getByText('51',{exact:true}).waitFor();
   await page.locator('.db-page').screenshot({path:path.join(shots,'local.png')});
+  if(statementStats){
+    const unloaded=container('unloaded',['-p','127.0.0.1::5432','-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine']);
+    await initialize(unloaded,'NO_PRELOAD');
+    psql(unloaded,'CREATE EXTENSION pg_stat_statements');
+    await save('未预加载测试库','127.0.0.1',port(unloaded,'5432/tcp'),false);
+    await page.getByRole('button',{name:'SQL 耗时排行',exact:true}).click();
+    await page.getByText('扩展已安装，服务端尚未预加载 pg_stat_statements。').waitFor();
+    console.log('PASS: installed extension without preload shows a distinct reason');
+  }
   console.log('PASS: packaged app, persisted profiles, read-only catalogs, primary key, NULL, two pages, LOCAL/REMOTE isolation, lost SSH and local query after disconnect');
 } catch(e){if(page && !page.isClosed())console.error((await page.locator('body').innerText()).slice(-2500));throw e;}
 finally{if(app)await app.close().catch(()=>{});for(const id of fixtures.reverse())docker('rm','-f',id);docker('network','rm',network);await rm(root,{recursive:true,force:true});}

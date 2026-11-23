@@ -99,3 +99,24 @@ ORDER BY failures DESC, service;
 | A 提交事务，点击刷新 | 同一 B 会话转为空闲，阻塞 PID 显示「无」，UPDATE 显示为最近 SQL。独立查询确认库存从 8 变为 7。 |
 
 复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --activity`。[远端等待](assets/database-postgres/activity/remote-wait.png) · [本机同名库](assets/database-postgres/activity/local.png) · [释放后刷新](assets/database-postgres/activity/released.png)
+
+## SQL 耗时排行
+
+在当前连接打开「SQL 耗时排行」，默认查看总执行耗时最高的 50 条统计。点击平均耗时或调用次数列头可切换排序。输入 SQL 片段后按回车查找，或勾选「仅我的 SQL」。PostgreSQL 先按库、账号与可见 SQL 筛选，再排序取前 50 条。点一条可见语句即可展开 PostgreSQL 记录的规范化 SQL 文本。数据来自当前库的 `pg_stat_statements` 累计统计。
+
+在 macOS arm64 打包版和 Docker PostgreSQL 17 上验收。本机和 SSH 远端的库均为 `inventory`，远端扩展安装在自定义 schema `monitoring`。以下为最后一次打包版实测。
+
+| 已结束的远端查询 | 调用次数 | 总耗时 | 平均耗时 |
+| --- | ---: | ---: | ---: |
+| order_events | 20 | 2.08 s | 103.77 ms |
+| stock_snapshot | 1 | 505.61 ms | 505.61 ms |
+
+- 按总耗时排序时 order_events 在前，按平均耗时排序时 stock_snapshot 在前。查看详情、筛选和刷新后，两个查询的累计次数仍为 20 和 1。
+- 创建额外的 55 种查询后，确认 reconciliation_queue 已排在前 50 条之外。按大写片段查找，恰好返回其一条记录。
+- 普通账号可以查看自己的 SQL，其他账号的受限文本显示「当前账号不可见」，用其中的表名也搜不到。「仅我的 SQL」只列出当前账号的数据。
+- 切到本机同名库只看到本机的测试负载。远端另一数据库的查询也未混入 inventory。
+- 实测区分当前库未安装扩展、服务端未预加载以及没有读取权限。测试端安装扩展或恢复 schema 权限后，点刷新即可读取。
+
+复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --statement-stats`。同批回归覆盖表数据筛选排序、SQL 取消与只读保护、常用 SQL 跨重启、活动与锁等待，以及 SSH 断连后的本机查询。
+
+[总耗时与 SQL 详情](assets/database-postgres/statement-stats/remote-total.png) · [平均耗时排序](assets/database-postgres/statement-stats/remote-mean.png) · [跨前 50 条查找](assets/database-postgres/statement-stats/search.png)

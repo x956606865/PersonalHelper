@@ -10,6 +10,7 @@ import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbColumn,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint} from '../contracts/ssh';
+import {statementStats} from './database-statement-stats';
 import {DatabaseSql} from './database-sql';
 import {writeJsonFile} from './json-file';
 import {SshPasswords} from './ssh-password';
@@ -123,6 +124,7 @@ export class DatabaseHost {
     if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
     if(req.kind==='sql')return s.sql!.execute(req);
     if(req.kind==='cancelSql'){await s.sql!.cancel(req.run);return {kind:'ok'};}
+    if(req.kind==='statementStats')return statementStats(s.client,req);
     if(req.kind==='activity'){
       const activity=await s.client.query<DbActivity>(`SELECT pid, application_name AS application, state,
         CASE WHEN state = 'active' THEN floor(extract(epoch FROM statement_timestamp()-query_start))::int END AS seconds,
