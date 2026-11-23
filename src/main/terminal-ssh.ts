@@ -78,8 +78,8 @@ export class SshConnection {
     const body=quote(script);
     return this.channel('if command -v zsh >/dev/null; then exec zsh -fc '+body+'; else exec sh -c '+body+'; fi',tty);
   }
-  transferArgs(script:string,args:string[]) {
-    return this.channel('sh -c '+quote(script)+' -- '+args.map(quote).join(' '));
+  transferArgs(script:string,args:string[],tty=false) {
+    return this.channel('sh -c '+quote(script)+' -- '+args.map(quote).join(' '),tty);
   }
   async readFileNames(script:string,args:string[]) {
     return (await run('/usr/bin/ssh',this.transferArgs(script,args),{timeout:15000,maxBuffer:4*1024*1024})).stdout;

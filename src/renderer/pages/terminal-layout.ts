@@ -1,6 +1,7 @@
 export type SplitAxis = 'row' | 'column';
 export interface Pane {
   remoteDirectory?:string;
+  dockerContext?:string;
   ssh?:import('../../contracts/ssh').SshHost;
   kind: 'pane';
   id: string;

@@ -1,0 +1,87 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { dockerContainerIdSchema } from '../contracts/docker';
+import { dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView } from '../contracts/terminal-docker';
+import { parseDockerPs } from './docker-host';
+import { localToolEnvironment } from './terminal-agent-tools';
+import type { SshConnection } from './terminal-ssh';
+
+const exec = promisify(execFile);
+const namedContext = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,254}$/;
+function rows(output:string):Record<string,string>[] {
+  return output.trim() ? output.trim().split('\n').map(line=>JSON.parse(line)) : [];
+}
+export class PaneDocker {
+  readonly token=randomUUID();
+  private context?:string;
+  constructor(private remote:SshConnection|undefined,private directory:string|undefined) {
+    if (directory!==undefined && (!path.isAbsolute(directory) || directory.includes('\0'))) throw new Error('工作目录无效。');
+  }
+  private launch(args:string[],tty=false,merge=false) {
+    const options=this.context ? ['--context',this.context,...args] : args;
+    const script='exec docker "$@"'+(merge?' 2>&1':'');
+    if (this.remote) return {file:'/usr/bin/ssh',args:this.remote.transferArgs(script,options,tty)};
+    return merge ? {file:'/bin/sh',args:['-c',script,'docker',...options]} : {file:'docker',args:options};
+  }
+  private async run(args:string[],options:{merge?:boolean;change?:boolean}={}) {
+    const cmd=this.launch(args,false,options.merge);
+    try {
+      const env=this.remote ? process.env : await localToolEnvironment();
+      return (await exec(cmd.file,cmd.args,{env,timeout:options.change ? 0 : 30000,maxBuffer:8*1024*1024})).stdout;
+    } catch (e) {
+      const err=e as NodeJS.ErrnoException & {stderr?:string;stdout?:string};
+      if(err.code==='ENOENT' || /docker: (not found|command not found)/i.test(err.stderr??'')) throw new Error('当前主机没有安装 Docker CLI。');
+      throw new Error((err.stderr?.trim() || err.stdout?.trim() || err.message).slice(0,1000));
+    }
+  }
+  async open(override?:string):Promise<DockerTarget> {
+    const context=override || (await this.run(['context','show'])).trim();
+    if (!namedContext.test(context)) throw new Error('当前 Docker context 无效，或使用了面板尚未支持的临时 Docker 环境变量。');
+    this.context=context;
+    const [engine,version]=(await this.run(['info','--format','{{.Name}}\t{{.ServerVersion}}'])).trim().split('\t');
+    return {token:this.token,context,directory:this.directory,engine:engine??'',version:version??''};
+  }
+  shell(id:string) {
+    return this.launch(['exec','-it',dockerContainerIdSchema.parse(id),'/bin/sh','-c',
+      "printf '\\033]9275;ready\\007'; exec /bin/sh -i"],true);
+  }
+  private compose() {
+    if(!this.directory) throw new Error('等待当前窗格报告工作目录后再打开 Compose。');
+    return ['compose','--project-directory',this.directory];
+  }
+  async request(input:DockerRequest):Promise<DockerView|null> {
+    const req=dockerRequestSchema.parse(input);
+    switch(req.kind) {
+      case 'logs': return {kind:'logs',output:await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true})};
+      case 'container': await this.run([req.action,req.id],{change:true}); return null;
+      case 'image': await this.run(['image',req.action,req.ref],{change:true}); return null;
+      case 'compose': await this.run([...this.compose(),req.action,...(req.action==='up'?['-d']:[]),...(req.service?[req.service]:[])],{change:true}); return null;
+    }
+    switch(req.section) {
+      case 'containers': return {kind:'containers',containers:parseDockerPs(await this.run(['ps','-a','--format','json']))};
+      case 'images': return {kind:'images',images:rows(await this.run(['image','ls','--format','json'])).map(r=>({
+        id:r.ID!,name:r.Repository==='<none>' || r.Tag==='<none>' ? r.ID! : r.Repository+':'+r.Tag,size:r.Size!,age:r.CreatedSince!}))};
+      case 'usage': {
+        const [stats,disk]=await Promise.all([this.run(['stats','--no-stream','--format','json']),this.run(['system','df','--format','json'])]);
+        return {kind:'usage',stats:rows(stats).map(r=>({name:r.Name!,cpu:r.CPUPerc!,memory:r.MemUsage!,network:r.NetIO!})),
+          disk:rows(disk).map(r=>({type:r.Type!,size:r.Size!,reclaimable:r.Reclaimable!}))};
+      }
+      case 'compose': {
+        const base=this.compose();
+        let names:string;
+        try {
+          names=await this.run([...base,'config','--services']);
+        } catch (error) {
+          if (error instanceof Error && error.message==='no configuration file provided: not found') return {kind:'composeMissing'};
+          throw error;
+        }
+        const listing=await this.run([...base,'ps','--all','--format','json']);
+        const services=listing.trim().startsWith('[') ? JSON.parse(listing) as Record<string,string>[] : rows(listing);
+        return {kind:'compose',project:services[0]?.Project || '',services:names.trim().split('\n').filter(Boolean).map(name=>({
+          name,status:services.filter(r=>r.Service===name).map(r=>r.Status || r.State).join(' · ') || '未创建'}))};
+      }
+    }
+  }
+}

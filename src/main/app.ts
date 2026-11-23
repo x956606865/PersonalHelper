@@ -137,6 +137,9 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
+  ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
+  ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));
+  ipcMain.handle('terminal:docker-shell',(e,...args:[string,string,string,string,number,number])=>host.dockerShell(owner(e,args,6),...args));
   ipcMain.handle('terminal:performance', (event, ...args: [number, string | undefined]) => {
     const id = owner(event, args, 2);
     const [seconds, pane] = args;

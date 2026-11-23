@@ -13,6 +13,7 @@ assert.equal(base.hostname,'127.0.0.1');
 const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
 const repair = process.argv.includes('--repair');
+const dockerWorkspace=process.argv.includes('--container-workspace');
 const ruleSources=process.argv.includes('--rule-sources');
 const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
@@ -30,7 +31,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',dockerWorkspace ? 'container-workspace' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -115,13 +116,17 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent && !interactive && !developmentTools && !hostObservation && !historyLive) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!dockerWorkspace && !repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent && !interactive && !developmentTools && !hostObservation && !historyLive) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (dockerWorkspace) {
+    await (await import('./terminal-docker-ssh-scenario.mjs')).checkRemoteDocker({page,editor,put,remoteExec,shots});
+    return;
+  }
   if (historyLive) {
     await (await import('./terminal-runtime-history-live.mjs')).verifyHistory({app,page,pane,run,cwd,localId,shots,port});
     return;
@@ -265,7 +270,7 @@ async function accept() {
   await editor.press('Control+r');
   await pane.getByRole('textbox',{name:'搜索命令历史'}).fill('REMOTE_HISTORY_'+tag);
   await pane.getByRole('option',{name:new RegExp('REMOTE_HISTORY_'+tag)}).waitFor();
-  if (!repair && !ruleSources) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
+  if (!dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await run(build,1); await run('cd /tmp',0);
   const remoteTab=page.getByRole('tab',{selected:true}), remoteId=await remoteTab.getAttribute('id');
@@ -286,7 +291,7 @@ async function accept() {
   await trust.waitFor(); assert.ok((await trust.innerText()).includes('tester@fixture:'+port+' · '+cwd));
   assert.equal(await app.evaluate(()=>globalThis.sshRequests.length),0);
   await trust.locator('summary').click();
-  if (!repair && !ruleSources) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  if (!dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
   if (ruleSources) {
     const shown=await trust.innerText();
     assert.ok(shown.includes('我的 Mac · '+localGlobal+'/AGENTS.md') && shown.includes('远端 · '+cwd+'/AGENTS.md'));
@@ -304,8 +309,8 @@ async function accept() {
   assert.ok(JSON.stringify(messages).includes('SSH_RULE_'+tag));
   assert.ok(!JSON.stringify(requests).includes(local) && !JSON.stringify(requests).includes(draft));
   assert.match(answer,/src\/app\.c/); assert.match(answer,/MISSING_SSH_PORT/); assert.match(answer,/[:：]3|第\s*3\s*行/); assert.match(answer,/未[被曾]?声明|未定义|没有.*声明|未.*定义|undeclared/i);
-  if (!repair && !ruleSources) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
-  if (!repair && !ruleSources) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  if (!dockerWorkspace && !repair && !ruleSources) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
+  if (!dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
   let ruleEvidence;
   if (ruleSources) {
     function markers(body) {

@@ -1,0 +1,22 @@
+import { z } from 'zod';
+import { dockerContainerIdSchema, type DockerContainer } from './docker';
+
+export interface DockerTarget { token:string; context:string; directory?:string; engine:string; version:string }
+export type DockerSection = 'containers'|'images'|'usage'|'compose';
+export type DockerView =
+  | {kind:'containers'; containers:DockerContainer[]}
+  | {kind:'images'; images:{id:string; name:string; size:string; age:string}[]}
+  | {kind:'usage'; stats:{name:string; cpu:string; memory:string; network:string}[]; disk:{type:string; size:string; reclaimable:string}[]}
+  | {kind:'composeMissing'}
+  | {kind:'compose'; project:string; services:{name:string; status:string}[]}
+  | {kind:'logs'; output:string};
+const image = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/);
+const service = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
+export const dockerRequestSchema = z.discriminatedUnion('kind',[
+  z.object({kind:z.literal('read'),section:z.enum(['containers','images','usage','compose'])}),
+  z.object({kind:z.literal('logs'),id:dockerContainerIdSchema}),
+  z.object({kind:z.literal('container'),action:z.enum(['start','restart','stop','rm']),id:dockerContainerIdSchema}),
+  z.object({kind:z.literal('image'),action:z.enum(['pull','rm']),ref:image}),
+  z.object({kind:z.literal('compose'),action:z.enum(['up','stop','restart']),service:service.optional()}),
+]);
+export type DockerRequest = z.infer<typeof dockerRequestSchema>;

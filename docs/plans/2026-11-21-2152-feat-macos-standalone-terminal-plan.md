@@ -957,3 +957,23 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 最终盲测中，失败与恢复分别属于两个不同的运行。模型引用了 EADDRINUSE 原文，随后单独采样到新 PID 23640 和端口 60561 正在监听；独立 HTTP 探测返回 healthy 23640。它把占用者描述为“旧实例”，日志实际只证明端口被占用，测试环境中的占用者是独立监听器。另对一个测试进程申请 macOS 统一日志最近 7 分钟的数据，在授权卡点拒绝，实际工具结果确认命令未执行。本轮没有授予真实系统日志读取权限。
 
 复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --runtime-history-live`。[实际模型调用、独立探测与授权记录](assets/macos-terminal/runtime-history-live/observations.json) · [本机诊断](assets/macos-terminal/runtime-history-live/local.png) · [展开失败引用](assets/macos-terminal/runtime-history-live/citation.png) · [SSH 回答](assets/macos-terminal/runtime-history-live/ssh.png) · [系统日志授权](assets/macos-terminal/runtime-history-live/system-log-scope.png)
+
+### 2026-11-23 · 终端容器工作区
+
+从终端工具栏「容器」进入。打开时固定来源窗格、Docker context 和工作目录。容器、镜像、资源及日志按需读取，可手动刷新。Compose 以该目录的配置列出服务，支持启动或停止整个项目，以及启动、停止或重启单个服务。容器 shell 在面板内启动单独的交互式 `/bin/sh`，退出后可返回列表。
+
+- 本机打包验收使用独立工作台配置、测试 Docker context 和临时 Compose 项目。取消启动后没有创建容器。确认启动后状态为运行中，日志同时包含标准输出和标准错误。通过 shell 写入标记，从容器外独立读取核对，shell 正常退出。随后从面板停止并重新启动容器，在资源表中找到它，移除专用镜像标签，并从 Docker CLI 确认标签消失。关闭面板后原终端草稿完整保留。测试已清理容器、网络和测试镜像标签。
+- SSH 打包验收使用 Docker 中的真实 SSH 服务。远端缺少 Docker CLI 时面板显示缺少 CLI，即使本机 Docker 正常运行。给远端提供测试 CLI 后，面板列出其专有容器，日志来自同一远端 context，远端草稿保留。此项验证 SSH 路由。容器生命周期、Compose 和交互式 shell 的真实 Engine 验收在 Mac 上完成。
+- 首版读取最近 300 行日志，资源页按刷新采样。容器需自带 `/bin/sh`。zsh 窗格支持命名的 `DOCKER_CONTEXT`。遇到临时自定义 `DOCKER_CONFIG` 或仅通过 `DOCKER_HOST` 指定端点时会提示限制。镜像拉取入口已经接入，该轮未测试外部镜像仓库。
+
+打包复测脚本为 `scripts/terminal-docker-smoke.mjs` 和 `scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --container-workspace`。类型检查、zsh 语法及 DockerHost、TerminalHost 共 7 项回归测试通过。
+
+[容器列表](assets/macos-terminal/container-workspace/containers.png) · [Compose](assets/macos-terminal/container-workspace/compose.png) · [交互式 shell](assets/macos-terminal/container-workspace/shell.png) · [SSH 窗格](assets/macos-terminal/container-workspace/ssh.png)
+
+打包版补测了同一目录从无配置、YAML 损坏到配置有效的切换。无配置时显示项目目录提示，配置损坏时保留解析诊断，修正后点击刷新即可查看服务。[Compose 空状态](assets/macos-terminal/container-workspace/compose-empty.png)
+
+### 后续交互待办（暂缓）
+
+- **节点式容器编排**。参考 n8n 的拖拽画布，通过服务节点和连线编辑 Compose 服务及依赖关系。
+- **容器 shell 独立标签**。点击容器的 Shell 后，在工作台终端新建标签，使用该容器的交互式会话。关闭容器面板后仍可切回标签。
+- **标签合并和窗格拆出**。把一个终端标签拖到另一个标签上，将两者合并为分屏。也可以把多窗格标签中的一个窗格拖出成为独立标签。两种移动都应保留原会话、正在运行的进程和草稿。

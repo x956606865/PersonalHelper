@@ -44,6 +44,13 @@ if [[ -o interactive ]]; then
     if [[ ${REIPANEL_SSH_SESSION-} == 1 ]]; then
       builtin printf '\033]9273;%s\007' "$(builtin printf '%s' "$PWD" | command base64 | command tr -d '\n')"
     fi
+    local _rei_docker=${DOCKER_CONTEXT-}
+    if [[ -n ${DOCKER_CONFIG-} || ( -z $_rei_docker && -n ${DOCKER_HOST-} ) ]]; then _rei_docker='!'; fi
+    if [[ ${_reipanel_last_docker-} != $_rei_docker ]]; then
+      [[ $_rei_docker == *[[:cntrl:]]* ]] && _rei_docker='!'
+      builtin printf '\033]9274;%s\007' "$_rei_docker"
+      typeset -g _reipanel_last_docker=$_rei_docker
+    fi
     local _rei_dir=${(%):-%~}
     builtin printf '\033]9271;P;%s\007' "${(V)_rei_dir}"
     local _rei_ref

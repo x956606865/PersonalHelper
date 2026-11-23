@@ -65,11 +65,13 @@ export function useAction() {
   return { run, pending };
 }
 
-export function Dialog({ title, description, children, footer, closeLabel, onClose, onDismiss = onClose, headerAction, wide }: {
-  title: string; description?: string; children?: ReactNode; footer?: ReactNode; closeLabel?: string; onClose: () => void; onDismiss?: () => void; headerAction?: ReactNode; wide?: boolean;
+export function Dialog({ title, description, children, footer, closeLabel, onClose, onDismiss = onClose, headerAction, wide, escapeCloses=true }: {
+  title: string; description?: string; children?: ReactNode; footer?: ReactNode; closeLabel?: string; onClose: () => void; onDismiss?: () => void; headerAction?: ReactNode; wide?: boolean; escapeCloses?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const escapeRef=useRef(escapeCloses);
+  escapeRef.current=escapeCloses;
   const dismiss = useRef(onDismiss);
   useLayoutEffect(() => { dismiss.current = onDismiss; },[onDismiss]);
   // Callers unmount dialogs directly, so the exit plays on a detached snapshot rather than delaying every close path.
@@ -91,7 +93,7 @@ export function Dialog({ title, description, children, footer, closeLabel, onClo
     const first = ref.current?.querySelector<HTMLElement>('input, textarea, select, button:not([data-close])');
     first?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      if (!escapeRef.current || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       // Dialogs can stack (the env dialog opens its own confirmations); Esc closes only the topmost.
       const open = document.querySelectorAll('.dialog-backdrop:not(.leaving)');
       if (open[open.length - 1] !== backdrop.current) return;

@@ -1,3 +1,4 @@
+import { TerminalDocker } from './terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
@@ -109,6 +110,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
+  const [dockerPane,setDockerPane]=useState<{id:string;host:string;cwd?:string;context?:string}>();
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string}>();
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
@@ -139,7 +141,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -396,6 +398,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       {sshList && <SshHostsDialog close={()=>setSshList(false)} connect={connectSsh}/>}
       <div className="terminal-tools">
         <button className="terminal-icon terminal-labeled" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
+        <button className="terminal-icon terminal-labeled" aria-label="容器工作区" title="容器工作区" disabled={focusedPane?.state!=='running'}
+          onClick={()=>{if(focusedPane)setDockerPane({id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext});}}><Icon name="box"/>容器</button>
         <button className="terminal-icon terminal-labeled" aria-label="Agent 工具" title="Agent 工具" disabled={focusedPane?.state!=='running'}
           onClick={()=>{if(focusedPane) setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}}><Icon name="wrench"/>工具</button>
         {focusedPane?.ssh && <button className="terminal-icon" aria-label="SSH 文件传输" title={focusedPane.remoteDirectory?'SSH 文件传输':'等待远端报告当前目录'}
@@ -465,6 +469,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
+    {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}/>}
     {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

@@ -1,3 +1,5 @@
+import { PaneDocker } from './terminal-docker';
+import type { DockerRequest } from '../contracts/terminal-docker';
 import {localPaneProcesses} from './terminal-pane-processes';
 import {ProcessSampler,readMacProcesses} from './terminal-process-list';
 import { PerformanceSampler,readMac } from './terminal-performance';
@@ -55,6 +57,7 @@ function validateSize(cols: number, rows: number): void {
 }
 
 interface Session {
+  docker?:PaneDocker;
   remote?: SshConnection;
   performance?: { endpoint: string; sampler: PerformanceSampler; processes:ProcessSampler };
   owner: number;
@@ -134,6 +137,28 @@ export class TerminalHost {
     const remote=session.remote;
     if (!remote || !session.performance) throw new Error('远端会话不可用。');
     return session.performance.sampler.sample(seconds,()=>remote.systemReading());
+  }
+
+  async openDocker(owner:number,pane:string,cwd?:string,context?:string) {
+    const session=this.owned(owner,pane);
+    const docker=new PaneDocker(session.remote,session.remote ? cwd : this.workingDirectory(owner,pane));
+    session.docker=docker;
+    return docker.open(context);
+  }
+  private dockerTarget(owner:number,pane:string,token:string) {
+    const docker=this.owned(owner,pane).docker;
+    if (!docker || docker.token!==token) throw new Error('容器工作区已关闭，请重新打开。');
+    return docker;
+  }
+  dockerRequest(owner:number,pane:string,token:string,request:DockerRequest) {
+    return this.dockerTarget(owner,pane,token).request(request);
+  }
+  async dockerShell(owner:number,pane:string,token:string,container:string,id:string,cols:number,rows:number) {
+    const env=await localToolEnvironment();
+    const cmd=this.dockerTarget(owner,pane,token).shell(container);
+    this.validateNew(id,cols,rows);
+    const pty=require('node-pty') as typeof import('node-pty');
+    this.track(owner,id,pty.spawn(cmd.file,cmd.args,{cols,rows,env,cwd:homedir(),name:'xterm-256color'}));
   }
 
   agentTools(owner:number,pane:string,cwd?:string) {
