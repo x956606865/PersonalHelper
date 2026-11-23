@@ -100,7 +100,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   forgetSshPassword:id => ipcRenderer.invoke('terminal:ssh-forget-password',id),
   chooseSshFile:() => ipcRenderer.invoke('terminal:ssh-choose-file'),
   createSsh:(id,cols,rows,host,cwd) => ipcRenderer.invoke('terminal:ssh',id,cols,rows,host,cwd),
-  agentTools:id=>ipcRenderer.invoke('terminal:agent-tools',id),
+  agentTools:(id,cwd)=>ipcRenderer.invoke('terminal:agent-tools',id,cwd),
   installAgentTool:(pane,session,tool,command,cols,rows)=>ipcRenderer.invoke('terminal:install-agent-tool',pane,session,tool,command,cols,rows),
   workingDirectory: id => ipcRenderer.invoke('terminal:working-directory', id),
   chooseDirectory: id => ipcRenderer.invoke('terminal:choose-directory', id),

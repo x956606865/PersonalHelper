@@ -9,6 +9,8 @@ import { repairTools, runApprovedTool, runCommandTool, type CommandSession } fro
 import { commandOutputTools } from './ai-command-output';
 import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
 import { projectTools, remoteProjectTools, runProjectTool } from './ai-project-tools';
+import { detectAgentTools } from './terminal-agent-tools';
+import { installedUtilityTools, runUtilityTool } from './ai-utility-tools';
 import { net } from 'electron';
 
 const askUserTool:Tool = {
@@ -61,8 +63,10 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const repairLog: OperationStep[] = [];
   const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
   const approvalTools = session ? [...(remote ? [] : [runCommandTool]), ...(session.originalCommand !== undefined ? repairTools : [])] : [];
+  const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
+    ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
-  const baseTools = prompt.toolDirectory ? [...availableProjectTools, askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...availableProjectTools, ...utilities.map(entry=>entry.tool), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -147,10 +151,12 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
         continue;
       }
-      const result = remote ? await remote.projectTool(prompt.toolDirectory,call,signal) : await runProjectTool(prompt.toolDirectory,call,signal);
+      const utility=utilities.find(entry=>entry.tool.name===call.name);
+      const result = utility ? await runUtilityTool(prompt.toolDirectory,call,utility.item,signal,remote)
+        : remote ? await remote.projectTool(prompt.toolDirectory,call,signal) : await runProjectTool(prompt.toolDirectory,call,signal);
       messages.push(result);
       if (!result.isError) {
-        accessed.add(String(call.arguments.path));
+        if (typeof call.arguments.path==='string') accessed.add(call.arguments.path);
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
       }
     }

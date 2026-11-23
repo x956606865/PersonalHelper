@@ -4,6 +4,7 @@ import { homedir, userInfo } from 'node:os';
 import { accessSync, constants, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import type { IPty } from 'node-pty';
+import { astReleaseArgs, receiveAstBinary } from './terminal-ast-release';
 import { detectAgentTools, localToolEnvironment } from './terminal-agent-tools';
 import type { AgentToolId, TerminalEvent } from '../contracts/terminal';
 import type { PaneCommandExit } from '../contracts/ai';
@@ -103,20 +104,24 @@ export class TerminalHost {
     return connection;
   }
 
-  agentTools(owner:number,pane:string) {
-    return detectAgentTools(this.owned(owner,pane).remote);
+  agentTools(owner:number,pane:string,cwd?:string) {
+    const session=this.owned(owner,pane);
+    return detectAgentTools(session.remote,session.remote ? cwd : shellDirectory(session.process.pid));
   }
 
   async installAgentTool(owner:number,pane:string,id:string,tool:AgentToolId,expected:string,cols:number,rows:number) {
     const source=this.owned(owner,pane);
     const item=(await detectAgentTools(source.remote)).find(item=>item.id===tool);
     if (!item?.command || item.command!==expected) throw new Error('工具状态已变化，请重新检测。');
-    const env=source.remote ? process.env : await localToolEnvironment();
+    const env=source.remote && !item.release ? process.env : await localToolEnvironment();
     if (this.owned(owner,pane)!==source) throw new Error('原终端会话已结束。');
     this.validateNew(id,cols,rows);
     const pty=require('node-pty') as typeof import('node-pty');
-    const child=pty.spawn(source.remote ? '/usr/bin/ssh' : '/bin/sh',
-      source.remote ? source.remote.toolInstallArgs(item.command) : ['-c',item.command],
+    const binary=source.remote && !item.release ? '/usr/bin/ssh' : '/bin/sh';
+    const args=item.release
+      ? astReleaseArgs(item.release,source.remote?.binaryInstallArgs(receiveAstBinary) ?? ['/bin/sh','-c',receiveAstBinary])
+      : source.remote ? source.remote.toolInstallArgs(item.command) : ['-c',item.command];
+    const child=pty.spawn(binary,args,
       {cwd:homedir(),env:terminalEnvironment(env,'/bin/sh'),cols,rows,name:'xterm-256color'});
     this.track(owner,id,child);
   }

@@ -1,0 +1,112 @@
+{
+  "ssh": {
+    "port": 5173,
+    "pid": 147,
+    "portResult": {
+      "model": "Qwen3.6-27B",
+      "answer": "5173 端口当前被 `nc` (netcat) 占用，PID 为 147，监听地址为 `127.0.0.1:5173`。\n\n如需释放该端口，可以终止该进程：\n\n```zsh\nkill 147\n```",
+      "calls": [
+        {
+          "name": "inspect_listening_port",
+          "arguments": "{\"port\":5173}"
+        }
+      ],
+      "results": [
+        "[{\"pid\":147,\"name\":\"nc\",\"addresses\":[\"127.0.0.1:5173\"]}]"
+      ]
+    },
+    "scriptedChecks": {
+      "model": "Qwen3.6-27B",
+      "answer": "已核对。",
+      "calls": [
+        {
+          "name": "read_json_field",
+          "arguments": "{\"path\":\"deps.json\",\"keys\":[\"tool\",\"version\"]}"
+        },
+        {
+          "name": "read_yaml_field",
+          "arguments": "{\"path\":\"compose.yaml\",\"keys\":[\"services\",\"web\",\"ports\",0]}"
+        },
+        {
+          "name": "check_shell_script",
+          "arguments": "{\"path\":\"deploy.sh\"}"
+        },
+        {
+          "name": "search_code_pattern",
+          "arguments": "{\"path\":\"src\",\"language\":\"typescript\",\"pattern\":\"fetch($URL)\"}"
+        },
+        {
+          "name": "find_project_paths",
+          "arguments": "{\"path\":\".\",\"name\":\"deploy\",\"type\":\"file\"}"
+        },
+        {
+          "name": "read_json_field",
+          "arguments": "{\"path\":\"outside.json\",\"keys\":[\"name\"]}"
+        }
+      ],
+      "results": [
+        "\"ssh-fixture\"",
+        "5173",
+        "/private/tmp/rei-ssh-live-6Jm7FI/project/deploy.sh:2:6: note: Double quote to prevent globbing and word splitting. [SC2086]",
+        "/private/tmp/rei-ssh-live-6Jm7FI/project/src/actions.ts:1:fetch(url);",
+        "/private/tmp/rei-ssh-live-6Jm7FI/project/deploy.sh",
+        "路径超出当前信任目录"
+      ]
+    }
+  },
+  "mac": {
+    "port": 5173,
+    "pid": 43904,
+    "portResult": {
+      "model": "Qwen3.6-27B",
+      "answer": "5173 端口被 **node** 进程占用：\n\n- **进程名**: `node`\n- **PID**: `43904`\n- **监听地址**: `127.0.0.1:5173`\n\n这通常是 Vite 开发服务器占用的默认端口。",
+      "calls": [
+        {
+          "name": "inspect_listening_port",
+          "arguments": "{\"port\":5173}"
+        }
+      ],
+      "results": [
+        "[{\"pid\":43904,\"name\":\"node\",\"addresses\":[\"127.0.0.1:5173\"]}]"
+      ]
+    },
+    "scriptedChecks": {
+      "model": "Qwen3.6-27B",
+      "answer": "已核对。",
+      "calls": [
+        {
+          "name": "read_json_field",
+          "arguments": "{\"path\":\"deps.json\",\"keys\":[\"tool\",\"version\"]}"
+        },
+        {
+          "name": "read_yaml_field",
+          "arguments": "{\"path\":\"compose.yaml\",\"keys\":[\"services\",\"web\",\"ports\",0]}"
+        },
+        {
+          "name": "check_shell_script",
+          "arguments": "{\"path\":\"deploy.sh\"}"
+        },
+        {
+          "name": "search_code_pattern",
+          "arguments": "{\"path\":\"src\",\"language\":\"typescript\",\"pattern\":\"fetch($URL)\"}"
+        },
+        {
+          "name": "find_project_paths",
+          "arguments": "{\"path\":\".\",\"name\":\"deploy\",\"type\":\"file\"}"
+        },
+        {
+          "name": "read_json_field",
+          "arguments": "{\"path\":\"outside.json\",\"keys\":[\"name\"]}"
+        }
+      ],
+      "results": [
+        "\"mac-fixture\"",
+        "5173",
+        "/private/tmp/rei-ssh-live-6Jm7FI/project/deploy.sh:2:6: note: Double quote to prevent globbing and word splitting. [SC2086]",
+        "/private/tmp/rei-ssh-live-6Jm7FI/project/src/actions.ts:1:fetch(url);",
+        "/private/tmp/rei-ssh-live-6Jm7FI/project/deploy.sh",
+        "路径超出当前信任目录"
+      ]
+    }
+  }
+}

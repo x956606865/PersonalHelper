@@ -402,7 +402,7 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .agent-tools-environment,.agent-tool-row header,.agent-tool-console header { display:flex; gap:8px; align-items:center; }
 .agent-tools-environment { padding:9px 12px; background:var(--muted); border-radius:var(--radius-sm); font-size:13px; }
 .agent-tools-environment strong { flex:1; overflow-wrap:anywhere; }
-.agent-tool-row { padding:20px 0; border-bottom:1px solid var(--border); }
+.agent-tool-row { padding:14px 0; border-bottom:1px solid var(--border); }
 .agent-tool-row header>strong { font-size:15px; }
 .agent-tool-row header>code,.agent-tool-detail,.agent-tool-row small { font-size:12px; color:var(--muted-foreground); }
 .agent-tool-status { margin-left:auto; font-size:12px; color:var(--muted-foreground); }
@@ -414,3 +414,11 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .agent-tool-error { font-size:13px; color:var(--destructive); overflow-wrap:anywhere; margin-top:12px; }
 .agent-tool-console header { margin:18px 0 8px; justify-content:space-between; font-size:13px; }
 .agent-tool-pty { height:200px; padding:6px; background:#201f23; border-radius:6px; overflow:hidden; }
+
+.agent-tool-group h3,.agent-tool-more summary { margin:16px 0 0; font-size:13px; font-weight:600; }
+.agent-tool-more summary { cursor:pointer; padding:6px 0; }
+.agent-tool-more summary span { margin-left:4px; color:var(--muted-foreground); font-weight:400; }
+.dialog:has(.agent-tools-drawer) { overflow:hidden; }
+.agent-tools-drawer { min-height:0; overflow-y:auto; padding-right:6px; }
+.agent-tools-environment { position:sticky; top:0; z-index:1; }
+.agent-tools-drawer .agent-tool-group>h3 { margin-top:16px; }

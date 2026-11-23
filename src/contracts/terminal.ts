@@ -22,11 +22,12 @@ export interface DiagnosticLocation { file: string; line: number; column: number
 
 export type ApprovalReminderEvent = {kind:'open';ticket:string} | {kind:'workbench';ticket:string;text:string};
 
-export type AgentToolId = 'rg' | 'git';
-export interface AgentToolStatus { id:AgentToolId; location?:string; version?:string; command?:string; reason?:string }
+export const agentToolIds = ['rg','git','jq','lsof','yq','shellcheck','ast-grep','fd'] as const;
+export type AgentToolId = typeof agentToolIds[number];
+export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?:boolean; location?:string; version?:string; command?:string; reason?:string }
 
 export interface TerminalClient {
-  agentTools(pane:string):Promise<AgentToolStatus[]>;
+  agentTools(pane:string,cwd?:string):Promise<AgentToolStatus[]>;
   installAgentTool(pane:string,session:string,tool:AgentToolId,expectedCommand:string,cols:number,rows:number):Promise<void>;
   approvalVisibility(ticket:string,tabTitle:string,viewing:boolean):Promise<void>;
   onApprovalReminder(listener:(event:ApprovalReminderEvent) => void):() => void;

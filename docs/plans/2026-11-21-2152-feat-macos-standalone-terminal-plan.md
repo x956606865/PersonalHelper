@@ -837,3 +837,21 @@ macOS arm64 打包版使用隔离配置。Mac 窗格检测到 rg 和 Git。临�
 随后在同一个 SSH 窗格执行构建，并向 Qwen3.6-27B 提问。模型调用 `search_text` 找到远端子包的报错行，调用 `read_file` 核对触发条件。远端只有 rg 可供搜索，构建计数从提问前到回答后均为 1。此次在 Mac 上验证了本机检测，真实安装使用容器内的 apk。
 
 复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --tools`。[本机检测](assets/macos-terminal/agent-tools/mac.png) · [远端安装前](assets/macos-terminal/agent-tools/before.png) · [安装后版本及输出](assets/macos-terminal/agent-tools/installed.png) · [Agent 实际工具调用](assets/macos-terminal/agent-tools/observations.json)
+
+### 终端 Agent 工具目录扩展
+
+工具抽屉常驻 rg、Git、jq、lsof。当前目录有 YAML 或 Shell 脚本时，抽屉推荐 yq 或 ShellCheck。其余工具可在「更多工具」找到，包括 ast-grep 和 fd。已信任目录里的命令块问答与起草命令都从对应主机取得已安装工具，并提供六个只读动作。lsof 按指定 TCP 端口返回当前用户能看到的进程名、PID 和监听地址。
+
+| 打包版场景 | 核对结果 |
+| --- | --- |
+| 真实模型查端口 | 在 Mac 和临时 Alpine SSH 主机的回环地址监听同一个端口，两端分别运行 node 和 nc。向 Qwen3.6-27B 询问同一句「5173 被谁占了？」，核对实际调用和系统 PID。 |
+| 远端安装 | 从 SSH 窗格的抽屉点击安装 jq。在原 SSH 连接内查询大于 20 KB 的 JSON，两端同路径文件分别返回各自的版本标记。 |
+| 其他只读动作 | 用固定模型响应依次调用真实的 CLI。两端均读到 YAML 数组中的端口 5173，ShellCheck 定位到脚本第 2 行的 SC2086，ast-grep 只匹配单参数 fetch，fd 找到部署脚本。两端均拒绝读取指向信任目录之外的符号链接。 |
+
+复测使用隔离配置、本地模型和 Docker SSH 镜像。运行 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --catalog`。如容器无法访问 Alpine 源，设置 `REI_APK_REPO` 指向保留原索引与签名软件包的本地镜像目录。[实际工具调用和模型回答](assets/macos-terminal/agent-tool-catalog/observations.json) · [Mac 工具列表](assets/macos-terminal/agent-tool-catalog/mac-tools.png) · [SSH 更多工具](assets/macos-terminal/agent-tool-catalog/ssh-more.png)
+
+#### ast-grep 当前用户安装
+
+Debian bookworm-slim 实测中，jq 可以走 apt，ast-grep 在索引中没有候选包。抽屉为 Linux x86_64 和 ARM64 提供官方预编译包作为后备。工作台在 Mac 端下载并核对固定版本的 SHA-256，经现有 SSH 连接写入当前用户的 `~/.local/bin/ast-grep`，然后重新检测绝对路径。macOS 的 Intel 和 Apple Silicon 也有对应的后备包。
+
+打包版使用没有 sudo、Cargo 和 ast-grep 的 Alpine ARM64 SSH 用户。点击安装后检测到 0.51.3，从该路径运行结构搜索，正确匹配远端 `src/app.c` 第 3 行的 return 语句。复测入口是 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --ast-fallback`。[安装前](assets/macos-terminal/ast-grep-install/before.png) · [安装后](assets/macos-terminal/ast-grep-install/installed.png)

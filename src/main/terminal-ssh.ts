@@ -72,8 +72,16 @@ export class SshConnection {
     const body=quote(script);
     return this.channel('if command -v zsh >/dev/null; then exec zsh -fc '+body+'; else exec sh -c '+body+'; fi',tty);
   }
-  async probeTools() {
-    return (await run('/usr/bin/ssh',this.toolChannel(probeTools),{timeout:10000,maxBuffer:32768})).stdout;
+  async probeTools(cwd?:string) {
+    return (await run('/usr/bin/ssh',this.toolChannel('set -- '+quote(cwd ?? '')+'\n'+probeTools),{timeout:10000,maxBuffer:32768})).stdout;
+  }
+  runUtility(cwd:string,script:string,args:string[],signal:AbortSignal) {
+    this.requireTrust(cwd);
+    const command='zsh -fc '+quote(script)+' -- '+args.map(quote).join(' ');
+    return run('/usr/bin/ssh',this.channel(command),{signal,timeout:15000,maxBuffer:256*1024});
+  }
+  binaryInstallArgs(script:string) {
+    return ['/usr/bin/ssh',...this.channel('sh -c '+quote(script))];
   }
   toolInstallArgs(command:string) {
     return this.toolChannel(command,true);

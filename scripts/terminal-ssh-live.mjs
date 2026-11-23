@@ -16,8 +16,10 @@ const repair = process.argv.includes('--repair');
 const ruleSources=process.argv.includes('--rule-sources');
 const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
+const catalog=process.argv.includes('--catalog');
+const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -49,6 +51,7 @@ async function accept() {
     put(root+'/AGENTS.md','SSH_REPO_'+tag);
   }
   const remoteExec=(...args)=>docker('exec',container,...args);
+  if (catalog) await (await import('./terminal-tool-catalog-scenario.mjs')).prepareCatalog({cwd,put,remoteExec,docker,container});
   const toolPassword=toolDrawer && prepareToolHost({remoteExec,put});
   const searchFixture=searching && await prepareSearchRepo({cwd,put,remoteExec,local,remote});
   if (drafting) await prepareDraftRepo({cwd,put,remoteExec,local,remote});
@@ -101,13 +104,21 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting && !searching) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (astFallback) {
+    await (await import('./terminal-tool-catalog-scenario.mjs')).checkAstFallback({page,pane,cwd,shots,docker,container});
+    return;
+  }
+  if (catalog) {
+    await (await import('./terminal-tool-catalog-scenario.mjs')).checkCatalog({page,app,pane,cwd,shots,localId,container,docker,base});
+    return;
+  }
   if (searching) {
     if (toolDrawer) {
       await checkToolDrawer({page,editor,shots,host:'tester@fixture:'+port,password:toolPassword});

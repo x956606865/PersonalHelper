@@ -2,12 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import type { AgentToolStatus } from '../../contracts/terminal';
+import type { AgentToolId, AgentToolStatus } from '../../contracts/terminal';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/icon';
 import { api } from '../lib/bridge';
 
-export function AgentToolsDrawer({pane,host,close}:{pane:string;host?:string;close:()=>void}) {
+const descriptions:Record<AgentToolId,[string,string]> = {
+  rg:['ripgrep','搜索项目文本，定位文件和行号。'],
+  git:['Git','查看仓库状态、提交记录和差异。'],
+  jq:['jq','从 JSON 配置和锁文件提取指定字段。'],
+  lsof:['lsof','查看指定 TCP 端口的监听进程和 PID。'],
+  yq:['yq','读取 YAML 配置中的字段和数组项。'],
+  shellcheck:['ShellCheck','检查 sh 和 Bash 脚本，定位问题行。'],
+  'ast-grep':['ast-grep','按代码结构查找调用和表达式。'],
+  fd:['fd','按名称查找项目中的文件和目录。'],
+};
+function displayVersion(tool:AgentToolStatus) {
+  if (tool.id==='yq' && tool.version?.includes('mikefarah')) return tool.version.split(' ').at(-1)+' · Go';
+  return tool.version;
+}
+const primary=new Set<AgentToolId>(['rg','git','jq','lsof']);
+
+export function AgentToolsDrawer({pane,host,cwd,close}:{pane:string;host?:string;cwd?:string;close:()=>void}) {
   const client=api.terminal!;
   const [tools,setTools]=useState<AgentToolStatus[]>([]);
   const [checking,setChecking]=useState(true);
@@ -20,7 +36,7 @@ export function AgentToolsDrawer({pane,host,close}:{pane:string;host?:string;clo
   async function refresh() {
     setChecking(true); setError('');
     try {
-      const result=await client.agentTools(pane);
+      const result=await client.agentTools(pane,cwd);
       if (mounted.current) setTools(result);
       return result;
     } catch (err) {
@@ -47,7 +63,7 @@ export function AgentToolsDrawer({pane,host,close}:{pane:string;host?:string;clo
     flushSync(()=>{setError('');setInstall({name:item.id,running:true});});
     const term=new Terminal({fontSize:12,scrollback:300,cursorBlink:true,theme:{background:'#201f23',foreground:'#eeeaf0'}});
     const fit=new FitAddon();
-    term.loadAddon(fit); term.open(output.current!); fit.fit(); term.textarea?.setAttribute('aria-label','工具安装终端'); term.focus();
+    term.loadAddon(fit); term.open(output.current!); fit.fit(); term.textarea?.setAttribute('aria-label','工具安装终端'); term.focus(); output.current!.scrollIntoView({block:'nearest'});
     const resize=new ResizeObserver(()=>fit.fit());
     resize.observe(output.current!);
     const input=term.onData(data=>{if(active.current===id) void client.write(id,data).catch(()=>{});});
@@ -74,6 +90,19 @@ export function AgentToolsDrawer({pane,host,close}:{pane:string;host?:string;clo
     }
   }
   const running=Boolean(install?.running);
+  const recommended=tools.filter(tool=>!primary.has(tool.id) && tool.recommended);
+  const more=tools.filter(tool=>!primary.has(tool.id) && !tool.recommended);
+  const row=(tool:AgentToolStatus)=><section className="agent-tool-row" key={tool.id} aria-label={tool.id}>
+        <header><strong>{descriptions[tool.id][0]}</strong>{tool.id==='rg' && <code>rg</code>}
+          <span className="agent-tool-status" data-ready={Boolean(tool.location)}>{tool.location?'已安装':'未安装'}</span></header>
+        <p>{tool.id==='git' && host?'可在缺少 rg 时搜索项目。':descriptions[tool.id][1]}</p>
+        {tool.location ? <div className="agent-tool-detail"><span>{displayVersion(tool)}</span><code>{tool.location}</code></div> : <>
+          {!host && tool.id==='rg' && <small>Agent 搜索可使用工作台内置版本。</small>}
+          {tool.command ? <div className="agent-tool-install"><code>{tool.command}</code>
+            <button className="btn btn-secondary btn-sm" disabled={running || checking} onClick={()=>void start(tool)}>
+              <Icon name="download" size={14}/>{running && install?.name===tool.id?'安装中':'安装'}</button></div> : <small>{tool.reason}</small>}
+        </>}
+      </section>;
   return <Dialog title="Agent 工具" closeLabel={running ? undefined : '关闭'} onClose={close}
     headerAction={running && <button className="dialog-close btn btn-ghost btn-sm" onClick={close}>停止并关闭</button>}
     onDismiss={()=>{if (!running) close();}}>
@@ -82,17 +111,9 @@ export function AgentToolsDrawer({pane,host,close}:{pane:string;host?:string;clo
         <button className="terminal-icon" title="重新检测" aria-label="重新检测" disabled={checking || running}
           onClick={()=>void refresh()}><Icon name="refresh" size={14}/></button></div>
       {checking && !tools.length && <p role="status">正在检测工具…</p>}
-      {tools.map(tool=><section className="agent-tool-row" key={tool.id} aria-label={tool.id}>
-        <header><strong>{tool.id==='rg'?'ripgrep':'Git'}</strong>{tool.id==='rg' && <code>rg</code>}
-          <span className="agent-tool-status" data-ready={Boolean(tool.location)}>{tool.location?'已安装':'未安装'}</span></header>
-        <p>{tool.id==='rg'?'按关键词搜索项目，定位文件和行号。':host?'未安装 rg 时，Agent 使用 Git 搜索项目。':'查看仓库状态、提交记录和差异。'}</p>
-        {tool.location ? <div className="agent-tool-detail"><span>{tool.version}</span><code>{tool.location}</code></div> : <>
-          {!host && tool.id==='rg' && <small>Agent 搜索可使用工作台内置版本。</small>}
-          {tool.command ? <div className="agent-tool-install"><code>{tool.command}</code>
-            <button className="btn btn-secondary btn-sm" disabled={running || checking} onClick={()=>void start(tool)}>
-              <Icon name="download" size={14}/>{running && install?.name===tool.id?'安装中':'安装'}</button></div> : <small>{tool.reason}</small>}
-        </>}
-      </section>)}
+      {tools.filter(tool=>primary.has(tool.id)).map(row)}
+      {recommended.length>0 && <div className="agent-tool-group"><h3>项目推荐</h3>{recommended.map(row)}</div>}
+      {more.length>0 && <details className="agent-tool-more"><summary>更多工具 <span>{more.length}</span></summary>{more.map(row)}</details>}
       {error && <p className="agent-tool-error" role="alert">{error}</p>}
       {install && <div className="agent-tool-console"><header><strong>{install.name} 安装终端</strong>
         {running && <button className="btn btn-ghost btn-sm" onClick={()=>{if(active.current) void client.write(active.current,'\x03').catch(()=>{});}}>中断</button>}</header>
