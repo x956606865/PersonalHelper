@@ -3,11 +3,15 @@ import { flushSync } from 'react-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { AgentToolId, AgentToolStatus } from '../../contracts/terminal';
+import {environmentToolIds} from '../../contracts/terminal';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/icon';
 import { api } from '../lib/bridge';
 
 const descriptions:Record<AgentToolId,[string,string]> = {
+  pm2:['PM2','管理 Node.js 后台进程。'],
+  nvm:['nvm','安装并切换 Node.js 版本。'],
+  uv:['uv','管理 Python 版本、依赖和虚拟环境。'],
   rg:['ripgrep','搜索项目文本，定位文件和行号。'],
   git:['Git','查看仓库状态、提交记录和差异。'],
   jq:['jq','从 JSON 配置和锁文件提取指定字段。'],
@@ -23,7 +27,7 @@ function displayVersion(tool:AgentToolStatus) {
 }
 const primary=new Set<AgentToolId>(['rg','git','jq','lsof']);
 
-export function AgentToolsDrawer({pane,host,cwd,close}:{pane:string;host?:string;cwd?:string;close:()=>void}) {
+export function AgentToolsDrawer({pane,host,cwd,environmentOpen,close}:{pane:string;host?:string;cwd?:string;environmentOpen?:boolean;close:()=>void}) {
   const client=api.terminal!;
   const [tools,setTools]=useState<AgentToolStatus[]>([]);
   const [checking,setChecking]=useState(true);
@@ -91,7 +95,7 @@ export function AgentToolsDrawer({pane,host,cwd,close}:{pane:string;host?:string
   }
   const running=Boolean(install?.running);
   const recommended=tools.filter(tool=>!primary.has(tool.id) && tool.recommended);
-  const more=tools.filter(tool=>!primary.has(tool.id) && !tool.recommended);
+  const more=tools.filter(tool=>!primary.has(tool.id) && !tool.recommended && !environmentToolIds.some(id=>id===tool.id));
   const row=(tool:AgentToolStatus)=><section className="agent-tool-row" key={tool.id} aria-label={tool.id}>
         <header><strong>{descriptions[tool.id][0]}</strong>{tool.id==='rg' && <code>rg</code>}
           <span className="agent-tool-status" data-ready={Boolean(tool.location)}>{tool.location?'已安装':'未安装'}</span></header>
@@ -111,6 +115,7 @@ export function AgentToolsDrawer({pane,host,cwd,close}:{pane:string;host?:string
         <button className="terminal-icon" title="重新检测" aria-label="重新检测" disabled={checking || running}
           onClick={()=>void refresh()}><Icon name="refresh" size={14}/></button></div>
       {checking && !tools.length && <p role="status">正在检测工具…</p>}
+      {tools.length>0 && <details className="agent-tool-more" open={environmentOpen}><summary>运行环境</summary>{tools.filter(tool=>environmentToolIds.some(id=>id===tool.id)).map(row)}</details>}
       {tools.filter(tool=>primary.has(tool.id)).map(row)}
       {recommended.length>0 && <div className="agent-tool-group"><h3>项目推荐</h3>{recommended.map(row)}</div>}
       {more.length>0 && <details className="agent-tool-more"><summary>更多工具 <span>{more.length}</span></summary>{more.map(row)}</details>}

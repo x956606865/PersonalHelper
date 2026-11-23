@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
+import {readPm2} from './terminal-pm2';
+import {parseSoftware,softwareProbe,softwarePath} from './terminal-software';
+import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';
+import {environmentToolIds} from '../contracts/terminal';
 import { PaneDocker } from './terminal-docker';
 import type { DockerRequest } from '../contracts/terminal-docker';
 import {localPaneProcesses} from './terminal-pane-processes';
@@ -232,23 +237,33 @@ export class TerminalHost {
     session.agentTarget=connection;
   }
 
-  agentTools(owner:number,pane:string,cwd?:string) {
+  readPm2(owner:number,pane:string,home?:string,id?:number) {
+    const source=this.owned(owner,pane);
+    return readPm2(source.agentTarget,home,id);
+  }
+  async agentTools(owner:number,pane:string,cwd?:string) {
     const session=this.owned(owner,pane);
-    return detectAgentTools(session.remote,session.remote ? cwd : shellDirectory(session.process.pid));
+    const [tools,software]=await Promise.all([
+      detectAgentTools(session.remote,session.remote ? cwd : shellDirectory(session.process.pid)),
+      session.remote ? session.remote.readFileNames(softwareProbe,[]) :
+        promisify(execFile)('/bin/sh',['-c',softwareProbe],{env:await localToolEnvironment(),timeout:15000}).then(result=>result.stdout)
+    ]);
+    return [...tools,...parseSoftware(software)];
   }
 
   async installAgentTool(owner:number,pane:string,id:string,tool:AgentToolId,expected:string,cols:number,rows:number) {
     const source=this.owned(owner,pane);
-    const item=(await detectAgentTools(source.remote)).find(item=>item.id===tool);
+    const item=(await this.agentTools(owner,pane)).find(item=>item.id===tool);
     if (!item?.command || item.command!==expected) throw new Error('工具状态已变化，请重新检测。');
     const env=source.remote && !item.release ? process.env : await localToolEnvironment();
     if (this.owned(owner,pane)!==source) throw new Error('原终端会话已结束。');
     this.validateNew(id,cols,rows);
     const pty=require('node-pty') as typeof import('node-pty');
     const binary=source.remote && !item.release ? '/usr/bin/ssh' : '/bin/sh';
+    const command=environmentToolIds.some(id=>id===tool) ? softwarePath+item.command : item.command;
     const args=item.release
       ? astReleaseArgs(item.release,source.remote?.binaryInstallArgs(receiveAstBinary) ?? ['/bin/sh','-c',receiveAstBinary])
-      : source.remote ? source.remote.toolInstallArgs(item.command) : ['-c',item.command];
+      : source.remote ? source.remote.toolInstallArgs(command) : ['-c',command];
     const child=pty.spawn(binary,args,
       {cwd:homedir(),env:terminalEnvironment(env,'/bin/sh'),cols,rows,name:'xterm-256color'});
     this.track(owner,id,child);

@@ -14,6 +14,7 @@ assert.equal(base.hostname,'127.0.0.1');
 const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
 const repair = process.argv.includes('--repair');
+const pm2=process.argv.includes('--pm2');
 const backgroundTasks=process.argv.includes('--background-tasks');
 const toolbar=process.argv.includes('--toolbar');
 const tunnels=process.argv.includes('--tunnels');
@@ -35,7 +36,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -46,7 +47,7 @@ async function accept() {
   await writeFile(path.join(cwd,'src/app.c'),'// '+local+'\nint main(void) { return 0; }\n');
   await writeFile(path.join(cwd,'only-local.txt'),'local');
   execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',path.join(root,'key')]);
-  container=docker('run','--rm','-d','-p','127.0.0.1::22',(drafting || interactive || developmentTools || hostObservation) ? 'reipanel-ssh-draft-smoke:local' : 'reipanel-ssh-smoke:local',
+  container=docker('run','--rm','-d','-p','127.0.0.1::22',(pm2 || drafting || interactive || developmentTools || hostObservation) ? 'reipanel-ssh-draft-smoke:local' : 'reipanel-ssh-smoke:local',
     ...(tunnels ? ['sh','-ec','ssh-keygen -A && exec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no -o AllowTcpForwarding=local -o PermitOpen=127.0.0.1:22'] : []));
   const port=Number(docker('port',container,'22/tcp').split(':').at(-1));
   const put=(file,contents) => execFileSync('docker',['exec','-i',container,'sh','-c','cat > "$1"','--',file],{input:contents});
@@ -68,6 +69,7 @@ async function accept() {
     put(root+'/AGENTS.md','SSH_REPO_'+tag);
   }
   const remoteExec=(...args)=>docker('exec',container,...args);
+  if(pm2) await (await import('./terminal-pm2-scenario.mjs')).preparePm2({root,container,put,docker,remoteExec});
   if (catalog) await (await import('./terminal-tool-catalog-scenario.mjs')).prepareCatalog({cwd,put,remoteExec,docker,container});
   const toolPassword=toolDrawer && prepareToolHost({remoteExec,put});
   const searchFixture=searching && await prepareSearchRepo({cwd,put,remoteExec,local,remote});
@@ -117,7 +119,7 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!toolbar && !backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent && !interactive && !developmentTools && !hostObservation && !historyLive) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!pm2 && !toolbar && !backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent && !interactive && !developmentTools && !hostObservation && !historyLive) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
@@ -130,6 +132,10 @@ async function accept() {
     const closing=app.close();await button('停止并退出').click();await closing;
     app=await launch();page=await app.firstWindow();await button('终端').click();
     await checkReopenedToolbar(page);
+    return;
+  }
+  if(pm2) {
+    await (await import('./terminal-pm2-scenario.mjs')).verifyPm2({page,editor,root,container,shots,localId,docker,remoteExec,put});
     return;
   }
   if (backgroundTasks) {

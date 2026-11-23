@@ -132,6 +132,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   forgetSshPassword:id => ipcRenderer.invoke('terminal:ssh-forget-password',id),
   chooseSshFile:() => ipcRenderer.invoke('terminal:ssh-choose-file'),
   createSsh:(id,cols,rows,host,cwd) => ipcRenderer.invoke('terminal:ssh',id,cols,rows,host,cwd),
+  readPm2:(...args)=>ipcRenderer.invoke('terminal:pm2',...args),
   openDocker:(pane,cwd,context)=>ipcRenderer.invoke('terminal:docker-open',pane,cwd,context),
   dockerRequest:(...args)=>ipcRenderer.invoke('terminal:docker-request',...args),
   dockerShell:(...args)=>ipcRenderer.invoke('terminal:docker-shell',...args),

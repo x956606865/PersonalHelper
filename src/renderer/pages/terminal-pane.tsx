@@ -39,7 +39,7 @@ function shellTheme() {
   return getComputedStyle(document.documentElement).colorScheme === 'dark' ? dark : light;
 }
 
-export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message' | 'remoteDirectory' | 'dockerContext'>>) => void;
+export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message' | 'remoteDirectory' | 'pm2Home' | 'dockerContext'>>) => void;
 
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
@@ -151,6 +151,10 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
       setRevision(n => n + 1);
     }, resetSearch, (...args) => onCompleted.current(...args));
     let remoteCwd=cwd;
+    term.parser.registerOscHandler(9276,data=>{
+      try { update(id,{pm2Home:new TextDecoder().decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0))) || undefined}); } catch { /* Incomplete frame. */ }
+      return true;
+    });
     if (!container) term.parser.registerOscHandler(9274,value=>{update(id,{dockerContext:value || undefined});return true;});
     if (ssh || container) term.parser.registerOscHandler(9273, data => {
       try {

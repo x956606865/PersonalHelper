@@ -1055,3 +1055,13 @@ SSH 路径用真实 SSH 连接和远端 Docker CLI 替身验证。前台 Shell �
 工作台的 zsh 集成在当前 shell 中停用 Powerlevel10k 的即时提示和主题重绘，并清空左右提示符。启动脚本的输出继续显示，历史命令由命令块展示，当前目录和 Git 分支显示在底部编辑器。用户的 zsh 配置文件无需修改。
 
 打包版分别加载了本机安装的 Powerlevel10k 和用户的主题配置，以及一个在每次 precmd 重写左右提示符的多行主题。两种场景都验证了启动横幅、切换目录、命令块、Git 分支、失败退出码、进入 Vim 并退出后继续输入。底部补全、历史搜索和中文路径编辑回归通过。复测入口为 `terminal-smoke.mjs --packaged --quiet-prompt`，Powerlevel10k 场景附加 `--powerlevel10k`。[打包版截图](assets/macos-terminal/docked-prompt/terminal.png)
+
+### PM2 进程面板与运行环境安装
+
+在终端打开「工具 → PM2 进程」，面板跟随当前窗格。列表显示 PM2 进程名、ID、状态、重启次数、CPU 和内存。点击进程查看该 ID 的标准输出和错误日志，每个日志文件读取最近 100 行。面板打开时每次读取完成后等待 5 秒刷新，也可手动刷新。集成 zsh 会上报当前 PM2_HOME，切换主机或 PM2_HOME 时重新加载进程列表。没有启动守护进程时显示未运行。
+
+「工具 → Agent 工具 → 运行环境」可以检测和安装 PM2、nvm 和 uv。PM2 缺失时面板也能直接打开这个分组。安装在当前主机进行，PM2 使用 npm 安装到当前用户的 ~/.local，nvm 使用官方安装脚本，uv 在有 Homebrew 的环境使用 brew，其他环境使用官方发行安装程序。安装结束后重新检测路径和版本。
+
+打包版使用隔离的 Mac 用户配置和 Docker 中的真实 SSH 主机。两边均从软件列表安装 PM2 7.1.2，读取未启动的面板后核对没有创建守护进程。两个服务都叫 payments-api，PM2 进程 ID 均为 0。Mac 服务重启一次后停止，面板显示已停止、一次重启及 0 MiB。SSH 服务保持在线，重启次数为零，CPU 和内存均有采样。保持面板打开并反复切换标签，核对同名服务的标准输出和错误日志各自来自对应主机。SSH 软件列表还实际安装并识别了 nvm 0.41.0 和 uv 0.13.9。测试结束时停止临时 PM2 守护进程并移除 SSH 容器。
+
+复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pm2`。可设置 `REI_PM2_NPM_CACHE` 指向包含 PM2 的临时 npm 缓存；设置 `REI_PM2_INSTALL_MANAGERS=1` 会实际安装 nvm 和 uv。[Mac 进程](assets/macos-terminal/terminal-pm2/mac.png) · [SSH 进程](assets/macos-terminal/terminal-pm2/ssh.png) · [SSH 日志](assets/macos-terminal/terminal-pm2/logs.png) · [软件列表](assets/macos-terminal/terminal-pm2/software.png)

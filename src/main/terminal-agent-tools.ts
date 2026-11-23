@@ -4,7 +4,7 @@ import { access, stat } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { agentToolIds, type AgentToolId, type AgentToolStatus } from '../contracts/terminal';
+import { agentToolIds, type AgentToolStatus } from '../contracts/terminal';
 import { astRelease, astReleaseVersion } from './terminal-ast-release';
 import { readLoginEnvironment } from './service-shell';
 
@@ -31,8 +31,8 @@ export async function systemRipgrep() {
   }
 }
 
-function installCommand(tool:AgentToolId,manager:Manager,sudo:boolean) {
-  const packages:Record<AgentToolId,string> = {
+function installCommand(tool:typeof agentToolIds[number],manager:Manager,sudo:boolean) {
+  const packages:Record<typeof agentToolIds[number],string> = {
     rg:'ripgrep', git:'git', jq:'jq', lsof:'lsof',
     fd:['apt-get','dnf','yum'].includes(manager) ? 'fd-find' : 'fd',
     shellcheck:['dnf','yum'].includes(manager) ? 'ShellCheck' : 'shellcheck',

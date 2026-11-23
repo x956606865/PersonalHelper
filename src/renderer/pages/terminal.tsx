@@ -4,6 +4,7 @@ import { TerminalTunnels } from './terminal-tunnels';
 import { TerminalDocker } from './terminal-docker';
 import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
+import {TerminalPm2} from './terminal-pm2';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
 import {SshHostsDialog} from './terminal-ssh-hosts';
@@ -120,9 +121,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [backgroundOpen,setBackgroundOpen]=useState(false);
   const [tunnelPane,setTunnelPane]=useState<{id:string;host:string}>();
   const [dockerPane,setDockerPane]=useState<{id:string;host:string;cwd?:string;context?:string}>();
-  const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string}>();
+  const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string;environmentOpen?:boolean}>();
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
+  const [pm2Open,setPm2Open]=useState(false);
   const [performanceOpen,setPerformanceOpen]=useState(false);
   const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -447,6 +449,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       open:()=>{if(focusedPane)setDockerPane({id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext});}},
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
+    {id:'pm2',name:'PM2 进程',icon:'activity',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
     {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
   );
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
@@ -531,6 +534,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
+    {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}
+      pane={focusedPane.id} home={focusedPane.pm2Home} host={backgroundHost || '本机 Mac'} close={()=>setPm2Open(false)}
+      install={directorySource ? ()=>setToolsPane({id:focusedPane.id,environmentOpen:true,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)}) : undefined}/>}
     {performanceOpen && !focusedPane?.container && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
       remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
@@ -592,7 +598,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         addContainerTab({source:dockerPane.id,token:target.token,id,name,host:dockerPane.host,context:target.context});
         setDockerPane(undefined);
       }}/>}
-    {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
+    {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} environmentOpen={toolsPane.environmentOpen} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>
     }>

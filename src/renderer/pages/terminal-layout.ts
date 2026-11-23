@@ -4,6 +4,7 @@ export interface Pane {
   container?:ContainerShellTarget;
   remoteDirectory?:string;
   dockerContext?:string;
+  pm2Home?:string;
   ssh?:import('../../contracts/ssh').SshHost;
   kind: 'pane';
   id: string;

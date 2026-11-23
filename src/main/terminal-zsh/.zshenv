@@ -47,6 +47,11 @@ if [[ -o interactive ]]; then
     if [[ ${REIPANEL_SSH_SESSION-} == 1 ]]; then
       builtin printf '\033]9273;%s\007' "$(builtin printf '%s' "$PWD" | command base64 | command tr -d '\n')"
     fi
+    local _rei_pm2_home=${PM2_HOME:-$HOME/.pm2}
+    if [[ ${_reipanel_last_pm2-} != ${_rei_pm2_home:a} ]]; then
+      typeset -g _reipanel_last_pm2=${_rei_pm2_home:a}
+      builtin printf '\033]9276;%s\007' "$(builtin printf '%s' "$_reipanel_last_pm2" | command base64 | command tr -d '\n')"
+    fi
     local _rei_docker=${DOCKER_CONTEXT-}
     if [[ -n ${DOCKER_CONFIG-} || ( -z $_rei_docker && -n ${DOCKER_HOST-} ) ]]; then _rei_docker='!'; fi
     if [[ ${_reipanel_last_docker-} != $_rei_docker ]]; then
@@ -161,6 +166,8 @@ if [[ -o interactive ]]; then
     fi
   }
   _reipanel_install_editor() {
+    # User-level installs from the software list are available in this shell.
+    (( ${path[(Ie)$HOME/.local/bin]} )) || path+=("$HOME/.local/bin")
     # Stop the theme's asynchronous repaints in this integrated shell only.
     if (( $+functions[powerlevel10k_plugin_unload] )); then
       powerlevel10k_plugin_unload
