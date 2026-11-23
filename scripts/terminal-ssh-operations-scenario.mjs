@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {writeFile,readFile} from 'node:fs/promises';
@@ -13,7 +14,7 @@ export async function checkOperations({page,app,button,pane,editor,run,container
   await run('echo $$ > before.pid',0);
   await run('echo keep-this-output',0);
   await editor.fill('echo my draft');
-  await button('系统性能').click();
+  await openTerminalTool(page,'系统性能');
   await page.getByLabel('性能刷新间隔').selectOption('2');
   await button('CPU进程排行').click();
   const table=page.getByRole('table',{name:'进程排行'});
@@ -28,7 +29,7 @@ export async function checkOperations({page,app,button,pane,editor,run,container
   await button('CPU进程排行').click();await table.locator('tbody tr').first().waitFor();
   assert.ok(await table.locator('tbody tr').count()<=10);
   await page.locator('[id="'+remoteTab+'"]').click();
-  await button('系统性能').click();
+  await openTerminalTool(page,'系统性能');
   assert.equal(await editor.inputValue(),'echo my draft');
   const old=remoteExec('cat',cwd+'/before.pid');
   await editor.evaluate(el=>el.setSelectionRange(4,4));
@@ -68,7 +69,7 @@ export async function checkOperations({page,app,button,pane,editor,run,container
   await dialog.getByRole('button',{name:'上传',exact:true}).click();await dialog.getByRole('alert').waitFor();
   assert.deepEqual(execFileSync('docker',['exec',container,'cat',cwd+'/'+filename]),payload);
   await dialog.getByRole('button',{name:'取消'}).click();
-  await button('SSH 文件传输').click();
+  await openTerminalTool(page,'SSH 文件传输');
   await page.getByLabel('远端文件').selectOption(filename);
   await page.screenshot({path:path.join(shots,'download.png')});
   await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},saved);

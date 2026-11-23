@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -15,7 +16,7 @@ const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let app,page,container;
 const button=name=>page.getByRole('button',{name,exact:true});
 const field=name=>page.getByLabel(name,{exact:true});
-const openList=()=>button('SSH 主机').click();
+const openList=()=>openTerminalTool(page,'SSH 主机');
 const shot=name=>!process.argv.includes('--native-shell') && page.getByRole('dialog').screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
 async function launch() {
   app=await _electron.launch({executablePath,args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});

@@ -146,6 +146,11 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!refreshSeconds.some(value => value === seconds)) throw new Error('无效的刷新间隔。');
     return host.performance(id,pane,seconds);
   });
+  ipcMain.handle('terminal:background-list',(e,...args:[string|undefined])=>host.backgroundSnapshot(owner(e,args,1),args[0]));
+  ipcMain.handle('terminal:background-start',(e,...args:[string,string,string])=>host.startBackground(owner(e,args,3),...args));
+  ipcMain.handle('terminal:background-stop',(e,...args:[string])=>host.stopBackground(owner(e,args,1),args[0]));
+  ipcMain.handle('terminal:ssh-tunnels',(event,...args:[string,import('../contracts/ssh-tunnel').TunnelRequest])=>
+    host.remote(owner(event,args,2),args[0]).tunnelRequest(args[1]));
   ipcMain.handle('terminal:remote-files',(event,...args:[string,string])=>{
     const remote=host.remote(owner(event,args,2),args[0]);
     return remoteFiles(remote,args[1]);

@@ -1,0 +1,42 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+
+export async function checkBackground({page,editor,shots,localId,remoteExec,cwd}) {
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const open=()=>openTerminalTool(page,'后台任务中心');
+  const dialog=page.getByRole('dialog',{name:'后台任务中心'});
+  const field=dialog.getByLabel('后台命令');
+  const start=async cmd=>{await field.fill(cmd);await dialog.getByRole('button',{name:'在后台运行'}).click();};
+  const close=()=>dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  const selectedOutput=dialog.locator('.background-detail pre');
+  const sshTab=await page.getByRole('tab',{selected:true}).getAttribute('id');
+  await editor.fill('echo remote-draft');
+  await open();await start('echo $$ > ~/task.pid; echo 1 >> ~/starts; pwd; echo remote-ready; exec sleep 120');
+  await selectedOutput.filter({hasText:'remote-ready'}).waitFor();assert.match(await selectedOutput.innerText(),new RegExp(cwd));
+  const pid=remoteExec('cat','/home/tester/task.pid');assert.match(pid,/^\d+$/);
+  await close();assert.equal(await editor.inputValue(),'echo remote-draft');
+  await button('今日').click();await button('终端').click();
+  await page.locator('[id="'+localId+'"]').click();await open();
+  await selectedOutput.filter({hasText:'remote-ready'}).waitFor();
+  assert.equal(remoteExec('cat','/home/tester/task.pid'),pid);
+  assert.equal(remoteExec('wc','-l','/home/tester/starts').trim().split(/\s/)[0],'1');
+  remoteExec('kill','-0',pid);
+  await start('printf "local-ok\\n"; pwd');
+  await dialog.getByText('退出码 0',{exact:true}).waitFor();
+  assert.ok((await selectedOutput.innerText()).includes('local-ok'));
+  await start('echo check-failed >&2; exit 7');
+  await dialog.getByText('退出码 7',{exact:true}).waitFor();
+  assert.ok((await selectedOutput.innerText()).includes('check-failed'));
+  await dialog.locator('.background-list button').filter({hasText:'remote-ready'}).click();
+  await selectedOutput.filter({hasText:'remote-ready'}).waitFor();
+  const list=dialog.locator('.background-list');
+  assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Task status should fit beside a long command');
+  await dialog.screenshot({path:path.join(shots,'tasks.png')});
+  await dialog.getByRole('button',{name:'停止任务'}).click();
+  await dialog.getByText('已停止',{exact:true}).waitFor();
+  assert.equal(remoteExec('sh','-c','if kill -0 "$1" 2>/dev/null; then echo live; else echo stopped; fi','sh',pid),'stopped');
+  await close();await page.locator('[id="'+sshTab+'"]').click();
+  assert.equal(await editor.inputValue(),'echo remote-draft');
+  console.log('PASS: SSH and Mac background commands, PID and single launch across modules, retained outputs, exit codes 0/7, explicit stop and preserved draft');
+}

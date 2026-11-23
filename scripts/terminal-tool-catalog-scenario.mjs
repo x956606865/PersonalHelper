@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -60,7 +61,7 @@ export async function checkCatalog({page,app,pane,cwd,shots,localId,container,do
     for (const target of ['ssh','mac']) {
       if (target==='mac') await page.locator('#'+localId).click();
       const remotePane=target==='ssh'?await pane.getAttribute('data-session-id'):undefined;
-      await page.getByRole('button',{name:'Agent 工具'}).click();
+      await openTerminalTool(page,'Agent 工具');
       const drawer=page.getByRole('dialog',{name:'Agent 工具'});
       const jq=drawer.getByRole('region',{name:'jq',exact:true});
       if (remotePane) {
@@ -115,7 +116,7 @@ export async function checkAstFallback({page,pane,cwd,shots,docker,container}) {
   const exec=(...args)=>docker('exec','-u','tester',container,...args);
   exec('sh','-ec','! command -v cargo && ! command -v sudo && ! command -v ast-grep');
   const paneId=await pane.getAttribute('data-session-id');
-  await page.getByRole('button',{name:'Agent 工具'}).click();
+  await openTerminalTool(page,'Agent 工具');
   const drawer=page.getByRole('dialog',{name:'Agent 工具'});
   await drawer.locator('summary').click();
   const row=drawer.getByRole('region',{name:'ast-grep',exact:true});

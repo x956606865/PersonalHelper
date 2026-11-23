@@ -1,0 +1,82 @@
+import {useEffect,useRef,useState} from 'react';
+import {Dialog} from '../components/ui';
+import {Icon} from '../components/icon';
+import {api} from '../lib/bridge';
+import type {BackgroundTask,BackgroundSnapshot} from '../../contracts/terminal-background';
+
+const states:Record<BackgroundTask['status'],string>={running:'运行中',stopping:'正在停止',stopped:'已停止',succeeded:'成功',failed:'失败'};
+const failure=(error:unknown)=>String(error).replace(/^(?:Error: )?Error invoking remote method 'terminal:background-[^']+': (?:Error: )?/,'');
+export function TerminalBackground({pane,host,remoteDirectory,close}:{pane?:string;host?:string;remoteDirectory?:string;close:()=>void}) {
+  const client=api.terminal!;
+  const [cwd,setCwd]=useState<string>();
+  const [command,setCommand]=useState('');
+  const [selected,setSelected]=useState<string>();
+  const [data,setData]=useState<BackgroundSnapshot>({tasks:[]});
+  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[revision,setRevision]=useState(0);
+  const log=useRef<HTMLPreElement>(null),follow=useRef(true);
+  const task=data.tasks.find(t=>t.id===selected);
+  useEffect(()=>{
+    let active=true;
+    setCwd(undefined);
+    if(pane) {
+      const location=host ? Promise.resolve(remoteDirectory) : client.workingDirectory(pane);
+      location.then(dir=>{if(active)setCwd(dir);}).catch(e=>{if(active)setError(failure(e));});
+    }
+    return ()=>{active=false;};
+  },[pane,host,remoteDirectory,client]);
+  useEffect(()=>{
+    let active=true,timer:number;
+    async function read() {
+      try {
+        const next=await client.backgroundSnapshot(selected);
+        if(!active)return;
+        setData(next);
+        if(next.tasks.length && !next.tasks.some(t=>t.id===selected)) setSelected(next.tasks[0]!.id);
+        if(next.tasks.some(t=>t.status==='running'||t.status==='stopping')) timer=window.setTimeout(read,700);
+      } catch(e) {if(active)setError(failure(e));}
+      finally {if(active)setLoading(false);}
+    }
+    void read();
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[selected,revision,client]);
+  useEffect(()=>{if(log.current && follow.current) log.current.scrollTop=log.current.scrollHeight;},[data.log,selected]);
+  async function start() {
+    if(!pane||!cwd||!command.trim()||busy) return;
+    setBusy(true);setError('');
+    try {
+      const id=await client.startBackground(pane,cwd,command);
+      follow.current=true;setSelected(id);setCommand('');setRevision(n=>n+1);
+    } catch(e) {setError(failure(e));}
+    finally {setBusy(false);}
+  }
+  async function stop(id:string) {
+    setBusy(true);setError('');
+    try {await client.stopBackground(id);setRevision(n=>n+1);}
+    catch(e) {setError(failure(e));}
+    finally {setBusy(false);}
+  }
+  return <Dialog wide title="后台任务中心" closeLabel="关闭" onClose={close}>
+    <div className="terminal-background">
+      {pane && <form onSubmit={e=>{e.preventDefault();void start();}}>
+        <div className="background-source"><Icon name="terminal" size={14}/><strong>{host||'本机 Mac'}</strong><code>{cwd||'正在获取工作目录…'}</code></div>
+        <textarea className="textarea" aria-label="后台命令" placeholder="输入要在后台运行的命令…" value={command} onChange={e=>setCommand(e.target.value)}/>
+        <button className="btn btn-primary btn-sm" disabled={!cwd||!command.trim()||busy}>在后台运行</button>
+      </form>}
+      {error && <p className="docker-error" role="alert">{error}</p>}
+      {data.tasks.length>0 ? <div className="background-list" aria-label="后台任务列表">{data.tasks.map(t=>
+        <button type="button" key={t.id} aria-pressed={t.id===selected} onClick={()=>{follow.current=true;setSelected(t.id);}}>
+          <span><code>{t.command}</code><small>{t.host} · {new Date(t.started).toLocaleTimeString()}</small></span>
+          <span className="background-state" data-running={t.status==='running'}>{states[t.status]}</span>
+        </button>)}</div> : <p className="muted">{loading?'正在读取…':'当前窗口还没有后台任务。'}</p>}
+      {task && <section className="background-detail">
+        <header><strong>任务输出</strong>{task.code!==undefined && <span>退出码 {task.code}</span>}
+          {(task.status==='running'||task.status==='stopping') && <button className="btn btn-secondary btn-sm" disabled={busy||task.status==='stopping'}
+            onClick={()=>void stop(task.id)}>停止任务</button>}</header>
+        <small>{task.host} · {task.cwd}</small>
+        {data.log?.id===selected && data.log?.truncated && <small>仅显示最近 65,536 个字符</small>}
+        <pre ref={log} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<12;}}>{data.log?.id===task.id && data.log.output || '暂无输出'}</pre>
+      </section>}
+    </div>
+  </Dialog>;
+}

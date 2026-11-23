@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -34,7 +35,7 @@ try {
   await editor.fill('cd '+cwd);await editor.press('Enter');
   await page.getByRole('group',{name:'cd '+cwd,exact:true}).getByLabel('退出 0').waitFor();
   await editor.fill('echo original-draft');
-  await button('容器工作区').click();
+  await openTerminalTool(page,'容器工作区');
   const panel=page.getByRole('dialog',{name:'容器工作区'});
   await panel.getByText('workbench-test',{exact:true}).waitFor();
   await button('Compose',panel).click();

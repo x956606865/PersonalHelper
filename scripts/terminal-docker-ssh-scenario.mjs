@@ -1,9 +1,10 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export async function checkRemoteDocker({page,editor,put,remoteExec,shots}) {
   const button=name=>page.getByRole('button',{name,exact:true});
-  await editor.fill('echo remote-draft');await button('容器工作区').click();
+  await editor.fill('echo remote-draft');await openTerminalTool(page,'容器工作区');
   const panel=page.getByRole('dialog',{name:'容器工作区'});
   await panel.getByText(/没有安装 Docker CLI/).waitFor();
   assert.equal(await panel.getByRole('article').count(),0);

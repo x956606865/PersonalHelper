@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -37,11 +38,11 @@ try {
   await countReads(app);
   const openModule=name=>page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name,exact:true}).click();
   await openModule('终端');
-  const box=page.getByRole('region',{name:'系统性能'}), toggle=page.getByRole('button',{name:'系统性能'});
+  const box=page.getByRole('region',{name:'系统性能'}), toggle=()=>openTerminalTool(page,'系统性能');
   const draft=page.getByRole('textbox',{name:'命令编辑器'}).first();
   await draft.fill('git status --');
   assert.deepEqual(await reads(app),[]);
-  await toggle.click();
+  await toggle();
   const interval=page.getByLabel('性能刷新间隔');
   assert.equal(await interval.inputValue(),'5');
   await interval.selectOption('2');
@@ -62,9 +63,9 @@ try {
   await openModule('今日');await delay(200);
   const afterSwitch=await reads(app);await delay(2300);assert.deepEqual(await reads(app),afterSwitch);
   await openModule('终端');await box.waitFor();await delay(200);
-  await toggle.click();const afterClose=await reads(app);await delay(2300);
+  await toggle();const afterClose=await reads(app);await delay(2300);
   assert.deepEqual(await reads(app),afterClose);
-  await toggle.click();assert.equal(await interval.inputValue(),'2');
+  await toggle();assert.equal(await interval.inputValue(),'2');
   console.log(JSON.stringify({sample,netstatWallMs:afterClose,hiddenReads:0,closedReads:0}));
 } finally {
   const closed=app.close();await page.getByRole('button',{name:'停止并退出'}).click({timeout:3000}).catch(()=>{});await closed;

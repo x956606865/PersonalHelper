@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -15,7 +16,7 @@ export async function checkToolDrawer({page,editor,shots,host,password}) {
   const draft=host?'printf REMOTE_DRAFT':'printf LOCAL_DRAFT';
   await editor.fill(draft);
   await editor.press('ArrowLeft');
-  await page.getByRole('button',{name:'Agent 工具'}).click();
+  await openTerminalTool(page,'Agent 工具');
   const drawer=page.getByRole('dialog',{name:'Agent 工具'});
   const rg=drawer.getByRole('region',{name:'rg',exact:true});
   await rg.waitFor();

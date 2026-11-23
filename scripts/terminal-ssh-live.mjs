@@ -1,3 +1,4 @@
+import {openTerminalTool} from './terminal-tool-picker.mjs';
 import { _electron } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -13,6 +14,9 @@ assert.equal(base.hostname,'127.0.0.1');
 const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
 const repair = process.argv.includes('--repair');
+const backgroundTasks=process.argv.includes('--background-tasks');
+const toolbar=process.argv.includes('--toolbar');
+const tunnels=process.argv.includes('--tunnels');
 const dockerWorkspace=process.argv.includes('--container-workspace');
 const ruleSources=process.argv.includes('--rule-sources');
 const drafting=process.argv.includes('--draft');
@@ -31,7 +35,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',dockerWorkspace ? 'container-workspace' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-workspace' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -42,7 +46,8 @@ async function accept() {
   await writeFile(path.join(cwd,'src/app.c'),'// '+local+'\nint main(void) { return 0; }\n');
   await writeFile(path.join(cwd,'only-local.txt'),'local');
   execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',path.join(root,'key')]);
-  container=docker('run','--rm','-d','-p','127.0.0.1::22',(drafting || interactive || developmentTools || hostObservation) ? 'reipanel-ssh-draft-smoke:local' : 'reipanel-ssh-smoke:local');
+  container=docker('run','--rm','-d','-p','127.0.0.1::22',(drafting || interactive || developmentTools || hostObservation) ? 'reipanel-ssh-draft-smoke:local' : 'reipanel-ssh-smoke:local',
+    ...(tunnels ? ['sh','-ec','ssh-keygen -A && exec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no -o AllowTcpForwarding=local -o PermitOpen=127.0.0.1:22'] : []));
   const port=Number(docker('port',container,'22/tcp').split(':').at(-1));
   const put=(file,contents) => execFileSync('docker',['exec','-i',container,'sh','-c','cat > "$1"','--',file],{input:contents});
   const hostKey=docker('exec',container,'sh','-ec','for i in $(seq 1 50); do test -s /etc/ssh/ssh_host_ed25519_key.pub && break; sleep 0.1; done; cat /etc/ssh/ssh_host_ed25519_key.pub');
@@ -75,8 +80,9 @@ async function accept() {
     docker('exec',container,'chown','-R','tester:tester',cwd);
   }
   docker('exec',container,'chmod','700','/home/tester/.ssh');
-  app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
+  const launch=()=>_electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:ruleSources || drafting ? localGlobal : root,PI_CODING_AGENT_DIR:ruleSources || drafting ? localGlobal : root}});
+  app=await launch();
   page=await app.firstWindow(); page.setDefaultTimeout(18000); await page.emulateMedia({reducedMotion:'reduce'});
   await app.evaluate(({net})=>{
     const fetch=net.fetch.bind(net); globalThis.sshRequests=[];
@@ -101,28 +107,39 @@ async function accept() {
   if (toolDrawer) await checkToolDrawer({page,editor,shots});
   const localTab=page.getByRole('tab',{selected:true}); const localId=await localTab.getAttribute('id');
   if (ruleSources) {
-    const sshButton=button('SSH 主机');
-    const geometry=await sshButton.evaluate(el=>{
-      const icon=el.querySelector('svg').getBoundingClientRect();
-      const range=document.createRange(); range.selectNodeContents(el.lastChild);
-      const label=range.getBoundingClientRect();
-      const neighbour=el.nextElementSibling.querySelector('svg').getBoundingClientRect();
-      return {gap:label.left-icon.right,centerOffset:Math.abs((label.top+label.height/2)-(icon.top+icon.height/2)),nextOffset:Math.abs(icon.top-neighbour.top)};
-    });
-    assert.ok(geometry.gap>0 && geometry.centerOffset<=2 && geometry.nextOffset<=1,JSON.stringify(geometry));
+    await button('终端工具').click();
+    const picker=page.getByRole('dialog',{name:'终端工具'});
+    await picker.getByRole('button',{name:'固定SSH 主机',exact:true}).click();
+    await page.keyboard.press('Escape');
     await page.locator('.terminal-tools').screenshot({path:path.join(shots,'toolbar.png')});
   }
-  await button('SSH 主机').click(); await button('新增连接').click();
+  await openTerminalTool(page,'SSH 主机'); await button('新增连接').click();
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!dockerWorkspace && !repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent && !interactive && !developmentTools && !hostObservation && !historyLive) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!toolbar && !backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations && !paneAgent && !interactive && !developmentTools && !hostObservation && !historyLive) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (toolbar) {
+    const {checkToolbar,checkReopenedToolbar}=await import('./terminal-toolbar-scenario.mjs');
+    await checkToolbar({app,page,editor,shots,localId});
+    const closing=app.close();await button('停止并退出').click();await closing;
+    app=await launch();page=await app.firstWindow();await button('终端').click();
+    await checkReopenedToolbar(page);
+    return;
+  }
+  if (backgroundTasks) {
+    await (await import('./terminal-background-scenario.mjs')).checkBackground({page,editor,shots,localId,remoteExec,cwd});
+    return;
+  }
+  if (tunnels) {
+    await (await import('./terminal-tunnels-scenario.mjs')).checkTunnels({page,editor,shots});
+    return;
+  }
   if (dockerWorkspace) {
     await (await import('./terminal-docker-ssh-scenario.mjs')).checkRemoteDocker({page,editor,put,remoteExec,shots});
     return;
@@ -195,7 +212,7 @@ async function accept() {
     const section=page.getByRole('region',{name:'系统性能'});
     const remoteId=await pane.getAttribute('id');
     await editor.fill('git diff --');
-    await button('系统性能').click();await section.getByText(target,{exact:true}).waitFor();
+    await openTerminalTool(page,'系统性能');await section.getByText(target,{exact:true}).waitFor();
     await section.getByLabel('性能刷新间隔').selectOption('2');
     await section.getByText(/KiB\/s|MiB\/s|\bB\/s/).first().waitFor();
     const sample=await page.evaluate(p=>window.reiPanel.terminal.performanceSample(2,p),remoteId.slice(5));
@@ -212,8 +229,8 @@ async function accept() {
     await page.getByRole('tab',{name:new RegExp('fixture')}).click();
     assert.equal(await editor.inputValue(),'git diff --');
     await section.getByText(target,{exact:true}).waitFor();
-    await button('系统性能').click();
-    await button('SSH 主机').click();await button('连接 '+target).click();
+    await openTerminalTool(page,'系统性能');
+    await openTerminalTool(page,'SSH 主机');await button('连接 '+target).click();
     await run('pwd',0);
     const secondId=(await pane.getAttribute('id')).slice(5);
     assert.notEqual(secondId,remoteId.slice(5));
@@ -270,7 +287,7 @@ async function accept() {
   await editor.press('Control+r');
   await pane.getByRole('textbox',{name:'搜索命令历史'}).fill('REMOTE_HISTORY_'+tag);
   await pane.getByRole('option',{name:new RegExp('REMOTE_HISTORY_'+tag)}).waitFor();
-  if (!dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
+  if (!backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await run(build,1); await run('cd /tmp',0);
   const remoteTab=page.getByRole('tab',{selected:true}), remoteId=await remoteTab.getAttribute('id');
@@ -291,7 +308,7 @@ async function accept() {
   await trust.waitFor(); assert.ok((await trust.innerText()).includes('tester@fixture:'+port+' · '+cwd));
   assert.equal(await app.evaluate(()=>globalThis.sshRequests.length),0);
   await trust.locator('summary').click();
-  if (!dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  if (!backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
   if (ruleSources) {
     const shown=await trust.innerText();
     assert.ok(shown.includes('我的 Mac · '+localGlobal+'/AGENTS.md') && shown.includes('远端 · '+cwd+'/AGENTS.md'));
@@ -309,8 +326,8 @@ async function accept() {
   assert.ok(JSON.stringify(messages).includes('SSH_RULE_'+tag));
   assert.ok(!JSON.stringify(requests).includes(local) && !JSON.stringify(requests).includes(draft));
   assert.match(answer,/src\/app\.c/); assert.match(answer,/MISSING_SSH_PORT/); assert.match(answer,/[:：]3|第\s*3\s*行/); assert.match(answer,/未[被曾]?声明|未定义|没有.*声明|未.*定义|undeclared/i);
-  if (!dockerWorkspace && !repair && !ruleSources) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
-  if (!dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  if (!backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
+  if (!backgroundTasks && !tunnels && !dockerWorkspace && !repair && !ruleSources) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
   let ruleEvidence;
   if (ruleSources) {
     function markers(body) {

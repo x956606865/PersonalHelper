@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
+import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import { PaneDocker } from './terminal-docker';
 import type { DockerRequest } from '../contracts/terminal-docker';
 import {localPaneProcesses} from './terminal-pane-processes';
@@ -57,6 +60,7 @@ function validateSize(cols: number, rows: number): void {
 }
 
 interface Session {
+  background?:boolean;
   docker?:PaneDocker;
   remote?: SshConnection;
   performance?: { endpoint: string; sampler: PerformanceSampler; processes:ProcessSampler };
@@ -69,6 +73,7 @@ interface Session {
 
 export class TerminalHost {
   private readonly sessions = new Map<string, Session>();
+  private readonly backgroundTasks=new Map<string,{owner:number;task:BackgroundTask;output:string;truncated:boolean}>();
   private quitting = false;
   private readonly macPerformance=new PerformanceSampler();
   private readonly macProcesses=new ProcessSampler();
@@ -139,6 +144,49 @@ export class TerminalHost {
     return session.performance.sampler.sample(seconds,()=>remote.systemReading());
   }
 
+  backgroundSnapshot(owner:number,id?:string):BackgroundSnapshot {
+    const entries=[...this.backgroundTasks.values()].filter(entry=>entry.owner===owner);
+    const entry=id && this.backgroundTasks.get(id);
+    return {tasks:entries.map(e=>e.task).reverse(),log:entry && entry.owner===owner
+      ? {id:entry.task.id,output:stripVTControlCharacters(entry.output).replaceAll('\r\n','\n'),truncated:entry.truncated} : undefined};
+  }
+
+  async startBackground(owner:number,pane:string,cwd:string,command:string) {
+    const source=this.owned(owner,pane), remote=source.remote;
+    if(typeof command!=='string' || !command.trim() || command.includes('\0') || command.length>65536) throw new Error('后台命令无效。');
+    if(typeof cwd!=='string' || !isAbsolute(cwd) || cwd.includes('\0')) throw new Error('工作目录无效。');
+    const shell=userInfo().shell || '/bin/sh';
+    const env=terminalEnvironment(remote ? process.env : await localToolEnvironment(),shell);
+    if(this.owned(owner,pane)!==source || source.stopping) throw new Error('来源窗格已关闭。');
+    const id=randomUUID();
+    this.validateNew(id,100,30);
+    const pty=require('node-pty') as typeof import('node-pty');
+    const args=remote ? remote.transferArgs('cd "$1" && exec "${SHELL:-/bin/sh}" -lc "$2"',[cwd,command],true) : ['-lc',command];
+    const child=pty.spawn(remote ? '/usr/bin/ssh' : shell,args,{env,cwd:remote ? homedir() : cwd,cols:100,rows:30,name:'xterm-256color'});
+    const task:BackgroundTask={id,command,host:remote?.label ?? '本机 Mac',cwd,started:Date.now(),status:'running'};
+    const entry={owner,task,output:'',truncated:false};
+    this.backgroundTasks.set(id,entry);
+    const session=this.track(owner,id,child,undefined,data=>{
+      entry.output+=data;
+      if(entry.output.length>65536) {entry.output=entry.output.slice(-65536);entry.truncated=true;}
+    });
+    session.background=true;
+    void session.exited.then(({code,closed})=>{
+      task.code=code;
+      task.status=closed ? 'stopped' : code===0 ? 'succeeded' : 'failed';
+      const finished=[...this.backgroundTasks.values()].filter(e=>e.owner===owner && e.task.code!==undefined);
+      for(const old of finished.slice(0,Math.max(0,finished.length-50))) this.backgroundTasks.delete(old.task.id);
+    });
+    return id;
+  }
+
+  async stopBackground(owner:number,id:string) {
+    const entry=this.backgroundTasks.get(id);
+    if(!entry || entry.owner!==owner) throw new Error('找不到此窗口的任务。');
+    const session=this.sessions.get(id);
+    if(session) {entry.task.status='stopping';await this.stop(session);}
+  }
+
   async openDocker(owner:number,pane:string,cwd?:string,context?:string) {
     const session=this.owned(owner,pane);
     const docker=new PaneDocker(session.remote,session.remote ? cwd : this.workingDirectory(owner,pane));
@@ -207,12 +255,12 @@ export class TerminalHost {
     return {exited:session.exited.finally(() => signal.removeEventListener('abort',stop))};
   }
 
-  private track(owner:number,id:string,terminal:TerminalProcess,onExit?:()=>void):Session {
+  private track(owner:number,id:string,terminal:TerminalProcess,onExit?:()=>void,onData?:(data:string)=>void):Session {
     let resolveExit!: (result:PaneCommandExit) => void;
     const exited = new Promise<PaneCommandExit>(resolve => { resolveExit = resolve; });
     const session:Session = {owner,process:terminal,exited,interruptKey:false};
     this.sessions.set(id,session);
-    const output = terminal.onData(data => this.send(owner, { id, type: 'data', data }));
+    const output = terminal.onData(onData ?? (data => this.send(owner, { id, type: 'data', data })));
     const exit = terminal.onExit(({ exitCode, signal }) => {
       onExit?.();
       this.sessions.delete(id);
@@ -270,13 +318,19 @@ export class TerminalHost {
 
   async stopAll(owner?: number): Promise<void> {
     await Promise.all([...this.sessions.values()].filter(s => owner === undefined || s.owner === owner).map(s => this.stop(s)));
+    for (const [id,entry] of this.backgroundTasks) {
+      if(owner===undefined || entry.owner===owner) this.backgroundTasks.delete(id);
+    }
   }
 
   private stop(session: Session): Promise<void> {
     if (!session.stopping) {
-      session.process.kill('SIGHUP');
+      // Deliver Ctrl+C to the foreground process group, including across an SSH PTY.
+      const hangup=session.background ? setTimeout(()=>session.process.kill('SIGHUP'),800) : undefined;
+      if(session.background) session.process.write('\x03');
+      else session.process.kill('SIGHUP');
       const timer = setTimeout(() => session.process.kill('SIGKILL'), 1500);
-      session.stopping = session.exited.then(() => clearTimeout(timer));
+      session.stopping = session.exited.then(() => {clearTimeout(timer);clearTimeout(hangup);});
     }
     return session.stopping;
   }

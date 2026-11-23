@@ -29,6 +29,10 @@ export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?
 export interface TerminalClient {
   onReadHistory(pane:string,read:(cwd:string,q:import('./runtime-history').HistoryQuery)=>import('./runtime-history').HistoryRow[]):()=>void;
   onReadJobs(pane:string, read:()=>Promise<string | null>):()=>void;
+  backgroundSnapshot(id?:string):Promise<import('./terminal-background').BackgroundSnapshot>;
+  startBackground(pane:string,cwd:string,command:string):Promise<string>;
+  stopBackground(id:string):Promise<void>;
+  sshTunnels(pane:string,request:import('./ssh-tunnel').TunnelRequest):Promise<import('./ssh-tunnel').SshTunnel[]>;
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
   chooseUploadFiles():Promise<string[]>;
   uploadFile(pane:string,cwd:string,file:string):Promise<void>;

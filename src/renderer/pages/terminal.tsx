@@ -1,3 +1,6 @@
+import { TerminalToolPicker, type TerminalTool } from './terminal-tool-picker';
+import { TerminalBackground } from './terminal-background';
+import { TerminalTunnels } from './terminal-tunnels';
 import { TerminalDocker } from './terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPerformance} from './terminal-performance';
@@ -110,6 +113,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
+  const [backgroundOpen,setBackgroundOpen]=useState(false);
+  const [tunnelPane,setTunnelPane]=useState<{id:string;host:string}>();
   const [dockerPane,setDockerPane]=useState<{id:string;host:string;cwd?:string;context?:string}>();
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string}>();
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
@@ -141,7 +146,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -345,6 +350,23 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   });
+  const terminalTools:TerminalTool[]=[{id:'ssh',name:'SSH 主机',icon:'server',open:()=>setSshList(true)}];
+  if(focusedPane?.ssh) {
+    const {id,state,remoteDirectory}=focusedPane, host=sshLabel(focusedPane.ssh);
+    terminalTools.push(
+      {id:'tunnels',name:'SSH 隧道',icon:'link',disabled:state!=='running',open:()=>setTunnelPane({id,host})},
+      {id:'files',name:'SSH 文件传输',icon:'folder',disabled:state!=='running'||!remoteDirectory,
+        title:remoteDirectory ? undefined : '等待远端报告当前目录',open:()=>{if(remoteDirectory)setTransferTarget({pane:id,host,cwd:remoteDirectory,paths:[]});}},
+    );
+  }
+  terminalTools.push(
+    {id:'tasks',name:'后台任务中心',icon:'listChecks',open:()=>setBackgroundOpen(true)},
+    {id:'docker',name:'容器工作区',icon:'box',disabled:!directorySource,
+      open:()=>{if(focusedPane)setDockerPane({id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext});}},
+    {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
+      open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
+    {id:'performance',name:'系统性能',icon:'activity',pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
+  );
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
     <div className="terminal-bar">
       <div className="terminal-tablist" role="tablist" aria-label="终端标签">
@@ -396,17 +418,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </label>
       </div>
       {sshList && <SshHostsDialog close={()=>setSshList(false)} connect={connectSsh}/>}
-      <div className="terminal-tools">
-        <button className="terminal-icon terminal-labeled" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
-        <button className="terminal-icon terminal-labeled" aria-label="容器工作区" title="容器工作区" disabled={focusedPane?.state!=='running'}
-          onClick={()=>{if(focusedPane)setDockerPane({id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext});}}><Icon name="box"/>容器</button>
-        <button className="terminal-icon terminal-labeled" aria-label="Agent 工具" title="Agent 工具" disabled={focusedPane?.state!=='running'}
-          onClick={()=>{if(focusedPane) setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}}><Icon name="wrench"/>工具</button>
-        {focusedPane?.ssh && <button className="terminal-icon" aria-label="SSH 文件传输" title={focusedPane.remoteDirectory?'SSH 文件传输':'等待远端报告当前目录'}
-          disabled={focusedPane.state!=='running' || !focusedPane.remoteDirectory} onClick={()=>setTransferTarget({pane:focusedPane.id,
-            host:sshLabel(focusedPane.ssh!),cwd:focusedPane.remoteDirectory!,paths:[]})}><Icon name="folder"/></button>}
-        <button className="terminal-icon terminal-labeled" aria-label="系统性能" title="系统性能" aria-pressed={performanceOpen}
-          onMouseDown={e=>e.preventDefault()} onClick={()=>setPerformanceOpen(value=>!value)}><Icon name="activity"/>性能</button>
+      <div className="terminal-tools" role="group" aria-label="终端工具栏">
+        {visible && <TerminalToolPicker tools={terminalTools}/>}
+        <span className="terminal-tools-divider" aria-hidden="true"/>
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
@@ -469,6 +483,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
+    {visible && backgroundOpen && <TerminalBackground pane={directorySource} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
+      remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
+    {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} close={()=>setTunnelPane(undefined)}/>}
     {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}/>}
     {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={

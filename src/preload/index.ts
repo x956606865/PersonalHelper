@@ -118,6 +118,10 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
     jobReaders.set(pane,read);
     return () => { jobReaders.delete(pane); };
   },
+  backgroundSnapshot:id=>ipcRenderer.invoke('terminal:background-list',id),
+  startBackground:(pane,cwd,command)=>ipcRenderer.invoke('terminal:background-start',pane,cwd,command),
+  stopBackground:id=>ipcRenderer.invoke('terminal:background-stop',id),
+  sshTunnels:(pane,request)=>ipcRenderer.invoke('terminal:ssh-tunnels',pane,request),
   listRemoteFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-files',pane,cwd),
   chooseUploadFiles:()=>ipcRenderer.invoke('terminal:upload-choose'),
   uploadFile:(pane,cwd,file)=>ipcRenderer.invoke('terminal:upload',pane,cwd,file),
