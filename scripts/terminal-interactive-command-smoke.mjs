@@ -94,9 +94,10 @@ try {
     await page.keyboard.press('ArrowDown');
     await row(/❯\s*TypeScript/).waitFor();
     await page.keyboard.press('Enter');
-    await row('项目名称').waitFor();
+    const nameField=pane.getByRole('textbox',{name:'项目名称：'});
+    await nameField.waitFor();
     await page.keyboard.type(index ? 'aborted-app' : name);
-    await row(index ? 'aborted-app' : name).waitFor();
+    assert.equal(await nameField.inputValue(),index ? 'aborted-app' : name);
     if (!index) await page.screenshot({path:path.join(output,'wizard.png')});
     assert.equal(outcomes.length,index);
     await page.keyboard.press(index ? 'Control+c' : 'Enter');

@@ -855,3 +855,11 @@ macOS arm64 打包版使用隔离配置。Mac 窗格检测到 rg 和 Git。临�
 Debian bookworm-slim 实测中，jq 可以走 apt，ast-grep 在索引中没有候选包。抽屉为 Linux x86_64 和 ARM64 提供官方预编译包作为后备。工作台在 Mac 端下载并核对固定版本的 SHA-256，经现有 SSH 连接写入当前用户的 `~/.local/bin/ast-grep`，然后重新检测绝对路径。macOS 的 Intel 和 Apple Silicon 也有对应的后备包。
 
 打包版使用没有 sudo、Cargo 和 ast-grep 的 Alpine ARM64 SSH 用户。点击安装后检测到 0.51.3，从该路径运行结构搜索，正确匹配远端 `src/app.c` 第 3 行的 return 语句。复测入口是 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --ast-fallback`。[安装前](assets/macos-terminal/ast-grep-install/before.png) · [安装后](assets/macos-terminal/ast-grep-install/installed.png)
+
+### 交互式脚本的底部输入控件
+
+普通终端根据当前命令的屏幕提示展示编号菜单、带标记的方向键菜单、是/否选择和单行文本框。多选支持方向键移动、空格勾选、鼠标点选，回车确认。遇到明确标注分隔方式的编号多选时，提交脚本所需的编号串。密码提示、全屏程序和未识别的格式保留原生输入，Esc 也可以将当前命令切回原生输入。
+
+macOS 打包版运行真实 sh 脚本，从第一道题到提交中文项目名全程使用键盘，逐题核对实际焦点。方向键选 TypeScript，空格勾选 ESLint 和 Tests，再移到未勾选的 Docs 后回车，脚本收到 2 和 1,2。「是／否」用左右键和 Y/N 切换，回车后脚本收到 n。第二次用鼠标选 Python、勾选 Docs，Tab 移到确认按钮后按上键返回 Tests，空格勾选，点击确认及「是」，脚本收到 3、2,3 和 y。另用读取原始按键的 Node 向导核对鼠标和键盘选中了 Docs、Tests；连续两次同名输入提示分别收到 first、second。SSH 复测中，远端脚本收到 2、y 和「远端应用」，模型请求次数为零。
+
+复测入口为 `node scripts/terminal-program-input-smoke.mjs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --program-input`。[多选](assets/macos-terminal/program-input/multiple.png) · [是或否](assets/macos-terminal/program-input/confirm.png) · [文本输入](assets/macos-terminal/program-input/text.png) · [SSH 窗格](assets/macos-terminal/program-input/ssh.png)

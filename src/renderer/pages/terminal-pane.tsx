@@ -9,6 +9,7 @@ import { diagnosticLinks } from './terminal-diagnostic-links';
 import { CommandBlocks } from './terminal-blocks';
 import { quoteShellArgument } from './terminal-shell-argument';
 import type { SavedCommand } from './terminal-saved-commands';
+import { TerminalProgramInput } from './terminal-program-input';
 import { TerminalCommandEditor } from './terminal-command-editor';
 import type { TerminalAiTarget } from './terminal-block-question';
 import type { ChatSelection } from '../chat/conversation';
@@ -82,8 +83,14 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     field.setSelectionRange(draft.start, draft.end, draft.direction);
     contextDraft.current = undefined;
   }, [docked]);
-  const focusEntry = () => { if (editor.current) editor.current.focus(); else emulator.current?.focus(); };
+  const programPanel=useRef<HTMLDivElement>(null);
+  const focusEntry = () => {
+    const field=editor.current ?? programPanel.current?.querySelector<HTMLElement>('[data-prompt-entry]');
+    if (field) field.focus(); else emulator.current?.focus();
+  };
   const items = blocks.current?.items ?? [];
+  const lastBlock=items.at(-1);
+  const runningBlock=lastBlock?.status===undefined ? lastBlock : undefined;
   const block = items.find(item => item.id === scope);
   const scoped = !searching && !!block && !alternate;
   const hits = useMemo(() => scoped && block ? blocks.current!.matches(block, blockQuery) : [],
@@ -422,6 +429,12 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       }}>
       <div className="terminal-emulator" ref={host} />
     </TerminalBlockSurface>
+    {emulator.current && pane.state==='running' && !alternate && !searching && !scoped && (approvalTicket || runningBlock) &&
+      <TerminalProgramInput key={approvalTicket ?? runningBlock!.id} term={emulator.current} panel={programPanel}
+        focused={active && focused && focusAllowed} start={()=>{
+          if (approvalTicket) return 0;
+          if (runningBlock && runningBlock.status===undefined && blocks.current?.items.at(-1)===runningBlock) return Math.max(0,runningBlock.header.line+1);
+        }}/>}
     {searching && <div className="terminal-search" role="search" onKeyDown={event => {
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); endSearch(); }
     }}>

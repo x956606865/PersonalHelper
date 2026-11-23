@@ -199,8 +199,8 @@ try {
         await row('选择模板').waitFor();
         await pane.locator('textarea[aria-label="终端输入"]:focus').waitFor();
         await page.keyboard.press('ArrowDown'); await row(/❯\s*TypeScript/).waitFor();
-        await page.keyboard.press('Enter'); await row('项目名称').waitFor();
-        await page.keyboard.type(project); await row(project).waitFor();
+        await page.keyboard.press('Enter'); const nameField=page.getByRole('textbox',{name:'项目名称：'}); await nameField.waitFor();
+        await page.keyboard.type(project); assert.equal(await nameField.inputValue(),project);
         await screenshot('keyboard'); await page.keyboard.press('Enter');
         await origin.getByRole('button',{name:/Agent 已完成|待确认|待回复/}).click({timeout:300000});
         report.manifest = JSON.parse(await readFile(path.join(repo,project,'package.json'),'utf8'));

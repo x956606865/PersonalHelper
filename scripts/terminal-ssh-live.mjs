@@ -17,9 +17,10 @@ const ruleSources=process.argv.includes('--rule-sources');
 const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
 const catalog=process.argv.includes('--catalog');
+const programInput=process.argv.includes('--program-input');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -104,13 +105,28 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (programInput) {
+    put(cwd+'/select.sh', "printf '1) Web\\n2) Admin\\n请选择应用：'; read -r app\nprintf '继续？ [y/N] '; read -r agree\nprintf '项目名称：'; read -r name\nprintf '%s\\n' \"$app\" \"$agree\" \"$name\" > /home/tester/answers\n");
+    await editor.fill('sh select.sh');await editor.press('Enter');
+    const panel=pane.getByRole('group',{name:'交互式输入',exact:true});
+    await panel.getByRole('option',{name:'Admin'}).click();
+    await panel.getByRole('option',{name:'是',exact:true}).click();
+    const name=panel.getByRole('textbox',{name:'项目名称：'});
+    await name.fill('远端应用');
+    await page.screenshot({path:path.join(shots,'ssh.png')});
+    await name.press('Enter');await editor.waitFor();
+    assert.equal(remoteExec('cat','/home/tester/answers'),'2\ny\n远端应用');
+    assert.equal(await app.evaluate(()=>globalThis.sshRequests.length),0);
+    console.log('SSH foreground script received the mouse selection, yes and edited name; zero model requests.');
+    return;
+  }
   if (astFallback) {
     await (await import('./terminal-tool-catalog-scenario.mjs')).checkAstFallback({page,pane,cwd,shots,docker,container});
     return;
