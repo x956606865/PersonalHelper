@@ -4,6 +4,8 @@ import {sshEndpoint} from '../../contracts/ssh';
 import {api} from '../lib/bridge';
 import {Notice} from '../components/ui';
 
+import {SavedSqlActions} from './database-saved-sql';
+
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
 const drafts=new Map<string,string>();
 
@@ -13,6 +15,8 @@ export function SqlEditor({session,profile}:{session:string;profile:DatabaseProf
   const [sql,setSql]=useState(()=>drafts.get(target)??''),[limit,setLimit]=useState<Limit>(100);
   const [result,setResult]=useState<Extract<DbReply,{kind:'sql'}>>(),[error,setError]=useState('');
   const [status,setStatus]=useState<'idle'|'running'|'stopping'|'cancelled'>('idle');
+  const editor=useRef<HTMLTextAreaElement>(null);
+  function updateDraft(value:string){setSql(value);drafts.set(target,value);}
   const current=useRef<string|undefined>(undefined);
   useEffect(()=>()=>{const run=current.current;current.current=undefined;
     if(run)void request({kind:'cancelSql',session,run}).catch(()=>{});
@@ -39,12 +43,15 @@ export function SqlEditor({session,profile}:{session:string;profile:DatabaseProf
   }
   const busy=status==='running' || status==='stopping';
   return <section className="db-sql" aria-label="只读 SQL 查询">
-    <textarea className="db-sql-input" aria-label="SQL 草稿" spellCheck={false} maxLength={262144}
-      placeholder="输入 SQL 查询…" value={sql} onChange={e=>{setSql(e.target.value);drafts.set(target,e.target.value);}}
+    <textarea ref={editor} className="db-sql-input" aria-label="SQL 草稿" spellCheck={false} maxLength={262144}
+      placeholder="输入 SQL 查询…" value={sql} onChange={e=>updateDraft(e.target.value)}
       onKeyDown={e=>{if((e.metaKey || e.ctrlKey) && e.key==='Enter' && !e.nativeEvent.isComposing){
         e.preventDefault();if(!e.repeat)void execute();
       }}}/>
-    <div className="db-sql-tools"><label>最多返回 <select className="input" value={limit} disabled={busy}
+    <div className="db-sql-tools"><SavedSqlActions target={target} location={profile.name+' · '+profile.database} sql={sql} fill={value=>{
+      updateDraft(value);
+      requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});
+    }}/><label>最多返回 <select className="input" value={limit} disabled={busy}
       onChange={e=>setLimit(Number(e.target.value) as Limit)}>{[50,100,500].map(n=><option key={n} value={n}>{n} 行</option>)}</select></label>
       {busy?<button className="btn btn-secondary btn-sm" disabled={status==='stopping'} onClick={()=>void cancel()}>取消查询</button>:
         <button className="btn btn-primary btn-sm" disabled={!sql.trim()} onClick={()=>void execute()}>执行 <kbd>⌘↵</kbd></button>}</div>

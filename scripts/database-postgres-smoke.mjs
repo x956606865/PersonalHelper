@@ -9,7 +9,8 @@ import {_electron} from 'playwright-core';
 const root=await mkdtemp('/private/tmp/rei-db-'),profile=path.join(root,'profile');
 const filterSort=process.argv.includes('--filter-sort');
 const sqlQueries=process.argv.includes('--sql');
-const shots=filterSort || sqlQueries ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const savedSql=process.argv.includes('--saved-sql');
+const shots=filterSort || sqlQueries || savedSql ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -62,6 +63,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
+  if(savedSql)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -74,10 +76,11 @@ try{
       from generate_series(1,200) i; grant select on ops.job_runs to browser;`);
   }
   const psql=(id,statement)=>docker('exec',id,'psql','-XAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1','-c',statement);
-  if(sqlQueries){
+  if(sqlQueries || savedSql){
     const {seed}=await import('./database-readonly-sql.mjs');
     seed(psql,local,'payments');seed(psql,remote,'worker');
   }
+  if(savedSql)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
   assert.equal(docker('port',remote),'');
   const jump=container('jump',['--network',network,'-p','127.0.0.1::22','reipanel-ssh-smoke:local','sh','-ec',
     'ssh-keygen -A && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=local -o PermitOpen=db-internal:5432']);
@@ -103,9 +106,11 @@ try{
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
   if(filterSort)await (await import('./database-table-filters.mjs')).verifyTableFilters(page);
   if(sqlQueries)await (await import('./database-readonly-sql.mjs')).verifySql(page,psql,local,remote);
+  if(savedSql)await (await import('./database-saved-sql.mjs')).saveRanking(page);
   const files=await readdir(path.join(profile,'database-connections'));assert.equal(files.length,2);
   for(const file of files)assert.ok(!(await readFile(path.join(profile,'database-connections',file),'utf8')).includes(password));
   await app.close();app=undefined;await launch();
+  if(savedSql)await (await import('./database-saved-sql.mjs')).verifyRanking(page,psql,local,remote);
   const switchTo=name=>page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name,exact:true}).click();
   await switchTo('本机开发库');await preview('本机开发库','LOCAL');
   await switchTo('远端预发布库');await preview('远端预发布库','REMOTE');

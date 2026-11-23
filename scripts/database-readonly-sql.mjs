@@ -13,7 +13,7 @@ export function seed(psql,id,leader){
     INSERT INTO ops.service_runs SELECT 'healthy','passed',now() FROM generate_series(1,20);
     GRANT SELECT,UPDATE ON ops.service_runs TO browser;`);
 }
-const ranking=`SELECT service, count(*) AS failures
+export const ranking=`SELECT service, count(*) AS failures
 FROM ops.service_runs
 WHERE status = 'failed' AND started_at >= now() - interval '1 hour'
 GROUP BY service

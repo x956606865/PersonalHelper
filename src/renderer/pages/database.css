@@ -66,3 +66,18 @@
 .db-sql-tools kbd {font:inherit;opacity:.8}
 .db-browser .db-sql-status {margin:12px 0 6px}
 .db-sql .db-scroll {min-height:0}
+.db-sql-tools {flex-wrap:wrap}
+.db-saved-actions {display:flex;align-items:center;gap:4px;margin-right:auto}
+.db-saved-form,.db-saved-form label {display:grid;gap:8px}
+.db-saved-form label {font-size:13px;font-weight:500}
+.db-saved-form pre {margin:4px 0 0;padding:10px 12px;max-height:25vh;overflow:auto;border-radius:6px;background:var(--muted);font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.db-saved-list {max-height:40vh;overflow:auto}
+.db-saved-list button {display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;text-align:left;background:transparent;color:var(--foreground);border:1px solid var(--border);border-radius:7px;cursor:pointer}
+.db-saved-list button+button {margin-top:6px}
+.db-saved-list button:hover,.db-saved-list button:focus-visible {background:var(--accent)}
+.db-saved-list button>span:first-child {min-width:0;flex:1}
+.db-saved-list strong,.db-saved-list code {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-saved-list strong {font:600 14px/1.5 var(--font-sans,inherit)}
+.db-saved-list code,.db-saved-fill,.db-saved-list p {font-size:12px;color:var(--muted-foreground)}
+.db-saved-list code {margin-top:3px;font-family:var(--font-mono)}
+.db-saved-fill {white-space:nowrap}

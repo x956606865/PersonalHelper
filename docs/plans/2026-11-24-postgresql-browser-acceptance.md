@@ -69,3 +69,18 @@ ORDER BY failures DESC, service;
 | 将上限改为 50，查询 200 行 | 显示「仅显示前 50 行」，结果为 1 至 50。空结果返回 0 行并保留列头。 |
 
 复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --sql`。[本机结果](assets/database-postgres/sql/local.png) · [SSH 结果](assets/database-postgres/sql/remote.png) · [只读事务拒绝写入](assets/database-postgres/sql/readonly.png)
+
+## 常用 SQL
+
+在 SQL 编辑器点击「存为常用 SQL」，输入名称后保存当前草稿。条目保存在本机的工作台配置中，按连接和库名归档。「常用 SQL」支持按名称或 SQL 原文搜索，点选后填回编辑器，保留换行和引号。
+
+在 macOS arm64 打包版、两个 Docker PostgreSQL 17 实例和 SSH 跳板上复测。两边的库名都是 `inventory`，分别使用 `pg_stat_statements` 统计测试账号执行失败排行查询的次数。
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 在远端保存「近一小时失败排行」，退出并重新打开工作台 | 本机同名库列表为空。远端按名称片段「失败排行」或 SQL 片段 `OPS.SERVICE_RUNS` 均能搜到，无关关键词返回空列表。 |
+| 填回 SQL，把一小时改成三小时 | 填回时与保存的多行原文完全相同。修改后、执行前，两边数据库的排行查询次数均为 0。 |
+| 在远端编辑器按一次 ⌘Enter | 本机累计 0 次，远端累计 1 次。三小时排行为 old-worker 20、worker 7、payments 1，包含了两小时前的 20 次失败。 |
+| 再次填入该常用 SQL | 仍是一小时的原文，两边执行次数仍为 0 和 1。 |
+
+复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --saved-sql`。[远端按 SQL 原文搜索](assets/database-postgres/saved-sql/search.png) · [修改为三小时后的执行结果](assets/database-postgres/saved-sql/three-hours.png)
