@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AiAction, ApprovalDecision, ToolApproval, OperationStep, RunningCommand } from '../../contracts/ai';
 import { api } from '../lib/bridge';
 
-type GenerationAction = Extract<AiAction, {kind:'generateSample' | 'draftCommand' | 'repairBlock' | 'askBlock' | 'askDockerLog'}>;
+type GenerationAction = Extract<AiAction, {kind:'generateSample' | 'draftCommand' | 'repairBlock' | 'askBlock' | 'askDockerLog' | 'askPm2Log'}>;
 type WithoutId<T> = T extends GenerationAction ? Omit<T, 'requestId'> : never;
 export type ChatRequest = WithoutId<GenerationAction>;
 

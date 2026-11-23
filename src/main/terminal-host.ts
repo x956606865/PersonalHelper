@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
-import {readPm2} from './terminal-pm2';
+import {PanePm2} from './terminal-pm2';
 import {parseSoftware,softwareProbe,softwarePath} from './terminal-software';
 import {promisify} from 'node:util';
 import {execFile} from 'node:child_process';
@@ -73,6 +73,7 @@ function integrationHook() {
 interface Session {
   background?:boolean;
   docker?:PaneDocker;
+  pm2?:PanePm2;
   containerShell?:{target:PaneDocker;id:string};
   agentTarget?: RemoteShell;
   remote?: SshConnection;
@@ -237,9 +238,9 @@ export class TerminalHost {
     session.agentTarget=connection;
   }
 
-  readPm2(owner:number,pane:string,home?:string,id?:number) {
+  pm2(owner:number,pane:string) {
     const source=this.owned(owner,pane);
-    return readPm2(source.agentTarget,home,id);
+    return source.pm2 ??= new PanePm2(source.agentTarget);
   }
   async agentTools(owner:number,pane:string,cwd?:string) {
     const session=this.owned(owner,pane);

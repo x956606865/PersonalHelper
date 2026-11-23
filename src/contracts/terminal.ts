@@ -40,7 +40,7 @@ export interface TerminalClient {
   downloadFile(pane:string,cwd:string,name:string):Promise<boolean>;
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
-  readPm2(pane:string,home:string|undefined,id:number|undefined):Promise<import('./terminal-pm2').Pm2View>;
+  pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
   openDocker(pane:string,cwd?:string,context?:string):Promise<import('./terminal-docker').DockerTarget>;
   dockerRequest(pane:string,token:string,request:import('./terminal-docker').DockerRequest):Promise<import('./terminal-docker').DockerView|null>;
   dockerShell(pane:string,token:string,container:string,id:string,cols:number,rows:number,cwd:string|undefined):Promise<void>;

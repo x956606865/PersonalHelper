@@ -1065,3 +1065,19 @@ SSH 路径用真实 SSH 连接和远端 Docker CLI 替身验证。前台 Shell �
 打包版使用隔离的 Mac 用户配置和 Docker 中的真实 SSH 主机。两边均从软件列表安装 PM2 7.1.2，读取未启动的面板后核对没有创建守护进程。两个服务都叫 payments-api，PM2 进程 ID 均为 0。Mac 服务重启一次后停止，面板显示已停止、一次重启及 0 MiB。SSH 服务保持在线，重启次数为零，CPU 和内存均有采样。保持面板打开并反复切换标签，核对同名服务的标准输出和错误日志各自来自对应主机。SSH 软件列表还实际安装并识别了 nvm 0.41.0 和 uv 0.13.9。测试结束时停止临时 PM2 守护进程并移除 SSH 容器。
 
 复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pm2`。可设置 `REI_PM2_NPM_CACHE` 指向包含 PM2 的临时 npm 缓存；设置 `REI_PM2_INSTALL_MANAGERS=1` 会实际安装 nvm 和 uv。[Mac 进程](assets/macos-terminal/terminal-pm2/mac.png) · [SSH 进程](assets/macos-terminal/terminal-pm2/ssh.png) · [SSH 日志](assets/macos-terminal/terminal-pm2/logs.png) · [软件列表](assets/macos-terminal/terminal-pm2/software.png)
+
+### PM2 服务操作与分类日志问答
+
+在「终端工具 → PM2 进程」点「启动服务」，填写进程名、工作目录和入口文件。相对入口按表单中的工作目录解析。运行方式可选 Node.js、Bash、sh、Python 3 或直接执行文件。点已有进程可重启、停止、切换日志分类或询问助手。重启和停止的确认框列出主机、PM2_HOME、进程名和数字 ID，默认聚焦取消。
+
+2026-11-24 打包版在隔离的 Mac 配置和 Docker SSH 主机分别通过表单启动了 `service entry.cjs`。两个 HTTP 服务都叫 `payments-api`，PM2 ID 均为 0，分别使用本机临时目录下的 `mac-pm2` 和远端的 `/home/tester/ssh-pm2`。
+
+| 操作 | Mac PID / 重启次数 | SSH PID / 重启次数 | 核对结果 |
+| --- | --- | --- | --- |
+| 取消远端重启 | 75993 / 0 | 308 / 0 | 两边仍在线 |
+| 确认远端重启 | 75993 / 0 | 388 / 1 | SSH 服务响应 HTTP，面板和新日志显示重启后的状态 |
+| 停止远端 | 75993 / 0 | 0 / 1 | 远端显示已停止，原端口拒绝连接。本机仍返回 `MAC 75993` |
+
+在远端「标准输出」核对新 PID 的监听消息，在「错误日志」核对上游超时，两类日志及本机标记均未混入对方。点「问助手」后，同意发送这份错误日志，测试模型实际调用了 `read_block_lines`，回答中的引用展开后高亮该次快照的超时行。请求只公开本快照的按行读取和搜索工具。此项使用本机测试模型服务及临时凭据。
+
+打包复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pm2-actions`。可通过 `REI_PM2_NPM_CACHE` 使用已缓存的 PM2 安装包。[启动服务](assets/macos-terminal/pm2-actions/start.png) · [远端重启确认](assets/macos-terminal/pm2-actions/restart.png) · [错误日志](assets/macos-terminal/pm2-actions/errors.png) · [助手分析与原文引用](assets/macos-terminal/pm2-actions/analysis.png)

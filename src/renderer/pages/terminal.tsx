@@ -535,7 +535,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       </div>
     </div>
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}
-      pane={focusedPane.id} home={focusedPane.pm2Home} host={backgroundHost || '本机 Mac'} close={()=>setPm2Open(false)}
+      pane={focusedPane.id} cwd={focusedPane.remoteDirectory} home={focusedPane.pm2Home} host={backgroundHost || '本机 Mac'} close={()=>setPm2Open(false)}
       install={directorySource ? ()=>setToolsPane({id:focusedPane.id,environmentOpen:true,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)}) : undefined}/>}
     {performanceOpen && !focusedPane?.container && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
       remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}

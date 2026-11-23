@@ -22,7 +22,7 @@ export async function preparePm2({root,container,put,docker,remoteExec}) {
   put('/home/tester/.zshrc','export PM2_HOME="$HOME/ssh-pm2"\n');
 }
 
-export async function verifyPm2({page,editor,root,container,shots,localId,docker,remoteExec,put}) {
+export async function verifyPm2({page,editor,root,container,shots,localId,docker,remoteExec,put,pm2Actions}) {
   const app='payments-api',sshHome='/home/tester/ssh-pm2',macHome=path.join(root,'mac-pm2');
   const macBin=path.join(root,'.local/bin/pm2');
   const mac=(...args)=>execFileSync(macBin,args,{env:{...process.env,HOME:root,PM2_HOME:macHome},encoding:'utf8',timeout:25000});
@@ -46,7 +46,7 @@ export async function verifyPm2({page,editor,root,container,shots,localId,docker
         assert.ok(await list.getByRole('region',{name:tool,exact:true}).getByRole('button',{name:'安装'}).count());
         if(process.env.REI_PM2_INSTALL_MANAGERS) await install(tool);
       }
-      await list.locator('.agent-tools-drawer').evaluate(el=>el.scrollTop=0);await list.screenshot({path:path.join(shots,'software.png')});
+      await list.locator('.agent-tools-drawer').evaluate(el=>el.scrollTop=0);if(!pm2Actions) await list.screenshot({path:path.join(shots,'software.png')});
     }
     await list.getByRole('button',{name:'关闭',exact:true}).click();
     await panel.getByRole('button',{name:'刷新 PM2'}).click();
@@ -58,6 +58,7 @@ export async function verifyPm2({page,editor,root,container,shots,localId,docker
     assert.equal(remoteExec('sh','-c','test ! -e "$1/pm2.pid" && echo absent','--',sshHome),'absent');
     await page.locator('[id="'+localId+'"]').click();await software('mac');
     assert.ok(!existsSync(path.join(macHome,'pm2.pid')));
+    if(pm2Actions) return await (await import('./terminal-pm2-actions-scenario.mjs')).verifyActions({page,panel,root,macHome,sshHome,mac,ssh,put,remoteExec,service,sshTab,app,shots});
     const localService=path.join(root,'service.cjs');
     await writeFile(localService,'console.log("MAC service ready"); console.error("MAC diagnostic"); setInterval(()=>{},1000);');
     put('/tmp/service.cjs','console.log("SSH service ready"); console.error("SSH diagnostic"); setInterval(()=>{},1000);');

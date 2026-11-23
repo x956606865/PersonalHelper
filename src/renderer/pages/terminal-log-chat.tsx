@@ -7,11 +7,12 @@ import {useChatConversation,type ChatConversation} from '../chat/conversation';
 import {Dialog} from '../components/ui';
 import {api} from '../lib/bridge';
 
-export interface DockerLogSelection {
+export interface LogSelection {
   revision:string;label:string;id:string;line:number;text:string;trusted:boolean;
 }
 
-export function DockerLogChat({pane,token,selection,conversation,close}:{pane:string;token:string;selection:DockerLogSelection;conversation:ChatConversation;close:()=>void}) {
+export function TerminalLogChat({pane,source,selection,conversation,close}:{pane:string;source:{kind:'docker';token:string}|{kind:'pm2'};selection:LogSelection;conversation:ChatConversation;close:()=>void}) {
+  const label=source.kind==='pm2' ? 'PM2 日志' : '容器日志';
   const {respond,streamingTurn}=useChatConversation(conversation);
   const [question,setQuestion]=useState(conversation.turns.length ? '' : '为什么失败？');
   const [error,setError]=useState(''),[trusted,setTrusted]=useState(selection.trusted || conversation.turns.length>0);
@@ -25,25 +26,27 @@ export function DockerLogChat({pane,token,selection,conversation,close}:{pane:st
     lock.current=true;
     try {
       if(grant) {
-        await api.terminal!.dockerRequest(pane,token,{kind:'trustLog',revision:selection.revision});
+        const request={kind:'trustLog' as const,revision:selection.revision};
+        if(source.kind==='pm2') await api.terminal!.pm2Request(pane,request);
+        else await api.terminal!.dockerRequest(pane,source.token,request);
         setTrusted(true);setConfirm(false);
       }
       setError('');
-      const sent=await respond(question.trim(),history=>({kind:'askDockerLog',pane,token,revision:selection.revision,history,
+      const sent=await respond(question.trim(),history=>({...(source.kind==='pm2' ? {kind:'askPm2Log' as const} : {kind:'askDockerLog' as const,token:source.token}),pane,revision:selection.revision,history,
         question:question.trim(),clientId:catalog.service || undefined,model:catalog.model,effort:catalog.effort || undefined}));
       if(sent) setQuestion('');
     } catch(e){setError(chatErrorText(e));setConfirm(false);}
     finally {lock.current=false;}
   }
-  if(confirm) return <Dialog title="信任此容器日志？" onClose={()=>setConfirm(false)} footer={<>
+  if(confirm) return <Dialog title={'信任此'+label+'？'} onClose={()=>setConfirm(false)} footer={<>
     <button className="btn btn-secondary" onClick={()=>setConfirm(false)}>取消</button>
     <button className="btn btn-primary" onClick={()=>void send(true)}>信任并继续</button></>}>
-    <strong>{selection.label}</strong><p>所选模型将收到你的问题和选中行，并可按需查阅同一份日志快照。信任仅在本次容器工作区内对该容器有效。</p>
+    <strong>{selection.label}</strong><p>所选模型将收到你的问题和选中行，并可按需查阅同一份日志快照。</p>
   </Dialog>;
   const replying=conversation.turns.length>0;
-  return <Dialog title="问容器日志" wide closeLabel="返回日志" onClose={close}>
+  return <Dialog title={'问'+label} wide closeLabel="返回日志" onClose={close}>
     <ChatTranscript className={'block-ai-content'+(replying?' block-ai-response':'')} turns={conversation.turns}>
-      <div className="ai-source"><strong>{selection.label}</strong><span className="ai-source-directory">{selection.id} · 第 {selection.line} 行</span><code className="block-ai-command">{selection.text}</code></div>
+      <div className="ai-source"><strong>{selection.label}</strong><span className="ai-source-directory">{selection.id && selection.id+' · '}第 {selection.line} 行</span><code className="block-ai-command">{selection.text}</code></div>
       {conversation.turns.map((turn,i)=><ChatTurnMessage key={i} turn={turn} streaming={streamingTurn===turn} waitingForApproval={false}/>)}
     </ChatTranscript>
     <div className="block-ai-content block-ai-followup">

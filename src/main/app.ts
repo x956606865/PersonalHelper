@@ -137,7 +137,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
-  ipcMain.handle('terminal:pm2',(e,...args:[string,string|undefined,number|undefined])=>host.readPm2(owner(e,args,3),...args));
+  ipcMain.handle('terminal:pm2',(e,...args:[string,import('../contracts/terminal-pm2').Pm2Request])=>host.pm2(owner(e,args,2),args[0]).request(args[1]));
   ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-shell',(e,...args:[string,string,string,string,number,number,string|undefined])=>host.dockerShell(owner(e,args,7),...args));
@@ -948,9 +948,9 @@ if (!app.requestSingleInstanceLock()) {
         if ('approval' in delta) reminder.begin(owner,delta.approval);
         sender.send('ai:sample-text', delta);
       };
-      if (request.kind === 'askDockerLog') {
+      if (request.kind === 'askDockerLog' || request.kind==='askPm2Log') {
         if(!terminals) throw new Error('终端不可用。');
-        const snapshot=terminals.dockerLogEvidence(owner.id,request.pane,request.token,request.revision);
+        const snapshot=request.kind==='askPm2Log' ? terminals.pm2(owner.id,request.pane).logEvidence(request.revision) : terminals.dockerLogEvidence(owner.id,request.pane,request.token,request.revision);
         return aiSettings.request(request,deliver,undefined,undefined,snapshot);
       }
       if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver,remote);

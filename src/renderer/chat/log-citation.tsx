@@ -35,7 +35,7 @@ export function LogReference({citation,scope}:{citation:LogCitation;scope?:ChatT
     <button type="button" aria-expanded={open} aria-controls={id} title={citation.snapshot ? command : command + ' · 运行 #' + runId}
       onClick={() => void toggle()}><Icon name="terminal" size={14}/>日志第 {line} 行<Icon name={open ? 'chevronUp' : 'chevronDown'} size={12}/></button>
     {open && <span id={id} role="region" aria-label="日志原文" className="chat-log-panel">
-      <span className="chat-log-heading"><strong>{command}</strong><span>{citation.snapshot ? '容器日志快照' : '运行 #'+runId}</span></span>
+      <span className="chat-log-heading"><strong>{command}</strong><span>{citation.snapshot ? '日志快照' : '运行 #'+runId}</span></span>
       {source && <span className="chat-log-source">源码　<code>{source.file}</code> · 第 {source.line} 行{source.column !== undefined && <>，第 {source.column} 列</>}</span>}
       {context ? <span className="chat-log-lines">{context.lines.map((text,i) => {
         const n = context.start+i;

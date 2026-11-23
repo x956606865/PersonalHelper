@@ -4,7 +4,7 @@ import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 import type {ChatConversation} from '../chat/conversation';
-import {DockerLogChat,type DockerLogSelection} from './terminal-docker-log-chat';
+import {TerminalLogChat,type LogSelection} from './terminal-log-chat';
 import './terminal-docker.css';
 
 const sections:Record<DockerSection,string>={containers:'容器',images:'镜像',usage:'资源',compose:'Compose'};
@@ -13,7 +13,7 @@ const message=(error:unknown)=>(error instanceof Error ? error.message : String(
   .replace(/^(?:Error: )?Error invoking remote method 'terminal:docker-[^']+': (?:Error: )?/, '');
 const client=()=>api.terminal!;
 
-function DockerLogs({pane,token,id,name,back,ask,resume}:{resume?:()=>void;ask:(s:DockerLogSelection)=>void;pane:string;token:string;id:string;name:string;back:()=>void}) {
+function DockerLogs({pane,token,id,name,back,ask,resume}:{resume?:()=>void;ask:(s:LogSelection)=>void;pane:string;token:string;id:string;name:string;back:()=>void}) {
   const [frame,setFrame]=useState<Extract<DockerView,{kind:'logs'}>>();
   const output=frame?.output;
   const [selected,setSelected]=useState<number>();
@@ -77,7 +77,7 @@ function DockerLogs({pane,token,id,name,back,ask,resume}:{resume?:()=>void;ask:(
 
 type Action={label:string;subject:string;request:DockerRequest};
 export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
-  const [logChat,setLogChat]=useState<{selection:DockerLogSelection;conversation:ChatConversation}>();
+  const [logChat,setLogChat]=useState<{selection:LogSelection;conversation:ChatConversation}>();
   const [chatOpen,setChatOpen]=useState(false);
   const [target,setTarget]=useState<DockerTarget>();
   const [section,setSection]=useState<DockerSection>('containers');
@@ -119,7 +119,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
   }
   const showLogs=(id:string,name:string)=>{setDetail({id,name});setView(null);setError('');};
   const small=(label:string,run:()=>void,disabled=false)=><button type="button" className="btn btn-secondary btn-sm" disabled={disabled||busy} onClick={run}>{label}</button>;
-  if(chatOpen && logChat && target) return <DockerLogChat pane={pane} token={target.token} {...logChat} close={()=>setChatOpen(false)}/>;
+  if(chatOpen && logChat && target) return <TerminalLogChat pane={pane} source={{kind:'docker',token:target.token}} {...logChat} close={()=>setChatOpen(false)}/>;
   return <Dialog wide title="容器工作区" closeLabel="关闭" onClose={close}>
     <div className="docker-workspace">
       <header className="docker-environment"><Icon name="server" size={16}/><strong>{host}</strong>

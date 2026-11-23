@@ -14,7 +14,8 @@ assert.equal(base.hostname,'127.0.0.1');
 const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
 const repair = process.argv.includes('--repair');
-const pm2=process.argv.includes('--pm2');
+const pm2Actions=process.argv.includes('--pm2-actions');
+const pm2=pm2Actions || process.argv.includes('--pm2');
 const backgroundTasks=process.argv.includes('--background-tasks');
 const toolbar=process.argv.includes('--toolbar');
 const tunnels=process.argv.includes('--tunnels');
@@ -36,7 +37,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',pm2Actions ? 'pm2-actions' : pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -135,7 +136,7 @@ async function accept() {
     return;
   }
   if(pm2) {
-    await (await import('./terminal-pm2-scenario.mjs')).verifyPm2({page,editor,root,container,shots,localId,docker,remoteExec,put});
+    await (await import('./terminal-pm2-scenario.mjs')).verifyPm2({page,editor,root,container,shots,localId,docker,remoteExec,put,pm2Actions});
     return;
   }
   if (backgroundTasks) {
