@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {app} from 'electron';
+import {observationSource} from './ai-host-observation';
 import type {Tool,ToolCall,ToolResultMessage} from '@earendil-works/pi-ai';
 import {z} from 'zod';
 import {localToolEnvironment} from './terminal-agent-tools';
@@ -46,7 +47,7 @@ export async function inspectDevelopmentTools(root:string,call:ToolCall,signal:A
       return {name,project:bin?{path:bin,version:packageVersion(manifest??'',name)}:null,
         system:systemBin?{path:systemBin,version:version?.trim().match(/^(?:Version\s+|v)?(\d+\.\d+\.\d+[\w.+-]*)$/)?.[1]??null}:null};
     });
-    return {...result,isError:false,content:[{type:'text',text:JSON.stringify({host:remote?.label??'本机 Mac',directory,tools:entries})}]};
+    return {...result,isError:false,content:[{type:'text',text:JSON.stringify({...observationSource(remote?.label??'本机 Mac','project-and-host','已安装的项目包及系统 PATH'),directory,tools:entries})}]};
   } catch(error) {
     signal.throwIfAborted();
     const text=error instanceof z.ZodError?'需要项目相对路径，以及 node、pnpm、npm、tsc 中的工具名。':'未能查询当前主机的开发工具，请检查连接及目标是否在已信任目录内。';

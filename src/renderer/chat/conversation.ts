@@ -5,7 +5,7 @@ import { chatErrorText } from './chat-models';
 
 export interface ChatTurn extends AiTurn { clarification?:Clarification; complete: boolean; logScope?:{conversationId:string;cwd:string}; citations?:LogCitation[]; blockReads?:string[]; repairLog?: OperationStep[]; error?: string; accessedPaths?: string[]; searches?: WebSearchRecord[] }
 export interface ChatSelection { service: string; model: string; effort: ReasoningEffort | '' }
-export interface ChatConversation { sshRuleSource?:SshRuleSource; id?:string; turns: ChatTurn[]; selection?: ChatSelection }
+export interface ChatConversation { observedPane?:string; sshRuleSource?:SshRuleSource; id?:string; turns: ChatTurn[]; selection?: ChatSelection }
 
 // The caller owns the conversation, so reopening one item can restore its turns.
 export function useChatConversation(conversation: ChatConversation) {

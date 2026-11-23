@@ -55,6 +55,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   const { conversation } = target;
   const { turns } = conversation;
   const [sshRuleSource,setSshRuleSource] = useState<SshRuleSource>(conversation.sshRuleSource ?? 'remote');
+  const [observeHost,setObserveHost]=useState(general && conversation.observedPane===target.paneId);
   const [question, setQuestion] = useState(turns.length || general ? '' : repairing ? '定位失败原因，修复后重新构建验证。' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
   const {respond, streamingTurn, approval, answerApproval, runningCommand} = useChatConversation(conversation);
@@ -89,7 +90,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       const options = {model, effort:effort || undefined, question:text.trim(), clientId:service || undefined};
       const trustedCwd = reply.directory.cwd;
       const completed = await respond(options.question, history => general
-        ? {kind:'draftCommand', paneId:target.paneId, ...options, cwd:trustedCwd, remotePane, sshRuleSource:remotePane ? sshRuleSource : undefined, history}
+        ? {kind:'draftCommand', paneId:target.paneId, observeHost, ...options, cwd:trustedCwd, remotePane, sshRuleSource:remotePane ? sshRuleSource : undefined, history}
         : {kind:repairing || (remotePane && target.block.status !== 0 && history.length > 0) ? 'repairBlock' : 'askBlock', ...options, sshRuleSource:remotePane ? sshRuleSource : undefined, block:{...target.block, cwd:trustedCwd}, history});
       if (!sending.current) return;
       if (!completed) { setPhase('question'); return; }
@@ -135,7 +136,12 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       {source === 'remote' ? 'SSH 主机' : '我的 Mac'}
     </label>)}</div>
   </fieldset>;
-  const controls = <ChatModelFields catalog={catalog}>{ruleControl}</ChatModelFields>;
+  const controls = <><ChatModelFields catalog={catalog}>{ruleControl}</ChatModelFields>
+    {general && <label className="agent-host-observation"><input type="checkbox" checked={observeHost} disabled={!editable} onChange={event=>{
+      const enabled=event.target.checked;
+      conversation.observedPane=enabled ? target.paneId : undefined;
+      setObserveHost(enabled);
+    }}/>主机观察 · 允许模型读取{remotePane?'远端':'本机'}指标和进程排行</label>}</>;
   const field = <ChatComposer inputRef={questionField} label={fieldLabel} value={question} onChange={setQuestion}
     placeholder={clarification ? '也可以输入自己的回答…' : replying ? '继续追问…' : general ? '问当前窗格，或描述要完成的任务…' : '输入问题…'}
     enabled={editable && !!model.trim()} sendLabel={repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;

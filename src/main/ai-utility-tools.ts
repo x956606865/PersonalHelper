@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {z} from 'zod';
+import {observationSource} from './ai-host-observation';
 import type {Tool,ToolCall,ToolResultMessage} from '@earendil-works/pi-ai';
 import type {AgentToolId,AgentToolStatus} from '../contracts/terminal';
 import {localToolEnvironment} from './terminal-agent-tools';
@@ -84,7 +85,7 @@ function listeningProcesses(output:string) {
     } else if (current && line.startsWith('c')) current.name=value;
     else if (current && line.startsWith('n')) current.addresses.push(value);
   }
-  return processes.length ? JSON.stringify(processes) : '';
+  return processes;
 }
 
 const run=promisify(execFile);
@@ -102,8 +103,13 @@ export async function runUtilityTool(root:string,call:ToolCall,item:AgentToolSta
       throw new Error(err.stderr?.trim().slice(0,1000) || '工具查询未能完成。');
     });
     const limit=16000;
-    const empty=item.id==='lsof' ? '当前用户未看到这个 TCP 端口的监听进程。' : item.id==='shellcheck'?'检查完成，没有诊断。':'未找到匹配。';
-    const value=(item.id==='lsof' ? listeningProcesses(output) : output.trim()) || empty;
+    if (item.id==='lsof') {
+      const text=JSON.stringify({...observationSource(remote?.label??'本机 Mac','host','lsof · 当前用户可见的 TCP 监听端口'),
+        port:call.arguments.port,listeners:listeningProcesses(output)});
+      return {...result,isError:false,content:[{type:'text',text}]};
+    }
+    const empty=item.id==='shellcheck'?'检查完成，没有诊断。':'未找到匹配。';
+    const value=output.trim() || empty;
     return {...result,isError:false,content:[{type:'text',text:value.length>limit?value.slice(0,limit)+'\n（结果已截取）':value}]};
   } catch (error) {
     const message=error instanceof z.ZodError?'工具参数无效，请核对路径、字段或端口。':error instanceof Error?error.message:String(error);

@@ -11,6 +11,7 @@ export interface Reading {
   cpu: { busy: number; total: number } | null;
   memory: Capacity | null;
   disk: Capacity | null;
+  diskPath?:string;
   interfaces: Counters;
 }
 
@@ -42,6 +43,7 @@ export async function readMac(): Promise<Reading> {
   return {
     cpu: {busy, total},
     memory: { total: mem.total * 1024, used: Math.max(0, mem.total - mem.free - mem.fileBacked) * 1024 },
+    diskPath:'/System/Volumes/Data',
     disk: fs && {total: fs.blocks * fs.bsize, used: (fs.blocks - fs.bfree) * fs.bsize},
     interfaces,
   };
@@ -79,7 +81,7 @@ export class PerformanceSampler {
         if (matched) network = {down: down * 1000 / elapsed, up: up * 1000 / elapsed};
       }
       this.previous = next;
-      return this.cached = {sampledAt, warming: !prev, cpu, memory: next.memory, disk: next.disk, network};
+      return this.cached = {sampledAt, warming: !prev, cpu, memory: next.memory, disk: next.disk, diskPath:next.diskPath, network};
     }).finally(() => { this.pending = undefined; });
     return this.pending;
   }

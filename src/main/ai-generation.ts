@@ -12,10 +12,11 @@ import { projectTools, remoteProjectTools, runProjectTool } from './ai-project-t
 import { developmentTool, inspectDevelopmentTools } from './ai-development-tools';
 import { detectAgentTools } from './terminal-agent-tools';
 import { installedUtilityTools, runUtilityTool } from './ai-utility-tools';
+import { observeHost, observeHostTool, observationSource } from './ai-host-observation';
 import { net } from 'electron';
 
 const paneProcessTool:Tool={
-  name:'list_pane_processes',description:'读取当前对话绑定的终端窗格中 shell 和子孙进程的 PID 与程序名，包括前后台任务。仅在需要时调用。',
+  name:'list_pane_processes',description:'读取当前对话绑定的终端窗格中 shell 和子孙进程的 PID 与程序名，包括当前仍挂在 shell 下的前后台任务。对归属问题只能确认当前父子关系。已脱离 shell 的进程不会出现在树里，仅凭缺席无法确定它最初由谁启动。',
   parameters:{type:'object',properties:{},additionalProperties:false},
 };
 const paneJobsTool:Tool={
@@ -75,7 +76,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
     ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
-  const baseTools = prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...(session?.hostReadings?[observeHostTool]:[]), ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -132,6 +133,22 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
           content:[{type:'text',text:'用户已要求换个做法，跳过原方案的后续步骤。'}]});
         continue;
       }
+      const host=remote?.label ?? '本机 Mac';
+      if (call.name===observeHostTool.name && session?.hostReadings) {
+        try {
+          const sample=await observeHost(session.hostReadings,call.arguments,host,signal);
+          signal.throwIfAborted();
+          const text=JSON.stringify(sample);
+          const step={summary:host+' · '+sample.source,output:JSON.stringify(sample,null,2)};
+          repairLog.push(step); session.report(step);
+          projectContext.push(text);
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:false,content:[{type:'text',text}]});
+        } catch {
+          signal.throwIfAborted();
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,content:[{type:'text',text:host+' 主机采样失败，请核对查询参数和连接。'}]});
+        }
+        continue;
+      }
       const readJobs = call.name === paneJobsTool.name && session?.readJobs;
       const readProcesses = call.name === paneProcessTool.name ? session?.readPane : undefined;
       if (readJobs || readProcesses) {
@@ -142,9 +159,10 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
             const step = {summary:'原窗格 · jobs -l',output:output || '没有后台作业'};
             repairLog.push(step);
             session.report(step);
-            text = JSON.stringify({command:'builtin jobs -l',output});
+            text = JSON.stringify({...observationSource(host,'pane','zsh 作业表'),command:'builtin jobs -l',output});
           } else {
-            text = JSON.stringify(await readProcesses!(signal));
+            const tree=await readProcesses!(signal);
+            text = JSON.stringify({...observationSource(host,'pane','原 shell 进程树'),...tree});
           }
           projectContext.push(text);
           messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:false,content:[{type:'text',text}]});

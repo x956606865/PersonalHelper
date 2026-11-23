@@ -1,6 +1,6 @@
 import {localPaneProcesses} from './terminal-pane-processes';
-import {ProcessSampler} from './terminal-process-list';
-import { PerformanceSampler } from './terminal-performance';
+import {ProcessSampler,readMacProcesses} from './terminal-process-list';
+import { PerformanceSampler,readMac } from './terminal-performance';
 import { sshEndpoint } from '../contracts/ssh';
 import { SshConnection } from './terminal-ssh';
 import type { SshHost } from '../contracts/ssh';
@@ -67,6 +67,8 @@ interface Session {
 export class TerminalHost {
   private readonly sessions = new Map<string, Session>();
   private quitting = false;
+  private readonly macPerformance=new PerformanceSampler();
+  private readonly macProcesses=new ProcessSampler();
 
   constructor(private readonly send: (owner: number, event: TerminalEvent) => void,
     private readonly spawn: SpawnTerminal = startShell) {}
@@ -120,12 +122,14 @@ export class TerminalHost {
       return remote ? remote.paneProcesses(signal) : localPaneProcesses(session.process.pid,signal);
     };
   }
-  remoteProcesses(owner:number,id:string,seconds:number) {
+  processes(owner:number,id:string|undefined,seconds:number) {
+    if (id===undefined) return this.macProcesses.sample(seconds,readMacProcesses);
     const session=this.owned(owner,id), remote=session.remote;
     if (!remote || !session.performance) throw new Error('远端会话不可用。');
     return session.performance.processes.sample(seconds,()=>remote.processReading());
   }
-  remotePerformance(owner:number,id:string,seconds:number) {
+  performance(owner:number,id:string|undefined,seconds:number) {
+    if (id===undefined) return this.macPerformance.sample(seconds,readMac);
     const session=this.owned(owner,id);
     const remote=session.remote;
     if (!remote || !session.performance) throw new Error('远端会话不可用。');

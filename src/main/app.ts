@@ -21,8 +21,6 @@ import { todayOrderingChannels, todayOrderingOperationSchema } from '../contract
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
 import {remoteFiles,uploadRemote,downloadRemote} from './terminal-file-transfer';
-import {ProcessSampler,readMacProcesses} from './terminal-process-list';
-import { PerformanceSampler, readMac } from './terminal-performance';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
@@ -139,12 +137,11 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
-  const macPerformance = new PerformanceSampler();
   ipcMain.handle('terminal:performance', (event, ...args: [number, string | undefined]) => {
     const id = owner(event, args, 2);
     const [seconds, pane] = args;
     if (!refreshSeconds.some(value => value === seconds)) throw new Error('无效的刷新间隔。');
-    return pane === undefined ? macPerformance.sample(seconds, readMac) : host.remotePerformance(id, pane, seconds);
+    return host.performance(id,pane,seconds);
   });
   ipcMain.handle('terminal:remote-files',(event,...args:[string,string])=>{
     const remote=host.remote(owner(event,args,2),args[0]);
@@ -166,11 +163,10 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     await downloadRemote(remote,cwd,name,picked.filePath);
     return true;
   });
-  const macProcesses=new ProcessSampler();
   ipcMain.handle('terminal:processes',(event,...args:[number,string|undefined])=>{
     const id=owner(event,args,2), [seconds,pane]=args;
     if (!refreshSeconds.some(value=>value===seconds)) throw new Error('无效的刷新间隔。');
-    return pane===undefined ? macProcesses.sample(seconds,readMacProcesses) : host.remoteProcesses(id,pane,seconds);
+    return host.processes(id,pane,seconds);
   });
   const passwords = new SshPasswords(path.join(userData,'ssh-credentials'));
   ipcMain.handle('terminal:ssh-save-password',(e,...args:[SshHost,string]) => {
@@ -947,7 +943,11 @@ if (!app.requestSingleInstanceLock()) {
       const readPane=request.kind==='draftCommand' && request.paneId
         ? terminals?.paneProcessReader(owner.id,request.paneId,remote) : undefined;
       const paneId = request.kind === 'draftCommand' && request.paneId;
-      const paneTools = paneId && readPane ? {readPane, readJobs: async (signal:AbortSignal) => {
+      const hostReadings = request.kind==='draftCommand' && request.observeHost && paneId && readPane ? {
+        resources:() => { terminals!.paneProcessReader(owner.id,paneId,remote); return terminals!.performance(owner.id,remoteId,2); },
+        processes:() => { terminals!.paneProcessReader(owner.id,paneId,remote); return terminals!.processes(owner.id,remoteId,2); },
+      } : undefined;
+      const paneTools = paneId && readPane ? {readPane, hostReadings, readJobs: async (signal:AbortSignal) => {
         // Recheck the owning pane/SSH connection before querying the interactive shell.
         terminals!.paneProcessReader(owner.id,paneId,remote);
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);

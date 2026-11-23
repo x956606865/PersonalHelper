@@ -97,7 +97,7 @@ export async function checkCatalog({page,app,pane,cwd,shots,localId,container,do
       assert.ok(portResult.calls.some(c=>c.name==='inspect_listening_port'),JSON.stringify(portResult));
       const pid=remotePane?remotePid:process.pid;
       const name=remotePane?'nc':'node';
-      assert.ok(portResult.results.some(result=>JSON.parse(result).some(it=>it.name===name && it.pid===pid)));
+      assert.ok(portResult.results.some(result=>JSON.parse(result).listeners?.some(it=>it.name===name && it.pid===pid)));
       assert.match(portResult.answer,new RegExp('\\b'+name+'\\b'),portResult.answer);
       assert.match(portResult.answer,new RegExp('\\b'+pid+'\\b'),portResult.answer);
       const other=await ask('http://127.0.0.1:'+mock.address().port+'/v1','核对当前项目的工具。');

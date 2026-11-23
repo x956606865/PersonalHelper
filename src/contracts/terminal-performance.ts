@@ -11,6 +11,7 @@ export interface SystemSample {
   cpu: number | null;
   memory: Capacity | null;
   disk: Capacity | null;
+  diskPath?:string;
   network: { down: number; up: number } | null;
 }
 

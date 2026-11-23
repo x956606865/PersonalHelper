@@ -392,6 +392,8 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .ssh-install-offer p { color:var(--muted-foreground); font-size:13px; margin:0; }
 .ssh-install-offer code { padding:8px 10px; border-radius:6px; background:var(--secondary); font:12px/1.5 var(--font-mono); overflow-wrap:anywhere; }
 .ssh-install-offer > div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:7px; }
+.block-ai-content label.agent-host-observation { display: flex; min-height: 24px; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; }
+.agent-host-observation input { margin: 0; accent-color: var(--primary); }
 .ssh-rule-source { margin: 0; border: 0; padding: 0; min-width: 0; color: var(--muted-foreground); }
 .ssh-rule-source legend { padding: 0; margin-bottom: 5px; font-size: 12px; line-height: 16px; }
 .ssh-rule-source > div { display: flex; padding: 3px; height: 32px; gap: 2px; border-radius: var(--radius-lg); background: var(--muted); }

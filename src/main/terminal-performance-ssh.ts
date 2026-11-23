@@ -16,6 +16,7 @@ Darwin)
   volume=/System/Volumes/Data ;;
 *) exit 64 ;;
 esac
+echo "volume $volume"
 df -kP "$volume" | awk 'NR==2 {printf "disk %.0f %.0f\\n",($2-$4)*1024,$2*1024}'
 `;
 
@@ -23,6 +24,9 @@ export function parseRemoteReading(output: string): Reading {
   const reading: Reading = {cpu:null, disk:null, memory:null, interfaces:new Map()};
   for (const line of output.trim().split('\n')) {
     const [key, ...values] = line.trim().split(/\s+/);
+    if (key==='volume' && (values[0]==='/' || values[0]==='/System/Volumes/Data')) {
+      reading.diskPath=values[0]; continue;
+    }
     const name = key === 'net' ? values.shift() : undefined;
     if (!values.length || values.some(v => !/^\d+$/.test(v))) continue;
     const [first, second] = values.map(Number);

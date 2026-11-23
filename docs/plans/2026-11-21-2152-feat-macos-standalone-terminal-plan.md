@@ -931,3 +931,15 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 目录信任完成后只出现一张命令授权卡，命令为 `pnpm --dir demo-ssh run typecheck`。批准前编译次数为零，批准后在远端 demo-ssh 目录记录到一次编译（PID 249），退出码为 0。模型根据运行日志报告通过。本机另用隔离目录验证了四种工具的项目与系统版本同时存在、从子目录找到上层项目安装、工具缺失以及越出信任目录的情况。查询期间项目内的可执行文件启动次数为零。
 
 复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --development-tools-live`。[实际模型调用与编译计数](assets/macos-terminal/development-tools-live/observations.json) · [唯一的命令授权卡](assets/macos-terminal/development-tools-live/approval.png) · [模型回答与退出码](assets/macos-terminal/development-tools-live/result.png)
+
+### 终端 Agent 主机观察
+
+在本机或 SSH 窗格的终端 Agent 对话里，勾选「主机观察」可允许所选模型读取该主机的资源指标和可见进程排行。新对话默认关闭，可以在追问时通过对话设置开关。主进程按当前窗口、窗格、SSH 连接和目录信任绑定查询。读取复用性能面板的按主机缓存和进行中的采样，首次计算速率时取两个样本。
+
+模型按问题选择主机指标、CPU 或常驻内存前十，也可以与原窗格的作业表、进程树、指定端口的监听者或项目工具路径组合。结果标记主机、范围、采样时间和来源。磁盘返回采样卷路径，按性能面板口径提供总量、剩余空间和使用率；GiB 换算在采样端完成。命令和文件改动继续走各自的授权卡。主机日志或系统配置的读取仍通过用户审批的具体命令。
+
+打包版使用 Docker SSH 和本机 LM Studio 的 qwen3.8mlx，只给目标。关闭主机观察时，询问 SSH 窗格的后台作业，模型只查原 zsh 作业表。开启后追问内存占用最高的进程是否来自当前窗格，模型分别查询远端排行和窗格进程树，并指出当前父子关系不能证明最初的启动者。排行首位 PID 与容器在窗格外创建的测试进程一致。在 Mac 窗格询问数据卷，核对实际卷路径、总量、剩余空间及模型的换算结果。三次观察均未申请运行命令。让模型随后创建 ops-reviewed 目录时出现一张命令授权卡；拒绝前后目录均不存在。另在本机用临时 TCP 监听器核对了 PID，关闭后结果为空。
+
+本次模型在解释进程来源时先答了“不是”，随后才限定为当前进程树，开头仍然偏绝对。日志回放保留了完整回答。
+
+复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --host-observation-live`。[实际模型调用与授权记录](assets/macos-terminal/host-observation-live/observations.json) · [对话设置](assets/macos-terminal/host-observation-live/permission.png) · [SSH 回答](assets/macos-terminal/host-observation-live/ssh-rank.png) · [Mac 数据卷](assets/macos-terminal/host-observation-live/mac-disk.png) · [变更授权](assets/macos-terminal/host-observation-live/command-approval.png)
