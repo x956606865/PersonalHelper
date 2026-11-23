@@ -62,6 +62,7 @@ function validateSize(cols: number, rows: number): void {
 interface Session {
   background?:boolean;
   docker?:PaneDocker;
+  containerShell?:{target:PaneDocker;id:string};
   remote?: SshConnection;
   performance?: { endpoint: string; sampler: PerformanceSampler; processes:ProcessSampler };
   owner: number;
@@ -203,10 +204,14 @@ export class TerminalHost {
   }
   async dockerShell(owner:number,pane:string,token:string,container:string,id:string,cols:number,rows:number) {
     const env=await localToolEnvironment();
-    const cmd=this.dockerTarget(owner,pane,token).shell(container);
+    const parent=this.owned(owner,pane).containerShell;
+    const target=parent ? parent.target : this.dockerTarget(owner,pane,token);
+    if(parent && (target.token!==token || parent.id!==container)) throw new Error('容器会话与目标不一致。');
+    const cmd=target.shell(container);
     this.validateNew(id,cols,rows);
     const pty=require('node-pty') as typeof import('node-pty');
-    this.track(owner,id,pty.spawn(cmd.file,cmd.args,{cols,rows,env,cwd:homedir(),name:'xterm-256color'}));
+    const session=this.track(owner,id,pty.spawn(cmd.file,cmd.args,{cols,rows,env,cwd:homedir(),name:'xterm-256color'}));
+    session.containerShell={target,id:container};
   }
 
   agentTools(owner:number,pane:string,cwd?:string) {
@@ -310,7 +315,7 @@ export class TerminalHost {
 
   workingDirectory(owner: number, id: string): string | undefined {
     const session = this.sessions.get(id);
-    if (session?.owner !== owner || session.remote) return;
+    if (session?.owner !== owner || session.remote || session.containerShell) return;
     try { return shellDirectory(session.process.pid); } catch { return undefined; }
   }
 

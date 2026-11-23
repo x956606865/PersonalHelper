@@ -975,7 +975,6 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 ### 后续交互待办（暂缓）
 
 - **节点式容器编排**。参考 n8n 的拖拽画布，通过服务节点和连线编辑 Compose 服务及依赖关系。
-- **容器 shell 独立标签**。点击容器的 Shell 后，在工作台终端新建标签，使用该容器的交互式会话。关闭容器面板后仍可切回标签。
 - **标签合并和窗格拆出**。把一个终端标签拖到另一个标签上，将两者合并为分屏。也可以把多窗格标签中的一个窗格拖出成为独立标签。两种移动都应保留原会话、正在运行的进程和草稿。
 
 ### SSH 隧道管理
@@ -995,3 +994,12 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 工具收进「工具」下拉菜单，默认没有固定项。点击名称打开工具，点击右侧图钉将图标放到工具栏，再点一次取消固定。隧道和文件传输跟随 SSH 窗格显示，切回本机时保留固定偏好。设置、分屏和搜索继续常驻。
 
 打包版在 1280 和 960 像素宽的主窗口验证了菜单定位、固定和取消固定、菜单和快捷入口打开工具、按 Esc 和点击外部收起，以及切换本机和 SSH 窗格后保留原草稿。正常退出，再用同一测试配置重开，核对已固定的后台任务和已取消固定的容器。复测参数为 `--toolbar`。[宽窗口](assets/macos-terminal/terminal-toolbar/wide.png) · [窄窗口](assets/macos-terminal/terminal-toolbar/compact.png)
+
+### 容器 Shell 独立标签
+
+从容器工作区点「打开 Shell 标签」，工作台会收起面板，以容器名打开交互式 `/bin/sh`。在标签里分屏会进入同一容器，两个窗格各有自己的 Shell。容器标签只在本次工作台运行期间保留，重开工作台不会自动执行 `docker exec`。
+
+- **本机 Docker**。用打包版在临时 Compose 容器中设置变量并记录 Shell PID。切到「今日」、返回宿主标签并重新打开容器工作区后，容器标签仍能输出原变量和 PID。分屏后核对两个 PID 不同，第二个 Shell 退出后第一个仍能输入，关闭标签后宿主草稿仍为 `echo original-draft`。[本机标签截图](assets/macos-terminal/container-shell-tabs/shell-tab.png)
+- **SSH**。用打包版连续两次连接临时 SSH 服务。远端使用记录参数的 Docker CLI 替身。打开标签后立即连续输入命令，核对远端写出的文件内容、退出码 0、目标 context 和容器 ID。每次只调用一次 `docker exec`，切回 SSH 标签后草稿仍为 `echo remote-draft`。[SSH 标签截图](assets/macos-terminal/container-shell-tabs/ssh-tab.png)
+
+复测命令为 `node scripts/terminal-docker-smoke.mjs --shell-tabs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --container-workspace`。

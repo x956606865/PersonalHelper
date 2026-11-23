@@ -32,6 +32,5 @@
 .docker-workspace th {color:var(--muted-foreground);font-weight:500;}
 .docker-error,.docker-log {white-space:pre-wrap;overflow-wrap:anywhere;}
 .docker-error {color:var(--destructive);margin:0;}
-.docker-log,.docker-shell {background:#212127;color:#f4f3f1;border-radius:8px;padding:12px;}
+.docker-log {background:#212127;color:#f4f3f1;border-radius:8px;padding:12px;}
 .docker-log {font:12px/1.55 monospace;margin:0;}
-.docker-shell {height:min(43vh,360px);}

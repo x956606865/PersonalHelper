@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
 import type { DockerRequest,DockerTarget,DockerView,DockerSection } from '../../contracts/terminal-docker';
 import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
@@ -13,47 +11,11 @@ const message=(error:unknown)=>(error instanceof Error ? error.message : String(
   .replace(/^(?:Error: )?Error invoking remote method 'terminal:docker-[^']+': (?:Error: )?/, '');
 const client=()=>api.terminal!;
 
-function ContainerShell({pane,target,id}:{pane:string;target:DockerTarget;id:string}) {
-  const el=useRef<HTMLDivElement>(null);
-  const [status,setStatus]=useState('正在连接 shell…');
-  useEffect(()=>{
-    const session=crypto.randomUUID();
-    let disposed=false;
-    const term=new Terminal({fontSize:13,cursorBlink:true,scrollback:3000,theme:{background:'#212127',foreground:'#f4f3f1'}});
-    const fit=new FitAddon();
-    term.loadAddon(fit);term.open(el.current!);fit.fit();term.focus();
-    term.textarea?.setAttribute('aria-label','容器 shell 输入');
-    const observer=new ResizeObserver(()=>fit.fit()); observer.observe(el.current!);
-    let ready=false;
-    let pending='';
-    const write=(data:string)=>void client().write(session,data).catch(()=>{});
-    term.parser.registerOscHandler(9275,value=>{
-      if(value==='ready' && !ready) {
-        ready=true;setStatus('');
-        if(pending) {write(pending);pending='';}
-      }
-      return true;
-    });
-    const off=client().onEvent(event=>{
-      if(event.id!==session) return;
-      if(event.type==='data') term.write(event.data);
-      else setStatus('Shell 已退出 · '+event.code);
-    });
-    const input=term.onData(data=>{if(ready) write(data);else pending+=data;});
-    const size=term.onResize(({cols,rows})=>void client().resize(session,cols,rows).catch(()=>{}));
-    const close=()=>client().close(session).catch(()=>{});
-    void client().dockerShell(pane,target.token,id,session,term.cols,term.rows)
-      .then(()=>{if(disposed) void close();}).catch(e=>{if(!disposed)setStatus(message(e));});
-    return ()=>{disposed=true;off();input.dispose();size.dispose();observer.disconnect();void close();term.dispose();};
-  },[pane,target,id]);
-  return <><div ref={el} className="docker-shell"/>{status && <p role="status">{status}</p>}</>;
-}
-
 type Action={label:string;subject:string;request:DockerRequest};
-export function TerminalDocker({pane,host,cwd,context,close}:{pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
+export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
   const [target,setTarget]=useState<DockerTarget>();
   const [section,setSection]=useState<DockerSection>('containers');
-  const [detail,setDetail]=useState<{kind:'logs'|'shell';id:string;name:string}>();
+  const [detail,setDetail]=useState<{id:string;name:string}>();
   const [view,setView]=useState<DockerView|null>(null);
   const [reload,setReload]=useState(0),[reconnect,setReconnect]=useState(0);
   const [loading,setLoading]=useState(true),[error,setError]=useState('');
@@ -68,7 +30,7 @@ export function TerminalDocker({pane,host,cwd,context,close}:{pane:string;host:s
     return ()=>{active=false;};
   },[pane,cwd,context,reconnect]);
   useEffect(()=>{
-    if(!target || detail?.kind==='shell') return;
+    if(!target) return;
     let active=true;
     setLoading(true);setError('');
     const request:DockerRequest=detail ? {kind:'logs',id:detail.id} : {kind:'read',section};
@@ -89,16 +51,16 @@ export function TerminalDocker({pane,host,cwd,context,close}:{pane:string;host:s
     } catch(e){setError(message(e));setConfirm(undefined);}
     finally{actionLock.current=false;setBusy(false);}
   }
-  const showDetail=(kind:'shell'|'logs',id:string,name:string)=>{setDetail({kind,id,name});setView(null);setError('');};
+  const showLogs=(id:string,name:string)=>{setDetail({id,name});setView(null);setError('');};
   const small=(label:string,run:()=>void,disabled=false)=><button type="button" className="btn btn-secondary btn-sm" disabled={disabled||busy} onClick={run}>{label}</button>;
-  return <Dialog wide title="容器工作区" closeLabel="关闭" onClose={close} escapeCloses={detail?.kind!=='shell'}>
+  return <Dialog wide title="容器工作区" closeLabel="关闭" onClose={close}>
     <div className="docker-workspace">
       <header className="docker-environment"><Icon name="server" size={16}/><strong>{host}</strong>
         {target && <><code>{target.context}</code><span title={target.engine}>Docker {target.version}</span></>}
-        {detail?.kind!=='shell' && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
-          onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
+        <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
+          onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>
       </header>
-      {detail ? <div className="docker-detail-head">{small('返回容器',()=>navigate('containers'))}<strong>{detail.name}</strong><span>{detail.kind==='logs'?'最近 300 行日志':'交互式 shell'}</span></div>
+      {detail ? <div className="docker-detail-head">{small('返回容器',()=>navigate('containers'))}<strong>{detail.name}</strong><span>最近 300 行日志</span></div>
         : <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
           disabled={busy} onClick={()=>navigate(s)}>{sections[s]}</button>)}</nav>}
       {!detail && (section==='containers'||section==='images') && target && <div className="docker-filter"><Icon name="search" size={14}/>
@@ -107,15 +69,14 @@ export function TerminalDocker({pane,host,cwd,context,close}:{pane:string;host:s
       {confirm && <div className="docker-confirm" role="group" aria-label="确认 Docker 操作">
         <strong>{confirm.label} {confirm.subject}？</strong><div>{small('取消',()=>setConfirm(undefined))}
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void apply()}>{busy?'执行中…':'确认'+confirm.label}</button></div></div>}
-      <div className="docker-content" aria-busy={loading && detail?.kind!=='shell'}>
-        {loading && !view && detail?.kind!=='shell' && <p className="muted">正在读取…</p>}
-        {detail?.kind==='shell' && target && <ContainerShell pane={pane} target={target} id={detail.id}/>}
-        {detail?.kind==='logs' && view?.kind==='logs' && <pre className="docker-log">{view.output || '还没有日志'}</pre>}
+      <div className="docker-content" aria-busy={loading}>
+        {loading && !view && <p className="muted">正在读取…</p>}
+        {detail && view?.kind==='logs' && <pre className="docker-log">{view.output || '还没有日志'}</pre>}
         {!detail && section==='containers' && view?.kind==='containers' && <>
           {view.containers.filter(c=>match(c.name+' '+c.image)).map(c=><article className="docker-row" key={c.id} aria-label={c.name}>
             <div className="docker-row-title"><i data-running={c.state==='running'}/><strong>{c.name}</strong><span>{c.status}</span></div>
             <code>{c.image}{c.composeProject && ' · '+c.composeProject+'/'+c.composeService}</code>{c.ports && <small>{c.ports}</small>}
-            <div className="docker-actions">{small('日志',()=>showDetail('logs',c.id,c.name))}{small('Shell',()=>showDetail('shell',c.id,c.name),c.state!=='running')}
+            <div className="docker-actions">{small('日志',()=>showLogs(c.id,c.name))}{small('打开 Shell 标签',()=>{if(target)openShell(target,c.id,c.name);},c.state!=='running')}
               {c.state==='running' ? <>{small('重启',()=>ask('重启',c.name,{kind:'container',action:'restart',id:c.id}))}
                 {small('停止',()=>ask('停止',c.name,{kind:'container',action:'stop',id:c.id}))}</> : <>
                 {small('启动',()=>ask('启动',c.name,{kind:'container',action:'start',id:c.id}))}

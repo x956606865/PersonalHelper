@@ -26,7 +26,8 @@ import './terminal.css';
 interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout; maximized?: boolean }
 const fullPane = { x: 0, y: 0, width: 100, height: 100 };
 function tabTitle(tab: TerminalTab) {
-  return tab.customTitle || placeLayout(tab.layout).panes.find(({pane}) => pane.id === tab.focused)?.pane.title || '终端 ' + tab.number;
+  const pane=placeLayout(tab.layout).panes.find(item=>item.pane.id===tab.focused)?.pane;
+  return tab.customTitle || pane?.container?.name || pane?.title || '终端 ' + tab.number;
 }
 const fontKey = 'reipanel.terminal.fontFamily';
 const scrollbackKey = 'reipanel.terminal.scrollback';
@@ -138,14 +139,18 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   }, []);
   const nextNumber = useRef(Math.max(0, ...tabs.map(tab => tab.number)) + 1);
   const toast = useToast();
-  const workspace = useMemo(() => restoreLayout ? terminalWorkspaceSchema.parse({ visible, current, tabs }) : null,
-    [restoreLayout, visible, current, tabs]);
+  const workspace = useMemo(() => {
+    if (!restoreLayout) return null;
+    // Container exec sessions belong to the current Docker connection.
+    const saved=tabs.filter(tab=>!placeLayout(tab.layout).panes.some(({pane})=>pane.container));
+    return terminalWorkspaceSchema.parse({visible,current:saved.some(tab=>tab.id===current)?current:saved[0]?.id,tabs:saved});
+  }, [restoreLayout, visible, current, tabs]);
   useEffect(() => {
     void api.terminal?.setWorkspace(workspace).catch(error => toast('error', String(error)));
   }, [workspace, toast]);
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
-  const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
+  const directorySource = focusedPane?.state === 'running' && !focusedPane.container ? focusedPane.id : undefined;
   const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -247,8 +252,17 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }
     } catch (error) { toast('error', String(error)); }
   };
-  const splitPane = (axis: SplitAxis, tab = activeTab, source = tab?.focused, pane:Pane = focusedPane?.ssh ? {...newPane(),ssh:focusedPane.ssh,cwd:focusedPane.remoteDirectory} : newPane(directorySource)) => {
+  const splitPane = (axis: SplitAxis, tab = activeTab, source = tab?.focused, requested?: Pane) => {
     if (!tab || !source) return;
+    const pane = requested ?? newPane(directorySource);
+    if (!requested && focusedPane?.container) {
+      if (focusedPane.state !== 'running') return;
+      pane.container = {...focusedPane.container, source:focusedPane.id};
+    } else if (!requested && focusedPane?.ssh) {
+      pane.directoryFrom = undefined;
+      pane.ssh = focusedPane.ssh;
+      pane.cwd = focusedPane.remoteDirectory;
+    }
     const splitId = crypto.randomUUID();
     editTab(tab.id, tab => ({ ...tab, maximized: false, focused: pane.id, layout: replaceNode(tab.layout, source, first => ({
       kind: 'split', id: splitId, axis, ratio: 0.5, first, second: pane,
@@ -365,15 +379,16 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       open:()=>{if(focusedPane)setDockerPane({id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext});}},
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
-    {id:'performance',name:'系统性能',icon:'activity',pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
+    {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
   );
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
     <div className="terminal-bar">
       <div className="terminal-tablist" role="tablist" aria-label="终端标签">
         {tabs.map(tab => {
           const panes = placeLayout(tab.layout).panes.map(item => item.pane);
-          const label = tab.customTitle ?? '终端 ' + tab.number;
+          const label = tab.customTitle ?? panes.find(p=>p.id===tab.focused)?.container?.name ?? '终端 ' + tab.number;
           const title = tabTitle(tab);
+          const container=panes.find(p=>p.id===tab.focused)?.container;
           return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id}>
             {renaming?.id === tab.id ? <input className="terminal-tab-name" aria-label="标签名称" id={'tab-' + tab.id}
               defaultValue={renaming.initialTitle} autoFocus onFocus={event => event.currentTarget.select()}
@@ -390,8 +405,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
                 selectTab(tab);
               }} /> : <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls={'workspace-' + tab.id}
               aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)}
-              onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} title={title + '（双击改名）'}>
-              <Icon name="terminal" size={14} /><span>{title}</span>
+              onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} title={(container ? container.host+' · '+container.context+' · '+container.name : title) + '（双击改名）'}>
+              <Icon name={container?"box":"terminal"} size={14} /><span>{title}</span>
             </button>}
             <button type="button" className="terminal-icon terminal-tab-close" aria-label={'关闭' + label}
               title="关闭标签" disabled={closing || panes.some(p => p.state === 'starting')} onClick={() => requestClose({ label, panes })}>
@@ -434,7 +449,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
-    {performanceOpen && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
+    {performanceOpen && !focusedPane?.container && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
       remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
     {tabs.map(tab => {
@@ -486,7 +501,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {visible && backgroundOpen && <TerminalBackground pane={directorySource} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
     {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} close={()=>setTunnelPane(undefined)}/>}
-    {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}/>}
+    {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}
+      openShell={(target,id,name)=>{
+        const pane={...newPane(),container:{source:dockerPane.id,token:target.token,id,name,host:dockerPane.host,context:target.context}};
+        const tab={id:pane.id,number:nextNumber.current++,focused:pane.id,layout:pane};
+        setTabs(previous=>[...previous,tab]);
+        setCurrent(pane.id);setSearchPane(null);setDockerPane(undefined);
+      }}/>}
     {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

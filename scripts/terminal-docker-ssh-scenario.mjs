@@ -18,17 +18,29 @@ case "$1" in
   info) printf 'isolated-engine\\t29.0\\n';;
   ps) echo '{"ID":"0123456789ab","Names":"remote-web","Image":"example/web:fixture","State":"running","Status":"Up 1 minute"}';;
   logs) [ "$5" = 0123456789ab ] || exit 15; echo REMOTE_LOG_ONLY;;
+  exec) [ "$2 $3" = '-it 0123456789ab' ] || exit 16; shift 3; exec "$@";;
   *) exit 12;;
 esac
 `);
   remoteExec('chmod','755','/usr/local/bin/docker');
   await button('刷新 Docker 状态').click();
   const row=panel.getByRole('article',{name:'remote-web'});
-  await row.waitFor();await panel.screenshot({path:path.join(shots,'ssh.png')});
+  await row.waitFor();
   await row.getByRole('button',{name:'日志'}).click();
-  await panel.getByText('REMOTE_LOG_ONLY').waitFor();await button('关闭').click();
+  await panel.getByText('REMOTE_LOG_ONLY').waitFor();await button('返回容器').click();
+  const source=await page.getByRole('tab',{selected:true}).getAttribute('id');
+  await row.getByRole('button',{name:'打开 Shell 标签'}).click();await panel.waitFor({state:'hidden'});
+  const terminal=page.getByLabel('容器 shell 输入');
+  await terminal.pressSequentially('pwd; echo remote-shell > ~/container-shell-result; exit');
+  await terminal.press('Enter');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
+  assert.equal(remoteExec('cat','/home/tester/container-shell-result'),'remote-shell');
+  assert.equal(await page.getByRole('tab',{name:'remote-web',exact:true}).getAttribute('aria-selected'),'true');
+  const bounds=await page.locator('.terminal-page').boundingBox();
+  await page.screenshot({clip:{...bounds,height:210},path:path.join(shots,'ssh-tab.png')});
+  await page.locator('[id="'+source+'"]').click();
   assert.equal(await editor.inputValue(),'echo remote-draft');
   const calls=remoteExec('cat','/home/tester/docker-calls');
   assert.match(calls,/--context ssh-fixture logs --tail 300 --timestamps 0123456789ab/);
-  console.log('PASS: SSH missing CLI, remote-only listing and logs, independent draft');
+  assert.equal(calls.split('\n').filter(line=>line.includes(' exec -it 0123456789ab ')).length,1);
+  console.log('PASS: SSH missing CLI, remote listing, logs, immediate typing in the container tab and original SSH draft');
 }

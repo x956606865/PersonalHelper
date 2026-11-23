@@ -8,13 +8,14 @@ import {_electron} from 'playwright-core';
 
 const root=await mkdtemp('/private/tmp/rei-docker-ui-');
 const project='reiworkspace'+randomUUID().slice(0,8), container=project+'-web';
-const ref=project+':fixture', cwd=path.join(root,'compose'), shots=path.resolve('docs/plans/assets/macos-terminal/container-workspace');
+const ref=project+':fixture', cwd=path.join(root,'compose'), shots=process.argv.includes('--shell-tabs') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal/container-workspace');
+const shellShots=path.resolve('docs/plans/assets/macos-terminal/container-shell-tabs');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
 assert.ok(socket.startsWith('unix://'),'This fixture expects a local Docker socket');
 let app;
 try {
-  await mkdir(shots,{recursive:true});await mkdir(cwd);
+  await mkdir(shellShots,{recursive:true});await mkdir(shots,{recursive:true});await mkdir(cwd);
   await writeFile(path.join(root,'.zshrc'),"PROMPT='local %~ %# '\n");
   const config=path.join(root,'.docker');
   docker('--config',config,'context','create','workbench-test','--docker','host='+socket);
@@ -60,13 +61,41 @@ try {
   await button('日志',row).click();await panel.locator('pre').getByText(/workspace-ready/).waitFor();
   assert.match(await panel.locator('pre').innerText(),/workspace-stderr/);
   await button('返回容器').click();await panel.getByRole('textbox',{name:'筛选列表'}).fill(container);
-  await button('Shell',row).click();
-  const term=panel.getByLabel('容器 shell 输入');
-  await term.pressSequentially('echo shell-verified > /tmp/workspace-marker; cat /tmp/workspace-marker');await term.press('Enter');
-  await term.pressSequentially('exit');await term.press('Enter');await panel.getByText('Shell 已退出 · 0').waitFor();
-  assert.equal(docker('exec',container,'cat','/tmp/workspace-marker'),'shell-verified');
-  await panel.screenshot({path:path.join(shots,'shell.png')});
-  await button('返回容器').click();await panel.getByRole('textbox',{name:'筛选列表'}).fill(container);
+  const sourceTab=await page.getByRole('tab',{selected:true}).getAttribute('id');
+  await button('打开 Shell 标签',row).click();
+  await panel.waitFor({state:'hidden'});
+  const containerTab=page.getByRole('tab',{name:container,exact:true});
+  assert.equal(await containerTab.getAttribute('aria-selected'),'true');
+  const term=page.locator('.terminal-pane[data-focused=true]').getByLabel('容器 shell 输入');
+  const marker='/tmp/workspace-marker';
+  async function recorded(file) {
+    for(let attempt=0;attempt<40;attempt++) {
+      const text=docker('exec',container,'sh','-c','test ! -s "$1" || cat "$1"','sh',file);
+      if(text)return text;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw new Error('Missing container marker '+file);
+  }
+  async function send(command) {await term.pressSequentially(command);await term.press('Enter');}
+  await send('work=hello; echo $$ > '+marker);
+  const pid=await recorded(marker);assert.match(pid,/^\d+$/);
+  await button('今日').click();await button('终端').click();
+  await page.locator('[id="'+sourceTab+'"]').click();assert.equal(await editor.inputValue(),'echo original-draft');
+  await openTerminalTool(page,'容器工作区');await panel.getByText('workbench-test',{exact:true}).waitFor();await button('关闭',panel).click();
+  await containerTab.click();await send('echo "$work $$" | tee /tmp/returned');
+  assert.equal(await recorded('/tmp/returned'),'hello '+pid);
+  const bounds=await page.locator('.terminal-page').boundingBox();
+  await page.screenshot({clip:{...bounds,height:190},path:path.join(shellShots,'shell-tab.png')});
+  await button('左右分屏').click();await send('echo $$ > /tmp/second-shell');
+  const second=await recorded('/tmp/second-shell');assert.notEqual(second,pid);
+  await send('exit');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
+  await button('关闭当前窗格').click();
+  await send('echo "$work $$" > /tmp/after-split; exit');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
+  assert.equal(await recorded('/tmp/after-split'),'hello '+pid);
+  await page.keyboard.press('Meta+w');
+  await containerTab.waitFor({state:'hidden'});
+  assert.equal(await editor.inputValue(),'echo original-draft');
+  await openTerminalTool(page,'容器工作区');await panel.getByRole('textbox',{name:'筛选列表'}).fill(container);
   await button('停止',row).click();await button('确认停止',panel).click();await row.getByText(/Exited/).waitFor();
   await button('启动',row).click();await button('确认启动',panel).click();await row.getByText(/Up /).waitFor();
   await panel.screenshot({path:path.join(shots,'containers.png')});

@@ -1,5 +1,7 @@
 export type SplitAxis = 'row' | 'column';
+export interface ContainerShellTarget { source:string; token:string; id:string; name:string; host:string; context:string }
 export interface Pane {
+  container?:ContainerShellTarget;
   remoteDirectory?:string;
   dockerContext?:string;
   ssh?:import('../../contracts/ssh').SshHost;

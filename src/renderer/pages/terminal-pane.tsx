@@ -51,7 +51,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   pane: Pane; rect: PaneRect; active: boolean; focused: boolean; focusAllowed: boolean; searching: boolean;
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
-  const {ssh}=pane;
+  const {ssh,container}=pane;
   const reconnect=useRef<()=>void>(undefined);
   const { id, directoryFrom, cwd, approvalTicket } = pane;
   const onCompleted = useRef(completed);
@@ -76,7 +76,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   const basicButton = useRef<HTMLButtonElement>(null);
   const prompt = blocks.current?.prompt;
   const starting = !!blocks.current?.starting;
-  const docked = !nativeSsh && !sshOffer && !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
+  const docked = !container && !nativeSsh && !sshOffer && !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
     (starting || (!!prompt?.lastLine && inlinePrompt !== prompt.marker.id));
   useLayoutEffect(() => {
     const draft = contextDraft.current, field = editor.current;
@@ -140,15 +140,15 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     };
     resetSearch();
     let earlyInput = false;
-    const history: CommandBlocks = new CommandBlocks(term, () => {
-      if (earlyInput && history.prompt) {
+    const history: CommandBlocks|null = container ? null : new CommandBlocks(term, () => {
+      if (earlyInput && history?.prompt) {
         setInlinePrompt(history.prompt.marker.id);
         earlyInput = false;
       }
       setRevision(n => n + 1);
     }, resetSearch, (...args) => onCompleted.current(...args));
     let remoteCwd=cwd;
-    term.parser.registerOscHandler(9274,value=>{update(id,{dockerContext:value || undefined});return true;});
+    if (!container) term.parser.registerOscHandler(9274,value=>{update(id,{dockerContext:value || undefined});return true;});
     if (ssh) term.parser.registerOscHandler(9273, data => {
       try {
         const cwd=new TextDecoder().decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
@@ -157,18 +157,18 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       return true;
     });
     term.onKey(() => {
-      if (history.starting) return;
+      if (!history || history.starting) return;
       if (history.prompt) setInlinePrompt(history.prompt.marker.id);
       else if (!ssh && !history.items.length) earlyInput = true;
     });
-    term.registerLinkProvider({ provideLinks(row, callback) {
+    if (history) term.registerLinkProvider({ provideLinks(row, callback) {
       callback(diagnosticLinks(term, history, row, openDiagnostic));
     } });
-    const stopHistory=client.onReadHistory(id,(directory,q)=>history.history(directory,q));
+    const stopHistory=history && client.onReadHistory(id,(directory,q)=>history.history(directory,q));
     blocks.current = history;
     term.buffer.onBufferChange(buffer => setAlternate(buffer.type === 'alternate'));
     term.open(element);
-    term.textarea?.setAttribute('aria-label', '终端输入');
+    term.textarea?.setAttribute('aria-label', container ? '容器 shell 输入' : '终端输入');
     emulator.current = term;
     let disposed = false;
     let live = false;
@@ -176,7 +176,9 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     const fitVisible = () => {
       if (!element.clientWidth || !element.clientHeight) return;
       const size = fit.proposeDimensions();
-      if (size && (size.cols !== term.cols || size.rows !== term.rows)) history.reflow(() => fit.fit());
+      if (size && (size.cols !== term.cols || size.rows !== term.rows)) {
+        if(history) history.reflow(()=>fit.fit());else fit.fit();
+      }
     };
     fitPane.current = fitVisible;
     fitVisible();
@@ -212,10 +214,30 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
         return true;
       });
     }
+    let shellReady=!container, pendingInput='';
+    let quietPrompt: ReturnType<typeof setTimeout> | undefined;
+    const flushInput=()=>{
+      if(live && shellReady && pendingInput) {
+        void client!.write(id,pendingInput).catch(report);
+        pendingInput='';
+      }
+    };
+    const releaseInput = () => {
+      clearTimeout(quietPrompt);
+      shellReady = true;
+      flushInput();
+    };
+    if (container) term.parser.registerOscHandler(9275, value => {
+      // Some shells (notably BusyBox ash) query the cursor position on startup.
+      // Let xterm answer before delivering type-ahead; plain sh needs no reply.
+      if (value === 'ready' && !shellReady) quietPrompt = setTimeout(releaseInput, 250);
+      return true;
+    });
     function attach(creation:Promise<void>,cols:number,rows:number) {
       void creation.then(() => {
         if (disposed || exited) return;
         live = true;
+        flushInput();
         update(id, { state: 'running' });
         if (term.cols !== cols || term.rows !== rows) void client!.resize(id,term.cols,term.rows).catch(report);
       }, error => {
@@ -228,7 +250,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       if (live || !term.options.disableStdin) return;
       setup='probe';reconnected=false;exited=false;
       setNativeSsh(false);setInlinePrompt(undefined);
-      history.clearShellPrompt();
+      history?.clearShellPrompt();
       term.options.disableStdin=false;
       term.write('\x1b[?1049l\x1b[!p\r\n');
       update(id,{state:'starting',message:'',remoteDirectory:undefined});
@@ -245,7 +267,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
         if (disposed) return;
         const draft=editor.current;
         if (ssh && draft && !contextDraft.current) contextDraft.current={text:draft.value,start:draft.selectionStart,end:draft.selectionEnd,direction:draft.selectionDirection};
-        history.finish(event.code);
+        history?.finish(event.code);
         setSshOffer(undefined);
         if (ssh && setup === 'reconnect' && event.code === 78 && !reconnected) {
           reconnected = true;
@@ -258,9 +280,18 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       });
     });
     const {cols,rows} = term;
-    attach(approvalTicket ? client.createForApproval(approvalTicket,id,cols,rows)
+    attach(container ? client.dockerShell(container.source,container.token,container.id,id,cols,rows) : approvalTicket ? client.createForApproval(approvalTicket,id,cols,rows)
       : ssh ? client.createSsh(id,cols,rows,ssh,cwd) : client.create(id,cols,rows,directoryFrom,cwd),cols,rows);
-    term.onData(data => { if (live) void client.write(id, data).catch(report); });
+    term.onData(data => {
+      if (container && !shellReady && /^\x1b\[\d+;\d+R$/.test(data)) {
+        // Keep the reply in its own write. Line editors may consume trailing
+        // bytes in that read while decoding the terminal's escape sequence.
+        void client.write(id, data).catch(report);
+        return;
+      }
+      if (live && shellReady) void client.write(id,data).catch(report);
+      else if(container && !exited) pendingInput+=data;
+    });
     term.onBinary(data => { if (live) void client.writeBinary(id, data).catch(report); });
     term.onResize(({ cols, rows }) => { if (live) void client.resize(id, cols, rows).catch(report); });
     term.onTitleChange(title => update(id, { title: title.trim().slice(0, 160) }));
@@ -273,6 +304,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     prefersDark.addEventListener('change', updateTheme);
     return () => {
       disposed = true;
+      clearTimeout(quietPrompt);
       reconnect.current=undefined;
       answerSetup.current = undefined;
       unsubscribe();
@@ -283,11 +315,11 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       fitPane.current = undefined;
       finder.current = null;
       blocks.current = null;
-      stopHistory();
-      history.dispose();
+      stopHistory?.();
+      history?.dispose();
       term.dispose();
     };
-  }, [id, directoryFrom, cwd, approvalTicket, ssh, update, toast]);
+  }, [id, directoryFrom, cwd, approvalTicket, ssh, container, update, toast]);
 
   useLayoutEffect(() => {
     const term = emulator.current;
@@ -298,7 +330,8 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   }, [active, fontFamily, fontSize]);
 
   useLayoutEffect(() => {
-    blocks.current?.setLimit(scrollback);
+    if (blocks.current) blocks.current.setLimit(scrollback);
+    else if (emulator.current) emulator.current.options.scrollback = scrollback;
   }, [scrollback]);
 
   // Dialog cleanup restores the previous button before this returns focus to the terminal.
@@ -387,13 +420,13 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     onDragOver={event => {
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = focusAllowed && pane.state === 'running' ? 'copy' : 'none';
+      event.dataTransfer.dropEffect = !container && focusAllowed && pane.state === 'running' ? 'copy' : 'none';
     }}
     onDrop={event => {
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault();
       const client = api.terminal, term = emulator.current;
-      if (!client || !term || !focusAllowed || pane.state !== 'running') return;
+      if (container || !client || !term || !focusAllowed || pane.state !== 'running') return;
       const paths = Array.from(event.dataTransfer.files, file => client.pathForFile(file));
       if (!paths.length || paths.some(path => !path)) return;
       if (searching) endSearch();
@@ -441,7 +474,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
         }}
         ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'} branch={prompt?.branch}
         fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
-      normal={!nativeSsh && !alternate && !approvalTicket} enabled={!nativeSsh && !approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
+      normal={!container && !nativeSsh && !alternate && !approvalTicket} enabled={!container && !nativeSsh && !approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
         <span className="block-search-context" title={block.command}>{block.command}</span>
         <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"
@@ -490,10 +523,10 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       <div><button ref={basicButton} className="btn btn-secondary" onClick={()=>answerSetup.current?.(false)}>使用 {sshOffer.shell === 'bash' ? 'Bash' : 'sh'}</button>
         <button className="btn btn-primary" onClick={()=>answerSetup.current?.(true)}>安装并重连</button></div>
     </section>}
-    {!docked && (agentEntry || (!approvalTicket && pane.state==='running' && !sshOffer)) && <div className="terminal-agent-slot">{agentButton}</div>}
+    {!container && !docked && (agentEntry || (!approvalTicket && pane.state==='running' && !sshOffer)) && <div className="terminal-agent-slot">{agentButton}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
-        <button className="btn btn-secondary btn-sm" onClick={ssh && !approvalTicket ? ()=>reconnect.current?.() : restart}>{approvalTicket && ssh ? '打开 SSH 终端' : ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>
+        !container && <button className="btn btn-secondary btn-sm" onClick={ssh && !approvalTicket ? ()=>reconnect.current?.() : restart}>{approvalTicket && ssh ? '打开 SSH 终端' : ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>
       }>{pane.message}</Notice>
     </div>}
   </section>;
