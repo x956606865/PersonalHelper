@@ -9,7 +9,10 @@ case $action in
     dir=$root
     while [[ ! -e $dir/.git && $dir != / ]]; do dir=${dir:h}; dirs=("$dir" "${dirs[@]}"); done
     [[ -e $dir/.git ]] || dirs=("$root")
-    for dir in "${CODEX_HOME:-$HOME/.codex}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${dirs[@]}"; do
+    if [[ $5 != mac ]]; then
+      dirs=("${CODEX_HOME:-$HOME/.codex}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${dirs[@]}")
+    fi
+    for dir in "${dirs[@]}"; do
       for name in AGENTS.override.md AGENTS.md; do
         f=$dir/$name
         [[ -f $f ]] || continue

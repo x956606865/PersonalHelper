@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
+import { once } from 'node:events';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { sshHostSchema, sshLabel, type SshHost } from '../contracts/ssh';
 import type { ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
-import type { BlockDirectory } from '../contracts/ai';
+import { readFile } from 'node:fs/promises';
+import { discoverGlobalRules } from './ai-block-context';
+import type { BlockDirectory, SshRuleSource } from '../contracts/ai';
 
 const run = promisify(execFile);
 const quote = (s:string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -15,6 +19,7 @@ export class SshConnection {
   private readonly dir:string;
   private readonly socket:string;
   private readonly options:string[];
+  private passwordServer?:Server;
   private readonly readScript:string;
   constructor(private readonly host:SshHost, private readonly hook:string) {
     sshHostSchema.parse(host);
@@ -23,15 +28,38 @@ export class SshConnection {
     this.dir=mkdtempSync('/tmp/reipanel-ssh-');
     this.socket=join(this.dir,'mux');
     this.options=[...(host.config ? ['-F',host.config] : []),...(host.port ? ['-p',String(host.port)] : [])];
+    if (host.auth?.method === 'key') {
+      this.options.push('-o','PreferredAuthentications=publickey','-o','IdentitiesOnly=yes','-i',host.auth.identity);
+      if (host.auth.certificate) this.options.push('-o','CertificateFile="'+host.auth.certificate.replace(/["\\]/g,'\\$&')+'"');
+    } else if (host.auth?.method === 'password') {
+      this.options.push('-o','PreferredAuthentications=password','-o','PasswordAuthentication=yes','-o','NumberOfPasswordPrompts=1','-o','BatchMode=no');
+    }
   }
-  close() { rmSync(this.dir,{force:true,recursive:true}); }
+  async passwordEnvironment(secret:string) {
+    const server = createServer(socket => {
+      socket.on('error',() => {});
+      socket.end(secret+'\n');
+      secret = '';
+      server.close();
+    });
+    this.passwordServer = server;
+    server.listen(join(this.dir,'password'));
+    await once(server,'listening');
+    return {SSH_ASKPASS:join(dirname(this.hook),'ssh-askpass'),SSH_ASKPASS_REQUIRE:'force',REIPANEL_SSH_AUTH_DIR:this.dir};
+  }
+  bindPasswordProcess(pid:number) {
+    if (this.passwordServer) writeFileSync(join(this.dir,'pid'),String(pid),{mode:0o600});
+  }
+  close() { if (this.passwordServer?.listening) this.passwordServer.close(); rmSync(this.dir,{force:true,recursive:true}); }
   args(cwd?:string) {
     const script=[
-      'set -e', 'command -v zsh >/dev/null || { echo "远端需要安装 zsh" >&2; exit 1; }',
+      'set -e',
+      ...(cwd ? ['cd ' + quote(cwd)] : []),
+      readFileSync(join(dirname(this.hook),'ssh-bootstrap.sh'),'utf8'),
       'd=$(mktemp -d)', 'trap \'rm -rf -- "$d"\' EXIT',
       'printf %s ' + quote(readFileSync(this.hook,'utf8')) + ' > "$d/.zshenv"',
       'if [ "${ZDOTDIR+x}" ]; then export REIPANEL_USER_ZDOTDIR="$ZDOTDIR"; fi',
-      ...(cwd ? ['cd ' + quote(cwd) ] : []), 'REIPANEL_SSH_SESSION=1 ZDOTDIR="$d" zsh -il',
+      'REIPANEL_SSH_SESSION=1 ZDOTDIR="$d" zsh -il',
     ].join('\n');
     return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-tt','--',this.host.target,'sh -c '+quote(script)];
   }
@@ -77,17 +105,18 @@ export class SshConnection {
     return spawn('/usr/bin/ssh',this.channel('zsh -lc '+quote(script)+' -- '+quote(cwd)+' '+quote(command)),
       {detached:true,stdio:['ignore','pipe','pipe']});
   }
-  async directory(cwd:string):Promise<BlockDirectory> {
-    const [canonical,...rules]=(await this.query([cwd,'inspect',''])).split('\0');
+  async directory(cwd:string,source:SshRuleSource='remote'):Promise<BlockDirectory> {
+    const [canonical,...rules]=(await this.query([cwd,'inspect','','',source])).split('\0');
     if (!canonical?.startsWith('/')) throw new Error('远端未返回有效目录。');
-    return {cwd:canonical,rules:rules.filter(Boolean),trusted:this.trusted.has(canonical),remoteHost:this.label};
+    return {cwd:canonical,rules:rules.filter(Boolean),localRules:source==='mac' ? await discoverGlobalRules() : undefined,trusted:this.trusted.has(canonical),remoteHost:this.label};
   }
-  async rules(cwd:string) {
+  async rules(directory:BlockDirectory,source:SshRuleSource='remote') {
+    const {cwd} = directory;
     if (!this.trusted.has(cwd)) throw new Error('请先信任此 SSH 主机和目录。');
-    const [canonical,...contents]=(await this.query([cwd,'inspect','','rules'])).split('\0');
+    const [canonical,...contents]=(await this.query([cwd,'inspect','','rules',source])).split('\0');
     if (canonical!==cwd) throw new Error('SSH 目录已变化。');
-    const rules=[];
-    for (let i=0; i+1<contents.length; i+=2) rules.push({path:contents[i],text:contents[i+1]});
+    const rules=await Promise.all((directory.localRules ?? []).map(async path => ({source:'mac',path,text:await readFile(path,'utf8')})));
+    for (let i=0; i+1<contents.length; i+=2) rules.push({source:'remote',path:contents[i]!,text:contents[i+1]!});
     return JSON.stringify(rules);
   }
   async projectTool(cwd:string,call:ToolCall,signal:AbortSignal):Promise<ToolResultMessage> {

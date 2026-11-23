@@ -1,0 +1,21 @@
+#!/bin/sh
+# OpenSSH runs this helper directly. Only the profile's own SSH process can claim its password.
+if [ -z "${SSH_ASKPASS_PROMPT:-}" ]; then
+  case "$1" in
+    *"'s password: ")
+      if [ "$PPID" = "$(cat "$REIPANEL_SSH_AUTH_DIR/pid")" ]; then
+        exec /usr/bin/nc -d -U "$REIPANEL_SSH_AUTH_DIR/password"
+      fi ;;
+  esac
+fi
+# Keep host fingerprints and other interactive challenges in their SSH terminal.
+printf '%s ' "$1" > /dev/tty || exit 1
+[ "${SSH_ASKPASS_PROMPT:-}" != none ] || exit 0
+case "$1" in
+  *yes/no*) ;;
+  *) mode=$(stty -g < /dev/tty) || exit 1
+     trap 'stty "$mode" < /dev/tty' EXIT
+     stty -echo < /dev/tty || exit 1 ;;
+esac
+if ! IFS= read -r reply < /dev/tty; then exit 1; fi
+printf '%s\n' "$reply"

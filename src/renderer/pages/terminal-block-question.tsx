@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AiBlock, BlockDirectory } from '../../contracts/ai';
+import type { AiBlock, BlockDirectory, SshRuleSource } from '../../contracts/ai';
 import { commandBlocks, isShellLanguage } from './terminal-command-suggestions';
 import { Icon } from '../components/icon';
 import { ChatTurnMessage } from '../chat/chat-message';
@@ -53,6 +53,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   const [directory, setDirectory] = useState<BlockDirectory>();
   const { conversation } = target;
   const { turns } = conversation;
+  const [sshRuleSource,setSshRuleSource] = useState<SshRuleSource>(conversation.sshRuleSource ?? 'remote');
   const [question, setQuestion] = useState(turns.length || drafting ? '' : repairing ? '定位失败原因，修复后重新构建验证。' : target.block.status ? '为什么这条命令失败了？' : '解释这条命令的结果。');
   const [phase, setPhase] = useState<'question' | 'checking' | 'trust' | 'loading' | 'done'>(turns.length ? 'done' : 'question');
   const {respond, streamingTurn, approval, answerApproval, runningCommand} = useChatConversation(conversation);
@@ -74,8 +75,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
     setError(''); setPhase('checking');
     try {
       const reply = confirmTrust && directory
-        ? await api.ai.request({kind:'trustBlockDirectory',remotePane,cwd:directory.cwd})
-        : await api.ai.request({kind:'inspectBlockDirectory',remotePane,cwd});
+        ? await api.ai.request({kind:'trustBlockDirectory',remotePane,sshRuleSource:remotePane ? sshRuleSource : undefined,cwd:directory.cwd})
+        : await api.ai.request({kind:'inspectBlockDirectory',remotePane,sshRuleSource:remotePane ? sshRuleSource : undefined,cwd});
       if (!sending.current) return;
       if (!reply.directory) throw new Error('无法确认命令的运行目录。');
       setDirectory(reply.directory);
@@ -88,7 +89,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       const trustedCwd = reply.directory.cwd;
       const completed = await respond(options.question, history => drafting
         ? {kind:'draftCommand', ...options, cwd:trustedCwd, history}
-        : {kind:repairing || (remotePane && target.block.status !== 0 && history.length > 0) ? 'repairBlock' : 'askBlock', ...options, block:{...target.block, cwd:trustedCwd}, history});
+        : {kind:repairing || (remotePane && target.block.status !== 0 && history.length > 0) ? 'repairBlock' : 'askBlock', ...options, sshRuleSource:remotePane ? sshRuleSource : undefined, block:{...target.block, cwd:trustedCwd}, history});
       if (!sending.current) return;
       if (!completed) { setPhase('question'); return; }
       setQuestion(''); setPhase('done');
@@ -105,21 +106,30 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   useEffect(() => reportTicket(approval?.ticket),[approval?.ticket,reportTicket]);
   useEffect(() => reportStatus(status),[status,reportStatus]);
   if (!visible) return null;
-  const rules = directory && <details><summary>上下文规则（{directory.rules.length}）</summary>
-    {directory.rules.map(file => <code key={file}>{file}</code>)}</details>;
+  const rules = directory && <details><summary>上下文规则（{directory.rules.length + (directory.localRules?.length ?? 0)}）</summary>
+    {directory.localRules?.map(file => <code key={'mac:'+file}>我的 Mac · {file}</code>)}
+    {directory.rules.map(file => <code key={file}>{directory.remoteHost && '远端 · '}{file}</code>)}</details>;
   if (phase === 'trust' && directory) return <Dialog key="trust" title={directory.remoteHost ? '信任此 SSH 目录？' : '信任此目录？'} onClose={close} footer={<>
     <button className="btn btn-secondary" onClick={close}>取消</button>
     <button className="btn btn-primary" onClick={() => void ask(true)}>信任并继续</button>
   </>}>
     <div className="block-ai-content">
       <code className="block-ai-command">{directory.remoteHost && directory.remoteHost+' · '}{directory.cwd}</code>
-      {directory.remoteHost ? <p>信任仅对本次 SSH 连接中的此目录有效。工作台会将这条命令块、适用的远端规则和 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
+      {directory.remoteHost ? <p>信任仅对本次 SSH 连接中的此目录有效。工作台会将这条命令块、{sshRuleSource === 'mac' ? 'Mac 全局规则' : '远端全局规则'}、远端项目规则及 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
       {rules}
     </div>
   </Dialog>;
   const replying = turns.length > 0;
   const editable = phase === 'question' || phase === 'done';
   const fieldLabel = clarification ? '你的回答' : replying ? '追问' : drafting ? '描述你想做什么' : '问题';
+  const ruleControl = remotePane && <label className="ssh-rule-source">全局规则
+    <select className="select" value={sshRuleSource} disabled={!editable} onChange={e => {
+      const source = e.target.value === 'mac' ? 'mac' : 'remote';
+      conversation.sshRuleSource = source;
+      setSshRuleSource(source);
+      setDirectory(undefined);
+    }}><option value="remote">SSH 主机</option><option value="mac">我的 Mac</option></select>
+    <small>项目规则取自远端命令目录</small></label>;
   const controls = <ChatModelFields catalog={catalog}/>;
   const field = <ChatComposer inputRef={questionField} label={fieldLabel} value={question} onChange={setQuestion}
     placeholder={clarification ? '也可以输入自己的回答…' : replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
@@ -135,7 +145,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{target.remoteLabel && target.remoteLabel+' · '}{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
-      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
+      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{ruleControl}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}
         onClarify={i === turns.length - 1 && editable && model.trim() ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}
@@ -175,7 +185,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <summary>{catalog.summary}</summary>
         {controls}
       </details>
-      {field}
+      {ruleControl}{field}
     </div>}
     {error && <p role="alert" className="danger-text">{error}</p>}
   </Dialog>;

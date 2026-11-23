@@ -80,7 +80,7 @@ export class TerminalHost {
     this.track(owner,id,this.spawn(cols,rows,cwd));
   }
 
-  createSsh(owner:number,id:string,cols:number,rows:number,host:SshHost,cwd?:string) {
+  async createSsh(owner:number,id:string,cols:number,rows:number,host:SshHost,cwd?:string,password?:string) {
     this.validateNew(id,cols,rows);
     if (cwd !== undefined && (typeof cwd !== 'string' || !isAbsolute(cwd))) throw new Error('远端目录无效。');
     const {app}=require('electron') as typeof import('electron');
@@ -88,7 +88,10 @@ export class TerminalHost {
     const remote = new SshConnection(host,hook);
     try {
       const pty=require('node-pty') as typeof import('node-pty');
-      const proc=pty.spawn('/usr/bin/ssh',remote.args(cwd),{cols,rows,name:'xterm-256color',env:terminalEnvironment(process.env,'/bin/zsh')});
+      const auth = password === undefined ? {} : await remote.passwordEnvironment(password);
+      this.validateNew(id,cols,rows);
+      const proc=pty.spawn('/usr/bin/ssh',remote.args(cwd),{cols,rows,name:'xterm-256color',env:{...terminalEnvironment(process.env,'/bin/zsh'),...auth}});
+      remote.bindPasswordProcess(proc.pid);
       const session=this.track(owner,id,proc);
       session.remote=remote;
     } catch (error) { remote.close(); throw error; }

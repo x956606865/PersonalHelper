@@ -33,6 +33,9 @@ export interface TerminalClient {
   pathForFile(file: File): string;
   focusWindow(): Promise<void>;
   openWebLink(url: string): Promise<void>;
+  saveSshPassword(host:import('./ssh').SshHost,password:string):Promise<string>;
+  forgetSshPassword(id:string):Promise<void>;
+  chooseSshFile():Promise<string|null>;
   createSsh(id:string,cols:number,rows:number,host:import('./ssh').SshHost,cwd?:string):Promise<void>;
   createForApproval(ticket:string,id:string,cols:number,rows:number):Promise<void>;
   create(id: string, cols: number, rows: number, directoryFrom?: string, cwd?: string): Promise<void>;

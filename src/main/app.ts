@@ -1,3 +1,5 @@
+import { SshPasswords } from './ssh-password';
+import { sshHostSchema, type SshHost } from '../contracts/ssh';
 import { aiActionSchema } from '../contracts/ai';
 import { AgentApprovalReminder } from './agent-approval-reminder';
 import { AiSettingsHost } from './ai-settings';
@@ -133,7 +135,26 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
-  ipcMain.handle('terminal:ssh',(e,...args:[string,number,number,import('../contracts/ssh').SshHost,string|undefined]) => host.createSsh(owner(e,args,5),...args));
+  const passwords = new SshPasswords(path.join(userData,'ssh-credentials'));
+  ipcMain.handle('terminal:ssh-save-password',(e,...args:[SshHost,string]) => {
+    owner(e,args,2); return passwords.save(...args);
+  });
+  ipcMain.handle('terminal:ssh-forget-password',(e,...args:[string]) => {
+    owner(e,args,1); return passwords.forget(args[0]);
+  });
+  ipcMain.handle('terminal:ssh-choose-file',async (e,...args) => {
+    const window = BrowserWindow.fromId(owner(e,args,0))!;
+    const result = await dialog.showOpenDialog(window,{title:'选择 SSH 文件',defaultPath:path.join(app.getPath('home'),'.ssh'),
+      properties:['openFile','showHiddenFiles','dontAddToRecent']});
+    return result.filePaths[0] ?? null;
+  });
+  ipcMain.handle('terminal:ssh',async (e,...args:[string,number,number,SshHost,string|undefined]) => {
+    const windowId = owner(e,args,5);
+    const [id,cols,rows,profile,cwd] = args;
+    const target = sshHostSchema.parse(profile);
+    const password = target.auth?.method === 'password' ? await passwords.load(target,target.auth.credential) : undefined;
+    return host.createSsh(windowId,id,cols,rows,target,cwd,password);
+  });
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
   ipcMain.handle('terminal:working-directory', (e, ...args: [string]) => {

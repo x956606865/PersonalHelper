@@ -751,3 +751,47 @@ macOS arm64 打包版连接 Docker 中的 OpenSSH 和 zsh。本地和远端的 `
 编译计数器装在临时容器的编译器入口，位于项目外。本用例运行 `cc -fsyntax-only -fno-diagnostics-show-caret src/app.c`。复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --repair`。
 
 [补丁授权](assets/macos-terminal/ssh-repair/patch.png) · [重编译授权](assets/macos-terminal/ssh-repair/rerun.png) · [编译结果](assets/macos-terminal/ssh-repair/verified.png) · [工具调用、哈希和编译计数](assets/macos-terminal/ssh-repair/observations.json)
+
+### SSH 连接管理与认证
+
+macOS arm64 打包版通过列表连接只监听回环地址的 Docker OpenSSH 服务。测试使用临时应用配置、模拟钥匙串、随机密码和临时 SSH CA。每次登录后都在远端 zsh 底部编辑器执行命令，核对远端账号和命令块退出码。
+
+| 操作 | 观察结果 |
+| --- | --- |
+| 新增、编辑和查找 | 原有 SSH 别名配置仍在列表中。新增密码和证书连接，将密码连接重命名为「开发服务器」，搜「开发」只出现这一条。点连接行直接打开远端标签。 |
+| 保存密码并重新登录 | 第一次连接时在终端核对主机指纹。正常退出工作台再打开后，点同一条记录即可登录。更换远端和已存密码后再次登录成功。服务端记录三次密码认证成功。 |
+| 私钥与证书 | 服务端分别记录普通 ED25519 和 CA 签发的 ED25519 证书认证成功。证书的文件名与私钥不同，文件路径含空格。 |
+| 删除连接 | 移除密码连接后，本地加密凭据文件一起移除。再次退出重开，证书连接仍在，密码连接已移除。 |
+
+复测使用 `npm run package` 与 `node scripts/terminal-ssh-profiles-smoke.mjs`，Docker 镜像与前面的 SSH 验收相同。
+
+[连接列表](assets/macos-terminal/ssh-profiles/list.png) · [密码认证](assets/macos-terminal/ssh-profiles/password.png) · [私钥与证书](assets/macos-terminal/ssh-profiles/certificate.png)
+
+**没有 zsh 的远端主机。** 打包版通过证书连接临时 Docker 容器。将远端账号的登录 shell 设为 `/bin/sh` 并卸载 zsh 后，从原连接列表重新登录。在原生提示符执行 `cd /tmp`，核对 `SHELL=/bin/sh`、工作目录和账号，再执行第二条命令，连接持续可用。此模式使用远端 shell 自己的交互，工作台的底部编辑器、命令块与块内 AI 仍由 zsh 集成提供。复测命令为 `node scripts/terminal-ssh-profiles-smoke.mjs --native-shell`。[原生终端验收截图](assets/macos-terminal/ssh-profiles/native-shell.png)
+
+### SSH 缺少 zsh 时询问安装并自动重连
+
+macOS arm64 打包版，测试主机为仅监听回环地址的 Alpine Docker 容器。测试账号的登录 shell 为 `/bin/sh`，容器已卸载 zsh，同时提供 Bash 和 sudo。复测命令为 `node scripts/terminal-ssh-profiles-smoke.mjs --native-shell`。
+
+| 用户选择 | 实测结果 |
+| --- | --- |
+| 使用 Bash | 卡片标明 SSH 主机、端口和待执行的 `sudo apk add zsh`。拒绝后 zsh 仍未安装，SSH 登录次数不变。原窗格内核对了 Bash、远端账号与切换后的目录。 |
+| 在 sudo 提示处按 Ctrl+C | 安装中断，在同一连接进入 Bash，能继续输入。 |
+| 安装并重连 | 批准后在原生终端输入 sudo 密码。实际安装并验证 zsh 成功，服务端记录恰好一次新登录，前后标签数量和窗格 ID 相同。重连后通过底部编辑器执行命令，命令块退出码为 0。 |
+
+另在 Debian Bookworm 容器的真实 PTY 中验证了 apt 安装脚本。首次下载依赖时软件源返回 HTTP 502，脚本进入 Bash。手动再次发起并批准后成功安装 zsh 5.9，返回预期的重连标记。dnf、yum 分支本次未做发行版实测。
+
+[安装询问](assets/macos-terminal/ssh-install/offer.png) · [拒绝后使用 Bash](assets/macos-terminal/ssh-install/bash.png) · [原窗格自动重连](assets/macos-terminal/ssh-install/reconnected.png)
+
+### SSH 命令块对话选择全局规则
+
+macOS arm64 打包版连接临时 Docker SSH 主机，使用本机 Qwen3.6-27B 模型。测试为 Mac 全局、SSH 全局、远端仓库、远端子目录和本机同路径项目分别写入不同的标记，逐个检查实际模型请求的系统消息。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 在远端失败块首次提问 | 新对话默认选中「SSH 主机」。切到「我的 Mac」后，信任窗口列出 Mac 全局规则和远端两层项目规则。确认信任前模型请求数为零。 |
+| 使用 Mac 偏好诊断远端构建 | 每个模型请求均包含 Mac 全局、远端仓库和远端子目录的标记。Agent 读取远端 `src/app.c`，指出第 3 行使用了未声明的 `MISSING_SSH_PORT`。 |
+| 重新打开同一命令块并追问 | 仍选中「我的 Mac」。改选「SSH 主机」再发送，本轮每个请求均使用 SSH 全局和远端两层项目规则。两轮都未包含本机同路径项目的规则，本地窗格的草稿和光标仍在原位。 |
+| 工具栏 | SSH 图标与文字横向排列，和相邻按钮垂直对齐。 |
+
+复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --rule-sources`，地址为测试模型的 OpenAI 兼容端点。[实际请求核对记录](assets/macos-terminal/ssh-rules/observations.json) · [工具栏](assets/macos-terminal/ssh-rules/toolbar.png) · [聊天选择](assets/macos-terminal/ssh-rules/chat.png) · [信任时的文件清单](assets/macos-terminal/ssh-rules/trust.png)

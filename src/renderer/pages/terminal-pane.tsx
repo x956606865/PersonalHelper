@@ -66,9 +66,13 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   const [blockQuery, setBlockQuery] = useState('');
   const [hit, setHit] = useState(0);
   const [alternate, setAlternate] = useState(false);
+  const [sshOffer,setSshOffer] = useState<{shell:string; command:string}>();
+  const [nativeSsh,setNativeSsh] = useState(false);
+  const answerSetup = useRef<(install:boolean)=>void>(undefined);
+  const basicButton = useRef<HTMLButtonElement>(null);
   const prompt = blocks.current?.prompt;
   const starting = !!blocks.current?.starting;
-  const docked = !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
+  const docked = !nativeSsh && !sshOffer && !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
     (starting || (!!prompt?.lastLine && inlinePrompt !== prompt.marker.id));
   useLayoutEffect(() => {
     const draft = contextDraft.current, field = editor.current;
@@ -163,32 +167,74 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     };
     fitPane.current = fitVisible;
     fitVisible();
+    const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
+    let setup:'probe'|'offer'|'declined'|'installing'|'reconnect'|'done' = 'probe';
+    let reconnected = false;
+    if (ssh) {
+      const decide = (install:boolean) => {
+        if (setup !== 'offer') return;
+        setup = install ? 'installing' : 'declined';
+        setSshOffer(undefined);
+        term.options.disableStdin = false;
+        if (!reconnected) term.focus();
+        void client.write(id,install ? 'install\r' : '\r').catch(report);
+      };
+      answerSetup.current = decide;
+      term.parser.registerOscHandler(9274, packet => {
+        if (disposed || setup === 'done') return true;
+        if (packet === 'ready' && setup === 'probe') setup = 'done';
+        else if (packet === 'native') { setup = 'done'; setNativeSsh(true); setSshOffer(undefined); term.options.disableStdin=false; }
+        else if (packet === 'installed' && setup === 'installing') setup = 'reconnect';
+        else if (packet.startsWith('offer;') && setup === 'probe') {
+          const match = /^offer;(bash|sh);([^\x00-\x1f]{1,160})$/.exec(packet);
+          if (match) {
+            setup = 'offer';
+            if (reconnected) decide(false);
+            else {
+              term.options.disableStdin = true;
+              setSshOffer({shell:match[1]!,command:match[2]!});
+            }
+          }
+        }
+        return true;
+      });
+    }
+    function attach(creation:Promise<void>,cols:number,rows:number) {
+      void creation.then(() => {
+        if (disposed || exited) return;
+        live = true;
+        update(id, { state: 'running' });
+        if (term.cols !== cols || term.rows !== rows) void client!.resize(id,term.cols,term.rows).catch(report);
+      }, error => {
+        if (disposed) return;
+        term.options.disableStdin = true;
+        update(id, { state:'failed', message:String(error instanceof Error ? error.message : error) });
+      });
+    }
     const unsubscribe = client.onEvent(event => {
       if (event.id !== id) return;
-      if (event.type === 'data') term.write(event.data);
-      else {
-        term.write('', () => { if (!disposed) history.finish(event.code); });
-        exited = true;
-        live = false;
-        term.options.disableStdin = true;
-        update(id, { state: 'exited', message: '进程已退出（' + event.code + '）' });
-      }
-    });
-    // Register output before spawn so even a one-shot shell's first and last chunks reach the screen.
-    const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
-    const initialCols = term.cols, initialRows = term.rows;
-    const creation = approvalTicket ? client.createForApproval(approvalTicket, id, initialCols, initialRows)
-      : ssh ? client.createSsh(id,initialCols,initialRows,ssh,cwd) : client.create(id, initialCols, initialRows, directoryFrom, cwd);
-    void creation.then(() => {
-      if (disposed || exited) return;
-      live = true;
-      update(id, { state: 'running' });
-      if (term.cols !== initialCols || term.rows !== initialRows) void client.resize(id, term.cols, term.rows).catch(report);
-    }, error => {
-      if (disposed) return;
+      if (event.type === 'data') { term.write(event.data); return; }
+      exited = true;
+      live = false;
       term.options.disableStdin = true;
-      update(id, { state: 'failed', message: String(error instanceof Error ? error.message : error) });
+      // Drain pending output first: the verified-install marker can arrive with the final SSH bytes.
+      term.write('', () => {
+        if (disposed) return;
+        history.finish(event.code);
+        setSshOffer(undefined);
+        if (ssh && setup === 'reconnect' && event.code === 78 && !reconnected) {
+          reconnected = true;
+          setup = 'probe';
+          exited = false;
+          term.options.disableStdin = false;
+          update(id,{state:'starting'});
+          attach(client.createSsh(id,term.cols,term.rows,ssh,cwd),term.cols,term.rows);
+        } else update(id, { state:'exited', message:'进程已退出（' + event.code + '）' });
+      });
     });
+    const {cols,rows} = term;
+    attach(approvalTicket ? client.createForApproval(approvalTicket,id,cols,rows)
+      : ssh ? client.createSsh(id,cols,rows,ssh,cwd) : client.create(id,cols,rows,directoryFrom,cwd),cols,rows);
     term.onData(data => { if (live) void client.write(id, data).catch(report); });
     term.onBinary(data => { if (live) void client.writeBinary(id, data).catch(report); });
     term.onResize(({ cols, rows }) => { if (live) void client.resize(id, cols, rows).catch(report); });
@@ -202,6 +248,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     prefersDark.addEventListener('change', updateTheme);
     return () => {
       disposed = true;
+      answerSetup.current = undefined;
       unsubscribe();
       observer.disconnect();
       themes.disconnect();
@@ -230,10 +277,11 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   // Dialog cleanup restores the previous button before this returns focus to the terminal.
   useEffect(() => {
     if (!active || !focused || !focusAllowed) return;
+    if (sshOffer) { basicButton.current?.focus(); return; }
     if (searching) { setScope(undefined); input.current?.focus(); input.current?.select(); }
     else if (scoped) blockInput.current?.focus();
     else focusEntry();
-  }, [active, focused, focusAllowed, searching, scoped, docked, starting]);
+  }, [active, focused, focusAllowed, searching, scoped, docked, starting, sshOffer]);
 
   useLayoutEffect(() => {
     if (emulator.current) emulator.current.options.cursorInactiveStyle = docked ? 'none' : 'outline';
@@ -352,7 +400,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
         }}
         ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'} branch={prompt?.branch}
         fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
-      normal={!alternate && !approvalTicket} enabled={!approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
+      normal={!nativeSsh && !alternate && !approvalTicket} enabled={!nativeSsh && !approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
         <span className="block-search-context" title={block.command}>{block.command}</span>
         <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"
@@ -388,6 +436,13 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
         onClick={() => find(true)}><Icon name="chevronDown" size={14} /></button>
       <button className="terminal-icon" aria-label="关闭搜索" title="关闭搜索（Esc）" onClick={endSearch}><Icon name="x" size={14} /></button>
     </div>}
+    {ssh && sshOffer && <section className="ssh-install-offer" aria-label="安装远端 zsh">
+      <strong><Icon name="server"/>在 {sshLabel(ssh)} 安装 zsh？</strong>
+      <p>安装后自动重连，启用底部编辑器、命令块和块内 AI。</p>
+      <code>{sshOffer.command}</code>
+      <div><button ref={basicButton} className="btn btn-secondary" onClick={()=>answerSetup.current?.(false)}>使用 {sshOffer.shell === 'bash' ? 'Bash' : 'sh'}</button>
+        <button className="btn btn-primary" onClick={()=>answerSetup.current?.(true)}>安装并重连</button></div>
+    </section>}
     {!docked && agentEntry && <div className="terminal-agent-slot">{agentEntry}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={

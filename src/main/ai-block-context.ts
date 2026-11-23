@@ -9,6 +9,33 @@ async function info(file: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
 }
 
+async function discoverRules(directories: string[], root?: string) {
+  const rules: string[] = [];
+  for (const directory of directories) {
+    for (const name of ['AGENTS.override.md', 'AGENTS.md']) {
+      const file = path.join(directory, name);
+      if (!(await info(file))?.isFile()) continue;
+      const target = await realpath(file);
+      if (root && path.relative(root, target).split(path.sep)[0] === '..') {
+        throw new Error('项目规则指向仓库之外：' + file);
+      }
+      if (!rules.includes(target)) rules.push(target);
+      break;
+    }
+  }
+  return rules;
+}
+
+function globalRuleDirectories() {
+  const codex = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+  const pi = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
+  return [codex, pi];
+}
+
+export function discoverGlobalRules() {
+  return discoverRules(globalRuleDirectories());
+}
+
 export async function discoverBlockDirectory(input: string, trusted: string[]): Promise<BlockDirectory> {
   if (!path.isAbsolute(input)) throw new Error('这条命令缺少绝对工作目录。');
   const cwd = await realpath(input);
@@ -22,21 +49,10 @@ export async function discoverBlockDirectory(input: string, trusted: string[]): 
     dir = parent;
   }
   const root = dirs.at(-1)!;
-  const codex = process.env.CODEX_HOME || path.join(homedir(), '.codex');
-  const global = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
-  const rules: string[] = [];
-  for (const directory of [codex, global, ...dirs.reverse()]) {
-    for (const name of ['AGENTS.override.md', 'AGENTS.md']) {
-      const file = path.join(directory, name);
-      if (!(await info(file))?.isFile()) continue;
-      const target = await realpath(file);
-      if (directory !== codex && directory !== global && path.relative(root, target).split(path.sep)[0] === '..') {
-        throw new Error('项目规则指向仓库之外：' + file);
-      }
-      if (!rules.includes(target)) rules.push(target);
-      break;
-    }
-  }
+  const globalDirs = globalRuleDirectories();
+  const globalRules = await discoverRules(globalDirs);
+  const projectRules = await discoverRules(dirs.reverse().filter(dir => !globalDirs.includes(dir)), root);
+  const rules = [...new Set([...globalRules, ...projectRules])];
   return { cwd, rules, trusted: trusted.includes(cwd) };
 }
 

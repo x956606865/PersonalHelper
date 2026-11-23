@@ -1,0 +1,37 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { sshEndpoint, sshHostSchema, type SshHost } from '../contracts/ssh';
+
+export class SshPasswords {
+  constructor(private readonly directory:string) {}
+  private file(id:string) { return join(this.directory,z.uuid().parse(id)); }
+  async save(profile:SshHost,password:string) {
+    const host = sshHostSchema.parse(profile);
+    if (typeof password !== 'string' || !password || /[\r\n\0]/.test(password) || Buffer.byteLength(password)>1022)
+      throw new Error('请输入有效的 SSH 密码。');
+    const {safeStorage} = require('electron') as typeof import('electron');
+    const encrypted = await safeStorage.encryptStringAsync(JSON.stringify({endpoint:sshEndpoint(host),password}));
+    await mkdir(this.directory,{recursive:true,mode:0o700});
+    const id = randomUUID();
+    await writeFile(this.file(id),encrypted,{flag:'wx',mode:0o600});
+    if (host.auth?.method !== 'password') return id;
+    // Open panes and saved layouts keep referring to the same credential after rotation.
+    const existing = host.auth.credential;
+    try {
+      await this.load(host,existing);
+      await rename(this.file(id),this.file(existing));
+      return existing;
+    } finally { await this.forget(id); }
+  }
+  async load(host:SshHost,id:string):Promise<string> {
+    const {safeStorage} = require('electron') as typeof import('electron');
+    const bytes = await readFile(this.file(id)).catch(() => { throw new Error('找不到保存的密码，请编辑 SSH 连接并重新输入。'); });
+    const decrypted = await safeStorage.decryptStringAsync(bytes);
+    const secret = JSON.parse(decrypted.result);
+    if (secret.endpoint !== sshEndpoint(host) || typeof secret.password !== 'string') throw new Error('连接地址已改变，请重新保存密码。');
+    return secret.password;
+  }
+  async forget(id:string) { await rm(this.file(id),{force:true}); }
+}

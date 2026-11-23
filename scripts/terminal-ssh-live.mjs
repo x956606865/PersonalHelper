@@ -10,7 +10,8 @@ assert.equal(base.hostname,'127.0.0.1');
 const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
 const repair = process.argv.includes('--repair');
-const shots=path.resolve('docs/plans/assets/macos-terminal',repair ? 'ssh-repair' : 'ssh');
+const ruleSources=process.argv.includes('--rule-sources');
+const shots=path.resolve('docs/plans/assets/macos-terminal',ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -32,6 +33,15 @@ try {
   put('/home/tester/.zshrc',"autoload -Uz compinit; compinit -D\nPROMPT='ssh %~ %# '\n");
   put(cwd+'/src/app.c','// '+remote+'\nint main(void) {\n  return MISSING_SSH_PORT;\n}\n');
   put(cwd+'/AGENTS.md','SSH_RULE_'+tag); put(cwd+'/only-remote.txt','remote');
+  const localGlobal=path.join(root,'personal-rules');
+  if (ruleSources) {
+    await mkdir(localGlobal);
+    await writeFile(path.join(localGlobal,'AGENTS.md'),'MAC_PREFERENCES_'+tag);
+    await writeFile(path.join(cwd,'AGENTS.md'),'LOCAL_PROJECT_'+tag);
+    docker('exec',container,'mkdir','-p','/home/tester/.codex',root+'/.git');
+    put('/home/tester/.codex/AGENTS.md','SSH_PREFERENCES_'+tag);
+    put(root+'/AGENTS.md','SSH_REPO_'+tag);
+  }
   const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
   if (repair) {
     put('/usr/local/bin/cc','#!/bin/sh\necho build >> "$HOME/compile-count"\nexec /usr/bin/cc "$@"\n');
@@ -41,7 +51,7 @@ try {
   }
   docker('exec',container,'chmod','700','/home/tester/.ssh');
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
-    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:root,PI_CODING_AGENT_DIR:root}});
+    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:ruleSources ? localGlobal : root,PI_CODING_AGENT_DIR:ruleSources ? localGlobal : root}});
   page=await app.firstWindow(); page.setDefaultTimeout(18000); await page.emulateMedia({reducedMotion:'reduce'});
   await app.evaluate(({net})=>{
     const fetch=net.fetch.bind(net); globalThis.sshRequests=[];
@@ -64,11 +74,24 @@ try {
   };
   await run('cd '+cwd,0);
   const localTab=page.getByRole('tab',{selected:true}); const localId=await localTab.getAttribute('id');
-  await button('SSH 主机').click();
+  if (ruleSources) {
+    const sshButton=button('SSH 主机');
+    const geometry=await sshButton.evaluate(el=>{
+      const icon=el.querySelector('svg').getBoundingClientRect();
+      const range=document.createRange(); range.selectNodeContents(el.lastChild);
+      const label=range.getBoundingClientRect();
+      const neighbour=el.nextElementSibling.querySelector('svg').getBoundingClientRect();
+      return {gap:label.left-icon.right,centerOffset:Math.abs((label.top+label.height/2)-(icon.top+icon.height/2)),nextOffset:Math.abs(icon.top-neighbour.top)};
+    });
+    assert.ok(geometry.gap>0 && geometry.centerOffset<=2 && geometry.nextOffset<=1,JSON.stringify(geometry));
+    await page.locator('.terminal-tools').screenshot({path:path.join(shots,'toolbar.png')});
+  }
+  await button('SSH 主机').click(); await button('新增连接').click();
+  await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
-  await page.getByLabel('SSH 配置文件').fill(config); await button('保存主机').click();
-  if (!repair) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
-  await button('连接').click();
+  await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
+  if (!repair && !ruleSources) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  await button('连接 tester@fixture:'+port).click();
   await run('cd '+cwd,0);
   await editor.fill('cat only-'); await editor.press('Tab');
   await page.waitForFunction(()=>document.querySelector('.terminal-pane[data-focused=true] textarea[aria-label="命令编辑器"]')?.value.trim()==='cat only-remote.txt');
@@ -76,7 +99,7 @@ try {
   await editor.press('Control+r');
   await pane.getByRole('textbox',{name:'搜索命令历史'}).fill('REMOTE_HISTORY_'+tag);
   await pane.getByRole('option',{name:new RegExp('REMOTE_HISTORY_'+tag)}).waitFor();
-  if (!repair) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
+  if (!repair && !ruleSources) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await run(build,1); await run('cd /tmp',0);
   const remoteTab=page.getByRole('tab',{selected:true}), remoteId=await remoteTab.getAttribute('id');
@@ -86,12 +109,24 @@ try {
   await editor.press('Meta+ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
   await page.getByRole('menuitem',{name:'问这个命令块'}).click();
   const dialog=page.getByRole('dialog',{name:'问这个命令块'}), trust=page.getByRole('dialog',{name:'信任此 SSH 目录？'});
+  const selector=dialog.getByRole('combobox',{name:/全局规则/});
+  if (ruleSources) {
+    assert.equal(await selector.inputValue(),'remote');
+    await selector.selectOption('mac');
+    await dialog.screenshot({path:path.join(shots,'chat.png'),animations:'disabled'});
+  }
   await dialog.getByRole('textbox',{name:'问题'}).fill('为什么失败');
   await dialog.getByRole('button',{name:'发送',exact:true}).click();
   await trust.waitFor(); assert.ok((await trust.innerText()).includes('tester@fixture:'+port+' · '+cwd));
   assert.equal(await app.evaluate(()=>globalThis.sshRequests.length),0);
   await trust.locator('summary').click();
-  if (!repair) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  if (!repair && !ruleSources) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  if (ruleSources) {
+    const shown=await trust.innerText();
+    assert.ok(shown.includes('我的 Mac · '+localGlobal+'/AGENTS.md') && shown.includes('远端 · '+cwd+'/AGENTS.md'));
+    assert.ok(!shown.includes('/home/tester/.codex/AGENTS.md'));
+    await trust.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  }
   await trust.getByRole('button',{name:'信任并继续'}).click();
   const follow = dialog.getByRole('textbox',{name:/^(追问|你的回答)$/});
   await follow.waitFor({timeout:180000});
@@ -103,8 +138,33 @@ try {
   assert.ok(JSON.stringify(messages).includes('SSH_RULE_'+tag));
   assert.ok(!JSON.stringify(requests).includes(local) && !JSON.stringify(requests).includes(draft));
   assert.match(answer,/src\/app\.c/); assert.match(answer,/MISSING_SSH_PORT/); assert.match(answer,/[:：]3|第\s*3\s*行/); assert.match(answer,/未[被曾]?声明|未定义|没有.*声明|未.*定义|undeclared/i);
-  if (!repair) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
-  if (!repair) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  if (!repair && !ruleSources) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
+  if (!repair && !ruleSources) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  let ruleEvidence;
+  if (ruleSources) {
+    function markers(body) {
+      const system=body.messages.filter(m=>m.role==='system').map(m=>m.content).join(' ');
+      return ['MAC_PREFERENCES','SSH_PREFERENCES','LOCAL_PROJECT','SSH_REPO','SSH_RULE'].filter(name=>system.includes(name+'_'+tag));
+    }
+    const mac=['MAC_PREFERENCES','SSH_REPO','SSH_RULE'], ssh=['SSH_PREFERENCES','SSH_REPO','SSH_RULE'];
+    for (const body of requests) assert.deepEqual(markers(body),mac);
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await editor.press('Meta+ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
+    await page.getByRole('menuitem',{name:'问这个命令块'}).click();
+    assert.equal(await selector.inputValue(),'mac');
+    await selector.selectOption('remote');
+    await follow.fill('请用一句话概括刚才的编译错误。'); await follow.press('Enter');
+    await page.waitForFunction(()=>!document.querySelector('textarea[aria-label="追问"]'));
+    await follow.waitFor({timeout:180000});
+    const next=await app.evaluate(()=>globalThis.sshRequests);
+    assert.ok(next.length>requests.length);
+    for (const body of next.slice(requests.length)) assert.deepEqual(markers(body),ssh);
+    ruleEvidence={
+      mac:{requests:requests.length,systemRuleMarkers:markers(requests[0])},
+      remote:{requests:next.length-requests.length,systemRuleMarkers:markers(next.at(-1))},
+      requestsBeforeTrust:0,retainedOnReopen:true
+    };
+  }
   let repairEvidence;
   if (repair) {
     const state = async () => {
@@ -171,7 +231,7 @@ try {
   await page.locator('#'+localId).click();
   assert.equal(await editor.inputValue(),draft);
   assert.equal(await editor.evaluate(el=>el.selectionStart),draft.length-1);
-  await writeFile(path.join(shots,'observations.json'),JSON.stringify({model:path.basename(requests[0].model),toolCalls:messages.flatMap(m=>(m.tool_calls??[]).map(c=>c.function)),host:'tester@fixture',cwd,build,status:1,sourceToolRead:remote,completion:'cat only-remote.txt',history:'print REMOTE_HISTORY_'+tag,requests:requests.length,answer,localDraftPreserved:true,localCaret:draft.length-1,repair:repairEvidence},null,2)+'\n');
+  await writeFile(path.join(shots,'observations.json'),JSON.stringify({model:path.basename(requests[0].model),toolCalls:messages.flatMap(m=>(m.tool_calls??[]).map(c=>c.function)),host:'tester@fixture',cwd,build,status:1,sourceToolRead:remote,completion:'cat only-remote.txt',history:'print REMOTE_HISTORY_'+tag,requests:requests.length,answer,localDraftPreserved:true,localCaret:draft.length-1,repair:repairEvidence,ruleSources:ruleEvidence},null,2)+'\n');
   console.log('Packaged SSH acceptance passed',requests[0].model);
 } catch(e) {
   if(page) console.error((await page.locator('body').innerText()).slice(-2200));

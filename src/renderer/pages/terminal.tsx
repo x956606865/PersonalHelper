@@ -151,7 +151,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   };
   function connectSsh(host:SshHost,cwd?:string) {
     const pane={...newPane(),ssh:host,cwd};
-    const tab={id:pane.id,number:nextNumber.current++,customTitle:sshLabel(host),focused:pane.id,layout:pane};
+    const tab={id:pane.id,number:nextNumber.current++,customTitle:host.name || sshLabel(host),focused:pane.id,layout:pane};
     setTabs(previous=>[...previous,tab]); setCurrent(tab.id); setSearchPane(null); setSshList(false);
   }
   const selectTab = (tab: TerminalTab) => {
@@ -388,7 +388,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       </div>
       {sshList && <SshHostsDialog close={()=>setSshList(false)} connect={connectSsh}/>}
       <div className="terminal-tools">
-        <button className="terminal-icon" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/></button>
+        <button className="terminal-icon ssh-launch" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>

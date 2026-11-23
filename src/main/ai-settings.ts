@@ -321,7 +321,7 @@ export class AiSettingsHost {
       switch (action.kind) {
         case 'inspectBlockDirectory':
         case 'trustBlockDirectory': {
-          const directory = remote ? await remote.directory(action.cwd) : await discoverBlockDirectory(action.cwd, data.trustedDirectories ?? []);
+          const directory = remote ? await remote.directory(action.cwd,action.sshRuleSource) : await discoverBlockDirectory(action.cwd, data.trustedDirectories ?? []);
           if (action.kind === 'trustBlockDirectory' && !directory.trusted) {
             if (action.cwd !== directory.cwd) throw new Error('目录已变化，请重新查看信任提示。');
             if (remote) remote.trusted.add(directory.cwd);
@@ -366,9 +366,9 @@ export class AiSettingsHost {
           let prompt;
           if (action.kind === 'draftCommand' || action.kind === 'askBlock' || action.kind === 'repairBlock') {
             const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
-            const directory = remote ? await remote.directory(cwd) : await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
+            const directory = remote ? await remote.directory(cwd,action.kind === 'draftCommand' ? undefined : action.sshRuleSource) : await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
             prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history)
-              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock', remote ? await remote.rules(directory.cwd) : undefined);
+              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock', remote ? await remote.rules(directory,action.sshRuleSource) : undefined);
           }
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;
