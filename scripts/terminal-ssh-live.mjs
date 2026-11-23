@@ -18,9 +18,10 @@ const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
 const catalog=process.argv.includes('--catalog');
 const programInput=process.argv.includes('--program-input');
+const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -105,13 +106,56 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (performanceTest) {
+    const target='tester@fixture:'+port;
+    const section=page.getByRole('region',{name:'系统性能'});
+    const remoteId=await pane.getAttribute('id');
+    await editor.fill('git diff --');
+    await button('系统性能').click();await section.getByText(target,{exact:true}).waitFor();
+    await section.getByLabel('性能刷新间隔').selectOption('2');
+    await section.getByText(/KiB\/s|MiB\/s|\bB\/s/).first().waitFor();
+    const sample=await page.evaluate(p=>window.reiPanel.terminal.performanceSample(2,p),remoteId.slice(5));
+    assert.ok(sample.cpu!==null && sample.cpu>=0 && sample.cpu<=100);
+    assert.ok(sample.network && sample.network.up>=0 && sample.network.down>=0);
+    assert.equal(sample.memory.total,Number(remoteExec('awk','/^MemTotal:/ {print $2}','/proc/meminfo'))*1024);
+    assert.equal(sample.disk.total,Number(remoteExec('df','-kP','/').split('\n').at(-1).split(/\s+/)[1])*1024);
+    await page.screenshot({path:path.join(shots,'ssh.png')});
+    await page.locator('[id="'+localId+'"]').click();
+    await section.getByText('本机 Mac',{exact:true}).waitFor();
+    await section.getByText(/GiB/).first().waitFor();
+    const mac=await page.evaluate(()=>window.reiPanel.terminal.performanceSample(2));
+    assert.notEqual(sample.disk.total,mac.disk.total);
+    await page.getByRole('tab',{name:new RegExp('fixture')}).click();
+    assert.equal(await editor.inputValue(),'git diff --');
+    await section.getByText(target,{exact:true}).waitFor();
+    await button('系统性能').click();
+    await button('SSH 主机').click();await button('连接 '+target).click();
+    await run('pwd',0);
+    const secondId=(await pane.getAttribute('id')).slice(5);
+    assert.notEqual(secondId,remoteId.slice(5));
+    await app.evaluate(()=>{
+      const proto=process.getBuiltinModule('child_process').ChildProcess.prototype,spawn=proto.spawn;
+      globalThis.remoteProbeCount=0;
+      proto.spawn=function(options) {
+        if (options.file==='/usr/bin/ssh' && options.args.some(arg=>arg.includes('/proc/net/dev'))) globalThis.remoteProbeCount++;
+        return spawn.call(this,options);
+      };
+    });
+    // Expire the last visible sample, then read from both live SSH sessions concurrently.
+    await new Promise(resolve=>setTimeout(resolve,2100));
+    const pair=await page.evaluate(ids=>Promise.all(ids.map(id=>window.reiPanel.terminal.performanceSample(2,id))),[remoteId.slice(5),secondId]);
+    assert.deepEqual(pair[0],pair[1]);
+    assert.equal(await app.evaluate(()=>globalThis.remoteProbeCount),1);
+    console.log(JSON.stringify({remote:sample,macDiskTotal:mac.disk.total,sourceSwitched:true,draftPreserved:true,twoSshSessionsProbeCount:1}));
+    return;
+  }
   if (programInput) {
     put(cwd+'/select.sh', "printf '1) Web\\n2) Admin\\n请选择应用：'; read -r app\nprintf '继续？ [y/N] '; read -r agree\nprintf '项目名称：'; read -r name\nprintf '%s\\n' \"$app\" \"$agree\" \"$name\" > /home/tester/answers\n");
     await editor.fill('sh select.sh');await editor.press('Enter');

@@ -863,3 +863,13 @@ Debian bookworm-slim 实测中，jq 可以走 apt，ast-grep 在索引中没有�
 macOS 打包版运行真实 sh 脚本，从第一道题到提交中文项目名全程使用键盘，逐题核对实际焦点。方向键选 TypeScript，空格勾选 ESLint 和 Tests，再移到未勾选的 Docs 后回车，脚本收到 2 和 1,2。「是／否」用左右键和 Y/N 切换，回车后脚本收到 n。第二次用鼠标选 Python、勾选 Docs，Tab 移到确认按钮后按上键返回 Tests，空格勾选，点击确认及「是」，脚本收到 3、2,3 和 y。另用读取原始按键的 Node 向导核对鼠标和键盘选中了 Docs、Tests；连续两次同名输入提示分别收到 first、second。SSH 复测中，远端脚本收到 2、y 和「远端应用」，模型请求次数为零。
 
 复测入口为 `node scripts/terminal-program-input-smoke.mjs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --program-input`。[多选](assets/macos-terminal/program-input/multiple.png) · [是或否](assets/macos-terminal/program-input/confirm.png) · [文本输入](assets/macos-terminal/program-input/text.png) · [SSH 窗格](assets/macos-terminal/program-input/ssh.png)
+
+### 随当前窗格显示系统性能
+
+工具栏的「性能」开关展开本窗口的指标栏，默认关闭。可选 2、5、10、30 秒刷新，默认 5 秒，刷新间隔在窗口间同步并保存。CPU 采用所有核心的平均使用率，内存和磁盘同时显示比例与容量，网速显示上行和下行字节率。Mac 统计以太网和 Wi-Fi 接口、启动磁盘和扣除文件缓存后的内存，Linux 统计非回环接口、根文件系统和按 MemAvailable 计算的已用内存。首次打开先读取计数基线，再刷新速率。
+
+macOS 打包版同时用两个独立窗口读取本机指标，三组配对请求覆盖两个采样周期，实际只启动两次 netstat。此次本机测量的四次 netstat 耗时为 5–7 毫秒。设置为 2 秒并切到「今日」或收起性能栏，各等待超过一个采样周期，新增采集次数均为零。
+
+Docker Linux SSH 窗格的内存总量和磁盘容量分别与远端 /proc/meminfo 和 df 一致。切回本机后，磁盘总量从 58.4 GiB 切换至 926 GiB，返回 SSH 时草稿仍在。同一连接配置打开两个独立 SSH 会话，并发取样只启动一次远端探测。SSH 的 Darwin 采集脚本也在本机 Mac 核对了四项指标；远端端到端测试使用 Linux。
+
+复测入口为 `node scripts/terminal-performance-smoke.mjs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --performance`。[本机截图](assets/macos-terminal/performance/mac.png) · [SSH 截图](assets/macos-terminal/performance/ssh.png)

@@ -27,6 +27,7 @@ export type AgentToolId = typeof agentToolIds[number];
 export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?:boolean; location?:string; version?:string; command?:string; reason?:string }
 
 export interface TerminalClient {
+  performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   agentTools(pane:string,cwd?:string):Promise<AgentToolStatus[]>;
   installAgentTool(pane:string,session:string,tool:AgentToolId,expectedCommand:string,cols:number,rows:number):Promise<void>;
   approvalVisibility(ticket:string,tabTitle:string,viewing:boolean):Promise<void>;

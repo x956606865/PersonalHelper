@@ -96,6 +96,7 @@ const organization = createOrganizationClients({
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
   pathForFile: file => webUtils.getPathForFile(file),
+  performanceSample:(seconds,pane) => ipcRenderer.invoke('terminal:performance', seconds, pane),
   saveSshPassword:(host,password) => ipcRenderer.invoke('terminal:ssh-save-password',host,password),
   forgetSshPassword:id => ipcRenderer.invoke('terminal:ssh-forget-password',id),
   chooseSshFile:() => ipcRenderer.invoke('terminal:ssh-choose-file'),

@@ -1,3 +1,4 @@
+import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
 import {SshHostsDialog} from './terminal-ssh-hosts';
 import {sshLabel,type SshHost} from '../../contracts/ssh';
@@ -108,6 +109,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string}>();
+  const [performanceOpen,setPerformanceOpen]=useState(false);
   const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
@@ -393,6 +395,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         <button className="terminal-icon terminal-labeled" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
         <button className="terminal-icon terminal-labeled" aria-label="Agent 工具" title="Agent 工具" disabled={focusedPane?.state!=='running'}
           onClick={()=>{if(focusedPane) setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}}><Icon name="wrench"/>工具</button>
+        <button className="terminal-icon terminal-labeled" aria-label="系统性能" title="系统性能" aria-pressed={performanceOpen}
+          onMouseDown={e=>e.preventDefault()} onClick={()=>setPerformanceOpen(value=>!value)}><Icon name="activity"/>性能</button>
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
@@ -406,6 +410,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
+    {performanceOpen && <TerminalPerformance key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
+      remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
+      available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
     {tabs.map(tab => {
       const { panes, dividers } = placeLayout(tab.layout);
       const active = visible && tab.id === activeTab?.id;

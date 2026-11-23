@@ -1,3 +1,4 @@
+import { systemProbe, parseRemoteReading } from './terminal-performance-ssh';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -71,6 +72,10 @@ export class SshConnection {
   private toolChannel(script:string,tty=false) {
     const body=quote(script);
     return this.channel('if command -v zsh >/dev/null; then exec zsh -fc '+body+'; else exec sh -c '+body+'; fi',tty);
+  }
+  async systemReading() {
+    const {stdout} = await run('/usr/bin/ssh', this.channel('sh -c '+quote(systemProbe)), {timeout:8000,maxBuffer:65536});
+    return parseRemoteReading(stdout);
   }
   async probeTools(cwd?:string) {
     return (await run('/usr/bin/ssh',this.toolChannel('set -- '+quote(cwd ?? '')+'\n'+probeTools),{timeout:10000,maxBuffer:32768})).stdout;

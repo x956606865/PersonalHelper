@@ -1,3 +1,5 @@
+import { PerformanceSampler } from './terminal-performance';
+import { sshEndpoint } from '../contracts/ssh';
 import { SshConnection } from './terminal-ssh';
 import type { SshHost } from '../contracts/ssh';
 import { homedir, userInfo } from 'node:os';
@@ -52,6 +54,7 @@ function validateSize(cols: number, rows: number): void {
 
 interface Session {
   remote?: SshConnection;
+  performance?: { endpoint: string; sampler: PerformanceSampler };
   owner: number;
   process: TerminalProcess;
   exited: Promise<PaneCommandExit>;
@@ -96,12 +99,22 @@ export class TerminalHost {
       remote.bindPasswordProcess(proc.pid);
       const session=this.track(owner,id,proc);
       session.remote=remote;
+      const endpoint=JSON.stringify([sshEndpoint(host),host.auth]);
+      session.performance=[...this.sessions.values()].find(other=>other.performance?.endpoint===endpoint)?.performance
+        ?? {endpoint,sampler:new PerformanceSampler()};
     } catch (error) { remote.close(); throw error; }
   }
   remote(owner:number,id:string) {
     const connection=this.owned(owner,id).remote;
     if (!connection) throw new Error('这不是远端 SSH 会话。');
     return connection;
+  }
+
+  remotePerformance(owner:number,id:string,seconds:number) {
+    const session=this.owned(owner,id);
+    const remote=session.remote;
+    if (!remote || !session.performance) throw new Error('远端会话不可用。');
+    return session.performance.sampler.sample(seconds,()=>remote.systemReading());
   }
 
   agentTools(owner:number,pane:string,cwd?:string) {

@@ -20,6 +20,8 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
+import { PerformanceSampler, readMac } from './terminal-performance';
+import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
 import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
@@ -135,6 +137,13 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
+  const macPerformance = new PerformanceSampler();
+  ipcMain.handle('terminal:performance', (event, ...args: [number, string | undefined]) => {
+    const id = owner(event, args, 2);
+    const [seconds, pane] = args;
+    if (!refreshSeconds.some(value => value === seconds)) throw new Error('无效的刷新间隔。');
+    return pane === undefined ? macPerformance.sample(seconds, readMac) : host.remotePerformance(id, pane, seconds);
+  });
   const passwords = new SshPasswords(path.join(userData,'ssh-credentials'));
   ipcMain.handle('terminal:ssh-save-password',(e,...args:[SshHost,string]) => {
     owner(e,args,2); return passwords.save(...args);
