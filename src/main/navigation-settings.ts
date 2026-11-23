@@ -12,8 +12,8 @@ export async function openNavigationSettings(directory: string) {
   const file = path.join(directory, 'navigation.json');
   const saved = await readJsonFile(file, enabledSchema);
   const existing = ['data/reipanel.sqlite', 'pinboard.sqlite'].some(name => existsSync(path.join(directory, name)));
-  const available = navigationPages.filter(page => page !== 'terminal' || process.platform === 'darwin');
-  const defaults = existing ? available : [...defaultNavigation, 'terminal'];
+  const available = navigationPages.filter(page => (page !== 'terminal' && page !== 'database') || process.platform === 'darwin');
+  const defaults = existing ? available : [...defaultNavigation, 'terminal', 'database'];
   let enabled = available.filter(page => (saved ?? defaults).includes(page));
   if (!enabled.length) enabled = [...defaultNavigation];
   if (!saved) await writeJsonFile(file, enabled);

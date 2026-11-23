@@ -1,3 +1,4 @@
+import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
 import { sshHostSchema, type SshHost } from '../contracts/ssh';
 import { aiActionSchema } from '../contracts/ai';
@@ -130,6 +131,10 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
   }
 }) : undefined;
 
+const database=new DatabaseHost(userData,(owner,session)=>{
+  const window=BrowserWindow.fromId(owner);
+  if(window && !window.isDestroyed() && window.webContents.getURL()===trustedURL)window.webContents.send('database:disconnect',session);
+});
 let terminalWorkspace: Awaited<ReturnType<typeof openTerminalWorkspace>> | undefined;
 function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<typeof openTerminalWorkspace>>): void {
   function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {
@@ -137,6 +142,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!mainWindows().includes(window)) throw new Error('终端仅可在主窗口使用。');
     return window.id;
   }
+  ipcMain.handle('database:request',(event,...args:[import('../contracts/database').DbRequest])=>database.request(owner(event,args,1),args[0]));
   ipcMain.handle('terminal:pm2',(e,...args:[string,import('../contracts/terminal-pm2').Pm2Request])=>host.pm2(owner(e,args,2),args[0]).request(args[1]));
   ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));
@@ -315,6 +321,7 @@ const quit = new QuitCoordinator({
   },
   close: async () => {
     closing = true;
+    for(const window of mainWindows())database.release(window.id);
     shelf?.close();
     web?.close();
     pinboard.close();
@@ -356,6 +363,7 @@ function releaseWindow(window: BrowserWindow): void {
   for (const [notice, owner] of terminalNotices) {
     if (owner === id) { notice.close(); terminalNotices.delete(notice); }
   }
+  database.release(id);
   void terminals?.stopAll(id);
   notesHost?.releaseWindow(id); envHost?.releaseWindow(id); servicesHost?.releaseWindow(id); projectDirectoryHost?.releaseWindow(id); gitHost?.releaseWindow(id);
   windows.delete(window);
@@ -402,6 +410,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
       terminalActive.delete(window.id);
+      database.release(window.id);
       void terminals?.stopAll(window.id);
     }
   });

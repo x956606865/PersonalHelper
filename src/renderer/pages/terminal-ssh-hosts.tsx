@@ -7,7 +7,7 @@ import { api } from '../lib/bridge';
 const storageKey = 'reipanel.ssh.hosts';
 const methods = {password:'账号密码',key:'密钥 / 证书',config:'SSH 配置'} as const;
 type Method = keyof typeof methods;
-function savedHosts():SshHost[] {
+export function savedHosts():SshHost[] {
   try {
     const rows:unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
     if (Array.isArray(rows)) return rows.flatMap(row => {

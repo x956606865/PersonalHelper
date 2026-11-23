@@ -18,6 +18,7 @@ import { ProjectsPage } from './pages/projects';
 import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
+import {DatabasePage} from './pages/database';
 import { TerminalPage } from './pages/terminal';
 
 export type ProjectTab = 'overview' | 'tasks' | 'docs' | 'env' | 'services' | 'git';
@@ -30,6 +31,7 @@ export type Route =
   | { page: 'pinboard' }
   | { page: 'settings'; section?:'ai' }
   | { page: 'tools' }
+  | { page: 'database' }
   | { page: 'terminal' };
 export type Navigate = (route: Route) => void;
 
@@ -42,6 +44,7 @@ const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key: str
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
+  ...(api.database ? [{ page:'database',label:'数据库',icon:'database',key:'9' }] as const : []),
   ...(api.terminal ? [{ page: 'terminal', label: '终端', icon: 'terminal', key: '8' }] as const : []),
 ];
 
@@ -108,6 +111,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
+      {route.page === 'database' && <DatabasePage/>}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}
       {route.page === 'settings' && <SettingsPage initialSection={route.section} nav={nav} theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}

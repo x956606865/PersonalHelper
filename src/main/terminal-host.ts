@@ -65,7 +65,7 @@ function validateSize(cols: number, rows: number): void {
   }
 }
 
-function integrationHook() {
+export function integrationHook() {
   const {app}=require('electron') as typeof import('electron');
   return join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'src/main'),'terminal-zsh','.zshenv');
 }

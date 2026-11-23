@@ -1,0 +1,31 @@
+# PostgreSQL 只读浏览 · macOS 打包版验收
+
+入口为主导航「数据库」。已有自定义导航的用户可在「设置 → 功能模块」启用。保存连接时可以测试数据库地址、库名、账号、密码及访问方式。数据库密码通过 Electron safeStorage 加密后保存在当前用户的工作台配置中。
+
+SSH 模式复用终端保存的主机配置，在打开数据库时建立专用隧道。数据库地址由 SSH 主机解析。主机密钥需要已被 OpenSSH 信任。连接成功后，主进程核对服务端返回的库名和事务只读状态。数据按每页 50 行展示，优先按主键排序。单元格最多预览 4096 个字符。
+
+## 2026-11-24 打包实测
+
+在隔离的应用配置下启动 macOS arm64 打包版。使用两个独立的 PostgreSQL 17 容器和一台 SSH 跳板。本机数据库仅映射到 Mac 回环地址，远端数据库只在 Docker 内部网络开放。两个实例均创建数据库 `inventory` 和表 `ops."Service checks"`，各写入 53 行，浏览账号仅有目标 schema 的使用权和该表的 SELECT 权限。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 测试、保存连接 | 错误数据库密码返回认证失败。正确密码通过直连和 SSH 测试。两个连接各保存一份，配置文件未出现测试密码明文。 |
+| 查看两个同名库 | 本机首页 50 行全部为 LOCAL，远端首页 50 行全部为 REMOTE。页头一直显示当前连接名和 inventory。 |
+| 切换 schema、检查列及翻页 | 切到 public 显示无可读表，切回 ops 恢复目标表。核对 id 为 integer 主键且不可空，note 可空，NULL 正常展示。远端第二页仅有第 51–53 行。 |
+| 退出再开 | 两份已保存的连接都能重新查询，分别返回各自的数据。 |
+| 主动断开、重连 | 在远端连接点「断开连接」，再点「重新连接」，重新读取到 REMOTE。 |
+| SSH 意外断开 | 实际停止跳板容器。浏览器自动显示远端已断连，清除表格并保留连接名、库名及重连入口。再切回本机，首页 50 行为 LOCAL，翻页可继续读取第 51–53 行。 |
+
+验收使用 SSH 密钥、隔离的测试凭据和测试钥匙串。数据库 TLS 未在本轮场景中启用。
+
+[测试连接](assets/database-postgres/connection.png) · [列结构](assets/database-postgres/columns.png) · [远端第二页](assets/database-postgres/remote.png) · [SSH 断连](assets/database-postgres/disconnect.png) · [断连后的本机查询](assets/database-postgres/local.png)
+
+复测使用 `postgres:17-alpine` 和仓库 SSH 测试镜像。安装依赖后运行以下命令。
+
+```sh
+docker build -t reipanel-ssh-smoke:local scripts/fixtures/ssh-zsh
+npm run typecheck
+npm run package
+node scripts/database-postgres-smoke.mjs
+```

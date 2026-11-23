@@ -1,0 +1,29 @@
+import {z} from 'zod';
+import {sshHostSchema} from './ssh';
+
+const text=z.string().min(1).max(256).refine(value=>!value.includes('\0'));
+export const databaseProfile=z.object({
+  id:z.uuid(),name:text,host:z.string().max(255).regex(/^[a-zA-Z0-9_.:-]+$/),port:z.number().int().min(1).max(65535),
+  database:text,user:text,tls:z.boolean(),ssh:sshHostSchema.optional(),
+});
+export type DatabaseProfile=z.infer<typeof databaseProfile>;
+const secret=z.string().max(8192).optional();
+export const dbRequest=z.discriminatedUnion('kind',[
+  z.object({kind:z.literal('list')}),
+  z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
+  z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
+  z.object({kind:z.literal('close'),session:z.uuid()}),
+  z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000)}),
+]);
+export type DbRequest=z.infer<typeof dbRequest>;
+export const dbPageSize=50;
+export interface DbColumn {name:string;type:string;nullable:boolean;primary:boolean}
+export type DbReply =
+  | {kind:'profiles';profiles:DatabaseProfile[]}
+  | {kind:'catalog';database:string;schemas:string[];tables:{schema:string;name:string}[]}
+  | {kind:'data';columns:DbColumn[];rows:(string|null)[][];more:boolean}
+  | {kind:'ok'};
+export interface DatabaseClient {
+  request(request:DbRequest):Promise<DbReply>;
+  onDisconnect(handler:(session:string)=>void):()=>void;
+}

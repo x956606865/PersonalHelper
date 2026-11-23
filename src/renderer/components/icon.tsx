@@ -1,5 +1,6 @@
 // Lucide icon geometry (ISC licence), inlined so the sandboxed renderer needs no extra package.
 const paths = {
+  database:<><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></>,
   activity: <path d="M2 12h5l3-8 4 16 3-8h5" />,
   chat: <path d="M21 11a8 8 0 0 1-8 8H8l-5 3 1.6-5A8 8 0 1 1 21 11Z" />,
   terminal: <><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3m6 0h5" /></>,

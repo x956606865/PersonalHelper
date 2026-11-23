@@ -50,6 +50,14 @@ export class SshConnection extends RemoteShell {
     const script=this.integration(cwd);
     return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3','-tt','--',this.host.target,'sh -c '+quote(script)];
   }
+  databaseForward(host:string,port:number) {
+    const destination=host.includes(':') ? '['+host+']' : host;
+    const socket=join(this.dir,'.s.PGSQL.'+port);
+    const args=[...this.options,'-N','-T','-S','none','-o','ExitOnForwardFailure=yes','-o','StrictHostKeyChecking=yes',
+      '-o','ConnectTimeout=8','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=2'];
+    if(this.host.auth?.method!=='password') args.push('-o','BatchMode=yes');
+    return {directory:this.dir,socket,args:[...args,'-L',socket+':'+destination+':'+port,'--',this.host.target]};
+  }
   async tunnelRequest(input:TunnelRequest):Promise<SshTunnel[]> {
     const parsed=tunnelRequestSchema.safeParse(input);
     if(!parsed.success) throw new Error('请输入有效的目标主机和 1 到 65535 之间的端口。');

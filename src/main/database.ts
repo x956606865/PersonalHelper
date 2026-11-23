@@ -1,0 +1,134 @@
+import {spawn,type ChildProcess} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import {mkdir,readdir,readFile} from 'node:fs/promises';
+import {isIP} from 'node:net';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {safeStorage} from 'electron';
+import {Client,escapeIdentifier} from 'pg';
+import {z} from 'zod';
+import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbColumn,type DbReply,type DbRequest} from '../contracts/database';
+import {sshEndpoint} from '../contracts/ssh';
+import {writeJsonFile} from './json-file';
+import {SshPasswords} from './ssh-password';
+import {SshConnection} from './terminal-ssh';
+import {integrationHook} from './terminal-host';
+
+const stored=databaseProfile.extend({secret:z.string().optional()});
+type Stored=z.infer<typeof stored>;
+const endpoint=(p:DatabaseProfile)=>JSON.stringify([p.host,p.port,p.database,p.user,p.tls,p.ssh && sshEndpoint(p.ssh)]);
+interface Session {
+  owner:number;client?:Client;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
+}
+export class DatabaseHost {
+  private sessions=new Map<string,Session>();
+  private directory:string;
+  private passwords:SshPasswords;
+  constructor(directory:string,private disconnected:(owner:number,session:string)=>void) {
+    this.directory=join(directory,'database-connections');
+    this.passwords=new SshPasswords(join(directory,'ssh-credentials'));
+  }
+  private file(id:string){return join(this.directory,id+'.json');}
+  private async load(id:string):Promise<Stored|undefined> {
+    try{return stored.parse(JSON.parse(await readFile(this.file(id),'utf8')));}
+    catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
+  }
+  private async list():Promise<DbReply>{
+    await mkdir(this.directory,{mode:0o700,recursive:true});
+    const profiles:DatabaseProfile[]=[];
+    for(const name of await readdir(this.directory)){
+      if(!name.endsWith('.json') || !z.uuid().safeParse(name.slice(0,-5)).success)continue;
+      const p=await this.load(name.slice(0,-5));if(p)profiles.push(databaseProfile.parse(p));
+    }
+    return {kind:'profiles',profiles:profiles.sort((a,b)=>a.name.localeCompare(b.name))};
+  }
+  private close(id:string) {
+    const s=this.sessions.get(id);if(!s)return;
+    this.sessions.delete(id);
+    void s.client?.end().catch(()=>{});s.child?.kill();s.ssh?.close();
+  }
+  release(owner:number){for(const [id,s] of this.sessions)if(s.owner===owner)this.close(id);}
+  private async open(owner:number,id:string,credentials:()=>Promise<{profile:DatabaseProfile;password:string}>):Promise<Extract<DbReply,{kind:'catalog'}>> {
+    if(this.sessions.has(id))throw new Error('连接正在使用。');
+    const s:Session={owner};this.sessions.set(id,s);
+    const active=()=>this.sessions.get(id)===s;
+    const check=()=>{if(!active())throw new Error('连接已关闭。');};
+    const lost=()=>{if(active()){const ready=!!s.catalog;this.close(id);if(ready)this.disconnected(owner,id);}};
+    try {
+      const {profile,password}=await credentials();check();
+      let host=profile.host;
+      if(profile.ssh) {
+        const ssh=s.ssh=new SshConnection(profile.ssh,integrationHook());
+        const forward=ssh.databaseForward(profile.host,profile.port);
+        const auth=profile.ssh.auth;
+        const pass=auth?.method==='password' ? await this.passwords.load(profile.ssh,auth.credential) : undefined;
+        check();
+        const askpass=pass ? await ssh.passwordEnvironment(pass) : undefined;check();
+        const child=s.child=spawn('/usr/bin/ssh',forward.args,{env:{...process.env,...askpass},stdio:['ignore','ignore','pipe']});
+        let diagnostic='';
+        child.stderr?.on('data',d=>{diagnostic=(diagnostic+String(d)).slice(-800);});
+        child.on('error',e=>{diagnostic=e.message;lost();});child.once('close',lost);
+        if(child.pid)ssh.bindPasswordProcess(child.pid);
+        const deadline=Date.now()+12000;
+        while(!existsSync(forward.socket)){
+          if(!active() || Date.now()>deadline)throw new Error('SSH 隧道未连接。'+(diagnostic.trim() || '请检查 SSH 主机及已信任的主机密钥。'));
+          await delay(50);
+        }
+        check();host=forward.directory;
+      }
+      const client=s.client=new Client({host,port:profile.port,user:profile.user,database:profile.database,password:()=>password,
+        ssl:profile.tls ? {rejectUnauthorized:true,host:profile.host,...(!isIP(profile.host)?{servername:profile.host}:{})} : false,
+        application_name:'reiPanel database browser',connectionTimeoutMillis:8000,statement_timeout:10000,
+        options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
+      client.on('error',lost);client.on('end',lost);await client.connect();check();
+      const current=await client.query<{database:string;readonly:string}>("select current_database() as database,current_setting('transaction_read_only') as readonly");
+      if(current.rows[0]?.database!==profile.database || current.rows[0]?.readonly!=='on')throw new Error('数据库名称或只读状态不符合连接设置。');
+      const schemas=await client.query<{name:string}>(`select nspname as name from pg_namespace
+        where nspname !~ '^pg_' and nspname <> 'information_schema' and has_schema_privilege(oid,'USAGE') order by 1`);
+      const tables=await client.query<{schema:string;name:string}>(`select n.nspname as schema,c.relname as name from pg_class c
+        join pg_namespace n on c.relnamespace=n.oid where c.relkind in ('r','p') and n.nspname=any($1::text[])
+        and has_table_privilege(c.oid,'SELECT') order by 1,2`,[schemas.rows.map(r=>r.name)]);
+      check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
+      return s.catalog;
+    } catch(e){if(active())this.close(id);throw e;}
+  }
+  async request(owner:number,input:DbRequest):Promise<DbReply>{
+    const req=dbRequest.parse(input);
+    if(req.kind==='list')return this.list();
+    if(req.kind==='save'||req.kind==='test'){
+      const p=req.profile,old=await this.load(p.id);
+      const retained=old && endpoint(old)===endpoint(p) ? old.secret : undefined;
+      if(req.kind==='save'){
+        const secret=req.password===undefined ? retained : req.password ? (await safeStorage.encryptStringAsync(req.password)).toString('base64') : undefined;
+        await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});return this.list();
+      }
+      const password=req.password ?? (retained?(await safeStorage.decryptStringAsync(Buffer.from(retained,'base64'))).result:'');
+      const id=randomUUID();try {await this.open(owner,id,async()=>({profile:p,password}));return {kind:'ok'};}finally{this.close(id);}
+    }
+    if(req.kind==='open'){
+      return this.open(owner,req.session,async()=>{
+        const profile=await this.load(req.id);if(!profile)throw new Error('连接已删除。');
+        const password=profile.secret?(await safeStorage.decryptStringAsync(Buffer.from(profile.secret,'base64'))).result:'';
+        return {profile,password};
+      });
+    }
+    if(req.kind!=='close' && req.kind!=='table')throw new Error('未知的数据库操作。');
+    const s=this.sessions.get(req.session);
+    if(req.kind==='close'){if(s?.owner===owner)this.close(req.session);return {kind:'ok'};}
+    if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
+    if(!s.catalog.tables.some(t=>t.schema===req.schema && t.name===req.table))throw new Error('该表不在当前连接的可读目录内。');
+    const columns=await s.client.query<DbColumn>(`select a.attname as name,format_type(a.atttypid,a.atttypmod) as type,
+      not a.attnotnull as nullable,exists(select 1 from pg_index i where i.indrelid=c.oid and i.indisprimary
+      and a.attnum=any((i.indkey::smallint[])[0:i.indnkeyatts-1])) as primary
+      from pg_attribute a join pg_class c on c.oid=a.attrelid join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname=$1 and c.relname=$2 and c.relkind in ('r','p') and a.attnum>0 and not a.attisdropped order by a.attnum`,[req.schema,req.table]);
+    const names=columns.rows.map(col=>escapeIdentifier(col.name));
+    const keys=columns.rows.filter(c=>c.primary).map(c=>'r.'+escapeIdentifier(c.name));
+    const order=keys.length?keys.join(','):'r.tableoid,r.ctid';
+    const table=escapeIdentifier(req.schema)+'.'+escapeIdentifier(req.table);
+    const data=await s.client.query<(string|null)[]>({rowMode:'array',text:'select '+names.map(n=>'left('+n+'::text,4097)').join(',')+
+      ' from '+table+' as r order by '+order+' limit $1 offset $2',values:[dbPageSize+1,req.page*dbPageSize]});
+    return {kind:'data',columns:columns.rows,rows:data.rows.slice(0,dbPageSize),more:data.rows.length>dbPageSize};
+  }
+}
