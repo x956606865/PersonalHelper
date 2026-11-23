@@ -23,12 +23,18 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('close'),session:z.uuid()}),
   z.object({kind:z.literal('sql'),session:z.uuid(),run:z.uuid(),sql:z.string().trim().min(1).max(262144).refine(value=>!value.includes('\0')),limit:z.union([z.literal(50),z.literal(100),z.literal(500)])}),
   z.object({kind:z.literal('cancelSql'),session:z.uuid(),run:z.uuid()}),
+  z.object({kind:z.literal('activity'),session:z.uuid()}),
   z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
 export const dbPageSize=50;
 export interface DbColumn {name:string;type:string;nullable:boolean;primary:boolean}
+export interface DbActivity {
+  pid:number;application:string;state:string|null;seconds:number|null;
+  waitType:string|null;waitEvent:string|null;blockers:number[];sql:string|null;
+}
 export type DbReply =
+  | {kind:'activity';sessions:DbActivity[]}
   | {kind:'profiles';profiles:DatabaseProfile[]}
   | {kind:'catalog';database:string;schemas:string[];tables:{schema:string;name:string}[]}
   | {kind:'data';columns:DbColumn[];rows:(string|null)[][];more:boolean}

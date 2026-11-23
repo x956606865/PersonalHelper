@@ -10,7 +10,8 @@ const root=await mkdtemp('/private/tmp/rei-db-'),profile=path.join(root,'profile
 const filterSort=process.argv.includes('--filter-sort');
 const sqlQueries=process.argv.includes('--sql');
 const savedSql=process.argv.includes('--saved-sql');
-const shots=filterSort || sqlQueries || savedSql ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const activity=process.argv.includes('--activity');
+const shots=filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -104,6 +105,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(activity)await (await import('./database-activity.mjs')).verifyActivity(page,psql,local,remote);
   if(filterSort)await (await import('./database-table-filters.mjs')).verifyTableFilters(page);
   if(sqlQueries)await (await import('./database-readonly-sql.mjs')).verifySql(page,psql,local,remote);
   if(savedSql)await (await import('./database-saved-sql.mjs')).saveRanking(page);

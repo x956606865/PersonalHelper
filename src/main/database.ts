@@ -8,7 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {safeStorage} from 'electron';
 import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
-import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbColumn,type DbReply,type DbRequest} from '../contracts/database';
+import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbColumn,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint} from '../contracts/ssh';
 import {DatabaseSql} from './database-sql';
 import {writeJsonFile} from './json-file';
@@ -123,6 +123,17 @@ export class DatabaseHost {
     if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
     if(req.kind==='sql')return s.sql!.execute(req);
     if(req.kind==='cancelSql'){await s.sql!.cancel(req.run);return {kind:'ok'};}
+    if(req.kind==='activity'){
+      const activity=await s.client.query<DbActivity>(`SELECT pid, application_name AS application, state,
+        CASE WHEN state = 'active' THEN floor(extract(epoch FROM statement_timestamp()-query_start))::int END AS seconds,
+        wait_event_type AS "waitType", wait_event AS "waitEvent",
+        CASE WHEN wait_event_type='Lock' OR state IS NULL THEN pg_blocking_pids(pid) ELSE '{}'::int[] END AS blockers,
+        CASE WHEN state IS NOT NULL AND state <> 'disabled' THEN query END AS sql
+        FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+          AND (backend_type='client backend' OR backend_type IS NULL)
+        ORDER BY (wait_event_type='Lock') DESC NULLS LAST, (state='active') DESC NULLS LAST, query_start, pid`);
+      return {kind:'activity',sessions:activity.rows};
+    }
     if(!s.catalog.tables.some(t=>t.schema===req.schema && t.name===req.table))throw new Error('该表不在当前连接的可读目录内。');
     const columns=await s.client.query<DbColumn>(`select a.attname as name,format_type(a.atttypid,a.atttypmod) as type,
       not a.attnotnull as nullable,exists(select 1 from pg_index i where i.indrelid=c.oid and i.indisprimary

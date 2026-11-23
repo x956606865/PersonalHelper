@@ -5,6 +5,7 @@ import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 import {savedHosts} from './terminal-ssh-hosts';
+import {ActivityPanel} from './database-activity';
 import {SqlEditor} from './database-sql';
 import './database.css';
 
@@ -117,7 +118,8 @@ function TableBrowser({session,schema,name}:{session:string;schema:string;name:s
   </section>;
 }
 
-function ConnectionBrowser({profile,edit,sql,setSql}:{profile:DatabaseProfile;edit:()=>void;sql:boolean;setSql:(value:boolean)=>void}){
+type DatabaseView='tables'|'sql'|'activity';
+function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
   const [attempt,setAttempt]=useState(0),[session,setSession]=useState(''),[catalog,setCatalog]=useState<Catalog>();
   const [schema,setSchema]=useState(''),[table,setTable]=useState(''),[error,setError]=useState('');
   useEffect(()=>{
@@ -143,9 +145,10 @@ function ConnectionBrowser({profile,edit,sql,setSql}:{profile:DatabaseProfile;ed
     <div className="db-endpoint">{profile.ssh?'SSH · '+sshLabel(profile.ssh)+' → ':'直连 · '}{profile.host}:{profile.port}</div>
     {error ? <div className="db-offline"><p role="alert">{error}</p><button className="btn btn-secondary" onClick={()=>setAttempt(n=>n+1)}>重新连接</button></div>
       : !catalog ? <p role="status">正在打开数据库…</p> : <><div className="db-tabs" aria-label="数据库视图">
-      <button aria-pressed={!sql} onClick={()=>setSql(false)}>表浏览</button>
-      <button aria-pressed={sql} onClick={()=>setSql(true)}>SQL 查询</button></div>
-      {sql?<SqlEditor session={session} profile={profile}/>:<div className="db-work">
+      <button aria-pressed={view==='tables'} onClick={()=>setView('tables')}>表浏览</button>
+      <button aria-pressed={view==='sql'} onClick={()=>setView('sql')}>SQL 查询</button>
+      <button aria-pressed={view==='activity'} onClick={()=>setView('activity')}>活动与锁等待</button></div>
+      {view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlEditor session={session} profile={profile}/>:<div className="db-work">
       <aside className="db-objects"><label>Schema<select aria-label="Schema" className="input" value={schema} onChange={e=>{const next=e.target.value;setSchema(next);setTable(catalog.tables.find(t=>t.schema===next)?.name ?? '');}}>
         {catalog.schemas.map(name=><option key={name}>{name}</option>)}</select></label>
         <h3>表</h3>{catalog.tables.filter(t=>t.schema===schema).map(t=><button key={t.name} aria-pressed={t.name===table}
@@ -155,7 +158,7 @@ function ConnectionBrowser({profile,edit,sql,setSql}:{profile:DatabaseProfile;ed
 }
 
 export function DatabasePage(){
-  const [sql,setSql]=useState(false);
+  const [view,setView]=useState<DatabaseView>('tables');
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
   const [error,setError]=useState(''),[loaded,setLoaded]=useState(false);
   useEffect(()=>{let live=true;db!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){setProfiles(r.profiles);setSelected(r.profiles[0]?.id??'');setLoaded(true);}},
@@ -166,7 +169,7 @@ export function DatabasePage(){
     {error && <Notice tone="error">{error}</Notice>}
     {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
       onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}</button>)}</nav>}
-    {profile ? <ConnectionBrowser key={JSON.stringify(profile)} profile={profile} sql={sql} setSql={setSql} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
+    {profile ? <ConnectionBrowser key={JSON.stringify(profile)} profile={profile} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
     {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} close={()=>setEditing(undefined)}
       saved={rows=>{setProfiles(rows);setSelected(editing.id);setEditing(undefined);}}/>}
   </div></main>;

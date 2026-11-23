@@ -84,3 +84,18 @@ ORDER BY failures DESC, service;
 | 再次填入该常用 SQL | 仍是一小时的原文，两边执行次数仍为 0 和 1。 |
 
 复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --saved-sql`。[远端按 SQL 原文搜索](assets/database-postgres/saved-sql/search.png) · [修改为三小时后的执行结果](assets/database-postgres/saved-sql/three-hours.png)
+
+## 数据库活动与锁等待
+
+打开「活动与锁等待」会读取当前连接、当前数据库的会话快照；点击「刷新」会重新读取。运行时长指当前活动 SQL 的执行时间。选中会话可查看阻塞 PID 和账号可见的 SQL，空闲会话显示最近 SQL。面板沿用已建立的只读连接，查看范围由 PostgreSQL 当前登录角色决定。[PostgreSQL 活动统计](https://www.postgresql.org/docs/17/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW) · [阻塞 PID](https://www.postgresql.org/docs/17/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE)
+
+在 macOS arm64 打包版和两套 Docker PostgreSQL 17 的同名库 `inventory` 中实测。远端通过 SSH 跳板连接。工作台使用普通账号 `browser`。
+
+| 操作 | 数据库与界面核对 |
+| --- | --- |
+| A 开启事务，锁住库存行；B 更新同一行 | 数据库报告 B（stock-worker，PID 135）在等 A（inventory-reconciler，PID 121）。面板显示相同的阻塞 PID、等待事件 Lock / transactionid，以及 B 正在执行的 UPDATE。 |
+| 点开其他角色的 A | 显示「当前账号不可见」，没有展示 A 的 SQL。 |
+| 切换到本机 inventory，再切回远端 | 本机仅显示 local-monitor，远端详情清空。回到远端仍可查看原等待关系。远端另一数据库中的测试会话也未出现在 inventory 列表中。 |
+| A 提交事务，点击刷新 | 同一 B 会话转为空闲，阻塞 PID 显示「无」，UPDATE 显示为最近 SQL。独立查询确认库存从 8 变为 7。 |
+
+复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --activity`。[远端等待](assets/database-postgres/activity/remote-wait.png) · [本机同名库](assets/database-postgres/activity/local.png) · [释放后刷新](assets/database-postgres/activity/released.png)
