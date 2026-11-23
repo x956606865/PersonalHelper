@@ -99,9 +99,9 @@ export class SshConnection {
   async probeTools(cwd?:string) {
     return (await run('/usr/bin/ssh',this.toolChannel('set -- '+quote(cwd ?? '')+'\n'+probeTools),{timeout:10000,maxBuffer:32768})).stdout;
   }
-  runUtility(cwd:string,script:string,args:string[],signal:AbortSignal) {
+  runUtility(cwd:string,script:string,args:string[],signal:AbortSignal,login=false) {
     this.requireTrust(cwd);
-    const command='zsh -fc '+quote(script)+' -- '+args.map(quote).join(' ');
+    const command=(login?'zsh -lc ':'zsh -fc ')+quote(script)+' -- '+args.map(quote).join(' ');
     return run('/usr/bin/ssh',this.channel(command),{signal,timeout:15000,maxBuffer:256*1024});
   }
   binaryInstallArgs(script:string) {

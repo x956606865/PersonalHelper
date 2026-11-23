@@ -9,6 +9,7 @@ import { repairTools, runApprovedTool, runCommandTool, type CommandSession } fro
 import { commandOutputTools } from './ai-command-output';
 import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
 import { projectTools, remoteProjectTools, runProjectTool } from './ai-project-tools';
+import { developmentTool, inspectDevelopmentTools } from './ai-development-tools';
 import { detectAgentTools } from './terminal-agent-tools';
 import { installedUtilityTools, runUtilityTool } from './ai-utility-tools';
 import { net } from 'electron';
@@ -74,7 +75,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
     ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
-  const baseTools = prompt.toolDirectory ? [...availableProjectTools, ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -182,7 +183,8 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         continue;
       }
       const utility=utilities.find(entry=>entry.tool.name===call.name);
-      const result = utility ? await runUtilityTool(prompt.toolDirectory,call,utility.item,signal,remote)
+      const result = call.name===developmentTool.name ? await inspectDevelopmentTools(prompt.toolDirectory,call,signal,remote)
+        : utility ? await runUtilityTool(prompt.toolDirectory,call,utility.item,signal,remote)
         : remote ? await remote.projectTool(prompt.toolDirectory,call,signal) : await runProjectTool(prompt.toolDirectory,call,signal);
       messages.push(result);
       if (!result.isError) {

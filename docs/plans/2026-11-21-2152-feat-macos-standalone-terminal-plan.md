@@ -921,3 +921,13 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 最终复测核对了两段对话各自的首个真实请求：只含当段用户原话，没有旧工具调用。向导授权 1 次，新建窗格 1 个，实际启动 1 次（PID 222），同一段对话随后读取生成的 demo-ssh/package.json，内容与远端文件逐项一致。类型检查授权 2 次，均在对话内：先查 tsc 路径和版本，再执行 `pnpm --dir demo-ssh run typecheck`。版本查询批准前将其与实际编译分开计数，查询 PID 316，查询后编译计数仍为零。批准 typecheck 后在 demo-ssh 目录实际检查 1 次（PID 358），退出 0，新增窗格 0 个，模型直接报告通过。
 
 复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --interactive-live`，通过终端逐项审批，默认选用 qwen3.8mlx。[两段首个请求、实际工具调用、批准与启动记录](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/observations.json) · [交互窗格](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/wizard-keyboard.png) · [创建结果](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/wizard-result.png) · [类型检查结果](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/typecheck-result.png)
+
+### 在已信任目录按需查询开发工具
+
+终端 Agent 的 `inspect_development_tools` 可指定目标包和需要查询的工具（node、pnpm、npm、tsc）。项目安装从目标包向上查到已信任目录，系统安装从同一主机的 PATH 查找，两者分别返回路径和版本。项目工具通过已安装包的元数据确认版本，遇到缺失或无法识别的元数据时保留路径、返回未知版本。查询本身无需命令授权。
+
+在打包版用 Docker SSH 和同一个真实模型 `qwen3.8mlx` 新开对话。两端预置同路径的 demo-ssh 项目，本机项目安装 TypeScript 7.0.2，远端项目使用系统 TypeScript 5.9.2。只发送「检查刚创建的项目能不能通过类型检查。」。模型读取远端项目清单，主动对 demo-ssh 调用一次工具，只查 tsc 和 pnpm。真实请求中的查询结果为远端 /usr/bin/tsc（5.9.2）和 /usr/bin/pnpm（11.28.13），两项均标明项目内未安装。
+
+目录信任完成后只出现一张命令授权卡，命令为 `pnpm --dir demo-ssh run typecheck`。批准前编译次数为零，批准后在远端 demo-ssh 目录记录到一次编译（PID 249），退出码为 0。模型根据运行日志报告通过。本机另用隔离目录验证了四种工具的项目与系统版本同时存在、从子目录找到上层项目安装、工具缺失以及越出信任目录的情况。查询期间项目内的可执行文件启动次数为零。
+
+复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --development-tools-live`。[实际模型调用与编译计数](assets/macos-terminal/development-tools-live/observations.json) · [唯一的命令授权卡](assets/macos-terminal/development-tools-live/approval.png) · [模型回答与退出码](assets/macos-terminal/development-tools-live/result.png)
