@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {prepareDraftRepo,checkRemoteDraft} from './terminal-ssh-draft-scenario.mjs';
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:51962/v1');
 assert.equal(base.hostname,'127.0.0.1');
@@ -11,18 +12,19 @@ const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
 const repair = process.argv.includes('--repair');
 const ruleSources=process.argv.includes('--rule-sources');
-const shots=path.resolve('docs/plans/assets/macos-terminal',ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const drafting=process.argv.includes('--draft');
+const shots=path.resolve('docs/plans/assets/macos-terminal',drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
 const button=name=>page.getByRole('button',{name,exact:true});
-try {
+async function accept() {
   await mkdir(path.join(cwd,'src'),{recursive:true}); await mkdir(shots,{recursive:true});
   await writeFile(path.join(root,'.zshrc'),"PROMPT='local %~ %# '\n");
   await writeFile(path.join(cwd,'src/app.c'),'// '+local+'\nint main(void) { return 0; }\n');
   await writeFile(path.join(cwd,'only-local.txt'),'local');
   execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',path.join(root,'key')]);
-  container=docker('run','--rm','-d','-p','127.0.0.1::22','reipanel-ssh-smoke:local');
+  container=docker('run','--rm','-d','-p','127.0.0.1::22',drafting ? 'reipanel-ssh-draft-smoke:local' : 'reipanel-ssh-smoke:local');
   const port=Number(docker('port',container,'22/tcp').split(':').at(-1));
   const put=(file,contents) => execFileSync('docker',['exec','-i',container,'sh','-c','cat > "$1"','--',file],{input:contents});
   const hostKey=docker('exec',container,'sh','-ec','for i in $(seq 1 50); do test -s /etc/ssh/ssh_host_ed25519_key.pub && break; sleep 0.1; done; cat /etc/ssh/ssh_host_ed25519_key.pub');
@@ -34,7 +36,7 @@ try {
   put(cwd+'/src/app.c','// '+remote+'\nint main(void) {\n  return MISSING_SSH_PORT;\n}\n');
   put(cwd+'/AGENTS.md','SSH_RULE_'+tag); put(cwd+'/only-remote.txt','remote');
   const localGlobal=path.join(root,'personal-rules');
-  if (ruleSources) {
+  if (ruleSources || drafting) {
     await mkdir(localGlobal);
     await writeFile(path.join(localGlobal,'AGENTS.md'),'MAC_PREFERENCES_'+tag);
     await writeFile(path.join(cwd,'AGENTS.md'),'LOCAL_PROJECT_'+tag);
@@ -42,6 +44,8 @@ try {
     put('/home/tester/.codex/AGENTS.md','SSH_PREFERENCES_'+tag);
     put(root+'/AGENTS.md','SSH_REPO_'+tag);
   }
+  const remoteExec=(...args)=>docker('exec',container,...args);
+  if (drafting) await prepareDraftRepo({cwd,put,remoteExec,local,remote});
   const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
   if (repair) {
     put('/usr/local/bin/cc','#!/bin/sh\necho build >> "$HOME/compile-count"\nexec /usr/bin/cc "$@"\n');
@@ -51,7 +55,7 @@ try {
   }
   docker('exec',container,'chmod','700','/home/tester/.ssh');
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
-    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:ruleSources ? localGlobal : root,PI_CODING_AGENT_DIR:ruleSources ? localGlobal : root}});
+    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:ruleSources || drafting ? localGlobal : root,PI_CODING_AGENT_DIR:ruleSources || drafting ? localGlobal : root}});
   page=await app.firstWindow(); page.setDefaultTimeout(18000); await page.emulateMedia({reducedMotion:'reduce'});
   await app.evaluate(({net})=>{
     const fetch=net.fetch.bind(net); globalThis.sshRequests=[];
@@ -90,8 +94,12 @@ try {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
+  if (drafting) {
+    await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
+    return;
+  }
   await run('cd '+cwd,0);
   await editor.fill('cat only-'); await editor.press('Tab');
   await page.waitForFunction(()=>document.querySelector('.terminal-pane[data-focused=true] textarea[aria-label="命令编辑器"]')?.value.trim()==='cat only-remote.txt');
@@ -233,6 +241,9 @@ try {
   assert.equal(await editor.evaluate(el=>el.selectionStart),draft.length-1);
   await writeFile(path.join(shots,'observations.json'),JSON.stringify({model:path.basename(requests[0].model),toolCalls:messages.flatMap(m=>(m.tool_calls??[]).map(c=>c.function)),host:'tester@fixture',cwd,build,status:1,sourceToolRead:remote,completion:'cat only-remote.txt',history:'print REMOTE_HISTORY_'+tag,requests:requests.length,answer,localDraftPreserved:true,localCaret:draft.length-1,repair:repairEvidence,ruleSources:ruleEvidence},null,2)+'\n');
   console.log('Packaged SSH acceptance passed',requests[0].model);
+}
+try {
+  await accept();
 } catch(e) {
   if(page) console.error((await page.locator('body').innerText()).slice(-2200));
   throw e;

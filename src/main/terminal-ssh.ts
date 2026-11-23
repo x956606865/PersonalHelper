@@ -72,7 +72,10 @@ export class SshConnection {
   }
   private async query(args:string[],signal?:AbortSignal) {
     const {stdout}=await run('/usr/bin/ssh',this.projectCommand(args),
-      {signal, timeout:15000,maxBuffer:256*1024}).catch(() => { throw new Error('SSH 会话已断开，或远端路径不可读取。'); });
+      {signal, timeout:15000,maxBuffer:256*1024}).catch((error) => {
+        if ([2,3,4].includes(error.code)) throw new Error('远端路径不存在、不可读或超出工作目录。请用 list_directory 查看相对路径。');
+        throw new Error('SSH 未能完成远端查询，请检查连接。');
+      });
     return stdout;
   }
   private requireTrust(cwd:string) {
@@ -123,7 +126,12 @@ export class SshConnection {
     const result={role:'toolResult' as const,toolCallId:call.id,toolName:call.name,timestamp:Date.now()};
     try {
       if (!this.trusted.has(cwd) || !['list_directory','read_file'].includes(call.name) || typeof call.arguments.path!=='string') throw new Error('无效的远端只读请求。');
-      const text=await this.query([cwd,call.name,call.arguments.path],signal);
+      // Models may echo the absolute workspace path from the prompt. The remote
+      // helper checks the resolved target, including symlinks, within this cwd.
+      const prefix = cwd.endsWith('/') ? cwd : cwd + '/';
+      const input = call.arguments.path;
+      const relative = input === cwd || input === prefix ? '.' : input.startsWith(prefix) ? input.slice(prefix.length) : input;
+      const text=await this.query([cwd,call.name,relative],signal);
       if (text.includes('\0')) throw new Error('需要普通文本文件。');
       return {...result,isError:false,content:[{type:'text',text}]};
     } catch (err) { return {...result,isError:true,content:[{type:'text',text:String(err)}]}; }

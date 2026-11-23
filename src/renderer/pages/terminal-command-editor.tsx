@@ -155,7 +155,7 @@ export function TerminalCommandEditor({ remote, agentEntry, draftCommand, editSa
         <TerminalPromptContext remote={remote} paneId={paneId} directory={queued !== undefined ? '等待 zsh 就绪后执行…' : directory}
         branch={branch} ready={ready && queued === undefined} notice={completion.notice} request={request}
         run={runContextCommand} focusEditor={() => input.current?.focus()}/>
-        {agentEntry || !remote && <button type="button" className="entry-ai-draft" disabled={!ready || queued !== undefined}
+        {agentEntry || <button type="button" className="entry-ai-draft" disabled={!ready || queued !== undefined}
           onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); input.current?.focus(); draftCommand(); }}>
           <Icon name="pencil" size={14}/>起草命令</button>}
         <SavedCommandPicker edit={editSavedCommand} disabled={!ready || queued !== undefined} onOpen={() => setQuery(undefined)}

@@ -1,0 +1,50 @@
+{
+  "model": "Qwen3.6-27B",
+  "question": "这个项目怎么跑类型检查",
+  "host": "tester@fixture:52115",
+  "cwd": "/private/tmp/rei-ssh-live-ZM5uMV/project",
+  "requestsBeforeTrust": 0,
+  "requestsWithMacRules": 4,
+  "requestsWithRemoteRules": 5,
+  "calls": [
+    {
+      "tool": "list_directory",
+      "args": {
+        "path": "."
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "AGENTS.md"
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "package.json"
+      }
+    },
+    {
+      "tool": "read_file",
+      "args": {
+        "path": "check.sh"
+      }
+    }
+  ],
+  "results": [
+    "AGENTS.md\ncheck.sh\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nsrc\n",
+    "SSH_RULE_1cc4bffa",
+    "{\"name\":\"remote-fixture\",\"private\":true,\"description\":\"REMOTE_SOURCE_1cc4bffa\",\"scripts\":{\"typecheck\":\"sh check.sh\"}}",
+    "echo \"$PWD $*\" >> \"$HOME/draft-runs\"\nexec tsc --noEmit --strict src/app.ts \"$@\"\n"
+  ],
+  "cancelledTrustAndPreview": true,
+  "cancelledDraft": "printf \"keep this draft\"",
+  "caret": 23,
+  "suggestion": "pnpm run typecheck",
+  "edited": "pnpm run typecheck --pretty false",
+  "remoteRunsBeforeEnter": 0,
+  "remoteRunsAfterEnter": 1,
+  "remoteInvocation": "/private/tmp/rei-ssh-live-ZM5uMV/project --pretty false",
+  "exit": 0
+}

@@ -795,3 +795,18 @@ macOS arm64 打包版连接临时 Docker SSH 主机，使用本机 Qwen3.6-27B �
 | 工具栏 | SSH 图标与文字横向排列，和相邻按钮垂直对齐。 |
 
 复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --rule-sources`，地址为测试模型的 OpenAI 兼容端点。[实际请求核对记录](assets/macos-terminal/ssh-rules/observations.json) · [工具栏](assets/macos-terminal/ssh-rules/toolbar.png) · [聊天选择](assets/macos-terminal/ssh-rules/chat.png) · [信任时的文件清单](assets/macos-terminal/ssh-rules/trust.png)
+
+### 从 SSH 窗格起草命令
+
+macOS arm64 打包版连接 Docker 里的 zsh，在首次提示符打开「起草命令」。本机同路径仓库有 npm 锁文件和 `check:local` 脚本，远端有 pnpm 锁文件和 `typecheck` 脚本，后者调用真实的 TypeScript 编译器。向本机 Qwen3.6-27B 只问「这个项目怎么跑类型检查」。
+
+| 操作 | 核对结果 |
+| --- | --- |
+| 在半条草稿中移动光标，提问后取消目录信任 | 信任窗口显示远端 SSH 主机、端口及项目目录。模型生成请求数为零，焦点、草稿和光标回到原窗格。 |
+| 重新提问并选择「我的 Mac」 | 模型请求含 Mac 全局规则和远端项目规则。工具查到了远端的 `pnpm-lock.yaml` 和 `package.json`，给出 `pnpm run typecheck`。本机同路径项目的标记未出现在请求中。 |
+| 关闭已生成的建议，再从同一窗格提问 | 原草稿和光标保留。新对话选择「SSH 主机」，本轮模型请求使用 SSH 全局及远端项目规则，仍建议 `pnpm run typecheck`。 |
+| 填回，追加 `--pretty false`，再按回车 | 编辑时窗格内命令块和远端执行计数均为零。回车后产生一个命令块，远端脚本收到编辑后的参数，运行一次，退出码为 0。本机检查脚本未执行。 |
+
+已有基础 SSH 测试镜像后，执行 `docker build -t reipanel-ssh-draft-smoke:local -f scripts/fixtures/ssh-zsh/Dockerfile.draft scripts/fixtures/ssh-zsh` 准备 pnpm 和 TypeScript。打包后，使用 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --draft` 复测。
+
+[工具调用及执行计数](assets/macos-terminal/ssh-draft/observations.json) · [目录信任](assets/macos-terminal/ssh-draft/trust.png) · [模型建议](assets/macos-terminal/ssh-draft/suggestion.png) · [编辑草稿](assets/macos-terminal/ssh-draft/draft.png) · [执行结果](assets/macos-terminal/ssh-draft/executed.png)

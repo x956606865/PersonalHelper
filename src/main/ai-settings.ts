@@ -366,9 +366,10 @@ export class AiSettingsHost {
           let prompt;
           if (action.kind === 'draftCommand' || action.kind === 'askBlock' || action.kind === 'repairBlock') {
             const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
-            const directory = remote ? await remote.directory(cwd,action.kind === 'draftCommand' ? undefined : action.sshRuleSource) : await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
-            prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history)
-              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock', remote ? await remote.rules(directory,action.sshRuleSource) : undefined);
+            const directory = remote ? await remote.directory(cwd, action.sshRuleSource) : await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
+            const remoteRules = remote ? await remote.rules(directory, action.sshRuleSource) : undefined;
+            prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history, remoteRules)
+              : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock', remoteRules);
           }
           const chat = 'clientId' in action && !!action.clientId;
           let base: string, key: string | undefined;
@@ -395,7 +396,7 @@ export class AiSettingsHost {
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
             const confirm = this.confirmTool(action.requestId,onText);
-            const outputs = action.kind === 'repairBlock' || action.kind === 'draftCommand'
+            const outputs = action.kind === 'repairBlock' || (action.kind === 'draftCommand' && !remote)
               ? this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory) : undefined;
             const session = outputs ? {
               outputs, remote,

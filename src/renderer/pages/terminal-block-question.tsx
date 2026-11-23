@@ -17,7 +17,7 @@ export type TerminalAiTarget = {
   remoteLabel?:string;
   fill: (command: string) => void;
   remember: (selection: ChatSelection) => void;
-} & ({kind:'block' | 'repair'; block:AiBlock} | {kind:'draft'; cwd:string});
+} & ({kind:'block' | 'repair'; block:AiBlock} | {kind:'draft'; cwd:string; remotePane?:string});
 
 function TerminalAnswer({turn, streaming, waitingForApproval, editable, target, close, onClarify}: {
   turn: ChatTurn; streaming: boolean; waitingForApproval: boolean; editable: boolean; target: TerminalAiTarget; close: () => void; onClarify?:(choice:string) => void;
@@ -48,7 +48,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
 }) {
   const repairing = target.kind === 'repair';
   const drafting = target.kind === 'draft';
-  const remotePane = drafting ? undefined : target.block.remotePane;
+  const remotePane = drafting ? target.remotePane : target.block.remotePane;
   const cwd = drafting ? target.cwd : target.block.cwd;
   const [directory, setDirectory] = useState<BlockDirectory>();
   const { conversation } = target;
@@ -88,7 +88,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       const options = {model, effort:effort || undefined, question:text.trim(), clientId:service || undefined};
       const trustedCwd = reply.directory.cwd;
       const completed = await respond(options.question, history => drafting
-        ? {kind:'draftCommand', ...options, cwd:trustedCwd, history}
+        ? {kind:'draftCommand', ...options, cwd:trustedCwd, remotePane, sshRuleSource:remotePane ? sshRuleSource : undefined, history}
         : {kind:repairing || (remotePane && target.block.status !== 0 && history.length > 0) ? 'repairBlock' : 'askBlock', ...options, sshRuleSource:remotePane ? sshRuleSource : undefined, block:{...target.block, cwd:trustedCwd}, history});
       if (!sending.current) return;
       if (!completed) { setPhase('question'); return; }
@@ -115,7 +115,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   </>}>
     <div className="block-ai-content">
       <code className="block-ai-command">{directory.remoteHost && directory.remoteHost+' · '}{directory.cwd}</code>
-      {directory.remoteHost ? <p>信任仅对本次 SSH 连接中的此目录有效。工作台会将这条命令块、{sshRuleSource === 'mac' ? 'Mac 全局规则' : '远端全局规则'}、远端项目规则及 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
+      {directory.remoteHost ? <p>信任仅对本次 SSH 连接中的此目录有效。工作台会将{drafting ? '命令描述' : '这条命令块'}、{sshRuleSource === 'mac' ? 'Mac 全局规则' : '远端全局规则'}、远端项目规则及 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{drafting ? '命令描述' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
       {rules}
     </div>
   </Dialog>;
@@ -129,7 +129,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       setSshRuleSource(source);
       setDirectory(undefined);
     }}><option value="remote">SSH 主机</option><option value="mac">我的 Mac</option></select>
-    <small>项目规则取自远端命令目录</small></label>;
+    <small>项目规则取自远端{drafting ? '工作目录' : '命令目录'}</small></label>;
   const controls = <ChatModelFields catalog={catalog}/>;
   const field = <ChatComposer inputRef={questionField} label={fieldLabel} value={question} onChange={setQuestion}
     placeholder={clarification ? '也可以输入自己的回答…' : replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
@@ -145,7 +145,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{target.remoteLabel && target.remoteLabel+' · '}{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
-      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{ruleControl}{field}</>}
+      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting && remotePane ? 'Agent 可读取当前远端项目并起草命令，填回窗格后按回车执行。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{ruleControl}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}
         onClarify={i === turns.length - 1 && editable && model.trim() ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}

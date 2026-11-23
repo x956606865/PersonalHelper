@@ -1,0 +1,2 @@
+FROM reipanel-ssh-smoke:local
+RUN apk add --no-cache pnpm typescript

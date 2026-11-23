@@ -388,8 +388,10 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       composer={docked && <TerminalCommandEditor remote={ssh && sshLabel(ssh)} agentEntry={agentEntry} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         draftCommand={async () => {
           try {
-            const cwd = await api.terminal!.workingDirectory(id);
-            openAi({kind:'draft', cwd, conversation:{turns:[], selection:aiSelection.current}, fill:fillDraft, remember});
+            const cwd = ssh ? pane.remoteDirectory : await api.terminal!.workingDirectory(id);
+            if (!cwd) throw new Error('尚未取得当前工作目录。');
+            openAi({kind:'draft', cwd, remotePane:ssh ? id : undefined, remoteLabel:ssh && sshLabel(ssh),
+              conversation:{turns:[], selection:aiSelection.current}, fill:fillDraft, remember});
           } catch (error) { toast('error', String(error)); }
         }}
         runContextCommand={command => {
