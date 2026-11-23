@@ -12,7 +12,7 @@ const adjustments = {
 export type DecorAction = 'editCraft' | 'editFilm' | 'appearance' | 'editMark' | 'photoStamp' | 'repeatStamp';
 export type PinAdjustment = keyof typeof adjustments;
 
-export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, preview, apply, toggleLock, clearCompleted, chooseFont, restoreHeight, decorate }: {
+export function PinMenu({ x, y, pin, close, change, copy, saveFile, saveSticker, remove, preview, apply, toggleLock, clearCompleted, chooseFont, restoreHeight, decorate }: {
   x: number; y: number; pin: WallPin; close: () => void;
   preview: (draft: Partial<Pick<WallPin, PinAdjustment>> | null) => void;
   apply: (property: PinAdjustment, value: number) => Promise<void>;
@@ -20,7 +20,7 @@ export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, prev
   chooseFont: () => void; restoreHeight: () => void;
   clearCompleted?: () => void;
   toggleLock: () => void;
-  change: (style: PhotoStyle) => void; copy: () => void; saveFile: () => void; remove: () => void;
+  change: (style: PhotoStyle) => void; copy: () => void; saveFile: () => void; saveSticker: () => void; remove: () => void;
 }) {
   const sticker = pin.photoStyle === 'sticker';
   const [editing, setEditing] = useState<PinAdjustment | null>(null);
@@ -78,6 +78,7 @@ export function PinMenu({ x, y, pin, close, change, copy, saveFile, remove, prev
     </form> : <>
     <div className="wall-menu-group">
       {!pin.panel && !pin.collage && (!pin.fileName || pin.preview) && <button type="button" role="menuitem" onClick={() => { close(); copy(); }}><Icon name="copy" size={14}/>{pin.preview ? '复制图片' : '复制文字'}</button>}
+      {sticker && <button type="button" role="menuitem" onClick={() => { close(); saveSticker(); }}><Icon name="sticker" size={14}/>保存到贴纸库</button>}
       {pin.fileName && <button type="button" role="menuitem" onClick={() => { close(); saveFile(); }}><Icon name="download" size={14}/>保存原文件…</button>}
     </div>
     <div className="wall-menu-group">

@@ -12,6 +12,7 @@ export function GenerateStickerDialog({onClose,onBind,onAdd}:{onClose:()=>void; 
   const [binding,setBinding] = useState<ModelBinding | null>();
   const [brief,setBrief] = useState('');
   const [preview,setPreview] = useState('');
+  const [collected,setCollected] = useState(false);
   const [error,setError] = useState('');
   const [working,setWorking] = useState(false);
   const [saving,setSaving] = useState(false);
@@ -35,30 +36,38 @@ export function GenerateStickerDialog({onClose,onBind,onAdd}:{onClose:()=>void; 
       if (active.current !== id) return;
       if (!reply.stickerImage) throw new Error('生图服务没有返回图片。');
       const png = await stickerCutout(reply.stickerImage);
-      if (active.current === id) setPreview(png);
+      if (active.current === id) { setPreview(png); setCollected(false); }
     } catch (err) { if (active.current === id) setError(message(err)); }
     finally { if (active.current === id) { active.current=null; setWorking(false); } }
   }
-  async function add() {
+  async function save(to: 'wall' | 'library') {
     setSaving(true); setError('');
-    try { await onAdd(preview); onClose(); }
-    catch (err) { setError(message(err)); setSaving(false); }
+    try {
+      if (to === 'wall') { await onAdd(preview); onClose(); }
+      else { await api.pinboard.saveSticker(preview); setCollected(true); }
+    } catch (err) { setError(message(err)); }
+    finally { setSaving(false); }
   }
-  return <Dialog title="生成贴纸" onClose={() => { if (!saving) onClose(); }} footer={<>
-    <button className="btn btn-secondary" disabled={saving} onClick={onClose}>{working ? '停止并关闭' : '取消'}</button>
+  function dismiss() {
+    if (!working && !saving && (!preview || collected)) onClose();
+  }
+  return <Dialog title="生成贴纸" onClose={onClose} onDismiss={dismiss} footer={<>
+    <button className="btn btn-secondary" disabled={saving} onClick={onClose}>{working ? '停止并关闭' : collected && preview ? '关闭' : '取消'}</button>
     {binding === null && <button className="btn btn-primary" onClick={onBind}>去绑定</button>}
     {binding && <button className={'btn ' + (preview ? 'btn-secondary' : 'btn-primary')} disabled={!brief.trim() || saving || working} onClick={generate}>
       {working && <Spinner/>}{working ? '正在生成' : preview ? '重新生成' : '生成'}</button>}
-    {preview && <button className="btn btn-primary" disabled={saving || working} onClick={add}>贴到墙上</button>}
+    {preview && <button className="btn btn-secondary" disabled={collected || saving || working} onClick={() => save('library')}>
+      {collected ? '已保存到贴纸库' : '保存到贴纸库'}</button>}
+    {preview && <button className="btn btn-primary" disabled={saving || working} onClick={() => save('wall')}>贴到墙上</button>}
   </>}>
     {binding === undefined && !error && <Spinner/>}
     {binding === null && <p>先绑定图像生成提供商，就能用一句描述制作贴纸。</p>}
     {binding && <div className="sticker-generator">
-      <label>贴纸描述<textarea className="textarea" maxLength={2000} value={brief} disabled={working || saving}
+      <label>贴纸描述<textarea autoFocus className="textarea" maxLength={2000} value={brief} disabled={working || saving}
         placeholder="例如，一只抱着咖啡杯打瞌睡的橘猫" onChange={e => { setBrief(e.target.value); setPreview(''); setError(''); }}/></label>
       {preview && <div className="generated-sticker-preview"><img src={preview} alt="生成的贴纸预览"/></div>}
       <span className="muted caption">{binding.provider} · {binding.model}</span>
     </div>}
-    {error && <p role="alert" className="danger-text">{error}</p>}
+    {error && <p role="alert" data-selectable className="danger-text sticker-error">{error}</p>}
   </Dialog>;
 }

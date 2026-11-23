@@ -13,7 +13,7 @@ export const boardArity = {
   links: 1, connect: 1, disconnect: 1,
   setAngle: 2, setScalePercent: 2, setLock: 2, resizeText: 2, setTextFont: 2,
   originalPhoto: 1, setPhotoStyle: 2, setPhotoStamp: 2, setStationery: 2,
-  addMark: 2, updateMark: 2, addSticker: 2, cutouts: 0, addCutout: 2,
+  addMark: 2, updateMark: 2, addSticker: 2, cutouts: 0, saveSticker: 1, addCutout: 2,
   addCollage: 2, editFilm: 2, setPocket: 2,
 } satisfies Record<BoardOperation, number>;
 export const boardOperations = Object.keys(boardArity) as BoardOperation[];
@@ -34,6 +34,7 @@ export function runBoardOperation(pinboard: Pinboard, operation: BoardOperation,
       if (typeof args[0] !== 'number') throw new Error('无效的面板');
       return pinboard[operation](args[0], args[1]);
     case 'walls': case 'cutouts': return pinboard[operation]();
+    case 'saveSticker': return pinboard.saveSticker(args[0]);
     case 'createWall': return pinboard.createWall(args[0]);
     case 'addText':
       if (typeof args[1] !== 'number') throw new Error('无效的墙');

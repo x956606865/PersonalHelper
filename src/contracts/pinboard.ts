@@ -115,6 +115,7 @@ export interface PinboardClient {
   editFilm(id: number, film: Film): Promise<void>;
   setPocket(id: number, pocketId: number | null): Promise<void>;
   addCutout(wallId: number, data: { png: string; collect: boolean }): Promise<WallPin>;
+  saveSticker(png: string): Promise<void>;
   cutouts(): Promise<string[]>;
   originalPhoto(id: number): Promise<string>;
   rememberTasks(panelId: number, tasks: WallTaskRef[]): Promise<WallTaskRow[]>;
@@ -156,7 +157,7 @@ export const pinboardChannels = {
   palette:'pinboard:palette', setPalette:'pinboard:set-palette', addDrawing:'pinboard:add-drawing',
   addFile: 'pinboard:add-file', saveFile: 'pinboard:save-file',
   addCollage: 'pinboard:add-collage', editFilm: 'pinboard:edit-film', setPocket: 'pinboard:set-pocket',
-  addCutout: 'pinboard:add-cutout', cutouts: 'pinboard:cutouts',
+  addCutout: 'pinboard:add-cutout', cutouts: 'pinboard:cutouts', saveSticker: 'pinboard:save-sticker',
   originalPhoto: 'pinboard:original-photo', rememberTasks: 'pinboard:remember-tasks', clearRows: 'pinboard:clear-rows',
   links: 'pinboard:links', connect: 'pinboard:connect', disconnect: 'pinboard:disconnect',
   addMark: 'pinboard:add-mark', updateMark: 'pinboard:update-mark', setStationery: 'pinboard:set-stationery', setPhotoStamp: 'pinboard:set-photo-stamp',

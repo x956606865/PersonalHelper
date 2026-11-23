@@ -57,6 +57,7 @@
 .wall-photo[data-photo-style="original"] .photo-imprint { bottom: 8px; padding: 2px; background: #fff3d8df; }
 
 .sticker-tools { display: flex; gap: 8px; }
+.sticker-error { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
 .sticker-generator, .sticker-generator label { display:grid; gap:8px; }
 .sticker-generator label { font-size:13px; }
 .sticker-generator .textarea { min-height:76px; }

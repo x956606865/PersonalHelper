@@ -19,6 +19,7 @@ export function createPinboardClient(invoke: <T>(operation: keyof typeof pinboar
     editFilm: (id, film) => invoke('editFilm', id, film),
     setPocket: (id, pocketId) => invoke('setPocket', id, pocketId),
     addCutout: (wall, data) => invoke('addCutout', wall, data),
+    saveSticker: png => invoke('saveSticker', png),
     cutouts: () => invoke('cutouts'),
     originalPhoto: id => invoke('originalPhoto', id),
     rememberTasks: (id, tasks) => invoke('rememberTasks', id, tasks),

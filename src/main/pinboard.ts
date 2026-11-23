@@ -8,6 +8,14 @@ import { inboxDestination, type InboxItem, craftSchema, craftRectSchema, photoSt
 
 const fields = 'file_name AS fileName, COALESCE(source_size, length(file_bytes)) AS fileSize, film_source_only AS filmSourceOnly, collage, pocket_id AS pocketId, stationery, mark_style AS markStyle, photo_stamp AS photoStamp, text_font AS textFont, id, created, text, preview, x, y, width, height, layer, angle, scale_percent AS scalePercent, locked, panel, photo_style AS photoStyle';
 
+function stickerImage(data: unknown) {
+  if (typeof data !== 'string' || data.length > 2_000_000 || !data.startsWith('data:image/png;base64,'))
+    throw new Error('无法读取贴纸图片');
+  const png = Buffer.from(data.slice('data:image/png;base64,'.length), 'base64');
+  if (nativeImage.createFromBuffer(png).isEmpty()) throw new Error('贴纸图片无效');
+  return {dataUrl: data, png};
+}
+
 export class Pinboard {
   private database?: Database.Database;
   constructor(private file: string) {}
@@ -341,9 +349,17 @@ export class Pinboard {
     const {png, collect} = z.strictObject({png: z.string(), collect: z.boolean()}).parse(input);
     return this.db.transaction(() => {
       const pin = this.addSticker(wallId, png);
-      if (collect) this.db.prepare('INSERT OR IGNORE INTO cutouts (png) VALUES (?)').run(png);
+      if (collect) this.collectSticker(png);
       return pin;
     })();
+  }
+
+  private collectSticker(png: string) {
+    this.db.prepare('INSERT OR IGNORE INTO cutouts (png) VALUES (?)').run(png);
+  }
+
+  saveSticker(data: unknown) {
+    this.collectSticker(stickerImage(data).dataUrl);
   }
 
   cutouts() {
@@ -351,11 +367,8 @@ export class Pinboard {
   }
 
   addSticker(wallId: number, data: unknown): WallPin {
-    if (typeof data !== 'string' || data.length > 2_000_000 || !data.startsWith('data:image/png;base64,'))
-      throw new Error('无法读取贴纸图片');
-    const png = Buffer.from(data.slice('data:image/png;base64,'.length), 'base64');
-    if (nativeImage.createFromBuffer(png).isEmpty()) throw new Error('贴纸图片无效');
-    return this.insert(wallId, null, data, png, null, 'sticker');
+    const {dataUrl, png} = stickerImage(data);
+    return this.insert(wallId, null, dataUrl, png, null, 'sticker');
   }
 
   private insert(wallId: number | null, text: string | null, preview: string | null, png: Buffer | null, panel: WallPanel | null = null, photoStyle: WallPin['photoStyle'] = 'print', markStyle: WallPin['markStyle'] = null, collage: Collage | null = null): WallPin {

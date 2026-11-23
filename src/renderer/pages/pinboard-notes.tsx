@@ -175,6 +175,10 @@ export function PinboardNotes({ onReshape, pins, defaultFont, onDecorate, onChoo
         x: menu.pin.x ?? menu.card.offsetLeft, y: menu.pin.y ?? menu.card.offsetTop,
       })}
       close={() => { setMenu(null); setAdjustment(null); }} change={style => onPhotoStyle(menu.pin.id, style)}
+      saveSticker={() => {
+        if (menu.pin.preview) void api.pinboard.saveSticker(menu.pin.preview).then(
+          () => toast('success','已保存到贴纸库'), () => toast('error','贴纸保存失败，请重试'));
+      }}
       saveFile={() => saveFile(menu.pin)} copy={() => onCopy(menu.pin)} remove={() => onRemove(menu.pin)} />}
   </>;
 }
