@@ -18,7 +18,8 @@ const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
 const catalog=process.argv.includes('--catalog');
 const programInput=process.argv.includes('--program-input');
-const interactive=process.argv.includes('--interactive');
+const liveWizard=process.argv.includes('--interactive-live');
+const interactive=liveWizard || process.argv.includes('--interactive');
 const liveJobs=process.argv.includes('--pane-jobs-live');
 const paneJobs=liveJobs || process.argv.includes('--pane-jobs');
 const paneAgent=paneJobs || process.argv.includes('--pane-agent');
@@ -26,7 +27,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -118,6 +119,10 @@ async function accept() {
     return;
   }
   await run('cd '+cwd,0);
+  if (liveWizard) {
+    await (await import('./terminal-ssh-wizard-live.mjs')).checkWizardLive({app,page,cwd,remoteExec,put,shots,port,docker,container});
+    return;
+  }
   if (interactive) {
     await (await import('./terminal-ssh-interactive-scenario.mjs')).checkSshWizard({page,put,remoteExec,cwd,shots,port});
     return;

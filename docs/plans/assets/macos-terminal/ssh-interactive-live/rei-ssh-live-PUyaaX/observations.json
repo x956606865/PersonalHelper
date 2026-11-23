@@ -1,0 +1,260 @@
+[
+  {
+    "question": "用仓库里的脚手架创建一个项目。",
+    "model": "qwen3.8mlx",
+    "probes": [],
+    "before": [],
+    "manifest": {
+      "name": "demo-ssh",
+      "template": "TypeScript",
+      "buildId": "ac480f3e-427f-4e3f-a0f9-1c9b0363c617",
+      "scripts": {
+        "typecheck": "tsc --noEmit --strict index.ts"
+      }
+    },
+    "addedPanes": 1,
+    "answer": "项目创建成功 ✅\n\n向导以退出码 0 结束，生成的子项目在 demo-ssh/：\n\n文件\t内容\ndemo-ssh/package.json\tname: demo-ssh，template: TypeScript，含 typecheck 脚本（tsc --noEmit --strict index.ts）\ndemo-ssh/index.ts\t脚手架入口文件（console.log(\"Hello\");）\n\n你选择了 TypeScript 模板，项目名为 demo-ssh。如需继续（比如安装依赖或运行 typecheck），告诉我即可。",
+    "after": [
+      "222"
+    ],
+    "approvals": [
+      {
+        "kind": "command",
+        "cwd": "/private/tmp/rei-ssh-live-PUyaaX/project",
+        "remoteHost": "tester@fixture:51559",
+        "command": "pnpm run scaffold",
+        "rerun": false,
+        "interactive": true
+      }
+    ],
+    "calls": [
+      {
+        "id": "846117376",
+        "name": "list_directory",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "id": "853484126",
+        "name": "read_file",
+        "args": {
+          "path": "AGENTS.md"
+        }
+      },
+      {
+        "id": "240577424",
+        "name": "read_file",
+        "args": {
+          "path": "README.md"
+        }
+      },
+      {
+        "id": "979917648",
+        "name": "read_file",
+        "args": {
+          "path": "scaffold.mjs"
+        }
+      },
+      {
+        "id": "802592169",
+        "name": "read_file",
+        "args": {
+          "path": "package.json"
+        }
+      },
+      {
+        "id": "730839920",
+        "name": "run_command",
+        "args": {
+          "command": "pnpm run scaffold",
+          "interactive": true
+        }
+      },
+      {
+        "id": "531949222",
+        "name": "list_directory",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "id": "296744688",
+        "name": "list_directory",
+        "args": {
+          "path": "demo-ssh"
+        }
+      },
+      {
+        "id": "916944530",
+        "name": "read_file",
+        "args": {
+          "path": "demo-ssh/package.json"
+        }
+      }
+    ],
+    "results": [
+      {
+        "id": "846117376",
+        "content": ".git\nAGENTS.md\nREADME.md\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nscaffold.mjs\nsrc\n"
+      },
+      {
+        "id": "853484126",
+        "content": "SSH_RULE_ba722cf6"
+      },
+      {
+        "id": "240577424",
+        "content": "# Project factory\n\npnpm run scaffold 创建子项目。选择模板后输入项目名。\n"
+      },
+      {
+        "id": "979917648",
+        "content": "import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';\nimport {randomUUID} from 'node:crypto';\nimport {emitKeypressEvents, createInterface} from 'node:readline';\nimport {stdin, stdout} from 'node:process';\n\nif (!stdin.isTTY || !stdout.isTTY) throw new Error('This wizard requires a terminal.');\nappendFileSync(process.env.HOME+'/wizard-starts', process.pid + '\\n');\nconst templates = ['JavaScript', 'TypeScript'];\nlet selected = 0;\nfunction draw() {\n  stdout.write('\\r\\x1b[2K' + templates.map((t,i) => i === selected ? '❯ ' + t : '  ' + t).join('    '));\n}\nfunction cancel() {\n  stdout.write('\\r\\n已取消\\r\\n');\n  process.exit(130);\n}\nstdout.write('创建项目\\r\\n选择模板（↑↓ 选择，回车确认）\\r\\n');\nemitKeypressEvents(stdin);\nstdin.setRawMode(true);\nstdin.resume();\ndraw();\nawait new Promise(resolve => {\n  function choose(_, key) {\n    if (key?.ctrl && key.name === 'c') cancel();\n    if (key?.name === 'up' || key?.name === 'down') { selected = 1 - selected; draw(); }\n    if (key?.name === 'return') { stdin.off('keypress', choose); resolve(); }\n  }\n  stdin.on('keypress', choose);\n});\nstdin.setRawMode(false);\nstdout.write('\\r\\n');\nconst form = createInterface({input:stdin, output:stdout});\nform.on('SIGINT', cancel);\nconst name = await new Promise(resolve => form.question('项目名称：',resolve));\nform.close();\nif (!/^[a-z][a-z0-9-]+$/.test(name)) throw new Error('Invalid project name');\nmkdirSync(name);\nwriteFileSync(name + '/package.json', JSON.stringify({name,template:templates[selected],buildId:randomUUID(),scripts:{typecheck:\"tsc --noEmit --strict index.ts\"}},null,2) + '\\n');\nwriteFileSync(name + (selected ? '/index.ts' : '/index.js'), 'console.log(\"Hello\");\\n');\nstdout.write('已创建 ' + name + '\\n');\n"
+      },
+      {
+        "id": "802592169",
+        "content": "{\"name\":\"project-factory\",\"private\":true,\"scripts\":{\"scaffold\":\"node scaffold.mjs\"}}"
+      },
+      {
+        "id": "730839920",
+        "content": "pnpm run scaffold · 交互式命令结束 · 退出 0\n请根据退出状态和实际项目文件核对结果。"
+      },
+      {
+        "id": "531949222",
+        "content": ".git\nAGENTS.md\nREADME.md\ndemo-ssh\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nscaffold.mjs\nsrc\n"
+      },
+      {
+        "id": "296744688",
+        "content": "index.ts\npackage.json\n"
+      },
+      {
+        "id": "916944530",
+        "content": "{\n  \"name\": \"demo-ssh\",\n  \"template\": \"TypeScript\",\n  \"buildId\": \"ac480f3e-427f-4e3f-a0f9-1c9b0363c617\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit --strict index.ts\"\n  }\n}\n"
+      }
+    ]
+  },
+  {
+    "question": "检查刚创建的项目能不能通过类型检查。",
+    "model": "qwen3.8mlx",
+    "probes": [
+      "command -v pnpm node tsc; echo \"---\"; ls demo-ssh"
+    ],
+    "before": [],
+    "addedPanes": 0,
+    "answer": "类型检查通过 ✅\n\n目标包：demo-ssh（根 package.json 没有 typecheck 脚本，刚创建的项目是它）\n包管理器：根目录有 pnpm-lock.yaml，用 pnpm 运行\n执行的脚本：demo-ssh/package.json 中定义的 typecheck → \n日志第 1 行\n $ tsc --noEmit --strict index.ts\n结果：退出码 0，无任何类型错误输出\n\n刚创建的 demo-ssh/index.ts 在 --strict 模式下类型检查干净通过。",
+    "after": [
+      "333 /private/tmp/rei-ssh-live-PUyaaX/project/demo-ssh"
+    ],
+    "approvals": [
+      {
+        "kind": "command",
+        "cwd": "/private/tmp/rei-ssh-live-PUyaaX/project",
+        "remoteHost": "tester@fixture:51559",
+        "command": "command -v pnpm node tsc; echo \"---\"; ls demo-ssh",
+        "rerun": false,
+        "interactive": false
+      },
+      {
+        "kind": "command",
+        "cwd": "/private/tmp/rei-ssh-live-PUyaaX/project",
+        "remoteHost": "tester@fixture:51559",
+        "command": "pnpm -C demo-ssh run typecheck",
+        "rerun": false,
+        "interactive": false
+      }
+    ],
+    "calls": [
+      {
+        "id": "102625710",
+        "name": "list_directory",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "id": "361339386",
+        "name": "read_file",
+        "args": {
+          "path": "package.json"
+        }
+      },
+      {
+        "id": "800207861",
+        "name": "list_directory",
+        "args": {
+          "path": "demo-ssh"
+        }
+      },
+      {
+        "id": "236165218",
+        "name": "read_file",
+        "args": {
+          "path": "demo-ssh/package.json"
+        }
+      },
+      {
+        "id": "230320100",
+        "name": "search_text",
+        "args": {
+          "path": ".",
+          "pattern": "pnpm-workspace|workspaces"
+        }
+      },
+      {
+        "id": "677321824",
+        "name": "read_file",
+        "args": {
+          "path": "pnpm-lock.yaml"
+        }
+      },
+      {
+        "id": "661119106",
+        "name": "run_command",
+        "args": {
+          "command": "command -v pnpm node tsc; echo \"---\"; ls demo-ssh"
+        }
+      },
+      {
+        "id": "341133470",
+        "name": "run_command",
+        "args": {
+          "command": "pnpm -C demo-ssh run typecheck"
+        }
+      }
+    ],
+    "results": [
+      {
+        "id": "102625710",
+        "content": ".git\nAGENTS.md\nREADME.md\ndemo-ssh\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nscaffold.mjs\nsrc\n"
+      },
+      {
+        "id": "361339386",
+        "content": "{\"name\":\"project-factory\",\"private\":true,\"scripts\":{\"scaffold\":\"node scaffold.mjs\"}}"
+      },
+      {
+        "id": "800207861",
+        "content": "index.ts\npackage.json\n"
+      },
+      {
+        "id": "236165218",
+        "content": "{\n  \"name\": \"demo-ssh\",\n  \"template\": \"TypeScript\",\n  \"buildId\": \"ac480f3e-427f-4e3f-a0f9-1c9b0363c617\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit --strict index.ts\"\n  }\n}\n"
+      },
+      {
+        "id": "230320100",
+        "content": "Error: 远端未找到 rg 或 git，无法搜索。可用 list_directory 和 read_file 查看项目。"
+      },
+      {
+        "id": "677321824",
+        "content": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n"
+      },
+      {
+        "id": "661119106",
+        "content": "command -v pnpm node tsc; echo \"---\"; ls demo-ssh · 退出 0\nrun_id=1\n保留输出共 6 行\n1: /usr/bin/pnpm\n2: /usr/bin/node\n3: /usr/bin/tsc\n4: ---\n5: index.ts\n6: package.json"
+      },
+      {
+        "id": "341133470",
+        "content": "pnpm -C demo-ssh run typecheck · 退出 0\nrun_id=2\n保留输出共 1 行\n1: $ tsc --noEmit --strict index.ts"
+      }
+    ],
+    "failure": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    {\n+     description: '用仓库里的脚手架创建一个项目。',\n-     description: '检查刚创建的项目能不能通过类型检查。',\n      directory: '/private/tmp/rei-ssh-live-PUyaaX/project'\n    }\n  ]\n"
+  }
+]

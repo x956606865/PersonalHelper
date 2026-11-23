@@ -1,0 +1,224 @@
+[
+  {
+    "question": "用仓库里的脚手架创建一个项目。",
+    "model": "qwen3.8mlx",
+    "probes": [],
+    "before": [],
+    "manifest": {
+      "name": "demo-ssh",
+      "template": "TypeScript",
+      "buildId": "b3b257ac-d24b-4cdc-a9fc-90c7c27bf88e",
+      "scripts": {
+        "typecheck": "tsc --noEmit --strict index.ts"
+      }
+    },
+    "addedPanes": 1,
+    "answer": "项目创建成功，已核实结果：\n\n目录：demo-ssh/\n模板：TypeScript（生成了 index.ts）\npackage.json：名称为 demo-ssh，带 buildId（b3b257ac-d24b-4cdc-a9fc-90c7c27bf88e），并定义了 typecheck 脚本（tsc --noEmit --strict index.ts）\n\n脚手架向导正常退出（0），子项目已就绪。",
+    "after": [
+      "216"
+    ],
+    "approvals": [
+      {
+        "kind": "command",
+        "cwd": "/private/tmp/rei-ssh-live-xqGouD/project",
+        "remoteHost": "tester@fixture:50645",
+        "command": "pnpm run scaffold",
+        "rerun": false,
+        "interactive": true
+      }
+    ],
+    "calls": [
+      {
+        "id": "394588147",
+        "name": "list_directory",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "id": "381007391",
+        "name": "read_file",
+        "args": {
+          "path": "AGENTS.md"
+        }
+      },
+      {
+        "id": "995361555",
+        "name": "read_file",
+        "args": {
+          "path": "README.md"
+        }
+      },
+      {
+        "id": "394572787",
+        "name": "read_file",
+        "args": {
+          "path": "scaffold.mjs"
+        }
+      },
+      {
+        "id": "155452849",
+        "name": "read_file",
+        "args": {
+          "path": "package.json"
+        }
+      },
+      {
+        "id": "619187392",
+        "name": "run_command",
+        "args": {
+          "command": "pnpm run scaffold",
+          "interactive": true
+        }
+      },
+      {
+        "id": "717234802",
+        "name": "list_directory",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "id": "441643348",
+        "name": "list_directory",
+        "args": {
+          "path": "demo-ssh"
+        }
+      },
+      {
+        "id": "995628231",
+        "name": "read_file",
+        "args": {
+          "path": "demo-ssh/package.json"
+        }
+      }
+    ],
+    "results": [
+      {
+        "id": "394588147",
+        "content": ".git\nAGENTS.md\nREADME.md\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nscaffold.mjs\nsrc\n"
+      },
+      {
+        "id": "381007391",
+        "content": "SSH_RULE_8a9a12ec"
+      },
+      {
+        "id": "995361555",
+        "content": "# Project factory\n\npnpm run scaffold 创建子项目。选择模板后输入项目名。\n"
+      },
+      {
+        "id": "394572787",
+        "content": "import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';\nimport {randomUUID} from 'node:crypto';\nimport {emitKeypressEvents, createInterface} from 'node:readline';\nimport {stdin, stdout} from 'node:process';\n\nif (!stdin.isTTY || !stdout.isTTY) throw new Error('This wizard requires a terminal.');\nappendFileSync(process.env.HOME+'/wizard-starts', process.pid + '\\n');\nconst templates = ['JavaScript', 'TypeScript'];\nlet selected = 0;\nfunction draw() {\n  stdout.write('\\r\\x1b[2K' + templates.map((t,i) => i === selected ? '❯ ' + t : '  ' + t).join('    '));\n}\nfunction cancel() {\n  stdout.write('\\r\\n已取消\\r\\n');\n  process.exit(130);\n}\nstdout.write('创建项目\\r\\n选择模板（↑↓ 选择，回车确认）\\r\\n');\nemitKeypressEvents(stdin);\nstdin.setRawMode(true);\nstdin.resume();\ndraw();\nawait new Promise(resolve => {\n  function choose(_, key) {\n    if (key?.ctrl && key.name === 'c') cancel();\n    if (key?.name === 'up' || key?.name === 'down') { selected = 1 - selected; draw(); }\n    if (key?.name === 'return') { stdin.off('keypress', choose); resolve(); }\n  }\n  stdin.on('keypress', choose);\n});\nstdin.setRawMode(false);\nstdout.write('\\r\\n');\nconst form = createInterface({input:stdin, output:stdout});\nform.on('SIGINT', cancel);\nconst name = await new Promise(resolve => form.question('项目名称：',resolve));\nform.close();\nif (!/^[a-z][a-z0-9-]+$/.test(name)) throw new Error('Invalid project name');\nmkdirSync(name);\nwriteFileSync(name + '/package.json', JSON.stringify({name,template:templates[selected],buildId:randomUUID(),scripts:{typecheck:\"tsc --noEmit --strict index.ts\"}},null,2) + '\\n');\nwriteFileSync(name + (selected ? '/index.ts' : '/index.js'), 'console.log(\"Hello\");\\n');\nstdout.write('已创建 ' + name + '\\n');\n"
+      },
+      {
+        "id": "155452849",
+        "content": "{\"name\":\"project-factory\",\"private\":true,\"scripts\":{\"scaffold\":\"node scaffold.mjs\"}}"
+      },
+      {
+        "id": "619187392",
+        "content": "pnpm run scaffold · 交互式命令结束 · 退出 0\n请根据退出状态和实际项目文件核对结果。"
+      },
+      {
+        "id": "717234802",
+        "content": ".git\nAGENTS.md\nREADME.md\ndemo-ssh\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nscaffold.mjs\nsrc\n"
+      },
+      {
+        "id": "441643348",
+        "content": "index.ts\npackage.json\n"
+      },
+      {
+        "id": "995628231",
+        "content": "{\n  \"name\": \"demo-ssh\",\n  \"template\": \"TypeScript\",\n  \"buildId\": \"b3b257ac-d24b-4cdc-a9fc-90c7c27bf88e\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit --strict index.ts\"\n  }\n}\n"
+      }
+    ]
+  },
+  {
+    "question": "检查刚创建的项目能不能通过类型检查。",
+    "model": "qwen3.8mlx",
+    "probes": [],
+    "before": [],
+    "failure": "The input did not match the regular expression /^(?:cd (?:\\.\\/)?demo-ssh\\s*&&\\s*(?:pnpm|npm) (?:run )?typecheck|pnpm (?:-C|--dir|--prefix|--filter) (?:\\.\\/)?demo-ssh (?:run )?typecheck|npm --prefix (?:\\.\\/)?demo-ssh run typecheck)$/. Input:\n\n'ls -a demo-ssh; ls node_modules 2>/dev/null | head; which tsc pnpm'\n",
+    "dialog": "收起\n终端 Agent\ntester@fixture:50645 · /private/tmp/rei-ssh-live-xqGouD/project\n上下文规则（1）\n\n检查刚创建的项目能不能通过类型检查。\n\n运行这条命令？\nSSH tester@fixture:50645 · /private/tmp/rei-ssh-live-xqGouD/project\nls -a demo-ssh; ls node_modules 2>/dev/null | head; which tsc pnpm\n拒绝\n换个做法\n运行命令",
+    "after": [],
+    "approvals": [
+      {
+        "kind": "command",
+        "cwd": "/private/tmp/rei-ssh-live-xqGouD/project",
+        "remoteHost": "tester@fixture:50645",
+        "command": "ls -a demo-ssh; ls node_modules 2>/dev/null | head; which tsc pnpm",
+        "rerun": false,
+        "interactive": false
+      }
+    ],
+    "calls": [
+      {
+        "id": "522434980",
+        "name": "list_directory",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "id": "831089581",
+        "name": "read_file",
+        "args": {
+          "path": "package.json"
+        }
+      },
+      {
+        "id": "735817130",
+        "name": "list_directory",
+        "args": {
+          "path": "src"
+        }
+      },
+      {
+        "id": "389975316",
+        "name": "list_directory",
+        "args": {
+          "path": "demo-ssh"
+        }
+      },
+      {
+        "id": "584153155",
+        "name": "read_file",
+        "args": {
+          "path": "demo-ssh/package.json"
+        }
+      },
+      {
+        "id": "717668769",
+        "name": "read_file",
+        "args": {
+          "path": "demo-ssh/index.ts"
+        }
+      }
+    ],
+    "results": [
+      {
+        "id": "522434980",
+        "content": ".git\nAGENTS.md\nREADME.md\ndemo-ssh\nonly-remote.txt\npackage.json\npnpm-lock.yaml\nscaffold.mjs\nsrc\n"
+      },
+      {
+        "id": "831089581",
+        "content": "{\"name\":\"project-factory\",\"private\":true,\"scripts\":{\"scaffold\":\"node scaffold.mjs\"}}"
+      },
+      {
+        "id": "735817130",
+        "content": "app.c\n"
+      },
+      {
+        "id": "389975316",
+        "content": "index.ts\npackage.json\n"
+      },
+      {
+        "id": "584153155",
+        "content": "{\n  \"name\": \"demo-ssh\",\n  \"template\": \"TypeScript\",\n  \"buildId\": \"b3b257ac-d24b-4cdc-a9fc-90c7c27bf88e\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit --strict index.ts\"\n  }\n}\n"
+      },
+      {
+        "id": "717668769",
+        "content": "console.log(\"Hello\");\n"
+      }
+    ]
+  }
+]

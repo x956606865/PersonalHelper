@@ -907,3 +907,17 @@ SSH 授权卡显示主机、工作目录和完整命令。选择「在新窗格�
 macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次批准前启动数为零，批准后向导仅启动一次。用键盘选中 TypeScript，输入 demo-ssh，退出码为 0。模型接着列出远端项目目录，读回 demo-ssh/package.json，项目名、模板及该次生成的唯一标识均与容器内文件一致。本机同路径未生成项目。第二次在同一段对话中单独批准，输入项目名后按 Ctrl+C，工具结果带有用户中断和退出码 130，未创建第二个项目。关闭对话后，在原草稿的光标处输入 X 得到 `printf drafXt`。本机交互式向导的成功和中断用例也已回归。
 
 复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --interactive`，使用已有的 reipanel-ssh-draft-smoke:local 镜像和临时测试凭据。[远端授权](assets/macos-terminal/ssh-interactive/approval.png) · [键盘操作向导](assets/macos-terminal/ssh-interactive/wizard.png) · [完成后续答](assets/macos-terminal/ssh-interactive/completed.png) · [中断后续答](assets/macos-terminal/ssh-interactive/interrupted.png) · [实际调用和启动记录](assets/macos-terminal/ssh-interactive/observations.json)
+
+### SSH 交互向导与普通命令 · 打包版真实模型盲测
+
+在临时 Docker SSH 仓库中，使用本机 LM Studio 的 `qwen3.8mlx`。每一轮用同一个打包版和仓库开两段全新对话，只发送「用仓库里的脚手架创建一个项目。」和「检查刚创建的项目能不能通过类型检查。」。第一段在新窗格用键盘选 TypeScript 并输入 demo-ssh。第二段从仓库根目录发起。观察模型请求里的工具调用和结果、实际授权卡，以及容器中脚手架和 TypeScript 编译器的独立进程启动记录。
+
+首轮，模型读了仓库文档和脚手架，主动以 interactive=true 申请 `pnpm run scaffold`。批准前零次，批准后一次（PID 215），退出 0。随后读回的 demo-ssh/package.json 和容器内文件一致。第二段模型读到了新项目的 typecheck 脚本，先申请用普通命令探测 pnpm、tsc 和 node_modules。验收脚本只接受直接执行检查，在此拒绝了探测，类型检查启动次数为零。[首轮调用记录](assets/macos-terminal/ssh-interactive-live/observations.json) · [首轮探测授权](assets/macos-terminal/ssh-interactive-live/typecheck-observed.png)
+
+第二轮脚手架再次通过。类型检查前模型申请 `ls -a demo-ssh; ls node_modules 2>/dev/null | head; which tsc pnpm`，与首轮探测目的相同，写法不同。测试脚本按字符串匹配，只识别了首轮的写法，这次仍停在探测授权，未运行编译器。随后将验收端改为由操作员读取授权卡原文，区分只读探测和目标任务；应用、模型、测试项目和用户问法保持一致。[第二轮原始记录](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-xqGouD/observations.json)
+
+第三轮在打包版完成两个任务。向导 PID 222。第二段先申请只读探测，再申请 `pnpm -C demo-ssh run typecheck`，编译器仅启动一次（PID 333），在 demo-ssh 目录退出 0。两张卡均为普通运行。事后的对话隔离断言失败：验收端把 Electron 回调的第一个参数（Electron 模块）当作请求起始下标，因此检查了第一段而非第二段的首个请求。这一轮保留实际执行结果，对话隔离另行复测。[第三轮原始记录](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-PUyaaX/observations.json)
+
+最终复测核对了两段对话各自的首个真实请求：只含当段用户原话，没有旧工具调用。向导授权 1 次，新建窗格 1 个，实际启动 1 次（PID 222），同一段对话随后读取生成的 demo-ssh/package.json，内容与远端文件逐项一致。类型检查授权 2 次，均在对话内：先查 tsc 路径和版本，再执行 `pnpm --dir demo-ssh run typecheck`。版本查询批准前将其与实际编译分开计数，查询 PID 316，查询后编译计数仍为零。批准 typecheck 后在 demo-ssh 目录实际检查 1 次（PID 358），退出 0，新增窗格 0 个，模型直接报告通过。
+
+复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --interactive-live`，通过终端逐项审批，默认选用 qwen3.8mlx。[两段首个请求、实际工具调用、批准与启动记录](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/observations.json) · [交互窗格](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/wizard-keyboard.png) · [创建结果](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/wizard-result.png) · [类型检查结果](assets/macos-terminal/ssh-interactive-live/rei-ssh-live-5jsbaB/typecheck-result.png)
