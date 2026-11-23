@@ -19,8 +19,9 @@ async function countReads(app){
   // Observe the real netstat child once per Mac sample without replacing its output.
   await app.evaluate(()=>{
     const proto=process.getBuiltinModule('child_process').ChildProcess.prototype,spawn=proto.spawn;
-    globalThis.macProbeTimes=[];
+    globalThis.macProbeTimes=[];globalThis.processProbeCount=0;
     proto.spawn=function(options){
+      if(options.file==='/bin/ps' && options.args.includes('pid=,pcpu=,rss=,ucomm=')) globalThis.processProbeCount++;
       if (options.file==='/usr/sbin/netstat') {
         const start=performance.now();
         this.once('close',()=>globalThis.macProbeTimes.push(Math.round(performance.now()-start)));
@@ -52,6 +53,12 @@ try {
   assert.ok(sample.network && sample.network.up>=0 && sample.network.down>=0);
   await page.screenshot({path:path.join(shots,'mac.png')});
   await page.waitForFunction(time=>Number(document.querySelector('.terminal-performance')?.dataset.sampledAt)>time,sample.sampledAt);
+  const processReads=()=>app.evaluate(()=>globalThis.processProbeCount);
+  assert.equal(await processReads(),0);
+  const sortMemory=page.getByRole('button',{name:'内存进程排行'});
+  await sortMemory.click();await page.getByRole('table',{name:'进程排行'}).locator('tbody tr').first().waitFor();
+  assert.equal(await processReads(),1);
+  await sortMemory.click();await delay(2300);assert.equal(await processReads(),1);
   await openModule('今日');await delay(200);
   const afterSwitch=await reads(app);await delay(2300);assert.deepEqual(await reads(app),afterSwitch);
   await openModule('终端');await box.waitFor();await delay(200);
@@ -67,6 +74,12 @@ try {
 const dual=await launch('dual',['--task-smoke=1']);
 try {
   await dual.firstWindow();
+  // The diagnostics page normally quits as soon as its unrelated task checks finish.
+  // Keep these two isolated windows alive until the monitor assertions complete.
+  await dual.evaluate(({ipcMain})=>{
+    ipcMain.removeHandler('test:report');
+    ipcMain.handle('test:report',()=>{});
+  });
   if (dual.windows().length<2) await dual.waitForEvent('window');
   const windows=dual.windows().slice(0,2);
   await Promise.all(windows.map(w=>w.waitForFunction(()=>!!window.reiPanel?.terminal)));
@@ -79,6 +92,10 @@ try {
   const [c,d]=await round();
   assert.deepEqual(c,d);assert.ok(c.sampledAt>a.sampledAt);
   await round();assert.equal((await reads(dual)).length,2);
+  const pair=await Promise.all(windows.map(w=>w.evaluate(()=>window.reiPanel.terminal.processSample(2))));
+  assert.deepEqual(pair[0],pair[1]);assert.equal(await dual.evaluate(()=>globalThis.processProbeCount),1);
+  assert.ok(pair[0].cpu.length===10 && pair[0].memory.every((row,i,rows)=>i===0 || rows[i-1].memory>=row.memory));
+  console.log('Two BrowserWindows, one ps collection. Closed process list did not sample.');
   console.log('Two BrowserWindows, three paired requests, two distinct sampling rounds, two netstat reads.');
 } finally {
   await dual.close().catch(()=>{});

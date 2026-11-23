@@ -18,10 +18,11 @@ const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
 const catalog=process.argv.includes('--catalog');
 const programInput=process.argv.includes('--program-input');
+const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -106,13 +107,17 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting && !searching && !catalog && !astFallback && !programInput && !performanceTest && !operations) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (operations) {
+    await (await import('./terminal-ssh-operations-scenario.mjs')).checkOperations({page,app,button,pane,editor,run,container,docker,remoteExec,root,cwd,shots,localId});
+    return;
+  }
   if (performanceTest) {
     const target='tester@fixture:'+port;
     const section=page.getByRole('region',{name:'系统性能'});

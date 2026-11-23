@@ -20,6 +20,8 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
+import {remoteFiles,uploadRemote,downloadRemote} from './terminal-file-transfer';
+import {ProcessSampler,readMacProcesses} from './terminal-process-list';
 import { PerformanceSampler, readMac } from './terminal-performance';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
@@ -143,6 +145,32 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const [seconds, pane] = args;
     if (!refreshSeconds.some(value => value === seconds)) throw new Error('无效的刷新间隔。');
     return pane === undefined ? macPerformance.sample(seconds, readMac) : host.remotePerformance(id, pane, seconds);
+  });
+  ipcMain.handle('terminal:remote-files',(event,...args:[string,string])=>{
+    const remote=host.remote(owner(event,args,2),args[0]);
+    return remoteFiles(remote,args[1]);
+  });
+  ipcMain.handle('terminal:upload-choose',async(event,...args)=>{
+    const window=BrowserWindow.fromId(owner(event,args,0))!;
+    return (await dialog.showOpenDialog(window,{title:'选择要上传的文件',properties:['openFile','multiSelections']})).filePaths;
+  });
+  ipcMain.handle('terminal:upload',(event,...args:[string,string,string])=>{
+    const remote=host.remote(owner(event,args,3),args[0]);
+    return uploadRemote(remote,args[1],args[2]);
+  });
+  ipcMain.handle('terminal:download',async(event,...args:[string,string,string])=>{
+    const id=owner(event,args,3), [pane,cwd,name]=args;
+    const remote=host.remote(id,pane);
+    const picked=await dialog.showSaveDialog(BrowserWindow.fromId(id)!,{title:'下载远端文件',defaultPath:path.join(app.getPath('downloads'),path.basename(name))});
+    if (picked.canceled || !picked.filePath) return false;
+    await downloadRemote(remote,cwd,name,picked.filePath);
+    return true;
+  });
+  const macProcesses=new ProcessSampler();
+  ipcMain.handle('terminal:processes',(event,...args:[number,string|undefined])=>{
+    const id=owner(event,args,2), [seconds,pane]=args;
+    if (!refreshSeconds.some(value=>value===seconds)) throw new Error('无效的刷新间隔。');
+    return pane===undefined ? macProcesses.sample(seconds,readMacProcesses) : host.remoteProcesses(id,pane,seconds);
   });
   const passwords = new SshPasswords(path.join(userData,'ssh-credentials'));
   ipcMain.handle('terminal:ssh-save-password',(e,...args:[SshHost,string]) => {

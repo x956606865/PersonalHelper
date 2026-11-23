@@ -96,6 +96,11 @@ const organization = createOrganizationClients({
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
   pathForFile: file => webUtils.getPathForFile(file),
+  listRemoteFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-files',pane,cwd),
+  chooseUploadFiles:()=>ipcRenderer.invoke('terminal:upload-choose'),
+  uploadFile:(pane,cwd,file)=>ipcRenderer.invoke('terminal:upload',pane,cwd,file),
+  downloadFile:(pane,cwd,name)=>ipcRenderer.invoke('terminal:download',pane,cwd,name),
+  processSample:(seconds,pane)=>ipcRenderer.invoke('terminal:processes',seconds,pane),
   performanceSample:(seconds,pane) => ipcRenderer.invoke('terminal:performance', seconds, pane),
   saveSshPassword:(host,password) => ipcRenderer.invoke('terminal:ssh-save-password',host,password),
   forgetSshPassword:id => ipcRenderer.invoke('terminal:ssh-forget-password',id),

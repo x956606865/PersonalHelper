@@ -157,6 +157,14 @@ export class CommandBlocks {
     });
     this.changed();
   }
+  clearShellPrompt() {
+    this.prompt?.marker.dispose();
+    this.prompt?.lastLine?.dispose();
+    this.prompt=undefined;
+    this.commandCwd=undefined;
+    this.starting=false;
+    this.changed();
+  }
   setLimit(limit: number) {
     this.reflow(() => { this.limit = limit; this.budget(); });
   }

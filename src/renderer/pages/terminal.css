@@ -489,3 +489,18 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 @media(max-width:850px) {
   .terminal-performance { column-gap:12px; grid-template-columns:minmax(75px,1fr) repeat(3,minmax(60px,1fr)) minmax(94px,1fr); }
 }
+button.performance-metric { appearance:none; padding:0; margin:0; border:0; background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
+button.performance-metric span { display:inline-flex; align-items:center; gap:4px; }
+button.performance-metric:hover span,button.performance-metric[aria-expanded=true] span { color:var(--foreground); }
+.performance-processes { grid-column:1/-1; max-height: min(30vh,240px); overflow:auto; margin-top:4px; }
+.performance-processes table { width:100%; border-collapse:collapse; }
+.performance-processes th,.performance-processes td { text-align:right; padding:3px 10px; }
+.performance-processes th { position:sticky; top:0; background:var(--card); color:var(--muted-foreground); }
+.performance-processes tr>:first-child { text-align:left; }
+.performance-processes tbody tr:nth-child(odd) { background:var(--muted); }
+.ssh-file-location { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; }
+.ssh-file-location code { font-size:12px; overflow-wrap:anywhere; }
+.ssh-file-modes,.ssh-upload-files>div { display:flex; align-items:center; gap:6px; }
+.ssh-file-list { width:100%; padding:4px; font:inherit; color:var(--foreground); background:var(--background); border:1px solid var(--border); border-radius:6px; }
+.ssh-file-list option { padding:4px 6px; }
+.ssh-upload-files { display:grid; justify-items:start; gap:9px; }

@@ -13,3 +13,6 @@ export interface SystemSample {
   disk: Capacity | null;
   network: { down: number; up: number } | null;
 }
+
+export interface ProcessRow { pid:number; name:string; cpu:number|null; memory:number }
+export interface ProcessSample { sampledAt:number; warming:boolean; cpu:ProcessRow[]; memory:ProcessRow[] }

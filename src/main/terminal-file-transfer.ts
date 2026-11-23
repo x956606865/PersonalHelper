@@ -1,0 +1,71 @@
+import {spawn} from 'node:child_process';
+import {createWriteStream} from 'node:fs';
+import {mkdtemp,open,rename,rm} from 'node:fs/promises';
+import {basename,dirname,isAbsolute,join} from 'node:path';
+import {pipeline} from 'node:stream/promises';
+import type {SshConnection} from './terminal-ssh';
+
+function directory(cwd:string) {
+  if (typeof cwd!=='string' || !isAbsolute(cwd) || cwd.includes('\0')) throw new Error('无效的远端目录。');
+  return cwd;
+}
+function filename(name:string) {
+  if (!name || name==='.' || name==='..' || name!==basename(name) || name.includes('\0')) throw new Error('无效的文件名。');
+  return name;
+}
+const listScript=`cd "$1" || exit 1
+for file in ./* ./.[!.]* ./..?*; do
+  if [ -f "$file" ]; then printf '%s\\0' "\${file#./}"; fi
+done`;
+export async function remoteFiles(remote:SshConnection,cwd:string) {
+  const list=await remote.readFileNames(listScript,[directory(cwd)]);
+  return list.split('\0').filter(Boolean).sort((a,b)=>a.localeCompare(b));
+}
+
+function channel(remote:SshConnection,script:string,args:string[]) {
+  const child=spawn('/usr/bin/ssh',remote.transferArgs(script,args),{stdio:'pipe'});
+  let error='';
+  child.stderr.on('data',data=>{error=(error+data).slice(-2000);});
+  const closed=new Promise<void>((resolve,reject)=>{
+    child.once('error',reject);
+    child.once('close',code=>code===0 ? resolve() : reject(new Error(error.trim() || 'SSH 文件传输中断。')));
+  });
+  return {child,closed};
+}
+const uploadScript=`set -eu
+cd "$1"
+dest=./$2
+if [ -e "$dest" ] || [ -L "$dest" ]; then echo '目标已有同名文件或目录' >&2; exit 1; fi
+tmp=$(mktemp .rei-upload.XXXXXXXX)
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+[ "$(wc -c < "$tmp" | tr -d ' ')" = "$3" ] || { echo '文件长度不符' >&2; exit 1; }
+ln "$tmp" "$dest"`;
+export async function uploadRemote(remote:SshConnection,cwd:string,source:string) {
+  directory(cwd);
+  if (!isAbsolute(source)) throw new Error('请选择本机文件。');
+  const file=await open(source,'r');
+  try {
+    const stat=await file.stat();
+    if (!stat.isFile()) throw new Error('请选择普通文件。');
+    const {child,closed}=channel(remote,uploadScript,[cwd,filename(basename(source)),String(stat.size)]);
+    child.stdout.resume();
+    const sent=pipeline(file.createReadStream(),child.stdin);
+    const [exit,stream]=await Promise.allSettled([closed,sent]);
+    if (exit.status==='rejected') throw exit.reason;
+    if (stream.status==='rejected') throw stream.reason;
+  } finally {await file.close();}
+}
+
+export async function downloadRemote(remote:SshConnection,cwd:string,name:string,destination:string) {
+  directory(cwd);filename(name);
+  const tmp=await mkdtemp(join(dirname(destination),'.rei-download-'));
+  const staged=join(tmp,'file');
+  try {
+    const {child,closed}=channel(remote,'cd "$1" && [ -f "./$2" ] && exec cat "./$2"',[cwd,name]);
+    child.stdin.end();
+    const written=pipeline(child.stdout,createWriteStream(staged,{flags:'wx',mode:0o600}));
+    await Promise.all([closed,written]).catch(async error=>{child.kill();await Promise.allSettled([closed,written]);throw error;});
+    await rename(staged,destination);
+  } finally {await rm(tmp,{recursive:true,force:true});}
+}

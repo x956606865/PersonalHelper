@@ -1,3 +1,4 @@
+import {processProbe} from './terminal-process-list';
 import { systemProbe, parseRemoteReading } from './terminal-performance-ssh';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
@@ -56,14 +57,14 @@ export class SshConnection {
   args(cwd?:string) {
     const script=[
       'set -e',
-      ...(cwd ? ['cd ' + quote(cwd)] : []),
+      ...(cwd ? ['cd ' + quote(cwd) + ' || { cd "$HOME"; echo "原目录不可用，已回到主目录。" >&2; }'] : []),
       readFileSync(join(dirname(this.hook),'ssh-bootstrap.sh'),'utf8'),
       'd=$(mktemp -d)', 'trap \'rm -rf -- "$d"\' EXIT',
       'printf %s ' + quote(readFileSync(this.hook,'utf8')) + ' > "$d/.zshenv"',
       'if [ "${ZDOTDIR+x}" ]; then export REIPANEL_USER_ZDOTDIR="$ZDOTDIR"; fi',
       'REIPANEL_SSH_SESSION=1 ZDOTDIR="$d" zsh -il',
     ].join('\n');
-    return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-tt','--',this.host.target,'sh -c '+quote(script)];
+    return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3','-tt','--',this.host.target,'sh -c '+quote(script)];
   }
   private channel(command:string,tty=false) {
     // A missing master must fail, never reconnect to a different endpoint.
@@ -72,6 +73,15 @@ export class SshConnection {
   private toolChannel(script:string,tty=false) {
     const body=quote(script);
     return this.channel('if command -v zsh >/dev/null; then exec zsh -fc '+body+'; else exec sh -c '+body+'; fi',tty);
+  }
+  transferArgs(script:string,args:string[]) {
+    return this.channel('sh -c '+quote(script)+' -- '+args.map(quote).join(' '));
+  }
+  async readFileNames(script:string,args:string[]) {
+    return (await run('/usr/bin/ssh',this.transferArgs(script,args),{timeout:15000,maxBuffer:4*1024*1024})).stdout;
+  }
+  async processReading() {
+    return (await run('/usr/bin/ssh',this.channel('sh -c '+quote(processProbe)),{timeout:8000,maxBuffer:4*1024*1024})).stdout;
   }
   async systemReading() {
     const {stdout} = await run('/usr/bin/ssh', this.channel('sh -c '+quote(systemProbe)), {timeout:8000,maxBuffer:65536});

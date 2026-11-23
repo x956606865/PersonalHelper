@@ -873,3 +873,11 @@ macOS 打包版同时用两个独立窗口读取本机指标，三组配对请�
 Docker Linux SSH 窗格的内存总量和磁盘容量分别与远端 /proc/meminfo 和 df 一致。切回本机后，磁盘总量从 58.4 GiB 切换至 926 GiB，返回 SSH 时草稿仍在。同一连接配置打开两个独立 SSH 会话，并发取样只启动一次远端探测。SSH 的 Darwin 采集脚本也在本机 Mac 核对了四项指标；远端端到端测试使用 Linux。
 
 复测入口为 `node scripts/terminal-performance-smoke.mjs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --performance`。[本机截图](assets/macos-terminal/performance/mac.png) · [SSH 截图](assets/macos-terminal/performance/ssh.png)
+
+### 进程排行、原窗格重连与 SSH 文件传输
+
+- 点击性能栏的 CPU 或内存，展开按该项降序排列的前十个进程，切窗格时跟随主机。CPU 以单个逻辑核心为 100%，内存列为常驻内存。打包版连接 Docker Linux 后，已知负载 yes（PID 96）位列 CPU 第一，约 99.5%。两个工作台窗口并发读取本机排行只启动一个 ps，收起排行后等待超过刷新间隔，进程采集次数保持不变。[远端排行](assets/macos-terminal/ssh-operations/processes.png)
+- 在服务端切断测试 SSH 会话，再点原窗格的「重新连接」。旧命令块与输出仍可见，草稿恢复为 echo my draft，光标仍在第 4 个字符之后，pwd 与断开前的仓库子目录一致，新 shell 的 PID 从 63 变为 164。SSH 客户端每 30 秒探测无响应的连接，连续三次无响应时结束连接。这次实测使用服务端断开，没有模拟 Mac 合盖。[断线窗格](assets/macos-terminal/ssh-operations/disconnected.png)
+- 从 Finder 拖入普通文件，或点 SSH 工具栏的文件夹按钮打开收发窗口。目标取自该窗格上报的远端目录。打包版用来自本机真实文件的拖放事件传入带中文、空格和单引号的 512 KiB 二进制文件，确认上传前远端无文件；上传后远端逐字节一致，再次上传同名文件保持原内容。通过远端文件列表下载，结果逐字节一致，草稿保持原样。保存面板由验收脚本预选隔离目录。[上传](assets/macos-terminal/ssh-operations/upload.png) · [下载](assets/macos-terminal/ssh-operations/download.png)
+
+复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --operations` 和 `node scripts/terminal-performance-smoke.mjs`。

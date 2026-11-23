@@ -1,3 +1,4 @@
+import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
 import {SshHostsDialog} from './terminal-ssh-hosts';
@@ -109,6 +110,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string}>();
+  const [transferTarget,setTransferTarget]=useState<TransferTarget>();
+  const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
   const [performanceOpen,setPerformanceOpen]=useState(false);
   const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -136,7 +139,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !toolsPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -395,6 +398,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         <button className="terminal-icon terminal-labeled" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
         <button className="terminal-icon terminal-labeled" aria-label="Agent 工具" title="Agent 工具" disabled={focusedPane?.state!=='running'}
           onClick={()=>{if(focusedPane) setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}}><Icon name="wrench"/>工具</button>
+        {focusedPane?.ssh && <button className="terminal-icon" aria-label="SSH 文件传输" title={focusedPane.remoteDirectory?'SSH 文件传输':'等待远端报告当前目录'}
+          disabled={focusedPane.state!=='running' || !focusedPane.remoteDirectory} onClick={()=>setTransferTarget({pane:focusedPane.id,
+            host:sshLabel(focusedPane.ssh!),cwd:focusedPane.remoteDirectory!,paths:[]})}><Icon name="folder"/></button>}
         <button className="terminal-icon terminal-labeled" aria-label="系统性能" title="系统性能" aria-pressed={performanceOpen}
           onMouseDown={e=>e.preventDefault()} onClick={()=>setPerformanceOpen(value=>!value)}><Icon name="activity"/>性能</button>
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
@@ -410,7 +416,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
-    {performanceOpen && <TerminalPerformance key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
+    {performanceOpen && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
       remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
     {tabs.map(tab => {
@@ -428,7 +434,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
             <Icon name={agentStatus === '待确认' ? 'alert' : agentStatus === 'Agent 运行中' ? 'loader' : 'terminal'} size={14}/>
             {agentStatus}<Icon name="chevronUp" size={12}/>
           </button>}
-          openAi={target => {
+          openFiles={setTransferTarget} openAi={target => {
             if (asking) {
               if (asking.paneId === pane.id && (asking.conversation === target.conversation || (asking.kind === 'draft' && target.kind === 'draft'))) expandAgent();
               else toast('info','请先关闭已有的 Agent 对话，再打开新对话。');
@@ -456,6 +462,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, cwd});
         setCurrent(agentTab.id);
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
+    {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={

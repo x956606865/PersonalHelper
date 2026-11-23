@@ -9,6 +9,7 @@ import { diagnosticLinks } from './terminal-diagnostic-links';
 import { CommandBlocks } from './terminal-blocks';
 import { quoteShellArgument } from './terminal-shell-argument';
 import type { SavedCommand } from './terminal-saved-commands';
+import type {TransferTarget} from './terminal-files';
 import { TerminalProgramInput } from './terminal-program-input';
 import { TerminalCommandEditor } from './terminal-command-editor';
 import type { TerminalAiTarget } from './terminal-block-question';
@@ -42,7 +43,8 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  openFiles:(target:TransferTarget)=>void;
   agentEntry?: ReactNode; openAi: (target: TerminalAiTarget) => void;
   saveCommand: (command: string | SavedCommand) => void;
   completed: (blockId: number, elapsedMs: number, status: number) => void; jump?: TerminalBlockTarget;
@@ -50,6 +52,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const {ssh}=pane;
+  const reconnect=useRef<()=>void>(undefined);
   const { id, directoryFrom, cwd, approvalTicket } = pane;
   const onCompleted = useRef(completed);
   useLayoutEffect(() => { onCompleted.current = completed; }, [completed]);
@@ -144,10 +147,11 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       }
       setRevision(n => n + 1);
     }, resetSearch, (...args) => onCompleted.current(...args));
+    let remoteCwd=cwd;
     if (ssh) term.parser.registerOscHandler(9273, data => {
       try {
         const cwd=new TextDecoder().decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
-        if (cwd.startsWith('/')) update(id,{remoteDirectory:cwd});
+        if (cwd.startsWith('/')) {remoteCwd=cwd;update(id,{remoteDirectory:cwd});}
       } catch { /* Ignore incomplete directory reports. */ }
       return true;
     });
@@ -218,6 +222,16 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
         update(id, { state:'failed', message:String(error instanceof Error ? error.message : error) });
       });
     }
+    if (ssh) reconnect.current=()=>{
+      if (live || !term.options.disableStdin) return;
+      setup='probe';reconnected=false;exited=false;
+      setNativeSsh(false);setInlinePrompt(undefined);
+      history.clearShellPrompt();
+      term.options.disableStdin=false;
+      term.write('\x1b[?1049l\x1b[!p\r\n');
+      update(id,{state:'starting',message:'',remoteDirectory:undefined});
+      attach(client.createSsh(id,term.cols,term.rows,ssh,remoteCwd),term.cols,term.rows);
+    };
     const unsubscribe = client.onEvent(event => {
       if (event.id !== id) return;
       if (event.type === 'data') { term.write(event.data); return; }
@@ -227,6 +241,8 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       // Drain pending output first: the verified-install marker can arrive with the final SSH bytes.
       term.write('', () => {
         if (disposed) return;
+        const draft=editor.current;
+        if (ssh && draft && !contextDraft.current) contextDraft.current={text:draft.value,start:draft.selectionStart,end:draft.selectionEnd,direction:draft.selectionDirection};
         history.finish(event.code);
         setSshOffer(undefined);
         if (ssh && setup === 'reconnect' && event.code === 78 && !reconnected) {
@@ -236,7 +252,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
           term.options.disableStdin = false;
           update(id,{state:'starting'});
           attach(client.createSsh(id,term.cols,term.rows,ssh,cwd),term.cols,term.rows);
-        } else update(id, { state:'exited', message:'进程已退出（' + event.code + '）' });
+        } else update(id, { state:'exited', message:ssh ? (event.code===255?'SSH 连接已断开':'SSH 会话已结束')+' · '+sshLabel(ssh) : '进程已退出（' + event.code + '）' });
       });
     });
     const {cols,rows} = term;
@@ -255,6 +271,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     prefersDark.addEventListener('change', updateTheme);
     return () => {
       disposed = true;
+      reconnect.current=undefined;
       answerSetup.current = undefined;
       unsubscribe();
       observer.disconnect();
@@ -363,6 +380,11 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       if (!paths.length || paths.some(path => !path)) return;
       if (searching) endSearch();
       select();
+      if (ssh) {
+        if (!pane.remoteDirectory) {toast('info','尚未取得远端当前目录。');return;}
+        openFiles({pane:id,cwd:pane.remoteDirectory,host:sshLabel(ssh),paths});
+        return;
+      }
       const quoted = paths.map(quoteShellArgument).join(' ');
       if (editor.current) {
         editor.current.focus();
@@ -461,7 +483,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
     {!docked && agentEntry && <div className="terminal-agent-slot">{agentEntry}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
-        <button className="btn btn-secondary btn-sm" onClick={restart}>{pane.state === 'failed' ? '重试' : '重新启动'}</button>
+        <button className="btn btn-secondary btn-sm" onClick={ssh ? ()=>reconnect.current?.() : restart}>{ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>
       }>{pane.message}</Notice>
     </div>}
   </section>;

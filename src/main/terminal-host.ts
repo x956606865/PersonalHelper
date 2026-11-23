@@ -1,3 +1,4 @@
+import {ProcessSampler} from './terminal-process-list';
 import { PerformanceSampler } from './terminal-performance';
 import { sshEndpoint } from '../contracts/ssh';
 import { SshConnection } from './terminal-ssh';
@@ -54,7 +55,7 @@ function validateSize(cols: number, rows: number): void {
 
 interface Session {
   remote?: SshConnection;
-  performance?: { endpoint: string; sampler: PerformanceSampler };
+  performance?: { endpoint: string; sampler: PerformanceSampler; processes:ProcessSampler };
   owner: number;
   process: TerminalProcess;
   exited: Promise<PaneCommandExit>;
@@ -101,7 +102,7 @@ export class TerminalHost {
       session.remote=remote;
       const endpoint=JSON.stringify([sshEndpoint(host),host.auth]);
       session.performance=[...this.sessions.values()].find(other=>other.performance?.endpoint===endpoint)?.performance
-        ?? {endpoint,sampler:new PerformanceSampler()};
+        ?? {endpoint,sampler:new PerformanceSampler(),processes:new ProcessSampler()};
     } catch (error) { remote.close(); throw error; }
   }
   remote(owner:number,id:string) {
@@ -110,6 +111,11 @@ export class TerminalHost {
     return connection;
   }
 
+  remoteProcesses(owner:number,id:string,seconds:number) {
+    const session=this.owned(owner,id), remote=session.remote;
+    if (!remote || !session.performance) throw new Error('远端会话不可用。');
+    return session.performance.processes.sample(seconds,()=>remote.processReading());
+  }
   remotePerformance(owner:number,id:string,seconds:number) {
     const session=this.owned(owner,id);
     const remote=session.remote;
