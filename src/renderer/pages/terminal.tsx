@@ -1,3 +1,4 @@
+import {AgentToolsDrawer} from './terminal-agent-tools';
 import {SshHostsDialog} from './terminal-ssh-hosts';
 import {sshLabel,type SshHost} from '../../contracts/ssh';
 import { flushSync } from 'react-dom';
@@ -106,6 +107,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
+  const [toolsPane,setToolsPane]=useState<{id:string;host?:string}>();
   const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [font, setFont] = useState(() => localStorage.getItem(fontKey) ?? '');
@@ -132,7 +134,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' ? focusedPane.id : undefined;
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !toolsPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -388,7 +390,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       </div>
       {sshList && <SshHostsDialog close={()=>setSshList(false)} connect={connectSsh}/>}
       <div className="terminal-tools">
-        <button className="terminal-icon ssh-launch" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
+        <button className="terminal-icon terminal-labeled" aria-label="SSH 主机" title="SSH 主机" onClick={()=>setSshList(true)}><Icon name="server"/>SSH</button>
+        <button className="terminal-icon terminal-labeled" aria-label="Agent 工具" title="Agent 工具" disabled={focusedPane?.state!=='running'}
+          onClick={()=>{if(focusedPane) setToolsPane({id:focusedPane.id,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}}><Icon name="wrench"/>工具</button>
         <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         {activeTab && <>
         <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
@@ -446,6 +450,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         setCurrent(agentTab.id);
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
+    {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>
     }>

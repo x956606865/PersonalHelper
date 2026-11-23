@@ -1,3 +1,4 @@
+import { systemRipgrep } from './terminal-agent-tools';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -48,7 +49,7 @@ async function searchText(root: string, target: string, pattern: unknown, signal
   if (typeof pattern !== 'string' || !pattern.trim()) throw new Error('需要搜索表达式。');
   const info = await stat(target);
   if (!info.isDirectory() && !info.isFile()) throw new Error('需要目录或普通文本文件。');
-  const binary = path.join(__dirname, '../native/rg').replace(/app\.asar(?=[\/])/, 'app.asar.unpacked');
+  const binary = await systemRipgrep() ?? path.join(__dirname, '../native/rg').replace(/app\.asar(?=[\/])/, 'app.asar.unpacked');
   const args = ['--no-config','--no-follow','--no-ignore-parent','--no-ignore-global','--color=never',
     '--line-number','--with-filename','--no-heading','--max-columns=300','--max-columns-preview',
     '-e',pattern,'--','./' + path.relative(root,target)];

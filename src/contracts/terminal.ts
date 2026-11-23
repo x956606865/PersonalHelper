@@ -22,7 +22,12 @@ export interface DiagnosticLocation { file: string; line: number; column: number
 
 export type ApprovalReminderEvent = {kind:'open';ticket:string} | {kind:'workbench';ticket:string;text:string};
 
+export type AgentToolId = 'rg' | 'git';
+export interface AgentToolStatus { id:AgentToolId; location?:string; version?:string; command?:string; reason?:string }
+
 export interface TerminalClient {
+  agentTools(pane:string):Promise<AgentToolStatus[]>;
+  installAgentTool(pane:string,session:string,tool:AgentToolId,expectedCommand:string,cols:number,rows:number):Promise<void>;
   approvalVisibility(ticket:string,tabTitle:string,viewing:boolean):Promise<void>;
   onApprovalReminder(listener:(event:ApprovalReminderEvent) => void):() => void;
   workingDirectory(id: string): Promise<string>;

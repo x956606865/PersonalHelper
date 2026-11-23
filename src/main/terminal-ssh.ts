@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { sshHostSchema, sshLabel, type SshHost } from '../contracts/ssh';
 import type { ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 import { readFile } from 'node:fs/promises';
+import { probeTools } from './terminal-agent-tools';
 import { discoverGlobalRules } from './ai-block-context';
 import type { BlockDirectory, SshRuleSource } from '../contracts/ai';
 
@@ -63,9 +64,19 @@ export class SshConnection {
     ].join('\n');
     return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-tt','--',this.host.target,'sh -c '+quote(script)];
   }
-  private channel(command:string) {
+  private channel(command:string,tty=false) {
     // A missing master must fail, never reconnect to a different endpoint.
-    return ['-F','/dev/null','-S',this.socket,'-o','ProxyCommand=/usr/bin/false','-o','BatchMode=yes','-T','--',this.host.target,command];
+    return ['-F','/dev/null','-S',this.socket,'-o','ProxyCommand=/usr/bin/false','-o','BatchMode=yes',tty ? '-tt' : '-T','--',this.host.target,command];
+  }
+  private toolChannel(script:string,tty=false) {
+    const body=quote(script);
+    return this.channel('if command -v zsh >/dev/null; then exec zsh -fc '+body+'; else exec sh -c '+body+'; fi',tty);
+  }
+  async probeTools() {
+    return (await run('/usr/bin/ssh',this.toolChannel(probeTools),{timeout:10000,maxBuffer:32768})).stdout;
+  }
+  toolInstallArgs(command:string) {
+    return this.toolChannel(command,true);
   }
   private projectCommand(args:string[]) {
     return this.channel('zsh -fc ' + quote(this.readScript) + ' -- ' + args.map(quote).join(' '));

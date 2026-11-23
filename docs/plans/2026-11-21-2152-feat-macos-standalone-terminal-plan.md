@@ -827,3 +827,13 @@ macOS arm64 打包版通过 Docker SSH 运行 `sh build.sh`。脚本编译并运
 另外在 Linux 容器中分别用 ripgrep 和 Git 回退搜索同一测试项目，核对了真实行号、忽略文件和指向项目外的符号链接。SSH 主机两者都未安装时，搜索工具报告缺少依赖，仍可列目录和读文件。
 
 复测时先用 `docker build -t reipanel-ssh-smoke:local scripts/fixtures/ssh-zsh` 更新测试镜像，运行 `npm run package`，再运行 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --search`。[实际工具参数、返回原文与执行计数](assets/macos-terminal/ssh-search/observations.json) · [打包版回答](assets/macos-terminal/ssh-search/answer.png)
+
+### 终端 Agent 工具抽屉
+
+终端工具栏的「工具」打开右侧抽屉，按当前窗格检测本机或 SSH 主机上的 ripgrep 和 Git，显示版本、路径和可执行的安装命令。点击安装后，在独立 PTY 运行当前环境的包管理器。SSH 安装复用当前连接。工作台在安装进程退出后重新检测，原窗格可保留草稿；Agent 搜索仍依赖原有的目录信任。
+
+macOS arm64 打包版使用隔离配置。Mac 窗格检测到 rg 和 Git。临时 Alpine SSH 主机事先移除了这两个工具，抽屉显示待执行的 `sudo apk add ripgrep`。在 sudo 提示处中断后，rg 仍显示未安装；再次点击安装并在安装终端输入容器测试密码后，显示实际的 rg 版本和路径。Git 仍未安装，本机与 SSH 窗格的草稿及光标均在原位。
+
+随后在同一个 SSH 窗格执行构建，并向 Qwen3.6-27B 提问。模型调用 `search_text` 找到远端子包的报错行，调用 `read_file` 核对触发条件。远端只有 rg 可供搜索，构建计数从提问前到回答后均为 1。此次在 Mac 上验证了本机检测，真实安装使用容器内的 apk。
+
+复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --tools`。[本机检测](assets/macos-terminal/agent-tools/mac.png) · [远端安装前](assets/macos-terminal/agent-tools/before.png) · [安装后版本及输出](assets/macos-terminal/agent-tools/installed.png) · [Agent 实际工具调用](assets/macos-terminal/agent-tools/observations.json)

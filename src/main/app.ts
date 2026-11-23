@@ -157,6 +157,9 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   });
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
+  ipcMain.handle('terminal:agent-tools',(e,...args:[string])=>host.agentTools(owner(e,args,1),args[0]));
+  ipcMain.handle('terminal:install-agent-tool',(e,...args:[string,string,import('../contracts/terminal').AgentToolId,string,number,number])=>
+    host.installAgentTool(owner(e,args,6),...args));
   ipcMain.handle('terminal:working-directory', (e, ...args: [string]) => {
     const directory = host.workingDirectory(owner(e, args, 1), args[0]);
     if (!directory) throw new Error('无法读取当前窗格的工作目录。');

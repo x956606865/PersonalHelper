@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {prepareToolHost,checkToolDrawer} from './terminal-agent-tools-scenario.mjs';
 import {prepareSearchRepo,checkRemoteSearch} from './terminal-ssh-search-scenario.mjs';
 import {prepareDraftRepo,checkRemoteDraft} from './terminal-ssh-draft-scenario.mjs';
 
@@ -14,8 +15,9 @@ const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=p
 const repair = process.argv.includes('--repair');
 const ruleSources=process.argv.includes('--rule-sources');
 const drafting=process.argv.includes('--draft');
-const searching=process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const toolDrawer=process.argv.includes('--tools');
+const searching=toolDrawer || process.argv.includes('--search');
+const shots=path.resolve('docs/plans/assets/macos-terminal',toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -47,6 +49,7 @@ async function accept() {
     put(root+'/AGENTS.md','SSH_REPO_'+tag);
   }
   const remoteExec=(...args)=>docker('exec',container,...args);
+  const toolPassword=toolDrawer && prepareToolHost({remoteExec,put});
   const searchFixture=searching && await prepareSearchRepo({cwd,put,remoteExec,local,remote});
   if (drafting) await prepareDraftRepo({cwd,put,remoteExec,local,remote});
   const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
@@ -80,6 +83,7 @@ async function accept() {
     await pane.getByRole('group',{name:command,exact:true}).getByLabel('退出 '+status).waitFor();
   };
   await run('cd '+cwd,0);
+  if (toolDrawer) await checkToolDrawer({page,editor,shots});
   const localTab=page.getByRole('tab',{selected:true}); const localId=await localTab.getAttribute('id');
   if (ruleSources) {
     const sshButton=button('SSH 主机');
@@ -105,6 +109,10 @@ async function accept() {
   }
   await run('cd '+cwd,0);
   if (searching) {
+    if (toolDrawer) {
+      await checkToolDrawer({page,editor,shots,host:'tester@fixture:'+port,password:toolPassword});
+      assert.equal(remoteExec('sh','-c','command -v rg && ! command -v git'),'/usr/bin/rg');
+    }
     await checkRemoteSearch({page,app,pane,editor,run,remoteExec,cwd,local,remote,shots,port,fixture:searchFixture});
     return;
   }
