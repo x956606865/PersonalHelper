@@ -8,7 +8,7 @@ import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-sea
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
 import { commandOutputTools } from './ai-command-output';
 import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
-import { projectTools, runProjectTool } from './ai-project-tools';
+import { projectTools, remoteProjectTools, runProjectTool } from './ai-project-tools';
 import { net } from 'electron';
 
 const askUserTool:Tool = {
@@ -61,7 +61,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const repairLog: OperationStep[] = [];
   const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
   const approvalTools = session ? [...(remote ? [] : [runCommandTool]), ...(session.originalCommand !== undefined ? repairTools : [])] : [];
-  const availableProjectTools = remote ? projectTools.filter(t => t.name !== 'search_text') : projectTools;
+  const availableProjectTools = remote ? remoteProjectTools : projectTools;
   const baseTools = prompt.toolDirectory ? [...availableProjectTools, askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {

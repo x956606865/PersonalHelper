@@ -810,3 +810,20 @@ macOS arm64 打包版连接 Docker 里的 zsh，在首次提示符打开「起�
 已有基础 SSH 测试镜像后，执行 `docker build -t reipanel-ssh-draft-smoke:local -f scripts/fixtures/ssh-zsh/Dockerfile.draft scripts/fixtures/ssh-zsh` 准备 pnpm 和 TypeScript。打包后，使用 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --draft` 复测。
 
 [工具调用及执行计数](assets/macos-terminal/ssh-draft/observations.json) · [目录信任](assets/macos-terminal/ssh-draft/trust.png) · [模型建议](assets/macos-terminal/ssh-draft/suggestion.png) · [编辑草稿](assets/macos-terminal/ssh-draft/draft.png) · [执行结果](assets/macos-terminal/ssh-draft/executed.png)
+
+### SSH Agent 按关键词搜索远端项目
+
+macOS arm64 打包版通过 Docker SSH 运行 `sh build.sh`。脚本编译并运行子包里的 C 程序，退出码为 1，唯一输出为 `CONFIG_PORT_INVALID`。本机同路径、同文件名也有这个错误，但本机实现拒绝奇数端口。远端实现限制端口范围。两份源码的触发条件都在文件开头 16 KiB 之后。
+
+用户只问「为什么失败」。模型为上次起草命令验收所用的 Qwen3.6-27B。核对发给模型的实际工具返回和远端构建计数器：
+
+| 核对项 | 实测结果 |
+| --- | --- |
+| 范围 | 信任提示显示远端 SSH 主机及命令运行目录。确认前生成请求数为 0。所有请求中均未出现本机源码的标记。 |
+| 搜索和阅读 | `search_text` 搜到 `packages/relay/src/listener.c:306` 打印错误。随后的 `read_file` 返回命中处附近的带行号源码。 |
+| 诊断 | 第 304 行将端口设为 6127，第 305 行要求端口在 7200–7299 范围内。第 306 行输出错误，第 307 行返回 1。 |
+| 执行次数 | 提问前和答复后，容器内独立计数器均为 1。 |
+
+另外在 Linux 容器中分别用 ripgrep 和 Git 回退搜索同一测试项目，核对了真实行号、忽略文件和指向项目外的符号链接。SSH 主机两者都未安装时，搜索工具报告缺少依赖，仍可列目录和读文件。
+
+复测时先用 `docker build -t reipanel-ssh-smoke:local scripts/fixtures/ssh-zsh` 更新测试镜像，运行 `npm run package`，再运行 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --search`。[实际工具参数、返回原文与执行计数](assets/macos-terminal/ssh-search/observations.json) · [打包版回答](assets/macos-terminal/ssh-search/answer.png)

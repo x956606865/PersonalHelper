@@ -7,11 +7,16 @@ import type { Tool, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 const parameters = {type:'object', properties:{path:{type:'string', description:'相对当前工作目录的路径。'}}, required:['path'], additionalProperties:false};
 export const projectTools: Tool[] = [
   {name:'list_directory', description:'列出项目目录的直接子项，使用 . 查看当前目录。', parameters},
-  {name:'search_text', description:'用 ripgrep 在指定文件或目录中按正则搜索项目文本，返回相对路径、行号和匹配行。', parameters:{
-    ...parameters, properties:{...parameters.properties, pattern:{type:'string', description:'ripgrep 正则表达式。'}}, required:['path','pattern'],
+  {name:'search_text', description:'在指定文件或目录中按正则搜索项目文本，返回相对路径、行号和匹配行。', parameters:{
+    ...parameters, properties:{...parameters.properties, pattern:{type:'string', description:'要搜索的关键词或正则表达式。'}}, required:['path','pattern'],
   }},
   {name:'read_file', description:'读取项目文本文件，例如 README、package.json 或构建脚本。', parameters},
 ];
+
+export const remoteProjectTools: Tool[] = projectTools.map(tool => tool.name === 'read_file' ? {
+  ...tool, description:'读取远端项目文本。已知匹配行号时传入 line，返回该行前后各 8 行及源码行号。',
+  parameters:{...parameters, properties:{...parameters.properties, line:{type:'integer',minimum:1,description:'要查看的源码行号，从 1 开始。'}}},
+} : tool);
 
 function inside(root: string, file: string) {
   const relative = path.relative(root, file);

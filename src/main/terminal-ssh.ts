@@ -73,6 +73,8 @@ export class SshConnection {
   private async query(args:string[],signal?:AbortSignal) {
     const {stdout}=await run('/usr/bin/ssh',this.projectCommand(args),
       {signal, timeout:15000,maxBuffer:256*1024}).catch((error) => {
+        if (error.code === 6) throw new Error('远端未找到 rg 或 git，无法搜索。可用 list_directory 和 read_file 查看项目。');
+        if (error.code === 5) throw new Error('远端搜索未完成，请检查表达式和目录读取权限。');
         if ([2,3,4].includes(error.code)) throw new Error('远端路径不存在、不可读或超出工作目录。请用 list_directory 查看相对路径。');
         throw new Error('SSH 未能完成远端查询，请检查连接。');
       });
@@ -125,13 +127,25 @@ export class SshConnection {
   async projectTool(cwd:string,call:ToolCall,signal:AbortSignal):Promise<ToolResultMessage> {
     const result={role:'toolResult' as const,toolCallId:call.id,toolName:call.name,timestamp:Date.now()};
     try {
-      if (!this.trusted.has(cwd) || !['list_directory','read_file'].includes(call.name) || typeof call.arguments.path!=='string') throw new Error('无效的远端只读请求。');
+      this.requireTrust(cwd);
+      if (!['list_directory','read_file','search_text'].includes(call.name) || typeof call.arguments.path!=='string') throw new Error('无效的远端只读请求。');
       // Models may echo the absolute workspace path from the prompt. The remote
       // helper checks the resolved target, including symlinks, within this cwd.
       const prefix = cwd.endsWith('/') ? cwd : cwd + '/';
       const input = call.arguments.path;
       const relative = input === cwd || input === prefix ? '.' : input.startsWith(prefix) ? input.slice(prefix.length) : input;
-      const text=await this.query([cwd,call.name,relative],signal);
+      const args = [cwd,call.name,relative];
+      if (call.name === 'search_text') {
+        const pattern = call.arguments.pattern;
+        if (typeof pattern !== 'string' || !pattern.trim() || pattern.includes('\0')) throw new Error('需要搜索表达式。');
+        args.push(pattern);
+      }
+      if (call.name === 'read_file' && call.arguments.line !== undefined) {
+        const line = call.arguments.line;
+        if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) throw new Error('源码行号须为正整数。');
+        args.push(String(line));
+      }
+      const text=await this.query(args,signal);
       if (text.includes('\0')) throw new Error('需要普通文本文件。');
       return {...result,isError:false,content:[{type:'text',text}]};
     } catch (err) { return {...result,isError:true,content:[{type:'text',text:String(err)}]}; }

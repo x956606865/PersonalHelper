@@ -26,13 +26,35 @@ case $action in
         break
       done
     done;;
-  read_file|list_directory|snapshot|apply)
+  read_file|search_text|list_directory|snapshot|apply)
     [[ $root = "$1" ]] || exit 3
     [[ -n $arg && $arg != /* ]] || exit 3
     f=$root/$arg
     f=${f:A}
     [[ $f = "$root" || $f = "${root%/}"/* ]] || exit 3
-    if [[ $action = snapshot ]]; then
+    if [[ $action = search_text ]]; then
+      [[ -n $4 && ( -f $f || -d $f ) ]] || exit 4
+      builtin cd -q -- "$root" || exit 4
+      target=.
+      [[ $f = "$root" ]] || target="./${f#${root%/}/}"
+      if (( $+commands[rg] )); then
+        search=(rg --no-config --no-follow --no-ignore-parent --no-ignore-global --color=never --line-number --with-filename --no-heading --max-columns=300 --max-columns-preview)
+      elif (( $+commands[git] )); then
+        search=(git --no-pager --literal-pathspecs grep --no-index --exclude-standard --no-color --no-textconv -I -n -E)
+      else
+        exit 6
+      fi
+      command "${search[@]}" -e "$4" -- "$target" | command awk '
+        NR == 51 { print "（结果已截取，请缩小范围）"; exit }
+        { print substr($0,1,600) (length($0)>600 ? "…" : "") }'
+      codes=("${pipestatus[@]}")
+      (( codes[2] == 0 )) || exit 5
+      case $codes[1] in
+        0|141) ;;
+        1) print -r -- '未找到匹配。';;
+        *) exit 5;;
+      esac
+    elif [[ $action = snapshot ]]; then
       [[ -f $f && $(command wc -c < "$f") -le 1048576 ]] || exit 4
       print -rn -- "${f#${root%/}/}"$'\0'
       command cat -- "$f"
@@ -51,7 +73,15 @@ case $action in
       command mv -f -- "$tmp" "$f"
     elif [[ $action = read_file ]]; then
       [[ -f $f ]] || exit 4
-      command head -c 16384 -- "$f"
+      if [[ -n $4 ]]; then
+        [[ $4 = <1-> ]] || exit 4
+        command awk -v line="$4" '
+          NR >= line-8 { print NR ": " substr($0,1,600) (length($0)>600 ? "…" : "") }
+          NR >= line+8 { exit }
+          END { if (NR < line) print "（指定行超出文件末尾）" }' "$f"
+      else
+        command head -c 16384 -- "$f"
+      fi
     else
       [[ -d $f ]] || exit 4
       for entry in "$f"/*(ND[1,200]); do print -r -- "${entry:t}"; done

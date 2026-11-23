@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {prepareSearchRepo,checkRemoteSearch} from './terminal-ssh-search-scenario.mjs';
 import {prepareDraftRepo,checkRemoteDraft} from './terminal-ssh-draft-scenario.mjs';
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:51962/v1');
@@ -13,7 +14,8 @@ const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=p
 const repair = process.argv.includes('--repair');
 const ruleSources=process.argv.includes('--rule-sources');
 const drafting=process.argv.includes('--draft');
-const shots=path.resolve('docs/plans/assets/macos-terminal',drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const searching=process.argv.includes('--search');
+const shots=path.resolve('docs/plans/assets/macos-terminal',searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -45,6 +47,7 @@ async function accept() {
     put(root+'/AGENTS.md','SSH_REPO_'+tag);
   }
   const remoteExec=(...args)=>docker('exec',container,...args);
+  const searchFixture=searching && await prepareSearchRepo({cwd,put,remoteExec,local,remote});
   if (drafting) await prepareDraftRepo({cwd,put,remoteExec,local,remote});
   const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
   if (repair) {
@@ -94,13 +97,17 @@ async function accept() {
   await page.getByRole('radio',{name:'SSH 配置'}).check();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('配置文件路径',{exact:true}).fill(config); await button('保存连接').click();
-  if (!repair && !ruleSources && !drafting) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair && !ruleSources && !drafting && !searching) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接 tester@fixture:'+port).click();
   if (drafting) {
     await checkRemoteDraft({page,app,pane,editor,remoteExec,tag,cwd,local,remote,shots,port});
     return;
   }
   await run('cd '+cwd,0);
+  if (searching) {
+    await checkRemoteSearch({page,app,pane,editor,run,remoteExec,cwd,local,remote,shots,port,fixture:searchFixture});
+    return;
+  }
   await editor.fill('cat only-'); await editor.press('Tab');
   await page.waitForFunction(()=>document.querySelector('.terminal-pane[data-focused=true] textarea[aria-label="命令编辑器"]')?.value.trim()==='cat only-remote.txt');
   await run('print REMOTE_HISTORY_'+tag,0);
