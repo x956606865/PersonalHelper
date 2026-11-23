@@ -173,7 +173,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         const result = await runApprovedTool(prompt.toolDirectory,session,call,signal,step => {
           repairLog.push(step); session.report(step);
         });
-        if (remote && session.declined) {
+        if (remote && session.declined === true) {
           for (const part of result.content) if (part.type === 'text') onText(part.text);
           return evidence();
         }

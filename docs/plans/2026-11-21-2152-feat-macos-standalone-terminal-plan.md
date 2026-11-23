@@ -899,3 +899,11 @@ SSH 对话将全局规则来源与模型、思考强度放在同一组设置中�
 打包版回归用例为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pane-jobs`。使用测试凭据，在本机和 Docker SSH 窗格分别运行后台 sleep。追问「你直接运行查看一下」后核对作业编号、PID 及状态，再结束作业核对空列表。两端的验证脚本均在批准前执行零次，批准后执行一次，原草稿和光标位置保留。[打包版截图](assets/macos-terminal/pane-jobs/ssh-jobs.png)
 
 真实模型复测使用本机 LM Studio 的 `qwen3.8mlx` 和打包版。先问「怎么查看这个 SSH 窗格的后台作业？先告诉我命令。」，再发「你直接运行查看一下」。第二轮实际请求记录显示一次 `list_pane_jobs` 调用，模型报告作业 1、PID 89、状态 running 和命令 sleep 300，均与远端 PID 文件及作业表一致。点击「原窗格 · jobs -l」可核对原文。复测入口为 `REI_TEST_MODEL=qwen3.8mlx node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --pane-jobs-live`。[真实模型回答及工具输出](assets/macos-terminal/pane-jobs/ssh-jobs-live.png)
+
+### SSH 交互式命令在新窗格运行
+
+SSH 授权卡显示主机、工作目录和完整命令。选择「在新窗格运行」后，工作台复用该窗格已认证的 SSH 连接，为获准的命令分配独立远端 PTY。Agent 在原对话等待退出结果，可以在成功后查阅生成的文件，或在用户中断后说明结果。
+
+macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次批准前启动数为零，批准后向导仅启动一次。用键盘选中 TypeScript，输入 demo-ssh，退出码为 0。模型接着列出远端项目目录，读回 demo-ssh/package.json，项目名、模板及该次生成的唯一标识均与容器内文件一致。本机同路径未生成项目。第二次在同一段对话中单独批准，输入项目名后按 Ctrl+C，工具结果带有用户中断和退出码 130，未创建第二个项目。关闭对话后，在原草稿的光标处输入 X 得到 `printf drafXt`。本机交互式向导的成功和中断用例也已回归。
+
+复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --interactive`，使用已有的 reipanel-ssh-draft-smoke:local 镜像和临时测试凭据。[远端授权](assets/macos-terminal/ssh-interactive/approval.png) · [键盘操作向导](assets/macos-terminal/ssh-interactive/wizard.png) · [完成后续答](assets/macos-terminal/ssh-interactive/completed.png) · [中断后续答](assets/macos-terminal/ssh-interactive/interrupted.png) · [实际调用和启动记录](assets/macos-terminal/ssh-interactive/observations.json)

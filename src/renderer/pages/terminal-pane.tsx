@@ -181,7 +181,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
     let setup:'probe'|'offer'|'declined'|'installing'|'reconnect'|'done' = 'probe';
     let reconnected = false;
-    if (ssh) {
+    if (ssh && !approvalTicket) {
       const decide = (install:boolean) => {
         if (setup !== 'offer') return;
         setup = install ? 'installing' : 'declined';
@@ -252,7 +252,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
           term.options.disableStdin = false;
           update(id,{state:'starting'});
           attach(client.createSsh(id,term.cols,term.rows,ssh,cwd),term.cols,term.rows);
-        } else update(id, { state:'exited', message:ssh ? (event.code===255?'SSH 连接已断开':'SSH 会话已结束')+' · '+sshLabel(ssh) : '进程已退出（' + event.code + '）' });
+        } else update(id, { state:'exited', message:ssh && !approvalTicket ? (event.code===255?'SSH 连接已断开':'SSH 会话已结束')+' · '+sshLabel(ssh) : '进程已退出（' + event.code + '）' });
       });
     });
     const {cols,rows} = term;
@@ -490,7 +490,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     {!docked && (agentEntry || (!approvalTicket && pane.state==='running' && !sshOffer)) && <div className="terminal-agent-slot">{agentButton}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
-        <button className="btn btn-secondary btn-sm" onClick={ssh ? ()=>reconnect.current?.() : restart}>{ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>
+        <button className="btn btn-secondary btn-sm" onClick={ssh && !approvalTicket ? ()=>reconnect.current?.() : restart}>{approvalTicket && ssh ? '打开 SSH 终端' : ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>
       }>{pane.message}</Notice>
     </div>}
   </section>;

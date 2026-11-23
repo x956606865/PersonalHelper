@@ -1,3 +1,4 @@
+import type { SshConnection } from './terminal-ssh';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -172,9 +173,9 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
 export class AiSettingsHost {
   readonly commandOutputs = new CommandOutputStore();
   private busy = false;
-  private approval?: {ticket: string; details:ApprovalDetails; signal:AbortSignal; finish: (decision: ToolDecision) => void};
+  private approval?: {ticket: string; remote?:SshConnection; details:ApprovalDetails; signal:AbortSignal; finish: (decision: ToolDecision) => void};
 
-  private confirmTool(requestId: string, notify: (delta: AiDelta) => void): ConfirmTool {
+  private confirmTool(requestId: string, notify: (delta: AiDelta) => void, remote?:SshConnection): ConfirmTool {
     return (details, signal) => new Promise(resolve => {
       signal.throwIfAborted();
       const ticket = randomUUID();
@@ -186,16 +187,16 @@ export class AiSettingsHost {
         notify({requestId,approvalEnded:ticket});
       };
       const cancel = () => finish('deny');
-      this.approval = {ticket, details, signal, finish};
+      this.approval = {ticket, details, signal, finish, remote};
       signal.addEventListener('abort', cancel, {once:true});
       notify({requestId, approval:{ticket, ...details}});
     });
   }
 
-  async startApprovedPane(ticket:string,start:(cwd:string,command:string,signal:AbortSignal) => Promise<{exited:Promise<PaneCommandExit>}>) {
+  async startApprovedPane(ticket:string,start:(cwd:string,command:string,signal:AbortSignal,remote?:SshConnection) => Promise<{exited:Promise<PaneCommandExit>}>) {
     const pending = this.approval;
-    if (!pending || pending.ticket !== ticket || pending.details.kind !== 'command' || pending.details.remoteHost) throw new Error('命令授权已结束。');
-    const ready = start(pending.details.cwd,pending.details.command,pending.signal);
+    if (!pending || pending.ticket !== ticket || pending.details.kind !== 'command') throw new Error('命令授权已结束。');
+    const ready = start(pending.details.cwd,pending.details.command,pending.signal,pending.remote);
     pending.finish({inPane:ready.then(run => run.exited)});
     await ready;
   }
@@ -246,7 +247,7 @@ export class AiSettingsHost {
     return key;
   }
 
-  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:import('./terminal-ssh').SshConnection,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'>): Promise<AiReply> {
+  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:SshConnection,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'>): Promise<AiReply> {
     if (action.kind === 'listCapabilityModels' || action.kind === 'listProviderModels') {
       const state = await this.load();
       let catalog:{models:string[]; imageModels:string[]};
@@ -395,7 +396,7 @@ export class AiSettingsHost {
             const model = action.model ?? (await testModels(base, key, chat)).models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             signal.throwIfAborted();
-            const confirm = this.confirmTool(action.requestId,onText);
+            const confirm = this.confirmTool(action.requestId,onText,remote);
             const outputs = action.kind === 'repairBlock' || action.kind === 'draftCommand'
               ? this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory) : undefined;
             const session = outputs ? {

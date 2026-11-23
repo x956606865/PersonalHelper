@@ -459,7 +459,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         if (!agentTab || !agentPane) return;
         // Let the dialog restore its previous focus before transferring the keyboard to the PTY.
         flushSync(collapseAgent);
-        splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, cwd});
+        const source = placeLayout(agentTab.layout).panes.find(({pane}) => pane.id === agentPane)?.pane;
+        splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, ssh:source?.ssh, remoteDirectory:source?.ssh && cwd, cwd});
         setCurrent(agentTab.id);
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}

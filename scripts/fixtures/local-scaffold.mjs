@@ -14,7 +14,7 @@ function cancel() {
   stdout.write('\r\n已取消\r\n');
   process.exit(130);
 }
-stdout.write('创建本地项目\r\n选择模板（↑↓ 选择，回车确认）\r\n');
+stdout.write('创建项目\r\n选择模板（↑↓ 选择，回车确认）\r\n');
 emitKeypressEvents(stdin);
 stdin.setRawMode(true);
 stdin.resume();

@@ -1,0 +1,20 @@
+{
+  "host": "tester@fixture",
+  "command": "REI_WIZARD_STARTS=\"$HOME/wizard-starts\" node scaffold.mjs",
+  "tools": [
+    "run_command",
+    "list_directory",
+    "read_file",
+    "run_command"
+  ],
+  "starts": [
+    "155",
+    "237"
+  ],
+  "outcomes": [
+    "2fc912e2-5408-4f1d-8523-75795fe74321",
+    "interrupted"
+  ],
+  "originalDraft": "printf draft",
+  "caret": 11
+}

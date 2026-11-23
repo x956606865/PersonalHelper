@@ -20,7 +20,7 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行当前修复所针对的失败命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {general?:boolean; readJobs?:(signal:AbortSignal)=>Promise<string>; readPane?:(signal:AbortSignal)=>Promise<ReturnType<typeof import('./terminal-pane-processes').paneProcesses>>; remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
+export interface CommandSession {general?:boolean; readJobs?:(signal:AbortSignal)=>Promise<string>; readPane?:(signal:AbortSignal)=>Promise<ReturnType<typeof import('./terminal-pane-processes').paneProcesses>>; remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:true | 'pane-stopped'; redirection?:string}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 
@@ -83,7 +83,7 @@ async function runCommand(root: string, command: string, rerun: boolean, interac
     const exit = await decision.inPane;
     signal.throwIfAborted();
     const interrupted = exit.code === 130 || exit.interruptKey;
-    if (exit.closed || interrupted) session.declined = true;
+    if (exit.closed || interrupted) session.declined = 'pane-stopped';
     const reason = exit.closed ? '用户关闭了窗格' : interrupted ? '用户中断（Ctrl+C）' : '交互式命令结束';
     const summary = command + ' · ' + reason + ' · 退出 ' + exit.code;
     return {ok:!exit.closed && !interrupted && exit.code === 0,summary,output:'',preview:'请根据退出状态和实际项目文件核对结果。'};
@@ -161,8 +161,7 @@ export async function runApprovedTool(root: string, session: CommandSession, cal
       const rerun = call.name === 'rerun_command';
       const command = rerun ? session.originalCommand : call.arguments.command;
       if (typeof command !== 'string' || !command.trim() || command.includes('\0')) throw new Error('需要有效的 shell 命令。');
-      if (session.remote && call.arguments.interactive===true) throw new Error('SSH 交互命令需要用户在原窗格操作，请提供命令草稿。');
-      const outcome = await runCommand(root,command,rerun,!session.remote && call.arguments.interactive === true,session,signal);
+      const outcome = await runCommand(root,command,rerun,call.arguments.interactive === true,session,signal);
       record({summary:outcome.summary, output:outcome.output});
       return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.preview}]};
     }

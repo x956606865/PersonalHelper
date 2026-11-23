@@ -147,10 +147,13 @@ export class SshConnection {
     };
     return {relative,bytes,save};
   }
-  spawnRerun(cwd:string, command:string) {
+  commandArgs(cwd:string, command:string, tty:boolean) {
     this.requireTrust(cwd);
     const script = 'builtin cd -P -- "$1" && [[ $PWD = "$1" ]] && eval "$2"';
-    return spawn('/usr/bin/ssh',this.channel('zsh -lc '+quote(script)+' -- '+quote(cwd)+' '+quote(command)),
+    return this.channel('zsh -lc '+quote(script)+' -- '+quote(cwd)+' '+quote(command),tty);
+  }
+  spawnRerun(cwd:string, command:string) {
+    return spawn('/usr/bin/ssh',this.commandArgs(cwd,command,false),
       {detached:true,stdio:['ignore','pipe','pipe']});
   }
   async directory(cwd:string,source:SshRuleSource='remote'):Promise<BlockDirectory> {

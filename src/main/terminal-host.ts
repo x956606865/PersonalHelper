@@ -99,7 +99,7 @@ export class TerminalHost {
       this.validateNew(id,cols,rows);
       const proc=pty.spawn('/usr/bin/ssh',remote.args(cwd),{cols,rows,name:'xterm-256color',env:{...terminalEnvironment(process.env,'/bin/zsh'),...auth}});
       remote.bindPasswordProcess(proc.pid);
-      const session=this.track(owner,id,proc);
+      const session=this.track(owner,id,proc,() => remote.close());
       session.remote=remote;
       const endpoint=JSON.stringify([sshEndpoint(host),host.auth]);
       session.performance=[...this.sessions.values()].find(other=>other.performance?.endpoint===endpoint)?.performance
@@ -160,27 +160,32 @@ export class TerminalHost {
     validateSize(cols, rows);
   }
 
-  async createCommand(owner:number,id:string,cols:number,rows:number,cwd:string,command:string,signal:AbortSignal) {
+  async createCommand(owner:number,id:string,cols:number,rows:number,cwd:string,command:string,signal:AbortSignal,remote?:SshConnection) {
     const shell = userInfo().shell || '/bin/zsh';
-    const env = terminalEnvironment(await readLoginEnvironment(shell,process.env),shell);
+    const env = terminalEnvironment(remote ? process.env : await readLoginEnvironment(shell,process.env),shell);
     signal.throwIfAborted();
     this.validateNew(id,cols,rows);
     const pty = require('node-pty') as typeof import('node-pty');
-    const child = pty.spawn(shell,['-c',command],{cols,rows,cwd,env,name:'xterm-256color'});
+    const origin = remote && [...this.sessions.values()].find(s => s.owner === owner && s.remote === remote && !s.stopping);
+    if (remote && !origin) throw new Error('原 SSH 连接已关闭。');
+    const child = pty.spawn(remote ? '/usr/bin/ssh' : shell,remote ? remote.commandArgs(cwd,command,true) : ['-c',command],
+      {cols,rows,cwd:remote ? homedir() : cwd,env,name:'xterm-256color'});
     const session = this.track(owner,id,child);
+    session.remote = remote;
+    session.performance = origin?.performance;
     const stop = () => { void this.stop(session); };
     signal.addEventListener('abort',stop,{once:true});
     return {exited:session.exited.finally(() => signal.removeEventListener('abort',stop))};
   }
 
-  private track(owner:number,id:string,terminal:TerminalProcess):Session {
+  private track(owner:number,id:string,terminal:TerminalProcess,onExit?:()=>void):Session {
     let resolveExit!: (result:PaneCommandExit) => void;
     const exited = new Promise<PaneCommandExit>(resolve => { resolveExit = resolve; });
     const session:Session = {owner,process:terminal,exited,interruptKey:false};
     this.sessions.set(id,session);
     const output = terminal.onData(data => this.send(owner, { id, type: 'data', data }));
     const exit = terminal.onExit(({ exitCode, signal }) => {
-      session.remote?.close();
+      onExit?.();
       this.sessions.delete(id);
       output.dispose();
       exit.dispose();

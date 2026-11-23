@@ -177,7 +177,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
           {approval.kind === 'search' ? '跳过搜索' : '拒绝'}</button>
         {approval.kind === 'command' && <button type="button" className="btn btn-secondary"
           onClick={() => setRedirect({ticket:approval.ticket,text:''})}>换个做法</button>}
-        {approval.kind === 'command' && !approval.remoteHost && <button type="button" className={approval.interactive ? 'btn btn-primary' : 'btn btn-secondary'}
+        {approval.kind === 'command' && (!approval.remoteHost || approval.interactive) && <button type="button" className={approval.interactive ? 'btn btn-primary' : 'btn btn-secondary'}
           onClick={() => openCommandPane(approval.ticket, approval.cwd)}>在新窗格运行</button>}
         {!(approval.kind === 'command' && approval.interactive) && <button type="button" className="btn btn-primary" onClick={() => void answerApproval('allow').catch(e => setError(chatErrorText(e)))}>
           {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>}
