@@ -23,13 +23,30 @@ case $action in
         break
       done
     done;;
-  read_file|list_directory)
+  read_file|list_directory|snapshot|apply)
     [[ $root = "$1" ]] || exit 3
     [[ -n $arg && $arg != /* ]] || exit 3
     f=$root/$arg
     f=${f:A}
     [[ $f = "$root" || $f = "${root%/}"/* ]] || exit 3
-    if [[ $action = read_file ]]; then
+    if [[ $action = snapshot ]]; then
+      [[ -f $f && $(command wc -c < "$f") -le 1048576 ]] || exit 4
+      print -rn -- "${f#${root%/}/}"$'\0'
+      command cat -- "$f"
+    elif [[ $action = apply ]]; then
+      [[ -f $f && $f = "${root%/}/$4" ]] || exit 4
+      digest() {
+        local result
+        if (( $+commands[sha256sum] )); then result=$(command sha256sum < "$1") || return 1
+        else result=$(command shasum -a 256 < "$1") || return 1; fi
+        print -r -- "${result%% *}"
+      }
+      tmp=$(command mktemp "${f:h}/.rei-repair-XXXXXXXX") || exit 5
+      trap 'command rm -f -- "$tmp"' EXIT
+      command cp -p -- "$f" "$tmp" && command cat > "$tmp" || exit 5
+      [[ $(digest "$tmp") = "$6" && $(digest "$f") = "$5" ]] || exit 5
+      command mv -f -- "$tmp" "$f"
+    elif [[ $action = read_file ]]; then
       [[ -f $f ]] || exit 4
       command head -c 16384 -- "$f"
     else

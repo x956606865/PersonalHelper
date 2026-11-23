@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:51962/v1');
 assert.equal(base.hostname,'127.0.0.1');
 const root=await mkdtemp('/private/tmp/rei-ssh-live-');
 const cwd=path.join(root,'project'), profile=path.join(root,'profile'), config=path.join(root,'ssh_config');
-const shots=path.resolve('docs/plans/assets/macos-terminal/ssh');
+const repair = process.argv.includes('--repair');
+const shots=path.resolve('docs/plans/assets/macos-terminal',repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -31,6 +32,13 @@ try {
   put('/home/tester/.zshrc',"autoload -Uz compinit; compinit -D\nPROMPT='ssh %~ %# '\n");
   put(cwd+'/src/app.c','// '+remote+'\nint main(void) {\n  return MISSING_SSH_PORT;\n}\n');
   put(cwd+'/AGENTS.md','SSH_RULE_'+tag); put(cwd+'/only-remote.txt','remote');
+  const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
+  if (repair) {
+    put('/usr/local/bin/cc','#!/bin/sh\necho build >> "$HOME/compile-count"\nexec /usr/bin/cc "$@"\n');
+    put(cwd+'/src/app.c','// '+remote+'; return the configured SSH_PORT.\nstatic const int SSH_PORT = 22; int main(void) {\n  return MISSING_SSH_PORT;\n}\n');
+    docker('exec',container,'chmod','755','/usr/local/bin/cc');
+    docker('exec',container,'chown','-R','tester:tester',cwd);
+  }
   docker('exec',container,'chmod','700','/home/tester/.ssh');
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:root,PI_CODING_AGENT_DIR:root}});
@@ -59,7 +67,7 @@ try {
   await button('SSH 主机').click();
   await page.getByLabel('主机地址或 SSH 别名').fill('tester@fixture'); await page.getByLabel('端口',{exact:true}).fill(String(port));
   await page.getByLabel('SSH 配置文件').fill(config); await button('保存主机').click();
-  await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
+  if (!repair) await page.getByRole('dialog',{name:'SSH 主机'}).screenshot({path:path.join(shots,'hosts.png')});
   await button('连接').click();
   await run('cd '+cwd,0);
   await editor.fill('cat only-'); await editor.press('Tab');
@@ -68,9 +76,8 @@ try {
   await editor.press('Control+r');
   await pane.getByRole('textbox',{name:'搜索命令历史'}).fill('REMOTE_HISTORY_'+tag);
   await pane.getByRole('option',{name:new RegExp('REMOTE_HISTORY_'+tag)}).waitFor();
-  await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
+  if (!repair) await page.screenshot({path:path.join(shots,'remote-history.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
-  const build='cc -fsyntax-only -fno-diagnostics-show-caret src/app.c';
   await run(build,1); await run('cd /tmp',0);
   const remoteTab=page.getByRole('tab',{selected:true}), remoteId=await remoteTab.getAttribute('id');
   await page.locator('#'+localId).click();
@@ -84,9 +91,10 @@ try {
   await trust.waitFor(); assert.ok((await trust.innerText()).includes('tester@fixture:'+port+' · '+cwd));
   assert.equal(await app.evaluate(()=>globalThis.sshRequests.length),0);
   await trust.locator('summary').click();
-  await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
+  if (!repair) await page.screenshot({path:path.join(shots,'trust.png'),animations:'disabled'});
   await trust.getByRole('button',{name:'信任并继续'}).click();
-  await dialog.getByRole('textbox',{name:'追问'}).waitFor({timeout:180000});
+  const follow = dialog.getByRole('textbox',{name:/^(追问|你的回答)$/});
+  await follow.waitFor({timeout:180000});
   const answer=await dialog.locator('.block-ai-response').innerText();
   const requests=await app.evaluate(()=>globalThis.sshRequests);
   const messages=requests.at(-1).messages;
@@ -95,13 +103,75 @@ try {
   assert.ok(JSON.stringify(messages).includes('SSH_RULE_'+tag));
   assert.ok(!JSON.stringify(requests).includes(local) && !JSON.stringify(requests).includes(draft));
   assert.match(answer,/src\/app\.c/); assert.match(answer,/MISSING_SSH_PORT/); assert.match(answer,/[:：]3|第\s*3\s*行/); assert.match(answer,/未[被曾]?声明|未定义|没有.*声明|未.*定义|undeclared/i);
-  await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
-  await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  if (!repair) await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=0; });
+  if (!repair) await page.screenshot({path:path.join(shots,'answer.png'),animations:'disabled'});
+  let repairEvidence;
+  if (repair) {
+    const state = async () => {
+      const source = cwd+'/src/app.c';
+      const sha = content => createHash('sha256').update(content).digest('hex');
+      return {local:sha(await readFile(source)),remote:docker('exec',container,'sha256sum',source).split(' ')[0],
+        builds:Number(docker('exec',container,'sh','-c','wc -l < /home/tester/compile-count','--').trim() || '0')};
+    };
+    // Count the actual compiler entry point invoked as the SSH user.
+    const before = await state();
+    assert.notEqual(before.remote,before.local);
+    assert.equal(before.builds,1);
+    const send = async text => { await follow.fill(text); await follow.press('Enter'); };
+    const card = dialog.getByRole('region',{name:'修复授权'});
+    const checkLocation = async () => {
+      assert.equal(await card.locator('.repair-location').innerText(),'SSH tester@fixture:'+port+' · '+cwd);
+    };
+    const patch = card.getByRole('button',{name:'应用补丁'});
+    await send('修一下');
+    await patch.waitFor({timeout:180000});
+    await checkLocation();
+    assert.equal(await card.locator('.repair-patch strong').innerText(),'src/app.c');
+    assert.deepEqual(await state(),before);
+    await card.getByRole('button',{name:'拒绝',exact:true}).click();
+    await follow.waitFor({timeout:180000});
+    const rejectionText=(await dialog.locator('.chat-answer').last().innerText()).trim();
+    assert.equal(rejectionText,'已拒绝补丁，文件未修改。');
+    const rejected=await state();
+    assert.deepEqual(rejected,before);
+    await send('现在可以修了，按刚才的方案继续。');
+    await patch.waitFor({timeout:180000});
+    await checkLocation();
+    const diff=await card.getByLabel('补丁差异').innerText();
+    assert.equal(await card.locator('.repair-patch strong').innerText(),'src/app.c');
+    assert.match(diff,/^[-+].+/m);
+    assert.deepEqual(await state(),before);
+    await page.screenshot({path:path.join(shots,'patch.png'),animations:'disabled'});
+    await patch.click();
+    const runCommand = card.getByRole('button',{name:'运行命令',exact:true});
+    await runCommand.waitFor({timeout:180000});
+    await checkLocation();
+    assert.equal(await card.locator('code').innerText(),build);
+    const patched=await state();
+    assert.equal(patched.local,before.local); assert.notEqual(patched.remote,before.remote); assert.equal(patched.builds,1);
+    await page.screenshot({path:path.join(shots,'rerun.png'),animations:'disabled'});
+    await runCommand.click();
+    await follow.waitFor({timeout:180000});
+    const verified=await state();
+    assert.deepEqual(verified,{...patched,builds:2});
+    const all=await app.evaluate(()=>globalThis.sshRequests);
+    const tools=all.at(-1).messages.filter(m=>m.role==='tool');
+    assert.ok(tools.some(m=>JSON.stringify(m).includes(build+' · 退出 0')));
+    assert.ok(!JSON.stringify(all).includes(local) && !JSON.stringify(all).includes(draft));
+    const finalAnswer=dialog.locator('.chat-answer').last();
+    const result=await finalAnswer.innerText();
+    await finalAnswer.scrollIntoViewIfNeeded();
+    await dialog.locator('.block-ai-response').evaluate(el=>{ el.scrollTop=el.scrollHeight; });
+    await page.screenshot({path:path.join(shots,'verified.png'),animations:'disabled'});
+    repairEvidence={before,rejected,patched,verified,diff,rejectionText,result,remoteHost:'tester@fixture:'+port,
+      modelTools:all.flatMap(r=>r.messages.filter(m=>m.tool_calls).flatMap(m=>m.tool_calls)).filter((v,i,arr)=>arr.findIndex(t=>t.id===v.id)===i).map(c=>c.function),
+      toolResults:tools.map(m=>m.content),requests:all.length};
+  }
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await page.locator('#'+localId).click();
   assert.equal(await editor.inputValue(),draft);
   assert.equal(await editor.evaluate(el=>el.selectionStart),draft.length-1);
-  await writeFile(path.join(shots,'observations.json'),JSON.stringify({model:path.basename(requests[0].model),toolCalls:messages.flatMap(m=>(m.tool_calls??[]).map(c=>c.function)),host:'tester@fixture',cwd,build,status:1,sourceToolRead:remote,completion:'cat only-remote.txt',history:'print REMOTE_HISTORY_'+tag,requests:requests.length,answer,localDraftPreserved:true},null,2)+'\n');
+  await writeFile(path.join(shots,'observations.json'),JSON.stringify({model:path.basename(requests[0].model),toolCalls:messages.flatMap(m=>(m.tool_calls??[]).map(c=>c.function)),host:'tester@fixture',cwd,build,status:1,sourceToolRead:remote,completion:'cat only-remote.txt',history:'print REMOTE_HISTORY_'+tag,requests:requests.length,answer,localDraftPreserved:true,localCaret:draft.length-1,repair:repairEvidence},null,2)+'\n');
   console.log('Packaged SSH acceptance passed',requests[0].model);
 } catch(e) {
   if(page) console.error((await page.locator('body').innerText()).slice(-2200));

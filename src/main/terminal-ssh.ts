@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -34,12 +35,47 @@ export class SshConnection {
     ].join('\n');
     return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-tt','--',this.host.target,'sh -c '+quote(script)];
   }
-  private async query(args:string[],signal?:AbortSignal) {
+  private channel(command:string) {
     // A missing master must fail, never reconnect to a different endpoint.
-    const command='zsh -fc ' + quote(this.readScript) + ' -- ' + args.map(quote).join(' ');
-    const {stdout}=await run('/usr/bin/ssh',['-F','/dev/null','-S',this.socket,'-o','ProxyCommand=/usr/bin/false','-o','BatchMode=yes','-T','--',this.host.target,command],
+    return ['-F','/dev/null','-S',this.socket,'-o','ProxyCommand=/usr/bin/false','-o','BatchMode=yes','-T','--',this.host.target,command];
+  }
+  private projectCommand(args:string[]) {
+    return this.channel('zsh -fc ' + quote(this.readScript) + ' -- ' + args.map(quote).join(' '));
+  }
+  private async query(args:string[],signal?:AbortSignal) {
+    const {stdout}=await run('/usr/bin/ssh',this.projectCommand(args),
       {signal, timeout:15000,maxBuffer:256*1024}).catch(() => { throw new Error('SSH 会话已断开，或远端路径不可读取。'); });
     return stdout;
+  }
+  private requireTrust(cwd:string) {
+    if (!this.trusted.has(cwd)) throw new Error('请先信任此 SSH 主机和目录。');
+  }
+  async openEdit(cwd:string, path:string, signal:AbortSignal) {
+    this.requireTrust(cwd);
+    const {stdout} = await run('/usr/bin/ssh',this.projectCommand([cwd,'snapshot',path]), {
+      encoding:'buffer',signal,timeout:15000,maxBuffer:1024*1024+8192,
+    }).catch(() => { throw new Error('无法读取远端文件。请选择信任目录内不超过 1 MiB 的普通文件。'); });
+    const separator = stdout.indexOf(0);
+    if (separator < 1) throw new Error('远端未返回有效文件路径。');
+    const relative = stdout.subarray(0,separator).toString();
+    const bytes = stdout.subarray(separator+1);
+    const hash = (data:Buffer) => createHash('sha256').update(data).digest('hex');
+    const save = async (updated:string) => {
+      this.requireTrust(cwd);
+      const next = Buffer.from(updated);
+      const args = this.projectCommand([cwd,'apply',path,relative,hash(bytes),hash(next)]);
+      const operation = run('/usr/bin/ssh',args,{signal,timeout:30000});
+      // SSH's exit status reports early channel closure as well as remote validation failures.
+      operation.child.stdin?.on('error',() => {}).end(next);
+      await operation.catch(() => { throw new Error('远端补丁未获确认，请检查连接并重新读取原文。'); });
+    };
+    return {relative,bytes,save};
+  }
+  spawnRerun(cwd:string, command:string) {
+    this.requireTrust(cwd);
+    const script = 'builtin cd -P -- "$1" && [[ $PWD = "$1" ]] && eval "$2"';
+    return spawn('/usr/bin/ssh',this.channel('zsh -lc '+quote(script)+' -- '+quote(cwd)+' '+quote(command)),
+      {detached:true,stdio:['ignore','pipe','pipe']});
   }
   async directory(cwd:string):Promise<BlockDirectory> {
     const [canonical,...rules]=(await this.query([cwd,'inspect',''])).split('\0');

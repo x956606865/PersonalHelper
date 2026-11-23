@@ -60,7 +60,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const blockReads:string[] = [];
   const repairLog: OperationStep[] = [];
   const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
-  const approvalTools = session ? [runCommandTool, ...(session.originalCommand !== undefined ? repairTools : [])] : [];
+  const approvalTools = session ? [...(remote ? [] : [runCommandTool]), ...(session.originalCommand !== undefined ? repairTools : [])] : [];
   const availableProjectTools = remote ? projectTools.filter(t => t.name !== 'search_text') : projectTools;
   const baseTools = prompt.toolDirectory ? [...availableProjectTools, askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
@@ -73,6 +73,9 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     const stream = chat ? responses({ ...model, api: 'openai-responses' }, context, options)
       : completions({ ...model, api: 'openai-completions', compat: { supportsUsageInStreaming: false, supportsStore: false } }, context, options);
     let hasText = false;
+    // Remote repair models may narrate a proposed write as completed in the tool-call message.
+    const reviewRemoteStep = !!remote && approvalTools.length > 0;
+    let pendingText = '';
     for await (const event of stream) {
       signal.throwIfAborted();
       if (event.type === 'error') {
@@ -81,12 +84,20 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         throw new Error(httpStatus && httpStatus >= 400 ? '生成请求失败，HTTP ' + httpStatus : '未收到完整回答，请检查网络和模型的流式生成支持。');
       }
       if (event.type === 'done') finished = event.message;
-      if (event.type === 'text_delta' && event.delta) { hasText = true; onText(event.delta); }
+      if (event.type === 'text_delta' && event.delta) {
+        hasText = true;
+        if (reviewRemoteStep) pendingText += event.delta;
+        else onText(event.delta);
+      }
     }
-    if (finished?.stopReason === 'length') throw new Error('模型服务已达到输出上限，已保留收到的内容。');
+    if (finished?.stopReason === 'length') {
+      if (pendingText) onText(pendingText);
+      throw new Error('模型服务已达到输出上限，已保留收到的内容。');
+    }
     const requests = finished?.content.filter(block => block.type === 'toolCall') ?? [];
     if (!requests.length) {
       if (!hasText) throw new Error('模型未返回文本，请选择支持文本生成的模型。');
+      if (pendingText) onText(pendingText);
       return evidence();
     }
     if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
@@ -128,6 +139,10 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         const result = await runApprovedTool(prompt.toolDirectory,session,call,signal,step => {
           repairLog.push(step); session.report(step);
         });
+        if (remote && session.declined) {
+          for (const part of result.content) if (part.type === 'text') onText(part.text);
+          return evidence();
+        }
         messages.push(result);
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
         continue;

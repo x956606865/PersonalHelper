@@ -1,3 +1,4 @@
+import type { SshConnection } from './terminal-ssh';
 import type { CommandOutputs } from './ai-command-output';
 import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
@@ -19,19 +20,35 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行当前修复所针对的失败命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
+export interface CommandSession {remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 
-async function editFile(root: string, args: z.infer<typeof edit>, session: CommandSession, signal: AbortSignal) {
-  if (path.isAbsolute(args.path)) throw new Error('请使用相对路径。');
-  const target = path.resolve(root,args.path);
+async function openLocalEdit(root:string, requested:string, signal:AbortSignal) {
+  const target = path.resolve(root,requested);
   const file = await realpath(target);
   const relative = path.relative(root,file);
   if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) throw new Error('文件超出当前信任目录。');
   const info = await stat(file);
   if (!info.isFile() || info.size > 1024 * 1024) throw new Error('只能修改不超过 1 MiB 的普通文本文件。');
   const bytes = await readFile(file);
+  const save = async (updated:string) => {
+    const temp = path.join(path.dirname(file), '.rei-repair-' + randomUUID());
+    try {
+      await writeFile(temp,updated,{flag:'wx',mode:0o600});
+      await chmod(temp,info.mode & 0o777);
+      if (await realpath(target) !== file || !(await readFile(file)).equals(bytes)) throw new Error('文件已变化，请根据最新原文重新提交补丁。');
+      signal.throwIfAborted();
+      await rename(temp,file);
+    } finally { await rm(temp,{force:true}); }
+  };
+  return {relative,bytes,save};
+}
+
+async function editFile(root: string, args: z.infer<typeof edit>, session: CommandSession, signal: AbortSignal) {
+  if (path.isAbsolute(args.path)) throw new Error('请使用相对路径。');
+  const {relative,bytes,save} = session.remote ? await session.remote.openEdit(root,args.path,signal)
+    : await openLocalEdit(root,args.path,signal);
   if (!isUtf8(bytes) || bytes.includes(0)) throw new Error('需要 UTF-8 文本文件。');
   const lines = bytes.toString().match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const withoutEnding = (s: string) => s.replace(/\r?\n$/,'');
@@ -50,24 +67,17 @@ async function editFile(root: string, args: z.infer<typeof edit>, session: Comma
   const first = start + 1 - contextBefore.length;
   const diff = [`@@ -${first},${oldCount} +${newCount ? first : first-1},${newCount} @@`, ...contextBefore.map(s => ' ' + s),
     ...args.oldLines.map(s => '-' + s), ...args.newLines.map(s => '+' + s), ...contextAfter.map(s => ' ' + s)].join('\n');
-  if (await session.confirm({kind:'patch',cwd:root,path:relative,diff},signal) !== 'allow') {
+  if (await session.confirm({kind:'patch',cwd:root,remoteHost:session.remote?.label,path:relative,diff},signal) !== 'allow') {
     session.declined = true;
     throw new Error('已拒绝补丁，文件未修改。');
   }
   signal.throwIfAborted();
-  const temp = path.join(path.dirname(file), '.rei-repair-' + randomUUID());
-  try {
-    await writeFile(temp,updated,{flag:'wx',mode:0o600});
-    await chmod(temp,info.mode & 0o777);
-    if (await realpath(target) !== file || !(await readFile(file)).equals(bytes)) throw new Error('文件已变化，请根据最新原文重新提交补丁。');
-    signal.throwIfAborted();
-    await rename(temp,file);
-  } finally { await rm(temp,{force:true}); }
+  await save(updated);
   return '已修改 ' + relative;
 }
 
 async function runCommand(root: string, command: string, rerun: boolean, interactive:boolean, session: CommandSession, signal: AbortSignal) {
-  const decision = await session.confirm({kind:'command',cwd:root,command,rerun,interactive},signal);
+  const decision = await session.confirm({kind:'command',cwd:root,remoteHost:session.remote?.label,command,rerun,interactive},signal);
   if (typeof decision === 'object' && 'inPane' in decision) {
     session.report('已在新窗格启动：' + command);
     const exit = await decision.inPane;
@@ -87,12 +97,15 @@ async function runCommand(root: string, command: string, rerun: boolean, interac
     throw new Error('已拒绝运行，命令未执行。');
   }
   signal.throwIfAborted();
-  const shell = resolveUserShell() ?? '/bin/zsh';
-  const env = await readLoginEnvironment(shell,process.env);
-  signal.throwIfAborted();
+  const spawnLocal = async () => {
+    const shell = resolveUserShell() ?? '/bin/zsh';
+    const env = await readLoginEnvironment(shell,process.env);
+    signal.throwIfAborted();
+    return spawnShellCommand(shell,command,root,env);
+  };
   const transcript = session.outputs.start(command);
   let captureError:Error | undefined;
-  const child = spawnShellCommand(shell,command,root,env);
+  const child = session.remote ? session.remote.spawnRerun(root,command) : await spawnLocal();
   const stop = () => { if (child.pid) signalProcessGroup(child.pid,'SIGKILL'); };
   signal.addEventListener('abort',stop,{once:true});
   let output = '', truncated = false;
@@ -148,7 +161,7 @@ export async function runApprovedTool(root: string, session: CommandSession, cal
       const rerun = call.name === 'rerun_command';
       const command = rerun ? session.originalCommand : call.arguments.command;
       if (typeof command !== 'string' || !command.trim() || command.includes('\0')) throw new Error('需要有效的 shell 命令。');
-      const outcome = await runCommand(root,command,rerun,call.arguments.interactive === true,session,signal);
+      const outcome = await runCommand(root,command,rerun,!session.remote && call.arguments.interactive === true,session,signal);
       record({summary:outcome.summary, output:outcome.output});
       return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.preview}]};
     }

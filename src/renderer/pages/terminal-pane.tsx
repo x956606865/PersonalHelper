@@ -331,7 +331,7 @@ export function TerminalPane({ agentEntry, openAi, saveCommand, completed, jump,
       focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
-    <TerminalBlockSurface remote={!!ssh} saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
+    <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? fillDraft : undefined}
       onAsk={docked ? (kind, block, conversation) => openAi({

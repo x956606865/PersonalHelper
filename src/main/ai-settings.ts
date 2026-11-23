@@ -124,7 +124,7 @@ export class AiSettingsHost {
 
   async startApprovedPane(ticket:string,start:(cwd:string,command:string,signal:AbortSignal) => Promise<{exited:Promise<PaneCommandExit>}>) {
     const pending = this.approval;
-    if (!pending || pending.ticket !== ticket || pending.details.kind !== 'command') throw new Error('命令授权已结束。');
+    if (!pending || pending.ticket !== ticket || pending.details.kind !== 'command' || pending.details.remoteHost) throw new Error('命令授权已结束。');
     const ready = start(pending.details.cwd,pending.details.command,pending.signal);
     pending.finish({inPane:ready.then(run => run.exited)});
     await ready;
@@ -279,7 +279,6 @@ export class AiSettingsHost {
           let prompt;
           if (action.kind === 'draftCommand' || action.kind === 'askBlock' || action.kind === 'repairBlock') {
             const cwd = action.kind === 'draftCommand' ? action.cwd : action.block.cwd;
-            if (remote && action.kind !== 'askBlock') throw new Error('SSH 当前支持命令块只读问答。');
             const directory = remote ? await remote.directory(cwd) : await discoverBlockDirectory(cwd, data.trustedDirectories ?? []);
             prompt = action.kind === 'draftCommand' ? await draftCommandPrompt(directory, action.question, action.history)
               : await blockPrompt(directory, action.block, action.question, action.history, action.kind === 'repairBlock', remote ? await remote.rules(directory.cwd) : undefined);
@@ -312,7 +311,7 @@ export class AiSettingsHost {
             const outputs = action.kind === 'repairBlock' || action.kind === 'draftCommand'
               ? this.commandOutputs.conversation(action.conversationId ?? action.requestId,prompt!.toolDirectory) : undefined;
             const session = outputs ? {
-              outputs,
+              outputs, remote,
               originalCommand:action.kind === 'repairBlock' ? action.block.command : prompt?.nextQuestion ? outputs.latestFailedCommand() : undefined,
               confirm, report:(repairStep: OperationStep) => onText({requestId:action.requestId, repairStep}),
               progress:(runningCommand:RunningCommand | null, stop?:() => void) => {

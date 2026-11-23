@@ -736,3 +736,18 @@ macOS arm64 打包版从主机列表连接只监听回环地址的 Docker OpenSS
 第一版远端问答支持读取文件、列目录和查看命令块日志。目录信任限于当前 SSH 连接。复测先运行 `docker build -t reipanel-ssh-smoke:local scripts/fixtures/ssh-zsh` 和 `npm run package`，再运行 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1`，模型地址需提供支持工具调用的 OpenAI 兼容接口。
 
 [主机列表](assets/macos-terminal/ssh/hosts.png) · [远端历史](assets/macos-terminal/ssh/remote-history.png) · [信任提示](assets/macos-terminal/ssh/trust.png) · [模型诊断](assets/macos-terminal/ssh/answer.png) · [工具调用与回答](assets/macos-terminal/ssh/observations.json)
+
+### SSH 失败块内修复与重新编译
+
+macOS arm64 打包版连接 Docker 中的 OpenSSH 和 zsh。本地和远端的 `src/app.c` 绝对路径相同、内容不同。远端编译失败后切到 `/tmp`，在本地窗格留半条草稿，再打开远端旧块。使用本机运行的 Huihui-Qwen3.6-27B，沿着「为什么失败」的回答追问「修一下」。
+
+| 操作 | 核对方法与结果 |
+| --- | --- |
+| 拒绝第一次补丁 | 对话显示「已拒绝补丁，文件未修改。」两端源码的 SHA-256 均与拒绝前相同。编译器计数仍为 1，即最初失败的那次。 |
+| 再次请求并批准补丁 | 审阅卡显示 SSH 用户、主机、端口、原项目目录和源码差异。只有远端源码哈希改变，编译次数仍为 1。 |
+| 单独批准重编译 | 命令卡显示同一 SSH 主机、原项目目录和完整原命令。点「运行命令」后计数变为 2。工具返回退出码 0。 |
+| 回到本地窗格 | 比对草稿原文和光标位置，均与切走前一致。实际模型请求中没有本地源码标记或本地草稿。 |
+
+编译计数器装在临时容器的编译器入口，位于项目外。本用例运行 `cc -fsyntax-only -fno-diagnostics-show-caret src/app.c`。复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --repair`。
+
+[补丁授权](assets/macos-terminal/ssh-repair/patch.png) · [重编译授权](assets/macos-terminal/ssh-repair/rerun.png) · [编译结果](assets/macos-terminal/ssh-repair/verified.png) · [工具调用、哈希和编译计数](assets/macos-terminal/ssh-repair/observations.json)

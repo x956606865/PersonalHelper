@@ -94,8 +94,8 @@ export interface AiReply {
 }
 export type ApprovalDetails =
   | {kind:'search'; provider:SearchProvider; query:string}
-  | {kind:'patch'; cwd:string; path:string; diff:string}
-  | {kind:'command'; cwd:string; command:string; rerun:boolean; interactive?:boolean};
+  | {kind:'patch'; cwd:string; remoteHost?:string; path:string; diff:string}
+  | {kind:'command'; cwd:string; remoteHost?:string; command:string; rerun:boolean; interactive?:boolean};
 export type ToolApproval = ApprovalDetails & {ticket:string};
 export type ApprovalDecision = 'allow' | 'deny' | {instruction:string};
 export interface PaneCommandExit {code:number; closed:boolean; interruptKey:boolean}
