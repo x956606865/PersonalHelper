@@ -41,7 +41,7 @@ export interface TerminalClient {
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   openDocker(pane:string,cwd?:string,context?:string):Promise<import('./terminal-docker').DockerTarget>;
   dockerRequest(pane:string,token:string,request:import('./terminal-docker').DockerRequest):Promise<import('./terminal-docker').DockerView|null>;
-  dockerShell(pane:string,token:string,container:string,id:string,cols:number,rows:number):Promise<void>;
+  dockerShell(pane:string,token:string,container:string,id:string,cols:number,rows:number,cwd:string|undefined):Promise<void>;
   agentTools(pane:string,cwd?:string):Promise<AgentToolStatus[]>;
   installAgentTool(pane:string,session:string,tool:AgentToolId,expectedCommand:string,cols:number,rows:number):Promise<void>;
   approvalVisibility(ticket:string,tabTitle:string,viewing:boolean):Promise<void>;

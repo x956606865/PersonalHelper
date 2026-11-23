@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { dockerContainerIdSchema, type DockerContainer } from './docker';
 
 export interface DockerTarget { token:string; context:string; directory?:string; engine:string; version:string }
+export function containerLabel(host:string, context:string, name:string) {
+  return '容器 ' + name + ' · ' + context + ' · ' + host;
+}
 export type DockerSection = 'containers'|'images'|'usage'|'compose';
 export type DockerView =
   | {kind:'containers'; containers:DockerContainer[]}

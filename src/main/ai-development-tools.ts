@@ -7,7 +7,7 @@ import {observationSource} from './ai-host-observation';
 import type {Tool,ToolCall,ToolResultMessage} from '@earendil-works/pi-ai';
 import {z} from 'zod';
 import {localToolEnvironment} from './terminal-agent-tools';
-import type {SshConnection} from './terminal-ssh';
+import type {RemoteShell} from './terminal-remote-shell';
 
 const names=['node','pnpm','npm','tsc'] as const;
 const params=z.strictObject({
@@ -29,7 +29,7 @@ function packageVersion(manifest:string,tool:string) {
   return null;
 }
 
-export async function inspectDevelopmentTools(root:string,call:ToolCall,signal:AbortSignal,remote?:SshConnection):Promise<ToolResultMessage> {
+export async function inspectDevelopmentTools(root:string,call:ToolCall,signal:AbortSignal,remote?:RemoteShell):Promise<ToolResultMessage> {
   const result={role:'toolResult' as const,toolName:call.name,toolCallId:call.id,timestamp:Date.now()};
   try {
     const {path,tools}=params.parse(call.arguments);

@@ -1,4 +1,4 @@
-import type { SshConnection } from './terminal-ssh';
+import type { RemoteShell } from './terminal-remote-shell';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -173,9 +173,9 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
 export class AiSettingsHost {
   readonly commandOutputs = new CommandOutputStore();
   private busy = false;
-  private approval?: {ticket: string; remote?:SshConnection; details:ApprovalDetails; signal:AbortSignal; finish: (decision: ToolDecision) => void};
+  private approval?: {ticket: string; remote?:RemoteShell; details:ApprovalDetails; signal:AbortSignal; finish: (decision: ToolDecision) => void};
 
-  private confirmTool(requestId: string, notify: (delta: AiDelta) => void, remote?:SshConnection): ConfirmTool {
+  private confirmTool(requestId: string, notify: (delta: AiDelta) => void, remote?:RemoteShell): ConfirmTool {
     return (details, signal) => new Promise(resolve => {
       signal.throwIfAborted();
       const ticket = randomUUID();
@@ -193,7 +193,7 @@ export class AiSettingsHost {
     });
   }
 
-  async startApprovedPane(ticket:string,start:(cwd:string,command:string,signal:AbortSignal,remote?:SshConnection) => Promise<{exited:Promise<PaneCommandExit>}>) {
+  async startApprovedPane(ticket:string,start:(cwd:string,command:string,signal:AbortSignal,remote?:RemoteShell) => Promise<{exited:Promise<PaneCommandExit>}>) {
     const pending = this.approval;
     if (!pending || pending.ticket !== ticket || pending.details.kind !== 'command') throw new Error('命令授权已结束。');
     const ready = start(pending.details.cwd,pending.details.command,pending.signal,pending.remote);
@@ -247,7 +247,7 @@ export class AiSettingsHost {
     return key;
   }
 
-  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:SshConnection,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'|'hostReadings'|'historyReaders'>): Promise<AiReply> {
+  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:RemoteShell,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'|'hostReadings'|'historyReaders'>): Promise<AiReply> {
     if (action.kind === 'listCapabilityModels' || action.kind === 'listProviderModels') {
       const state = await this.load();
       let catalog:{models:string[]; imageModels:string[]};

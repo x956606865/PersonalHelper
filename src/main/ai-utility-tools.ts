@@ -5,7 +5,7 @@ import {observationSource} from './ai-host-observation';
 import type {Tool,ToolCall,ToolResultMessage} from '@earendil-works/pi-ai';
 import type {AgentToolId,AgentToolStatus} from '../contracts/terminal';
 import {localToolEnvironment} from './terminal-agent-tools';
-import type {SshConnection} from './terminal-ssh';
+import type {RemoteShell} from './terminal-remote-shell';
 
 const relative=z.string().min(1).max(4096).refine(value=>!value.startsWith('/') && !value.includes('\0'),'需要项目相对路径');
 const text=z.string().min(1).max(1024).refine(value=>!value.includes('\0'));
@@ -89,7 +89,7 @@ function listeningProcesses(output:string) {
 }
 
 const run=promisify(execFile);
-export async function runUtilityTool(root:string,call:ToolCall,item:AgentToolStatus,signal:AbortSignal,remote?:SshConnection):Promise<ToolResultMessage> {
+export async function runUtilityTool(root:string,call:ToolCall,item:AgentToolStatus,signal:AbortSignal,remote?:RemoteShell):Promise<ToolResultMessage> {
   const result={role:'toolResult' as const,toolName:call.name,toolCallId:call.id,timestamp:Date.now()};
   try {
     if (!item.location?.startsWith('/')) throw new Error('请在当前窗格的工具抽屉安装此工具。');

@@ -557,3 +557,16 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .background-detail header button {margin-left:auto;}
 .background-detail small {display:block;margin:5px 0;overflow-wrap:anywhere;}
 .background-detail pre {margin:6px 0 0;min-height:60px;max-height:25vh;overflow:auto;background:var(--muted);border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;}
+
+.terminal-tab-item[data-drop="true"], .terminal-new-tab[data-drop="true"] {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.terminal-pane-grip {
+  position: absolute; top: 3px; right: 10px; z-index: 2;
+  opacity: 0; cursor: grab; background: var(--background);
+}
+.terminal-pane:hover .terminal-pane-grip, .terminal-pane-grip:focus-visible { opacity: 1; }
+.terminal-pane-grip:active { cursor: grabbing; }
+.terminal-detach-label { padding-right: 6px; font-size: 12px; white-space: nowrap; }

@@ -139,7 +139,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));
-  ipcMain.handle('terminal:docker-shell',(e,...args:[string,string,string,string,number,number])=>host.dockerShell(owner(e,args,6),...args));
+  ipcMain.handle('terminal:docker-shell',(e,...args:[string,string,string,string,number,number,string|undefined])=>host.dockerShell(owner(e,args,7),...args));
   ipcMain.handle('terminal:performance', (event, ...args: [number, string | undefined]) => {
     const id = owner(event, args, 2);
     const [seconds, pane] = args;
@@ -940,7 +940,7 @@ if (!app.requestSingleInstanceLock()) {
       const request = action.data;
       const remoteId = request.kind === 'askBlock' || request.kind === 'repairBlock' ? request.block.remotePane
         : 'remotePane' in request ? request.remotePane : undefined;
-      const remote = remoteId ? terminals?.remote(owner.id,remoteId) : undefined;
+      const remote = remoteId ? terminals?.agentConnection(owner.id,remoteId) : undefined;
       if (remoteId && !remote) throw new Error('SSH 会话不可用。');
       const deliver = (delta: import('../contracts/ai').AiDelta) => {
         if (sender.isDestroyed()) return;
@@ -951,7 +951,7 @@ if (!app.requestSingleInstanceLock()) {
       const readPane=request.kind==='draftCommand' && request.paneId
         ? terminals?.paneProcessReader(owner.id,request.paneId,remote) : undefined;
       const paneId = request.kind === 'draftCommand' && request.paneId;
-      const hostReadings = request.kind==='draftCommand' && request.observeHost && paneId && readPane ? {
+      const hostReadings = request.kind==='draftCommand' && request.observeHost && remote?.kind!=='container' && paneId && readPane ? {
         resources:() => { terminals!.paneProcessReader(owner.id,paneId,remote); return terminals!.performance(owner.id,remoteId,2); },
         processes:() => { terminals!.paneProcessReader(owner.id,paneId,remote); return terminals!.processes(owner.id,remoteId,2); },
       } : undefined;

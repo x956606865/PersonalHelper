@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { dockerContainerIdSchema } from '../contracts/docker';
-import { dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView } from '../contracts/terminal-docker';
+import { containerLabel, dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView } from '../contracts/terminal-docker';
 import { parseDockerPs } from './docker-host';
 import { localToolEnvironment } from './terminal-agent-tools';
+import { RemoteShell } from './terminal-remote-shell';
 import type { SshConnection } from './terminal-ssh';
 
 const exec = promisify(execFile);
@@ -16,6 +17,7 @@ function rows(output:string):Record<string,string>[] {
 export class PaneDocker {
   readonly token=randomUUID();
   private context?:string;
+  private names = new Map<string,string>();
   constructor(private remote:SshConnection|undefined,private directory:string|undefined) {
     if (directory!==undefined && (!path.isAbsolute(directory) || directory.includes('\0'))) throw new Error('工作目录无效。');
   }
@@ -43,9 +45,12 @@ export class PaneDocker {
     const [engine,version]=(await this.run(['info','--format','{{.Name}}\t{{.ServerVersion}}'])).trim().split('\t');
     return {token:this.token,context,directory:this.directory,engine:engine??'',version:version??''};
   }
-  shell(id:string) {
-    return this.launch(['exec','-it',dockerContainerIdSchema.parse(id),'/bin/sh','-c',
-      "printf '\\033]9275;ready\\007'; exec /bin/sh -i"],true);
+  connection(id:string,hook:string,env:NodeJS.ProcessEnv) {
+    const container = dockerContainerIdSchema.parse(id);
+    const command = (script:string,tty=false) => this.launch(['exec',tty ? '-it' : '-i',container,'/bin/sh','-c',script],tty);
+    if (!this.context) throw new Error('请先打开容器工作区。');
+    const label = containerLabel(this.remote?.label ?? '本机 Mac',this.context,this.names.get(container) ?? container);
+    return new ContainerConnection(label,hook,this.remote ? '/usr/bin/ssh' : 'docker',env,command);
   }
   private compose() {
     if(!this.directory) throw new Error('等待当前窗格报告工作目录后再打开 Compose。');
@@ -60,7 +65,11 @@ export class PaneDocker {
       case 'compose': await this.run([...this.compose(),req.action,...(req.action==='up'?['-d']:[]),...(req.service?[req.service]:[])],{change:true}); return null;
     }
     switch(req.section) {
-      case 'containers': return {kind:'containers',containers:parseDockerPs(await this.run(['ps','-a','--format','json']))};
+      case 'containers': {
+        const containers = parseDockerPs(await this.run(['ps','-a','--format','json']));
+        this.names = new Map(containers.map(c=>[c.id,c.name]));
+        return {kind:'containers',containers};
+      }
       case 'images': return {kind:'images',images:rows(await this.run(['image','ls','--format','json'])).map(r=>({
         id:r.ID!,name:r.Repository==='<none>' || r.Tag==='<none>' ? r.ID! : r.Repository+':'+r.Tag,size:r.Size!,age:r.CreatedSince!}))};
       case 'usage': {
@@ -84,4 +93,14 @@ export class PaneDocker {
       }
     }
   }
+}
+
+type ContainerCommand = (script:string,tty?:boolean) => {file:string;args:string[]};
+
+export class ContainerConnection extends RemoteShell {
+  constructor(label:string,hook:string,binary:string,env:NodeJS.ProcessEnv,private command:ContainerCommand) {
+    super(label,hook,binary,env,'container');
+  }
+  protected channel(command:string,tty=false) { return this.command(command,tty).args; }
+  shell(cwd?:string) { return this.command(this.integration(cwd),true); }
 }

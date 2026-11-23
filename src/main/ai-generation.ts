@@ -35,7 +35,7 @@ const clarificationSchema = z.object({question:z.string().trim().min(1),options:
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-ssh').SshConnection) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-remote-shell').RemoteShell) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

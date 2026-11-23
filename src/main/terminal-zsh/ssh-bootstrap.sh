@@ -2,7 +2,11 @@
 setup_event() { printf '\033]9274;%s\007' "$1"; }
 native_shell() {
   setup_event native
-  printf '使用远端原生终端（%s）\n' "$fallback"
+  if [ "${rei_container-}" = 1 ]; then
+    printf '\033]9275;ready\007使用容器原生终端（%s）\n' "$fallback"
+  else
+    printf '使用远端原生终端（%s）\n' "$fallback"
+  fi
   exec "$fallback" -il
 }
 
@@ -29,12 +33,16 @@ if ! command -v zsh >/dev/null 2>&1; then
   printf '正在安装 zsh…\n'
   trap ':' INT
   if sh -c "$install_cmd" && command -v zsh >/dev/null 2>&1 && zsh -fc 'exit 0'; then
-    setup_event installed
-    printf 'zsh 已安装，正在重新连接…\n'
-    exit 78
+    if [ "${rei_container-}" != 1 ]; then
+      setup_event installed
+      printf 'zsh 已安装，正在重新连接…\n'
+      exit 78
+    fi
+  else
+    trap - INT
+    printf 'zsh 未安装成功，继续使用普通终端。\n'
+    native_shell
   fi
   trap - INT
-  printf 'zsh 未安装成功，继续使用普通终端。\n'
-  native_shell
 fi
 setup_event ready

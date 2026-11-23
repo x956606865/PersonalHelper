@@ -30,13 +30,13 @@ esac
   await panel.getByText('REMOTE_LOG_ONLY').waitFor();await button('返回容器').click();
   const source=await page.getByRole('tab',{selected:true}).getAttribute('id');
   await row.getByRole('button',{name:'打开 Shell 标签'}).click();await panel.waitFor({state:'hidden'});
-  const terminal=page.getByLabel('容器 shell 输入');
-  await terminal.pressSequentially('pwd; echo remote-shell > ~/container-shell-result; exit');
+  const terminal=page.locator('.terminal-pane[data-focused=true]').getByLabel('命令编辑器');
+  await terminal.fill('pwd; echo remote-shell > ~/container-shell-result; exit');
   await terminal.press('Enter');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
   assert.equal(remoteExec('cat','/home/tester/container-shell-result'),'remote-shell');
   assert.equal(await page.getByRole('tab',{name:'remote-web',exact:true}).getAttribute('aria-selected'),'true');
   const bounds=await page.locator('.terminal-page').boundingBox();
-  await page.screenshot({clip:{...bounds,height:210},path:path.join(shots,'ssh-tab.png')});
+  await page.screenshot({clip:{...bounds,height:210},path:path.join(shots,'ssh-blocks.png')});
   await page.locator('[id="'+source+'"]').click();
   assert.equal(await editor.inputValue(),'echo remote-draft');
   const calls=remoteExec('cat','/home/tester/docker-calls');

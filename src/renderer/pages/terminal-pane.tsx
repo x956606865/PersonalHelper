@@ -17,6 +17,7 @@ import type { ChatSelection } from '../chat/conversation';
 import { TerminalBlockSurface } from './terminal-block-surface';
 import { Icon } from '../components/icon';
 import { Notice, useToast } from '../components/ui';
+import { containerLabel } from '../../contracts/terminal-docker';
 import { api } from '../lib/bridge';
 import type { Pane, PaneRect } from './terminal-layout';
 
@@ -43,7 +44,8 @@ export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
 
-export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCommand, completed, jump, pane, rect, active, focused, focusAllowed, searching, name, fontFamily, fontSize, scrollback, update, restart, select, endSearch }: {
+  moveHandle?:ReactNode;
   openFiles:(target:TransferTarget)=>void;
   agentEntry?: ReactNode; openAi: (target: TerminalAiTarget) => void;
   saveCommand: (command: string | SavedCommand) => void;
@@ -52,6 +54,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   name: string; fontFamily: string; fontSize: number; scrollback: number; update: UpdatePane; restart: () => void; select: () => void; endSearch: () => void;
 }) {
   const {ssh,container}=pane;
+  const environmentLabel = container ? containerLabel(container.host,container.context,container.name) : ssh && sshLabel(ssh);
   const reconnect=useRef<()=>void>(undefined);
   const { id, directoryFrom, cwd, approvalTicket } = pane;
   const onCompleted = useRef(completed);
@@ -71,12 +74,12 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   const [hit, setHit] = useState(0);
   const [alternate, setAlternate] = useState(false);
   const [sshOffer,setSshOffer] = useState<{shell:string; command:string}>();
-  const [nativeSsh,setNativeSsh] = useState(false);
+  const [nativeShell,setNativeShell] = useState(false);
   const answerSetup = useRef<(install:boolean)=>void>(undefined);
   const basicButton = useRef<HTMLButtonElement>(null);
   const prompt = blocks.current?.prompt;
   const starting = !!blocks.current?.starting;
-  const docked = !container && !nativeSsh && !sshOffer && !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
+  const docked = !nativeShell && !sshOffer && !approvalTicket && !alternate && (pane.state === 'starting' || pane.state === 'running') &&
     (starting || (!!prompt?.lastLine && inlinePrompt !== prompt.marker.id));
   useLayoutEffect(() => {
     const draft = contextDraft.current, field = editor.current;
@@ -107,7 +110,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   const toast = useToast();
   const openDiagnostic = (cwd: string, location: DiagnosticLocation) => {
     focusEntry();
-    if (ssh) { toast('info','这是 SSH 主机上的文件。'); return; }
+    if (environmentLabel) { toast('info',container ? '这是容器内的文件。' : '这是 SSH 主机上的文件。'); return; }
     void api.terminal?.openDiagnostic(cwd, location).catch(error => toast('error', String(error)));
   };
 
@@ -140,7 +143,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     };
     resetSearch();
     let earlyInput = false;
-    const history: CommandBlocks|null = container ? null : new CommandBlocks(term, () => {
+    const history: CommandBlocks = new CommandBlocks(term, () => {
       if (earlyInput && history?.prompt) {
         setInlinePrompt(history.prompt.marker.id);
         earlyInput = false;
@@ -149,7 +152,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     }, resetSearch, (...args) => onCompleted.current(...args));
     let remoteCwd=cwd;
     if (!container) term.parser.registerOscHandler(9274,value=>{update(id,{dockerContext:value || undefined});return true;});
-    if (ssh) term.parser.registerOscHandler(9273, data => {
+    if (ssh || container) term.parser.registerOscHandler(9273, data => {
       try {
         const cwd=new TextDecoder().decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
         if (cwd.startsWith('/')) {remoteCwd=cwd;update(id,{remoteDirectory:cwd});}
@@ -159,9 +162,9 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     term.onKey(() => {
       if (!history || history.starting) return;
       if (history.prompt) setInlinePrompt(history.prompt.marker.id);
-      else if (!ssh && !history.items.length) earlyInput = true;
+      else if (!ssh && !container && !history.items.length) earlyInput = true;
     });
-    if (history) term.registerLinkProvider({ provideLinks(row, callback) {
+    term.registerLinkProvider({ provideLinks(row, callback) {
       callback(diagnosticLinks(term, history, row, openDiagnostic));
     } });
     const stopHistory=history && client.onReadHistory(id,(directory,q)=>history.history(directory,q));
@@ -177,7 +180,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       if (!element.clientWidth || !element.clientHeight) return;
       const size = fit.proposeDimensions();
       if (size && (size.cols !== term.cols || size.rows !== term.rows)) {
-        if(history) history.reflow(()=>fit.fit());else fit.fit();
+        history.reflow(()=>fit.fit());
       }
     };
     fitPane.current = fitVisible;
@@ -185,7 +188,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     const report = (error: unknown) => { if (!disposed && !exited) toast('error', String(error)); };
     let setup:'probe'|'offer'|'declined'|'installing'|'reconnect'|'done' = 'probe';
     let reconnected = false;
-    if (ssh && !approvalTicket) {
+    if ((ssh || container) && !approvalTicket) {
       const decide = (install:boolean) => {
         if (setup !== 'offer') return;
         setup = install ? 'installing' : 'declined';
@@ -197,8 +200,11 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       answerSetup.current = decide;
       term.parser.registerOscHandler(9274, packet => {
         if (disposed || setup === 'done') return true;
-        if (packet === 'ready' && setup === 'probe') setup = 'done';
-        else if (packet === 'native') { setup = 'done'; setNativeSsh(true); setSshOffer(undefined); term.options.disableStdin=false; }
+        if (packet === 'ready' && (setup === 'probe' || setup === 'installing')) {
+          setup = 'done';
+          if (container) releaseInput();
+        }
+        else if (packet === 'native') { setup = 'done'; setNativeShell(true); setSshOffer(undefined); term.options.disableStdin=false; }
         else if (packet === 'installed' && setup === 'installing') setup = 'reconnect';
         else if (packet.startsWith('offer;') && setup === 'probe') {
           const match = /^offer;(bash|sh);([^\x00-\x1f]{1,160})$/.exec(packet);
@@ -214,7 +220,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
         return true;
       });
     }
-    let shellReady=!container, pendingInput='';
+    let shellReady=!container || !!approvalTicket, pendingInput='';
     let quietPrompt: ReturnType<typeof setTimeout> | undefined;
     const flushInput=()=>{
       if(live && shellReady && pendingInput) {
@@ -249,7 +255,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     if (ssh) reconnect.current=()=>{
       if (live || !term.options.disableStdin) return;
       setup='probe';reconnected=false;exited=false;
-      setNativeSsh(false);setInlinePrompt(undefined);
+      setNativeShell(false);setInlinePrompt(undefined);
       history?.clearShellPrompt();
       term.options.disableStdin=false;
       term.write('\x1b[?1049l\x1b[!p\r\n');
@@ -280,7 +286,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       });
     });
     const {cols,rows} = term;
-    attach(container ? client.dockerShell(container.source,container.token,container.id,id,cols,rows) : approvalTicket ? client.createForApproval(approvalTicket,id,cols,rows)
+    attach(approvalTicket ? client.createForApproval(approvalTicket,id,cols,rows) : container ? client.dockerShell(container.source,container.token,container.id,id,cols,rows,cwd)
       : ssh ? client.createSsh(id,cols,rows,ssh,cwd) : client.create(id,cols,rows,directoryFrom,cwd),cols,rows);
     term.onData(data => {
       if (container && !shellReady && /^\x1b\[\d+;\d+R$/.test(data)) {
@@ -405,13 +411,13 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
   };
   const openAgent=async()=>{
     try {
-      const cwd=ssh ? pane.remoteDirectory : await api.terminal!.workingDirectory(id);
+      const cwd=environmentLabel ? pane.remoteDirectory : await api.terminal!.workingDirectory(id);
       if (!cwd) throw new Error('尚未取得当前工作目录。');
-      openAi({kind:'agent',paneId:id,cwd,remotePane:ssh ? id : undefined,remoteLabel:ssh && sshLabel(ssh),
+      openAi({kind:'agent',paneId:id,cwd,remotePane:environmentLabel ? id : undefined,remoteLabel:environmentLabel,container:!!container,
         conversation:{turns:[],selection:aiSelection.current},fill:fillDraft,remember});
     } catch(error) {toast('error',String(error));}
   };
-  const agentButton=agentEntry || <button type="button" className="entry-ai-draft" disabled={pane.state!=='running' || (!!ssh && !pane.remoteDirectory)}
+  const agentButton=agentEntry || <button type="button" className="entry-ai-draft" disabled={pane.state!=='running' || (!!environmentLabel && !pane.remoteDirectory)}
     onMouseDown={e=>e.preventDefault()} onClick={e=>{e.stopPropagation();void openAgent();}}>
     <Icon name="chat" size={14}/>终端 Agent</button>;
   return <section className="terminal-pane" id={'pane-' + id} role="region" aria-label={name}
@@ -459,13 +465,14 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       focusEntry();
     }}
     onFocusCapture={select} onPointerDownCapture={select}>
+    {moveHandle}
     <TerminalBlockSurface saveCommand={saveCommand} openDiagnostic={openDiagnostic} jump={jump} term={emulator.current} history={blocks.current}
       focusEntry={focusEntry}
       onReedit={docked ? fillDraft : undefined}
       onAsk={docked ? (kind, block, conversation) => openAi({
-        kind, block:ssh ? {...block,remotePane:id} : block, remoteLabel:ssh && sshLabel(ssh), conversation, fill:fillDraft, remember, destination:prompt?.directory,
+        kind, block:environmentLabel ? {...block,remotePane:id} : block, remoteLabel:environmentLabel, container:!!container, conversation, fill:fillDraft, remember, destination:prompt?.directory,
       }) : undefined}
-      composer={docked && <TerminalCommandEditor remote={ssh && sshLabel(ssh)} agentEntry={agentButton} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
+      composer={docked && <TerminalCommandEditor remote={environmentLabel} agentEntry={agentButton} editSavedCommand={saveCommand} term={emulator.current!} input={editor} paneId={id}
         runContextCommand={command => {
           const field = editor.current;
           if (!field) return;
@@ -474,7 +481,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
         }}
         ready={!!prompt?.lastLine && pane.state === 'running'} directory={prompt?.directory ?? '正在启动 zsh…'} branch={prompt?.branch}
         fontFamily={fontFamily} fontSize={fontSize} transfer={sendDraft} submit={text => sendDraft(text, 0, '\r')}/>}
-      normal={!container && !nativeSsh && !alternate && !approvalTicket} enabled={!container && !nativeSsh && !approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
+      normal={!nativeShell && !alternate && !approvalTicket} enabled={!nativeShell && !approvalTicket && active && focusAllowed && !alternate && !searching} scope={scope} closeSearch={closeBlockSearch}
       searchBar={scoped && <div className="terminal-search block-search" role="search" aria-label="块内搜索">
         <span className="block-search-context" title={block.command}>{block.command}</span>
         <input ref={blockInput} value={blockQuery} aria-label="搜索当前块输出" placeholder="搜索当前块输出"
@@ -516,14 +523,14 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
         onClick={() => find(true)}><Icon name="chevronDown" size={14} /></button>
       <button className="terminal-icon" aria-label="关闭搜索" title="关闭搜索（Esc）" onClick={endSearch}><Icon name="x" size={14} /></button>
     </div>}
-    {ssh && sshOffer && <section className="ssh-install-offer" aria-label="安装远端 zsh">
-      <strong><Icon name="server"/>在 {sshLabel(ssh)} 安装 zsh？</strong>
-      <p>安装后自动重连，启用底部编辑器、命令块和块内 AI。</p>
+    {environmentLabel && sshOffer && <section className="ssh-install-offer" aria-label="安装远端 zsh">
+      <strong><Icon name="server"/>在 {environmentLabel} 安装 zsh？</strong>
+      <p>{container ? '安装到当前容器，启用底部编辑器、命令块和 Agent。' : '安装后自动重连，启用底部编辑器、命令块和块内 AI。'}</p>
       <code>{sshOffer.command}</code>
       <div><button ref={basicButton} className="btn btn-secondary" onClick={()=>answerSetup.current?.(false)}>使用 {sshOffer.shell === 'bash' ? 'Bash' : 'sh'}</button>
-        <button className="btn btn-primary" onClick={()=>answerSetup.current?.(true)}>安装并重连</button></div>
+        <button className="btn btn-primary" onClick={()=>answerSetup.current?.(true)}>{container ? '安装并启用' : '安装并重连'}</button></div>
     </section>}
-    {!container && !docked && (agentEntry || (!approvalTicket && pane.state==='running' && !sshOffer)) && <div className="terminal-agent-slot">{agentButton}</div>}
+    {(!container || !!pane.remoteDirectory) && !docked && (agentEntry || (!approvalTicket && pane.state==='running' && !sshOffer)) && <div className="terminal-agent-slot">{agentButton}</div>}
     {(pane.state === 'failed' || pane.state === 'exited') && <div className="terminal-result">
       <Notice tone={pane.state === 'failed' ? 'error' : 'info'} actions={
         !container && <button className="btn btn-secondary btn-sm" onClick={ssh && !approvalTicket ? ()=>reconnect.current?.() : restart}>{approvalTicket && ssh ? '打开 SSH 终端' : ssh ? '重新连接' : pane.state === 'failed' ? '重试' : '重新启动'}</button>

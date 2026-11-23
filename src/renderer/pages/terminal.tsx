@@ -14,8 +14,8 @@ import { Dialog, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import { completionText, terminalFontShortcut, type TerminalBlockTarget } from '../../contracts/terminal';
 import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } from '../../contracts/terminal-workspace';
-import { adjacentPane, newPane, placeLayout, replaceNode } from './terminal-layout';
-import type { Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
+import { adjacentPane, newPane, placeLayout, replaceNode, restorableLayout } from './terminal-layout';
+import type { ContainerShellTarget, Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
 import { TerminalAiDialog, type TerminalAgentStatus, type TerminalAiTarget } from './terminal-block-question';
 import { SaveCommandDialog, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
@@ -104,6 +104,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [renaming, setRenaming] = useState<{ id: string; initialTitle: string } | null>(null);
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
   const [closing, setClosing] = useState(false);
+  const [drag, setDrag] = useState<{tab:string;pane?:string}>();
+  const [dropTarget,setDropTarget] = useState<string>();
   const [searchPane, setSearchPane] = useState<string | null>(null);
   const [asking, setAsking] = useState<TerminalAiTarget & {paneId:string}>();
   const [agentCollapsed,setAgentCollapsed] = useState(false);
@@ -142,7 +144,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const workspace = useMemo(() => {
     if (!restoreLayout) return null;
     // Container exec sessions belong to the current Docker connection.
-    const saved=tabs.filter(tab=>!placeLayout(tab.layout).panes.some(({pane})=>pane.container));
+    const saved=tabs.flatMap(tab=>{
+      const layout=restorableLayout(tab.layout);
+      if (!layout) return [];
+      if (layout===tab.layout) return [tab];
+      const panes=placeLayout(layout).panes;
+      return [{...tab,layout,focused:panes.some(p=>p.pane.id===tab.focused) ? tab.focused : panes[0]!.pane.id}];
+    });
     return terminalWorkspaceSchema.parse({visible,current:saved.some(tab=>tab.id===current)?current:saved[0]?.id,tabs:saved});
   }, [restoreLayout, visible, current, tabs]);
   useEffect(() => {
@@ -161,7 +169,16 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       return layout === tab.layout ? tab : { ...tab, layout };
     }));
   }, []);
+  function addContainerTab(container:ContainerShellTarget,cwd?:string) {
+    const pane={...newPane(),container,cwd};
+    const tab={id:pane.id,number:nextNumber.current++,focused:pane.id,layout:pane};
+    setTabs(previous=>[...previous,tab]);setCurrent(tab.id);setSearchPane(null);
+  }
   const addTab = (directory: TabDirectory = localStorage.getItem(tabDirectoryKey) === 'current' ? 'current' : 'home') => {
+    if (directory === 'current' && focusedPane?.container && focusedPane.state==='running' && focusedPane.remoteDirectory) {
+      addContainerTab({...focusedPane.container,source:focusedPane.id},focusedPane.remoteDirectory);
+      return;
+    }
     if (directory === 'current' && focusedPane?.ssh) { connectSsh(focusedPane.ssh,focusedPane.remoteDirectory); return; }
     const tab = makeTab(nextNumber.current++, directory === 'current' ? directorySource : undefined);
     setTabs(previous => [...previous, tab]);
@@ -258,6 +275,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     if (!requested && focusedPane?.container) {
       if (focusedPane.state !== 'running') return;
       pane.container = {...focusedPane.container, source:focusedPane.id};
+      pane.cwd = focusedPane.remoteDirectory;
     } else if (!requested && focusedPane?.ssh) {
       pane.directoryFrom = undefined;
       pane.ssh = focusedPane.ssh;
@@ -269,6 +287,41 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     }))! }));
     setSearchPane(null);
   };
+  function endDrag() { setDrag(undefined); setDropTarget(undefined); }
+  function startDrag(event:React.DragEvent,tab:string,pane?:string) {
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData('application/x-reipanel-terminal',pane ?? tab);
+    setDrag({tab,pane});
+  }
+  function allowDrop(event:React.DragEvent,target:string) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect='move';
+    setDropTarget(target);
+  }
+  function focusMovedPane(id:string) {
+    requestAnimationFrame(()=>{
+      const pane=document.getElementById('pane-'+id);
+      (pane?.querySelector<HTMLTextAreaElement>('.entry-line textarea') ?? pane?.querySelector('textarea'))?.focus();
+    });
+  }
+  function mergeTab(target:TerminalTab) {
+    const source=tabs.find(tab=>tab.id===drag?.tab);
+    endDrag();
+    if (!source || drag?.pane || target.id===source.id) return;
+    const layout:Layout={kind:'split',id:crypto.randomUUID(),axis:'row',ratio:0.5,first:target.layout,second:source.layout};
+    setTabs(previous=>previous.filter(tab=>tab.id!==source.id).map(tab=>tab.id===target.id ?
+      {...tab,layout,focused:source.focused,maximized:false} : tab));
+    setCurrent(target.id);setSearchPane(null);focusMovedPane(source.focused);
+  }
+  function detachPane(tab:TerminalTab,pane:Pane) {
+    endDrag();
+    if (tab.layout.kind!=='split') return;
+    const layout=replaceNode(tab.layout,pane.id,()=>null)!;
+    const detached:TerminalTab={id:crypto.randomUUID(),number:nextNumber.current++,layout:pane,focused:pane.id};
+    const focused=tab.focused===pane.id ? placeLayout(layout).panes[0]!.pane.id : tab.focused;
+    setTabs(previous=>previous.flatMap(item=>item.id===tab.id ? [{...item,layout,focused,maximized:false},detached] : [item]));
+    setCurrent(detached.id);setSearchPane(null);focusMovedPane(pane.id);
+  }
   const restart = (tabId: string, previous: Pane) => {
     if (asking?.paneId === previous.id) closeQuestion();
     const pane = previous.ssh ? {...newPane(),ssh:previous.ssh,cwd:previous.remoteDirectory} : newPane(previous.state === 'failed' ? previous.directoryFrom : undefined);
@@ -276,6 +329,16 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     setSearchPane(null);
   };
   const removePane = (id: string) => {
+    // Return from a container Shell to the pane that opened it, including nested tabs.
+    const closingPane = activeTab?.layout;
+    if (closingPane?.kind === 'pane' && closingPane.id === id && closingPane.container) {
+      const source = closingPane.container.source;
+      const parent = tabs.find(tab => placeLayout(tab.layout).panes.some(({pane}) => pane.id === source));
+      if (parent) {
+        editTab(parent.id,tab=>({...tab,focused:source}));
+        setCurrent(selected=>selected===activeTab?.id ? parent.id : selected);
+      }
+    }
     if (asking?.paneId === id) closeQuestion();
     setTabs(previous => previous.flatMap(tab => {
       const layout = replaceNode(tab.layout, id, () => null);
@@ -389,7 +452,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           const label = tab.customTitle ?? panes.find(p=>p.id===tab.focused)?.container?.name ?? '终端 ' + tab.number;
           const title = tabTitle(tab);
           const container=panes.find(p=>p.id===tab.focused)?.container;
-          return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id}>
+          return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id} data-drop={dropTarget===tab.id}
+            onDragOver={event=>{if(drag && !drag.pane && drag.tab!==tab.id) allowDrop(event,tab.id);}}
+            onDragLeave={event=>{if(!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(undefined);}}
+            onDrop={event=>{if(drag && !drag.pane && drag.tab!==tab.id) {event.preventDefault();mergeTab(tab);}}}>
             {renaming?.id === tab.id ? <input className="terminal-tab-name" aria-label="标签名称" id={'tab-' + tab.id}
               defaultValue={renaming.initialTitle} autoFocus onFocus={event => event.currentTarget.select()}
               onBlur={() => setRenaming(null)} onKeyDown={event => {
@@ -403,7 +469,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
                 }
                 setRenaming(null);
                 selectTab(tab);
-              }} /> : <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls={'workspace-' + tab.id}
+              }} /> : <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls="terminal-workspace" draggable={acceptsKeys}
+              onDragStart={event=>startDrag(event,tab.id)} onDragEnd={endDrag}
               aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)}
               onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} title={(container ? container.host+' · '+container.context+' · '+container.name : title) + '（双击改名）'}>
               <Icon name={container?"box":"terminal"} size={14} /><span>{title}</span>
@@ -415,10 +482,20 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           </div>;
         })}
       </div>
-      <div className="terminal-new-tab">
+      <div className="terminal-new-tab" data-drop={dropTarget==='new'}
+        onDragOver={event=>{if(drag?.pane) allowDrop(event,'new');}}
+        onDragLeave={()=>setDropTarget(undefined)}
+        onDrop={event=>{
+          if(!drag?.pane)return;
+          event.preventDefault();
+          const tab=tabs.find(t=>t.id===drag.tab);
+          const pane=tab && placeLayout(tab.layout).panes.find(p=>p.pane.id===drag.pane)?.pane;
+          if(tab && pane) detachPane(tab,pane);
+        }}>
         <button type="button" className="terminal-icon terminal-add" aria-label="新建终端" title="新建终端（⌘T）" onClick={() => addTab()}>
           <Icon name="plus" size={16} />
         </button>
+        {drag?.pane && <span className="terminal-detach-label">拆为新标签</span>}
         <label className="terminal-icon terminal-location" title="选择新标签的起始目录">
           <Icon name="chevronDown" size={12} />
           <select value="" aria-label="新标签起始目录" onChange={event => {
@@ -427,7 +504,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
             addTab(directory);
           }}>
             <option value="" hidden disabled>新标签起始目录</option>
-            <option value="current" disabled={!directorySource}>从当前目录新建标签</option>
+            <option value="current" disabled={!directorySource && !(focusedPane?.container && focusedPane.state==='running' && focusedPane.remoteDirectory)}>从当前目录新建标签</option>
             <option value="home">从主目录新建标签</option>
           </select>
         </label>
@@ -452,12 +529,16 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {performanceOpen && !focusedPane?.container && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
       remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
-    {tabs.map(tab => {
-      const { panes, dividers } = placeLayout(tab.layout);
-      const active = visible && tab.id === activeTab?.id;
-      return <div key={tab.id} id={'workspace-' + tab.id} role="tabpanel" aria-labelledby={'tab-' + tab.id}
-        data-split={panes.length > 1 && !tab.maximized} hidden={!active} className="terminal-workspace">
-        {panes.map(({ pane, rect }, index) => <TerminalPane key={pane.id} pane={pane}
+    {activeTab && <div id="terminal-workspace" role="tabpanel" aria-labelledby={'tab-'+activeTab.id}
+      data-split={activeTab.layout.kind==='split' && !activeTab.maximized} className="terminal-workspace">
+      {tabs.flatMap(tab=>{
+        const {panes}=placeLayout(tab.layout);
+        const active=visible && tab.id===activeTab.id;
+        return panes.map(({pane,rect},index)=><TerminalPane key={pane.id} pane={pane}
+          moveHandle={panes.length>1 && <button type="button" draggable className="terminal-icon terminal-pane-grip"
+            title="拖到 + 或点击，拆为独立标签" aria-label={'拆出窗格 '+(index+1)}
+            onDragStart={event=>startDrag(event,tab.id,pane.id)} onDragEnd={endDrag}
+            onClick={()=>detachPane(tab,pane)}><Icon name="grip" size={14}/></button>}
           rect={tab.maximized && pane.id === tab.focused ? fullPane : rect} active={active && (!tab.maximized || pane.id === tab.focused)}
           fontFamily={fontFamily} fontSize={fontSize} scrollback={scrollback}
           name={'终端 ' + tab.number + ' 窗格 ' + (index + 1)} focused={pane.id === tab.focused} focusAllowed={acceptsKeys}
@@ -478,13 +559,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           }} saveCommand={setSavingCommand}
           completed={(blockId, elapsedMs, status) => void completed(tab, pane.id, blockId, elapsedMs, status)}
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
-          select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />)}
-        {!tab.maximized && dividers.map(divider => <Splitter key={divider.split.id} divider={divider} change={ratio => {
-          editTab(tab.id, old => ({ ...old, layout: replaceNode(old.layout, divider.split.id,
-            node => node.kind === 'split' ? { ...node, ratio: Math.min(0.9, Math.max(0.1, ratio)) } : node)! }));
-        }} />)}
-      </div>;
-    })}
+          select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />);
+      })}
+      {!activeTab.maximized && placeLayout(activeTab.layout).dividers.map(divider=><Splitter key={divider.split.id} divider={divider} change={ratio=>{
+        editTab(activeTab.id,old=>({...old,layout:replaceNode(old.layout,divider.split.id,
+          node=>node.kind==='split' ? {...node,ratio:Math.min(0.9,Math.max(0.1,ratio))} : node)!}));
+      }}/>)}
+    </div>}
     {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
       <Icon name="plus" />新建终端</button></div>}
     {asking && <TerminalAiDialog visible={visible && !agentCollapsed} target={asking} close={closeQuestion}
@@ -493,7 +574,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         // Let the dialog restore its previous focus before transferring the keyboard to the PTY.
         flushSync(collapseAgent);
         const source = placeLayout(agentTab.layout).panes.find(({pane}) => pane.id === agentPane)?.pane;
-        splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, ssh:source?.ssh, remoteDirectory:source?.ssh && cwd, cwd});
+        splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, ssh:source?.ssh, container:source?.container, remoteDirectory:source?.ssh || source?.container ? cwd : undefined, cwd});
         setCurrent(agentTab.id);
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}
@@ -503,10 +584,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} close={()=>setTunnelPane(undefined)}/>}
     {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}
       openShell={(target,id,name)=>{
-        const pane={...newPane(),container:{source:dockerPane.id,token:target.token,id,name,host:dockerPane.host,context:target.context}};
-        const tab={id:pane.id,number:nextNumber.current++,focused:pane.id,layout:pane};
-        setTabs(previous=>[...previous,tab]);
-        setCurrent(pane.id);setSearchPane(null);setDockerPane(undefined);
+        addContainerTab({source:dockerPane.id,token:target.token,id,name,host:dockerPane.host,context:target.context});
+        setDockerPane(undefined);
       }}/>}
     {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={

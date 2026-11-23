@@ -6,24 +6,27 @@ import {mkdir,mkdtemp,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {_electron} from 'playwright-core';
 
+const install=process.argv.includes('--install-zsh');
+const integrated=install || process.argv.includes('--container-agent');
+const image=integrated && !install ? 'reipanel-ssh-smoke:local' : 'debian:bookworm-slim';
 const root=await mkdtemp('/private/tmp/rei-docker-ui-');
 const project='reiworkspace'+randomUUID().slice(0,8), container=project+'-web';
-const ref=project+':fixture', cwd=path.join(root,'compose'), shots=process.argv.includes('--shell-tabs') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal/container-workspace');
-const shellShots=path.resolve('docs/plans/assets/macos-terminal/container-shell-tabs');
+const ref=project+':fixture', cwd=path.join(root,'compose'), shots=integrated || process.argv.includes('--shell-tabs') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal/container-workspace');
+const shellShots=path.resolve('docs/plans/assets/macos-terminal', integrated ? 'container-agent' : 'container-shell-tabs');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
 assert.ok(socket.startsWith('unix://'),'This fixture expects a local Docker socket');
 let app;
 try {
-  await mkdir(shellShots,{recursive:true});await mkdir(shots,{recursive:true});await mkdir(cwd);
+  await mkdir(path.resolve('docs/plans/assets/macos-terminal/container-agent'),{recursive:true});await mkdir(shellShots,{recursive:true});await mkdir(shots,{recursive:true});await mkdir(cwd);
   await writeFile(path.join(root,'.zshrc'),"PROMPT='local %~ %# '\n");
   const config=path.join(root,'.docker');
   docker('--config',config,'context','create','workbench-test','--docker','host='+socket);
   docker('--config',config,'context','use','workbench-test');
   const composeConfig=[
-    'name: '+project,'services:','  web:','    image: debian:bookworm-slim','    pull_policy: never','    container_name: '+container,
+    'name: '+project,'services:','  web:','    image: '+image,'    pull_policy: never','    container_name: '+container,
     '    command: ["sh", "-c", "echo workspace-ready && echo workspace-stderr >&2 && exec sleep 600"]'].join('\n');
-  docker('tag','debian:bookworm-slim',ref);
+  docker('tag',image,ref);
   const env={...process.env,HOME:root,ZDOTDIR:root};
   for(const key of ['DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_HOST']) delete env[key];
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
@@ -66,6 +69,21 @@ try {
   await panel.waitFor({state:'hidden'});
   const containerTab=page.getByRole('tab',{name:container,exact:true});
   assert.equal(await containerTab.getAttribute('aria-selected'),'true');
+  const pane=page.locator('.terminal-pane[data-focused=true]');
+  const shellEditor=pane.getByRole('textbox',{name:'命令编辑器'});
+  if(install) {
+    // The install fixture needs only the signed base suite, which contains zsh.
+    const sources=path.join(root,'debian.sources');
+    await writeFile(sources,'Types: deb\nURIs: https://deb.debian.org/debian\nSuites: bookworm\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n');
+    docker('cp',sources,container+':/etc/apt/sources.list.d/debian.sources');
+    docker('cp','/etc/ssl/cert.pem',container+':/tmp/fixture-ca.pem');
+    docker('exec',container,'sh','-c',"echo 'Acquire::https::CaInfo \"/tmp/fixture-ca.pem\";' > /etc/apt/apt.conf.d/99fixture");
+    await pane.getByLabel('安装远端 zsh').screenshot({path:path.join(shellShots,'install.png')});
+    await button('安装并启用').click();
+    await Promise.race([shellEditor.waitFor({timeout:180000}),pane.getByText(/zsh 未安装成功/).first().waitFor({timeout:180000}).then(()=>{throw new Error('安装失败，已回到原生 Shell');})]);
+  }
+  if(integrated) await (await import('./terminal-container-agent-scenario.mjs')).checkContainerAgent({page,pane,container,cwd,docker,shots:shellShots});
+  else await button('使用 Bash').click();
   const term=page.locator('.terminal-pane[data-focused=true]').getByLabel('容器 shell 输入');
   const marker='/tmp/workspace-marker';
   async function recorded(file) {
@@ -76,7 +94,19 @@ try {
     }
     throw new Error('Missing container marker '+file);
   }
-  async function send(command) {await term.pressSequentially(command);await term.press('Enter');}
+  async function send(command) {
+    if(integrated) {await shellEditor.fill(command);await shellEditor.press('Enter');}
+    else {await term.pressSequentially(command);await term.press('Enter');}
+  }
+  if(integrated) {
+    await page.getByLabel('新标签起始目录').selectOption('current');
+    await send('pwd > /tmp/tab-directory; exit');
+    await page.getByText('进程已退出（0）',{exact:true}).waitFor();
+    assert.equal(await recorded('/tmp/tab-directory'),cwd);
+    await page.keyboard.press('Meta+w');
+    await page.waitForFunction(()=>document.querySelectorAll('[role=tab]').length===2);
+    assert.equal(await containerTab.getAttribute('aria-selected'),'true');
+  }
   await send('work=hello; echo $$ > '+marker);
   const pid=await recorded(marker);assert.match(pid,/^\d+$/);
   await button('今日').click();await button('终端').click();
@@ -85,11 +115,43 @@ try {
   await containerTab.click();await send('echo "$work $$" | tee /tmp/returned');
   assert.equal(await recorded('/tmp/returned'),'hello '+pid);
   const bounds=await page.locator('.terminal-page').boundingBox();
-  await page.screenshot({clip:{...bounds,height:190},path:path.join(shellShots,'shell-tab.png')});
-  await button('左右分屏').click();await send('echo $$ > /tmp/second-shell');
+  if(!integrated) await page.screenshot({clip:{...bounds,height:190},path:path.resolve('docs/plans/assets/macos-terminal/container-agent/native-shell.png')});
+  await button('左右分屏').click();if(!integrated) await button('使用 Bash').click();await send('echo $$ > /tmp/second-shell');
   const second=await recorded('/tmp/second-shell');assert.notEqual(second,pid);
   await send('exit');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
   await button('关闭当前窗格').click();
+  if(integrated) {
+    const paneId=await pane.getAttribute('data-session-id');
+    const containerPane=page.locator('[data-session-id="'+paneId+'"]');
+    const script='echo $$ > /tmp/move-pid; i=0; while :; do i=$((i+1)); echo $i > /tmp/move-count; echo tick-$i; sleep 0.2; done';
+    docker('exec',container,'sh','-c','echo "$1" > "$2/watch.sh"','sh',script,cwd);
+    await send('sh watch.sh');
+    const taskPid=await recorded('/tmp/move-pid');
+    await recorded('/tmp/move-count');
+    const hostTab=page.locator('[id="'+sourceTab+'"]');
+    await containerTab.dragTo(hostTab);
+    await page.waitForFunction(()=>document.querySelectorAll('[role=tab]').length===1);
+    assert.equal(await page.locator('.terminal-pane:visible').count(),2);
+    assert.equal(await editor.inputValue(),'echo original-draft');
+    assert.equal(await recorded('/tmp/move-pid'),taskPid);
+    const before=Number(await recorded('/tmp/move-count'));
+    await containerPane.hover();
+    assert.equal(await page.getByText(/ioctl\(2\) failed/).count(),0);
+    await page.locator('.terminal-page').screenshot({path:path.join(shellShots,'merged.png')});
+    await containerPane.getByRole('button',{name:/拆出窗格/}).dragTo(button('新建终端'));
+    await page.waitForFunction(()=>document.querySelectorAll('[role=tab]').length===2);
+    assert.equal(await pane.getAttribute('data-session-id'),paneId);
+    for(let i=0;i<30 && Number(await recorded('/tmp/move-count'))<=before;i++)
+      await new Promise(resolve=>setTimeout(resolve,100));
+    assert.ok(Number(await recorded('/tmp/move-count'))>before);
+    assert.equal(await recorded('/tmp/move-pid'),taskPid);
+    await term.press('Control+c');
+    await shellEditor.waitFor();
+    assert.ok(await containerPane.getByRole('group',{name:'sh check.sh',exact:true}).count());
+    await hostTab.click();assert.equal(await editor.inputValue(),'echo original-draft');
+    await containerTab.click();
+    console.log('PASS: drag to merge and detach preserves process, pane ID, command blocks and host draft');
+  }
   await send('echo "$work $$" > /tmp/after-split; exit');await page.getByText('进程已退出（0）',{exact:true}).waitFor();
   assert.equal(await recorded('/tmp/after-split'),'hello '+pid);
   await page.keyboard.press('Meta+w');
@@ -105,6 +167,9 @@ try {
   assert.equal(docker('image','ls','-q',ref),'');
   await button('关闭',panel).click();assert.equal(await editor.inputValue(),'echo original-draft');
   console.log('PASS: packaged Compose, cancellation, logs (stdout/stderr), interactive shell, lifecycle, usage, image removal and draft preservation');
+ } catch (error) {
+  console.error((await app?.windows()[0]?.locator('body').innerText())?.slice(-3000));
+  throw error;
 } finally {
   if(app) {
     const page=app.windows()[0];

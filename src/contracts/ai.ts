@@ -42,7 +42,7 @@ export interface AiSettings {
 
 const sshRuleSourceSchema = z.enum(['remote','mac']);
 export type SshRuleSource = z.infer<typeof sshRuleSourceSchema>;
-export interface BlockDirectory { localRules?:string[]; remoteHost?:string; cwd: string; trusted: boolean; rules: string[] }
+export interface BlockDirectory { remoteKind?:'container'|'ssh'; localRules?:string[]; remoteHost?:string; cwd: string; trusted: boolean; rules: string[] }
 const blockSchema = z.object({ remotePane:z.uuid().optional(), command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
 export type AiBlock = z.infer<typeof blockSchema>;
 

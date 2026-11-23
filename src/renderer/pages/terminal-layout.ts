@@ -66,6 +66,14 @@ export function replaceNode(layout: Layout, id: string, replace: (node: Layout) 
   return { ...layout, first, second };
 }
 
+// Container sessions are transient. Keep the other panes in a mixed tab on restart.
+export function restorableLayout(node:Layout):Layout|null {
+  if (node.kind === 'pane') return node.container ? null : node;
+  const first=restorableLayout(node.first), second=restorableLayout(node.second);
+  if (!first || !second) return first ?? second;
+  return first===node.first && second===node.second ? node : {...node,first,second};
+}
+
 // Return flat, stably keyed surfaces so editing a split never remounts its PTY views.
 export function placeLayout(root: Layout) {
   const panes: PlacedPane[] = [];

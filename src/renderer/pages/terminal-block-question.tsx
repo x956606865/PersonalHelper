@@ -15,6 +15,7 @@ export type TerminalAiTarget = {
   conversation: ChatConversation;
   destination?: string;
   remoteLabel?:string;
+  container?:boolean;
   fill: (command: string) => void;
   remember: (selection: ChatSelection) => void;
 } & ({kind:'block' | 'repair'; block:AiBlock} | {kind:'agent'; paneId:string; cwd:string; remotePane?:string});
@@ -111,13 +112,13 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   const rules = directory && <details><summary>上下文规则（{directory.rules.length + (directory.localRules?.length ?? 0)}）</summary>
     {directory.localRules?.map(file => <code key={'mac:'+file}>我的 Mac · {file}</code>)}
     {directory.rules.map(file => <code key={file}>{directory.remoteHost && '远端 · '}{file}</code>)}</details>;
-  if (phase === 'trust' && directory) return <Dialog key="trust" title={directory.remoteHost ? '信任此 SSH 目录？' : '信任此目录？'} onClose={close} footer={<>
+  if (phase === 'trust' && directory) return <Dialog key="trust" title={directory.remoteKind==='container' ? '信任此容器目录？' : directory.remoteHost ? '信任此 SSH 目录？' : '信任此目录？'} onClose={close} footer={<>
     <button className="btn btn-secondary" onClick={close}>取消</button>
     <button className="btn btn-primary" onClick={() => void ask(true)}>信任并继续</button>
   </>}>
     <div className="block-ai-content">
       <code className="block-ai-command">{directory.remoteHost && directory.remoteHost+' · '}{directory.cwd}</code>
-      {directory.remoteHost ? <p>信任仅对本次 SSH 连接中的此目录有效。工作台会将{general ? '你的问题' : '这条命令块'}、{sshRuleSource === 'mac' ? 'Mac 全局规则' : '远端全局规则'}、远端项目规则及 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{general ? '你的问题' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
+      {directory.remoteHost ? <p>信任仅对本次{target.container ? '容器会话' : ' SSH 连接'}中的此目录有效。工作台会将{general ? '你的问题' : '这条命令块'}、{sshRuleSource === 'mac' ? 'Mac 全局规则' : '远端全局规则'}、远端项目规则及 AI 查阅的源码发送给所选模型。</p> : <p>此目录的规则可能影响 AI 回答。继续后，工作台会记住你的选择，并将适用规则和{general ? '你的问题' : '选中的命令块'}发送给所选 AI 服务。AI 也可以搜索和读取此目录中的项目文件，将查到的内容用于回答。</p>}
       {rules}
     </div>
   </Dialog>;
@@ -133,11 +134,11 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         setSshRuleSource(source);
         setDirectory(undefined);
       }}/>
-      {source === 'remote' ? 'SSH 主机' : '我的 Mac'}
+      {source === 'remote' ? (target.container ? '当前容器' : 'SSH 主机') : '我的 Mac'}
     </label>)}</div>
   </fieldset>;
   const controls = <><ChatModelFields catalog={catalog}>{ruleControl}</ChatModelFields>
-    {general && <label className="agent-host-observation"><input type="checkbox" checked={observeHost} disabled={!editable} onChange={event=>{
+    {general && !target.container && <label className="agent-host-observation"><input type="checkbox" checked={observeHost} disabled={!editable} onChange={event=>{
       const enabled=event.target.checked;
       conversation.observedPane=enabled ? target.paneId : undefined;
       setObserveHost(enabled);
@@ -156,7 +157,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{target.remoteLabel && target.remoteLabel+' · '}{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
-      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : general ? 'Agent 可查当前目录的窗格历史、对话命令输出和工作台服务记录。运行命令和修改文件前会请你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
+      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : general ? (target.container ? 'Agent 可查阅容器内的项目文件和命令输出。运行命令和修改文件前会请你确认。' : 'Agent 可查当前目录的窗格历史、对话命令输出和工作台服务记录。运行命令和修改文件前会请你确认。') : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}
         onClarify={i === turns.length - 1 && editable && model.trim() ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}
@@ -169,7 +170,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <h3><Icon name={approval.kind === 'patch' ? 'pencil' : 'terminal'} size={16}/>
           {approval.kind === 'patch' ? '审阅文件改动' : approval.logScope ? '允许读取系统日志？' : approval.rerun ? '重新运行原命令' : '运行这条命令？'}</h3>
         {approval.kind==='command' && approval.logScope && <p>{approval.remoteHost??'本机 Mac'} · {approval.logScope}</p>}
-        <span className="repair-location">{approval.remoteHost && <strong>SSH {approval.remoteHost} · </strong>}{approval.cwd}</span>
+        <span className="repair-location">{approval.remoteHost && <strong>{!target.container && 'SSH '}{approval.remoteHost} · </strong>}{approval.cwd}</span>
         {approval.kind === 'patch' ? <div className="repair-patch"><strong>{approval.path}</strong>
           <pre aria-label="补丁差异">{approval.diff.split('\n').map((line,i) =>
             <span key={i} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''}>{line}{'\n'}</span>)}</pre>
@@ -194,7 +195,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       stop={() => void api.ai.request({kind:'stopCommand',runId:runningCommand.id}).catch(e => setError(chatErrorText(e)))}/>}
     {replying && editable && <div className="block-ai-content block-ai-followup">
       <details className="block-ai-settings" open={catalogError ? true : undefined}>
-        <summary>{catalog.summary}{remotePane && (sshRuleSource === 'mac' ? ' · Mac 全局规则' : ' · SSH 全局规则')}</summary>
+        <summary>{catalog.summary}{remotePane && (sshRuleSource === 'mac' ? ' · Mac 全局规则' : target.container ? ' · 容器全局规则' : ' · SSH 全局规则')}</summary>
         {controls}
       </details>
       {field}

@@ -975,7 +975,6 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 ### 后续交互待办（暂缓）
 
 - **节点式容器编排**。参考 n8n 的拖拽画布，通过服务节点和连线编辑 Compose 服务及依赖关系。
-- **标签合并和窗格拆出**。把一个终端标签拖到另一个标签上，将两者合并为分屏。也可以把多窗格标签中的一个窗格拖出成为独立标签。两种移动都应保留原会话、正在运行的进程和草稿。
 
 ### SSH 隧道管理
 
@@ -1003,3 +1002,21 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 - **SSH**。用打包版连续两次连接临时 SSH 服务。远端使用记录参数的 Docker CLI 替身。打开标签后立即连续输入命令，核对远端写出的文件内容、退出码 0、目标 context 和容器 ID。每次只调用一次 `docker exec`，切回 SSH 标签后草稿仍为 `echo remote-draft`。[SSH 标签截图](assets/macos-terminal/container-shell-tabs/ssh-tab.png)
 
 复测命令为 `node scripts/terminal-docker-smoke.mjs --shell-tabs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --container-workspace`。
+
+### 容器中的命令块和终端 Agent
+
+打开容器 Shell 时，工作台在容器里检测 zsh。已安装就加载与 SSH 窗格共用的终端集成，读取容器用户自己的启动配置。底部编辑器使用当前 Shell 的补全和历史。命令块记录执行时的目录、输出和退出码。分屏和「从当前目录新建标签」都在同一容器中启动新 Shell。关闭从容器新开的单窗格标签会返回来源窗格。
+
+容器缺少 zsh 时，有可用包管理器和安装权限才显示安装选项。接受后在当前容器安装并继续启动，跳过或安装失败则进入原生 Bash 或 sh。原生模式保留交互式终端，底部编辑器、命令块和块内 Agent 需要 zsh。安装只影响当前容器，按原镜像重建容器后需要重新检测。
+
+块问答和底部 Agent 共用容器会话的目录信任。打开问答时可以选择 Mac 或容器的全局规则，项目规则来自容器。文件查阅、补丁和获批命令绑定到 Docker context 和容器 ID，授权卡显示容器、主机和目录。
+
+打包版验收使用一次性配置和模型测试服务。Mac 与真实容器的同一路径分别放置内容不同的 `port.txt`。在容器运行 `sh check.sh` 得到退出码 1，再从该块提问。信任前模型请求为零，信任后请求包含容器项目规则，实际 `read_file` 结果为容器标记。随后从底部 Agent 申请写入验证记录，批准前文件不存在，批准后容器内只有一行，Mac 上没有该文件。另核对 Tab 文件名补全、Ctrl+R 历史、原草稿、继承目录的新标签及分屏 PID。SSH 路径用真实 SSH 连接与远端 Docker CLI 替身验证。
+
+复测入口为 `node scripts/terminal-docker-smoke.mjs --container-agent`。同一脚本的 `--install-zsh` 和 `--shell-tabs` 分别覆盖安装和跳过，SSH 场景使用 `terminal-ssh-live.mjs` 的 `--container-workspace` 参数。[底部编辑器和失败块](assets/macos-terminal/container-agent/terminal.png) · [块问答](assets/macos-terminal/container-agent/block-answer.png) · [命令授权](assets/macos-terminal/container-agent/approval.png) · [安装提示](assets/macos-terminal/container-agent/install.png)
+
+### 标签合并与窗格拆出
+
+把一个标签拖到另一个标签上，两组窗格左右并排。把窗格右上角的拖动手柄拖到标签栏的「+」，或点击手柄，即可拆为独立标签。移动保留原有会话、草稿、命令块和滚动记录。开启布局恢复后，混合标签中的本机和 SSH 窗格仍可保存，容器会话按原有规则仅限本次运行。
+
+打包版使用真实 Docker 容器持续计数，本机窗格保留半条草稿。合并标签再拆出容器窗格，核对同一窗格 ID、同一任务 PID、计数继续增长，再用 Ctrl+C 中断。拆出后原来的失败块仍可查看，本机草稿仍可编辑。复测在 `node scripts/terminal-docker-smoke.mjs --container-agent` 内完成。[运行中合并的两个窗格](assets/macos-terminal/container-agent/merged.png)

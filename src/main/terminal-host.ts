@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
+import type { RemoteShell } from './terminal-remote-shell';
 import { PaneDocker } from './terminal-docker';
 import type { DockerRequest } from '../contracts/terminal-docker';
 import {localPaneProcesses} from './terminal-pane-processes';
@@ -59,10 +60,16 @@ function validateSize(cols: number, rows: number): void {
   }
 }
 
+function integrationHook() {
+  const {app}=require('electron') as typeof import('electron');
+  return join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'src/main'),'terminal-zsh','.zshenv');
+}
+
 interface Session {
   background?:boolean;
   docker?:PaneDocker;
   containerShell?:{target:PaneDocker;id:string};
+  agentTarget?: RemoteShell;
   remote?: SshConnection;
   performance?: { endpoint: string; sampler: PerformanceSampler; processes:ProcessSampler };
   owner: number;
@@ -101,8 +108,7 @@ export class TerminalHost {
   async createSsh(owner:number,id:string,cols:number,rows:number,host:SshHost,cwd?:string,password?:string) {
     this.validateNew(id,cols,rows);
     if (cwd !== undefined && (typeof cwd !== 'string' || !isAbsolute(cwd))) throw new Error('远端目录无效。');
-    const {app}=require('electron') as typeof import('electron');
-    const hook=join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'src/main'),'terminal-zsh','.zshenv');
+    const hook=integrationHook();
     const remote = new SshConnection(host,hook);
     try {
       const pty=require('node-pty') as typeof import('node-pty');
@@ -112,6 +118,7 @@ export class TerminalHost {
       remote.bindPasswordProcess(proc.pid);
       const session=this.track(owner,id,proc,() => remote.close());
       session.remote=remote;
+      session.agentTarget=remote;
       const endpoint=JSON.stringify([sshEndpoint(host),host.auth]);
       session.performance=[...this.sessions.values()].find(other=>other.performance?.endpoint===endpoint)?.performance
         ?? {endpoint,sampler:new PerformanceSampler(),processes:new ProcessSampler()};
@@ -123,9 +130,15 @@ export class TerminalHost {
     return connection;
   }
 
-  paneProcessReader(owner:number,id:string,remote?:SshConnection) {
+  agentConnection(owner:number,id:string) {
+    const target=this.owned(owner,id).agentTarget;
+    if(!target) throw new Error('此执行环境已不可用。');
+    return target;
+  }
+
+  paneProcessReader(owner:number,id:string,remote?:RemoteShell) {
     const session=this.owned(owner,id);
-    if (session.remote!==remote) throw new Error('窗格与 AI 目标主机不一致。');
+    if (session.agentTarget!==remote) throw new Error('窗格与 AI 目标主机不一致。');
     return async (signal:AbortSignal)=>{
       if (this.owned(owner,id)!==session) throw new Error('原终端会话已结束。');
       return remote ? remote.paneProcesses(signal) : localPaneProcesses(session.process.pid,signal);
@@ -202,16 +215,18 @@ export class TerminalHost {
   dockerRequest(owner:number,pane:string,token:string,request:DockerRequest) {
     return this.dockerTarget(owner,pane,token).request(request);
   }
-  async dockerShell(owner:number,pane:string,token:string,container:string,id:string,cols:number,rows:number) {
+  async dockerShell(owner:number,pane:string,token:string,container:string,id:string,cols:number,rows:number,cwd?:string) {
     const env=await localToolEnvironment();
     const parent=this.owned(owner,pane).containerShell;
     const target=parent ? parent.target : this.dockerTarget(owner,pane,token);
     if(parent && (target.token!==token || parent.id!==container)) throw new Error('容器会话与目标不一致。');
-    const cmd=target.shell(container);
+    const connection=target.connection(container,integrationHook(),env);
+    const cmd=connection.shell(cwd);
     this.validateNew(id,cols,rows);
     const pty=require('node-pty') as typeof import('node-pty');
     const session=this.track(owner,id,pty.spawn(cmd.file,cmd.args,{cols,rows,env,cwd:homedir(),name:'xterm-256color'}));
     session.containerShell={target,id:container};
+    session.agentTarget=connection;
   }
 
   agentTools(owner:number,pane:string,cwd?:string) {
@@ -242,18 +257,20 @@ export class TerminalHost {
     validateSize(cols, rows);
   }
 
-  async createCommand(owner:number,id:string,cols:number,rows:number,cwd:string,command:string,signal:AbortSignal,remote?:SshConnection) {
+  async createCommand(owner:number,id:string,cols:number,rows:number,cwd:string,command:string,signal:AbortSignal,remote?:RemoteShell) {
     const shell = userInfo().shell || '/bin/zsh';
     const env = terminalEnvironment(remote ? process.env : await readLoginEnvironment(shell,process.env),shell);
     signal.throwIfAborted();
     this.validateNew(id,cols,rows);
     const pty = require('node-pty') as typeof import('node-pty');
-    const origin = remote && [...this.sessions.values()].find(s => s.owner === owner && s.remote === remote && !s.stopping);
-    if (remote && !origin) throw new Error('原 SSH 连接已关闭。');
-    const child = pty.spawn(remote ? '/usr/bin/ssh' : shell,remote ? remote.commandArgs(cwd,command,true) : ['-c',command],
-      {cols,rows,cwd:remote ? homedir() : cwd,env,name:'xterm-256color'});
+    const origin = remote && [...this.sessions.values()].find(s => s.owner === owner && s.agentTarget === remote && !s.stopping);
+    if (remote && !origin) throw new Error('来源终端会话已关闭。');
+    const child = pty.spawn(remote?.binary ?? shell,remote ? remote.commandArgs(cwd,command,true) : ['-c',command],
+      {cols,rows,cwd:remote ? homedir() : cwd,env:remote?.env ?? env,name:'xterm-256color'});
     const session = this.track(owner,id,child);
-    session.remote = remote;
+    session.agentTarget = remote;
+    session.remote = origin?.remote;
+    session.containerShell = origin?.containerShell;
     session.performance = origin?.performance;
     const stop = () => { void this.stop(session); };
     signal.addEventListener('abort',stop,{once:true});
@@ -289,7 +306,12 @@ export class TerminalHost {
   resize(owner: number, id: string, cols: number, rows: number): void {
     validateSize(cols, rows);
     const session = this.owned(owner, id);
-    if (!session.stopping) session.process.resize(cols, rows);
+    if (session.stopping) return;
+    try { session.process.resize(cols, rows); }
+    catch (error) {
+      // node-pty can close the FD before it delivers onExit.
+      if (!(error instanceof Error && error.message === 'ioctl(2) failed, EBADF')) throw error;
+    }
   }
 
   close(owner: number, id: string): Promise<void> {
