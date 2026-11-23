@@ -8,7 +8,8 @@ import {_electron} from 'playwright-core';
 
 const root=await mkdtemp('/private/tmp/rei-db-'),profile=path.join(root,'profile');
 const filterSort=process.argv.includes('--filter-sort');
-const shots=filterSort ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const sqlQueries=process.argv.includes('--sql');
+const shots=filterSort || sqlQueries ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -72,6 +73,11 @@ try{
       case when i=121 then null when i=122 then '' when i<=100 then 'worker_%' else 'worker' end
       from generate_series(1,200) i; grant select on ops.job_runs to browser;`);
   }
+  const psql=(id,statement)=>docker('exec',id,'psql','-XAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1','-c',statement);
+  if(sqlQueries){
+    const {seed}=await import('./database-readonly-sql.mjs');
+    seed(psql,local,'payments');seed(psql,remote,'worker');
+  }
   assert.equal(docker('port',remote),'');
   const jump=container('jump',['--network',network,'-p','127.0.0.1::22','reipanel-ssh-smoke:local','sh','-ec',
     'ssh-keygen -A && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=local -o PermitOpen=db-internal:5432']);
@@ -96,6 +102,7 @@ try{
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
   if(filterSort)await (await import('./database-table-filters.mjs')).verifyTableFilters(page);
+  if(sqlQueries)await (await import('./database-readonly-sql.mjs')).verifySql(page,psql,local,remote);
   const files=await readdir(path.join(profile,'database-connections'));assert.equal(files.length,2);
   for(const file of files)assert.ok(!(await readFile(path.join(profile,'database-connections',file),'utf8')).includes(password));
   await app.close();app=undefined;await launch();

@@ -45,3 +45,27 @@ node scripts/database-postgres-smoke.mjs
 | 分别筛选 note 为空、等于空字符串 | 前者仅命中 ID 121 的 SQL NULL，后者仅命中 ID 122 的空字符串。 |
 
 复测入口为 `node scripts/database-postgres-smoke.mjs --filter-sort`，使用前述打包版和 Docker 镜像。[筛选后按时间倒序的打包版截图](assets/database-postgres/filters/failed-by-time.png)
+
+## 只读 SQL 查询
+
+选择已连接的数据库，打开「SQL 查询」，在编辑器按 ⌘Enter 或点「执行」。每次执行一条 SQL，返回上限默认 100 行，可选 50、100 或 500 行。草稿按连接和库名保存在当前工作台窗口的内存中。切换连接会清除结果，并在查询尚未结束时停止它。切回来可以继续编辑原草稿。
+
+在 macOS arm64 打包版和两套 Docker PostgreSQL 17 上实测。两个库都叫 `inventory`，都有 `ops.service_runs`。本机通过回环端口直连，远端仅能经过 SSH 跳板访问。两边都放入 20 条两小时前的失败和 20 条最近的成功记录。
+
+```sql
+SELECT service, count(*) AS failures
+FROM ops.service_runs
+WHERE status = 'failed' AND started_at >= now() - interval '1 hour'
+GROUP BY service
+ORDER BY failures DESC, service;
+```
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 两边按 ⌘Enter 执行上述 SQL | 本机依次为 payments 5、worker 2，远端依次为 worker 7、payments 1。 |
+| 分别追加不同的草稿注释，再来回切换 | 两个编辑器各自恢复原文，结果区为空，切换本身没有触发执行。 |
+| 在有 UPDATE 权限的远端账号执行 UPDATE | PostgreSQL 返回 SQLSTATE 25006。额外尝试提交事务再更新的多语句也被拒绝。通过独立连接逐行核对两个库的服务名、状态和时间，均与操作前相同。 |
+| 取消远端已开始的 15 秒慢查询 | 在 pg_stat_activity 观察到实际查询，再点取消。对应 PID 消失，同一远端连接可以继续查询。另一次慢查询中切回本机，远端活动查询也随之停止，本机草稿与查询结果正确。 |
+| 将上限改为 50，查询 200 行 | 显示「仅显示前 50 行」，结果为 1 至 50。空结果返回 0 行并保留列头。 |
+
+复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --sql`。[本机结果](assets/database-postgres/sql/local.png) · [SSH 结果](assets/database-postgres/sql/remote.png) · [只读事务拒绝写入](assets/database-postgres/sql/readonly.png)

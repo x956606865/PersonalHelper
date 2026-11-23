@@ -56,3 +56,13 @@
 .db-scroll th button {display:inline-flex;align-items:center;gap:7px;background:transparent;color:inherit;border:0;padding:0;font:inherit;cursor:pointer}
 .db-scroll th button span {color:var(--muted-foreground);font-weight:400}
 .db-scroll th[aria-sort=ascending] button,.db-scroll th[aria-sort=descending] button {color:var(--accent-foreground)}
+.db-sql {padding:16px}
+.db-sql-input {display:block;box-sizing:border-box;width:100%;min-height:148px;padding:12px 14px;resize:vertical;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:7px;font:13px/1.6 var(--font-mono);tab-size:2}
+.db-sql-input:focus-visible {outline:2px solid var(--primary);outline-offset:1px}
+.db-sql-tools,.db-sql-tools label {display:flex;align-items:center;gap:8px}
+.db-sql-tools {justify-content:space-between;margin:10px 0 14px}
+.db-sql-tools label,.db-browser .db-sql-status {font-size:12px;color:var(--muted-foreground)}
+.db-sql-tools select {width:auto;height:30px}
+.db-sql-tools kbd {font:inherit;opacity:.8}
+.db-browser .db-sql-status {margin:12px 0 6px}
+.db-sql .db-scroll {min-height:0}

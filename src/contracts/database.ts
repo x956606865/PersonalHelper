@@ -21,6 +21,8 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
   z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
   z.object({kind:z.literal('close'),session:z.uuid()}),
+  z.object({kind:z.literal('sql'),session:z.uuid(),run:z.uuid(),sql:z.string().trim().min(1).max(262144).refine(value=>!value.includes('\0')),limit:z.union([z.literal(50),z.literal(100),z.literal(500)])}),
+  z.object({kind:z.literal('cancelSql'),session:z.uuid(),run:z.uuid()}),
   z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
@@ -30,6 +32,8 @@ export type DbReply =
   | {kind:'profiles';profiles:DatabaseProfile[]}
   | {kind:'catalog';database:string;schemas:string[];tables:{schema:string;name:string}[]}
   | {kind:'data';columns:DbColumn[];rows:(string|null)[][];more:boolean}
+  | {kind:'sql';columns:string[];rows:(string|null)[][];more:boolean}
+  | {kind:'cancelled'}
   | {kind:'ok'};
 export interface DatabaseClient {
   request(request:DbRequest):Promise<DbReply>;
