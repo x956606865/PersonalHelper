@@ -10,6 +10,7 @@ import { blockPrompt, discoverBlockDirectory, draftCommandPrompt } from './ai-bl
 import { CommandOutputStore } from './ai-command-output';
 import { streamGeneration } from './ai-generation';
 import { writeJsonFile } from './json-file';
+import { aiHubMixImageModels, aiHubMixOrigin } from './aihubmix';
 import { generateSticker } from './ai-sticker';
 
 const accountSchema = z.object({
@@ -28,7 +29,10 @@ type Stored = z.infer<typeof settingsSchema>;
 const keyFields = {key:z.string().optional(), credentials:z.string().optional()};
 const bindingFields = {model:z.string().min(1), key:z.string().min(1)};
 const manualSchema = z.object({
-  image:z.object({provider:z.enum(capabilityProviders.image), ...bindingFields}).optional(),
+  image:z.discriminatedUnion('provider', [
+    z.object({provider:z.enum(['OpenAI','Google Gemini']), ...bindingFields}),
+    z.object({provider:z.literal('OpenAI 兼容'), baseUrl:z.string().min(1), ...bindingFields}),
+  ]).optional(),
   decision:z.object({provider:z.enum(capabilityProviders.decision), ...bindingFields}).optional(),
   provider:z.object({baseUrl:z.string(), ...keyFields}).optional(),
   search:z.object({provider:z.enum(searchProviders), ...keyFields}).optional(),
@@ -44,20 +48,85 @@ function encrypt(value: string) {
 function decrypt(value: string) { return safeStorage.decryptString(Buffer.from(value, 'base64')); }
 
 function summary({data,manual}: State): AiSettings {
-  const publicBinding = (binding?: ModelBinding) => binding && {provider:binding.provider, model:binding.model};
-  return { image:publicBinding(manual.image), decision:publicBinding(manual.decision),
+  const image = manual.image;
+  const decision = manual.decision;
+  return { image:image?.provider === 'OpenAI 兼容'
+    ? {provider:image.provider, model:image.model, baseUrl:image.baseUrl}
+    : image && {provider:image.provider, model:image.model},
+    decision:decision && {provider:decision.provider, model:decision.model},
     searchProvider:manual.search?.provider, activeClientId: data.activeClientId, accounts: data.accounts.map((a, index) => ({
     clientId: a.clientId, label: (a.email ?? 'ChatGPT 账号') + ' · ' + (index + 1), connected: Boolean(a.credentials),
   })), provider: manual.provider && { baseUrl: manual.provider.baseUrl, hasKey: Boolean(manual.provider.key || manual.provider.credentials) } };
 }
 
+function bindingCredentials(action:Extract<AiAction,{kind:'bindCapability'|'listCapabilityModels'}>, manual:Manual) {
+  const {capability,provider} = action;
+  if (!(capabilityProviders[capability] as readonly string[]).includes(provider)) throw new Error('该提供商不支持所选能力。');
+  const saved = manual[capability];
+  const baseUrl = provider === 'OpenAI 兼容' ? endpoint(action.baseUrl ?? '') : 'https://api.openai.com/v1';
+  const sameSource = saved?.provider === provider && (saved.provider !== 'OpenAI 兼容' || saved.baseUrl === baseUrl);
+  const key = action.key || (sameSource ? saved.key : undefined);
+  if (!key) throw new Error('请填写所选提供商的 API 密钥。');
+  return {key,baseUrl};
+}
+
+const modalities = z.array(z.string()).optional().catch(undefined);
+const modelMetadata = z.object({
+  output_modalities:modalities, outputModalities:modalities,
+  architecture:z.object({output_modalities:modalities}).nullish().catch(undefined),
+  supportedGenerationMethods:modalities,
+});
+
+// Many OpenAI-compatible catalogs publish just an ID. Match known generator
+// families only when the provider has not declared output capabilities.
+function generatesImages(id:string, metadata:z.infer<typeof modelMetadata>) {
+  const outputs = metadata.output_modalities ?? metadata.architecture?.output_modalities ?? metadata.outputModalities;
+  if (outputs?.length) return outputs.some(output => output.toLowerCase() === 'image');
+  if (metadata.supportedGenerationMethods?.includes('generateImages')) return true;
+  const name = id.split('/').at(-1) ?? id;
+  return /^(?:gpt-image|chatgpt-image|dall[-.]?e|imagen|flux|stable-diffusion|sdxl|seedream|qwen-image|nano-banana|ideogram|recraft)(?:[-_.:]|$)/i.test(name)
+    || /^gemini-.*(?:[-.]image|nano-banana)(?:[-_.:]|$)/i.test(name);
+}
+
+async function namedModels(provider:'TypeSafe'|'Google Gemini', key:string) {
+  const google = provider === 'Google Gemini';
+  const base = google ? 'https://generativelanguage.googleapis.com/v1beta/models' : 'https://api.typesafe.ai/v1/models';
+  const headers:Record<string,string> = google ? {'x-goog-api-key':key} : {Authorization:'Bearer ' + key};
+  const models:string[] = [];
+  const imageModels:string[] = [];
+  let token = '';
+  do {
+    const response = await requestHttp(base + (token ? '?pageToken=' + encodeURIComponent(token) : ''), {headers});
+    const list = z.object({models:z.array(modelMetadata.extend({name:z.string().min(1)})).optional(), nextPageToken:z.string().optional()})
+      .safeParse(await response.json().catch(() => null));
+    if (!list.success || (!google && !list.data.models)) throw new Error('模型列表格式不兼容，请检查提供商。');
+    for (const item of list.data.models ?? []) {
+      const id = google ? item.name.replace(/^models\//, '') : item.name;
+      models.push(id);
+      if (generatesImages(id,item)) imageModels.push(id);
+    }
+    token = google ? list.data.nextPageToken ?? '' : '';
+  } while (token);
+  return {models,imageModels};
+}
+
+async function compatibleImageCatalog(baseUrl:string, key:string) {
+  const origin = aiHubMixOrigin(baseUrl);
+  const catalog = await testModels(origin ? origin + '/v1' : baseUrl,key,false);
+  if (!origin) return catalog;
+  const images = await aiHubMixImageModels(origin);
+  return {models:[...catalog.models,...images],imageModels:[...images,...catalog.imageModels]};
+}
+
 async function testCapability(binding: ModelBinding & {key:string}) {
   const {provider, model, key} = binding;
   let visible: boolean;
-  if (provider === 'TypeSafe') {
-    const response = await requestHttp('https://api.typesafe.ai/v1/models', {headers:{Authorization:'Bearer ' + key}});
-    const list = z.object({models:z.array(z.object({name:z.string()}))}).safeParse(await response.json().catch(() => null));
-    visible = list.success && list.data.models.some(entry => entry.name === model);
+  if (provider === 'OpenAI 兼容') {
+    const {models} = await compatibleImageCatalog(binding.baseUrl,key);
+    visible = models.includes(model);
+    if (visible && aiHubMixOrigin(binding.baseUrl)) return '连接成功，AiHubMix 模型目录中已找到 ' + model + '。';
+  } else if (provider === 'TypeSafe') {
+    visible = (await namedModels(provider,key)).models.includes(model);
   } else {
     const google = provider === 'Google Gemini';
     const base = google ? 'https://generativelanguage.googleapis.com/v1beta/models/' : 'https://api.openai.com/v1/models/';
@@ -81,7 +150,7 @@ function endpoint(input: string) {
 async function testModels(baseUrl: string, key: string | undefined, chat: boolean) {
   const response = await requestHttp(baseUrl + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {} });
   const payload = await response.json().catch(() => null);
-  const metadata = z.object({
+  const metadata = modelMetadata.extend({
     supported_reasoning_levels: z.unknown().optional(), supported_reasoning_efforts: z.unknown().optional(), reasoning: z.boolean().optional().catch(undefined),
   });
   const models = chat
@@ -96,7 +165,8 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
       : m.reasoning === false ? [] : ['low','medium','high'] };
   });
   const ids = modelChoices.map(m => m.id);
-  return { models: ids, modelChoices, message: ids.length ? '连接成功，可用模型 ' + ids.length + ' 个。' : '连接成功，当前没有可用模型。' };
+  const imageModels = ids.filter((id,index) => generatesImages(id,items[index]!));
+  return { models: ids, imageModels, modelChoices, message: ids.length ? '连接成功，可用模型 ' + ids.length + ' 个。' : '连接成功，当前没有可用模型。' };
 }
 
 export class AiSettingsHost {
@@ -177,6 +247,23 @@ export class AiSettingsHost {
   }
 
   async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:import('./terminal-ssh').SshConnection): Promise<AiReply> {
+    if (action.kind === 'listCapabilityModels' || action.kind === 'listProviderModels') {
+      const state = await this.load();
+      let catalog:{models:string[]; imageModels:string[]};
+      if (action.kind === 'listProviderModels') {
+        const base = endpoint(action.baseUrl);
+        const saved = state.manual.provider;
+        const key = action.key || (saved?.baseUrl === base ? saved.key ?? (saved.credentials ? decrypt(saved.credentials) : undefined) : undefined);
+        catalog = await testModels(base,key,false);
+      } else {
+        const {key,baseUrl} = bindingCredentials(action,state.manual);
+        if (action.provider === 'OpenAI 兼容') catalog = await compatibleImageCatalog(baseUrl,key);
+        else if (action.provider === 'Google Gemini' || action.provider === 'TypeSafe') catalog = await namedModels(action.provider,key);
+        else catalog = await testModels(baseUrl,key,false);
+      }
+      return {settings:summary(state), models:[...new Set(catalog.models)],
+        ...('capability' in action && action.capability === 'image' && {imageModels:[...new Set(catalog.imageModels)]})};
+    }
     if (action.kind === 'cancelSticker') {
       if (this.sticker?.id === action.requestId) this.sticker.controller.abort();
       return {settings:summary(await this.load())};
@@ -336,11 +423,10 @@ export class AiSettingsHost {
         }
         case 'bindCapability': {
           const {capability,provider,model} = action;
-          const saved = manual[capability];
-          const key = action.key || (saved?.provider === provider ? saved.key : undefined);
-          if (!key) throw new Error('请填写所选提供商的 API 密钥。');
-          if (capability === 'image' && provider !== 'TypeSafe') manual.image = {provider, model, key};
-          else if (capability === 'decision' && provider !== 'Google Gemini') manual.decision = {provider, model, key};
+          const {key,baseUrl} = bindingCredentials(action,manual);
+          if (capability === 'image' && provider === 'OpenAI 兼容') manual.image = {provider,baseUrl,key,model};
+          else if (capability === 'image' && (provider === 'OpenAI' || provider === 'Google Gemini')) manual.image = {provider,key,model};
+          else if (capability === 'decision' && (provider === 'OpenAI' || provider === 'TypeSafe')) manual.decision = {provider,key,model};
           else throw new Error('该提供商不支持所选能力。');
           break;
         }

@@ -12,12 +12,16 @@ export interface AiModelChoice { id: string; efforts: ReasoningEffort[] }
 export const searchProviders = ['Tavily', 'DeepSeek'] as const;
 export type SearchProvider = typeof searchProviders[number];
 export const capabilityNames = {image:'图像生成', decision:'快速决策'} as const;
-export const capabilityProviders = {image:['OpenAI','Google Gemini'], decision:['TypeSafe','OpenAI']} as const;
+export const capabilityProviders = {image:['OpenAI','Google Gemini','OpenAI 兼容'], decision:['TypeSafe','OpenAI']} as const;
 export type ModelCapability = keyof typeof capabilityNames;
 export type CapabilityProvider = typeof capabilityProviders[ModelCapability][number];
-export interface ModelBinding { provider: CapabilityProvider; model: string }
+export type ImageBinding =
+  | { provider: 'OpenAI' | 'Google Gemini'; model: string }
+  | { provider: 'OpenAI 兼容'; model: string; baseUrl: string };
+export type DecisionBinding = { provider: typeof capabilityProviders.decision[number]; model: string };
+export type ModelBinding = ImageBinding | DecisionBinding;
 export const capabilityDefaults = {
-  image:{OpenAI:'gpt-image-2.5-flare', 'Google Gemini':'gemini-nano-banana-2.1'},
+  image:{OpenAI:'gpt-image-2.5-flare', 'Google Gemini':'gemini-nano-banana-2.1', 'OpenAI 兼容':''},
   decision:{TypeSafe:'jev-latest', OpenAI:'gpt-6-luna'},
 } satisfies { [C in ModelCapability]: Record<typeof capabilityProviders[C][number], string> };
 export interface WebSearchRecord {
@@ -32,8 +36,8 @@ export interface AiSettings {
   activeClientId?: string;
   provider?: { baseUrl: string; hasKey: boolean };
   searchProvider?: SearchProvider;
-  image?: ModelBinding;
-  decision?: ModelBinding;
+  image?: ImageBinding;
+  decision?: DecisionBinding;
 }
 
 export interface BlockDirectory { remoteHost?:string; cwd: string; trusted: boolean; rules: string[] }
@@ -46,6 +50,9 @@ export type AiTurn = z.infer<typeof turnSchema>;
 const clientId = z.string().min(1);
 const generation = {conversationId:z.uuid().optional(), history:z.array(turnSchema).optional(), requestId:z.uuid(), model:z.string().trim().min(1).optional(),
   effort:z.enum(reasoningEfforts).optional(), question:z.string().trim().min(1), clientId:clientId.optional()};
+const bindingSource = {capability:z.enum(['image','decision']), provider:z.enum([...capabilityProviders.image,'TypeSafe']),
+  baseUrl:z.string().trim().optional(), key:z.string().trim()};
+
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), remotePane:z.uuid().optional(), cwd: z.string().min(1) }),
@@ -61,8 +68,9 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disableSearch') }),
   z.object({kind:z.literal('generateSticker'), requestId:z.uuid(), description:z.string().trim().min(1).max(2000)}),
   z.object({kind:z.literal('cancelSticker'), requestId:z.uuid()}),
-  z.object({ kind:z.literal('bindCapability'), capability:z.enum(['image','decision']),
-    provider:z.enum(['OpenAI','Google Gemini','TypeSafe']), model:z.string().trim().min(1), key:z.string().trim() }),
+  z.object({ kind:z.literal('listCapabilityModels'), ...bindingSource }),
+  z.object({ kind:z.literal('listProviderModels'), baseUrl:z.string().trim(), key:z.string().trim() }),
+  z.object({ kind:z.literal('bindCapability'), ...bindingSource, model:z.string().trim().min(1) }),
   z.object({ kind:z.enum(['unbindCapability','testCapability']), capability:z.enum(['image','decision']) }),
   z.object({kind:z.literal('readLogCitation'), conversationId:z.uuid(), cwd:z.string().min(1), runId:z.number().int().positive(), line:z.number().int().positive()}),
   z.object({ kind: z.literal('stopCommand'), runId:z.uuid() }),
@@ -85,6 +93,7 @@ export interface AiReply {
   message?: string;
   firstSignIn?: boolean;
   models?: string[];
+  imageModels?: string[];
   modelChoices?: AiModelChoice[];
   repairLog?: OperationStep[];
   blockReads?:string[];

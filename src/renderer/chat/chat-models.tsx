@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AiSettings, AiModelChoice, ReasoningEffort } from '../../contracts/ai';
+import { ModelField } from '../components/model-field';
 import { api } from '../lib/bridge';
 import type { ChatConversation } from './conversation';
 import './chat.css';
@@ -38,17 +39,20 @@ export function useChatModels(conversation: ChatConversation, clearError: () => 
     let open = true;
     setModels([]); setModel(''); setEffort(''); setCatalogError('');
     if (!preferenceKey) return;
+    let saved: { model?: string; effort?: ReasoningEffort | '' } | null = null;
+    try { saved = JSON.parse(localStorage.getItem(preferenceKey) ?? 'null'); } catch { /* Use the catalog default. */ }
+    const previous = conversation.selection;
+    if (previous?.service === service) saved = previous;
     loadChoices(preferenceKey, service).then(choices => {
       if (!open) return;
-      let saved: { model?: string; effort?: ReasoningEffort | '' } | null = null;
-      try { saved = JSON.parse(localStorage.getItem(preferenceKey) ?? 'null'); } catch { /* Use the catalog default. */ }
-      const previous = conversation.selection;
-      if (previous?.service === service) saved = previous;
-      const initial = choices.find(item => item.id === saved?.model) ?? choices[0];
-      setModels(choices); setModel(initial?.id ?? '');
-      setEffort(saved?.model === initial?.id && saved?.effort && initial?.efforts.includes(saved.effort) ? saved.effort : '');
-      if (!choices.length) setCatalogError('当前服务没有可用模型。');
-    }, e => { if (open) setCatalogError(chatErrorText(e)); });
+      const id = saved?.model || choices[0]?.id || '';
+      const initial = choices.find(item => item.id === id);
+      setModels(choices); setModel(id);
+      setEffort(saved?.model === id && saved?.effort && initial?.efforts.includes(saved.effort) ? saved.effort : '');
+      if (!choices.length) setCatalogError('模型列表为空，可手动输入模型 ID。');
+    }, e => {
+      if (open) { setCatalogError(chatErrorText(e)); setModel(saved?.model ?? ''); }
+    });
     return () => { open = false; };
   }, [service, preferenceKey, reload, conversation]);
   function chooseModel(id: string, level: ReasoningEffort | '') {
@@ -88,10 +92,8 @@ export function ChatModelFields({catalog}: {catalog: ReturnType<typeof useChatMo
     </select></label>}
     {settings && !available && <p>请先在「设置 → AI 服务」连接账号或配置 API。</p>}
     {available && <div className="chat-model-options">
-      <label>模型<select className="input" disabled={!models.length} value={model} onChange={e => chooseModel(e.target.value, '')}>
-        {!models.length && <option value="">{catalogError ? '无可用模型' : '正在读取…'}</option>}
-        {models.map(item => <option key={item.id}>{item.id}</option>)}
-      </select></label>
+      <ModelField key={service} value={model} models={models.map(item => item.id)} disabled={!models.length && !catalogError}
+        loading={!models.length && !catalogError} onChange={id => chooseModel(id,'')}/>
       <label>思考强度<select className="input" disabled={!selectedModel?.efforts.length} value={effort}
         onChange={e => chooseModel(model, e.target.value as ReasoningEffort | '')}>
         <option value="">模型默认</option>

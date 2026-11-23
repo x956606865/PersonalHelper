@@ -128,7 +128,12 @@ try {
   dialog = await ask();
   await dialog.getByRole('textbox',{name:'问题'}).fill(question);
   if (backend) {
-    await dialog.getByRole('combobox',{name:/^模型/}).selectOption('draft-test-model');
+    const models = dialog.getByRole('combobox',{name:'模型',exact:true});
+    await models.fill('private-model');
+    await models.press('Enter');
+    assert.ok(await dialog.getByRole('button',{name:'发送',exact:true}).isEnabled());
+    await models.fill('draft');
+    await dialog.getByRole('option',{name:'draft-test-model',exact:true}).click();
     await dialog.getByRole('combobox',{name:/思考强度/}).selectOption('low');
   }
   const questionField = dialog.getByRole('textbox',{name:'问题'});

@@ -64,12 +64,12 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   }, [phase,visible]);
   const [error, setError] = useState('');
   const catalog = useChatModels(conversation, () => setError(''));
-  const {model, service, effort, selectedModel, catalogError} = catalog;
+  const {model, service, effort, catalogError} = catalog;
   const sending = useRef(false);
   useEffect(() => () => { sending.current = false; }, [target]);
 
   const ask = async (confirmTrust = false, text = question) => {
-    if (!selectedModel || !text.trim() || sending.current) return;
+    if (!model.trim() || !text.trim() || sending.current) return;
     sending.current = true;
     setError(''); setPhase('checking');
     try {
@@ -123,7 +123,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
   const controls = <ChatModelFields catalog={catalog}/>;
   const field = <ChatComposer inputRef={questionField} label={fieldLabel} value={question} onChange={setQuestion}
     placeholder={clarification ? '也可以输入自己的回答…' : replying ? '继续追问…' : drafting ? '描述要起草的命令…' : '输入问题…'}
-    enabled={editable && !!selectedModel} sendLabel={drafting && !replying ? '生成草稿' : repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;
+    enabled={editable && !!model.trim()} sendLabel={drafting && !replying ? '生成草稿' : repairing && !replying ? '开始修复' : '发送'} onSend={() => void ask()}/>;
   return <Dialog key="question" title={drafting ? '起草命令' : repairing ? '修复此命令块' : '问这个命令块'} onClose={close} wide
     onDismiss={phase === 'loading' ? collapse : close}
     headerAction={(phase === 'loading' || phase === 'done') && <button type="button" data-close className="agent-collapse btn btn-ghost btn-sm" onClick={collapse}>
@@ -138,7 +138,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
       {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : drafting ? '可以起草命令，也可以请 AI 执行任务。每条待执行的命令都由你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}
-        onClarify={i === turns.length - 1 && editable && selectedModel ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}
+        onClarify={i === turns.length - 1 && editable && model.trim() ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}
     </ChatTranscript>
     {approval && <section className="chat-search-approval" aria-label={approval.kind === 'search' ? '搜索授权' : approval.kind === 'command' && !approval.rerun ? '命令授权' : '修复授权'} key={approval.ticket}>
       {approval.kind === 'search' ? <>

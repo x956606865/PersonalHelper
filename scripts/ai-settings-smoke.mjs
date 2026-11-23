@@ -62,7 +62,7 @@ const fixture = createServer(async (req, res) => {
         res.end('data: [DONE]\n\n'); return;
       }
       if (blockStream) { blockStream.serve(res,chat,request); return; }
-      assert.equal(request.model, chat ? 'demo' : 'local-test');
+      assert.equal(request.model, chat ? 'demo' : 'private-test-alias');
       assert.equal(request.stream, true);
       assert.match(body, /TS2322/);
       assert.equal(request.tools, undefined);
@@ -200,6 +200,11 @@ try {
   await button('AI 服务').click();
   await page.getByLabel('API 基础地址').fill(base + '/v1');
   await page.getByLabel('API 密钥').fill('test-only-key');
+  const sampleModels = page.getByRole('combobox',{name:'测试模型',exact:true});
+  await sampleModels.fill('local');
+  await page.getByRole('listbox',{name:'测试模型候选'}).getByRole('option',{name:'local-test',exact:true}).click();
+  await sampleModels.fill('private-test-alias');
+  await sampleModels.press('Tab');
   await button('保存服务商').click();
   await page.getByText('已保存服务商。').waitFor();
   await button('测试连接').click();

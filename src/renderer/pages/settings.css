@@ -25,7 +25,6 @@
 .binding-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .binding-heading p { margin-top: 4px; overflow-wrap: anywhere; }
 .binding-form { display: grid; gap: 12px; }
-.binding-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
 .binding-remove { margin-inline-start: auto; }
 @media (max-width: 780px) {
   .settings-layout { grid-template-columns: 1fr; gap: 16px; }

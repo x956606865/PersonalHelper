@@ -55,17 +55,18 @@ export async function verifyBlockControls(page, profile, output, stream) {
     }
     await editor.press('Meta+ArrowUp'); await page.keyboard.press('Enter');
     await pane.getByRole('menuitem',{name:'问这个命令块'}).click();
-    await model.locator('option[value=""]').waitFor({state:'detached'});
     if (!chat) {
-      await model.locator('option:checked').filter({hasText:'chat-reasoner'}).waitFor({state:'attached'});
+      await dialog.locator('input[role="combobox"][value="chat-reasoner"]').waitFor();
       assert.equal(await effort.inputValue(), 'high'); // restorable after reopening
       await dialog.getByLabel('AI 服务').selectOption('');
     }
     const chosen = chat ? 'chat-reasoner' : 'api-reasoner';
     const level = chat ? 'high' : index === 1 ? 'low' : '';
-    await model.selectOption(chat ? 'demo' : 'local-test');
+    await model.click();
+    await dialog.getByRole('option',{name:chat ? 'demo' : 'local-test',exact:true}).click();
     assert.ok(await effort.isDisabled());
-    await model.selectOption(chosen);
+    await model.fill(chosen);
+    await dialog.getByRole('option',{name:chosen,exact:true}).click();
     await effort.selectOption(level);
     if (chat) await dialog.screenshot({path:path.join(output,'block-model-options.png')});
     await dialog.getByRole('button',{name:'发送'}).click();
