@@ -947,6 +947,11 @@ if (!app.requestSingleInstanceLock()) {
         if ('approval' in delta) reminder.begin(owner,delta.approval);
         sender.send('ai:sample-text', delta);
       };
+      if (request.kind === 'askDockerLog') {
+        if(!terminals) throw new Error('终端不可用。');
+        const snapshot=terminals.dockerLogEvidence(owner.id,request.pane,request.token,request.revision);
+        return aiSettings.request(request,deliver,undefined,undefined,snapshot);
+      }
       if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver,remote);
       const readPane=request.kind==='draftCommand' && request.paneId
         ? terminals?.paneProcessReader(owner.id,request.paneId,remote) : undefined;

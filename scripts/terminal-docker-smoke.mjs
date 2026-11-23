@@ -8,7 +8,8 @@ import {_electron} from 'playwright-core';
 
 const install=process.argv.includes('--install-zsh');
 const background=process.argv.includes('--container-background');
-const logs=process.argv.includes('--follow-logs');
+const askLogs=process.argv.includes('--ask-logs');
+const logs=process.argv.includes('--follow-logs') || askLogs;
 const integrated=install || background || process.argv.includes('--container-agent');
 const image=integrated && !install ? 'reipanel-ssh-smoke:local' : 'debian:bookworm-slim';
 const root=await mkdtemp('/private/tmp/rei-docker-ui-');
@@ -65,6 +66,10 @@ async function run() {
   const row=panel.getByRole('article',{name:container,exact:true});
   await button('日志',row).click();await panel.locator('pre').getByText(/workspace-ready/).waitFor();
   assert.match(await panel.locator('pre').innerText(),/workspace-stderr/);
+  if(askLogs) {
+    const {checkDockerLogChat}=await import('./terminal-docker-log-chat-scenario.mjs');
+    return checkDockerLogChat({page,panel,editor,container,docker,image});
+  }
   if(logs) {
     const output=panel.getByLabel('容器日志'), filter=panel.getByLabel('筛选日志');
     const write=(line,fd=1)=>docker('exec',container,'sh','-c','echo "$1" > /proc/1/fd/"$2"','sh',line,String(fd));

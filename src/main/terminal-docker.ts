@@ -18,6 +18,14 @@ export class PaneDocker {
   readonly token=randomUUID();
   private context?:string;
   private names = new Map<string,string>();
+  private recentLogs:{id:string;revision:string;output:string}[]=[];
+  private selectedLog?:{id:string;revision:string;label:string;line:number;lines:string[]};
+  private trustedLogs=new Set<string>();
+  logEvidence(revision:string) {
+    const log=this.selectedLog;
+    if(!log || log.revision!==revision || !this.trustedLogs.has(log.id)) throw new Error('请先信任选中的容器日志。');
+    return log;
+  }
   constructor(private remote:SshConnection|undefined,private directory:string|undefined) {
     if (directory!==undefined && (!path.isAbsolute(directory) || directory.includes('\0'))) throw new Error('工作目录无效。');
   }
@@ -59,7 +67,27 @@ export class PaneDocker {
   async request(input:DockerRequest):Promise<DockerView|null> {
     const req=dockerRequestSchema.parse(input);
     switch(req.kind) {
-      case 'logs': return {kind:'logs',output:await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true})};
+      case 'logs': {
+        const output=await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true});
+        const revision=randomUUID();
+        // A final poll can finish while the user selects a line in the preceding frame.
+        this.recentLogs=[...this.recentLogs.slice(-1),{id:req.id,revision,output}];
+        return {kind:'logs',output,revision};
+      }
+      case 'selectLog': {
+        const log=this.recentLogs.find(log=>log.id===req.id && log.revision===req.revision);
+        if(!log) throw new Error('日志已更新，请重新选择一行。');
+        const lines=log.output.replace(/\n$/,'').split('\n');
+        if(!log.output || req.line>lines.length) throw new Error('选中的日志行不存在。');
+        const label=containerLabel(this.remote?.label ?? '本机 Mac',this.context!,this.names.get(req.id) ?? req.id);
+        this.selectedLog={id:req.id,revision:req.revision,label,line:req.line,lines};
+        return {kind:'logSelection',label,trusted:this.trustedLogs.has(req.id)};
+      }
+      case 'trustLog': {
+        if(this.selectedLog?.revision!==req.revision) throw new Error('请重新选择要信任的容器日志。');
+        this.trustedLogs.add(this.selectedLog.id);
+        return {kind:'logSelection',label:this.selectedLog.label,trusted:true};
+      }
       case 'container': await this.run([req.action,req.id],{change:true}); return null;
       case 'image': await this.run(['image',req.action,req.ref],{change:true}); return null;
       case 'compose': await this.run([...this.compose(),req.action,...(req.action==='up'?['-d']:[]),...(req.service?[req.service]:[])],{change:true}); return null;

@@ -3,6 +3,8 @@ import type { DockerRequest,DockerTarget,DockerView,DockerSection } from '../../
 import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
+import type {ChatConversation} from '../chat/conversation';
+import {DockerLogChat,type DockerLogSelection} from './terminal-docker-log-chat';
 import './terminal-docker.css';
 
 const sections:Record<DockerSection,string>={containers:'容器',images:'镜像',usage:'资源',compose:'Compose'};
@@ -11,8 +13,10 @@ const message=(error:unknown)=>(error instanceof Error ? error.message : String(
   .replace(/^(?:Error: )?Error invoking remote method 'terminal:docker-[^']+': (?:Error: )?/, '');
 const client=()=>api.terminal!;
 
-function DockerLogs({pane,token,id,name,back}:{pane:string;token:string;id:string;name:string;back:()=>void}) {
-  const [output,setOutput]=useState<string>();
+function DockerLogs({pane,token,id,name,back,ask,resume}:{resume?:()=>void;ask:(s:DockerLogSelection)=>void;pane:string;token:string;id:string;name:string;back:()=>void}) {
+  const [frame,setFrame]=useState<Extract<DockerView,{kind:'logs'}>>();
+  const output=frame?.output;
+  const [selected,setSelected]=useState<number>();
   const [following,setFollowing]=useState(true),[filter,setFilter]=useState(''),[error,setError]=useState('');
   const scroll=useRef<HTMLPreElement>(null),atEnd=useRef(true);
   useEffect(()=>{
@@ -22,7 +26,7 @@ function DockerLogs({pane,token,id,name,back}:{pane:string;token:string;id:strin
       try {
         const result=await client().dockerRequest(pane,token,{kind:'logs',id});
         if(!active || result?.kind!=='logs') return;
-        setOutput(result.output);
+        setFrame(result);
         timer=setTimeout(read,2000);
       } catch(e) {
         if(active){setError(message(e));setFollowing(false);}
@@ -32,28 +36,49 @@ function DockerLogs({pane,token,id,name,back}:{pane:string;token:string;id:strin
     return ()=>{active=false;clearTimeout(timer);};
   },[pane,token,id,following]);
   const keyword=filter.trim().toLowerCase();
-  const visible=keyword ? output?.split('\n').filter(line=>line.toLowerCase().includes(keyword)).join('\n') : output;
+  const rows=output ? output.replace(/\n$/,'').split('\n').map((text,i)=>({text,line:i+1})).filter(row=>row.text.toLowerCase().includes(keyword)) : [];
+  function select(line:number) {setSelected(line);setFollowing(false);}
+  async function question() {
+    if(!frame || !selected) return;
+    try {
+      const result=await client().dockerRequest(pane,token,{kind:'selectLog',id,revision:frame.revision,line:selected});
+      if(result?.kind==='logSelection') ask({...result,id,line:selected,text:rows.find(row=>row.line===selected)!.text,revision:frame.revision});
+    } catch(e){setError(message(e));}
+  }
   useLayoutEffect(()=>{
     if(atEnd.current && scroll.current) scroll.current.scrollTop=scroll.current.scrollHeight;
-  },[visible]);
+  },[output,keyword]);
   return <>
     <div className="docker-detail-head docker-log-head">
       <button type="button" className="btn btn-secondary btn-icon btn-sm" onClick={back} aria-label="返回容器" title="返回容器"><Icon name="arrowLeft" size={14}/></button>
       <strong>{name}</strong><span>最近 300 行</span>
+      {resume && <button type="button" className="btn btn-ghost btn-sm" onClick={resume}>查看上次问答</button>}
+      <button type="button" title="选择日志行后提问" className="btn btn-secondary btn-sm docker-ask-log" disabled={!selected} onClick={()=>void question()}>问 Agent</button>
       <button type="button" className="btn btn-secondary btn-sm" disabled={following && output===undefined}
-        onClick={()=>{if(!following) atEnd.current=true;setError('');setFollowing(!following);}}>{following?'暂停更新':error?'重试':'继续更新'}</button>
+        onClick={()=>{if(!following) {atEnd.current=true;setSelected(undefined);}setError('');setFollowing(!following);}}>{following?'暂停更新':error?'重试':'继续更新'}</button>
     </div>
     <label className="docker-filter"><Icon name="search" size={14}/>
-      <input aria-label="筛选日志" placeholder="按关键词筛选日志…" value={filter} onChange={e=>{atEnd.current=true;setFilter(e.target.value);}}/></label>
+      <input aria-label="筛选日志" placeholder="按关键词筛选日志…" value={filter} onChange={e=>{atEnd.current=true;setFilter(e.target.value);setSelected(undefined);}}/></label>
     {error && <p className="docker-error" role="alert">{error}</p>}
     <pre ref={scroll} className="docker-log" tabIndex={0} aria-label="容器日志" onScroll={e=>{
       const el=e.currentTarget;atEnd.current=el.scrollHeight-el.clientHeight-el.scrollTop<4;
-    }}>{visible || (output===undefined ? (error?'': '正在读取…') : keyword && output ? '没有匹配的日志' : '还没有日志')}</pre>
+    }} onKeyDown={event=>{
+      if(!rows.length || !['ArrowDown','ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      const index=rows.findIndex(row=>row.line===selected);
+      const row=rows[Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))]!;
+      select(row.line);
+      scroll.current?.querySelector('[data-line="'+row.line+'"]')?.scrollIntoView({block:'nearest'});
+    }}>{rows.length ? rows.map(({text,line},i)=><span key={line}><span data-line={line} data-selected={line===selected}
+      onClick={()=>{if(!window.getSelection()?.toString()) select(line);}}>{text || ' '}</span>{i<rows.length-1?'\n':''}</span>)
+      : output===undefined ? (error?'':'正在读取…') : keyword && output ? '没有匹配的日志' : '还没有日志'}</pre>
   </>;
 }
 
 type Action={label:string;subject:string;request:DockerRequest};
 export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
+  const [logChat,setLogChat]=useState<{selection:DockerLogSelection;conversation:ChatConversation}>();
+  const [chatOpen,setChatOpen]=useState(false);
   const [target,setTarget]=useState<DockerTarget>();
   const [section,setSection]=useState<DockerSection>('containers');
   const [detail,setDetail]=useState<{id:string;name:string}>();
@@ -94,6 +119,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
   }
   const showLogs=(id:string,name:string)=>{setDetail({id,name});setView(null);setError('');};
   const small=(label:string,run:()=>void,disabled=false)=><button type="button" className="btn btn-secondary btn-sm" disabled={disabled||busy} onClick={run}>{label}</button>;
+  if(chatOpen && logChat && target) return <DockerLogChat pane={pane} token={target.token} {...logChat} close={()=>setChatOpen(false)}/>;
   return <Dialog wide title="容器工作区" closeLabel="关闭" onClose={close}>
     <div className="docker-workspace">
       <header className="docker-environment"><Icon name="server" size={16}/><strong>{host}</strong>
@@ -101,7 +127,8 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
         {!detail && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} back={()=>setDetail(undefined)}/>
+      {detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
+        resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>
         : <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
           disabled={busy} onClick={()=>navigate(s)}>{sections[s]}</button>)}</nav>}
       {!detail && (section==='containers'||section==='images') && target && <div className="docker-filter"><Icon name="search" size={14}/>

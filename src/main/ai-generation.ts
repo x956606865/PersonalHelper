@@ -3,7 +3,7 @@ import { stream as completions } from '@earendil-works/pi-ai/api/openai-completi
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { z } from 'zod';
 import type { Message, Model, Tool } from '@earendil-works/pi-ai';
-import type { AiTurn, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
+import type { AiTurn, LogCitation, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
 import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
 import { commandOutputTools } from './ai-command-output';
@@ -35,7 +35,7 @@ const clarificationSchema = z.object({question:z.string().trim().min(1),options:
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[]} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-remote-shell').RemoteShell) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[];dockerLog?:{label:string;line:number}} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-remote-shell').RemoteShell) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -67,17 +67,30 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const onPayload = effort ? (payload: unknown) => ({ ...(payload as Record<string, unknown>),
     ...(chat ? { reasoning: { effort } } : { reasoning_effort: effort }),
   }) : undefined;
-  const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.toolDirectory ? undefined : 512, cacheRetention: 'none' as const };
+  const options = { onPayload, fetch, apiKey: key || 'unused', signal, maxRetries: 0, maxTokens: prompt.toolDirectory || prompt.dockerLog ? undefined : 512, cacheRetention: 'none' as const };
   const accessed = new Set<string>();
   const searches: WebSearchRecord[] = [];
   const blockReads:string[] = [];
   const repairLog: OperationStep[] = [];
-  const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:session && [...session.outputs.citations.values()]});
+  const observed=new Set<number>();
+  const snapshot=prompt.dockerLog;
+  if(snapshot) observed.add(snapshot.line);
+  let logAnswer='';
+  function logCitations():LogCitation[] {
+    const lines=prompt.blockLines!;
+    const cited=new Set([...logAnswer.matchAll(/\]\(#log-L(\d+)\)/g)].map(match=>Number(match[1])));
+    if(![...cited].some(n=>observed.has(n))) cited.add(snapshot!.line);
+    return [...cited].filter(n=>observed.has(n)).map(line=>{
+      const start=Math.max(1,line-2);
+      return {command:snapshot!.label,runId:0,line,snapshot:{start,lines:lines.slice(start-1,line+2)}};
+    });
+  }
+  const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:snapshot ? logCitations() : session && [...session.outputs.citations.values()]});
   const approvalTools = session ? [...(!remote || session.general ? [runCommandTool] : []), ...repairTools.filter(tool=>session.originalCommand!==undefined || (session.general && tool.name==='edit_lines'))] : [];
   const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
     ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
-  const baseTools = prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...(session?.historyReaders?[historyTool,systemLogTool]:[]), ...(session?.historyReaders?.state?[serviceStateTool]:[]), ...(session?.hostReadings?[observeHostTool]:[]), ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = snapshot ? blockOutputTools : prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...(session?.historyReaders?[historyTool,systemLogTool]:[]), ...(session?.historyReaders?.state?[serviceStateTool]:[]), ...(session?.hostReadings?[observeHostTool]:[]), ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -101,6 +114,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
       if (event.type === 'done') finished = event.message;
       if (event.type === 'text_delta' && event.delta) {
         hasText = true;
+        if(snapshot) logAnswer+=event.delta;
         if (reviewRemoteStep) pendingText += event.delta;
         else onText(event.delta);
       }
@@ -115,7 +129,19 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
       if (pendingText) onText(pendingText);
       return evidence();
     }
-    if (!prompt.toolDirectory || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
+    if ((!prompt.toolDirectory && !snapshot) || !finished || finished.stopReason !== 'toolUse') throw new Error('模型返回了不完整或未启用的工具调用。');
+    if(snapshot) {
+      messages.push(finished);
+      for(const call of requests) {
+        if(blockOutputTools.some(tool=>tool.name===call.name)) {
+          messages.push(runBlockOutputTool(prompt.blockLines!,call,blockReads,line=>observed.add(line)));
+        } else {
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,content:[{type:'text',text:'只能查询选中的日志快照。'}]});
+        }
+      }
+      continue;
+    }
+    if(!prompt.toolDirectory) throw new Error('当前请求没有关联工作目录。');
     const question = requests.find(call => call.name === askUserTool.name);
     if (question) {
       const clarification = clarificationSchema.safeParse(question.arguments);

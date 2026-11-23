@@ -4,15 +4,15 @@ import { Icon } from '../components/icon';
 import { api } from '../lib/bridge';
 import type { ChatTurn } from './conversation';
 
-export function LogReference({citation,scope}:{citation:LogCitation;scope:NonNullable<ChatTurn['logScope']>}) {
+export function LogReference({citation,scope}:{citation:LogCitation;scope?:ChatTurn['logScope']}) {
   const [open,setOpen] = useState(false);
-  const [context,setContext] = useState<LogContext>();
+  const [context,setContext] = useState<LogContext | undefined>(citation.snapshot);
   const [error,setError] = useState('');
   const id = useId();
   const {runId,line,command,source} = citation;
   async function toggle() {
     setOpen(!open);
-    if (open || context) return;
+    if (open || context || !scope) return;
     setError('');
     try {
       const reply = await api.ai.request({kind:'readLogCitation',...scope,runId,line});
@@ -32,10 +32,10 @@ export function LogReference({citation,scope}:{citation:LogCitation;scope:NonNul
       </span>}</span>;
   }
   return <span className="chat-log-ref">
-    <button type="button" aria-expanded={open} aria-controls={id} title={command + ' · 运行 #' + runId}
+    <button type="button" aria-expanded={open} aria-controls={id} title={citation.snapshot ? command : command + ' · 运行 #' + runId}
       onClick={() => void toggle()}><Icon name="terminal" size={14}/>日志第 {line} 行<Icon name={open ? 'chevronUp' : 'chevronDown'} size={12}/></button>
     {open && <span id={id} role="region" aria-label="日志原文" className="chat-log-panel">
-      <span className="chat-log-heading"><strong>{command}</strong><span>运行 #{runId}</span></span>
+      <span className="chat-log-heading"><strong>{command}</strong><span>{citation.snapshot ? '容器日志快照' : '运行 #'+runId}</span></span>
       {source && <span className="chat-log-source">源码　<code>{source.file}</code> · 第 {source.line} 行{source.column !== undefined && <>，第 {source.column} 列</>}</span>}
       {context ? <span className="chat-log-lines">{context.lines.map((text,i) => {
         const n = context.start+i;

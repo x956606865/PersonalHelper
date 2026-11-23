@@ -41,13 +41,13 @@ function addMissingReferences(text:string,references:Map<string,LogCitation>) {
 export function ChatMessage({text, complete, renderCodeBlock, citations, logScope}: {
   text:string; complete:boolean; renderCodeBlock?:RenderCodeBlock; citations?:ChatTurn['citations']; logScope?:ChatTurn['logScope'];
 }) {
-  const references = useMemo(() => new Map(citations?.map(c => [c.event?'#event-'+(-c.runId):'#run-' + c.runId + '-L' + c.line,c])),[citations]);
+  const references = useMemo(() => new Map(citations?.map(c => [c.snapshot?'#log-L'+c.line:c.event?'#event-'+(-c.runId):'#run-' + c.runId + '-L' + c.line,c])),[citations]);
   const markdown = useMemo(() => complete && logScope ? addMissingReferences(text,references) : text,[complete,logScope,text,references]);
   const renderers = useMemo<Components>(() => !complete ? components : {
     ...components,
     a: ({href,children}) => {
       const citation = href && references.get(href);
-      return citation && logScope ? <LogReference citation={citation} scope={logScope}/> : <span>{children}</span>;
+      return citation && (logScope || citation.snapshot) ? <LogReference citation={citation} scope={logScope}/> : <span>{children}</span>;
     },
     pre: ({node, children}) => {
       const code = node?.children[0];
@@ -83,6 +83,7 @@ export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCode
   return <section className="chat-turn">
     <p className="chat-user">{turn.question}</p>
     {turn.answer && <ChatMessage text={turn.answer} complete={turn.complete} citations={turn.citations} logScope={turn.logScope} renderCodeBlock={renderCodeBlock}/>}
+    {turn.citations?.filter(c=>c.snapshot && !turn.answer.includes('](#log-L'+c.line+')')).map(c=><LogReference key={c.line} citation={c}/>)}
     {turn.logScope && !!otherEvents?.length && <details><summary>已查阅的运行记录（{otherEvents.length}）</summary>
       {otherEvents.map(c=><LogReference key={c.runId} citation={c} scope={turn.logScope!}/>)}</details>}
     {!!turn.blockReads?.length && <details><summary>已查阅的命令输出（{turn.blockReads.length}）</summary>

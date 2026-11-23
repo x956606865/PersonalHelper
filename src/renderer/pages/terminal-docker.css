@@ -37,3 +37,8 @@
 .docker-log-head strong {overflow-wrap:anywhere;min-width:0;}
 .docker-log-head button:last-child {margin-left:auto;}
 .docker-log {font:12px/1.55 monospace;margin:0;overflow:auto;min-height:5em;max-height:50vh;scrollbar-gutter:stable;}
+.docker-log-head .docker-ask-log {margin-left:auto;}
+.docker-log-head .docker-ask-log+button {margin-left:0;}
+.docker-log [data-line] {cursor:text;}
+.docker-log [data-line]:hover {background:#36363f;}
+.docker-log [data-selected=true] {background:#504156;}

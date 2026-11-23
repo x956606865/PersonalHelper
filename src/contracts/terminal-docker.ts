@@ -12,11 +12,14 @@ export type DockerView =
   | {kind:'usage'; stats:{name:string; cpu:string; memory:string; network:string}[]; disk:{type:string; size:string; reclaimable:string}[]}
   | {kind:'composeMissing'}
   | {kind:'compose'; project:string; services:{name:string; status:string}[]}
-  | {kind:'logs'; output:string};
+  | {kind:'logs'; output:string; revision:string}
+  | {kind:'logSelection'; label:string; trusted:boolean};
 const image = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/);
 const service = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 export const dockerRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('read'),section:z.enum(['containers','images','usage','compose'])}),
+  z.object({kind:z.literal('selectLog'),id:dockerContainerIdSchema,revision:z.uuid(),line:z.number().int().positive()}),
+  z.object({kind:z.literal('trustLog'),revision:z.uuid()}),
   z.object({kind:z.literal('logs'),id:dockerContainerIdSchema}),
   z.object({kind:z.literal('container'),action:z.enum(['start','restart','stop','rm']),id:dockerContainerIdSchema}),
   z.object({kind:z.literal('image'),action:z.enum(['pull','rm']),ref:image}),

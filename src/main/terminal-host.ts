@@ -212,6 +212,9 @@ export class TerminalHost {
     if (!docker || docker.token!==token) throw new Error('容器工作区已关闭，请重新打开。');
     return docker;
   }
+  dockerLogEvidence(owner:number,pane:string,token:string,revision:string) {
+    return this.dockerTarget(owner,pane,token).logEvidence(revision);
+  }
   dockerRequest(owner:number,pane:string,token:string,request:DockerRequest) {
     return this.dockerTarget(owner,pane,token).request(request);
   }

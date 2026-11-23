@@ -1036,3 +1036,11 @@ SSH 路径用真实 SSH 连接和远端 Docker CLI 替身验证。前台 Shell �
 打包版在真实 Docker 容器内分别写入 INFO 和 ERROR 日志。输入 `error` 后只显示错误行，暂停期间新增的错误未改变画面，恢复后两条错误各显示一次。清空筛选后重新看到 INFO，关闭面板后原窗格草稿保留。另用真实 SSH 和远端 Docker CLI 替身核对了调用次数，暂停和返回列表后均未再读取日志。[打包版截图](assets/macos-terminal/container-logs/follow.png)
 
 复测入口为 `node scripts/terminal-docker-smoke.mjs --follow-logs` 和 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --container-workspace`。
+
+### 从容器日志行问 Agent
+
+在容器日志里点击一行，或聚焦日志后用上下方向键选择，更新会暂停。点「问 Agent」可提问和追问。筛选后的行保留它在原始快照中的行号。首次发送前按容器确认信任，范围为本次打开的工作区、主机、Docker context 和容器 ID。模型收到选中行后，可按需搜索或按行读取同一快照。容器退出后仍可使用。返回实时日志后，可通过「查看上次问答」重开当前工作区最近一次对该容器发起的问答；开始新的日志问答会替换上一次。
+
+打包版使用两个真实 Docker 容器和隔离的模型测试服务。两个容器都打印 `startup failed`，一个在前一行记录 8080 地址占用，另一个缺少 `/etc/api.yaml` 并以 1 退出。分别核对了信任取消后生成请求为零、首次请求只带选中行、按行查询返回对应容器的原因，以及另一容器的错误没有进入请求。又向第一个容器追加 310 行，返回实时日志确认原文已移出最近 300 行，重新打开上次回答，引用仍高亮原来的端口错误，且没有新增模型请求。关闭面板后原窗格草稿保留。
+
+复测入口为 `node scripts/terminal-docker-smoke.mjs --ask-logs`。原有日志跟踪、暂停、筛选和 SSH 容器工作区回归通过。[在日志行提问](assets/macos-terminal/container-log-agent/selection.png) · [查看诊断引用](assets/macos-terminal/container-log-agent/citation.png)
