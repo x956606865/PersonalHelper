@@ -8,12 +8,20 @@ export const databaseProfile=z.object({
 });
 export type DatabaseProfile=z.infer<typeof databaseProfile>;
 const secret=z.string().max(8192).optional();
+const filterValue=z.string().max(65536).refine(value=>!value.includes('\0'));
+const tableFilter=z.discriminatedUnion('op',[
+  z.object({column:text,op:z.enum(['equals','contains']),value:filterValue}),
+  z.object({column:text,op:z.literal('isNull')}),
+]);
+const tableSort=z.object({column:text,direction:z.enum(['asc','desc'])});
+export type TableFilter=z.infer<typeof tableFilter>;
+export type TableSort=z.infer<typeof tableSort>;
 export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('list')}),
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
   z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
   z.object({kind:z.literal('close'),session:z.uuid()}),
-  z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000)}),
+  z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
 export const dbPageSize=50;

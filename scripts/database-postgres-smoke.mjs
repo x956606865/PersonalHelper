@@ -7,7 +7,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {_electron} from 'playwright-core';
 
 const root=await mkdtemp('/private/tmp/rei-db-'),profile=path.join(root,'profile');
-const shots=path.resolve('docs/plans/assets/database-postgres');
+const filterSort=process.argv.includes('--filter-sort');
+const shots=filterSort ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -63,6 +64,14 @@ try{
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
+  if(filterSort){
+    docker('exec',remote,'psql','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1','-c',`create table ops.job_runs (
+      id integer primary key,status text not null,checked_at timestamp not null,note text);
+      insert into ops.job_runs select i, case when i in (79,164) then 'failed' else 'passed' end,
+      timestamp '2026-11-24 09:00' + ((i-1)/10)*interval '1 minute',
+      case when i=121 then null when i=122 then '' when i<=100 then 'worker_%' else 'worker' end
+      from generate_series(1,200) i; grant select on ops.job_runs to browser;`);
+  }
   assert.equal(docker('port',remote),'');
   const jump=container('jump',['--network',network,'-p','127.0.0.1::22','reipanel-ssh-smoke:local','sh','-ec',
     'ssh-keygen -A && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=local -o PermitOpen=db-internal:5432']);
@@ -86,6 +95,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(filterSort)await (await import('./database-table-filters.mjs')).verifyTableFilters(page);
   const files=await readdir(path.join(profile,'database-connections'));assert.equal(files.length,2);
   for(const file of files)assert.ok(!(await readFile(path.join(profile,'database-connections',file),'utf8')).includes(password));
   await app.close();app=undefined;await launch();

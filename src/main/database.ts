@@ -123,12 +123,30 @@ export class DatabaseHost {
       and a.attnum=any((i.indkey::smallint[])[0:i.indnkeyatts-1])) as primary
       from pg_attribute a join pg_class c on c.oid=a.attrelid join pg_namespace n on n.oid=c.relnamespace
       where n.nspname=$1 and c.relname=$2 and c.relkind in ('r','p') and a.attnum>0 and not a.attisdropped order by a.attnum`,[req.schema,req.table]);
-    const names=columns.rows.map(col=>escapeIdentifier(col.name));
-    const keys=columns.rows.filter(c=>c.primary).map(c=>'r.'+escapeIdentifier(c.name));
-    const order=keys.length?keys.join(','):'r.tableoid,r.ctid';
+    function columnRef(name:string) {
+      const column=columns.rows.find(col=>col.name===name);
+      if(!column)throw new Error('该列已不存在，请刷新表。');
+      const ref='r.'+escapeIdentifier(name);
+      // JSON and XML have a text representation but no native ordering/equality operators.
+      return {ref,comparable:/^(json|xml)(\[\])?$/.test(column.type) ? ref+'::text' : ref};
+    }
+    const values:(string|number)[]=[dbPageSize+1,req.page*dbPageSize];
+    let where='';
+    if(req.filter){
+      const {ref,comparable}=columnRef(req.filter.column);
+      if(req.filter.op==='isNull')where=' where '+ref+' is null';
+      else {
+        values.push(req.filter.value);
+        where=req.filter.op==='equals' ? ' where '+comparable+' = $3' : ' where strpos('+ref+'::text,$3) > 0';
+      }
+    }
+    const order=columns.rows.filter(c=>c.primary).map(c=>'r.'+escapeIdentifier(c.name));
+    if(!order.length)order.push('r.tableoid','r.ctid');
+    if(req.sort)order.unshift(columnRef(req.sort.column).comparable+' '+req.sort.direction+' nulls last');
+    const names=columns.rows.map(c=>'left(r.'+escapeIdentifier(c.name)+'::text,4097)');
     const table=escapeIdentifier(req.schema)+'.'+escapeIdentifier(req.table);
-    const data=await s.client.query<(string|null)[]>({rowMode:'array',text:'select '+names.map(n=>'left('+n+'::text,4097)').join(',')+
-      ' from '+table+' as r order by '+order+' limit $1 offset $2',values:[dbPageSize+1,req.page*dbPageSize]});
+    const data=await s.client.query<(string|null)[]>({rowMode:'array',text:'select '+names.join(',')+
+      ' from '+table+' as r'+where+' order by '+order.join(',')+' limit $1 offset $2',values});
     return {kind:'data',columns:columns.rows,rows:data.rows.slice(0,dbPageSize),more:data.rows.length>dbPageSize};
   }
 }

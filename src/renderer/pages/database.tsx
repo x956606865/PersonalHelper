@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {databaseProfile,dbPageSize,type DatabaseProfile,type DbReply} from '../../contracts/database';
+import {databaseProfile,dbPageSize,type DatabaseProfile,type DbReply,type TableFilter,type TableSort} from '../../contracts/database';
 import {sshLabel} from '../../contracts/ssh';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
@@ -52,27 +52,67 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
   </Dialog>;
 }
 
+const filterLabels={equals:'等于',contains:'包含',isNull:'为空'};
+interface TableQuery {page:number;filter?:TableFilter;sort?:TableSort}
+
 function TableBrowser({session,schema,name}:{session:string;schema:string;name:string}) {
-  const [page,setPage]=useState(0),[tab,setTab]=useState<'rows'|'columns'>('rows'),[refresh,setRefresh]=useState(0);
-  const [loaded,setLoaded]=useState<{page:number;data:Data}>(),[error,setError]=useState('');
-  const data=loaded?.page===page ? loaded.data : undefined;
-  useEffect(()=>{let live=true;setLoaded(undefined);setError('');
-    db!.request({kind:'table',session,schema,table:name,page}).then(r=>{if(live && r.kind==='data')setLoaded({page,data:r});},e=>{if(live)setError(message(e));});
+  const [query,setQuery]=useState<TableQuery>({page:0}),[tab,setTab]=useState<'rows'|'columns'>('rows');
+  const [loaded,setLoaded]=useState<{query:TableQuery;data:Data}>(),[error,setError]=useState('');
+  const [editing,setEditing]=useState(false),[column,setColumn]=useState(''),[op,setOp]=useState<TableFilter['op']>('equals'),[value,setValue]=useState('');
+  const {page,filter,sort}=query;
+  const data=loaded?.query===query ? loaded.data : undefined;
+  const columns=loaded?.data.columns ?? [];
+  useEffect(()=>{
+    let live=true;setError('');
+    db!.request({kind:'table',session,schema,table:name,...query}).then(r=>{
+      if(live && r.kind==='data')setLoaded({query,data:r});
+    },e=>{if(live)setError(message(e));});
     return ()=>{live=false;};
-  },[session,schema,name,page,refresh]);
+  },[session,schema,name,query]);
+  function editFilter(){
+    setColumn(filter?.column ?? columns[0]?.name ?? '');
+    setOp(filter?.op ?? 'equals');setValue(filter && filter.op!=='isNull'?filter.value:'');setEditing(true);
+  }
+  function applyFilter(next?:TableFilter){
+    setEditing(false);setQuery({...query,page:0,filter:next});
+  }
+  function sortBy(column:string){
+    const direction=sort?.column===column && sort.direction==='asc'?'desc':'asc';
+    setQuery({...query,page:0,sort:{column,direction}});
+  }
   return <section className="db-result" aria-label="表浏览">
     <header><div><span className="db-schema-name">{schema}</span><h2>{name}</h2></div>
-      <button className="btn btn-ghost btn-icon" aria-label="刷新表" onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={16}/></button></header>
-    <div className="db-tabs">{(['rows','columns'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='rows'?'数据':'列结构'}</button>)}</div>
-    {error ? <Notice tone="error">{error}</Notice> : !data ? <p role="status">正在读取…</p> : tab==='columns' ?
+      <button className="btn btn-ghost btn-icon" aria-label="刷新表" onClick={()=>setQuery({...query})}><Icon name="refresh" size={16}/></button></header>
+    <div className="db-tabs">{(['rows','columns'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='rows'?'数据':'列结构'}</button>)}
+      {tab==='rows' && !filter && <button className="db-filter-toggle" aria-expanded={editing} disabled={!columns.length}
+        onClick={()=>editing?setEditing(false):editFilter()}><Icon name="filter" size={14}/>筛选</button>}</div>
+    {tab==='rows' && filter && <div className="db-active-filter"><button type="button" onClick={editFilter}><Icon name="filter" size={14}/>
+      {filter.column} {filterLabels[filter.op]}{filter.op!=='isNull' && ' '+JSON.stringify(filter.value)}</button>
+      <button aria-label="清除筛选" title="清除筛选" onClick={()=>applyFilter()}><Icon name="x" size={14}/></button></div>}
+    {tab==='rows' && editing && <form className="db-filter-form" aria-label="按列筛选" onSubmit={e=>{
+      e.preventDefault();applyFilter(op==='isNull'?{op,column}:{op,column,value});
+    }}>
+      <select className="input" aria-label="筛选列" value={column} onChange={e=>setColumn(e.target.value)}>
+        {columns.map(c=><option key={c.name}>{c.name}</option>)}</select>
+      <select className="input" aria-label="筛选方式" value={op} onChange={e=>setOp(e.target.value as TableFilter['op'])}>
+        {Object.entries(filterLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>
+      {op!=='isNull' && <input className="input" aria-label="筛选值" placeholder="筛选值" value={value} maxLength={65536} onChange={e=>setValue(e.target.value)}/>}
+      <button className="btn btn-primary btn-sm" disabled={!column}>应用</button>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setEditing(false)}>取消</button>
+    </form>}
+    {tab==='columns' && columns.length>0 ?
       <div className="db-scroll"><table aria-label="列结构"><thead><tr>{['列名','类型','允许空值','主键'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{data.columns.map(c=><tr key={c.name}><td>{c.name}</td><td>{c.type}</td><td>{c.nullable?'是':'否'}</td><td>{c.primary?'是':'—'}</td></tr>)}</tbody></table></div> :
-      <><div className="db-scroll"><table aria-label="数据预览"><thead><tr>{data.columns.map(c=><th key={c.name}>{c.name}</th>)}</tr></thead>
-        <tbody>{data.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} title={v??'NULL'}>{v===null?<em>NULL</em>:v.length>4096?v.slice(0,4096)+'…':v}</td>)}</tr>)}</tbody></table>
-        {!data.rows.length && <p>本页没有数据。</p>}</div>
-      <footer><span>{data.rows.length?'第 '+(page*dbPageSize+1)+'–'+(page*dbPageSize+data.rows.length)+' 行':'0 行'}</span>
-        <button className="btn btn-secondary btn-sm" disabled={!page} onClick={()=>setPage(n=>n-1)}>上一页</button>
-        <button className="btn btn-secondary btn-sm" disabled={!data.more} onClick={()=>setPage(n=>n+1)}>下一页</button></footer></>}
+        <tbody>{columns.map(c=><tr key={c.name}><td>{c.name}</td><td>{c.type}</td><td>{c.nullable?'是':'否'}</td><td>{c.primary?'是':'—'}</td></tr>)}</tbody></table></div> :
+      <><div className="db-scroll"><table aria-label="数据预览"><thead><tr>{columns.map(c=>{
+        const active=sort?.column===c.name;
+        return <th scope="col" key={c.name} aria-sort={active?(sort.direction==='asc'?'ascending':'descending'):'none'}>
+          <button onClick={()=>sortBy(c.name)} aria-label={'按 '+c.name+' 排序'}>{c.name}<span aria-hidden="true">{active?(sort.direction==='asc'?'↑':'↓'):'↕'}</span></button></th>;
+      })}</tr></thead><tbody>{data?.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} title={v??'NULL'}>{v===null?<em>NULL</em>:v.length>4096?v.slice(0,4096)+'…':v}</td>)}</tr>)}</tbody></table>
+        {error ? <Notice tone="error">{error}</Notice> : !data ? <p role="status">正在读取…</p> :
+          !data.rows.length && <p>{filter?'没有符合条件的记录。':'本页没有数据。'}</p>}</div>
+      <footer><span>{data && (data.rows.length?'第 '+(page*dbPageSize+1)+'–'+(page*dbPageSize+data.rows.length)+' 行':'0 行')}</span>
+        <button className="btn btn-secondary btn-sm" disabled={!page || !data} onClick={()=>setQuery({...query,page:page-1})}>上一页</button>
+        <button className="btn btn-secondary btn-sm" disabled={!data?.more} onClick={()=>setQuery({...query,page:page+1})}>下一页</button></footer></>}
   </section>;
 }
 

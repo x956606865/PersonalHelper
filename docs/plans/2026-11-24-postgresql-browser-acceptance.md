@@ -29,3 +29,19 @@ npm run typecheck
 npm run package
 node scripts/database-postgres-smoke.mjs
 ```
+
+## 表数据筛选和排序
+
+在「数据」页点击「筛选」，选择列和条件后按「应用」。点击条件可以编辑，点旁边的 × 清除。首次点击列头按升序排列，再点同一列改为降序。修改筛选或排序会回到第一页，清除筛选会保留排序。翻页继续沿用当前条件。
+
+打包版通过 SSH 浏览 Docker PostgreSQL 17 的 `ops.job_runs`。表中有 200 条记录，每页 50 条。按默认主键顺序，第 79 和 164 条为 failed，首页 50 条均为 passed。
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 筛选 status 等于 failed | 仅返回 ID 79 和 164，下一页不可用。 |
+| 点击 checked_at 列头两次 | 升序从 79 开始。降序时 ID 164（09:16）在 ID 79（09:07）之前。 |
+| 清除筛选并翻完四页 | 保留时间降序，逐页核对全部 200 个 ID，未重复或遗漏。 |
+| 从末页筛选 note 包含 `_%` | 回到第一页。按字面匹配 100 条，往返两页后条件和排序仍然有效。 |
+| 分别筛选 note 为空、等于空字符串 | 前者仅命中 ID 121 的 SQL NULL，后者仅命中 ID 122 的空字符串。 |
+
+复测入口为 `node scripts/database-postgres-smoke.mjs --filter-sort`，使用前述打包版和 Docker 镜像。[筛选后按时间倒序的打包版截图](assets/database-postgres/filters/failed-by-time.png)
