@@ -1,3 +1,4 @@
+import {historyLimit,matchHistory,type HistoryQuery,type HistoryRow} from '../contracts/runtime-history';
 import type { LogCitation, LogContext } from '../contracts/ai';
 import { diagnosticLocations } from '../contracts/diagnostic-locations';
 import Database from 'better-sqlite3';
@@ -12,9 +13,9 @@ export class CommandOutputStore {
     if (!this.db) {
       this.db = new Database('');
       this.db.exec(`
-        CREATE TABLE runs (id INTEGER PRIMARY KEY, owner TEXT, cwd TEXT, command TEXT, status TEXT, lines INTEGER DEFAULT 0);
+        CREATE TABLE runs (id INTEGER PRIMARY KEY, owner TEXT, cwd TEXT, command TEXT, host TEXT, status TEXT, lines INTEGER DEFAULT 0);
         CREATE INDEX runs_owner ON runs(owner,cwd,id);
-        CREATE TABLE output (run INTEGER, line INTEGER, text TEXT, PRIMARY KEY(run,line)) WITHOUT ROWID;
+        CREATE TABLE output (run INTEGER, line INTEGER, text TEXT, at INTEGER, PRIMARY KEY(run,line)) WITHOUT ROWID;
       `);
     }
     return new CommandOutputs(this.db,owner,cwd);
@@ -71,18 +72,25 @@ export class CommandOutputs {
       from:start => rows.iterate(id,start+1,length) as Iterable<string>};
   }
 
-  start(command:string) {
-    const id = Number(this.db.prepare('INSERT INTO runs(owner,cwd,command) VALUES (?,?,?)').run(this.owner,this.cwd,command).lastInsertRowid);
-    const insert = this.db.prepare('INSERT INTO output VALUES (?,?,?)');
+  history(q:HistoryQuery,host:string):HistoryRow[] {
+    const hits=this.db.prepare(`SELECT r.id, r.command, o.line, o.text, o.at FROM runs r JOIN output o ON o.run=r.id
+      WHERE r.owner=? AND r.cwd=? AND r.host=? AND o.at BETWEEN ? AND ? AND (instr(lower(o.text),lower(?)) OR instr(lower(r.command),lower(?)))
+      ORDER BY o.at DESC,r.id DESC,o.line DESC LIMIT ?`).all(this.owner,this.cwd,host,q.from,q.to,q.keyword,q.keyword,historyLimit+1) as {id:number;command:string;line:number;text:string;at:number}[];
+    return hits.flatMap(r=>matchHistory({source:'agent',run:String(r.id),title:r.command,line:r.line,text:r.text,at:r.at},q)??[]);
+  }
+  start(command:string,host='mac') {
+    const id = Number(this.db.prepare('INSERT INTO runs(owner,cwd,command,host) VALUES (?,?,?,?)').run(this.owner,this.cwd,command,host).lastInsertRowid);
+    const insert = this.db.prepare('INSERT INTO output VALUES (?,?,?,?)');
     let length = 0, pending = '';
     const append = this.db.transaction((chunk:string) => {
       const parts = chunk.split('\n');
       parts[0] = pending + parts[0];
       pending = parts.pop()!;
-      for (const line of parts) insert.run(id,++length,line.endsWith('\r') ? line.slice(0,-1) : line);
+      const at=Date.now();
+      for (const line of parts) insert.run(id,++length,line.endsWith('\r') ? line.slice(0,-1) : line,at);
     });
     return {append, finish:(status:string) => {
-      if (pending) insert.run(id,++length,pending);
+      if (pending) insert.run(id,++length,pending,Date.now());
       this.db.prepare('UPDATE runs SET status=?,lines=? WHERE id=?').run(status,length,id);
       return 'run_id=' + id + '\n' + blockPreview(this.lines(id,length),this.observe(id,command));
     }, discard:this.db.transaction(() => {

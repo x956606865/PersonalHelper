@@ -21,7 +21,8 @@ export class SshConnection {
   readonly label:string;
   readonly trusted = new Set<string>();
   private readonly dir:string;
-  private readonly integrationDir='/tmp/reipanel-zsh-'+randomUUID();
+  readonly historyId=randomUUID();
+  private readonly integrationDir='/tmp/reipanel-zsh-'+this.historyId;
   private readonly socket:string;
   private readonly options:string[];
   private passwordServer?:Server;

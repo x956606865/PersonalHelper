@@ -12,6 +12,7 @@ import { projectTools, remoteProjectTools, runProjectTool } from './ai-project-t
 import { developmentTool, inspectDevelopmentTools } from './ai-development-tools';
 import { detectAgentTools } from './terminal-agent-tools';
 import { installedUtilityTools, runUtilityTool } from './ai-utility-tools';
+import {historyTool,serviceStateTool,searchRuntimeHistory,systemLogCommand,systemLogTool} from './ai-runtime-history';
 import { observeHost, observeHostTool, observationSource } from './ai-host-observation';
 import { net } from 'electron';
 
@@ -76,7 +77,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
     ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
-  const baseTools = prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...(session?.hostReadings?[observeHostTool]:[]), ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
+  const baseTools = prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...(session?.historyReaders?[historyTool,systemLogTool]:[]), ...(session?.historyReaders?.state?[serviceStateTool]:[]), ...(session?.hostReadings?[observeHostTool]:[]), ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
   const projectContext = [...(prompt.projectContext ?? [])];
   while (true) {
     signal.throwIfAborted();
@@ -134,6 +135,28 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         continue;
       }
       const host=remote?.label ?? '本机 Mac';
+      if(session?.historyReaders && (call.name===historyTool.name || call.name===serviceStateTool.name && session.historyReaders.state)) {
+        try {
+          const historical=call.name===historyTool.name;
+          const {rows,...range}=historical
+            ? await searchRuntimeHistory(call.arguments,prompt.toolDirectory,session.historyReaders,session.outputs,signal,remote?.historyId)
+            : {rows:await session.historyReaders.state!(prompt.toolDirectory)};
+          signal.throwIfAborted();
+          const evidence=rows.map(row=>{
+            const id=session.outputs.citations.size+1;
+            const key='#event-'+id;
+            session.outputs.citations.set(key,{runId:-id,line:row.line,command:row.title,event:{...row,host}});
+            return {...row,at:new Date(row.at).toISOString(),reference:key};
+          });
+          const text=JSON.stringify({host,directory:prompt.toolDirectory,...range,records:evidence});
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:false,content:[{type:'text',text}]});
+          projectContext.push(text);
+        } catch(error) {
+          signal.throwIfAborted();
+          messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,content:[{type:'text',text:error instanceof Error?error.message:'运行记录不可用'}]});
+        }
+        continue;
+      }
       if (call.name===observeHostTool.name && session?.hostReadings) {
         try {
           const sample=await observeHost(session.hostReadings,call.arguments,host,signal);
@@ -188,10 +211,16 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         messages.push(await runWebSearch(search, call, signal, searches, projectContext));
         continue;
       }
-      if (session && approvalTools.some(tool => tool.name === call.name)) {
-        const result = await runApprovedTool(prompt.toolDirectory,session,call,signal,step => {
+      const systemLog=call.name===systemLogTool.name && session?.historyReaders;
+      if (session && (systemLog || approvalTools.some(tool => tool.name === call.name))) {
+        let query;
+        try { if(systemLog) query=systemLogCommand(call.arguments); }
+        catch { messages.push({role:'toolResult',toolName:call.name,toolCallId:call.id,timestamp:Date.now(),isError:true,content:[{type:'text',text:'请指定有效日志来源、进程或单元名称及时间范围。'}]});continue; }
+        const operation=query?{...call,name:'run_command',arguments:{command:query.command}}:call;
+        const result = await runApprovedTool(prompt.toolDirectory,session,operation,signal,step => {
           repairLog.push(step); session.report(step);
-        });
+        },query?.scope);
+        result.toolName=call.name;
         if (remote && session.declined === true) {
           for (const part of result.content) if (part.type === 'text') onText(part.text);
           return evidence();

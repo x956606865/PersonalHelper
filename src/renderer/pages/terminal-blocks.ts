@@ -1,3 +1,4 @@
+import {historyLimit,matchHistory,type HistoryQuery,type HistoryRow} from '../../contracts/runtime-history';
 import type { ChatConversation } from '../chat/conversation';
 import { longCommandMs } from '../../contracts/terminal';
 import type { IMarker, Terminal } from '@xterm/xterm';
@@ -62,6 +63,7 @@ function decodeFrame(base64: string) {
 }
 
 export interface CommandBlock {
+  endedAt?:number;
   id: number;
   command: string;
   cwd?: string;
@@ -144,6 +146,7 @@ export class CommandBlocks {
     if (!block) return;
     this.running = undefined;
     block.status = status;
+    block.endedAt=Date.now();
     if (elapsedMs >= longCommandMs) this.completed(block.id, elapsedMs, status);
     block.end = this.term.registerMarker();
     block.end?.onDispose(() => {
@@ -200,6 +203,23 @@ export class CommandBlocks {
       (_, i) => normalBuffer(this.term).lines.get(start + i));
     return rows.map((row, i) => row.translateToString(!rows[i + 1]?.isWrapped)
       + (i + 1 < rows.length && !rows[i + 1]!.isWrapped ? '\n' : '')).join('');
+  }
+  history(cwd:string,q:HistoryQuery) {
+    const rows:HistoryRow[]=[];
+    for(let i=this.items.length-1;i>=0 && rows.length<=historyLimit;i--) {
+      const block=this.items[i]!;
+      if(block.cwd!==cwd || !block.endedAt || block.endedAt<q.from || block.endedAt>q.to) continue;
+      const lines=this.output(block).split('\n');
+      const base={source:'block' as const,run:String(block.id),title:block.command,at:block.endedAt};
+      for(let j=lines.length-1;j>=0 && rows.length<=historyLimit;j--) {
+        if(!lines[j]) continue;
+        const row=matchHistory({...base,line:j+1,text:lines[j]!},q);
+        if(row) rows.push(row);
+      }
+      const status=matchHistory({...base,line:0,text:'退出 '+block.status},q);
+      if(status && rows.length<=historyLimit) rows.push(status);
+    }
+    return rows;
   }
   // Only rows above the live screen are immutable. Re-read the screen on each
   // update so partial writes, carriage returns and soft wraps stay accurate.

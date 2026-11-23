@@ -163,6 +163,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
     term.registerLinkProvider({ provideLinks(row, callback) {
       callback(diagnosticLinks(term, history, row, openDiagnostic));
     } });
+    const stopHistory=client.onReadHistory(id,(directory,q)=>history.history(directory,q));
     blocks.current = history;
     term.buffer.onBufferChange(buffer => setAlternate(buffer.type === 'alternate'));
     term.open(element);
@@ -281,6 +282,7 @@ export function TerminalPane({ openFiles, agentEntry, openAi, saveCommand, compl
       fitPane.current = undefined;
       finder.current = null;
       blocks.current = null;
+      stopHistory();
       history.dispose();
       term.dispose();
     };

@@ -947,7 +947,29 @@ if (!app.requestSingleInstanceLock()) {
         resources:() => { terminals!.paneProcessReader(owner.id,paneId,remote); return terminals!.performance(owner.id,remoteId,2); },
         processes:() => { terminals!.paneProcessReader(owner.id,paneId,remote); return terminals!.processes(owner.id,remoteId,2); },
       } : undefined;
-      const paneTools = paneId && readPane ? {readPane, hostReadings, readJobs: async (signal:AbortSignal) => {
+      const historyReaders:import('./ai-runtime-history').RuntimeReaders|undefined=paneId && readPane ? {
+        blocks:async(cwd,q,signal)=>{
+          terminals!.paneProcessReader(owner.id,paneId,remote);
+          const deadline=AbortSignal.any([signal,AbortSignal.timeout(8000)]);
+          deadline.throwIfAborted();
+          const {port1,port2}=new MessageChannelMain();
+          try {
+            return await new Promise((resolve,reject)=>{
+              const abort=()=>reject(deadline.reason);
+              deadline.addEventListener('abort',abort,{once:true});
+              port1.once('close',()=>{deadline.removeEventListener('abort',abort);reject(new Error('窗格已关闭'));});
+              port1.once('message',({data})=>Array.isArray(data)?resolve(data):reject(new Error('窗格记录不可用')));
+              port1.start();
+              sender.postMessage('terminal:read-history',[paneId,cwd,q],[port2]);
+            });
+          } finally { port1.close(); }
+        },
+        ...(!remote && servicesHost ? {
+          services:(cwd:string,q:import('../contracts/runtime-history').HistoryQuery)=>servicesHost!.logHistory(cwd,q),
+          state:(cwd:string)=>servicesHost!.observeServices(cwd),
+        } : {}),
+      } : undefined;
+      const paneTools = paneId && readPane ? {readPane, hostReadings, historyReaders, readJobs: async (signal:AbortSignal) => {
         // Recheck the owning pane/SSH connection before querying the interactive shell.
         terminals!.paneProcessReader(owner.id,paneId,remote);
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);

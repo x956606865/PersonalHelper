@@ -156,7 +156,7 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <div className="ai-source-directory"><Icon name="folder" size={14}/><code title="运行目录">{target.remoteLabel && target.remoteLabel+' · '}{directory?.cwd ?? cwd}</code></div>
       </div>
       {directory?.trusted && rules}
-      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : general ? '可以询问当前窗格、起草命令或交办任务。运行命令和修改文件前会请你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
+      {!replying && <><p>{repairing ? 'Agent 会读取项目文件定位原因。修改源码前会展示差异，运行命令前会请你确认。' : general ? 'Agent 可查当前目录的窗格历史、对话命令输出和工作台服务记录。运行命令和修改文件前会请你确认。' : 'AI 可搜索和读取此目录中的项目文件，并将查阅的内容发给所选服务。'}</p>{controls}{field}</>}
       {turns.map((turn, i) => <TerminalAnswer key={i} turn={turn} streaming={streamingTurn === turn}
         waitingForApproval={!!(approval || runningCommand) && streamingTurn === turn} editable={editable} target={target} close={close}
         onClarify={i === turns.length - 1 && editable && model.trim() ? option => { setQuestion(option); void ask(false,option); } : undefined}/>)}
@@ -167,7 +167,8 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
         <code dir="auto">{approval.query}</code>
       </> : <>
         <h3><Icon name={approval.kind === 'patch' ? 'pencil' : 'terminal'} size={16}/>
-          {approval.kind === 'patch' ? '审阅文件改动' : approval.rerun ? '重新运行原命令' : '运行这条命令？'}</h3>
+          {approval.kind === 'patch' ? '审阅文件改动' : approval.logScope ? '允许读取系统日志？' : approval.rerun ? '重新运行原命令' : '运行这条命令？'}</h3>
+        {approval.kind==='command' && approval.logScope && <p>{approval.remoteHost??'本机 Mac'} · {approval.logScope}</p>}
         <span className="repair-location">{approval.remoteHost && <strong>SSH {approval.remoteHost} · </strong>}{approval.cwd}</span>
         {approval.kind === 'patch' ? <div className="repair-patch"><strong>{approval.path}</strong>
           <pre aria-label="补丁差异">{approval.diff.split('\n').map((line,i) =>
@@ -183,10 +184,10 @@ export function TerminalAiDialog({ target, close, visible, collapse, openCommand
           {approval.kind === 'search' ? '跳过搜索' : '拒绝'}</button>
         {approval.kind === 'command' && <button type="button" className="btn btn-secondary"
           onClick={() => setRedirect({ticket:approval.ticket,text:''})}>换个做法</button>}
-        {approval.kind === 'command' && (!approval.remoteHost || approval.interactive) && <button type="button" className={approval.interactive ? 'btn btn-primary' : 'btn btn-secondary'}
+        {approval.kind === 'command' && !approval.logScope && (!approval.remoteHost || approval.interactive) && <button type="button" className={approval.interactive ? 'btn btn-primary' : 'btn btn-secondary'}
           onClick={() => openCommandPane(approval.ticket, approval.cwd)}>在新窗格运行</button>}
         {!(approval.kind === 'command' && approval.interactive) && <button type="button" className="btn btn-primary" onClick={() => void answerApproval('allow').catch(e => setError(chatErrorText(e)))}>
-          {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? '运行命令' : '允许这一次'}</button>}
+          {approval.kind === 'patch' ? '应用补丁' : approval.kind === 'command' ? (approval.logScope?'读取这一次':'运行命令') : '允许这一次'}</button>}
       </div>}
     </section>}
     {runningCommand && <RunningCommandCard key={runningCommand.id} run={runningCommand}

@@ -41,7 +41,7 @@ function addMissingReferences(text:string,references:Map<string,LogCitation>) {
 export function ChatMessage({text, complete, renderCodeBlock, citations, logScope}: {
   text:string; complete:boolean; renderCodeBlock?:RenderCodeBlock; citations?:ChatTurn['citations']; logScope?:ChatTurn['logScope'];
 }) {
-  const references = useMemo(() => new Map(citations?.map(c => ['#run-' + c.runId + '-L' + c.line,c])),[citations]);
+  const references = useMemo(() => new Map(citations?.map(c => [c.event?'#event-'+(-c.runId):'#run-' + c.runId + '-L' + c.line,c])),[citations]);
   const markdown = useMemo(() => complete && logScope ? addMissingReferences(text,references) : text,[complete,logScope,text,references]);
   const renderers = useMemo<Components>(() => !complete ? components : {
     ...components,
@@ -72,6 +72,7 @@ export function ChatMessage({text, complete, renderCodeBlock, citations, logScop
 export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCodeBlock, onClarify}: {
   turn: ChatTurn; streaming: boolean; waitingForApproval?: boolean; renderCodeBlock?: RenderCodeBlock; onClarify?:(choice:string) => void;
 }) {
+  const otherEvents=turn.citations?.filter(c=>c.event && !turn.answer.includes('](#event-'+(-c.runId)+')'));
   const searches = turn.searches?.map((search,i) => <details key={i} className="chat-search">
       <summary>{search.provider} · {search.query}</summary>
       {search.error ? <p>{search.error}</p> : search.sources.length ? <ul>{search.sources.map((source,j) =>
@@ -82,6 +83,8 @@ export function ChatTurnMessage({turn, streaming, waitingForApproval, renderCode
   return <section className="chat-turn">
     <p className="chat-user">{turn.question}</p>
     {turn.answer && <ChatMessage text={turn.answer} complete={turn.complete} citations={turn.citations} logScope={turn.logScope} renderCodeBlock={renderCodeBlock}/>}
+    {turn.logScope && !!otherEvents?.length && <details><summary>已查阅的运行记录（{otherEvents.length}）</summary>
+      {otherEvents.map(c=><LogReference key={c.runId} citation={c} scope={turn.logScope!}/>)}</details>}
     {!!turn.blockReads?.length && <details><summary>已查阅的命令输出（{turn.blockReads.length}）</summary>
       {turn.blockReads.map((read,i) => <code key={i}>{read}</code>)}</details>}
     {turn.accessedPaths && turn.accessedPaths.length > 0 && <details><summary>已查阅的项目路径（{turn.accessedPaths.length}）</summary>

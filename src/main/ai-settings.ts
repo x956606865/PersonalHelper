@@ -247,7 +247,7 @@ export class AiSettingsHost {
     return key;
   }
 
-  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:SshConnection,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'|'hostReadings'>): Promise<AiReply> {
+  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:SshConnection,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'|'hostReadings'|'historyReaders'>): Promise<AiReply> {
     if (action.kind === 'listCapabilityModels' || action.kind === 'listProviderModels') {
       const state = await this.load();
       let catalog:{models:string[]; imageModels:string[]};

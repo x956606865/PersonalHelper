@@ -95,6 +95,14 @@ const organization = createOrganizationClients({
   },
 });
 // The reply port belongs to a single request. A busy pane has no docked zsh reader.
+type HistoryReader=Parameters<TerminalClient['onReadHistory']>[1];
+const historyReaders=new Map<string,HistoryReader>();
+ipcRenderer.on('terminal:read-history',(event,[pane,cwd,q]:[string,string,Parameters<HistoryReader>[1]])=>{
+  const port=event.ports[0];
+  if (!port) return;
+  try { port.postMessage(historyReaders.get(pane)?.(cwd,q)??null); }
+  catch { port.postMessage(null); } finally { port.close(); }
+});
 const jobReaders = new Map<string, () => Promise<string | null>>();
 ipcRenderer.on('terminal:read-jobs', async (event, pane:string) => {
   const port = event.ports[0];
@@ -105,6 +113,7 @@ ipcRenderer.on('terminal:read-jobs', async (event, pane:string) => {
 });
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
   pathForFile: file => webUtils.getPathForFile(file),
+  onReadHistory:(pane,read)=>{historyReaders.set(pane,read);return ()=>{historyReaders.delete(pane);};},
   onReadJobs: (pane,read) => {
     jobReaders.set(pane,read);
     return () => { jobReaders.delete(pane); };

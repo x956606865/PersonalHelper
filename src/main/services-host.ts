@@ -1,3 +1,4 @@
+import {matchHistory,historyLimit,type HistoryQuery,type HistoryRow} from '../contracts/runtime-history';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readPackageScripts } from './package-scripts';
@@ -52,6 +53,8 @@ const sameStates = (a: readonly ServicePortStatus[], b: readonly ServicePortStat
 export class ServicesHost {
   readonly runner: ServiceRunner;
   private closing = false;
+  private readonly logOrigins=new Map<string,{run:string;cwd:string;title:string}>();
+  private recentLog:(HistoryRow & {cwd:string})[]=[];
   private readonly now: () => string;
   private readonly definitions = new Map<string, ServiceDefinition>();
   private readonly statuses = new Map<string, ServicePortStatus[]>();
@@ -73,7 +76,7 @@ export class ServicesHost {
       listRuns: () => this.core('services.listRuns', {}),
       getService: serviceId => this.core('services.get', { serviceId }),
       onRuntime: (serviceId, projectId) => this.announce(serviceId, projectId),
-      onLog: (target, runId, entries, reset) => this.fanOut(target, runId, entries, reset),
+      onLog: (target, runId, entries, reset,directory) => this.fanOut(target, runId, entries, reset,directory),
     });
   }
 
@@ -279,7 +282,41 @@ export class ServicesHost {
     this.ports.broadcast(SERVICES_CHANGED_CHANNEL, { type: 'services.runtime', runtime });
   }
 
-  private fanOut(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean): void {
+  logHistory(cwd:string,q:HistoryQuery) {
+    const rows:HistoryRow[]=[];
+    for(let i=this.recentLog.length-1;i>=0 && rows.length<=historyLimit;i--) {
+      const {cwd:directory,...entry}=this.recentLog[i]!;
+      if(directory!==cwd) continue;
+      const row=matchHistory(entry,q);
+      if(row) rows.push(row);
+    }
+    return rows;
+  }
+
+  async observeServices(cwd:string):Promise<HistoryRow[]> {
+    const defs=[...this.definitions.values()].filter(d=>d.directory===cwd);
+    return Promise.all(defs.slice(0,20).map(async definition=>{
+      const ports=await Promise.all(definition.ports.map(async port=>({port,state:await (this.ports.checkPort??checkPort)(port)})));
+      const runtime=this.runner.runtime(definition.id,definition.projectId);
+      return {source:'live',at:Date.now(),title:definition.name,run:'runId' in runtime.run?runtime.run.runId:definition.id,line:0,
+        text:JSON.stringify({kind:definition.kind,run:runtime.run,loopbackTCP:ports})};
+    }));
+  }
+
+  private fanOut(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean,directory?:string): void {
+    const key=target.serviceId+':'+(target.actionId??'');
+    if(reset && directory) {
+      const definition=this.definitions.get(target.serviceId);
+      const action=definition?.actions.find(a=>a.id===target.actionId);
+      this.logOrigins.set(key,{run:runId,cwd:directory,title:[definition?.name??target.serviceId,action?.name].filter(Boolean).join(' · ')});
+    }
+    const origin=this.logOrigins.get(key);
+    if(origin?.run===runId && entries.length) {
+      const at=Date.now();
+      for(const entry of entries.slice(-1000)) this.recentLog.push({...origin,at,source:'service',line:entry.seq,
+        text:entry.text.length>4096?entry.text.slice(0,4096)+'…':entry.text});
+      if(this.recentLog.length>1000) this.recentLog.splice(0,this.recentLog.length-1000);
+    }
     for (const [subscriptionId, subscription] of this.subscriptions) {
       if (subscription.target.serviceId !== target.serviceId || subscription.target.actionId !== target.actionId) continue;
       if (reset) subscription.pending = { runId, reset: true, entries: [...entries] };

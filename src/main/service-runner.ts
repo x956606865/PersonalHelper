@@ -33,7 +33,7 @@ export interface ServiceRunnerPorts {
   newId(): string;
   onRuntime(serviceId: string, projectId: string): void;
   /** `reset` starts a new run for the target: drop entries of the previous runId. */
-  onLog(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean): void;
+  onLog(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean, directory?:string): void;
   timings?: Partial<ServiceTimings>;
 }
 
@@ -359,7 +359,7 @@ export class ServiceRunner {
   private async spawn(track: Track, plan: ServiceRunPlan): Promise<void> {
     const runId = this.ports.newId();
     track.buffer = new ServiceLogBuffer(runId);
-    this.ports.onLog(track.target, runId, [], true);
+    this.ports.onLog(track.target, runId, [], true,plan.directory);
     const directory = await stat(plan.directory).then(info => info.isDirectory(), () => false);
     if (!directory) return this.fail(track, runId, 'directory_missing', `运行目录不存在：${plan.directory}`);
     const shell = this.ports.shell();
@@ -494,7 +494,7 @@ export class ServiceRunner {
     const background = this.background(slot), track = slot.main;
     background.phase = command === 'start' ? 'starting' : command === 'stop' ? 'stopping' : 'checking';
     let runId: string;
-    if (newLog || !track.buffer) { runId = this.ports.newId(); track.buffer = new ServiceLogBuffer(runId); this.ports.onLog(track.target, runId, [], true); }
+    if (newLog || !track.buffer) { runId = this.ports.newId(); track.buffer = new ServiceLogBuffer(runId); this.ports.onLog(track.target, runId, [], true,target.directory); }
     else runId = track.buffer.runId;
     this.emit(track, runId, [{ stream: 'stdout', text: `$ ${text.split('\n')[0]}`, lineTruncated: false }]);
     this.changed(track);

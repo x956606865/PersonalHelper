@@ -81,7 +81,7 @@ export const aiActionSchema = z.discriminatedUnion('kind', [
 ]);
 export type AiAction = z.infer<typeof aiActionSchema>;
 
-export interface LogCitation {runId:number; command:string; line:number; source?:{file:string;line:number;column?:number}}
+export interface LogCitation {event?:import('./runtime-history').HistoryRow & {host:string};runId:number; command:string; line:number; source?:{file:string;line:number;column?:number}}
 export interface LogContext {start:number; lines:string[]}
 
 export interface Clarification {question:string; options:string[]}
@@ -106,7 +106,7 @@ export interface AiReply {
 export type ApprovalDetails =
   | {kind:'search'; provider:SearchProvider; query:string}
   | {kind:'patch'; cwd:string; remoteHost?:string; path:string; diff:string}
-  | {kind:'command'; cwd:string; remoteHost?:string; command:string; rerun:boolean; interactive?:boolean};
+  | {kind:'command'; cwd:string; remoteHost?:string; command:string; rerun:boolean; interactive?:boolean; logScope?:string};
 export type ToolApproval = ApprovalDetails & {ticket:string};
 export type ApprovalDecision = 'allow' | 'deny' | {instruction:string};
 export interface PaneCommandExit {code:number; closed:boolean; interruptKey:boolean}

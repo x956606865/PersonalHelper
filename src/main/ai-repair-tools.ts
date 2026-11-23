@@ -20,7 +20,7 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行当前修复所针对的失败命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {hostReadings?:import('./ai-host-observation').HostReadings; general?:boolean; readJobs?:(signal:AbortSignal)=>Promise<string>; readPane?:(signal:AbortSignal)=>Promise<ReturnType<typeof import('./terminal-pane-processes').paneProcesses>>; remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:true | 'pane-stopped'; redirection?:string}
+export interface CommandSession {historyReaders?:import('./ai-runtime-history').RuntimeReaders; hostReadings?:import('./ai-host-observation').HostReadings; general?:boolean; readJobs?:(signal:AbortSignal)=>Promise<string>; readPane?:(signal:AbortSignal)=>Promise<ReturnType<typeof import('./terminal-pane-processes').paneProcesses>>; remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:true | 'pane-stopped'; redirection?:string}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 
@@ -76,8 +76,8 @@ async function editFile(root: string, args: z.infer<typeof edit>, session: Comma
   return '已修改 ' + relative;
 }
 
-async function runCommand(root: string, command: string, rerun: boolean, interactive:boolean, session: CommandSession, signal: AbortSignal) {
-  const decision = await session.confirm({kind:'command',cwd:root,remoteHost:session.remote?.label,command,rerun,interactive},signal);
+async function runCommand(root: string, command: string, rerun: boolean, interactive:boolean, session: CommandSession, signal: AbortSignal,logScope?:string) {
+  const decision = await session.confirm({kind:'command',cwd:root,remoteHost:session.remote?.label,command,rerun,interactive,logScope},signal);
   if (typeof decision === 'object' && 'inPane' in decision) {
     session.report('已在新窗格启动：' + command);
     const exit = await decision.inPane;
@@ -103,7 +103,7 @@ async function runCommand(root: string, command: string, rerun: boolean, interac
     signal.throwIfAborted();
     return spawnShellCommand(shell,command,root,env);
   };
-  const transcript = session.outputs.start(command);
+  const transcript = session.outputs.start(command,session.remote?.historyId);
   let captureError:Error | undefined;
   const child = session.remote ? session.remote.spawnRerun(root,command) : await spawnLocal();
   const stop = () => { if (child.pid) signalProcessGroup(child.pid,'SIGKILL'); };
@@ -153,7 +153,7 @@ async function runCommand(root: string, command: string, rerun: boolean, interac
   }
 }
 
-export async function runApprovedTool(root: string, session: CommandSession, call: ToolCall, signal: AbortSignal, record: (step: OperationStep) => void): Promise<ToolResultMessage> {
+export async function runApprovedTool(root: string, session: CommandSession, call: ToolCall, signal: AbortSignal, record: (step: OperationStep) => void,logScope?:string): Promise<ToolResultMessage> {
   const result = {role:'toolResult' as const,toolCallId:call.id,toolName:call.name,timestamp:Date.now()};
   try {
     if (session.declined) throw new Error('用户已拒绝或停止操作，本轮不再修改或执行。');
@@ -161,7 +161,7 @@ export async function runApprovedTool(root: string, session: CommandSession, cal
       const rerun = call.name === 'rerun_command';
       const command = rerun ? session.originalCommand : call.arguments.command;
       if (typeof command !== 'string' || !command.trim() || command.includes('\0')) throw new Error('需要有效的 shell 命令。');
-      const outcome = await runCommand(root,command,rerun,call.arguments.interactive === true,session,signal);
+      const outcome = await runCommand(root,command,rerun,call.arguments.interactive === true,session,signal,logScope);
       record({summary:outcome.summary, output:outcome.output});
       return {...result,isError:!outcome.ok,content:[{type:'text',text:outcome.summary + '\n' + outcome.preview}]};
     }

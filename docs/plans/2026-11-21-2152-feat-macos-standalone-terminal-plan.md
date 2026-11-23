@@ -943,3 +943,17 @@ macOS 打包版搭配隔离测试模型和 Docker SSH 主机验收。第一次�
 本次模型在解释进程来源时先答了“不是”，随后才限定为当前进程树，开头仍然偏绝对。日志回放保留了完整回答。
 
 复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --host-observation-live`。[实际模型调用与授权记录](assets/macos-terminal/host-observation-live/observations.json) · [对话设置](assets/macos-terminal/host-observation-live/permission.png) · [SSH 回答](assets/macos-terminal/host-observation-live/ssh-rank.png) · [Mac 数据卷](assets/macos-terminal/host-observation-live/mac-disk.png) · [变更授权](assets/macos-terminal/host-observation-live/command-approval.png)
+
+### 终端 Agent 按时间查运行记录
+
+终端 Agent 在已信任的运行目录中按需查询命令块、Agent 命令输出和本机工作台服务日志。可指定来源、关键词、最近几分钟或含时区的起止时间。默认看最近 15 分钟，一次给模型最多 12 条，最多约 900 个字符的命中片段。命令块使用完成时间，Agent 输出和服务日志使用工作台接收时间。查询窗格限于原窗格同目录，查询 Agent 输出还限定当前对话、主机和目录。工作台服务日志来自本机，SSH 不会查到同路径的 Mac 服务。
+
+服务重启会产生新的运行编号。工作台在应用内存里保留最近 1000 条服务输出，每条最多保留前 4096 个字符。当前服务状态单独采样，包括工作台运行状态、PID 和配置的回环 TCP 端口。点击回答里的历史引用可展开当时的行号和原文片段，点击当前状态引用则展开当时取得的采样；两者均保留来源、主机、时间和对应的运行编号。
+
+需要系统日志时，可单独申请 macOS 进程日志或 systemd 单元日志。授权卡列出主机、日志来源、进程或单元、时间窗口、最大返回行数及完整命令。使用当前登录用户权限。
+
+打包版在本机用临时监听器占住端口，让工作台托管的 HTTP 服务真实启动失败。释放端口后重新启动同一服务，在全新对话只问「刚才发生了什么，现在恢复了吗？」。用 LM Studio 的 qwen3.8mlx，记录实际调用，并用独立 HTTP 请求核对恢复后实例的 PID。打开失败引用不需再次请求模型。Docker SSH 在同一路径执行失败检查，单独核对远端窗格历史。SQLite 输出库另验证了关键词、时间边界、原始行号、对话、目录和 SSH 连接隔离。在 20000 行输出中按关键词只命中第 9000 行。
+
+最终盲测中，失败与恢复分别属于两个不同的运行。模型引用了 EADDRINUSE 原文，随后单独采样到新 PID 23640 和端口 60561 正在监听；独立 HTTP 探测返回 healthy 23640。它把占用者描述为“旧实例”，日志实际只证明端口被占用，测试环境中的占用者是独立监听器。另对一个测试进程申请 macOS 统一日志最近 7 分钟的数据，在授权卡点拒绝，实际工具结果确认命令未执行。本轮没有授予真实系统日志读取权限。
+
+复测命令为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --runtime-history-live`。[实际模型调用、独立探测与授权记录](assets/macos-terminal/runtime-history-live/observations.json) · [本机诊断](assets/macos-terminal/runtime-history-live/local.png) · [展开失败引用](assets/macos-terminal/runtime-history-live/citation.png) · [SSH 回答](assets/macos-terminal/runtime-history-live/ssh.png) · [系统日志授权](assets/macos-terminal/runtime-history-live/system-log-scope.png)
