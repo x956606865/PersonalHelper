@@ -58,7 +58,7 @@ import type { ServiceDefinition } from '../contracts/services';
 import { createDockWindow, followPrimaryDisplay } from './dock-window';
 import { dockChannels, dockOperationNames, DOCK_NAVIGATE_CHANNEL } from '../contracts/dock-wire';
 import type { Tray } from 'electron';
-import { app, BrowserWindow, dialog, Notification, ipcMain, net, powerMonitor, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Notification, MessageChannelMain, ipcMain, net, powerMonitor, protocol, session, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { ATTACHMENT_MAX_BYTES } from '../contracts/attachment-limit';
 import { copyFile, mkdir, open, writeFile } from 'node:fs/promises';
@@ -946,11 +946,32 @@ if (!app.requestSingleInstanceLock()) {
       if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver,remote);
       const readPane=request.kind==='draftCommand' && request.paneId
         ? terminals?.paneProcessReader(owner.id,request.paneId,remote) : undefined;
+      const paneId = request.kind === 'draftCommand' && request.paneId;
+      const paneTools = paneId && readPane ? {readPane, readJobs: async (signal:AbortSignal) => {
+        // Recheck the owning pane/SSH connection before querying the interactive shell.
+        terminals!.paneProcessReader(owner.id,paneId,remote);
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+        deadline.throwIfAborted();
+        const {port1, port2} = new MessageChannelMain();
+        try {
+          return await new Promise<string>((resolve,reject) => {
+            const aborted = () => reject(deadline.reason);
+            deadline.addEventListener('abort',aborted,{once:true});
+            port1.once('close',() => { deadline.removeEventListener('abort',aborted); reject(new Error('窗格已关闭')); });
+            port1.once('message',({data}) => {
+              if (typeof data === 'string') resolve(data.slice(0,12100));
+              else reject(new Error('当前窗格未处于 zsh 提示符'));
+            });
+            port1.start();
+            sender.postMessage('terminal:read-jobs',paneId,[port2]);
+          });
+        } finally { port1.close(); }
+      }} : undefined;
       const cancel = () => { void aiSettings.request({kind:request.kind === 'generateSticker' ? 'cancelSticker' : 'cancelGeneration', requestId:request.requestId}, deliver).catch(() => {}); };
       sender.once('destroyed', cancel);
       sender.once('render-process-gone', cancel);
       sender.once('did-navigate', cancel);
-      return aiSettings.request(request, deliver,remote,readPane).finally(() => {
+      return aiSettings.request(request, deliver,remote,paneTools).finally(() => {
         sender.off('destroyed', cancel);
         sender.off('render-process-gone', cancel);
         sender.off('did-navigate', cancel);

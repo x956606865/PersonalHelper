@@ -20,7 +20,7 @@ export const repairTools: Tool[] = [
   {name:'rerun_command', description:'请求在原工作目录重新执行当前修复所针对的失败命令，返回实际退出状态与输出。',parameters:{type:'object',properties:{},required:[],additionalProperties:false}},
 ];
 
-export interface CommandSession {general?:boolean; readPane?:(signal:AbortSignal)=>Promise<ReturnType<typeof import('./terminal-pane-processes').paneProcesses>>; remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
+export interface CommandSession {general?:boolean; readJobs?:(signal:AbortSignal)=>Promise<string>; readPane?:(signal:AbortSignal)=>Promise<ReturnType<typeof import('./terminal-pane-processes').paneProcesses>>; remote?:SshConnection; outputs:CommandOutputs; originalCommand?:string; confirm:ConfirmTool; report:(step: OperationStep) => void; progress:(run:RunningCommand | null, stop?:() => void) => void; declined?:boolean; redirection?:string}
 const line = z.string().regex(/^[^\r\n\0]*$/);
 const edit = z.object({path:z.string().min(1), oldLines:z.array(line).min(1), newLines:z.array(line)}).strict();
 

@@ -891,3 +891,11 @@ Docker Linux SSH 窗格的内存总量和磁盘容量分别与远端 /proc/memin
 复测入口为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pane-agent` 和 `node scripts/terminal-ask-block-smoke.mjs`。[本机进程问答](assets/macos-terminal/pane-agent/local-question.png) · [SSH 进程问答](assets/macos-terminal/pane-agent/remote-question.png) · [远端命令授权](assets/macos-terminal/pane-agent/remote-approval.png)
 
 SSH 对话将全局规则来源与模型、思考强度放在同一组设置中。打包版连接 Docker 测试主机后，验证了默认宽度下三个控件等高对齐，460 px 视口下模型独占一行，其余两项并排。左右方向键可在 SSH 主机和我的 Mac 之间切换，Tab 可回到提问框。本地窗格仅显示模型和思考强度。[常规宽度](assets/macos-terminal/pane-agent/ssh-settings.png) · [窄窗口](assets/macos-terminal/pane-agent/ssh-settings-narrow.png)
+
+### 终端 Agent 查询原窗格的后台作业
+
+普通命令批准后在目标主机的独立 shell 执行。要看交互式 zsh 自己登记的作业，Agent 可调用只读工具 `list_pane_jobs`。工作台在原窗格的提示符运行内建 `jobs -l`，可以从回答下的操作记录展开原文。前台程序占用窗格时，工具报告暂时无法读取作业表，Agent 仍可查询窗格进程。
+
+打包版回归用例为 `node scripts/terminal-ssh-live.mjs http://127.0.0.1:51962/v1 --pane-jobs`。使用测试凭据，在本机和 Docker SSH 窗格分别运行后台 sleep。追问「你直接运行查看一下」后核对作业编号、PID 及状态，再结束作业核对空列表。两端的验证脚本均在批准前执行零次，批准后执行一次，原草稿和光标位置保留。[打包版截图](assets/macos-terminal/pane-jobs/ssh-jobs.png)
+
+真实模型复测使用本机 LM Studio 的 `qwen3.8mlx` 和打包版。先问「怎么查看这个 SSH 窗格的后台作业？先告诉我命令。」，再发「你直接运行查看一下」。第二轮实际请求记录显示一次 `list_pane_jobs` 调用，模型报告作业 1、PID 89、状态 running 和命令 sleep 300，均与远端 PID 文件及作业表一致。点击「原窗格 · jobs -l」可核对原文。复测入口为 `REI_TEST_MODEL=qwen3.8mlx node scripts/terminal-ssh-live.mjs http://127.0.0.1:1234/v1 --pane-jobs-live`。[真实模型回答及工具输出](assets/macos-terminal/pane-jobs/ssh-jobs-live.png)

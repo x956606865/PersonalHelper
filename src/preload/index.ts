@@ -94,8 +94,21 @@ const organization = createOrganizationClients({
       ipcRenderer.removeListener(organizationChannels.listChanged, handler); };
   },
 });
+// The reply port belongs to a single request. A busy pane has no docked zsh reader.
+const jobReaders = new Map<string, () => Promise<string | null>>();
+ipcRenderer.on('terminal:read-jobs', async (event, pane:string) => {
+  const port = event.ports[0];
+  if (!port) return;
+  try { port.postMessage(await jobReaders.get(pane)?.() ?? null); }
+  catch { port.postMessage(null); }
+  finally { port.close(); }
+});
 const terminal: TerminalClient | undefined = process.platform === 'darwin' && !process.argv.includes(DOCK_WINDOW_ARGUMENT) ? {
   pathForFile: file => webUtils.getPathForFile(file),
+  onReadJobs: (pane,read) => {
+    jobReaders.set(pane,read);
+    return () => { jobReaders.delete(pane); };
+  },
   listRemoteFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-files',pane,cwd),
   chooseUploadFiles:()=>ipcRenderer.invoke('terminal:upload-choose'),
   uploadFile:(pane,cwd,file)=>ipcRenderer.invoke('terminal:upload',pane,cwd,file),

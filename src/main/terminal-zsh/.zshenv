@@ -89,6 +89,11 @@ if [[ -o interactive ]]; then
       done
       BUFFER=$saved
       CURSOR=$saved_cursor
+    elif [[ $action == j ]]; then
+      local listing
+      listing=$(builtin jobs -l) || return
+      rows=("${listing[1,12000]}")
+      (( ${#listing} > 12000 )) && rows+=('（作业列表已截取）')
     elif [[ $action == b ]]; then
       local branches
       branches=$(command git for-each-ref --format='%(refname:lstrip=2)' refs/heads/ 2>/dev/null) || _rei_matches=-1

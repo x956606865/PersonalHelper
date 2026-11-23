@@ -18,12 +18,14 @@ const drafting=process.argv.includes('--draft');
 const toolDrawer=process.argv.includes('--tools');
 const catalog=process.argv.includes('--catalog');
 const programInput=process.argv.includes('--program-input');
-const paneAgent=process.argv.includes('--pane-agent');
+const liveJobs=process.argv.includes('--pane-jobs-live');
+const paneJobs=liveJobs || process.argv.includes('--pane-jobs');
+const paneAgent=paneJobs || process.argv.includes('--pane-agent');
 const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=path.resolve('docs/plans/assets/macos-terminal',paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -115,8 +117,43 @@ async function accept() {
     return;
   }
   await run('cd '+cwd,0);
+  if (liveJobs) {
+    await run('sleep 300 & echo $! > ~/job.pid',0);
+    const pid=remoteExec('cat','/home/tester/job.pid');
+    await pane.getByRole('button',{name:'终端 Agent',exact:true}).click();
+    const chat=page.getByRole('dialog',{name:'终端 Agent',exact:true});
+    const model=process.env.REI_TEST_MODEL;
+    if (model) {
+      const input=chat.getByRole('combobox',{name:'模型',exact:true});
+      await input.fill(model); await input.press('Enter');
+    }
+    await chat.getByRole('textbox',{name:'描述你想做什么'}).fill('怎么查看这个 SSH 窗格的后台作业？先告诉我命令。');
+    await chat.getByRole('button',{name:'发送'}).click();
+    await page.getByRole('dialog',{name:'信任此 SSH 目录？'}).getByRole('button',{name:'信任并继续'}).click();
+    const follow=chat.getByRole('textbox',{name:'追问'});
+    await follow.waitFor({timeout:180000});
+    assert.equal(await chat.getByRole('alert').allTextContents().then(errors=>errors.join(' ')),'');
+    const first=await app.evaluate(()=>globalThis.sshRequests.length);
+    await follow.fill('你直接运行查看一下'); await follow.press('Enter');
+    await follow.waitFor({state:'hidden'});
+    await follow.waitFor({timeout:180000});
+    const answer=await chat.locator('.chat-answer').last().innerText();
+    const requests=await app.evaluate(start=>globalThis.sshRequests.slice(start),first);
+    const last=requests.at(-1);
+    const tools=last.messages.flatMap(m=>(m.tool_calls ?? []).map(c=>c.function.name));
+    assert.ok(tools.includes('list_pane_jobs'),JSON.stringify({tools,answer}));
+    const output=last.messages.filter(m=>m.role==='tool').map(m=>m.content).join(' ');
+    assert.ok(output.includes(pid) && output.includes('sleep 300') && answer.includes(pid),answer);
+    console.log(JSON.stringify({model:last.model,tools,pid,answer}));
+    await chat.getByText('原窗格 · jobs -l',{exact:true}).last().click();
+    const entry=chat.locator('.chat-command-result[open] pre').last();
+    assert.ok((await entry.innerText()).includes(pid));
+    await entry.scrollIntoViewIfNeeded();
+    await chat.screenshot({path:path.join(shots,'ssh-jobs-live.png')});
+    return;
+  }
   if (paneAgent) {
-    await (await import('./terminal-pane-agent-scenario.mjs')).checkPaneAgent({page,app,pane,editor,cwd,localId,remoteExec,shots,port});
+    await (await import('./terminal-pane-agent-scenario.mjs')).checkPaneAgent({page,app,pane,editor,cwd,localId,remoteExec,shots,port,paneJobs});
     return;
   }
   if (operations) {

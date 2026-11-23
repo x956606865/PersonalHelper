@@ -4,6 +4,7 @@ import { useEditorRequest } from './terminal-editor-bridge';
 import { useTerminalCompletion } from './terminal-completion';
 import { useHistorySuggestion } from './terminal-history-suggestion';
 import { TerminalDraftHighlight } from './terminal-draft-highlight';
+import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
 import { resizeParameter, SavedCommandPicker, type CommandParameter, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPromptContext } from './terminal-prompt-context';
@@ -27,6 +28,16 @@ export function TerminalCommandEditor({ remote, agentEntry, editSavedCommand, te
   const navigation = useRef<{ draft: string; cursor: number; index: number }>(undefined);
   const [queued, setQueued] = useState<string>();
   const request = useEditorRequest(term, ready);
+  useLayoutEffect(() => {
+    if (!ready) return;
+    return api.terminal?.onReadJobs(paneId, () => new Promise(resolve => {
+      const timeout = window.setTimeout(() => resolve(null), 4000);
+      request('j', '', 0, reply => {
+        window.clearTimeout(timeout);
+        resolve(reply.rows.join('\n'));
+      });
+    }));
+  }, [paneId, ready, request]);
   const [draft, setDraft] = useState('');
   const [slots, setSlots] = useState<{ text: string; parameters: CommandParameter[]; index: number }>();
   const activeSlot = slots?.parameters[slots.index];

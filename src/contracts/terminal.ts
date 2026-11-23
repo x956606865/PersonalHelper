@@ -27,6 +27,7 @@ export type AgentToolId = typeof agentToolIds[number];
 export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?:boolean; location?:string; version?:string; command?:string; reason?:string }
 
 export interface TerminalClient {
+  onReadJobs(pane:string, read:()=>Promise<string | null>):()=>void;
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
   chooseUploadFiles():Promise<string[]>;
   uploadFile(pane:string,cwd:string,file:string):Promise<void>;
