@@ -28,7 +28,7 @@
 .craft-preview .craft-face.washi {width:61%;height:32px;transform:rotate(-7deg)}
 .scene-colors,.scene-chips,.brush-picks,.brush-size,.brush-actions,.brush-settings {display:flex;align-items:center;gap:6px}
 .scene-colors {flex-wrap:wrap}
-.scene-colors select {font:inherit;font-size:12px;color:inherit;background:var(--card);border:1px solid var(--border);border-radius:5px;padding:4px}
+.scene-colors select {font:inherit;font-size:12px;color:inherit;background-color:var(--card);border:1px solid var(--border);border-radius:5px;padding-block:4px;padding-left:4px}
 .scene-colors input[type="color"] {width:24px;height:24px;padding:1px;border:1px solid var(--border);border-radius:5px;background:transparent}
 .scene-chips {display:grid;grid-template-columns:repeat(8,auto);gap:5px 4px}
 .scene-chips button,.wall-art-tools .scene-chips button {display:block;width:21px;height:21px;min-width:0;padding:0;border:0;border-radius:50%;box-shadow:inset 0 0 0 1px #0001}

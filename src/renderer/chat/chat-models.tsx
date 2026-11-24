@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { AiSettings, AiModelChoice, ReasoningEffort } from '../../contracts/ai';
-import { Icon } from '../components/icon';
 import { ModelField } from '../components/model-field';
 import { api } from '../lib/bridge';
 import type { ChatConversation } from './conversation';
@@ -95,11 +94,11 @@ export function ChatModelFields({catalog, children}: {catalog: ReturnType<typeof
     {available && <div className="chat-settings-layout"><div className="chat-model-options" data-extra={children ? true : undefined}>
       <ModelField key={service} value={model} models={models.map(item => item.id)} disabled={!models.length && !catalogError}
         loading={!models.length && !catalogError} onChange={id => chooseModel(id,'')}/>
-      <label className="chat-effort">思考强度<span><select className="input" disabled={!selectedModel?.efforts.length} value={effort}
+      <label className="chat-effort">思考强度<select className="input" disabled={!selectedModel?.efforts.length} value={effort}
         onChange={e => chooseModel(model, e.target.value as ReasoningEffort | '')}>
         <option value="">模型默认</option>
         {selectedModel?.efforts.map(level => <option key={level} value={level}>{effortNames[level]}</option>)}
-      </select><Icon name="chevronDown" size={14}/></span></label>
+      </select></label>
       {children}
     </div></div>}
     {!available && children}

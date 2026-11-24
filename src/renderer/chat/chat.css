@@ -20,9 +20,7 @@
 .chat-model-options { align-items: start; color: var(--muted-foreground); font-size: 12px; }
 .chat-model-options .model-field, .chat-model-options .chat-effort { gap: 5px; line-height: 16px; }
 .chat-model-options .input { color: var(--foreground); }
-.chat-effort > span { position: relative; }
-.chat-effort select { appearance: none; width: 100%; padding-right: 28px; }
-.chat-effort svg { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.chat-effort select { width: 100%; }
 @container (max-width: 470px) {
   .chat-model-options[data-extra] { grid-template-columns: minmax(0, 1fr) minmax(150px, 1fr); }
   .chat-model-options[data-extra] .model-field { grid-column: 1 / -1; }

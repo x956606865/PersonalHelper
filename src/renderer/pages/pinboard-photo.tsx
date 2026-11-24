@@ -60,7 +60,7 @@ export function PhotoPreview({ id, close, onCut, onPalette }: {
       {!src && !error && <span>正在读取原图…</span>}
       {ready && (cutting ? <>
         <span>沿贴纸边缘圈一圈</span>
-        <label>白边 <select value={border} onChange={e => setBorder(Number(e.target.value))}><option value="0">无</option><option value="4">细</option><option value="9">宽</option></select></label>
+        <label>白边 <select className="compact-select" value={border} onChange={e => setBorder(Number(e.target.value))}><option value="0">无</option><option value="4">细</option><option value="9">宽</option></select></label>
         <label><input type="checkbox" checked={collect} onChange={e => setCollect(e.target.checked)} /> 收藏到贴纸库</label>
         <button className="btn btn-secondary" disabled={busy} onClick={() => { setCutting(false); setPoints([]); }}>返回</button>
         <button className="btn btn-primary" disabled={busy || points.length < 3} onClick={() => void save('cut')}>钉上贴纸</button>

@@ -172,7 +172,24 @@ body.rp-app { --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-spring: cubic-bez
 
 .input, .select, .textarea { height: 32px; padding: 0 10px; border: 1px solid var(--input); border-radius: var(--radius-lg);
   background: transparent; font-size: 14px; outline: none; min-width: 0; transition: border-color .15s, box-shadow .15s; }
-.select { padding-right: 6px; }
+/* Inset the indicator without replacing the native menu or its keyboard handling. */
+select:is(.input, .select, .compact-select):not(:where([multiple], [size]:not([size="1"]))) {
+  --arrow-inset: 10px;
+  appearance: none;
+  padding-right: calc(var(--arrow-inset) + 18px);
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 36%, currentColor 42% 58%, transparent 64%),
+                    linear-gradient(-45deg, transparent 36%, currentColor 42% 58%, transparent 64%);
+  background-size: 5px 5px;
+  background-position: right calc(var(--arrow-inset) + 5px) center, right var(--arrow-inset) center;
+  background-repeat: no-repeat;
+}
+select.compact-select:not(:where([multiple], [size]:not([size="1"]))) { --arrow-inset: 6px; }
+@media (forced-colors: active) {
+  select:is(.input, .select, .compact-select):not(:where([multiple], [size]:not([size="1"]))) {
+    appearance: auto; background-image: none; padding-right: 6px;
+  }
+}
 .textarea { height: auto; min-height: 120px; padding: 10px 12px; line-height: 22px; resize: vertical; border-radius: var(--radius-xl); width: 100%; }
 .input:focus, .select:focus, .textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 2px var(--ring); }
 .input.full { width: 100%; }

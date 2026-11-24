@@ -505,7 +505,7 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .performance-source strong { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .performance-source label,.performance-network div,.performance-network div span { display:flex; align-items:center; gap:5px; }
 .performance-source label,.performance-metric span,.performance-network>span,.performance-metric small { color:var(--muted-foreground); }
-.performance-source select { width:auto; padding:1px; font:inherit; color:inherit; border:0; border-radius:3px; background:transparent; }
+.performance-source select { width:auto; padding-block:1px; padding-left:1px; font:inherit; color:inherit; border:0; border-radius:3px; background-color:transparent; }
 .performance-metric>div:first-child { display:flex; align-items:baseline; justify-content:space-between; gap:4px; }
 .performance-track { margin:5px 0 2px; height:3px; border-radius:3px; overflow:hidden; background:var(--muted); }
 .performance-track i { display:block; height:100%; background:var(--muted-foreground); }

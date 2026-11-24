@@ -21,7 +21,7 @@ export function SceneColors({ color, choose, wall }: { color: string; choose: (c
   const [scene, setScene] = useState(mainPalette);
   const active = choices[scene] ? scene : mainPalette;
   return <div className="scene-colors">
-    <select aria-label="场景色卡" value={active} onChange={e => setScene(e.target.value)}>
+    <select className="compact-select" aria-label="场景色卡" value={active} onChange={e => setScene(e.target.value)}>
       {Object.keys(choices).map(name => <option key={name}>{name}</option>)}
     </select>
     <div className="scene-chips" role="group" aria-label={active + '色样'}>

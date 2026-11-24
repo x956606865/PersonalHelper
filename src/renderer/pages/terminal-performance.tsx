@@ -88,7 +88,7 @@ export function TerminalPerformance({remotePane,host,available,visible,sort,setS
   return <section className="terminal-performance" aria-label="系统性能" data-sampled-at={data?.sampledAt}>
     <div className="performance-source">
       <strong title={host}>{host ?? '本机 Mac'}</strong>
-      <label><Icon name="refresh" size={12}/><select aria-label="性能刷新间隔" value={seconds} onChange={e=>{
+      <label><Icon name="refresh" size={12}/><select className="compact-select" aria-label="性能刷新间隔" value={seconds} onChange={e=>{
         localStorage.setItem(intervalKey,e.target.value);setSeconds(readSeconds());
       }}>{refreshSeconds.map(n=><option key={n} value={n}>{n} 秒</option>)}</select></label>
     </div>

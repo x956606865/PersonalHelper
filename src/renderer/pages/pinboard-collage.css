@@ -75,6 +75,6 @@
 .photo-tools:empty { display: none; }
 .photo-tools label { display: flex; align-items: center; gap: 4px; }
 
-.photo-tools .btn-secondary, .photo-tools select { color: #f6f4ed; background: #494b4c; }
-.photo-tools select { border: 1px solid #757777; border-radius: 4px; padding: 2px 3px; }
+.photo-tools .btn-secondary, .photo-tools select { color: #f6f4ed; background-color: #494b4c; }
+.photo-tools select { border: 1px solid #757777; border-radius: 4px; padding-block: 2px; padding-left: 3px; }
 .wall-note[data-collage="pocket"] > .wall-tape { top: 1px; }
