@@ -95,7 +95,7 @@
 .db-activity tbody tr {cursor:pointer}
 .db-activity tbody tr:hover,.db-activity tr[data-selected=true] {background:var(--accent)}
 .db-session-pid {padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
-.db-waiting {color:light-dark(#934307,#ffc48d);font-weight:600}
+.db-activity .db-waiting {color:light-dark(#934307,#ffc48d);font-weight:600}
 .db-session-detail {padding:16px}
 .db-session-detail strong {font:600 14px var(--font-mono)}
 .db-activity .db-session-detail h3 {margin:14px 0 6px;font-weight:500}
@@ -192,3 +192,11 @@
 .db-history .db-saved-form pre {max-height:20vh;margin:0}
 .db-history .db-saved-form button {justify-self:end}
 .db-history-pages {justify-content:flex-end}
+.db-lock-chain>h3:first-child {margin:0 0 10px;color:var(--foreground);font-size:14px;font-weight:600}
+.db-lock-chain ol {list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.db-lock-chain li {padding:12px 16px}
+.db-lock-chain li+li {border-top:1px solid var(--border)}
+.db-lock-chain li header {display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
+.db-lock-chain li header .db-lock-app {color:var(--foreground);overflow-wrap:anywhere}
+.db-lock-edge {margin-inline-start:auto}
+.db-activity .db-lock-chain li h3 {margin:6px 0 4px;font-size:12px}

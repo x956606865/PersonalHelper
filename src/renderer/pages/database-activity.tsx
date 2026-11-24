@@ -19,6 +19,31 @@ function duration(seconds:number|null){
   return Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
 }
 
+function SessionSql({row}:{row:DbActivity}){
+  return <><h3>{!row.state || row.state==='active'?'当前 SQL':'最近 SQL'}</h3>
+    {row.sql?<pre>{row.sql}</pre>:<span>{!row.state?'当前账号不可见':'暂无 SQL'}</span>}</>;
+}
+
+function LockChain({waiter,rows}:{waiter:DbActivity;rows:DbActivity[]}){
+  const sessions=new Map(rows.map(row=>[row.pid,row]));
+  // Each session is shown once, with all of its outgoing waits explicitly listed.
+  const reachable=new Set([waiter.pid]);
+  for(const pid of reachable){
+    for(const blocker of sessions.get(pid)?.blockers??[])reachable.add(blocker);
+  }
+  return <section className="db-lock-chain" aria-label="锁等待链"><h3>锁等待链</h3>
+    <ol>{Array.from(reachable,pid=>{
+      const row=sessions.get(pid);
+      if(!row)return <li key={pid}>{pid===0?'预备事务':`PID ${pid} · 当前库快照中无会话详情`}</li>;
+      const blockers=[...new Set(row.blockers)];
+      return <li key={pid}><header><strong>PID {pid}</strong><span className="db-lock-app">{row.application||'—'}</span>
+        <span className={blockers.length?'db-waiting':''}>{status(row)}</span>
+        {blockers.length>0 && <span className="db-lock-edge">等待 PID <b>{blockers.join('、')}</b></span>}</header>
+        <SessionSql row={row}/>
+      </li>;
+    })}</ol></section>;
+}
+
 export function ActivityPanel({session}:{session:string}){
   const [rows,setRows]=useState<DbActivity[]>([]),[selected,setSelected]=useState<number>();
   const [revision,setRevision]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
@@ -48,9 +73,10 @@ export function ActivityPanel({session}:{session:string}){
       <td>{duration(row.seconds)}</td><td>{[row.waitType,row.waitEvent].filter(Boolean).join(' / ')||'—'}</td>
     </tr>)}</tbody></table></div>:!loading && !error && <p>当前库没有其他会话。</p>}
     {detail && <section className="db-session-detail" aria-label="会话详情">
-      <header><strong>PID {detail.pid}</strong><span>阻塞 PID <b>{detail.blockers.length?[...new Set(detail.blockers)].join('、'):'无'}</b></span></header>
-      <h3>{!detail.state || detail.state==='active'?'当前 SQL':'最近 SQL'}</h3>
-      {detail.sql?<pre>{detail.sql}</pre>:<span>{!detail.state?'当前账号不可见':'暂无 SQL'}</span>}
+      {detail.blockers.length?<LockChain waiter={detail} rows={rows}/>:<>
+        <header><strong>PID {detail.pid}</strong><span>阻塞 PID <b>无</b></span></header>
+        <SessionSql row={detail}/>
+      </>}
     </section>}
   </section>;
 }

@@ -22,7 +22,8 @@ const rankedPlan=process.argv.includes('--ranked-plan');
 const layout=process.argv.includes('--layout');
 const space=process.argv.includes('--space');
 const history=process.argv.includes('--history');
-const shots=history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const lockChain=process.argv.includes('--lock-chain');
+const shots=lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -139,6 +140,7 @@ try{
   if(metadata)await (await import('./database-schema-smoke.mjs')).verifyLive(page,psql,local,remote);
   if(explain)await (await import('./database-explain.mjs')).verifyExplain(page,psql,local,remote);
   if(statementStats)await (await import('./database-statement-stats.mjs')).verifyStatementStats(page,psql,local,remote);
+  if(lockChain)await (await import('./database-activity.mjs')).verifyLockChain(page,psql,local,remote);
   if(activity)await (await import('./database-activity.mjs')).verifyActivity(page,psql,local,remote);
   if(filterSort)await (await import('./database-table-filters.mjs')).verifyTableFilters(page);
   if(sqlQueries)await (await import('./database-readonly-sql.mjs')).verifySql(page,psql,local,remote);

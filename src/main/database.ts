@@ -147,14 +147,16 @@ export class DatabaseHost {
     if(req.kind==='statementStats')return statementStats(s.client,req);
     if(req.kind==='tableSpace' || req.kind==='indexSpace')return databaseSpace(s.client,req);
     if(req.kind==='activity'){
-      const activity=await s.client.query<DbActivity>(`SELECT pid, application_name AS application, state,
+      const activity=await s.client.query<DbActivity>(`WITH sessions AS (SELECT pid, application_name AS application, state, backend_type, query_start,
         CASE WHEN state = 'active' THEN floor(extract(epoch FROM statement_timestamp()-query_start))::int END AS seconds,
         wait_event_type AS "waitType", wait_event AS "waitEvent",
-        CASE WHEN wait_event_type='Lock' OR state IS NULL THEN pg_blocking_pids(pid) ELSE '{}'::int[] END AS blockers,
+        CASE WHEN state='active' OR wait_event_type='Lock' OR state IS NULL THEN pg_blocking_pids(pid) ELSE '{}'::int[] END AS blockers,
         CASE WHEN state IS NOT NULL AND state <> 'disabled' THEN query END AS sql
         FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
-          AND (backend_type='client backend' OR backend_type IS NULL)
-        ORDER BY (wait_event_type='Lock') DESC NULLS LAST, (state='active') DESC NULLS LAST, query_start, pid`);
+        ) SELECT pid, application, state, seconds, "waitType", "waitEvent", blockers, sql FROM sessions
+        WHERE backend_type='client backend' OR backend_type IS NULL OR cardinality(blockers)>0
+          OR pid IN (SELECT unnest(blockers) FROM sessions)
+        ORDER BY (cardinality(blockers)>0) DESC, (state='active') DESC NULLS LAST, query_start, pid`);
       return {kind:'activity',sessions:activity.rows};
     }
     if(!s.catalog.schemas.includes(req.schema))throw new Error('Schema 不在当前连接的目录内。');

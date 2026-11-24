@@ -270,3 +270,18 @@ macOS 打包版连接两个独立的 Docker PostgreSQL 17，同名库均为 inve
 | 预览并填入 REMOTE，再按 ⌘Enter | 填入保留行首空格和末尾换行。通过两台服务器各自的 pg_stat_statements 核对，重开和填入后目标执行次数始终为本机 1、远端 1；按 ⌘Enter 后为本机 1、远端 2，结果行来自 REMOTE，远端历史增加一条。 |
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --history`。[本机执行历史](assets/database-postgres/history/local.png) · [SSH 执行历史](assets/database-postgres/history/remote.png)
+
+## 完整锁等待链
+
+在「活动与锁等待」点选正在等锁的会话，详情逐层列出它等待的 PID、对应应用名、状态和当前账号可见的 SQL。事务内空闲的会话显示最近一条 SQL。所有层级取自当前连接、当前库的同一次查询。
+
+macOS 打包版分别直连和通过 SSH 连接两个 Docker PostgreSQL 17 的 `inventory` 库。远端 A 锁住第一行，B 锁住第二行后更新第一行，C 再更新第二行。面板中的等待关系逐项核对了服务器的 `pg_blocking_pids` 结果。
+
+| 操作 | 从 C 看到的结果 |
+| --- | --- |
+| 在远端点选 checkout-C | C（137）等 orders-B（123），B 等 inventory-A（109）。C 和 B 均显示等待锁和各自的 UPDATE，A 显示事务内空闲和最近的 SELECT … FOR UPDATE。 |
+| 切到本机同名库 | 本机同名 checkout-C 只显示自己的 `SELECT 'LOCAL control';`，没有远端等待链。 |
+| 回到远端选中 C，提交 A 后刷新 | 只剩 C 等 B。B 持有第二行的锁，状态变成事务内空闲。 |
+| 提交 B 后刷新 | C 保持选中，详情显示无阻塞 PID，两条更新都已生效。 |
+
+另用受限账号复测，能看到自己会话的 SQL，其他账号持锁会话的 SQL 显示为「当前账号不可见」。通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --lock-chain --activity`。[完整链](assets/database-postgres/lock-chain/full.png) · [本机同名库](assets/database-postgres/lock-chain/local.png) · [提交 A 后](assets/database-postgres/lock-chain/shortened.png) · [提交 B 后](assets/database-postgres/lock-chain/released.png)
