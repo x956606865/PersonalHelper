@@ -8,7 +8,7 @@ import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
 import {WebSocketPanel,type SocketPhase} from './http-websocket';
-import type {SocketAction,SocketDraft,SocketMessage} from '../../contracts/http-websocket';
+import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
@@ -40,7 +40,7 @@ const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSO
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
-  socketPhase?:SocketPhase;socketMessages?:SocketMessage[];socketError?:string;
+  socketPhase?:SocketPhase;socketTarget?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
@@ -258,13 +258,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     if(event.kind==='closed')return {...item,socketPhase:'closed',socketError:item.socketPhase==='closing'?undefined:event.error};
     return {...item,socketMessages:[...(item.socketMessages??[]),event.message]};
   }))),[]);
-  function openSocket(ws:SocketDraft={url:'',format:'text',body:''},savedId?:string){
+  function openSocket(ws:SocketDraft={url:'',format:'text',body:''},savedId?:string,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
-    const item={...createTab(nextNumber.current++,'',undefined,savedId),ws};
+    const item={...createTab(nextNumber.current++,envId,undefined,savedId),ws,auth};
     setTabs(items=>[...items,item]);setActiveId(item.id);
   }
   async function runSocket(action:SocketAction){
-    if(action.kind==='connect')update({socketPhase:'connecting',socketError:undefined,socketMessages:[]});
+    if(action.kind==='connect')update({socketPhase:'connecting',socketTarget:handshake?.target,socketEnvironment:environment?.name,socketError:undefined,socketMessages:[]});
     if(action.kind==='disconnect')update({socketPhase:'closing'});
     try{await client.socket(action);}
     catch(e){update({socketError:errorText(e),...(action.kind==='connect'?{socketPhase:'closed' as const}:{})});}
@@ -305,7 +305,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEntries(rows=>rows.filter(row=>row.id!==entry.id));
     const newId=crypto.randomUUID();
     const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth;
-    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.ws?undefined:t.auth??inherited}:t));
+    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.auth??inherited}:t));
     setActiveId(current=>current===entry.id?newId:current);
     toast('success','请求已删除');
   }
@@ -325,7 +325,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const metadata={id:modal==='saveAs'?crypto.randomUUID():id,folderId:saveFolder||undefined,name:value.trim()};
       let entry:SavedRequest;
       if(active.ws){
-        entry={...metadata,kind:'websocket',request:active.ws};
+        entry={...metadata,kind:'websocket',auth:active.auth,request:active.ws};
       }else{
         const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
         const savedPaused={query:paused.query,headers:headers.paused};
@@ -334,7 +334,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       await client.save(entry);
       rememberEntry(entry);
       if(modal==='saveAs'){
-        if(entry.kind==='websocket')openSocket(entry.request,entry.id);
+        if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);
         else{
           const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab};
           setTabs(items=>[...items,item]);setActiveId(item.id);
@@ -383,6 +383,22 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
   }
 
+  const socketBusy=!!active.socketPhase && active.socketPhase!=='closed';
+  const handshake=active.ws?resolveSocketHandshake(active.ws.url,policy,environment):undefined;
+  const environmentControls=<>
+    <label>环境<select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
+      if(e.target.value==='new')setEnvDialog('new');else selectEnvironment(e.target.value);
+    }}>
+      <option value="">无环境</option>
+      {envId && !environment && <option value={envId} disabled>{libraryReady?'原环境不可用':'读取环境中…'}</option>}
+      {environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}
+      <option value="new">＋ 新建环境…</option>
+    </select></label>
+    {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy || socketBusy} title="编辑环境"
+      aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
+  </>;
+  const authFields=<AuthFields auth={active.auth} change={auth=>update({auth})} variables={variableNames}
+    inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>;
   const timeoutInvalid=draft.timeoutSeconds!==undefined && !httpTimeout.safeParse(draft.timeoutSeconds).success;
   const incompleteRequest=timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
   const sendDisabled=saving || incompleteRequest;
@@ -397,7 +413,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>entry.kind==='websocket'?openSocket(entry.request,entry.id):open(entry.request,entry.id,entry.paused,entry.auth)}
+    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>entry.kind==='websocket'?openSocket(entry.request,entry.id,entry.auth):open(entry.request,entry.id,entry.paused,entry.auth)}
       folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
@@ -421,7 +437,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button></div>
       <div className="http-tab-panel" role="tabpanel" id="http-request-panel" aria-labelledby={'http-tab-'+id}>
-      {active.ws?<WebSocketPanel id={id} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
+      {active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
+        previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
+          ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
+        environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
@@ -430,10 +449,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         <button className="btn btn-secondary btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-env-bar">
-            <label>环境<select disabled={busy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
-              if(e.target.value==='new')setEnvDialog('new');else selectEnvironment(e.target.value);
-            }}><option value="">无环境</option>{envId && !environment && <option value={envId} disabled>{libraryReady?'原环境不可用':'读取环境中…'}</option>}{environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}<option value="new">＋ 新建环境…</option></select></label>
-            {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy} title="编辑环境" aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
+            {environmentControls}
             <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
             {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
           </div>
@@ -479,7 +495,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               placeholder={binary.file?.type || 'application/octet-stream'} onChange={e=>setBinaryType(e.target.value)}/></label>
           </div>:draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>)}
-          {tab==='鉴权' && <><AuthFields auth={active.auth} change={auth=>update({auth})} variables={variableNames} inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>
+          {tab==='鉴权' && <>{authFields}
             {!validAuth && <p className="http-missing">请填写有效的环境变量名和请求头名称。</p>}</>}
           {tab==='请求头' && pairsEditor(pairRows(draft.headers,paused.headers),updateHeaders,'请求头',true)}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}

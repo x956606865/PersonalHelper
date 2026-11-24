@@ -262,3 +262,8 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-ws textarea {display:block;min-height:calc(5lh + 22px)}
 .http-ws-send {justify-content:flex-end;margin-top:8px}.http-ws-send span {font-size:12px;color:var(--destructive)}
 .http-card.http-stream>.http-stream-scroll {margin-top:12px}
+
+.http-ws>.http-env-bar {margin:14px 0 8px}
+.http-ws-auth {margin-top:12px}
+.http-ws-auth summary {cursor:pointer;font-size:13px;width:fit-content}
+.http-ws-auth fieldset {border:0;padding:10px 0 0;margin:0;min-width:0}

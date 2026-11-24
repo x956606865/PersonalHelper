@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {applyAuth,headerName,type HttpAuth} from './http-auth';
+import {hasVariables,maskHttpText,resolveHttpDraft,type HttpEnvironment} from './http-environment';
 
 export const socketDraft=z.object({url:z.string(),format:z.enum(['text','json']),body:z.string()});
 export type SocketDraft=z.infer<typeof socketDraft>;
@@ -7,8 +9,22 @@ export function socketAddress(value:string){
   const url=URL.parse(value.trim());
   if(url && !url.username && !url.password && !url.href.includes('#'))return url.href;
 }
+export function socketTemplateUrl(url:string){return !!socketAddress(url) || hasVariables(url);}
+
+const handshakeHeader=z.tuple([headerName,z.string().max(65536).regex(/^[\t\x20-\x7e\x80-\xff]*$/)]);
+export function resolveSocketHandshake(url:string,policy?:HttpAuth,env?:HttpEnvironment){
+  const draft=applyAuth({method:'GET',url,headers:[],body:''},policy);
+  const resolved=resolveHttpDraft(draft,env);
+  const address=socketAddress(resolved.request.url);
+  const header=resolved.request.headers[0];
+  const error=resolved.authError || (resolved.missing.length?'缺少环境变量：'+resolved.missing.join('、'):
+    !address && url.trim()?'请填写有效的 ws:// 或 wss:// 地址。':
+    header && !handshakeHeader.safeParse(header).success?'请检查鉴权请求头名称和值。':'');
+  const target=address && !resolved.missing.length?maskHttpText(new URL(address).host,resolved.secrets):'';
+  return {address,header,target,error};
+}
 export const socketAction=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('connect'),id:z.uuid(),url:z.string().refine(value=>!!socketAddress(value))}),
+  z.object({kind:z.literal('connect'),id:z.uuid(),url:z.string().refine(value=>!!socketAddress(value)),header:handshakeHeader.optional()}),
   z.object({kind:z.literal('send'),id:z.uuid(),body:z.string()}),
   z.object({kind:z.literal('disconnect'),id:z.uuid()}),
 ]);

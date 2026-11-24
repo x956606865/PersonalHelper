@@ -19,7 +19,11 @@ export class HttpWebSockets{
       return;
     }
     if(current)throw new Error('此标签已有 WebSocket 连接。');
-    const socket=new WebSocket(action.url);
+    // The Node WebSocket in Electron's main process accepts handshake headers.
+    const NodeWebSocket=WebSocket as new (url:string,options?:{headers?:Record<string,string>})=>WebSocket;
+    let socket:WebSocket;
+    try{socket=new NodeWebSocket(action.url,{headers:action.header?Object.fromEntries([action.header]):undefined});}
+    catch{throw new Error('无法建立 WebSocket 连接，请检查地址和鉴权设置。');}
     socket.binaryType='arraybuffer';
     this.sockets.set(key,socket);
     const cleanup=()=>{
@@ -35,7 +39,7 @@ export class HttpWebSockets{
     socket.onopen=()=>publish({id:action.id,kind:'opened'});
     socket.onmessage=e=>publish({id:action.id,kind:'message',message:{direction:'接收',time:Date.now(),
       body:typeof e.data==='string'?e.data:'二进制消息 · '+e.data.byteLength+' 字节'}});
-    socket.onerror=()=>finish('WebSocket 连接失败，请检查地址、网络和 TLS 证书。');
+    socket.onerror=()=>finish('WebSocket 连接失败，请检查地址、鉴权、网络和 TLS 证书。');
     socket.onclose=e=>finish(e.wasClean?undefined:'连接异常关闭（'+e.code+'）');
   }
 }

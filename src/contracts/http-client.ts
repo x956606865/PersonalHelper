@@ -1,4 +1,4 @@
-import {socketAddress,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
+import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext,SentRequest} from './http-history';
@@ -61,7 +61,7 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
 const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120)});
 export const savedRequest=z.discriminatedUnion('kind',[
   libraryEntry.extend({kind:z.literal('http').optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional()}),
-  libraryEntry.extend({kind:z.literal('websocket'),request:socketDraft.refine(draft=>!!socketAddress(draft.url),'请填写有效的 WebSocket 地址。')}),
+  libraryEntry.extend({kind:z.literal('websocket'),auth:httpAuth.optional(),request:socketDraft.refine(draft=>socketTemplateUrl(draft.url),'请填写有效的 WebSocket 地址。')}),
 ]);
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpStreamEvent {receivedAt:number;name:string;data:string}
