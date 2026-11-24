@@ -56,3 +56,14 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-header-table th,.http-header-table td {padding:7px 10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .http-header-table th {width:34%;font-weight:500;color:var(--muted-foreground)}
 .http-header-table tr+tr {border-top:1px solid var(--border)}
+.http-multipart {display:grid;gap:8px}
+.http-multipart-row {display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,2fr) auto;gap:8px;align-items:start}
+.http-multipart-row .input {width:100%;min-width:0}
+.http-multipart-row textarea {field-sizing:content;min-height:32px;max-height:140px;resize:none;line-height:20px;padding:5px 10px}
+.http-file-field,.http-form-actions {display:flex;gap:8px;align-items:center}
+.http-file-field {min-width:0;min-height:32px}
+.http-file-field label {position:relative;flex:none;cursor:pointer}
+.http-file-field label:focus-within {outline:2px solid var(--primary);outline-offset:2px}
+.http-file-field input {position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.http-file-field span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted-foreground)}
+.http-file-field span[data-selected=true] {color:var(--foreground)}

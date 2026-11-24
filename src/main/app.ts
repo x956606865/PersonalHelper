@@ -553,7 +553,7 @@ if (!app.requestSingleInstanceLock()) {
     const httpHistory=new HttpHistory(path.join(userData,'http-history.sqlite'));
     ipcMain.handle('http:history',(event,...args)=>{httpSender(event,args,1);return httpHistory.list(args[0]);});
     ipcMain.handle('http:history-detail',(event,...args)=>{httpSender(event,args,1);return httpHistory.detail(args[0]);});
-    ipcMain.handle('http:send',(event,...args)=>{httpSender(event,args,2);return sendRequest(args[0],args[1],httpHistory);});
+    ipcMain.handle('http:send',(event,...args)=>{httpSender(event,args,3);return sendRequest(args[0],args[1],httpHistory,args[2]);});
     const appRoot = app.getAppPath();
     const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));
     let choosingUpdate = false;

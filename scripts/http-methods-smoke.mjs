@@ -7,7 +7,7 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const profile=await mkdtemp(path.join(tmpdir(),'rei-http-methods-'));
-const shots=path.resolve('docs/plans/assets/http-methods');
+const shots=process.env.REI_TEST_SCREENSHOTS??path.resolve('docs/plans/assets/http-methods');
 const requests=[];
 const server=createServer(async(req,res)=>{
   const chunks=[];for await(const chunk of req)chunks.push(chunk);

@@ -1,5 +1,6 @@
-import {mkdir,readdir,readFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {mkdir,readdir,readFile,stat} from 'node:fs/promises';
+import {openAsBlob} from 'node:fs';
+import {basename,isAbsolute,join} from 'node:path';
 import {allowsHttpBody} from '../contracts/http-method';
 import {httpRequest,savedRequest,type HttpRequest,type HttpResponse} from '../contracts/http-client';
 import {z} from 'zod';
@@ -29,11 +30,30 @@ export async function saveRequest(directory:string,input:unknown){
   await writeJsonFile(join(directory,entry.id+'.json'),entry);
 }
 
-async function fetchResponse(request:HttpRequest):Promise<HttpResponse>{
+async function prepareUpload(request:HttpRequest,input:unknown){
+  const files=z.array(z.object({path:z.string().min(1).refine(isAbsolute),type:z.string()})).max(256).parse(input);
+  const count=request.multipart?.filter(part=>part.kind==='file').length??0;
+  if(files.length!==count)throw new Error('请为每个文件字段选择文件。');
+  if(!request.multipart)return;
+  const form=new FormData();
+  let index=0;
+  for(const part of request.multipart){
+    if(part.kind==='text'){form.append(part.name,part.value);continue;}
+    const file=files[index++]!;
+    try{
+      if(!(await stat(file.path)).isFile())throw new Error();
+      const blob=await openAsBlob(file.path,{type:part.mediaType || file.type || 'application/octet-stream'});
+      form.append(part.name,blob,basename(file.path));
+    }catch{throw new Error('无法读取 '+basename(file.path)+'，请重新选择文件。');}
+  }
+  return form;
+}
+
+async function fetchResponse(request:HttpRequest,form?:FormData):Promise<HttpResponse>{
   const started=performance.now();
   const response=await fetch(request.url,{
-    method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length'),
-    body:allowsHttpBody(request.method) && (request.body || request.method==='POST')?request.body:undefined,
+    method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length' && !(form && key.toLowerCase()==='content-type')),
+    body:form??(allowsHttpBody(request.method) && (request.body || request.method==='POST')?request.body:undefined),
     redirect:'manual',signal:AbortSignal.timeout(60000),
   });
   const reader=response.body?.getReader();
@@ -66,6 +86,7 @@ function redactor(request:HttpRequest,variables:string[]){
     }
   }
   for(const [key,value] of new URL(request.url).searchParams)if(sensitiveKey(key))secrets.add(value);
+  for(const part of request.multipart??[])if(part.kind==='text' && sensitiveKey(part.name))secrets.add(part.value);
   const forms=new Set<string>();
   for(const value of secrets){
     if(!value)continue;
@@ -79,14 +100,15 @@ function redactor(request:HttpRequest,variables:string[]){
     .replace(/\b(Bearer\s+)[a-z0-9._~+/=-]+/gi,'$1••••');
 }
 
-export async function sendRequest(input:unknown,metadata:unknown,history:HttpHistory):Promise<HttpResponse>{
+export async function sendRequest(input:unknown,metadata:unknown,history:HttpHistory,files:unknown=[]):Promise<HttpResponse>{
   const request=httpRequest.parse(input),context=sendContext.parse(metadata);
+  const form=await prepareUpload(request,files);
   const mask=redactor(request,context.secrets);
   const started=Date.now(),clock=performance.now();
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
   let response:HttpResponse;
-  try{response=await fetchResponse(request);}
+  try{response=await fetchResponse(request,form);}
   catch(error){
     const reason=mask(error instanceof Error?error.message:'请求失败');
     history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});

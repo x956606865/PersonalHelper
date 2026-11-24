@@ -3,6 +3,8 @@ import {httpTemplate,type HttpRequest} from './http-client';
 import {queryParts} from './http-environment';
 import {httpMethods,allowsHttpBody} from './http-method';
 
+import {curlFormParts,type MultipartPart} from './http-multipart';
+
 // Tokenize the literal arguments of a single POSIX-style cURL command.
 function argumentsOf(command:string){
   const text=command.trim().replace(/\r\n/g,'\n');
@@ -45,6 +47,7 @@ export function importCurl(command:string):HttpRequest{
   const [executable,...args]=argumentsOf(command);
   if(executable!=='curl' && executable!=='/usr/bin/curl')throw new Error('请粘贴以 curl 开头的命令。');
   let method='',url:string|undefined,json=false,head=false,queryData=false;
+  const multipart:MultipartPart[]=[];
   const data:string[]=[],headers:HttpRequest['headers']=[];
   function address(value:string){
     if(url!==undefined)throw new Error('每个请求只支持一个 URL。');
@@ -61,10 +64,11 @@ export function importCurl(command:string):HttpRequest{
     if(['--include','--show-headers','--compressed','--silent','--show-error','--globoff'].includes(arg))continue;
     const split=arg.startsWith('--')?arg.indexOf('='):arg.length>2?2:-1;
     const flag=split<0?arg:arg.slice(0,split);
-    if(!['-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--data-urlencode','--json'].includes(flag))
+    if(!['-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--data-urlencode','--json','-F','--form','--form-string'].includes(flag))
       throw new Error('此 cURL 选项暂不支持：'+flag);
     const value=split<0?args[++i]:arg.slice(split+(arg.startsWith('--')?1:0));
     if(value===undefined)throw new Error('cURL 选项缺少参数：'+flag);
+    if(['-F','--form','--form-string'].includes(flag)){multipart.push(...curlFormParts(value,flag==='--form-string'));continue;}
     if(flag==='--url'){address(value);continue;}
     if(flag==='-X' || flag==='--request'){method=value.toUpperCase();continue;}
     if(flag==='-H' || flag==='--header'){
@@ -88,18 +92,19 @@ export function importCurl(command:string):HttpRequest{
     data.push(value);
   }
   if(head && method && method!=='HEAD')throw new Error('--head 和显式请求方法冲突。');
-  const chosen=httpMethods.find(m=>m===(method || (head?'HEAD':data.length && !queryData?'POST':'GET')));
+  if(multipart.length && (data.length || queryData || head))throw new Error('文件表单不能与 --data、--get 或 --head 混用。');
+  const chosen=httpMethods.find(m=>m===(method || (head?'HEAD':(multipart.length || data.length) && !queryData?'POST':'GET')));
   if(!chosen)throw new Error('不支持此 HTTP 方法。');
   if(queryData && url && data.length){
     const {base,query,fragment}=queryParts(url);
     url=base+'?'+[query,...data].filter(Boolean).join('&')+fragment;
     data.length=0;
   }
-  if(data.length && !allowsHttpBody(chosen))throw new Error(chosen+' 请求不能携带请求体。');
+  if((data.length || multipart.length) && !allowsHttpBody(chosen))throw new Error(chosen+' 请求不能携带请求体。');
   const has=(name:string)=>headers.some(([key])=>key.toLowerCase()===name);
   if(data.length && !has('content-type'))headers.push(['Content-Type',json?'application/json':'application/x-www-form-urlencoded']);
   if(json && !has('accept'))headers.push(['Accept','application/json']);
-  const parsed=httpTemplate.safeParse({method:chosen,url,headers,body:data.join(json?'':'&')});
+  const parsed=httpTemplate.safeParse({method:chosen,url,headers:multipart.length?headers.filter(([key])=>key.toLowerCase()!=='content-type'):headers,multipart:multipart.length?multipart:undefined,body:data.join(json?'':'&')});
   if(!parsed.success)throw new Error('请检查 HTTP 地址、请求头和请求体。');
   return parsed.data;
 }

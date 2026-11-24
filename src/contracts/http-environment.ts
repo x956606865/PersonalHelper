@@ -57,7 +57,10 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment){
   const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value)]);
   const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
   const body=allowsHttpBody(draft.method)?expand(draft.body,form):'';
-  return {request:{...draft,url,headers,body},target,missing:[...missing],secrets:[...secrets]};
+  const multipart=allowsHttpBody(draft.method)?draft.multipart?.map(part=>part.kind==='text'
+    ?{kind:part.kind,name:part.name,value:expand(part.value)}
+    :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
+  return {request:{...draft,url,headers,body,multipart},target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

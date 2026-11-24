@@ -3,6 +3,8 @@ import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
+import {multipartPart} from './http-multipart';
+
 function validUrl(value:string){
   try{const url=new URL(value);return ['http:','https:'].includes(url.protocol) && !url.username && !url.password;}
   catch{return false;}
@@ -11,9 +13,10 @@ const fields=z.object({
   method:z.enum(httpMethods),
   url:z.string().trim().min(1).max(32768),
   headers:z.array(z.tuple([z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),z.string().max(65536).regex(/^[^\r\n\0]*$/)])).max(256),
+  multipart:z.array(multipartPart).max(256).optional(),
   body:z.string().max(2*1024*1024),
 });
-const requestBody=(r:{method:HttpMethod;body:string})=>allowsHttpBody(r.method) || !r.body;
+const requestBody=(r:{method:HttpMethod;body:string;multipart?:unknown[]})=>r.multipart ? allowsHttpBody(r.method) && !r.body : allowsHttpBody(r.method) || !r.body;
 export const httpTemplate=fields.refine(requestBody,'GET 和 HEAD 请求不能携带请求体。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
 export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'GET 和 HEAD 请求不能携带请求体。');
 export type HttpRequest=z.infer<typeof httpRequest>;
@@ -27,5 +30,5 @@ export interface HttpClient {
   save(entry:SavedRequest):Promise<void>;
   history(filter:HistoryFilter):Promise<HttpHistoryPage>;
   historyDetail(id:number):Promise<HttpHistoryDetail>;
-  send(request:HttpRequest,context:SendContext):Promise<HttpResponse>;
+  send(request:HttpRequest,context:SendContext,files?:File[]):Promise<HttpResponse>;
 }

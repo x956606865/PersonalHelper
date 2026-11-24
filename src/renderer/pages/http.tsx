@@ -10,9 +10,13 @@ import {Dialog,Notice,useToast} from '../components/ui';
 import {api} from '../lib/bridge';
 import './http.css';
 
+import {MultipartEditor,type DraftPart} from './http-multipart';
+import {multipartType} from '../../contracts/http-multipart';
+
+type Draft=Omit<HttpRequest,'multipart'> & {multipart?:DraftPart[]};
 const emptyRequest=():HttpRequest=>({method:'GET',url:'',headers:[],body:''});
 const client=api.http!;
-const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本'};
+const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)'};
 type Tab='查询参数'|'请求头'|'请求体';
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
 function pairsEditor(pairs:[string,string][],update:(pairs:[string,string][])=>void,label:string){
@@ -31,7 +35,7 @@ function pairsEditor(pairs:[string,string][],update:(pairs:[string,string][])=>v
 export function HttpPage(){
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
-  const [draft,setDraft]=useState<HttpRequest>(emptyRequest),[id,setId]=useState<string>(()=>crypto.randomUUID());
+  const [draft,setDraft]=useState<Draft>(emptyRequest),[id,setId]=useState<string>(()=>crypto.randomUUID());
   const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [envId,setEnvId]=useState(()=>localStorage.getItem('reipanel.http.environment')??'');
@@ -43,11 +47,14 @@ export function HttpPage(){
     setResponse(undefined);setError('');
   }
   const [responseTab,setResponseTab]=useState<'正文'|'响应头'>('正文');
-  const contentType=draft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase()??'';
+  const rawType=draft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase()??'';
+  const contentType=draft.multipart?multipartType:rawType===multipartType?'raw-multipart':rawType;
+  const parts=allowsHttpBody(draft.method)?draft.multipart:undefined;
+  const incompleteForm=parts?.some(part=>!part.name || (part.kind==='file' && !part.file));
   function changeType(type:string){
     const headers=draft.headers.filter(([key])=>key.toLowerCase()!=='content-type');
-    if(type)headers.push(['Content-Type',type]);
-    setDraft({...draft,headers});
+    if(type && type!==multipartType)headers.push(['Content-Type',type]);
+    setDraft({...draft,headers,multipart:type===multipartType?[]:undefined,body:type===multipartType?'':draft.body});
   }
   const [response,setResponse]=useState<HttpResponse>(),[error,setError]=useState('');
   const [tab,setTab]=useState<Tab>('查询参数'),[modal,setModal]=useState<'import'|'save'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
@@ -61,14 +68,14 @@ export function HttpPage(){
   const selected=entries.find(e=>e.id===id);
   function open(request:HttpRequest,id=''){
     setDraft(request);setId(id || crypto.randomUUID());setResponse(undefined);setError('');
-    setTab(request.body?'请求体':'查询参数');
+    setTab(request.multipart || request.body?'请求体':'查询参数');
   }
   function dialog(which:'import'|'save'){
     setValue(which==='save'?selected?.name??'':'');setFeedback('');setModal(which);
   }
   function checked(){
-    const result=httpTemplate.safeParse({...draft,headers:draft.headers.filter(([k,v])=>k || v),body:allowsHttpBody(draft.method)?draft.body:''});
-    if(!result.success)throw new Error('请检查 HTTP 地址和请求头。');
+    const result=httpTemplate.safeParse({...draft,headers:draft.headers.filter(([k,v])=>k || v),multipart:parts,body:allowsHttpBody(draft.method)?draft.body:''});
+    if(!result.success)throw new Error('请检查 HTTP 地址、请求头和表单字段。');
     return result.data;
   }
   async function save(){
@@ -85,8 +92,9 @@ export function HttpPage(){
     setBusy(true);setError('');setResponse(undefined);
     try{
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
+      const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
       const reply=await client.send(resolved.request,{requestId:id,name:selected?.name??'',
-        environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets});
+        environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply.historyWarning)toast('error',reply.historyWarning);
       setResponseTab(!reply.body?'响应头':'正文');
       setResponse({...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)});
@@ -118,16 +126,16 @@ export function HttpPage(){
             const method=e.target.value as HttpRequest['method'];setDraft({...draft,method});if(!allowsHttpBody(method) && tab==='请求体')setTab('查询参数');
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
           <input aria-label="请求 URL" type="url" className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" value={draft.url} onChange={e=>setDraft({...draft,url:e.target.value})}/>
-          <button className="btn btn-primary" disabled={!resolved.target || !!resolved.missing.length} onClick={()=>void send()}><Icon name="play" size={14}/>{busy?'处理中…':'发送'}</button></div>
+          <button className="btn btn-primary" disabled={!resolved.target || !!resolved.missing.length || incompleteForm} onClick={()=>void send()}><Icon name="play" size={14}/>{busy?'处理中…':'发送'}</button></div>
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <div className="http-tabs">{(['查询参数','请求头','请求体'] as const).map(name=><button key={name} aria-pressed={tab===name}
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>setTab(name)}>{name}</button>)}</div>
           {tab==='请求体' && <><label className="http-body-type">正文格式<select className="input" value={contentType} onChange={e=>changeType(e.target.value)}>
             {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-            {!(contentType in bodyTypes) && <option value={contentType}>{contentType}</option>}
+            {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}
           </select></label>
-          {contentType==='application/x-www-form-urlencoded'?pairsEditor([...new URLSearchParams(draft.body)],pairs=>setDraft({...draft,body:encodeHttpPairs(pairs)}),'表单字段'):
+          {draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor([...new URLSearchParams(draft.body)],pairs=>setDraft({...draft,body:encodeHttpPairs(pairs)}),'表单字段'):
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>}
           {tab==='请求头' && pairsEditor(draft.headers,headers=>setDraft({...draft,headers}),'请求头')}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor([...new URLSearchParams(queryParts(draft.url).query)],pairs=>{

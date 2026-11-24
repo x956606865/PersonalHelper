@@ -178,7 +178,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   http:{listEnvironments:()=>ipcRenderer.invoke('http:environments'),saveEnvironment:entry=>ipcRenderer.invoke('http:save-environment',entry),
     list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),
     history:filter=>ipcRenderer.invoke('http:history',filter),historyDetail:id=>ipcRenderer.invoke('http:history-detail',id),
-    send:(request,context)=>ipcRenderer.invoke('http:send',request,context)},
+    send:(request,context,files=[])=>ipcRenderer.invoke('http:send',request,context,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type})))},
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
     setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),
