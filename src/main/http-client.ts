@@ -1,8 +1,10 @@
 import {mkdir,readdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {httpRequest,savedRequest,type HttpResponse} from '../contracts/http-client';
+import {httpRequest,savedRequest,type HttpRequest,type HttpResponse} from '../contracts/http-client';
 import {z} from 'zod';
-import {httpEnvironment} from '../contracts/http-environment';
+import {sendContext} from '../contracts/http-history';
+import type {HttpHistory} from './http-history';
+import {httpEnvironment,sensitiveKey,maskHttpText} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
 
 async function listEntries<T extends {name:string}>(directory:string,schema:z.ZodType<T>){
@@ -26,8 +28,7 @@ export async function saveRequest(directory:string,input:unknown){
   await writeJsonFile(join(directory,entry.id+'.json'),entry);
 }
 
-export async function sendRequest(input:unknown):Promise<HttpResponse>{
-  const request=httpRequest.parse(input);
+async function fetchResponse(request:HttpRequest):Promise<HttpResponse>{
   const started=performance.now();
   const response=await fetch(request.url,{
     method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length'),
@@ -49,4 +50,49 @@ export async function sendRequest(input:unknown):Promise<HttpResponse>{
   }
   parts.push(decoder.decode());
   return {status:response.status,statusText:response.statusText,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
+}
+
+function redactor(request:HttpRequest,variables:string[]){
+  const secrets=new Set(variables);
+  for(const [key,value] of request.headers){
+    if(/^(?:proxy-)?authorization$/i.test(key))secrets.add(value.replace(/^\S+\s+/, ''));
+    else if(sensitiveKey(key))secrets.add(value);
+    else if(/^cookie$/i.test(key)){
+      for(const cookie of value.split(';')){
+        const equals=cookie.indexOf('=');
+        if(equals>=0)secrets.add(cookie.slice(equals+1).trim());
+      }
+    }
+  }
+  for(const [key,value] of new URL(request.url).searchParams)if(sensitiveKey(key))secrets.add(value);
+  const forms=new Set<string>();
+  for(const value of secrets){
+    if(!value)continue;
+    forms.add(value);forms.add(JSON.stringify(value).slice(1,-1));
+    forms.add(encodeURIComponent(Buffer.from(value).toString('utf8')));
+  }
+  const values=[...forms];
+  return (text:string)=>maskHttpText(text,values)
+    // Also mask tokens issued by the server, which may not appear in the request.
+    .replace(/("(?:[\w-]*token|password|client_secret|api[_-]?key)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,'$1"••••"')
+    .replace(/\b(Bearer\s+)[a-z0-9._~+/=-]+/gi,'$1••••');
+}
+
+export async function sendRequest(input:unknown,metadata:unknown,history:HttpHistory):Promise<HttpResponse>{
+  const request=httpRequest.parse(input),context=sendContext.parse(metadata);
+  const mask=redactor(request,context.secrets);
+  const started=Date.now(),clock=performance.now();
+  const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
+    environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
+  let response:HttpResponse;
+  try{response=await fetchResponse(request);}
+  catch(error){
+    const reason=mask(error instanceof Error?error.message:'请求失败');
+    history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
+    throw new Error(reason);
+  }
+  const archived={...response,statusText:mask(response.statusText),body:mask(response.body)};
+  try{history.add({...record,...archived});}
+  catch{return {...response,historyWarning:'已收到响应，但请求历史写入失败。'};}
+  return response;
 }

@@ -1,0 +1,51 @@
+import Database from 'better-sqlite3';
+import {openSync,closeSync} from 'node:fs';
+import {z} from 'zod';
+import {historyFilter,type HttpHistoryDetail,type HttpHistoryItem,type HttpHistoryPage} from '../contracts/http-history';
+
+type HistoryWrite=Omit<HttpHistoryDetail,'id'> & {requestId:string};
+const summary='id,name,started,environmentId,environmentName,method,host,status,elapsed';
+
+export class HttpHistory{
+  private connection?:Database.Database;
+  constructor(private readonly file:string){}
+  private get db(){
+    if(!this.connection){
+      closeSync(openSync(this.file,'a',0o600));
+      const db=new Database(this.file);
+      db.exec(`CREATE TABLE IF NOT EXISTS history(
+        id INTEGER PRIMARY KEY,requestId TEXT NOT NULL,name TEXT NOT NULL,started INTEGER NOT NULL,
+        environmentId TEXT,environmentName TEXT NOT NULL,method TEXT NOT NULL,host TEXT NOT NULL,
+        status INTEGER,statusText TEXT NOT NULL,elapsed INTEGER NOT NULL,body TEXT NOT NULL,truncated INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS history_request ON history(requestId,started DESC,id DESC);
+      CREATE INDEX IF NOT EXISTS history_env ON history(environmentId,started DESC,id DESC);`);
+      this.connection=db;
+    }
+    return this.connection;
+  }
+  add(entry:HistoryWrite){
+    this.db.prepare(`INSERT INTO history(requestId,name,started,environmentId,environmentName,method,host,status,statusText,elapsed,body,truncated)
+      VALUES(@requestId,@name,@started,@environmentId,@environmentName,@method,@host,@status,@statusText,@elapsed,@body,@truncated)`)
+      .run({...entry,truncated:Number(entry.truncated)});
+  }
+  list(input:unknown):HttpHistoryPage{
+    const {requestId,environmentId,page}=historyFilter.parse(input);
+    const terms:string[]=[],params:(string|null)[]=[];
+    if(requestId){terms.push('requestId=?');params.push(requestId);}
+    const where=()=>terms.length?' WHERE '+terms.join(' AND '):'';
+    const environments=this.db.prepare<unknown[],{id:string|null;name:string}>(`SELECT environmentId AS id,environmentName AS name,max(history.id) AS lastId
+      FROM history`+where()+' GROUP BY environmentId ORDER BY lastId DESC').all(...params);
+    if(environmentId!==undefined){terms.push('environmentId IS ?');params.push(environmentId);}
+    const size=30;
+    const rows=this.db.prepare<unknown[],HttpHistoryItem>('SELECT '+summary+' FROM history'+where()+' ORDER BY started DESC,id DESC LIMIT ? OFFSET ?')
+      .all(...params,size+1,page*size);
+    return {items:rows.slice(0,size),more:rows.length>size,environments};
+  }
+  detail(id:unknown):HttpHistoryDetail{
+    const row=this.db.prepare<[number],HttpHistoryDetail>('SELECT '+summary+',statusText,body,truncated FROM history WHERE id=?')
+      .get(z.number().int().positive().parse(id));
+    if(!row)throw new Error('找不到这条请求历史。');
+    return {...row,truncated:Boolean(row.truncated)};
+  }
+}

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
 function validUrl(value:string){
@@ -17,11 +18,13 @@ export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HT
 export type HttpRequest=z.infer<typeof httpRequest>;
 export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate});
 export type SavedRequest=z.infer<typeof savedRequest>;
-export interface HttpResponse {status:number;statusText:string;elapsed:number;body:string;truncated:boolean}
+export interface HttpResponse {status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export interface HttpClient {
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   list():Promise<SavedRequest[]>;
   save(entry:SavedRequest):Promise<void>;
-  send(request:HttpRequest):Promise<HttpResponse>;
+  history(filter:HistoryFilter):Promise<HttpHistoryPage>;
+  historyDetail(id:number):Promise<HttpHistoryDetail>;
+  send(request:HttpRequest,context:SendContext):Promise<HttpResponse>;
 }

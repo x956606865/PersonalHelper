@@ -1,4 +1,5 @@
 import {listRequests,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {HttpHistory} from './http-history';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
 import { SshFileAccess } from './ssh-file-access';
@@ -549,7 +550,10 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('http:save-environment',(event,...args)=>{httpSender(event,args,1);return saveEnvironment(environmentDirectory,args[0]);});
     ipcMain.handle('http:list',(event,...args)=>{httpSender(event,args,0);return listRequests(requestDirectory);});
     ipcMain.handle('http:save',(event,...args)=>{httpSender(event,args,1);return saveRequest(requestDirectory,args[0]);});
-    ipcMain.handle('http:send',(event,...args)=>{httpSender(event,args,1);return sendRequest(args[0]);});
+    const httpHistory=new HttpHistory(path.join(userData,'http-history.sqlite'));
+    ipcMain.handle('http:history',(event,...args)=>{httpSender(event,args,1);return httpHistory.list(args[0]);});
+    ipcMain.handle('http:history-detail',(event,...args)=>{httpSender(event,args,1);return httpHistory.detail(args[0]);});
+    ipcMain.handle('http:send',(event,...args)=>{httpSender(event,args,2);return sendRequest(args[0],args[1],httpHistory);});
     const appRoot = app.getAppPath();
     const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));
     let choosingUpdate = false;

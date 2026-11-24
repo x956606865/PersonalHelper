@@ -1,0 +1,54 @@
+import {useEffect,useState} from 'react';
+import type {HttpHistoryDetail,HttpHistoryPage} from '../../contracts/http-history';
+import {api} from '../lib/bridge';
+import {Dialog,Notice} from '../components/ui';
+import {Icon} from '../components/icon';
+
+function HistoryBody({id}:{id:number}){
+  const [entry,setEntry]=useState<HttpHistoryDetail>(),[error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    api.http!.historyDetail(id).then(row=>{if(active)setEntry(row);},()=>{if(active)setError('读取这次响应失败。');});
+    return ()=>{active=false;};
+  },[id]);
+  if(error)return <Notice tone="error">{error}</Notice>;
+  if(!entry)return <p role="status">正在读取响应…</p>;
+  return <section className="http-history-body" aria-label="历史响应正文">
+    <h3>{entry.status===null?'错误信息':'响应正文'}</h3>
+    {entry.truncated && <small>仅保留前 2 MiB 正文</small>}
+    <pre>{entry.body || '（空正文）'}</pre>
+  </section>;
+}
+
+export function HttpHistoryDialog({requestId,name,close}:{requestId?:string;name?:string;close:()=>void}){
+  const [env,setEnv]=useState('all'),[page,setPage]=useState(0),[selected,setSelected]=useState<number>();
+  const [data,setData]=useState<HttpHistoryPage>(),[error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    setData(undefined);setError('');setSelected(undefined);
+    api.http!.history({requestId,environmentId:env==='all'?undefined:env==='none'?null:env,page}).then(
+      rows=>{if(active)setData(rows);},()=>{if(active)setError('读取请求历史失败。');});
+    return ()=>{active=false;};
+  },[env,page,requestId]);
+  return <Dialog wide title="请求历史" closeLabel="关闭" onClose={close}>
+    <div className="http-history-tools"><strong>{name || '全部请求'}</strong>
+      <label>环境<select className="input" aria-label="历史环境" value={env} onChange={e=>{setEnv(e.target.value);setPage(0);}}>
+        <option value="all">全部环境</option>
+        {data?.environments.map(item=><option key={item.id??'none'} value={item.id??'none'}>{item.name}</option>)}
+      </select></label></div>
+    {error?<Notice tone="error">{error}</Notice>:!data?<p role="status">正在读取…</p>:!data.items.length?<p>暂无请求历史。</p>:
+      <div className="http-history-list">{data.items.map(item=><article key={item.id}>
+        <button className="http-history-row" aria-expanded={selected===item.id} onClick={()=>setSelected(selected===item.id?undefined:item.id)}>
+          <Icon name={selected===item.id?'chevronDown':'chevronRight'} size={14}/>
+          <span className="http-history-destination"><strong>{item.environmentName}{!requestId && ' · '+(item.name || '未命名请求')}</strong>
+            <code>{item.method} {item.host}</code></span>
+          <span className="http-history-result"><b data-ok={item.status!==null && item.status>=200 && item.status<300}>{item.status??'请求失败'}</b><span>{item.elapsed} ms</span></span>
+          <time dateTime={new Date(item.started).toISOString()}>{new Date(item.started).toLocaleString()}</time>
+        </button>
+        {selected===item.id && <HistoryBody key={item.id} id={item.id}/>}
+      </article>)}</div>}
+    {(page>0 || data?.more) && <footer className="http-history-pages">
+      <button className="btn btn-secondary btn-sm" disabled={page===0} onClick={()=>setPage(page-1)}>上一页</button>
+      <button className="btn btn-secondary btn-sm" disabled={!data?.more} onClick={()=>setPage(page+1)}>下一页</button></footer>}
+  </Dialog>;
+}

@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {httpTemplate,type HttpRequest,type SavedRequest,type HttpResponse} from '../../contracts/http-client';
 import {maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,withQuery,type HttpEnvironment} from '../../contracts/http-environment';
+import {HttpHistoryDialog} from './http-history';
 import {EnvironmentDialog} from './http-environment';
 import {importCurl} from '../../contracts/http-curl';
 import {Icon} from '../components/icon';
@@ -28,7 +29,8 @@ function pairsEditor(pairs:[string,string][],update:(pairs:[string,string][])=>v
 export function HttpPage(){
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
-  const [draft,setDraft]=useState<HttpRequest>(emptyRequest),[id,setId]=useState('');
+  const [draft,setDraft]=useState<HttpRequest>(emptyRequest),[id,setId]=useState<string>(()=>crypto.randomUUID());
+  const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [envId,setEnvId]=useState(()=>localStorage.getItem('reipanel.http.environment')??'');
   const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
@@ -49,7 +51,7 @@ export function HttpPage(){
   },[]);
   const selected=entries.find(e=>e.id===id);
   function open(request:HttpRequest,id=''){
-    setDraft(request);setId(id);setResponse(undefined);setError('');
+    setDraft(request);setId(id || crypto.randomUUID());setResponse(undefined);setError('');
     setTab(request.body?'请求体':'查询参数');
   }
   function dialog(which:'import'|'save'){
@@ -64,7 +66,7 @@ export function HttpPage(){
     if(!value.trim()){setFeedback('请填写请求名称。');return;}
     setBusy(true);
     try{
-      const entry={id:id || crypto.randomUUID(),name:value.trim(),request:checked()};
+      const entry={id,name:value.trim(),request:checked()};
       await client.save(entry);
       setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
       setId(entry.id);setModal(undefined);toast('success','请求已保存');
@@ -74,7 +76,9 @@ export function HttpPage(){
     setBusy(true);setError('');setResponse(undefined);
     try{
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
-      const reply=await client.send(resolved.request);
+      const reply=await client.send(resolved.request,{requestId:id,name:selected?.name??'',
+        environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets});
+      if(reply.historyWarning)toast('error',reply.historyWarning);
       setResponse({...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)});
     }
     catch(e){setError(maskHttpText(errorText(e),resolved.secrets));}finally{setBusy(false);}
@@ -90,7 +94,8 @@ export function HttpPage(){
         <span className="http-method" data-method={entry.request.method}>{entry.request.method}</span><span>{entry.name}</span></button>)}
     </aside><div className="http-work">
       <section className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
-        <button className="btn btn-secondary btn-sm" disabled={busy || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></header>
+        <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
+        <button className="btn btn-secondary btn-sm" disabled={busy || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <fieldset disabled={busy}>
           <div className="http-env-bar">
             <label>环境<select aria-label="当前环境" className="input" value={environment?.id??''} onChange={e=>{
@@ -121,6 +126,7 @@ export function HttpPage(){
           <p className="http-muted">{busy?'正在处理…':'发送请求后在这里查看响应。'}</p>}
       </section>
     </div></div>
+    {showHistory && <HttpHistoryDialog requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
     {envDialog && <EnvironmentDialog initial={envDialog==='edit'?environment:undefined} close={()=>setEnvDialog(undefined)} saved={env=>{
       setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
       selectEnvironment(env.id);setEnvDialog(undefined);
