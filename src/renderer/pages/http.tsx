@@ -9,6 +9,8 @@ import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
+import type {SentRequest} from '../../contracts/http-history';
+import {historyDraft,historyHeaderBindings,historyRefills} from '../../contracts/http-history-draft';
 import {SentRequestView} from './http-sent-request';
 import {HttpHistoryDialog} from './http-history';
 import {ResponseVariableDialog} from './http-response-variable';
@@ -156,7 +158,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
   const [libraryReady,setLibraryReady]=useState(false);
   const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
-  const resolved=resolveHttpDraft(applyAuth(draft,policy,managedHeaders),environment);
+  const withAuth=applyAuth(draft,policy,managedHeaders);
+  const resolved=resolveHttpDraft(withAuth,environment);
+  const refills=historyRefills(withAuth);
   const variableNames=(environment?.variables??[]).map(v=>v.key);
   function rememberEnvironment(env:HttpEnvironment){
     setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
@@ -225,6 +229,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
   }
+  function openHistory(sent:SentRequest,needsCookie?:boolean){
+    const item=createTab(nextNumber.current++,sent.environmentId??'',historyDraft(sent,needsCookie));
+    item.auth=sent.edit?.auth;
+    setTabs(items=>[...items,item]);setActiveId(item.id);setShowHistory(false);
+  }
   function closeTab(item:RequestTab){
     if(item.transfer)return;
     const remaining=tabs.filter(other=>other.id!==item.id);
@@ -292,7 +301,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(resolved.pathError)throw new Error(resolved.pathError);
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
       const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
-      const reply=await client.send(resolved.request,{sendId,download,requestId:id,name:selected?.name??'',
+      const reply=await client.send(resolved.request,{sendId,download,auth:policy,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
@@ -312,7 +321,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
   }
 
-  const incompleteRequest=!libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
+  const incompleteRequest=refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
   const sendDisabled=saving || incompleteRequest;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onInput={e=>rememberFocus(e.target)} onSelect={e=>rememberFocus(e.target)} onFocusCapture={e=>{lastFocus.current=e.target;rememberFocus(e.target);}}><div className="page-inner">
@@ -371,6 +380,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             {resolved.preview && <div className="http-path-preview"><span>实际地址</span><code aria-label="实际请求地址">{resolved.preview}</code></div>}
             {resolved.pathError && <p className="http-muted" role="status">{resolved.pathError}</p>}
           </fieldset>}
+          {refills.length>0 && <p role="status" className="http-missing">请补填历史中已遮罩的值（{refills.join('、')}）。</p>}
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体','鉴权'] as const).map(name=><button key={name} aria-pressed={tab===name}
@@ -399,7 +409,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       rememberEnvironment(env);setField(undefined);toast('success','变量已保存到 '+env.name);
     }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} close={()=>setShowCookies(false)}/>}
-    {showHistory && <HttpHistoryDialog requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
+    {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
     {envDialog && <EnvironmentDialog initial={envDialog==='edit'?environment:undefined} close={()=>setEnvDialog(undefined)} saved={env=>{
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);

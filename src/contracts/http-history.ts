@@ -1,7 +1,12 @@
 import {z} from 'zod';
+import {headerName,httpAuth,type HttpAuth} from './http-auth';
+import type {HttpMethod} from './http-method';
+
+// Only a variable reference may cross this boundary, never a literal header value.
+const headerBinding=z.tuple([headerName,z.string().regex(/^(?:(?:Bearer|Basic) )?\{\{[A-Za-z_][A-Za-z0-9_]*\}\}$/i)]);
 
 export const sendContext=z.object({
-  download:z.boolean().optional(),
+  download:z.boolean().optional(),auth:httpAuth.optional(),headerBindings:z.array(headerBinding).max(256).optional(),
   sendId:z.uuid(),requestId:z.uuid(),name:z.string().max(120),
   environment:z.object({id:z.uuid(),name:z.string().max(120)}).optional(),
   secrets:z.array(z.string().max(32768)).max(128),
@@ -21,8 +26,9 @@ export interface HttpHistoryPage {
   items:HttpHistoryItem[];more:boolean;environments:{id:string|null;name:string}[];
 }
 export interface SentRequest {
-  environmentId:string|null;environmentName:string;method:string;url:string;
+  environmentId:string|null;environmentName:string;method:HttpMethod;url:string;
   headers:[string,string][];body:string;
-  multipart?:{name:string;value:string;file:boolean}[];
+  multipart?:{name:string;value:string;file:boolean;mediaType?:string}[];
+  edit?:{headerNames:string[];auth?:HttpAuth;headerBindings?:[string,string][];followRedirects?:boolean};
 }
-export interface HttpHistoryDetail extends HttpHistoryItem {body:string;truncated:boolean;sentRequest?:SentRequest}
+export interface HttpHistoryDetail extends HttpHistoryItem {body:string;truncated:boolean;sentRequest?:SentRequest;needsCookie?:boolean}

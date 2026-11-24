@@ -2,7 +2,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {channel} from 'node:diagnostics_channel';
 import {sensitiveKey} from '../contracts/http-environment';
 import type {HttpRequest} from '../contracts/http-client';
-import type {SentRequest} from '../contracts/http-history';
+import type {SentRequest,SendContext} from '../contracts/http-history';
 
 type HeaderList=SentRequest['headers'];
 export type HeaderCapture={headers?:HeaderList};
@@ -46,7 +46,7 @@ function maskPairs(encoded:string){
 }
 
 export function sentRequestSnapshot(request:HttpRequest,form:FormData|undefined,capture:HeaderCapture,
-  environment:Pick<SentRequest,'environmentId'|'environmentName'>,mask:(text:string)=>string):SentRequest|undefined{
+  environment:Pick<SentRequest,'environmentId'|'environmentName'>,mask:(text:string)=>string,context:SendContext):SentRequest|undefined{
   if(!capture.headers)return;
   const url=new URL(request.url);
   url.hash='';
@@ -74,7 +74,10 @@ export function sentRequestSnapshot(request:HttpRequest,form:FormData|undefined,
     }catch{/* Raw or incomplete JSON is still a sendable body. */}
   }
   const multipart=form?Array.from(form.entries(),([name,value])=>({name:mask(name),file:typeof value!=='string',
-    value:sensitiveKey(name)?hidden:mask(typeof value==='string'?value:value.name)})):undefined;
+    value:sensitiveKey(name)?hidden:mask(typeof value==='string'?value:value.name),
+    mediaType:typeof value!=='string' && /^[\w.+-]+\/[\w.+-]+$/.test(value.type)?value.type:undefined})):undefined;
   return {environmentId:environment.environmentId,environmentName:environment.environmentName,method:request.method,
-    url:mask(address),headers,body:mask(body),multipart};
+    url:mask(address),headers,body:mask(body),multipart,
+    edit:{headerNames:request.headers.map(([key])=>mask(key.toLowerCase())),auth:context.auth,
+      headerBindings:context.headerBindings,followRedirects:request.followRedirects}};
 }

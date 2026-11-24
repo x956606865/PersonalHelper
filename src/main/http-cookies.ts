@@ -1,6 +1,7 @@
 import {openSync,closeSync} from 'node:fs';
 import Database from 'better-sqlite3';
 import {Cookie,CookieJar} from 'tough-cookie';
+import type {SentRequest} from '../contracts/http-history';
 import type {HttpCookie,HttpCookieKey,HttpRequest} from '../contracts/http-client';
 
 export class HttpCookies{
@@ -32,6 +33,14 @@ export class HttpCookies{
   header(environment:string,request:Pick<HttpRequest,'headers'|'url'>){
     if(request.headers.some(([key])=>key.toLowerCase()==='cookie'))return '';
     return this.jar(environment).getCookieStringSync(request.url);
+  }
+  needsCookieForDraft(sent:SentRequest){
+    if(!sent.edit || sent.edit.headerNames.includes('cookie'))return false;
+    const cookie=sent.headers.find(([name])=>name.toLowerCase()==='cookie')?.[1];
+    if(!cookie)return false;
+    if(!URL.canParse(sent.url))return true;
+    const available=new Set(this.jar(sent.environmentId??'').getCookiesSync(sent.url).map(item=>item.key));
+    return cookie.split(';').some(pair=>!available.has(pair.split('=',1)[0]!.trim()));
   }
   receive(environment:string,url:string,lines:string[]){
     if(!lines.length)return [];

@@ -1,11 +1,13 @@
 import {useEffect,useState} from 'react';
-import type {HttpHistoryDetail,HttpHistoryPage} from '../../contracts/http-history';
+import type {HttpHistoryDetail,HttpHistoryPage,SentRequest} from '../../contracts/http-history';
 import {SentRequestView} from './http-sent-request';
 import {api} from '../lib/bridge';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 
-function HistoryBody({id}:{id:number}){
+type EditHistory=(request:SentRequest,needsCookie?:boolean)=>void;
+
+function HistoryBody({id,edit}:{id:number;edit:EditHistory}){
   const [view,setView]=useState<'响应'|'实际请求'>('响应');
   const [entry,setEntry]=useState<HttpHistoryDetail>(),[error,setError]=useState('');
   useEffect(()=>{
@@ -16,8 +18,9 @@ function HistoryBody({id}:{id:number}){
   if(error)return <Notice tone="error">{error}</Notice>;
   if(!entry)return <p role="status">正在读取响应…</p>;
   return <div className="http-history-body">
-    {entry.sentRequest && <div className="http-tabs">{(['响应','实际请求'] as const).map(name=>
-      <button key={name} aria-pressed={name===view} onClick={()=>setView(name)}>{name}</button>)}</div>}
+    {entry.sentRequest && <div className="http-history-actions"><div className="http-tabs">{(['响应','实际请求'] as const).map(name=>
+      <button key={name} aria-pressed={name===view} onClick={()=>setView(name)}>{name}</button>)}</div>
+      <button className="btn btn-secondary btn-sm" onClick={()=>edit(entry.sentRequest!,entry.needsCookie)}><Icon name="plus" size={14}/>在新标签编辑</button></div>}
     {view==='实际请求' && entry.sentRequest?<SentRequestView request={entry.sentRequest}/>:
       entry.status===null && entry.statusText==='已取消'?<p>请求已取消，未保存响应正文。</p>:
       <section aria-label="历史响应正文"><h3>{entry.status===null?'错误信息':'响应正文'}</h3>
@@ -27,7 +30,7 @@ function HistoryBody({id}:{id:number}){
   </div>;
 }
 
-export function HttpHistoryDialog({requestId,name,close}:{requestId?:string;name?:string;close:()=>void}){
+export function HttpHistoryDialog({requestId,name,close,edit}:{requestId?:string;name?:string;close:()=>void;edit:EditHistory}){
   const [env,setEnv]=useState('all'),[page,setPage]=useState(0),[selected,setSelected]=useState<number>();
   const [data,setData]=useState<HttpHistoryPage>(),[error,setError]=useState('');
   useEffect(()=>{
@@ -52,7 +55,7 @@ export function HttpHistoryDialog({requestId,name,close}:{requestId?:string;name
           <span className="http-history-result"><b data-canceled={item.status===null && item.statusText==='已取消'} data-ok={item.status!==null && item.status>=200 && item.status<300}>{item.status??item.statusText}</b><span>{item.elapsed} ms</span></span>
           <time dateTime={new Date(item.started).toISOString()}>{new Date(item.started).toLocaleString()}</time>
         </button>
-        {selected===item.id && <HistoryBody key={item.id} id={item.id}/>}
+        {selected===item.id && <HistoryBody key={item.id} id={item.id} edit={edit}/>}
       </article>)}</div>}
     {(page>0 || data?.more) && <footer className="http-history-pages">
       <button className="btn btn-secondary btn-sm" disabled={page===0} onClick={()=>setPage(page-1)}>上一页</button>

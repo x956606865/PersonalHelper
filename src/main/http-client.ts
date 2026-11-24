@@ -185,7 +185,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
   const capture:HeaderCapture={};
-  const snapshotRequest=()=>sentRequestSnapshot(request,form,capture,record,redactor(request,[...secrets]));
+  const snapshotRequest=()=>sentRequestSnapshot(request,form,capture,record,redactor(request,[...secrets]),context);
   const hops:HttpHop[]=[];
   const maskedHops=()=>hops.map(hop=>({...hop,url:mask(hop.url)}));
   let response:HttpResponse;

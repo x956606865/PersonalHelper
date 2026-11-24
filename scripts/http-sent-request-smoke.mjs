@@ -10,7 +10,8 @@ import {CookieJar} from 'tough-cookie';
 import {_electron} from 'playwright-core';
 
 const profile=await mkdtemp(path.join(tmpdir(),'rei-http-sent-'));
-const shots=path.resolve('docs/plans/assets/http-sent-request');
+const editHistory=process.argv.includes('--edit-history');
+const shots=path.resolve('docs/plans/assets',editHistory?'http-history-draft':'http-sent-request');
 const sql=(file,query)=>execFileSync('/usr/bin/sqlite3',[path.join(profile,file),query],{encoding:'utf8'}).trim();
 const history=query=>sql('http-history.sqlite',query);
 const token='private-token-'+randomUUID(),sid='private-session-'+randomUUID();
@@ -82,7 +83,11 @@ try{
   await page.getByRole('textbox',{name:'请求体'}).fill('{"note":"修改后的草稿"}');await page.getByLabel('当前环境').selectOption(localId);
   const response=page.getByRole('region',{name:'响应'});
   await response.getByRole('button',{name:'实际请求'}).click();await checkSnapshot(response,qa);
-  await response.screenshot({path:path.join(shots,'response.png')});
+  if(editHistory){
+    const qaEnv=envs[0];
+    qaEnv.variables.find(v=>v.key==='token').value='';
+    await page.evaluate(env=>window.reiPanel.http.saveEnvironment(env),qaEnv);
+  }else await response.screenshot({path:path.join(shots,'response.png')});
   await app.close();app=undefined;await launch();await button('接口').click();
   assert.equal(await page.getByLabel('当前环境').inputValue(),localId);
   assert.equal(await page.getByLabel('路径参数 id').inputValue(),'73');
@@ -95,7 +100,46 @@ try{
   const disk=await readFile(path.join(profile,'http-history.sqlite'));
   for(const secret of [sid,token])assert.equal(disk.includes(secret),false);
   assert.equal(hits.QA.length,1);assert.equal(hits.本机.length,0);
-  console.log('PASS: QA 1, local 0; wire headers and body matched, history masked before INSERT, old history and changed draft restored.');
+  if(editHistory){
+    const original=page.getByRole('tab',{name:'查询订单',exact:true});
+    await dialog.getByRole('button',{name:'在新标签编辑'}).click();await dialog.waitFor({state:'hidden'});
+    assert.equal(await page.getByRole('tab').count(),2);
+    assert.equal(await page.getByLabel('当前环境').inputValue(),qaId);
+    const url=page.getByLabel('请求 URL');
+    assert.equal(await url.inputValue(),qa+'/orders/42?tag=one&tag=two');
+    assert.equal(await page.getByRole('textbox',{name:'请求体'}).inputValue(),body);
+    await page.getByText('缺少变量：token',{exact:true}).waitFor();
+    assert.equal(await button('发送').isDisabled(),true);
+    await button('鉴权').click();
+    assert.equal(await page.getByLabel('鉴权方式').inputValue(),'bearer');
+    assert.equal(await page.getByLabel('环境变量名').inputValue(),'token');
+    const rotated='private-token-'+randomUUID();
+    await button('编辑环境').click();
+    await dialog.getByLabel('变量值 2').fill(rotated);await button('保存环境').click();await dialog.waitFor({state:'hidden'});
+    await url.fill(qa+'/orders/43?tag=one&tag=two');
+    await button('请求体').click();
+    assert.equal(hits.QA.length,1);assert.equal(hits.本机.length,0);
+    await page.locator('.http-work').screenshot({path:path.join(shots,'draft.png')});
+    await button('发送').click();await page.getByRole('region',{name:'响应'}).getByText('200 OK',{exact:true}).waitFor();
+    assert.equal(hits.QA.length,2);
+    assert.deepEqual(hits.QA[1],{...hits.QA[0],url:'/orders/43?tag=one&tag=two',
+      headers:{...hit.headers,authorization:'Bearer '+rotated}});
+    assert.equal(history('SELECT count(*) FROM history WHERE sentRequest IS NOT NULL'),'2');
+    assert.equal((await readFile(path.join(profile,'http-history.sqlite'))).includes(rotated),false);
+    await original.click();assert.equal(await page.getByLabel('当前环境').inputValue(),localId);
+    assert.equal(await page.getByLabel('路径参数 id').inputValue(),'73');
+    assert.equal(await page.getByRole('textbox',{name:'请求体'}).inputValue(),'{"note":"修改后的草稿"}');
+    assert.equal(hits.本机.length,0);
+    await page.evaluate(async id=>{
+      const [cookie]=await window.reiPanel.http.listCookies(id);
+      await window.reiPanel.http.removeCookie(id,{domain:cookie.domain,path:cookie.path,name:cookie.name});
+    },qaId);
+    await button('历史').click();await dialog.locator('.http-history-row').filter({hasText:'QA'}).click();
+    await dialog.getByRole('button',{name:'在新标签编辑'}).click();
+    await page.getByText(/请补填历史中已遮罩的值.*请求头 Cookie/i).waitFor();
+    assert.equal(await button('发送').isDisabled(),true);assert.equal(hits.QA.length,2);
+    console.log('PASS: history opened a new QA tab; missing token blocked send, rotated credential used, QA received 42 then 43, local received 0 and retained 73.');
+  }else console.log('PASS: QA 1, local 0; wire headers and body matched, history masked before INSERT, old history and changed draft restored.');
 }finally{
   try{await app?.close();}finally{for(const server of servers){server.closeAllConnections();server.close();}await rm(profile,{recursive:true,force:true});}
 }

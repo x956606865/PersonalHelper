@@ -196,3 +196,5 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-sent-request summary {width:fit-content;padding:4px 0;cursor:pointer}
 .http-sent-request h3 {margin:0 0 6px;font-size:13px;font-weight:600}
 .http-sent-request pre {margin:0;user-select:text}
+.http-history-actions {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.http-history-actions>.http-tabs {flex:1;margin:0}

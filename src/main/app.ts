@@ -584,7 +584,11 @@ if (!app.requestSingleInstanceLock()) {
     });
     const httpHistory=new HttpHistory(path.join(userData,'http-history.sqlite'));
     ipcMain.handle('http:history',(event,...args)=>{httpSender(event,args,1);return httpHistory.list(args[0]);});
-    ipcMain.handle('http:history-detail',(event,...args)=>{httpSender(event,args,1);return httpHistory.detail(args[0]);});
+    ipcMain.handle('http:history-detail',(event,...args)=>{
+      httpSender(event,args,1);
+      const detail=httpHistory.detail(args[0]);
+      return {...detail,needsCookie:detail.sentRequest && cookies.needsCookieForDraft(detail.sentRequest)};
+    });
     ipcMain.handle('http:copy-curl',async(event,...args)=>{
       httpSender(event,args,3);
       const draft=httpTemplate.parse(args[0]),env=httpEnvironment.optional().parse(args[1]);
