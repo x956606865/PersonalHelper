@@ -1,3 +1,4 @@
+import {ParameterName} from './http-parameter-definition';
 import {VariableField,VariableOptions} from './http-variable-field';
 import {archiveValues,credentialVariableNames,credentialVariables} from '../../contracts/http-archive-values';
 import {ExampleControls,ExampleNameDialog} from './http-examples';
@@ -436,7 +437,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           savedPaused.query=selectedHttp.paused?.query??[];
           if(currentExample.source)savedPaused.headers=selectedHttp.paused?.headers??[];
         }
-        entry={...metadata,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,parameters:selectedHttp?.parameters,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
@@ -613,10 +614,16 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
             choose={chooseExample} create={createExample}/>}
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
-            <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=><label key={key}><code>{key}</code>
-              <input className="input" aria-label={'路径参数 '+key} type={sensitiveKey(key)?'password':'text'} spellCheck={false}
-                placeholder="输入参数值" value={value} onChange={e=>setDraft({...draft,pathParams:[...new Map(resolved.pathFields).set(key,e.target.value)]})}/>
-            </label>)}</div>
+            <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=>{
+              const change=(next:string)=>setDraft({...draft,pathParams:[...new Map(resolved.pathFields).set(key,next)]});
+              return <div key={key} className="http-path-row">
+                <ParameterName definition={selectedHttp?.parameters?.find(p=>p.location==='path' && p.name===key)} value={value} change={change}>
+                  <code>{key}</code>
+                </ParameterName>
+                <input className="input" aria-label={'路径参数 '+key} type={sensitiveKey(key)?'password':'text'} spellCheck={false}
+                  placeholder="输入参数值" value={value} onChange={e=>change(e.target.value)}/>
+              </div>;
+            })}</div>
             {resolved.preview && <div className="http-path-preview"><span>实际地址</span><code aria-label="实际请求地址">{resolved.preview}</code></div>}
             {resolved.pathError && <p className="http-muted" role="status">{resolved.pathError}</p>}
           </fieldset>}
@@ -650,7 +657,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           {tab==='鉴权' && <>{authFields}
             {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
           {tab==='请求头' && <InheritedHeaders preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
-          {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
+          {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true,{parameters:selectedHttp?.parameters}):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>
         </div>
       </section>}</VariableOptions.Provider>

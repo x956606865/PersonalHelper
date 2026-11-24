@@ -1,3 +1,5 @@
+import type {OpenApiParameter} from '../../contracts/http-client';
+import {ParameterName} from './http-parameter-definition';
 import {VariableField} from './http-variable-field';
 import type {ReactNode} from 'react';
 import {sensitiveKey} from '../../contracts/http-environment';
@@ -9,7 +11,7 @@ export function secretPair(key:string,value:string){
   return (sensitiveKey(key) || /^(authorization|proxy-authorization|cookie)$/i.test(key)) && !/^(?:(?:Bearer|Basic) )?\{\{\s*\w+\s*\}\}$/i.test(value);
 }
 
-export function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,toggles=false,source?:(key:string)=>ReactNode){
+export function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,toggles=false,options:{source?:(key:string)=>ReactNode;parameters?:OpenApiParameter[]}={}){
   function edit(index:number,pair:[string,string]){
     update(rows.map((row,n)=>n===index?{pair,enabled:row.enabled}:row));
   }
@@ -17,11 +19,13 @@ export function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:s
     {rows.map(({pair:[key,value],enabled},i)=><div key={i} data-enabled={enabled}>
       {toggles && <input className="http-pair-check" type="checkbox" aria-label={'启用'+label+' '+(i+1)}
         checked={enabled} onChange={e=>update(rows.map((row,n)=>n===i?{...row,enabled:e.target.checked}:row))}/>}
-      <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
+      <ParameterName definition={options.parameters?.find(p=>p.location==='query' && p.name===key)} value={value} change={next=>edit(i,[key,next])}>
+        <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
         onChange={e=>edit(i,[e.target.value,value])}/>
+      </ParameterName>
       <VariableField value={value} change={text=>edit(i,[key,text])}>{props=><input {...props} className="input" type={secretPair(key,value)?'password':'text'} aria-label={label+'值 '+(i+1)} placeholder="值"/>}</VariableField>
       <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(rows.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
-      {source?.(key)}
+      {options.source?.(key)}
     </div>)}
     <footer className="http-pair-actions"><button className="btn btn-secondary btn-sm" onClick={()=>update([...rows,{pair:['',''],enabled:true}])}><Icon name="plus" size={14}/>添加{label}</button>
       {toggles && label!=='表单字段' && <BulkPaste key={label} kind={label==='参数'?'查询参数':'请求头'} append={more=>update([...rows,...more])}/>}

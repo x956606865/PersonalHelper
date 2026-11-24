@@ -166,7 +166,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-card fieldset.http-path-fields {margin:14px 0 0}
 .http-path-fields legend {margin:0 0 7px;padding:0;font-size:13px;font-weight:600}
 .http-path-values {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px 16px}
-.http-path-values label {min-width:0;display:flex;align-items:center;gap:8px}
+.http-path-row {min-width:0;display:flex;align-items:center;gap:8px}
 .http-path-values code {font:12px var(--font-mono);overflow-wrap:anywhere}
 .http-path-values input {min-width:0;flex:1}
 .http-path-preview {margin-top:8px;display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--muted-foreground)}
@@ -327,3 +327,15 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-import-action {margin-inline-start:auto;flex:none;color:var(--muted-foreground);font-size:12px}
 .http-import-preview>.http-label {margin-block:10px}
 .http-import-link {margin:0 8px 8px 32px;max-width:calc(100% - 40px)}
+.http-parameter-name,.http-parameter-trigger,.http-parameter-heading,.http-parameter-choices {display:flex;align-items:center;gap:6px}
+.http-parameter-name {min-width:0}
+.http-parameter-name>.input {min-width:0;flex:1}
+.http-parameter-trigger {flex:none;padding:4px;border:0;border-radius:5px;background:transparent;color:var(--muted-foreground);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer}
+.http-parameter-trigger:hover,.http-parameter-trigger:focus-visible {color:var(--foreground);background:var(--muted)}
+.http-parameter-definition {position:fixed;inset:auto;position-area:bottom span-right;position-try-fallbacks:flip-block,flip-inline;justify-self:start;margin:4px 0;padding:12px 14px;max-width:min(340px,80vw);max-height:45vh;overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--foreground);box-shadow:0 6px 20px #0002;font-size:13px;overflow-wrap:anywhere}
+.http-parameter-heading {gap:12px;flex-wrap:wrap}
+.http-parameter-heading code {color:var(--muted-foreground);font:12px var(--font-mono)}
+.http-parameter-definition p {margin:6px 0 0;white-space:pre-wrap}
+.http-parameter-choices {margin-top:10px;flex-wrap:wrap}
+.http-parameter-choices button {max-width:100%;padding:4px 8px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:inherit;font:12px var(--font-mono);overflow-wrap:anywhere;cursor:pointer}
+.http-parameter-choices button:is([aria-pressed=true],:hover) {background:var(--accent)}

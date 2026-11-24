@@ -1,3 +1,4 @@
+import type {OpenApiParameter} from '../http-client';
 import type {Fields,Pair} from './common';
 import {appendQuery,draft,ImportPreview,literal,obj,rows,setHeader,str} from './common';
 
@@ -58,6 +59,7 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         }
         return example(item);
       }
+      const definitions:OpenApiParameter[]=[];
       function build(key?:string,chosenMime?:string){
         const request=draft(method,server(op,path).replace(/\/$/,'')+url);
         const params=new Map<string,Fields>(),query:Pair[]=[];
@@ -66,6 +68,13 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         }
         for(const p of params.values()){
           const paramName=str(p.name),val=readExample(p,key);
+          if(key===undefined && (p.in==='path' || p.in==='query')){
+            const schema=swagger?p:resolve(p.schema);
+            const type=Array.isArray(schema.type)?schema.type.filter(t=>typeof t==='string').join(' | '):str(schema.type);
+            const choices=Array.isArray(schema.enum)?[...new Set(schema.enum.map(v=>typeof v==='string'?v:JSON.stringify(v)))]:undefined;
+            definitions.push({location:p.in,name:paramName,required:p.in==='path' || p.required===true,type:type||undefined,
+              description:str(p.description)||str(schema.description)||undefined,choices});
+          }
           if(key===undefined)for(const [id,raw] of Object.entries(obj(p.examples))){
             examples.set(id,{label:str(obj(raw).summary)||id,key:id});
           }
@@ -102,6 +111,7 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
       const item=preview.add(name,groups,()=>build());
       if(!item)continue;
       item.openApiPath=url;
+      if(definitions.length)item.parameters=definitions;
       for(const [id,ex] of examples){
         const added=preview.addExample(item,ex.label,()=>build(ex.key,ex.mime));
         if(added)added.importKey=JSON.stringify(['request',id]);

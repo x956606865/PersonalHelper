@@ -1,0 +1,25 @@
+import {useId,useRef,type ReactNode} from 'react';
+import type {OpenApiParameter} from '../../contracts/http-client';
+import {Icon} from '../components/icon';
+
+export function ParameterName({definition,value,change,children}:{
+  definition?:OpenApiParameter;value:string;change:(next:string)=>void;children:ReactNode;
+}){
+  const id=useId(),panel=useRef<HTMLDivElement>(null);
+  if(!definition)return children;
+  const {name,location,type,required,description,choices}=definition;
+  const label=(location==='path'?'路径参数 ':'查询参数 ')+name+' 的定义';
+  return <div className="http-parameter-name">{children}
+    <button type="button" className="http-parameter-trigger" aria-label={label} title={label} popoverTarget={id}>
+      {required && <span>必填</span>}<Icon name="info" size={14}/>
+    </button>
+    <div ref={panel} id={id} popover="auto" role="group" aria-label={label} className="http-parameter-definition">
+      <div className="http-parameter-heading"><strong>{name}</strong>{type && <code>{type}</code>}</div>
+      {description && <p>{description}</p>}
+      {!!choices?.length && <div className="http-parameter-choices" role="group" aria-label="枚举值">
+        {choices.map(choice=><button type="button" key={choice} aria-pressed={choice===value}
+          onClick={()=>{change(choice);panel.current?.hidePopover();}}>{choice || '""'}</button>)}
+      </div>}
+    </div>
+  </div>;
+}

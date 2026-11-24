@@ -49,8 +49,10 @@ export function importRow(plan:ReimportPlan,documentId:string,item:Candidate,lin
   const previous=tracked??candidates.find(entry=>entry.id===link);
   const source:Source={documentId,label:plan.documents.get(documentId)?.label??plan.label,method:item.request.method,path,
     fingerprint:plan.fingerprints.get(item.id)!};
-  const action:ImportAction=!previous?'新增':previous.openApi?.fingerprint===source.fingerprint?'跳过':'更新';
-  return {action,previous,source,candidates};
+  const sameRequest=previous?.openApi?.fingerprint===source.fingerprint;
+  const unchanged=sameRequest && JSON.stringify(previous?.parameters)===JSON.stringify(item.parameters);
+  const action:ImportAction=!previous?'新增':unchanged?'跳过':'更新';
+  return {action,previous,source,candidates,sameRequest};
 }
 
 export function mergeExamples(previous:RequestExample[]=[],incoming:RequestExample[]=[]){

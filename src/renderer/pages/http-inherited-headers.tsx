@@ -31,6 +31,6 @@ export function InheritedHeaders({defaults,paths,rows,update,preview}:{preview:(
         <small><Icon name="folder" size={12}/>{paths.get(folderId)}</small></div><div className="http-header-value"><code>{shown(pair)}</code><small>{preview(pair)}</small></div>
         <div className="http-header-actions"><button className="btn btn-secondary btn-sm" aria-label={'覆盖 '+pair[0]} onClick={()=>local(pair,true)}>覆盖</button>
           <button className="btn btn-ghost btn-sm" aria-label={'停用 '+pair[0]} onClick={()=>local(pair,false)}>停用</button></div></div>)}
-    {pairsEditor(rows,update,'请求头',true,source)}
+    {pairsEditor(rows,update,'请求头',true,{source})}
   </div>;
 }
