@@ -38,10 +38,8 @@ export function SavedSqlActions({target,location,sql,fill}:{
   const query=text.trim().toLowerCase();
   const matches=items.filter(item=>item.name.toLowerCase().includes(query) || item.sql.toLowerCase().includes(query));
   return <>
-    <div className="db-saved-actions">
       <button className="btn btn-secondary btn-sm" onClick={()=>open('search')}><Icon name="book" size={14}/>常用 SQL</button>
       <button className="btn btn-ghost btn-sm" disabled={!sql.trim()} onClick={()=>open('save')}>存为常用 SQL</button>
-    </div>
     {mode==='save' && <Dialog title="存为常用 SQL" description={location} onClose={()=>setMode(undefined)} footer={<>
       <button className="btn btn-secondary" onClick={()=>setMode(undefined)}>取消</button>
       <button type="submit" form={formId} className="btn btn-primary" disabled={!text.trim()}>保存</button></>}>

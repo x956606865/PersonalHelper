@@ -1,6 +1,6 @@
 import {Client,type ClientConfig} from 'pg';
 import Cursor from 'pg-cursor';
-import type {DbReply,DbRequest,PlanStep} from '../contracts/database';
+import type {DbReply,DbRequest,PlanStep,SqlHistoryEntry} from '../contracts/database';
 
 interface PgPlan {
   'Node Type':string;'Relation Name'?:string;Schema?:string;'Index Name'?:string;'Plan Rows'?:number;Plans?:PgPlan[];
@@ -21,7 +21,7 @@ interface Run {id:string;pid?:number;cancelled:boolean}
 
 export class DatabaseSql {
   private active?:Run;
-  constructor(private config:ClientConfig,private control:Client){}
+  constructor(private config:ClientConfig,private control:Client,private record:(entry:Omit<SqlHistoryEntry,'id'>)=>void){}
 
   async cancel(id?:string){
     const run=this.active;
@@ -31,8 +31,24 @@ export class DatabaseSql {
   }
 
   async execute(request:SqlRequest):Promise<DbReply>{
-    const {sql,run:id}=request;
     if(this.active)throw new Error('当前连接已有查询正在执行。');
+    if(request.kind==='explain')return this.runQuery(request);
+    const started=Date.now(),begin=performance.now();
+    const save=(status:SqlHistoryEntry['status'])=>this.record({sql:request.sql,started,elapsed:Math.round(performance.now()-begin),status});
+    let result:DbReply;
+    try{result=await this.runQuery(request);}
+    catch(error){
+      try{save('failed');}catch{throw new Error(String(error)+'（执行历史保存失败）');}
+      throw error;
+    }
+    const cancelled=result.kind==='cancelled';
+    try{save(cancelled?'cancelled':'success');}
+    catch{if(result.kind==='sql' || result.kind==='cancelled')result.historyWarning='本机执行历史保存失败。';}
+    return result;
+  }
+
+  private async runQuery(request:SqlRequest):Promise<DbReply>{
+    const {sql,run:id}=request;
     const run:Run={id,cancelled:false};
     this.active=run;
     const client=new Client({...this.config,application_name:'reiPanel SQL'});

@@ -179,3 +179,16 @@
 .db-index-details strong {overflow-wrap:anywhere}
 .db-index-details header span {white-space:nowrap}
 .db-index-details pre {margin:6px 0 0;padding:10px 12px;border-radius:6px;background:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.dialog.wide:has(.db-history) {max-width:820px}
+.db-history {display:grid;gap:12px;min-width:0}
+.db-history-dates,.db-history-dates label,.db-history-pages {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.db-history-dates {gap:12px}
+.db-history-dates label,.db-history>p {font-size:13px;color:var(--muted-foreground)}
+.db-history .db-scroll {min-height:0;max-height:32vh}
+.db-history .db-scroll td:first-child {max-width:240px}
+.db-history tr[data-selected=true] {background:var(--accent)}
+.db-history td[data-status=failed] {color:var(--destructive)}
+.db-history td[data-status=cancelled] {color:var(--muted-foreground)}
+.db-history .db-saved-form pre {max-height:20vh;margin:0}
+.db-history .db-saved-form button {justify-self:end}
+.db-history-pages {justify-content:flex-end}

@@ -21,7 +21,8 @@ const observation=process.argv.includes('--observation');
 const rankedPlan=process.argv.includes('--ranked-plan');
 const layout=process.argv.includes('--layout');
 const space=process.argv.includes('--space');
-const shots=space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const history=process.argv.includes('--history');
+const shots=history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -74,7 +75,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -99,7 +100,7 @@ try{
     const {seed}=await import('./database-readonly-sql.mjs');
     seed(psql,local,'payments');seed(psql,remote,'worker');
   }
-  if(savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
+  if(history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
   if(completion)for(const [id,column] of [[local,'local_note'],[remote,'region']]){
     psql(id,`CREATE TABLE ops.deployments (id integer primary key, ${column} text);
       INSERT INTO ops.deployments VALUES (42,'east'); GRANT SELECT ON ops.deployments TO browser`);
@@ -127,6 +128,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(history)await (await import('./database-history.mjs')).recordHistory(page,psql,remote);
   if(space)await (await import('./database-space.mjs')).verifySpace(page,psql,local,remote);
   if(layout)await (await import('./database-layout.mjs')).verifyLayout(page);
   if(rankedPlan)await (await import('./database-ranked-plan.mjs')).verifyRankedPlan(page,psql,local,remote);
@@ -144,6 +146,7 @@ try{
   const files=await readdir(path.join(profile,'database-connections'));assert.equal(files.length,2);
   for(const file of files)assert.ok(!(await readFile(path.join(profile,'database-connections',file),'utf8')).includes(password));
   await app.close();app=undefined;await launch();
+  if(history)await (await import('./database-history.mjs')).verifyHistory(page,psql,local,remote);
   if(savedSql)await (await import('./database-saved-sql.mjs')).verifyRanking(page,psql,local,remote);
   const switchTo=name=>page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name,exact:true}).click();
   await switchTo('本机开发库');await preview('本机开发库','LOCAL');

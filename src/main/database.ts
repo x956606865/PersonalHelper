@@ -13,6 +13,7 @@ import {sshEndpoint} from '../contracts/ssh';
 import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
+import {DatabaseHistory} from './database-history';
 import {DatabaseSql} from './database-sql';
 import {writeJsonFile} from './json-file';
 import {SshPasswords} from './ssh-password';
@@ -30,8 +31,10 @@ export class DatabaseHost {
   private observations=new Map<number,Map<string,StatementObservation>>();
   private directory:string;
   private passwords:SshPasswords;
+  private history:DatabaseHistory;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void) {
     this.directory=join(root,'database-connections');
+    this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
   }
   private cache(p:DatabaseProfile){return new DatabaseSchemaCache(this.root,JSON.stringify([p.id,endpoint(p)]));}
@@ -99,7 +102,8 @@ export class DatabaseHost {
         and has_table_privilege(c.oid,'SELECT') order by 1,2`,[schemas.rows.map(r=>r.name)]);
       check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
       s.schemaCache=this.cache(profile);s.target=JSON.stringify([profile.id,endpoint(profile)]);
-      s.sql=new DatabaseSql(config,client);
+      const target=s.target;
+      s.sql=new DatabaseSql(config,client,entry=>this.history.add(target,entry));
       return s.catalog;
     } catch(e){if(active())this.close(id);throw e;}
   }
@@ -130,6 +134,7 @@ export class DatabaseHost {
     const s=this.sessions.get(req.session);
     if(req.kind==='close'){if(s?.owner===owner)this.close(req.session);return {kind:'ok'};}
     if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
+    if(req.kind==='sqlHistory')return this.history.list(s.target!,req);
     if(req.kind==='sql' || req.kind==='explain')return s.sql!.execute(req);
     if(req.kind==='cancelSql'){await s.sql!.cancel(req.run);return {kind:'ok'};}
     if(req.kind==='observation'){

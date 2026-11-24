@@ -256,3 +256,17 @@ macOS 打包版分别直连和通过 SSH 跳板连接两个 Docker PostgreSQL 17
 远端展开的表在刷新后保留选中，新索引显示 8,880,128 B，与独立 psql 调用 pg_relation_size 的结果及总占用增量逐字节一致。两个索引的定义逐项匹配 pg_get_indexdef。切回本机只显示原主键索引。额外核对了无索引表的空状态和无 SELECT 权限的表不会进入排行。
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --space`。[SSH 新增索引后](assets/database-postgres/space/remote.png) · [切回本机](assets/database-postgres/space/local.png)
+
+## 按连接查看 SQL 执行历史
+
+在「SQL 查询」打开「执行历史」。工作台把编辑器实际发起的查询原文、开始时间、耗时及最终状态存入本机 SQLite，按保存的连接、数据库端点和库名归档。历史按开始时间倒序，每页 30 条。SQL 原文搜索可以与本地起止时间一起使用，起止分钟均包含在内。点击记录可预览原文，再点「填入草稿」可继续编辑。
+
+macOS 打包版连接两个独立的 Docker PostgreSQL 17，同名库均为 inventory。两个连接先查看预计计划，再分别执行带 LOCAL 和 REMOTE 标记的多行 SQL。远端另执行一条缺少列的 SQL，并在 pg_stat_activity 确认慢查询已经运行后点击「取消查询」。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 退出打包版后用同一测试配置重开 | 本机仅一条 LOCAL 成功记录。SSH 有 REMOTE 成功、缺少列失败、慢查询已取消三条，均显示开始时间和耗时。查看计划未产生历史项。 |
+| 在 SSH 搜索 LOCAL，再用 SQL 片段和时间范围组合筛选 | LOCAL 无匹配。早于记录的结束时间或晚于记录的开始时间无匹配。起止设在目标记录所在的同一分钟，可以找到 REMOTE 原文。 |
+| 预览并填入 REMOTE，再按 ⌘Enter | 填入保留行首空格和末尾换行。通过两台服务器各自的 pg_stat_statements 核对，重开和填入后目标执行次数始终为本机 1、远端 1；按 ⌘Enter 后为本机 1、远端 2，结果行来自 REMOTE，远端历史增加一条。 |
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --history`。[本机执行历史](assets/database-postgres/history/local.png) · [SSH 执行历史](assets/database-postgres/history/remote.png)

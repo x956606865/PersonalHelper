@@ -6,6 +6,7 @@ import {Notice} from '../components/ui';
 
 import {PlanTable} from './database-plan-table';
 import {SqlDraftInput} from './database-sql-input';
+import {SqlHistoryDialog} from './database-history';
 import {SavedSqlActions} from './database-saved-sql';
 
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
@@ -18,8 +19,13 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
   const [result,setResult]=useState<Extract<DbReply,{kind:'sql'}>>(),[error,setError]=useState('');
   const [plan,setPlan]=useState<{source:string;data:Extract<DbReply,{kind:'plan'}>}>();
   const [status,setStatus]=useState<'idle'|'running'|'planning'|'stopping'|'cancelled'>('idle');
+  const [history,setHistory]=useState(false);
   const editor=useRef<HTMLTextAreaElement>(null);
   function updateDraft(value:string){setSql(value);drafts.set(target,value);}
+  function fillDraft(value:string){
+    updateDraft(value);
+    requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});
+  }
   const current=useRef<string|undefined>(undefined);
   useEffect(()=>()=>{const run=current.current;current.current=undefined;
     if(run)void request({kind:'cancelSql',session,run}).catch(()=>{});
@@ -33,6 +39,7 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
       const reply=await request(kind==='sql'?{kind,session,run,sql,limit}:{kind,session,run,sql});
       if(current.current!==run)return;
       if(reply.kind==='sql')setResult(reply);
+      if((reply.kind==='sql' || reply.kind==='cancelled') && reply.historyWarning)setError(reply.historyWarning);
       if(reply.kind==='plan')setPlan({source:sql,data:reply});
       setStatus(reply.kind==='cancelled'?'cancelled':'idle');
     }catch(e){
@@ -49,14 +56,15 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
   const busy=status==='running' || status==='planning' || status==='stopping';
   return <section className="db-sql" aria-label="只读 SQL 查询">
     <SqlDraftInput editor={editor} value={sql} change={updateDraft} execute={()=>void execute()} session={session} schemas={schemas} snapshot={snapshot}/>
-    <div className="db-sql-tools"><SavedSqlActions target={target} location={profile.name+' · '+profile.database} sql={sql} fill={value=>{
-      updateDraft(value);
-      requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});
-    }}/><label>最多返回 <select className="input" value={limit} disabled={busy}
+    <div className="db-sql-tools"><div className="db-saved-actions">
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setHistory(true)}>执行历史</button>
+      <SavedSqlActions target={target} location={profile.name+' · '+profile.database} sql={sql} fill={fillDraft}/>
+    </div><label>最多返回 <select className="input" value={limit} disabled={busy}
       onChange={e=>setLimit(Number(e.target.value) as Limit)}>{[50,100,500].map(n=><option key={n} value={n}>{n} 行</option>)}</select></label>
       {busy?<button className="btn btn-secondary btn-sm" disabled={status==='stopping'} onClick={()=>void cancel()}>取消查询</button>:
         <><button className="btn btn-secondary btn-sm" disabled={!sql.trim()} onClick={()=>void execute('explain')}>查看计划</button>
         <button className="btn btn-primary btn-sm" disabled={!sql.trim()} onClick={()=>void execute()}>执行 <kbd>⌘↵</kbd></button></>}</div>
+    {history && <SqlHistoryDialog session={session} location={profile.name+' · '+profile.database} close={()=>setHistory(false)} fill={fillDraft}/>}
     {error && <Notice tone="error">{error}</Notice>}
     {(result || status!=='idle') && <p className="db-sql-status" role="status">{result?(result.more?'仅显示前 '+result.rows.length+' 行':'返回 '+result.rows.length+' 行'):
       status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
