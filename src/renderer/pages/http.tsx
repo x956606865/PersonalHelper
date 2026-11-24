@@ -1,7 +1,8 @@
 import {Activity,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {httpTemplate,type HttpRequest,type SavedRequest,type HttpSendResult} from '../../contracts/http-client';
+import {httpTemplate,type HttpRequest,type SavedRequest,type PausedRows,type HttpSendResult} from '../../contracts/http-client';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
-import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,withQuery,type HttpEnvironment} from '../../contracts/http-environment';
+import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
+import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import {HttpHistoryDialog} from './http-history';
@@ -24,23 +25,28 @@ const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSO
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 type Tab='查询参数'|'请求头'|'请求体';
 interface RequestTab {
-  id:string;number:number;draft:Draft;envId:string;tab:Tab;responseTab:'正文'|'响应头';
+  id:string;number:number;draft:Draft;paused:PausedRows;envId:string;tab:Tab;responseTab:'正文'|'响应头';
   result?:HttpSendResult;transfer?:Transfer;error?:string;
 }
-function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID()):RequestTab{
-  return {id,number,envId,draft,tab:draft.multipart || draft.body?'请求体':'查询参数',responseTab:'正文'};
+function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
+  return {id,number,envId,draft,paused,tab:draft.multipart || draft.body?'请求体':'查询参数',responseTab:'正文'};
 }
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
-function pairsEditor(pairs:[string,string][],update:(pairs:[string,string][])=>void,label:string){
-  return <div className="http-pairs">
-    {pairs.map(([key,value],i)=><div key={i}>
+function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,toggles=false){
+  function edit(index:number,pair:[string,string]){
+    update(rows.map((row,n)=>n===index?{pair,enabled:row.enabled}:row));
+  }
+  return <div className="http-pairs" data-toggles={toggles}>
+    {rows.map(({pair:[key,value],enabled},i)=><div key={i} data-enabled={enabled}>
+      {toggles && <input className="http-pair-check" type="checkbox" aria-label={'启用'+label+' '+(i+1)}
+        checked={enabled} onChange={e=>update(rows.map((row,n)=>n===i?{...row,enabled:e.target.checked}:row))}/>}
       <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
-        onChange={e=>update(pairs.map((pair,n)=>n===i?[e.target.value,value]:pair))}/>
+        onChange={e=>edit(i,[e.target.value,value])}/>
       <input className="input" type={(sensitiveKey(key) || /^(authorization|proxy-authorization|cookie)$/i.test(key)) && !/^(?:(?:Bearer|Basic) )?\{\{\s*\w+\s*\}\}$/i.test(value)?'password':'text'} aria-label={label+'值 '+(i+1)} placeholder="值" value={value}
-        onChange={e=>update(pairs.map((pair,n)=>n===i?[key,e.target.value]:pair))}/>
-      <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(pairs.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
+        onChange={e=>edit(i,[key,e.target.value])}/>
+      <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(rows.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
     </div>)}
-    <button className="btn btn-secondary btn-sm" onClick={()=>update([...pairs,['','']])}><Icon name="plus" size={14}/>添加{label}</button>
+    <button className="btn btn-secondary btn-sm" onClick={()=>update([...rows,{pair:['',''],enabled:true}])}><Icon name="plus" size={14}/>添加{label}</button>
   </div>;
 }
 
@@ -63,7 +69,7 @@ export function HttpPage({visible}:{visible:boolean}){
   const [tabs,setTabs]=useState(()=>[createTab(1,localStorage.getItem('reipanel.http.environment')??'')]);
   const [activeId,setActiveId]=useState(tabs[0]!.id);
   const active=tabs.find(item=>item.id===activeId)!;
-  const {id,draft,envId,tab,result,transfer}=active;
+  const {id,draft,paused,envId,tab,result,transfer}=active;
   // Async callbacks retain the tab that initiated the operation.
   function update(change:Partial<RequestTab>){
     setTabs(items=>items.map(item=>item.id===id?{...item,...change}:item));
@@ -86,10 +92,20 @@ export function HttpPage({visible}:{visible:boolean}){
   const contentType=draft.multipart?multipartType:rawType===multipartType?'raw-multipart':rawType;
   const parts=allowsHttpBody(draft.method)?draft.multipart:undefined;
   const incompleteForm=parts?.some(part=>!part.name || (part.kind==='file' && !part.file));
+  function updateHeaders(rows:PairRow[],nextDraft=draft){
+    const split=splitRows(rows);
+    update({draft:{...nextDraft,headers:split.active.map(row=>row.pair)},paused:{...paused,headers:split.paused}});
+  }
+  function updateQuery(rows:PairRow[]){
+    const {base,fragment}=queryParts(draft.url);
+    const split=splitRows(rows);
+    const query=split.active.map(row=>row.raw??encodeHttpPairs([row.pair])).join('&');
+    update({draft:{...draft,url:base+(query?'?'+query:'')+fragment},paused:{...paused,query:split.paused}});
+  }
   function changeType(type:string){
-    const headers=draft.headers.filter(([key])=>key.toLowerCase()!=='content-type');
-    if(type && type!==multipartType)headers.push(['Content-Type',type]);
-    setDraft({...draft,headers,multipart:type===multipartType?[]:undefined,body:type===multipartType?'':draft.body});
+    const rows=pairRows(draft.headers,paused.headers).filter(row=>row.pair[0].toLowerCase()!=='content-type');
+    if(type && type!==multipartType)rows.push({pair:['Content-Type',type],enabled:true});
+    updateHeaders(rows,{...draft,multipart:type===multipartType?[]:undefined,body:type===multipartType?'':draft.body});
   }
   const [loadError,setLoadError]=useState('');
   const [modal,setModal]=useState<'import'|'save'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
@@ -115,10 +131,10 @@ export function HttpPage({visible}:{visible:boolean}){
   useEffect(()=>{
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[id]);
-  function open(request?:HttpRequest,savedId?:string){
+  function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
-    const reuse=request && !selected && !draft.url && draft.method==='GET' && !draft.headers.length && !draft.body && !draft.multipart && !result && !transfer;
-    const item=createTab(reuse?active.number:nextNumber.current++,envId,request,savedId);
+    const reuse=request && !selected && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !result && !transfer;
+    const item=createTab(reuse?active.number:nextNumber.current++,envId,request,savedId,savedPaused);
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
   }
@@ -141,7 +157,9 @@ export function HttpPage({visible}:{visible:boolean}){
     if(!value.trim()){setFeedback('请填写请求名称。');return;}
     setSaving(true);
     try{
-      const entry={id,name:value.trim(),request:checked()};
+      const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
+      const savedPaused={query:paused.query,headers:headers.paused};
+      const entry={id,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       await client.save(entry);
       setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
       setModal(undefined);toast('success','请求已保存');
@@ -186,7 +204,7 @@ export function HttpPage({visible}:{visible:boolean}){
     <div className="http-layout"><aside className="http-library">
       <header><h2>已保存请求</h2></header>
       {entries.length===0 && <p>暂无已保存请求</p>}
-      {entries.map(entry=><button key={entry.id} className="http-item" aria-pressed={entry.id===id} onClick={()=>open(entry.request,entry.id)}>
+      {entries.map(entry=><button key={entry.id} className="http-item" aria-pressed={entry.id===id} onClick={()=>open(entry.request,entry.id,entry.paused)}>
         <span className="http-method" data-method={entry.request.method}>{entry.request.method}</span><span>{entry.name}</span></button>)}
     </aside><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
@@ -236,12 +254,10 @@ export function HttpPage({visible}:{visible:boolean}){
             {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
             {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}
           </select></label>
-          {draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor([...new URLSearchParams(draft.body)],pairs=>setDraft({...draft,body:encodeHttpPairs(pairs)}),'表单字段'):
+          {draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>}
-          {tab==='请求头' && pairsEditor(draft.headers,headers=>setDraft({...draft,headers}),'请求头')}
-          {tab==='查询参数' && (draft.url.trim()?pairsEditor([...new URLSearchParams(queryParts(draft.url).query)],pairs=>{
-            setDraft({...draft,url:withQuery(draft.url,pairs)});
-          },'参数'):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
+          {tab==='请求头' && pairsEditor(pairRows(draft.headers,paused.headers),updateHeaders,'请求头',true)}
+          {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>
         </div>
       </section>

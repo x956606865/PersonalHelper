@@ -116,3 +116,6 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-field-source {display:flex;gap:10px;align-items:baseline;overflow-wrap:anywhere;font-size:13px}
 .http-field-source span {font-weight:600}.http-field-source code {color:var(--muted-foreground)}
 .http-field-value {display:block;max-height:140px;overflow:auto;border-radius:7px;background:var(--muted);padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 var(--font-mono);user-select:text}
+.http-pairs[data-toggles=true]>div {grid-template-columns:20px minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center}
+.http-pair-check {width:15px;height:15px;justify-self:center;margin:0;accent-color:var(--primary);cursor:pointer}
+.http-pairs [data-enabled=false] .input {color:var(--muted-foreground);background:var(--muted)}

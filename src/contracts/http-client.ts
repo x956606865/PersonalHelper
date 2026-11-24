@@ -20,7 +20,14 @@ const requestBody=(r:{method:HttpMethod;body:string;multipart?:unknown[]})=>r.mu
 export const httpTemplate=fields.refine(requestBody,'GET 和 HEAD 请求不能携带请求体。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
 export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'GET 和 HEAD 请求不能携带请求体。');
 export type HttpRequest=z.infer<typeof httpRequest>;
-export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate});
+const pausedPair=z.object({
+  index:z.number().int().nonnegative(),
+  pair:z.tuple([z.string().max(65536),z.string().max(65536)]),
+  raw:z.string().max(32768).optional(),
+});
+const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
+export type PausedRows=z.infer<typeof pausedRows>;
+export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpResponse {headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string};
