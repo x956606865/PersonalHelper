@@ -560,6 +560,7 @@ if (!app.requestSingleInstanceLock()) {
     const folders=new HttpFolders(path.join(userData,'http-folders.sqlite'));
     ipcMain.handle('http:folders',(event,...args)=>{httpSender(event,args,0);return folders.list();});
     ipcMain.handle('http:create-folder',(event,...args)=>{httpSender(event,args,2);return folders.create(args[0],args[1]);});
+    ipcMain.handle('http:update-folder',(event,...args)=>{httpSender(event,args,2);return folders.update(args[0],args[1]);});
     ipcMain.handle('http:move-request',(event,...args)=>{httpSender(event,args,2);return moveRequest(requestDirectory,args[0],folders.destination(args[1]));});
     ipcMain.handle('http:save',(event,...args)=>{
       httpSender(event,args,1);

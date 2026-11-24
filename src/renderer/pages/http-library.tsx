@@ -1,5 +1,5 @@
-import {useMemo,useState,type ReactNode} from 'react';
-import type {HttpFolder,SavedRequest} from '../../contracts/http-client';
+import {useMemo,useRef,useState,type ReactNode} from 'react';
+import {insideFolder,type HttpFolder,type SavedRequest} from '../../contracts/http-client';
 import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 import {api} from '../lib/bridge';
@@ -27,10 +27,35 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
-type Operation={kind:'create'}|{kind:'move';entry:SavedRequest};
-export function HttpLibrary({entries,index,activeId,open,created,moved}:{
+type Operation={kind:'create'}|{kind:'move';entry:SavedRequest}|{kind:'rename'|'moveFolder';folder:HttpFolder};
+
+function FolderMenu({folder,path,begin}:{folder:HttpFolder;path:string;begin:(op:Operation,dest?:string)=>void}){
+  const ref=useRef<HTMLDivElement>(null);
+  const menuId='http-folder-menu-'+folder.id;
+  function choose(op:Operation,dest?:string){
+    ref.current?.hidePopover();begin(op,dest);
+  }
+  return <>
+    <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-haspopup="menu" popoverTarget={menuId}
+      aria-label={'管理文件夹 '+path} title="文件夹操作"><Icon name="more" size={14}/></button>
+    <div id={menuId} ref={ref} popover="auto" role="menu" className="http-folder-menu" aria-label="文件夹操作"
+      onToggle={e=>{if(e.newState==='open')ref.current?.querySelector('button')?.focus();}}
+      onKeyDown={e=>{
+        const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
+        const idx=buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+          e.preventDefault();buttons[(idx+buttons.length+(e.key==='ArrowDown'?1:-1))%buttons.length]?.focus();
+        }
+      }}>
+      <button role="menuitem" onClick={()=>choose({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
+      <button role="menuitem" onClick={()=>choose({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
+      <button role="menuitem" onClick={()=>choose({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
+    </div>
+  </>;
+}
+export function HttpLibrary({entries,index,activeId,open,folderChanged,moved}:{
   entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
-  created:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
+  folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
 }){
   const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(new Set<string>());
   const [operation,setOperation]=useState<Operation>(),[destination,setDestination]=useState(''),[name,setName]=useState('');
@@ -47,14 +72,18 @@ export function HttpLibrary({entries,index,activeId,open,created,moved}:{
   const needle=query.trim().toLocaleLowerCase();
   const matches=needle?entries.filter(e=>e.name.toLocaleLowerCase().includes(needle)||e.request.url.toLocaleLowerCase().includes(needle)):[];
   function begin(action:Operation,folderId=''){
-    setOperation(action);setName('');setDestination(folderId);setError('');
+    setOperation(action);setName(action.kind==='rename'?action.folder.name:'');setDestination(folderId);setError('');
   }
   async function submit(){
     if(!operation || busy)return;
     setBusy(true);setError('');
     try{
-      if(operation.kind==='create')created(await api.http!.createFolder(destination||null,name));
-      else moved(await api.http!.moveRequest(operation.entry.id,destination||null));
+      switch(operation.kind){
+        case 'create':folderChanged(await api.http!.createFolder(destination||null,name));break;
+        case 'rename':folderChanged(await api.http!.updateFolder(operation.folder.id,{name}));break;
+        case 'moveFolder':folderChanged(await api.http!.updateFolder(operation.folder.id,{parentId:destination||null}));break;
+        case 'move':moved(await api.http!.moveRequest(operation.entry.id,destination||null));break;
+      }
       // Reveal the destination even when an ancestor was collapsed.
       setCollapsed(existing=>{
         const next=new Set(existing);
@@ -84,25 +113,32 @@ export function HttpLibrary({entries,index,activeId,open,created,moved}:{
           <button className="http-folder-toggle" aria-expanded={expanded} onClick={()=>setCollapsed(previous=>{
             const next=new Set(previous);if(expanded)next.add(folder.id);else next.delete(folder.id);return next;
           })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
-          <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-label={'在 '+paths.get(folder.id)+' 新建子文件夹'}
-            title="新建子文件夹" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/></button>
+          <FolderMenu folder={folder} path={paths.get(folder.id)!} begin={begin}/>
         </div>{expanded && tree(folder.id)}</li>;
       })}
       {(byFolder.get(parent??'')??[]).map(requestRow)}
     </ul>;
   }
-  const create=operation?.kind==='create';
+  const editingName=operation?.kind==='create' || operation?.kind==='rename';
+  const actionLabel=operation?.kind==='create'?'创建':operation?.kind==='rename'?'保存':'移动';
+  const title=operation?.kind==='create'?'新建文件夹':operation?.kind==='rename'?'重命名文件夹':
+    operation?'移动「'+(operation.kind==='move'?operation.entry.name:operation.folder.name)+'」':'';
+  const destinations=operation?.kind==='moveFolder'
+    ?new Map([...paths].filter(([id])=>!insideFolder(id,operation.folder.id,index.parents))):paths;
+  const unchanged=operation?.kind==='rename'?name.trim()===operation.folder.name:
+    operation?.kind==='moveFolder'?destination===(operation.folder.parentId??''):
+    operation?.kind==='move' && destination===(operation.entry.folderId??'');
   return <aside className="http-library" aria-label="已保存请求"><header><h2>已保存请求</h2>
     <button className="btn btn-ghost btn-icon btn-sm" aria-label="新建文件夹" title="新建文件夹" onClick={()=>begin({kind:'create'})}><Icon name="plus" size={16}/></button></header>
     <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder="搜索名称或 URL" value={query} onChange={e=>setQuery(e.target.value)}/></label>
     {needle?<ul className="http-library-list">{matches.map(requestRow)}</ul>:tree(null)}
     {needle && !matches.length?<p>没有匹配的请求</p>:!needle && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
-    {operation && <Dialog title={create?'新建文件夹':'移动「'+operation.entry.name+'」'} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
+    {operation && <Dialog title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
       footer={<><button className="btn btn-secondary" disabled={busy} onClick={()=>setOperation(undefined)}>取消</button>
-      <button className="btn btn-primary" disabled={busy || (create?!name.trim():destination===(operation.entry.folderId??''))} onClick={()=>void submit()}>{create?'创建':'移动'}</button></>}>
+      <button className="btn btn-primary" disabled={busy || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
       <div className="http-folder-fields">
-        {create && <label className="http-label">文件夹名称<input className="input" autoFocus maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>}
-        <FolderSelect paths={paths} value={destination} onChange={setDestination} label={create?'上级文件夹':'目标文件夹'}/>
+        {editingName && <label className="http-label">文件夹名称<input className="input" autoFocus onFocus={e=>{if(operation.kind==='rename')e.target.select();}} maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>}
+        {operation.kind!=='rename' && <FolderSelect paths={destinations} value={destination} onChange={setDestination} label={operation.kind==='create'?'上级文件夹':'目标文件夹'}/>}
       </div>{error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
   </aside>;

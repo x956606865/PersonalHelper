@@ -219,7 +219,7 @@ export function HttpPage({visible}:{visible:boolean}){
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入 cURL</button></header>
     {loadError && <Notice tone="error">{loadError}</Notice>}
     <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} open={entry=>open(entry.request,entry.id,entry.paused)}
-      created={folder=>setFolders(rows=>[...rows,folder])} moved={rememberEntry}/><div className="http-work">
+      folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=entries.find(e=>e.id===item.id)?.name??('新请求 '+item.number);

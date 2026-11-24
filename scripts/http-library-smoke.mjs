@@ -27,7 +27,10 @@ async function launch(){
   await button('接口').click();await search().waitFor();
 }
 async function createFolder(name,parent){
-  await button(parent?'在 '+parent+' 新建子文件夹':'新建文件夹').click();
+  if(parent){
+    await button('管理文件夹 '+parent).click();
+    await page.getByRole('menuitem',{name:'新建子文件夹'}).click();
+  }else await button('新建文件夹').click();
   if(parent)assert.equal(await dialog().getByLabel('上级文件夹').locator('option:checked').innerText(),parent);
   await dialog().getByLabel('文件夹名称').fill(name);await button('创建').click();await dialog().waitFor({state:'hidden'});
 }
