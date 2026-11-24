@@ -46,7 +46,7 @@ function argumentsOf(command:string){
 export function importCurl(command:string):HttpRequest{
   const [executable,...args]=argumentsOf(command);
   if(executable!=='curl' && executable!=='/usr/bin/curl')throw new Error('请粘贴以 curl 开头的命令。');
-  let method='',url:string|undefined,json=false,head=false,queryData=false;
+  let method='',url:string|undefined,json=false,head=false,queryData=false,followRedirects=false;
   const multipart:MultipartPart[]=[];
   const data:string[]=[],headers:HttpRequest['headers']=[];
   function address(value:string){
@@ -56,9 +56,12 @@ export function importCurl(command:string):HttpRequest{
   for(let i=0;i<args.length;i++){
     const arg=args[i]!;
     if(!arg.startsWith('-')){address(arg);continue;}
-    if(/^-[sSgiIG]+$/.test(arg)){
+    if(/^-[sSgiIGL]+$/.test(arg)){
+      followRedirects ||= arg.includes('L');
       head ||= arg.includes('I');queryData ||= arg.includes('G');continue;
     }
+    if(arg==='--location' || arg==='--follow'){followRedirects=true;continue;}
+    if(arg==='--no-location'){followRedirects=false;continue;}
     if(arg==='--head'){head=true;continue;}
     if(arg==='--get'){queryData=true;continue;}
     if(['--include','--show-headers','--compressed','--silent','--show-error','--globoff'].includes(arg))continue;
@@ -104,7 +107,7 @@ export function importCurl(command:string):HttpRequest{
   const has=(name:string)=>headers.some(([key])=>key.toLowerCase()===name);
   if(data.length && !has('content-type'))headers.push(['Content-Type',json?'application/json':'application/x-www-form-urlencoded']);
   if(json && !has('accept'))headers.push(['Accept','application/json']);
-  const parsed=httpTemplate.safeParse({method:chosen,url,headers:multipart.length?headers.filter(([key])=>key.toLowerCase()!=='content-type'):headers,multipart:multipart.length?multipart:undefined,body:data.join(json?'':'&')});
+  const parsed=httpTemplate.safeParse({method:chosen,url,...(followRedirects?{followRedirects}:{}),headers:multipart.length?headers.filter(([key])=>key.toLowerCase()!=='content-type'):headers,multipart:multipart.length?multipart:undefined,body:data.join(json?'':'&')});
   if(!parsed.success)throw new Error('请检查 HTTP 地址、请求头和请求体。');
   return parsed.data;
 }

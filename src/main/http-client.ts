@@ -4,7 +4,7 @@ import {mkdir,open,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {allowsHttpBody} from '../contracts/http-method';
-import {httpRequest,savedRequest,type HttpRequest,type HttpResponse,type HttpSendResult} from '../contracts/http-client';
+import {httpRequest,savedRequest,type HttpRequest,type HttpHop,type HttpResponse,type HttpSendResult} from '../contracts/http-client';
 import {z} from 'zod';
 import type {SendContext} from '../contracts/http-history';
 import type {HttpCookies} from './http-cookies';
@@ -69,14 +69,42 @@ async function writeResponseFile(response:Response,destination:string,signal:Abo
   }
 }
 
-async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,onReceiving:()=>void,onHeaders:(headers:Headers)=>void,destination?:string):Promise<HttpResponse>{
-  const started=performance.now();
-  const response=await fetch(request.url,{
-    method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length' && !(form && key.toLowerCase()==='content-type')),
-    body:form??(allowsHttpBody(request.method) && (request.body || request.method==='POST')?request.body:undefined),
-    redirect:'manual',signal,
-  });
-  onHeaders(response.headers);
+const redirectStatuses=new Set([301,302,303,307,308]);
+
+// Use manual redirects so the response view and cookie jar see the same requests.
+async function followRequest(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[]){
+  let url=new URL(request.url),method=request.method;
+  let body=form??(allowsHttpBody(method) && (request.body || method==='POST')?request.body:undefined);
+  let headers=request.headers.filter(([key])=>!/^content-length$/i.test(key) && !(form && /^content-type$/i.test(key)));
+  for(;;){
+    const outgoing=headers.slice();
+    const cookie=cookies.header(environment,{url:url.href,headers});
+    if(cookie){
+      outgoing.push(['Cookie',cookie]);
+      for(const part of cookie.split(';'))secrets.add(part.slice(part.indexOf('=')+1).trim());
+    }
+    for(const [key,value] of url.searchParams)if(sensitiveKey(key))secrets.add(value);
+    const response=await fetch(url,{method,headers:outgoing,body,redirect:'manual',signal});
+    for(const value of cookies.receive(environment,url.href,response.headers.getSetCookie()))secrets.add(value);
+    hops.push({method,url:url.href,status:response.status});
+    const location=response.headers.get('location');
+    if(!request.followRedirects || location===null || !redirectStatuses.has(response.status))return response;
+    await response.body?.cancel();
+    if(hops.length>20)throw new Error('已停止跟随，重定向超过 20 次。');
+    const next=URL.parse(location,url);
+    if(!next || !['https:','http:'].includes(next.protocol) || next.username || next.password)throw new Error('重定向的目标不是有效的 HTTP 或 HTTPS 地址。');
+    if(next.origin!==url.origin){
+      headers=headers.filter(([key])=>!sensitiveKey(key) && !/^(?:authorization|proxy-authorization|cookie|host)$/i.test(key));
+    }
+    if((response.status===303 && method!=='HEAD' && method!=='GET') || ([301,302].includes(response.status) && method==='POST')){
+      method='GET';body=undefined;
+      headers=headers.filter(([key])=>!/^content-(?:type|language|encoding|location)$/i.test(key));
+    }
+    url=next;
+  }
+}
+
+async function readResponse(response:Response,signal:AbortSignal,onReceiving:()=>void,started:number,destination?:string):Promise<HttpResponse>{
   const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText};
   if(destination){
     onReceiving();
@@ -137,20 +165,21 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const request=httpRequest.parse(input);
   const form=await prepareUpload(request,files);
   const environment=context.environment?.id??'';
-  const cookie=cookies.header(environment,request);
-  if(cookie)request.headers.push(['Cookie',cookie]);
+  const secrets=new Set(context.secrets);
   let mask=redactor(request,context.secrets);
   const started=Date.now(),clock=performance.now();
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
+  const hops:HttpHop[]=[];
+  const maskedHops=()=>hops.map(hop=>({...hop,url:mask(hop.url)}));
   let response:HttpResponse;
   const signal=destination?cancel:AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
   try{
     signal.throwIfAborted();
-    response=await fetchResponse(request,form,signal,onReceiving,headers=>{
-      const issued=cookies.receive(environment,request.url,headers.getSetCookie());
-      if(issued.length)mask=redactor(request,[...context.secrets,...issued]);
-    },destination);
+    const transfer=await followRequest(request,form,signal,cookies,environment,secrets,hops);
+    mask=redactor(request,[...secrets]);
+    response=await readResponse(transfer,signal,onReceiving,clock,destination);
+    if(hops.length>1)response.hops=maskedHops();
     if(!destination)signal.throwIfAborted();
   }
   catch(error){
@@ -159,11 +188,13 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
       catch{return {canceled:true,historyWarning:'请求已取消，但历史写入失败。'};}
       return {canceled:true};
     }
+    mask=redactor(request,[...secrets]);
     const reason=mask(error instanceof Error?error.message:'请求失败');
     history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
+    if(request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status))return {error:reason,hops:maskedHops()};
     throw new Error(reason);
   }
-  const {headers,download,...snapshot}=response;
+  const {headers,download,hops:_hops,...snapshot}=response;
   response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
   const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(download?`已保存 ${download.name}（${download.bytes} 字节）`:snapshot.body)};
   try{history.add({...record,...archived});}

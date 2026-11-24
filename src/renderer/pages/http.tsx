@@ -52,9 +52,13 @@ function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,t
 
 function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
-  const response=result && !('canceled' in result)?result:undefined;
+  const response=result && 'status' in result?result:undefined;
+  const hops=result && 'hops' in result?result.hops:undefined;
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
         {response && <div className="http-summary"><strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
+        {hops && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
+          {hops.map((hop,index)=><li key={index}><b>{hop.status}</b><span>{hop.method}</span><code>{hop.url}</code></li>)}
+        </ol></div>}
         {error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<><div className="http-tabs">{(['正文','响应头'] as const).map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name}</button>)}</div>
           {responseTab==='正文'?(response.download?<div className="http-download-result" role="status">
             <Icon name="download" size={16}/><strong>已保存 {response.download.name}</strong><span>{response.download.bytes.toLocaleString()} 字节</span>
@@ -184,6 +188,7 @@ export function HttpPage({visible}:{visible:boolean}){
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
+      if('error' in reply){update({error:reply.error,result:reply});return;}
       if('canceled' in reply){update({result:reply});return;}
       update({responseTab:!reply.body && !reply.download?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)}});
     }
@@ -254,7 +259,9 @@ export function HttpPage({visible}:{visible:boolean}){
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体'] as const).map(name=><button key={name} aria-pressed={tab===name}
-            disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}</div>
+            disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
+            <label className="http-redirect-option"><input type="checkbox" checked={!!draft.followRedirects}
+              onChange={e=>setDraft({...draft,followRedirects:e.target.checked})}/>跟随重定向</label></div>
           {tab==='请求体' && <><label className="http-body-type">正文格式<select className="input" value={contentType} onChange={e=>changeType(e.target.value)}>
             {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
             {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}

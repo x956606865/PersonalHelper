@@ -56,8 +56,14 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
       }).join('') || "''");
     }
   }
+  const implicitMethod=['GET','POST','HEAD'].includes(request.method);
+  if(request.followRedirects){
+    if(request.headers.some(([key])=>sensitiveKey(key) || /^proxy-authorization$/i.test(key)))
+      throw new Error('cURL 会把自定义凭据头转发给重定向站点。请关闭跟随重定向后复制。');
+    args.push(implicitMethod?'--location':'--follow','--max-redirs','20','--proto-redir','=http,https');
+  }
   if(request.method==='HEAD')args.push('--head');
-  else args.push('--request',request.method);
+  else if(!request.followRedirects || !implicitMethod)args.push('--request',request.method);
   const {base,query,fragment}=queryParts(request.url);
   argument('url',new URL(base+(query?'?'+protectPairs(query):'')+fragment).href);
   let formEncoded=false,hasType=false;

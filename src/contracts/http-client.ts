@@ -11,6 +11,7 @@ function validUrl(value:string){
 }
 const fields=z.object({
   method:z.enum(httpMethods),
+  followRedirects:z.boolean().optional(),
   url:z.string().trim().min(1).max(32768),
   headers:z.array(z.tuple([z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),z.string().max(65536).regex(/^[^\r\n\0]*$/)])).max(256),
   multipart:z.array(multipartPart).max(256).optional(),
@@ -29,8 +30,9 @@ const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair)
 export type PausedRows=z.infer<typeof pausedRows>;
 export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
-export interface HttpResponse {download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
-export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string};
+export interface HttpHop {method:HttpMethod;url:string;status:number}
+export interface HttpResponse {hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
+export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string} | {error:string;hops:HttpHop[];historyWarning?:string};
 export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
