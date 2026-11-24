@@ -131,3 +131,17 @@
 .db-record-fields>div+div {border-top:1px solid var(--border)}
 .db-record-fields dt {color:var(--muted-foreground);overflow-wrap:anywhere}
 .db-record-fields dd {margin:0;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dialog.wide:has(.db-compare) {max-width:820px}
+.db-compare-sides,.db-compare-change>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.db-compare-side {min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px}
+.db-compare-side>div:first-child,.db-compare-meta,.db-compare-change header {display:flex;align-items:center;gap:8px}
+.db-compare-side>div:first-child {min-height:30px;justify-content:space-between}
+.db-compare-side strong {overflow-wrap:anywhere}
+.db-compare-side select.input {width:auto;max-width:85%;height:30px}
+.db-compare-meta {margin-top:6px;flex-wrap:wrap;font-size:12px;color:var(--muted-foreground)}
+.db-compare .db-compare-count {margin:16px 0 6px;font-weight:600}
+.db-compare h3 {margin:14px 0 5px;color:var(--muted-foreground);font-size:13px}
+.db-compare-change {padding:8px 0;border-top:1px solid var(--border)}
+.db-compare-change header {margin-bottom:6px;font-size:13px}
+.db-compare-change header span {color:var(--muted-foreground);font-size:12px}
+.db-compare-change pre {margin:0;padding:8px 10px;border-radius:5px;background:var(--muted);font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

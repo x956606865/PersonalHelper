@@ -9,6 +9,7 @@ import {StatementStatsPanel} from './database-statement-stats';
 import {ActivityPanel} from './database-activity';
 import {SqlEditor} from './database-sql';
 import {Definitions,OfflineDefinitions,fieldKey,fieldValue,readFieldModes,type FieldMode} from './database-definitions';
+import {TableCompare} from './database-table-compare';
 import {RelatedRecord,type RecordRequest} from './database-related-record';
 import './database.css';
 
@@ -60,7 +61,7 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
 const filterLabels={equals:'等于',contains:'包含',isNull:'为空'};
 interface TableQuery {page:number;filter?:TableFilter;sort?:TableSort}
 
-function TableBrowser({session,schema,definition,profile}:{session:string;schema:string;definition:TableDefinition;profile:DatabaseProfile}) {
+function TableBrowser({session,schema,definition,profile,compare}:{session:string;schema:string;definition:TableDefinition;profile:DatabaseProfile;compare?:()=>void}) {
   const name=definition.name;
   const settingsKey=fieldKey(profile,schema,name);
   const [modes,setModes]=useState(()=>readFieldModes(settingsKey));
@@ -98,6 +99,7 @@ function TableBrowser({session,schema,definition,profile}:{session:string;schema
   }
   return <section className="db-result" aria-label="表浏览">
     <header><div><span className="db-schema-name">{schema}</span><h2>{name}</h2></div>
+      {tab==='ddl' && <button className="btn btn-secondary btn-sm" disabled={!compare} onClick={compare}><Icon name="swap" size={14}/>对比表结构</button>}
       {tab==='rows' && <button className="btn btn-ghost btn-icon" aria-label="刷新表" onClick={()=>setQuery({...query})}><Icon name="refresh" size={16}/></button>}</header>
     <div className="db-tabs">{(['rows','columns','ddl'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='rows'?'数据':t==='columns'?'列结构':'DDL 与索引'}</button>)}
       {tab==='rows' && !filter && <button className="db-filter-toggle" aria-expanded={editing} disabled={!columns.length}
@@ -149,15 +151,16 @@ function TableBrowser({session,schema,definition,profile}:{session:string;schema
 }
 
 type DatabaseView='tables'|'sql'|'activity'|'stats';
-function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
+function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:DatabaseProfile;profiles:DatabaseProfile[];edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
   const [attempt,setAttempt]=useState(0),[session,setSession]=useState(''),[catalog,setCatalog]=useState<Catalog>();
   const [schema,setSchema]=useState(''),[table,setTable]=useState(''),[error,setError]=useState('');
+  const [comparison,setComparison]=useState<{table:TableDefinition;updated:number}>();
   const [snapshot,setSnapshot]=useState<SchemaSnapshot>(),[schemaError,setSchemaError]=useState('');
   const [reload,setReload]=useState(0),manualRefresh=useRef(false);
   const schemaKey='reipanel.database.lastSchema.'+fieldKey(profile,'','');
   useEffect(()=>{
     const token=crypto.randomUUID();let live=true,ended=false;
-    setSession(token);setSnapshot(undefined);setError('');setCatalog(undefined);setTable('');
+    setSession(token);setComparison(undefined);setSnapshot(undefined);setError('');setCatalog(undefined);setTable('');
     const off=db!.onDisconnect(id=>{if(id===token){ended=true;setCatalog(undefined);setError(profile.ssh?'SSH 隧道或远端数据库连接已断开。':'数据库连接已断开。');}});
     db!.request({kind:'open',id:profile.id,session:token}).then(r=>{
       if(!live || ended || r.kind!=='catalog')return;
@@ -170,7 +173,7 @@ function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;
   },[attempt,profile,schemaKey]);
   const online=!!catalog;
   useEffect(()=>{
-    if(!online || !schema || view!=='tables')return;
+    if(!online || !schema || view!=='tables' || comparison)return;
     let live=true,version:string|undefined,timer:ReturnType<typeof setTimeout>|undefined;
     async function read(force:boolean){
       try{
@@ -187,7 +190,7 @@ function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;
     function poll(){if(document.hidden)timer=setTimeout(poll,12000);else void read(false);}
     void read(manualRefresh.current);manualRefresh.current=false;
     return ()=>{live=false;clearTimeout(timer);};
-  },[session,online,schema,view,reload]);
+  },[session,online,schema,view,reload,comparison]);
   const current=snapshot?.schema===schema?snapshot:undefined;
   const definition=current?.tables.find(t=>t.name===table);
   async function disconnect(){
@@ -212,7 +215,9 @@ function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;
         <div className="db-table-list-head"><h3>表</h3><button aria-label="刷新 Schema 结构" title="刷新 Schema 结构" onClick={()=>{manualRefresh.current=true;setReload(n=>n+1);}}><Icon name="refresh" size={14}/></button></div>
         {current?.tables.map(t=><button key={t.name} aria-pressed={t.name===table}
           onClick={()=>setTable(t.name)}><Icon name="grid" size={14}/>{t.name}</button>)}</aside>
-      {schemaError?<Notice tone="error">{schemaError}</Notice>:definition?<TableBrowser key={JSON.stringify([session,schema,table])} session={session} schema={schema} definition={definition} profile={profile}/>:<p>{current || !schema?'当前 Schema 没有可读表。':'正在读取结构…'}</p>}</div>}</>}
+      {schemaError?<Notice tone="error">{schemaError}</Notice>:definition?<TableBrowser key={JSON.stringify([session,schema,table])} session={session} schema={schema} definition={definition} profile={profile} compare={profiles.length>1 && current?()=>setComparison({table:definition,updated:current.updated}):undefined}/>:<p>{current || !schema?'当前 Schema 没有可读表。':'正在读取结构…'}</p>}</div>}</>}
+    {online && comparison && <TableCompare profile={profile} profiles={profiles} session={session} schema={schema}
+      table={comparison.table} updated={comparison.updated} close={()=>setComparison(undefined)}/>}
   </section>;
 }
 
@@ -228,7 +233,7 @@ export function DatabasePage(){
     {error && <Notice tone="error">{error}</Notice>}
     {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
       onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}</button>)}</nav>}
-    {profile ? <ConnectionBrowser key={JSON.stringify(profile)} profile={profile} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
+    {profile ? <ConnectionBrowser key={JSON.stringify(profile)} profile={profile} profiles={profiles} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
     {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} close={()=>setEditing(undefined)}
       saved={rows=>{setProfiles(rows);setSelected(editing.id);setEditing(undefined);}}/>}
   </div></main>;

@@ -39,10 +39,13 @@ export interface DbColumn {name:string;type:string;nullable:boolean;primary:bool
 const foreignKey=z.object({name:z.string(),schema:z.string(),table:z.string(),
   columns:z.array(z.object({source:z.string(),target:z.string()})).min(1)});
 export type ForeignKey=z.infer<typeof foreignKey>;
+const namedDefinition=z.object({name:z.string(),definition:z.string()});
+export type NamedDefinition=z.infer<typeof namedDefinition>;
 export const schemaSnapshot=z.object({
   schema:z.string(),version:z.string(),updated:z.number(),
-  tables:z.array(z.object({name:z.string(),ddl:z.string(),indexes:z.array(z.string()),foreignKeys:z.array(foreignKey).default([]),
-    columns:z.array(z.object({name:z.string(),type:z.string(),nullable:z.boolean(),primary:z.boolean()}))})),
+  tables:z.array(z.object({name:z.string(),ddl:z.string(),indexes:z.array(z.union([namedDefinition,z.string()])),
+    constraints:z.array(namedDefinition).optional(),foreignKeys:z.array(foreignKey).default([]),
+    columns:z.array(z.object({name:z.string(),type:z.string(),nullable:z.boolean(),primary:z.boolean(),definition:z.string().optional()}))})),
 });
 export type SchemaSnapshot=z.infer<typeof schemaSnapshot>;
 export type TableDefinition=SchemaSnapshot['tables'][number];

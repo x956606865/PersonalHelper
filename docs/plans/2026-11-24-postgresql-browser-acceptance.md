@@ -181,3 +181,18 @@ macOS 打包版通过本机直连和 SSH 隧道访问两个独立的 Docker Post
 | 切换本机开发库，点击同表的 42 | 同一目标表的服务名为 LOCAL。按 Esc 返回。 |
 
 验证命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --foreign-keys`。[远端关联记录](assets/database-postgres/foreign-keys/remote-record.png) · [返回第二页并复制](assets/database-postgres/foreign-keys/remote-return.png) · [本机关联记录](assets/database-postgres/foreign-keys/local-record.png)
+
+## 跨连接对比表结构
+
+从「DDL 与索引」打开「对比表结构」，选择另一个已保存的连接。左右两侧分别显示连接名、库名和快照采集时间，对比相同 Schema 下的同名表。按对象名称匹配列、约束和索引，列出单侧存在或定义不同的项。对比期间两份快照固定，任一侧的刷新按钮只重新采集该侧。
+
+macOS 打包版分别直连、经 SSH 隧道连接两个 Docker PostgreSQL 17 的 inventory 库。两个 ops.deployments 初始都有 id 主键、默认值为 queued 的 status 列以及同名的 valid_status 检查约束。
+
+| 操作 | 打包版结果 |
+| --- | --- |
+| 从本机选远端作为对比连接 | 两侧均显示 inventory，各自显示连接名和采集时间。初始为 0 处差异。 |
+| 远端新增 region text、deployments_region_idx 索引，将 status 默认值改成 ready，刷新远端 | 仅列出三项。region 和索引仅远端存在；status 左侧为 queued、右侧为 ready。相同的主键及检查约束未列出，左侧快照时间保持原值。 |
+| 停留 13 秒后在本机补齐三项，只刷新本机 | 归零，左侧时间更新，右侧时间保持原值。通过 pg_stat_statements 核对，停留期间两侧的结构检查与采集次数均未增加，本机刷新期间远端次数也未增加。 |
+| 独立检查约束分组 | 仅改变远端 valid_status 的检查表达式，刷新远端后只出现一条同名约束的定义差异。 |
+
+复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --table-compare`。[三处差异](assets/database-postgres/table-compare/differences.png) · [本机刷新后归零](assets/database-postgres/table-compare/aligned.png)

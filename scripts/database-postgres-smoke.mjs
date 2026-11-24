@@ -16,7 +16,8 @@ const explain=process.argv.includes('--explain');
 const metadata=process.argv.includes('--metadata');
 const completion=process.argv.includes('--completion');
 const foreignKeys=process.argv.includes('--foreign-keys');
-const shots=foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const compare=process.argv.includes('--table-compare');
+const shots=compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -69,7 +70,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(savedSql || statementStats || explain || completion)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(savedSql || statementStats || explain || completion || compare)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -82,6 +83,10 @@ try{
       from generate_series(1,200) i; grant select on ops.job_runs to browser;`);
   }
   const psql=(id,statement)=>docker('exec',id,'psql','-XAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1','-c',statement);
+  if(compare){
+    const {seedComparison}=await import('./database-table-compare-smoke.mjs');
+    for(const id of [local,remote])seedComparison(psql,id);
+  }
   if(foreignKeys){
     const {seedReferences}=await import('./database-related-record-smoke.mjs');
     seedReferences(psql,local,'LOCAL');seedReferences(psql,remote,'REMOTE');
@@ -90,7 +95,7 @@ try{
     const {seed}=await import('./database-readonly-sql.mjs');
     seed(psql,local,'payments');seed(psql,remote,'worker');
   }
-  if(savedSql || explain || completion)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
+  if(savedSql || explain || completion || compare)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
   if(completion)for(const [id,column] of [[local,'local_note'],[remote,'region']]){
     psql(id,`CREATE TABLE ops.deployments (id integer primary key, ${column} text);
       INSERT INTO ops.deployments VALUES (42,'east'); GRANT SELECT ON ops.deployments TO browser`);
@@ -118,6 +123,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(compare)await (await import('./database-table-compare-smoke.mjs')).verifyComparison(page,psql,local,remote);
   if(foreignKeys)await (await import('./database-related-record-smoke.mjs')).verifyRelatedRecord(app,page);
   if(completion)await (await import('./database-completion-smoke.mjs')).verifyCompletion(page,psql,local,remote);
   if(metadata)await (await import('./database-schema-smoke.mjs')).verifyLive(page,psql,local,remote);

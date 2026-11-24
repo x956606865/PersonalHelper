@@ -44,7 +44,7 @@ export function Definitions({table}:{table:TableDefinition}){
   return <section className="db-definitions" aria-label="DDL 与索引">
     <h3>表结构 DDL 预览</h3><pre>{table.ddl}</pre>
     <h3>索引 <span>{table.indexes.length}</span></h3>
-    {table.indexes.map(index=><pre key={index}>{index}</pre>)}
+    {table.indexes.map(index=>typeof index==='string'?<pre key={index}>{index}</pre>:<pre key={index.name}>{index.definition}</pre>)}
   </section>;
 }
 export function OfflineDefinitions({profile}:{profile:DatabaseProfile}){
