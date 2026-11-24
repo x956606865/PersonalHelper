@@ -1,4 +1,4 @@
-import {httpRequest,type HttpRequest} from './http-client';
+import {httpTemplate,type HttpRequest} from './http-client';
 
 // Tokenize the literal arguments of a single POSIX-style cURL command.
 function argumentsOf(command:string){
@@ -77,7 +77,7 @@ export function importCurl(command:string):HttpRequest{
   const has=(name:string)=>headers.some(([key])=>key.toLowerCase()===name);
   if(data.length && !has('content-type'))headers.push(['Content-Type',json?'application/json':'application/x-www-form-urlencoded']);
   if(json && !has('accept'))headers.push(['Accept','application/json']);
-  const parsed=httpRequest.safeParse({method:method || (data.length?'POST':'GET'),url,headers,body:data.join(json?'':'&')});
+  const parsed=httpTemplate.safeParse({method:method || (data.length?'POST':'GET'),url,headers,body:data.join(json?'':'&')});
   if(!parsed.success)throw new Error('请检查 HTTP 地址、请求头和请求体。');
   return parsed.data;
 }

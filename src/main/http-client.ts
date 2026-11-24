@@ -1,13 +1,23 @@
 import {mkdir,readdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {httpRequest,savedRequest,type HttpResponse} from '../contracts/http-client';
+import {z} from 'zod';
+import {httpEnvironment} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
 
-export async function listRequests(directory:string){
+async function listEntries<T extends {name:string}>(directory:string,schema:z.ZodType<T>){
   await mkdir(directory,{recursive:true,mode:0o700});
   const files=(await readdir(directory)).filter(name=>/^[a-f\d-]{36}\.json$/i.test(name));
-  const entries=await Promise.all(files.map(async name=>savedRequest.parse(JSON.parse(await readFile(join(directory,name),'utf8')))));
+  const entries=await Promise.all(files.map(async name=>schema.parse(JSON.parse(await readFile(join(directory,name),'utf8')))));
   return entries.sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+export const listRequests=(directory:string)=>listEntries(directory,savedRequest);
+export const listEnvironments=(directory:string)=>listEntries(directory,httpEnvironment);
+export async function saveEnvironment(directory:string,input:unknown){
+  const entry=httpEnvironment.parse(input);
+  await mkdir(directory,{recursive:true,mode:0o700});
+  await writeJsonFile(join(directory,entry.id+'.json'),entry);
 }
 
 export async function saveRequest(directory:string,input:unknown){

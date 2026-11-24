@@ -1,0 +1,62 @@
+import {z} from 'zod';
+import type {HttpRequest} from './http-client';
+
+const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
+export const httpEnvironment=z.object({
+  id:z.uuid(),name:z.string().trim().min(1).max(120),
+  variables:z.array(z.object({key:variableKey,value:z.string().max(32768),secret:z.boolean()})).max(128),
+}).refine(env=>new Set(env.variables.map(v=>v.key)).size===env.variables.length);
+export type HttpEnvironment=z.infer<typeof httpEnvironment>;
+export const sensitiveKey=(key:string)=>/token|password|secret|api[_-]?key/i.test(key);
+const placeholder=/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+
+export function hasVariables(value:string){return value.search(placeholder)!==-1;}
+
+export function queryParts(value:string){
+  const hash=value.indexOf('#');
+  const fragment=hash<0?'':value.slice(hash);
+  const address=hash<0?value:value.slice(0,hash);
+  const mark=address.indexOf('?');
+  return {base:mark<0?address:address.slice(0,mark),query:mark<0?'':address.slice(mark+1),fragment};
+}
+
+export function withQuery(value:string,pairs:[string,string][]){
+  const {base,fragment}=queryParts(value);
+  const query=new URLSearchParams(pairs).toString().replace(/%7B%7B(?:\+)*([A-Za-z_][A-Za-z0-9_]*)(?:\+)*%7D%7D/gi,'{{$1}}');
+  return base+(query?'?'+query:'')+fragment;
+}
+
+export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment){
+  const variables=new Map(env?.variables.map(v=>[v.key,v]));
+  const missing=new Set<string>();
+  const secrets=new Set<string>();
+  function expand(text:string,query=false){
+    return text.replace(placeholder,(_,key:string)=>{
+      const variable=variables.get(key);
+      if(!variable?.value){missing.add(key);return '';}
+      const value=variable.value;
+      if(variable.secret || sensitiveKey(key))secrets.add(value);
+      return query?encodeURIComponent(value):value;
+    });
+  }
+  const {base,query,fragment}=queryParts(draft.url);
+  const address=expand(base);
+  const incompleteAddress=missing.size>0;
+  const queryText=expand(query,true);
+  const url=address+(query?'?'+queryText:'')+expand(fragment);
+  let target='';
+  try{
+    const parsed=new URL(url);
+    if(!incompleteAddress && !parsed.username && !parsed.password && ['http:','https:'].includes(parsed.protocol))target=parsed.host;
+  }catch{/* The URL may still be under edit. */}
+  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value)]);
+  const body=draft.method==='GET'?'':expand(draft.body);
+  return {request:{...draft,url,headers,body},target,missing:[...missing],secrets:[...secrets]};
+}
+
+export function maskHttpText(text:string,secrets:string[]){
+  for(const value of [...secrets].sort((a,b)=>b.length-a.length)){
+    if(value)text=text.replaceAll(value,'••••');
+  }
+  return text;
+}

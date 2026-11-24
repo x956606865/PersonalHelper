@@ -24,3 +24,16 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-response .notice {margin-top:12px}
 .http-label {display:grid;gap:6px}
 @media(max-width:850px){.http-layout {grid-template-columns:minmax(0,1fr)}.http-item{width:auto;display:inline-flex}}
+.http-env-bar,.http-env-bar label,.http-target {display:flex;align-items:center;gap:8px}
+.http-env-bar {flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.http-env-bar select {max-width:185px}
+.http-target {margin-left:auto;min-width:0;color:var(--muted-foreground)}
+.http-target code {overflow-wrap:anywhere;color:var(--foreground)}
+.http-missing {margin:8px 0 0;color:var(--destructive);font-size:13px}
+.http-env-form {margin:0;padding:0;border:0;min-width:0;display:grid;gap:16px}
+.http-env-vars {display:grid;gap:8px}
+.http-env-row {display:grid;grid-template-columns:minmax(80px,1fr) minmax(100px,1.65fr) 32px 28px;gap:8px;align-items:center}
+.http-env-row .input {min-width:0;width:100%}
+.http-env-labels {color:var(--muted-foreground);font-size:12px}
+.http-env-row input[type=checkbox]{justify-self:center;accent-color:var(--primary)}
+.http-env-form>button {justify-self:start}

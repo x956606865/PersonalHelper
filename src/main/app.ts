@@ -1,4 +1,4 @@
-import {listRequests,saveRequest,sendRequest} from './http-client';
+import {listRequests,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
 import { SshFileAccess } from './ssh-file-access';
@@ -544,6 +544,9 @@ if (!app.requestSingleInstanceLock()) {
     function httpSender(event:IpcMainInvokeEvent,args:unknown[],arity:number){
       if(!mainWindows().includes(verifySender(event,args,arity)))throw new Error('接口请求仅可在主窗口使用。');
     }
+    const environmentDirectory=path.join(userData,'http-environments');
+    ipcMain.handle('http:environments',(event,...args)=>{httpSender(event,args,0);return listEnvironments(environmentDirectory);});
+    ipcMain.handle('http:save-environment',(event,...args)=>{httpSender(event,args,1);return saveEnvironment(environmentDirectory,args[0]);});
     ipcMain.handle('http:list',(event,...args)=>{httpSender(event,args,0);return listRequests(requestDirectory);});
     ipcMain.handle('http:save',(event,...args)=>{httpSender(event,args,1);return saveRequest(requestDirectory,args[0]);});
     ipcMain.handle('http:send',(event,...args)=>{httpSender(event,args,1);return sendRequest(args[0]);});

@@ -1,5 +1,7 @@
 import {useEffect,useState} from 'react';
-import {httpRequest,type HttpRequest,type SavedRequest,type HttpResponse} from '../../contracts/http-client';
+import {httpTemplate,type HttpRequest,type SavedRequest,type HttpResponse} from '../../contracts/http-client';
+import {maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,withQuery,type HttpEnvironment} from '../../contracts/http-environment';
+import {EnvironmentDialog} from './http-environment';
 import {importCurl} from '../../contracts/http-curl';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
@@ -15,7 +17,7 @@ function pairsEditor(pairs:[string,string][],update:(pairs:[string,string][])=>v
     {pairs.map(([key,value],i)=><div key={i}>
       <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
         onChange={e=>update(pairs.map((pair,n)=>n===i?[e.target.value,value]:pair))}/>
-      <input className="input" aria-label={label+'值 '+(i+1)} placeholder="值" value={value}
+      <input className="input" type={(sensitiveKey(key) || /^(authorization|proxy-authorization|cookie)$/i.test(key)) && !/^(?:(?:Bearer|Basic) )?\{\{\s*\w+\s*\}\}$/i.test(value)?'password':'text'} aria-label={label+'值 '+(i+1)} placeholder="值" value={value}
         onChange={e=>update(pairs.map((pair,n)=>n===i?[key,e.target.value]:pair))}/>
       <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(pairs.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
     </div>)}
@@ -27,11 +29,21 @@ export function HttpPage(){
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
   const [draft,setDraft]=useState<HttpRequest>(emptyRequest),[id,setId]=useState('');
+  const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
+  const [envId,setEnvId]=useState(()=>localStorage.getItem('reipanel.http.environment')??'');
+  const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
+  const environment=environments.find(e=>e.id===envId);
+  const resolved=resolveHttpDraft(draft,environment);
+  function selectEnvironment(id:string){
+    setEnvId(id);localStorage.setItem('reipanel.http.environment',id);
+    setResponse(undefined);setError('');
+  }
   const [response,setResponse]=useState<HttpResponse>(),[error,setError]=useState('');
   const [tab,setTab]=useState<Tab>('查询参数'),[modal,setModal]=useState<'import'|'save'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
+    client.listEnvironments().then(rows=>{if(active)setEnvironments(rows);},e=>{if(active)setError(errorText(e));});
     client.list().then(rows=>{if(active)setEntries(rows);},e=>{if(active)setError(errorText(e));});
     return ()=>{active=false;};
   },[]);
@@ -44,7 +56,7 @@ export function HttpPage(){
     setValue(which==='save'?selected?.name??'':'');setFeedback('');setModal(which);
   }
   function checked(){
-    const result=httpRequest.safeParse({...draft,headers:draft.headers.filter(([k,v])=>k || v),body:draft.method==='GET'?'':draft.body});
+    const result=httpTemplate.safeParse({...draft,headers:draft.headers.filter(([k,v])=>k || v),body:draft.method==='GET'?'':draft.body});
     if(!result.success)throw new Error('请检查 HTTP 地址和请求头。');
     return result.data;
   }
@@ -60,11 +72,14 @@ export function HttpPage(){
   }
   async function send(){
     setBusy(true);setError('');setResponse(undefined);
-    try{setResponse(await client.send(checked()));}
-    catch(e){setError(errorText(e));}finally{setBusy(false);}
+    try{
+      if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
+      const reply=await client.send(resolved.request);
+      setResponse({...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)});
+    }
+    catch(e){setError(maskHttpText(errorText(e),resolved.secrets));}finally{setBusy(false);}
   }
-  let url:URL|undefined;
-  try{url=new URL(draft.url);}catch{/* Keep partial addresses editable. */}
+
   return <main className="page http-page"><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-secondary" disabled={busy} onClick={()=>dialog('import')}><Icon name="download"/>导入 cURL</button></header>
@@ -77,17 +92,26 @@ export function HttpPage(){
       <section className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <button className="btn btn-secondary btn-sm" disabled={busy || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></header>
         <fieldset disabled={busy}>
+          <div className="http-env-bar">
+            <label>环境<select aria-label="当前环境" className="input" value={environment?.id??''} onChange={e=>{
+              if(e.target.value==='new')setEnvDialog('new');else selectEnvironment(e.target.value);
+            }}><option value="">无环境</option>{environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}<option value="new">＋ 新建环境…</option></select></label>
+            {environment && <button className="btn btn-ghost btn-icon btn-sm" title="编辑环境" aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
+            {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
+          </div>
           <div className="http-address"><select className="input" aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];setDraft({...draft,method});if(method==='GET' && tab==='请求体')setTab('查询参数');
           }}><option>GET</option><option>POST</option></select>
-          <input aria-label="请求 URL" type="url" className="input" placeholder="https://api.example.com" value={draft.url} onChange={e=>setDraft({...draft,url:e.target.value})}/>
-          <button className="btn btn-primary" disabled={!draft.url.trim()} onClick={()=>void send()}><Icon name="play" size={14}/>{busy?'处理中…':'发送'}</button></div>
+          <input aria-label="请求 URL" type="url" className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" value={draft.url} onChange={e=>setDraft({...draft,url:e.target.value})}/>
+          <button className="btn btn-primary" disabled={!resolved.target || !!resolved.missing.length} onClick={()=>void send()}><Icon name="play" size={14}/>{busy?'处理中…':'发送'}</button></div>
+          {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
+          {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <div className="http-tabs">{(['查询参数','请求头','请求体'] as const).map(name=><button key={name} aria-pressed={tab===name}
             disabled={name==='请求体' && draft.method==='GET'} onClick={()=>setTab(name)}>{name}</button>)}</div>
           {tab==='请求体' && <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}
           {tab==='请求头' && pairsEditor(draft.headers,headers=>setDraft({...draft,headers}),'请求头')}
-          {tab==='查询参数' && (url?pairsEditor([...url.searchParams],pairs=>{
-            url.search=new URLSearchParams(pairs).toString();setDraft({...draft,url:url.href});
+          {tab==='查询参数' && (draft.url.trim()?pairsEditor([...new URLSearchParams(queryParts(draft.url).query)],pairs=>{
+            setDraft({...draft,url:withQuery(draft.url,pairs)});
           },'参数'):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
         </fieldset>
       </section>
@@ -97,6 +121,10 @@ export function HttpPage(){
           <p className="http-muted">{busy?'正在处理…':'发送请求后在这里查看响应。'}</p>}
       </section>
     </div></div>
+    {envDialog && <EnvironmentDialog initial={envDialog==='edit'?environment:undefined} close={()=>setEnvDialog(undefined)} saved={env=>{
+      setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
+      selectEnvironment(env.id);setEnvDialog(undefined);
+    }}/>}
     {modal && <Dialog title={modal==='save'?'保存请求':'导入 cURL'} onClose={()=>{if(!busy)setModal(undefined);}} closeLabel="关闭" footer={<>
       <button className="btn btn-secondary" disabled={busy} onClick={()=>setModal(undefined)}>取消</button>
       <button className="btn btn-primary" disabled={busy || !value.trim()} onClick={()=>{
