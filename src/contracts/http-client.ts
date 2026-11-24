@@ -5,7 +5,7 @@ import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext,SentReq
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
 import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
-import {httpAuth,headerName,basicAuth,type AuthDraft,type HttpAuth} from './http-auth';
+import {httpAuth,headerName,basicAuth,queryApiKey,queryName,type AuthDraft,type HttpAuth} from './http-auth';
 import {multipartPart} from './http-multipart';
 
 function validUrl(value:string){
@@ -19,7 +19,7 @@ export const binaryBody=z.object({hint:z.string().max(1024).optional()});
 const fields=z.object({
   binary:binaryBody.optional(),
   method:z.enum(httpMethods),
-  credentialHeader:headerName.optional(),
+  credentialHeader:headerName.optional(),credentialQuery:queryName.optional(),
   followRedirects:z.boolean().optional(),
   timeoutSeconds:httpTimeout.optional(),
   pathParams:z.array(z.tuple([z.string(),z.string().max(32768)])).optional(),
@@ -33,7 +33,7 @@ function requestBody(r:{method:HttpMethod;body:string;multipart?:unknown[];binar
   return allowsHttpBody(r.method) || !r.body;
 }
 export const httpTemplate=fields.refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
-export const curlDraft=httpTemplate.safeExtend({basicAuth:basicAuth.optional()});
+export const curlDraft=httpTemplate.safeExtend({basicAuth:basicAuth.optional(),queryAuth:queryApiKey.optional()});
 export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'请检查当前方法和请求体格式。');
 export type HttpRequest=z.infer<typeof httpRequest>;
 const pausedPair=z.object({

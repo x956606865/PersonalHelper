@@ -14,10 +14,12 @@ export function AuthFields({auth,change,inherit,variables,source}:{auth?:HttpAut
       case 'none':change({kind:'none'});break;
       case 'basic':change({kind:'basic',usernameVariable:'apiUsername',passwordVariable:'apiPassword'});break;
       case 'bearer':change({kind:'bearer',variable:variable||'token'});break;
+      case 'queryApiKey':change({kind:'queryApiKey',param:'api_key',variable:variable||'apiKey'});break;
       case 'apiKey':change({kind:'apiKey',header:'X-API-Key',variable:variable||'apiKey'});break;
       default:change(undefined);
     }
-  }}><option value="inherit">{inherit}</option><option value="none">无需鉴权</option><option value="basic">Basic Auth</option><option value="bearer">Bearer Token</option><option value="apiKey">API Key（请求头）</option></select></label>
+  }}><option value="inherit">{inherit}</option><option value="none">无需鉴权</option><option value="basic">Basic Auth</option><option value="bearer">Bearer Token</option><option value="apiKey">API Key（请求头）</option><option value="queryApiKey">API Key（查询参数）</option></select></label>
+  {auth?.kind==='queryApiKey' && <label className="http-label">查询参数名<input className="input" value={auth.param} spellCheck={false} onChange={e=>change({...auth,param:e.target.value})}/></label>}
   {auth?.kind==='apiKey' && <label className="http-label">请求头名称<input className="input" value={auth.header} spellCheck={false} onChange={e=>change({...auth,header:e.target.value})}/></label>}
   {auth && 'variable' in auth && variableField('环境变量名',auth.variable,variable=>change({...auth,variable}))}
   {auth?.kind==='basic' && <>

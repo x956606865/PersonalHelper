@@ -5,7 +5,7 @@ import {sensitiveKey,type HttpEnvironment} from './http-environment';
 // Templates are never resolved. An archived payload can already contain an environment credential.
 export function credentialVariableNames(policies:(HttpAuth|undefined)[]){
   return new Set(policies.flatMap(auth=>auth?.kind==='basic'?[auth.passwordVariable]:
-    auth?.kind==='apiKey' || auth?.kind==='bearer'?[auth.variable]:[]));
+    auth && 'variable' in auth?[auth.variable]:[]));
 }
 export function credentialVariables(environments:HttpEnvironment[],policies:(HttpAuth|undefined)[]){
   const credentialNames=credentialVariableNames(policies);

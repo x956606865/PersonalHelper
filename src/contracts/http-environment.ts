@@ -22,6 +22,27 @@ export function queryParts(value:string){
   return {base:mark<0?address:address.slice(0,mark),query:mark<0?'':address.slice(mark+1),fragment};
 }
 
+// Keep the raw encoding, order and multiplicity of all other query parameters.
+export function withoutQueryParameters(url:string,names:string[]){
+  if(!names.length)return url;
+  const {base,query,fragment}=queryParts(url);
+  if(!query)return url;
+  const kept=query.split('&').filter(pair=>!names.includes(new URLSearchParams(pair).keys().next().value??'')).join('&');
+  return base+(kept?'?'+kept:'')+fragment;
+}
+
+// Include the wire spelling when a response echoes a credential-bearing URL.
+export function queryCredentialForms(url:string,name?:string){
+  if(!name)return [];
+  const parsed=URL.parse(url);
+  if(!parsed)return [];
+  return parsed.search.slice(1).split('&').flatMap(pair=>{
+    const entry=new URLSearchParams(pair).entries().next().value;
+    if(entry?.[0]!==name || !entry[1])return [];
+    return [pair.slice(pair.indexOf('=')+1),new URLSearchParams([['',entry[1]]]).toString().slice(1)];
+  });
+}
+
 export function encodeHttpPairs(pairs:[string,string][]){
   return new URLSearchParams(pairs).toString().replace(/%7B%7B(?:\+)*([A-Za-z_][A-Za-z0-9_]*)(?:\+)*%7D%7D/gi,'{{$1}}');
 }
@@ -42,13 +63,14 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       const variable=variables.get(key);
       if(!variable?.value){missing.add(key);return '';}
       const value=variable.value;
-      if(credential || variable.secret || sensitiveKey(key))secrets.add(value);
-      return format?.(credential?{...variable,secret:true}:variable,query) ?? (query?encodeURIComponent(value):value);
+      const protectedValue=credential || key===queryAuth?.variable;
+      if(protectedValue || variable.secret || sensitiveKey(key))secrets.add(value);
+      return format?.(protectedValue?{...variable,secret:true}:variable,query) ?? (query?encodeURIComponent(value):value);
     });
   }
   const {base,query,fragment}=queryParts(draft.url);
   // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
-  const {pathParams,basicAuth,...template}=draft;
+  const {pathParams,basicAuth,queryAuth,...template}=draft;
   const values=new Map(pathParams),pathFields=new Map<string,string>();
   const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
   let pathError='';
@@ -71,7 +93,12 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   const address=expand(prefix+pathname);
   const incompleteAddress=missing.size>0;
   const queryText=expand(query,true);
-  const url=address+(query?'?'+queryText:'')+expand(fragment);
+  let url=address+(query?'?'+queryText:'')+expand(fragment);
+  if(queryAuth){
+    const parts=queryParts(withoutQueryParameters(url,[queryAuth.param]));
+    const value=expand('{{'+queryAuth.variable+'}}',true,true);
+    url=parts.base+'?'+(parts.query?parts.query+'&':'')+encodeURIComponent(queryAuth.param)+'='+value+parts.fragment;
+  }
   let target='',preview='';
   try{
     const parsed=new URL(url);
@@ -84,7 +111,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
         const mark=preview.indexOf('?');
         if(mark>=0)preview=preview.slice(0,mark+1)+preview.slice(mark+1).split('&').map(pair=>{
           const key=new URLSearchParams(pair).keys().next().value;
-          return key && sensitiveKey(key)?pair.split('=',1)[0]+'=••••':pair;
+          return key && (key===queryAuth?.param || sensitiveKey(key))?pair.split('=',1)[0]+'=••••':pair;
         }).join('&');
         preview=maskHttpText(preview,[...secrets].flatMap(value=>[value,encodeURIComponent(value)]));
       }
@@ -114,7 +141,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
   const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;
-  return {request:{...template,url,headers,body,multipart,binary},pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
+  return {request:{...template,url,headers,body,multipart,binary,credentialQuery:queryAuth?.param},pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

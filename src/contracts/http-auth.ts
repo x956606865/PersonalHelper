@@ -1,13 +1,15 @@
 import {z} from 'zod';
-import {variableKey} from './http-environment';
+import {withoutQueryParameters,variableKey} from './http-environment';
 import type {HttpFolder,HttpRequest} from './http-client';
 
 export const headerName=z.string().min(1).max(256).regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/);
 export const basicAuth=z.object({kind:z.literal('basic'),usernameVariable:variableKey,passwordVariable:variableKey});
-export type AuthDraft=HttpRequest & {basicAuth?:z.infer<typeof basicAuth>};
+export const queryName=z.string().min(1).max(256).regex(/^[^\x00-\x1f\x7f]+$/);
+export const queryApiKey=z.object({kind:z.literal('queryApiKey'),param:queryName,variable:variableKey});
+export type AuthDraft=HttpRequest & {basicAuth?:z.infer<typeof basicAuth>;queryAuth?:z.infer<typeof queryApiKey>};
 export const httpAuth=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('none')}),
-  basicAuth,
+  basicAuth,queryApiKey,
   z.object({kind:z.literal('bearer'),variable:variableKey}),
   z.object({kind:z.literal('apiKey'),variable:variableKey,header:headerName}),
 ]);
@@ -21,15 +23,21 @@ export function folderAuthChain(id:string|undefined|null,folders:Map<string,Http
   return chain;
 }
 
-// Keep generated headers out of saved templates. An explicit policy owns its header at send time.
-export function applyAuth<T extends HttpRequest>(draft:T,auth:HttpAuth|undefined,ancestorHeaders:string[]=[]):T & Pick<AuthDraft,'basicAuth'>{
+export function managedQueryNames(policies:(HttpAuth|undefined)[]){
+  return policies.flatMap(policy=>policy?.kind==='queryApiKey'?[policy.param]:[]);
+}
+
+// Apply credentials only to the outgoing request, leaving the saved template intact.
+export function applyAuth<T extends HttpRequest>(draft:T,auth:HttpAuth|undefined,ancestors:(HttpAuth|undefined)[]=[]):T & Pick<AuthDraft,'basicAuth'|'queryAuth'>{
   if(!auth)return draft;
-  const managed=new Set(['authorization',...ancestorHeaders.map(name=>name.toLowerCase())]);
+  const policies=[...ancestors,auth];
+  const url=withoutQueryParameters(draft.url,managedQueryNames(policies));
+  const managed=new Set(['authorization',...policies.flatMap(p=>p?.kind==='apiKey'?[p.header.toLowerCase()]:[])]);
   const header=auth.kind==='apiKey'?auth.header:'Authorization';
-  managed.add(header.toLowerCase());
   const headers=draft.headers.filter(([key])=>!managed.has(key.toLowerCase()));
-  if(auth.kind==='none')return {...draft,headers};
-  if(auth.kind==='basic')return {...draft,headers,basicAuth:auth,credentialHeader:header};
+  if(auth.kind==='none')return {...draft,url,headers};
+  if(auth.kind==='queryApiKey')return {...draft,url,headers,queryAuth:auth};
+  if(auth.kind==='basic')return {...draft,url,headers,basicAuth:auth,credentialHeader:header};
   headers.push([header,(auth.kind==='bearer'?'Bearer ':'')+'{{'+auth.variable+'}}']);
-  return {...draft,headers,credentialHeader:header};
+  return {...draft,url,headers,credentialHeader:header};
 }

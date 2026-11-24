@@ -11,7 +11,7 @@ import {z} from 'zod';
 import type {SendContext} from '../contracts/http-history';
 import type {HttpCookies} from './http-cookies';
 import type {HttpHistory} from './http-history';
-import {httpEnvironment,sensitiveKey,maskHttpText} from '../contracts/http-environment';
+import {httpEnvironment,sensitiveKey,maskHttpText,queryCredentialForms,withoutQueryParameters} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
 import {captureInitialRequest,sentRequestSnapshot,type HeaderCapture} from './http-sent-request';
 
@@ -104,7 +104,7 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
       outgoing.push(['Cookie',cookie]);
       for(const part of cookie.split(';'))secrets.add(part.slice(part.indexOf('=')+1).trim());
     }
-    for(const [key,value] of url.searchParams)if(sensitiveKey(key))secrets.add(value);
+    for(const [key,value] of url.searchParams)if(key===request.credentialQuery || sensitiveKey(key))secrets.add(value);
     const send=()=>fetch(url,{method,headers:outgoing,body,redirect:'manual',signal});
     const response=await (hops.length?send():captureInitialRequest(capture,send));
     for(const value of cookies.receive(environment,url.href,response.headers.getSetCookie()))secrets.add(value);
@@ -116,6 +116,7 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
     const next=URL.parse(location,url);
     if(!next || !['https:','http:'].includes(next.protocol) || next.username || next.password)throw new Error('重定向的目标不是有效的 HTTP 或 HTTPS 地址。');
     if(next.origin!==url.origin){
+      if(request.credentialQuery)next.href=withoutQueryParameters(next.href,[request.credentialQuery]);
       headers=headers.filter(([key])=>key.toLowerCase()!==request.credentialHeader?.toLowerCase() && !sensitiveKey(key) && !/^(?:authorization|proxy-authorization|cookie|host)$/i.test(key));
     }
     if((response.status===303 && method!=='HEAD' && method!=='GET') || ([301,302].includes(response.status) && method==='POST')){
@@ -173,9 +174,9 @@ function sensitiveLiterals(request:HttpRequest,variables:string[]){
       }
     }
   }
-  for(const [key,value] of new URL(request.url).searchParams)if(sensitiveKey(key))secrets.add(value);
+  for(const [key,value] of new URL(request.url).searchParams)if(key===request.credentialQuery || sensitiveKey(key))secrets.add(value);
   for(const part of request.multipart??[])if(part.kind==='text' && sensitiveKey(part.name))secrets.add(part.value);
-  const forms=new Set<string>();
+  const forms=new Set(queryCredentialForms(request.url,request.credentialQuery));
   for(const value of secrets){
     if(!value)continue;
     forms.add(value);forms.add(JSON.stringify(value).slice(1,-1));

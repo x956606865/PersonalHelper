@@ -190,8 +190,8 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-import-modes {margin:0}
 .http-import-preview details summary {cursor:pointer}
 .http-auth-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;align-items:end}
-.http-auth-fields[data-kind=basic] {grid-template-columns:repeat(2,minmax(0,1fr))}
-.http-auth-fields[data-kind=basic]>.http-label:first-child {grid-column:1/-1}
+.http-auth-fields:is([data-kind=basic],[data-kind=queryApiKey]) {grid-template-columns:repeat(2,minmax(0,1fr))}
+.http-auth-fields:is([data-kind=basic],[data-kind=queryApiKey])>.http-label:first-child {grid-column:1/-1}
 .http-auth-fields .http-label {min-width:0}
 .http-auth-source {align-self:center;margin:0;padding-top:18px;color:var(--muted-foreground);font-size:12px;overflow-wrap:anywhere}
 .http-delete-target {display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}

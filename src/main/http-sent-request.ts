@@ -37,11 +37,11 @@ export function captureInitialRequest(capture:HeaderCapture,send:()=>Promise<Res
 }
 
 const hidden='••••';
-function maskPairs(encoded:string){
+function maskPairs(encoded:string,credentialQuery?:string){
   return encoded.split('&').map(pair=>{
     const split=pair.indexOf('=');
     const key=new URLSearchParams(pair).keys().next().value;
-    return split>=0 && key && sensitiveKey(key)?pair.slice(0,split+1)+hidden:pair;
+    return split>=0 && key && (key===credentialQuery || sensitiveKey(key))?pair.slice(0,split+1)+hidden:pair;
   }).join('&');
 }
 
@@ -50,7 +50,7 @@ export function sentRequestSnapshot(request:HttpRequest,upload:FormData|File|und
   if(!capture.headers)return;
   const url=new URL(request.url);
   url.hash='';
-  const address=url.search?url.href.slice(0,-url.search.length)+'?'+maskPairs(url.search.slice(1)):url.href;
+  const address=url.search?url.href.slice(0,-url.search.length)+'?'+maskPairs(url.search.slice(1),request.credentialQuery):url.href;
   const headers:HeaderList=capture.headers.map(([key,value])=>{
     if(/^(?:proxy-)?authorization$/i.test(key)){
       const scheme=value.match(/^(Bearer|Basic)\s/i)?.[1];

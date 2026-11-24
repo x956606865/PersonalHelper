@@ -1,5 +1,5 @@
 import {archiveValues,credentialVariables} from './http-archive-values';
-import type {HttpAuth} from './http-auth';
+import {folderAuthChain,managedQueryNames,type HttpAuth} from './http-auth';
 import type {HttpFolder,HttpRequest,PausedRows,SavedRequest} from './http-client';
 import {encodeHttpPairs,queryParts,type HttpEnvironment} from './http-environment';
 import {applyExample} from './http-examples';
@@ -15,6 +15,7 @@ function postmanAuth(auth?:HttpAuth){
     case 'none':return {type:'noauth'};
     case 'basic':return {type:'basic',basic:[attribute('username',ref(auth.usernameVariable)),attribute('password',ref(auth.passwordVariable))]};
     case 'bearer':return {type:'bearer',bearer:[attribute('token',ref(auth.variable))]};
+    case 'queryApiKey':return {type:'apikey',apikey:[attribute('in','query'),attribute('key',auth.param),attribute('value',ref(auth.variable))]};
     case 'apiKey':return {type:'apikey',apikey:[attribute('in','header'),attribute('key',auth.header),attribute('value',ref(auth.variable))]};
   }
 }
@@ -26,14 +27,14 @@ function rows(pairs:Pair[],values:Values,paused:PausedRows['query']=[]):Row[]{
   return result;
 }
 
-function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:PausedRows|undefined,values:Values){
+function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:PausedRows|undefined,values:Values,managed:string[]){
   const {base,query,fragment}=queryParts(request.url);
   const parts=/^(?:(https?):\/\/)?([^/]+)(\/.*)?$/i.exec(values.text(base));
   if(!parts)throw new Error('请检查已保存的请求地址。');
   const [,protocol,authority,pathname='']=parts;
   const [,host,port]=/^(.*?)(?::(\d+))?$/.exec(authority!)!;
   const path=pathname.slice(1).replace(/(^|\/)\{([\w.-]+)\}(?=\/|$)/g,'$1:$2').split('/');
-  const queryRows=rows([...new URLSearchParams(query)],values,paused?.query);
+  const queryRows=rows([...new URLSearchParams(query)],values,paused?.query).filter(row=>!managed.includes(row.key));
   const encoded=encodeHttpPairs(queryRows.filter(r=>!r.disabled).map(r=>[r.key,r.value]));
   const raw=(protocol?protocol+'://':'')+authority+(pathname?'/'+path.join('/'):'')+(encoded?'?'+encoded:'')+values.text(fragment);
   const url={raw,protocol,host,path:pathname?path:undefined,port,hash:values.text(fragment.slice(1))||undefined,query:queryRows,
@@ -57,13 +58,14 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
   let skipped=0,count=0;
   function branch(folder:HttpFolder):Item{
     const item=folders.filter(f=>f.parentId===folder.id).sort((a,b)=>a.name.localeCompare(b.name)).map(branch);
+    const inherited=folderAuthChain(folder.id,byId).map(f=>f.auth);
     for(const entry of entries){
       if(entry.folderId!==folder.id)continue;
       if(entry.kind==='websocket'){skipped++;continue;}
-      const request=serializeRequest(entry.request,entry.auth,entry.paused,values);
+      const request=serializeRequest(entry.request,entry.auth,entry.paused,values,managedQueryNames([...inherited,entry.auth]));
       const response=(entry.examples??[]).map(example=>{
         const draft=applyExample(entry.request,example);
-        const originalRequest=serializeRequest(draft,example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values);
+        const originalRequest=serializeRequest(draft,example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,managedQueryNames([...inherited,entry.auth,example.source?.auth]));
         const sample=example.response;
         return {name:example.name,originalRequest,code:sample?.status,status:sample?.statusText,
           header:sample?rows(sample.headers,values):undefined,body:sample?values.body(sample.body):undefined};

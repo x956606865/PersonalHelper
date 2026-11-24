@@ -12,8 +12,8 @@ export function socketAddress(value:string){
 export function socketTemplateUrl(url:string){return !!socketAddress(url) || hasVariables(url);}
 
 const handshakeHeader=z.tuple([headerName,z.string().max(65536).regex(/^[\t\x20-\x7e\x80-\xff]*$/)]);
-export function resolveSocketHandshake(url:string,policy?:HttpAuth,env?:HttpEnvironment){
-  const draft=applyAuth({method:'GET',url,headers:[],body:''},policy);
+export function resolveSocketHandshake(url:string,policy?:HttpAuth,env?:HttpEnvironment,ancestors:(HttpAuth|undefined)[]=[]){
+  const draft=applyAuth({method:'GET',url,headers:[],body:''},policy,ancestors);
   const resolved=resolveHttpDraft(draft,env);
   const address=socketAddress(resolved.request.url);
   const header=resolved.request.headers[0];

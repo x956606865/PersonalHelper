@@ -6,7 +6,7 @@ import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
-import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
+import {encodeHttpPairs,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
@@ -177,11 +177,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const currentExample=selectedHttp?.examples?.find(item=>item.id===active.exampleId);
   const chain=folderAuthChain(selected?.folderId,folderIndex.byId);
   const policy=active.auth??chain[0]?.auth;
-  const managedHeaders=chain.flatMap(f=>f.auth?.kind==='apiKey'?[f.auth.header]:[]);
+  const ancestorPolicies=chain.map(folder=>folder.auth);
   const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
   const [libraryReady,setLibraryReady]=useState(false);
   const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
-  const withAuth=applyAuth(draft,policy,managedHeaders);
+  const withAuth=applyAuth(draft,policy,ancestorPolicies);
   const resolved=resolveHttpDraft(withAuth,environment);
   const refills=historyRefills(withAuth);
   const variableNames=(environment?.variables??[]).filter(v=>v.enabled!==false).map(v=>v.key);
@@ -393,7 +393,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   async function copyCurl(){
     try{
       const files=uploadFiles();
-      const variables=await client.copyCurl(applyAuth(checked(),policy,managedHeaders),environment,files);
+      const variables=await client.copyCurl(applyAuth(checked(),policy,ancestorPolicies),environment,files);
       toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
     }catch(e){toast('error',errorText(e));}
   }
@@ -415,7 +415,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(reply.historyWarning)toast('error',reply.historyWarning);
       if('error' in reply){update({error:reply.error,result:reply,responseTab:'正文'});return;}
       if('canceled' in reply){update({result:reply,responseTab:'正文'});return;}
-      const displayedSecrets=[...resolved.secrets];
+      const displayedSecrets=[...resolved.secrets,...queryCredentialForms(resolved.request.url,resolved.request.credentialQuery)];
       if(policy?.kind==='basic'){
         const header=resolved.request.headers.find(([key])=>key.toLowerCase()==='authorization');
         if(header)displayedSecrets.push(header[1].slice('Basic '.length));
@@ -423,8 +423,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       // Pair the reply with the values this send closed over. Keep the portable endpoint
       // and auth policy, while freezing resolved business parameters and the request body.
       const {base,fragment}=queryParts(draft.url);
-      const {query}=queryParts(resolved.request.url);
-      const headers=policy?applyAuth(resolved.request,{kind:'none'},policy.kind==='apiKey'?[...managedHeaders,policy.header]:managedHeaders).headers:resolved.request.headers;
+      const {query}=queryParts(policy?.kind==='queryApiKey'?withoutQueryParameters(resolved.request.url,[policy.param]):resolved.request.url);
+      const headers=policy?applyAuth(resolved.request,{kind:'none'},[...ancestorPolicies,policy]).headers:resolved.request.headers;
       const exampleRequest=reply.exampleResponse?sentExampleRequest({...resolved.request,headers,
         url:base+(query?'?'+query:'')+fragment,pathParams:[...resolved.pathFields]},policy,archiveValues(credentials)):undefined;
       update({exampleRequest,responseTab:!reply.body && !reply.download && !reply.headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';',1)[0]?.trim().toLowerCase()==='text/event-stream')?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
@@ -442,7 +442,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
 
   const socketBusy=!!active.socketPhase && active.socketPhase!=='closed';
-  const handshake=active.ws?resolveSocketHandshake(active.ws.url,policy,environment):undefined;
+  const handshake=active.ws?resolveSocketHandshake(active.ws.url,policy,environment,ancestorPolicies):undefined;
   function environmentCredentialKeys(){
     const httpEntries=entries.filter(e=>e.kind!=='websocket');
     const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);

@@ -22,6 +22,7 @@ function postmanAuth(data:Fields):HttpAuth|undefined{
   const variable=(key:string)=>/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/.exec(attributes.get(key)??'')?.[1];
   const value=type==='noauth'?{kind:'none'}:type==='bearer'?{kind:'bearer',variable:variable('token')}:
     type==='basic'?{kind:'basic',usernameVariable:variable('username'),passwordVariable:variable('password')}:
+    type==='apikey' && attributes.get('in')==='query'?{kind:'queryApiKey',param:attributes.get('key'),variable:variable('value')}:
     type==='apikey' && attributes.get('in')==='header'?{kind:'apiKey',header:attributes.get('key'),variable:variable('value')}:undefined;
   return httpAuth.safeParse(value).data;
 }
