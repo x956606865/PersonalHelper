@@ -9,7 +9,7 @@ import {BrowserWindow,safeStorage} from 'electron';
 import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
-import {sshEndpoint} from '../contracts/ssh';
+import {sshEndpoint,type SshHost} from '../contracts/ssh';
 import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
@@ -34,7 +34,8 @@ export class DatabaseHost {
   private passwords:SshPasswords;
   private history:DatabaseHistory;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void,
-    private authorizeSshFiles:(owner:number,host:import('../contracts/ssh').SshHost)=>Promise<void>) {
+    private authorizeSshFiles:(owner:number,host:SshHost)=>Promise<void>,
+    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>) {
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
@@ -106,7 +107,7 @@ export class DatabaseHost {
       check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
       s.schemaCache=this.cache(profile);s.target=JSON.stringify([profile.id,endpoint(profile)]);
       const target=s.target;
-      s.sql=new DatabaseSql(config,client,entry=>this.history.add(target,entry));
+      s.sql=new DatabaseSql(config,client,entry=>this.history.add(target,entry),profile.schema);
       return s.catalog;
     } catch(e){if(active())this.close(id);throw e;}
   }
@@ -118,6 +119,7 @@ export class DatabaseHost {
       const p=req.profile,old=await this.load(p.id);
       const retained=old && endpoint(old)===endpoint(p) ? old.secret : undefined;
       if(req.kind==='save'){
+        if(p.ssh?.auth?.method==='key')p.ssh=await this.storeSshKeys(owner,p.ssh);
         const secret=req.password===undefined ? retained : req.password ? (await safeStorage.encryptStringAsync(req.password)).toString('base64') : undefined;
         await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});return this.list();
       }

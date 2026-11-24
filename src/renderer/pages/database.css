@@ -4,6 +4,8 @@
 .db-form label,.db-objects label {display:grid;gap:5px;font-size:13px;font-weight:500}
 .db-wide,.db-check {grid-column:1/-1}
 .db-form .db-check {display:flex;align-items:center;gap:7px;font-weight:400}
+.db-form small {display:block;margin-top:6px;color:var(--muted-foreground)}
+.db-form .db-wide>button {margin-top:6px}
 .db-test {margin-right:auto}
 .db-connections {flex-wrap:wrap;gap:6px}
 .db-connections button,.db-objects button,.db-tabs button {font:inherit;color:var(--muted-foreground);background:transparent;border:0;cursor:pointer}

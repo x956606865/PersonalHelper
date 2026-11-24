@@ -58,7 +58,7 @@ async function preview(client:Client,sql:string,limit:number,run:Run):Promise<Db
 
 export class DatabaseSql {
   private active=new Map<string,Run>();
-  constructor(private config:ClientConfig,private control:Client,private record:(entry:Omit<SqlHistoryEntry,'id'>)=>void){}
+  constructor(private config:ClientConfig,private control:Client,private record:(entry:Omit<SqlHistoryEntry,'id'>)=>void,private schema?:string){}
 
   async cancel(id?:string){
     const runs=id===undefined?Array.from(this.active.values()):[this.active.get(id)];
@@ -98,6 +98,7 @@ export class DatabaseSql {
     try{
       await client.connect();
       await client.query('BEGIN READ ONLY');
+      if(this.schema)await client.query("SELECT pg_catalog.set_config('search_path',pg_catalog.quote_ident($1),true)",[this.schema]);
       run.pid=(await client.query<{pid:number}>('SELECT pg_catalog.pg_backend_pid() AS pid')).rows[0]!.pid;
       if(run.cancelled)return {kind:'cancelled'};
       // Let PostgreSQL parse a single preparable statement. Transaction control and batches

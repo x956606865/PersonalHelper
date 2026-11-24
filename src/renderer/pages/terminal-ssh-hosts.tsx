@@ -69,7 +69,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
         port:form.port ? Number(form.port) : undefined,config:form.config.trim() || undefined,
         auth:form.method==='key' ? {method:'key',identity:form.identity.trim(),certificate:form.certificate.trim() || undefined} : undefined});
       if (!result.success) throw new Error('请检查主机地址、端口（1–65535）和文件的绝对路径。');
-      const host=result.data;
+      const host=form.method==='key'?await api.terminal!.storeSshKeys(result.data):result.data;
       if (form.method==='password') {
         let credential = previous && sshEndpoint(previous)===sshEndpoint(host) ? oldCredential : undefined;
         if (credential) host.auth={method:'password',credential};
@@ -132,7 +132,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
       {form.method==='password' && <label className="ssh-field">密码<input className="input" type="password" autoComplete="new-password" value={form.password}
         placeholder={oldCredential ? '保留已保存的密码' : '保存后用于登录'} onChange={e=>update('password',e.target.value)}/></label>}
       {form.method==='key' && <><FileField kind="identity" label="私钥文件" value={form.identity} change={v=>update('identity',v)}/>
-        <FileField kind="certificate" label="OpenSSH 证书" optional value={form.certificate} change={v=>update('certificate',v)}/></>}
+        <FileField kind="certificate" label="OpenSSH 证书" optional value={form.certificate} change={v=>update('certificate',v)}/><small>保存时会将私钥和证书复制到工作台的凭据目录。</small></>}
       <details className="ssh-advanced" open={form.method==='config' || undefined} key={form.method}><summary>SSH 配置文件</summary>
         <FileField kind="config" label="配置文件路径" optional value={form.config} change={v=>update('config',v)}/></details>
     </form>}

@@ -129,6 +129,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   downloadFile:(pane,cwd,name)=>ipcRenderer.invoke('terminal:download',pane,cwd,name),
   processSample:(seconds,pane)=>ipcRenderer.invoke('terminal:processes',seconds,pane),
   performanceSample:(seconds,pane) => ipcRenderer.invoke('terminal:performance', seconds, pane),
+  storeSshKeys:host=>ipcRenderer.invoke('terminal:ssh-store-keys',host),
   saveSshPassword:(host,password) => ipcRenderer.invoke('terminal:ssh-save-password',host,password),
   forgetSshPassword:id => ipcRenderer.invoke('terminal:ssh-forget-password',id),
   chooseSshFile:kind => ipcRenderer.invoke('terminal:ssh-choose-file',kind),

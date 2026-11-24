@@ -3,7 +3,7 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
 
@@ -11,14 +11,15 @@ const root=await mkdtemp('/private/tmp/rei-ssh-profiles-');
 const profile=path.join(root,'profile'), config=path.join(root,'ssh_config'), identity=path.join(root,'client key');
 const cert=path.join(root,'issued certificate.pub'), ca=path.join(root,'test-ca');
 const password=randomBytes(20).toString('base64url');
-const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal/ssh-profiles');
+const managedKeys=process.argv.includes('--managed-keys');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve(managedKeys?'docs/plans/assets/connection-import':'docs/plans/assets/macos-terminal/ssh-profiles');
 const executablePath=path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let app,page,container;
 const button=name=>page.getByRole('button',{name,exact:true});
 const field=name=>page.getByLabel(name,{exact:true});
 const openList=()=>openTerminalTool(page,'SSH 主机');
-const shot=name=>!process.argv.includes('--native-shell') && page.getByRole('dialog').screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
+const shot=name=>(!managedKeys || name==='certificate') && !process.argv.includes('--native-shell') && page.getByRole('dialog').screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
 async function launch() {
   app=await _electron.launch({executablePath,args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});
   await permitFixtureSshFiles(app,[config,identity,cert]);
@@ -80,6 +81,16 @@ try {
   await field('搜索 SSH 主机').fill(''); await shot('list');
   const saved=await page.evaluate(()=>localStorage.getItem('reipanel.ssh.hosts'));
   assert.ok(!saved.includes(password)); const id=JSON.parse(saved).find(h=>h.name==='开发服务器').auth.credential;
+  if(managedKeys){
+    const auth=JSON.parse(saved).find(h=>h.name==='签名证书').auth;
+    for(const [source,copy] of [[identity,auth.identity],[cert,auth.certificate]]){
+      assert.equal(path.dirname(copy),path.join(profile,'ssh-key-files'));
+      assert.deepEqual(await readFile(copy),await readFile(source));
+      assert.equal((await stat(copy)).mode & 0o777,0o600);
+      await rename(source,source+'.moved');
+    }
+    assert.equal((await stat(path.join(profile,'ssh-key-files'))).mode & 0o777,0o700);
+  }
   const sealed=await readFile(path.join(profile,'ssh-credentials',id));
   assert.ok(!sealed.includes(password));
   await button('连接 开发服务器').click();
@@ -98,6 +109,7 @@ try {
   const credentials=await readdir(path.join(profile,'ssh-credentials'));
   assert.deepEqual(credentials,[id]);
   input(await readFile(identity+'.pub'),'sh','-c','cat >/home/tester/.ssh/authorized_keys');
+  if(managedKeys)await rename(identity+'.moved',identity);
   await openList(); await newProfile('普通私钥',port); await page.getByRole('radio',{name:'密钥 / 证书'}).check();
   await field('私钥文件').fill(identity); await advanced(); await button('保存连接').click();
   await button('连接 普通私钥').click(); await connected('普通私钥','PUBLIC_KEY');

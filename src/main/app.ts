@@ -145,10 +145,22 @@ function authorizeSshFiles(owner:number,host:SshHost) {
     return answer.response===1 && !window.isDestroyed();
   });
 }
+async function storeSshKeys(owner:number,host:SshHost){
+  if(host.auth?.method!=='key')return host;
+  await authorizeSshFiles(owner,host);
+  if(!host.auth.certificate){
+    const companion=host.auth.identity+'-cert.pub';
+    if(existsSync(companion)){
+      host={...host,auth:{...host.auth,certificate:companion}};
+      await authorizeSshFiles(owner,host);
+    }
+  }
+  return sshFiles.storeKeys(host);
+}
 const database=new DatabaseHost(userData,(owner,session)=>{
   const window=BrowserWindow.fromId(owner);
   if(window && !window.isDestroyed() && window.webContents.getURL()===trustedURL)window.webContents.send('database:disconnect',session);
-},authorizeSshFiles);
+},authorizeSshFiles,storeSshKeys);
 let terminalWorkspace: Awaited<ReturnType<typeof openTerminalWorkspace>> | undefined;
 function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<typeof openTerminalWorkspace>>): void {
   function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {
@@ -211,6 +223,8 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     return host.processes(id,pane,seconds);
   });
   const passwords = new SshPasswords(path.join(userData,'ssh-credentials'));
+  ipcMain.handle('terminal:ssh-store-keys',(e,...args:[SshHost])=>
+    storeSshKeys(owner(e,args,1),sshHostSchema.parse(args[0])));
   ipcMain.handle('terminal:ssh-save-password',(e,...args:[SshHost,string]) => {
     owner(e,args,2); return passwords.save(...args);
   });

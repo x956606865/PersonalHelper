@@ -1,5 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {databaseProfile,dbPageSize,type DatabaseProfile,type DbReply,type SchemaSnapshot,type TableDefinition,type TableFilter,type TableSort} from '../../contracts/database';
+import {parseDatabaseUrl} from '../../contracts/database-url';
 import {sshLabel} from '../../contracts/ssh';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
@@ -24,6 +25,15 @@ const newProfile=():DatabaseProfile=>({id:crypto.randomUUID(),name:'',host:'127.
 function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;existing:boolean;close:()=>void;saved:(profiles:DatabaseProfile[])=>void}) {
   const [form,setForm]=useState(initial),[password,setPassword]=useState<string>(),[busy,setBusy]=useState(false);
   const [mode,setMode]=useState(initial.ssh?'ssh':'direct'),[error,setError]=useState(''),[tested,setTested]=useState(false);
+  const [url,setUrl]=useState(''),[importNote,setImportNote]=useState('');
+  function importUrl(value:string){
+    setUrl(value);setImportNote('');reset();
+    try{
+      const {password,note,...fields}=parseDatabaseUrl(value);
+      setForm(current=>({...current,...fields,name:current.name || fields.database}));
+      setPassword(password);setUrl('');setImportNote(note);
+    }catch(e){setError(message(e));}
+  }
   const [hosts]=useState(()=>{const options=savedHosts();if(initial.ssh && !options.some(h=>JSON.stringify(h)===JSON.stringify(initial.ssh)))options.push(initial.ssh);return options;});
   const [sshIndex,setIndex]=useState(initial.ssh?hosts.findIndex(h=>JSON.stringify(h)===JSON.stringify(initial.ssh)):0);
   function reset(){setTested(false);setError('');}
@@ -40,10 +50,18 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
   }
   const field=(label:string,key:'name'|'host'|'database'|'user')=><label>{label}<input className="input" value={form[key]} onChange={e=>{setForm({...form,[key]:e.target.value});reset();}}/></label>;
   return <Dialog title={existing?'编辑数据库连接':'新建数据库连接'} onClose={()=>{if(!busy)close();}} footer={<>
-    <button className="btn btn-secondary db-test" disabled={busy} onClick={()=>void submit('test')}>测试连接</button>
+    <button className="btn btn-secondary db-test" disabled={busy || !!url.trim()} onClick={()=>void submit('test')}>测试连接</button>
     <button className="btn btn-secondary" disabled={busy} onClick={close}>取消</button>
-    <button className="btn btn-primary" disabled={busy} onClick={()=>void submit('save')}>保存连接</button></>}>
-    <fieldset className="db-form" disabled={busy}>{field('连接名','name')}
+    <button className="btn btn-primary" disabled={busy || !!url.trim()} onClick={()=>void submit('save')}>保存连接</button></>}>
+    <fieldset className="db-form" disabled={busy}>
+      <div className="db-wide"><label>从连接串填入<input className="input" type="password" autoComplete="off"
+        placeholder="粘贴 PostgreSQL 地址或 Prisma DATABASE_URL" value={url}
+        onChange={e=>{setUrl(e.target.value);setImportNote('');reset();}}
+        onPaste={e=>{e.preventDefault();importUrl(e.clipboardData.getData('text/plain'));}}
+        onKeyDown={e=>{if(e.key==='Enter' && url.trim()){e.preventDefault();importUrl(url);}}}/>
+        </label>{url.trim() && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>importUrl(url)}>识别连接串</button>}
+        {importNote && <small role="status">{importNote}</small>}</div>
+      {field('连接名','name')}
       <label>连接方式<select className="input" value={mode} onChange={e=>{setMode(e.target.value);reset();}}>
         <option value="direct">直连</option><option value="ssh">SSH 隧道</option></select></label>
       {mode==='ssh' && <label className="db-wide">SSH 主机<select className="input" value={sshIndex} onChange={e=>{setIndex(Number(e.target.value));reset();}}>
@@ -52,7 +70,8 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
       {field(mode==='ssh'?'数据库地址（从 SSH 主机访问）':'数据库地址','host')}
       <label>端口<input className="input" type="number" min="1" max="65535" value={form.port||''} onChange={e=>{setForm({...form,port:Number(e.target.value)});reset();}}/></label>
       {field('库名','database')}{field('用户名','user')}
-      <label className="db-wide">数据库密码<input className="input" type="password" autoComplete="new-password" value={password??''}
+      <label>默认 Schema<input className="input" placeholder="数据库默认值" value={form.schema??''} onChange={e=>{setForm({...form,schema:e.target.value || undefined});reset();}}/></label>
+      <label>数据库密码<input className="input" type="password" autoComplete="new-password" value={password??''}
         placeholder={existing?'沿用已保存的密码':'可选'} onChange={e=>{setPassword(e.target.value);reset();}}/></label>
       <label className="db-check"><input type="checkbox" checked={form.tls} onChange={e=>{setForm({...form,tls:e.target.checked});reset();}}/>使用 TLS 验证数据库证书</label>
     </fieldset>
@@ -168,7 +187,7 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
       if(!live || ended || r.kind!=='catalog')return;
       const previous=localStorage.getItem(schemaKey);
       const first=r.tables.find(t=>t.schema==='public') ?? r.tables[0];
-      const selected=previous && r.schemas.includes(previous)?previous:first?.schema ?? r.schemas[0] ?? '';
+      const selected=previous && r.schemas.includes(previous)?previous:profile.schema && r.schemas.includes(profile.schema)?profile.schema:first?.schema ?? r.schemas[0] ?? '';
       setCatalog(r);setSchema(selected);
     },e=>{if(live)setError(message(e));});
     return ()=>{live=false;off();void db!.request({kind:'close',session:token}).catch(()=>{});};

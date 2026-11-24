@@ -62,6 +62,7 @@ export interface TerminalClient {
   pathForFile(file: File): string;
   focusWindow(): Promise<void>;
   openWebLink(url: string): Promise<void>;
+  storeSshKeys(host:import('./ssh').SshHost):Promise<import('./ssh').SshHost>;
   saveSshPassword(host:import('./ssh').SshHost,password:string):Promise<string>;
   forgetSshPassword(id:string):Promise<void>;
   chooseSshFile(kind:import('./ssh').SshFileKind):Promise<string|null>;

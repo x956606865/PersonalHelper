@@ -2,12 +2,13 @@ import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdir,mkdtemp,readFile,rm,writeFile,readdir} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile,readdir,rename,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {_electron} from 'playwright-core';
 
 const root=await mkdtemp('/private/tmp/rei-db-'),profile=path.join(root,'profile');
+const connectionImport=process.argv.includes('--connection-import');
 const filterSort=process.argv.includes('--filter-sort');
 const sqlQueries=process.argv.includes('--sql');
 const savedSql=process.argv.includes('--saved-sql');
@@ -29,8 +30,8 @@ const csvExport=process.argv.includes('--csv-export');
 const restoreTabs=process.argv.includes('--restore-tabs');
 const fullCsv=process.argv.includes('--full-csv');
 const statementScope=process.argv.includes('--statement-scope');
-const shots=statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
-const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
+const shots=connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
 function container(name,args){const id=docker('run','--rm','-d','--name',tag+'-'+name,...args);fixtures.push(id);return id;}
@@ -49,7 +50,7 @@ let app,page;
 async function launch(){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});
-  await permitFixtureSshFiles(app,[path.join(root,'ssh_config')]);
+  await permitFixtureSshFiles(app,[path.join(root,'ssh_config'),path.join(root,'key')]);
   page=await app.firstWindow();page.setDefaultTimeout(18000);await page.emulateMedia({reducedMotion:'reduce'});
   await page.getByRole('button',{name:'数据库',exact:true}).click();
 }
@@ -58,17 +59,38 @@ async function save(name,host,p,ssh){
   const dialog=page.getByRole('dialog',{name:'新建数据库连接'});
   await dialog.getByLabel('连接名',{exact:true}).fill(name);
   if(ssh)await dialog.getByLabel('连接方式').selectOption('ssh');
-  await dialog.getByLabel(/^数据库地址/).fill(host);await dialog.getByLabel('端口').fill(p);
-  await dialog.getByLabel('库名',{exact:true}).fill(database);await dialog.getByLabel('用户名').fill('browser');
-  if(!ssh){
-    await dialog.getByLabel('数据库密码').fill('invalid-fixture-password');
-    await dialog.getByRole('button',{name:'测试连接'}).click();
-    await dialog.getByRole('alert').filter({hasText:/password authentication failed/i}).waitFor();
+  if(connectionImport){
+    const input=dialog.getByLabel('从连接串填入');
+    const paste=text=>input.evaluate((el,text)=>{
+      const data=new DataTransfer();data.setData('text/plain',text);
+      el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+    },text);
+    await paste('prisma://accelerate.prisma-data.net/?api_key=fixture-only');
+    await dialog.getByRole('alert').filter({hasText:'代理地址'}).waitFor();
+    const uri=(ssh?'postgresql':'postgres')+'://browser:'+encodeURIComponent(password)+'@'+host+':'+p+'/'+database;
+    await paste(ssh?'DATABASE_URL="'+uri+'?schema=ops&sslmode=disable"':uri);
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await dialog.getByLabel('数据库密码').inputValue(),password);
+    assert.equal(await dialog.getByLabel('连接名',{exact:true}).inputValue(),name);
+    assert.equal(await dialog.getByLabel(/^数据库地址/).inputValue(),host);
+    assert.equal(await dialog.getByLabel('端口').inputValue(),p);
+    assert.equal(await dialog.getByLabel('默认 Schema').inputValue(),ssh?'ops':'');
+  }else{
+    await dialog.getByLabel(/^数据库地址/).fill(host);await dialog.getByLabel('端口').fill(p);
+    await dialog.getByLabel('库名',{exact:true}).fill(database);await dialog.getByLabel('用户名').fill('browser');
+    if(!ssh){
+      await dialog.getByLabel('数据库密码').fill('invalid-fixture-password');
+      await dialog.getByRole('button',{name:'测试连接'}).click();
+      await dialog.getByRole('alert').filter({hasText:/password authentication failed/i}).waitFor();
+    }
+    await dialog.getByLabel('数据库密码').fill(password);
   }
-  await dialog.getByLabel('数据库密码').fill(password);
   await dialog.getByRole('button',{name:'测试连接'}).click();
   await dialog.getByText('只读连接测试成功').waitFor();
-  if(ssh)await dialog.screenshot({path:path.join(shots,'connection.png')});
+  if(connectionImport && ssh){
+    const dir=path.resolve('docs/plans/assets/connection-import');await mkdir(dir,{recursive:true});
+    await dialog.screenshot({path:path.join(dir,'database.png')});
+  }else if(ssh)await dialog.screenshot({path:path.join(shots,'connection.png')});
   await dialog.getByRole('button',{name:'保存连接'}).click();
 }
 async function preview(label,marker){
@@ -123,9 +145,9 @@ try{
   const pub=docker('exec',jump,'sh','-ec','while [ ! -s /etc/ssh/ssh_host_ed25519_key.pub ]; do sleep 0.1; done; cat /etc/ssh/ssh_host_ed25519_key.pub');
   await writeFile(path.join(root,'known_hosts'),'[127.0.0.1]:'+sshPort+' '+pub+'\n');
   const config=path.join(root,'ssh_config');
-  await writeFile(config,'Host staging-db\n HostName 127.0.0.1\n IdentityFile '+root+'/key\n IdentitiesOnly yes\n UserKnownHostsFile '+root+'/known_hosts\n');
+  await writeFile(config,'Host staging-db\n HostName 127.0.0.1\n '+(connectionImport?'':'IdentityFile '+root+'/key\n')+' IdentitiesOnly yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch();await page.evaluate(host=>localStorage.setItem('reipanel.ssh.hosts',JSON.stringify([host])),
-    {name:'运维跳板',target:'tester@staging-db',port:Number(sshPort),config});
+    {name:'运维跳板',target:'tester@staging-db',port:Number(sshPort),config,...(connectionImport?{auth:{method:'key',identity:path.join(root,'key')}}:{})});
   await save('本机开发库','127.0.0.1',port(local,'5432/tcp'),false);await preview('本机开发库','LOCAL');
   await page.getByLabel('Schema',{exact:true}).selectOption('public');await page.getByText('当前 Schema 没有可读表。').waitFor();
   await page.getByLabel('Schema',{exact:true}).selectOption('ops');await preview('本机开发库','LOCAL');
@@ -160,6 +182,13 @@ try{
   if(restoreTabs)await (await import('./database-restore-tabs.mjs')).prepareTabs(page,psql,local,remote);
   const files=await readdir(path.join(profile,'database-connections'));assert.equal(files.length,2);
   for(const file of files)assert.ok(!(await readFile(path.join(profile,'database-connections',file),'utf8')).includes(password));
+  if(connectionImport){
+    const profiles=await Promise.all(files.map(async name=>JSON.parse(await readFile(path.join(profile,'database-connections',name),'utf8'))));
+    const tunnel=profiles.find(p=>p.ssh),copy=tunnel.ssh.auth.identity;
+    assert.equal(path.dirname(copy),path.join(profile,'ssh-key-files'));
+    assert.equal((await stat(copy)).mode & 0o777,0o600);
+    await rename(path.join(root,'key'),path.join(root,'removed.pem'));
+  }
   await app.close();app=undefined;await launch();
   if(restoreTabs)await (await import('./database-restore-tabs.mjs')).verifyRestoredTabs(page,psql,local,remote);
   if(history)await (await import('./database-history.mjs')).verifyHistory(page,psql,local,remote);
@@ -169,6 +198,15 @@ try{
   await switchTo('远端预发布库');await preview('远端预发布库','REMOTE');
   await page.getByRole('button',{name:'断开连接'}).click();await page.getByText('已断开此 SSH 隧道。').waitFor();
   await page.getByRole('button',{name:'重新连接'}).click();await preview('远端预发布库','REMOTE');
+  if(connectionImport){
+    await page.getByRole('button',{name:'SQL 查询',exact:true}).click();
+    const editor=page.getByRole('textbox',{name:'SQL 草稿'});
+    await editor.fill('SELECT current_schema(),origin FROM "Service checks" LIMIT 1');await editor.press('Meta+Enter');
+    const result=page.getByRole('table',{name:'SQL 查询结果'});
+    await result.getByRole('cell',{name:'REMOTE',exact:true}).waitFor();
+    await result.getByRole('cell',{name:'ops',exact:true}).waitFor();
+    await page.getByRole('button',{name:'表浏览',exact:true}).click();
+  }
   if(metadata)await (await import('./database-schema-smoke.mjs')).verifyRestart(page);
   docker('stop','-t','0',jump);fixtures.splice(fixtures.indexOf(jump),1);
   await page.getByText('已断连',{exact:true}).waitFor();assert.equal(await page.getByRole('table',{name:'数据预览'}).count(),0);

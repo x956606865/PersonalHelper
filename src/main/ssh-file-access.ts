@@ -1,6 +1,6 @@
-import {createHash} from 'node:crypto';
-import {access,mkdir,writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import {access,mkdir,readFile,rename,rm,stat,writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 import type {SshFileKind,SshHost} from '../contracts/ssh';
 
 interface SshFile {kind:SshFileKind;path:string}
@@ -12,6 +12,30 @@ export class SshFileAccess {
   async remember(file:SshFile) {
     await mkdir(this.directory,{recursive:true,mode:0o700});
     await writeFile(this.marker(file),'',{mode:0o600});
+  }
+  async storeKeys(host:SshHost) {
+    if(host.auth?.method!=='key')return host;
+    const copy=async(kind:'identity'|'certificate',source:string)=>{
+      if(!(await stat(source)).isFile())throw new Error('请选择 SSH 私钥或证书文件。');
+      const data=await readFile(source);
+      if(!data.length)throw new Error('SSH 凭据文件为空，请重新选择。');
+      const digest=createHash('sha256').update(data).digest('hex');
+      const directory=join(dirname(this.directory),'ssh-key-files');
+      await mkdir(directory,{recursive:true,mode:0o700});
+      const destination=join(directory,digest+(kind==='identity'?'.key':'-cert.pub'));
+      if(source!==destination){
+        const temp=join(directory,randomUUID()+'.tmp');
+        try{
+          await writeFile(temp,data,{mode:0o600,flag:'wx'});
+          await rename(temp,destination);
+        }finally{await rm(temp,{force:true});}
+      }
+      await this.remember({kind,path:destination});
+      return destination;
+    };
+    const identity=await copy('identity',host.auth.identity);
+    const certificate=host.auth.certificate?await copy('certificate',host.auth.certificate):undefined;
+    return {...host,auth:{method:'key' as const,identity,certificate}};
   }
   async authorize(host:SshHost,confirm:(files:SshFile[])=>Promise<boolean>) {
     const requested:SshFile[]=[];
