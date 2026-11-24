@@ -25,6 +25,7 @@ export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpResponse {headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string};
 export interface HttpClient {
+  copyCurl(draft:HttpRequest,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
   cancel(sendId:string):Promise<void>;
   onReceiving(listener:(sendId:string)=>void):()=>void;
   listEnvironments():Promise<HttpEnvironment[]>;

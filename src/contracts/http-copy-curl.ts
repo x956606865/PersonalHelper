@@ -1,0 +1,103 @@
+import {httpRequest,type HttpRequest} from './http-client';
+import {queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from './http-environment';
+import {quoteShellArgument as quote} from './terminal-shell-argument';
+
+type Upload={path:string;type:string};
+type Encoding=''|'url'|'json';
+
+export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Upload[]=[]){
+  const actual=resolveHttpDraft(draft,env);
+  if(actual.missing.length || !httpRequest.safeParse(actual.request).success)throw new Error('请检查请求地址、变量和请求头。');
+  const prefix='reicurl'+crypto.randomUUID().replaceAll('-','');
+  const bindings=new Map<string,string>();
+  const markers=new Map<string,{name:string;encoding:Encoding}>();
+  function reference(key:string,encoding:Encoding='',identity=key){
+    let name=bindings.get(identity);
+    if(!name){
+      const base=key.toLowerCase()==='token'?'API_TOKEN':key.replace(/[^A-Za-z0-9_]/g,'_').toUpperCase();
+      name=/^[0-9]/.test(base)?'HTTP_'+base:base;
+      const used=new Set(bindings.values());
+      while(used.has(name))name+='_';
+      bindings.set(identity,name);
+    }
+    const marker=prefix+'x'+markers.size+'z';
+    markers.set(marker,{name,encoding});return marker;
+  }
+  const {request}=resolveHttpDraft(draft,env,(v,encoded)=>
+    v.secret || sensitiveKey(v.key)?reference(v.key,encoded?'url':''):undefined);
+  function credential(value:string,key:string){
+    return !value || value.includes(prefix)?value:reference(key,'',key+'='+value);
+  }
+  function protectPairs(pairs:string){
+    return pairs.split('&').map(pair=>{
+      const entry=new URLSearchParams(pair).entries().next().value;
+      const index=pair.indexOf('=');
+      if(!entry || index<0 || !sensitiveKey(entry[0]) || !entry[1] || pair.includes(prefix))return pair;
+      return pair.slice(0,index+1)+reference(entry[0],'url',entry[0]+'='+entry[1]);
+    }).join('&');
+  }
+  const args=['curl','--disable','--globoff'];
+  const imports=new Set<string>();
+  function argument(option:string,value:string){
+    if(value.includes('\0'))throw new Error('命令行参数无法包含 NUL 字符。');
+    const pieces=value.split(new RegExp('('+prefix+'x[0-9]+z)','g'));
+    const encoded=pieces.some(piece=>markers.get(piece)?.encoding);
+    if(encoded){
+      // curl imports the variable from the executing shell and applies the requested encoding there.
+      args.push('--expand-'+option,quote(pieces.map(piece=>{
+        const ref=markers.get(piece);
+        if(!ref)return piece.replaceAll('{{','\\{{');
+        imports.add(ref.name);return '{{'+ref.name+(ref.encoding?':'+ref.encoding:'')+'}}';
+      }).join('')));
+    }else{
+      args.push('--'+option,pieces.filter(Boolean).map(piece=>{
+        const ref=markers.get(piece);
+        return ref?'"${'+ref.name+':?请先设置 '+ref.name+'}"':quote(piece);
+      }).join('') || "''");
+    }
+  }
+  if(request.method==='HEAD')args.push('--head');
+  else args.push('--request',request.method);
+  const {base,query,fragment}=queryParts(request.url);
+  argument('url',new URL(base+(query?'?'+protectPairs(query):'')+fragment).href);
+  let formEncoded=false,hasType=false;
+  for(const [key,raw] of request.headers){
+    if(/^content-length$/i.test(key) || (request.multipart && /^content-type$/i.test(key)))continue;
+    let value=raw;
+    if(/^(?:proxy-)?authorization$/i.test(key)){
+      const [,scheme='',secret='']=/^((?:Bearer|Basic)\s+)?(.*)$/i.exec(raw)!;
+      value=scheme+credential(secret,/^Bearer/i.test(scheme)?'token':key);
+    }else if(sensitiveKey(key) || /^cookie$/i.test(key))value=credential(raw,key);
+    if(/^content-type$/i.test(key)){hasType=true;formEncoded=/^application\/x-www-form-urlencoded(?:;|$)/i.test(value);}
+    argument('header',value?key+': '+value:key+';');
+  }
+  if(request.multipart){
+    let fileIndex=0;
+    for(const part of request.multipart){
+      if(part.name.includes('='))throw new Error('cURL 表单字段名无法包含等号。');
+      if(part.kind==='text'){
+        argument('form-string',part.name+'='+(sensitiveKey(part.name)?credential(part.value,part.name):part.value));continue;
+      }
+      const file=uploads[fileIndex++];
+      if(!file?.path)throw new Error('请先选择要上传的文件。');
+      argument('form',part.name+'=@"'+file.path.replace(/["\\]/g,'\\$&')+'";type='+(part.mediaType || file.type || 'application/octet-stream'));
+    }
+    if(!request.multipart.length)throw new Error('请先添加表单字段。');
+  }else if(request.body || request.method==='POST'){
+    if(!hasType)argument('header','Content-Type: text/plain;charset=UTF-8');
+    let body=request.body;
+    if(formEncoded)body=protectPairs(body);
+    else if(request.headers.some(([key,type])=>/^content-type$/i.test(key) && /[/+]json(?:\s*;|$)/i.test(type))){
+      // Replace only the string value so all surrounding JSON whitespace stays verbatim.
+      body=body.replace(/("(?:[^"\\]|\\.)*")(\s*:\s*)("(?:[^"\\]|\\.)*")/g,(pair,keyText:string,separator:string,valueText:string)=>{
+        const key:string=JSON.parse(keyText);
+        if(!sensitiveKey(key) || valueText==='""' || valueText.includes(prefix))return pair;
+        const marker=reference(key,'json',key+'='+JSON.parse(valueText));
+        return keyText+separator+'"'+marker+'"';
+      });
+    }
+    argument('data-raw',body);
+  }
+  args.splice(2,0,...[...imports].flatMap(name=>['--variable',quote('%'+name)]));
+  return {command:args.join(' '),variables:[...new Set(bindings.values())]};
+}

@@ -7,7 +7,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { DiagnosticLocation, TerminalBlockTarget } from '../../contracts/terminal';
 import { diagnosticLinks } from './terminal-diagnostic-links';
 import { CommandBlocks } from './terminal-blocks';
-import { quoteShellArgument } from './terminal-shell-argument';
+import { quoteShellArgument } from '../../contracts/terminal-shell-argument';
 import type { SavedCommand } from './terminal-saved-commands';
 import type {TransferTarget} from './terminal-files';
 import { TerminalProgramInput } from './terminal-program-input';

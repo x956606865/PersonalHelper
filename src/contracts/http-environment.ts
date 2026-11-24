@@ -31,7 +31,8 @@ export function withQuery(value:string,pairs:[string,string][]){
   return base+(query?'?'+query:'')+fragment;
 }
 
-export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment){
+export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
+  format?:(variable:HttpEnvironment['variables'][number],encoded:boolean)=>string|undefined){
   const variables=new Map(env?.variables.map(v=>[v.key,v]));
   const missing=new Set<string>();
   const secrets=new Set<string>();
@@ -41,7 +42,7 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment){
       if(!variable?.value){missing.add(key);return '';}
       const value=variable.value;
       if(variable.secret || sensitiveKey(key))secrets.add(value);
-      return query?encodeURIComponent(value):value;
+      return format?.(variable,query) ?? (query?encodeURIComponent(value):value);
     });
   }
   const {base,query,fragment}=queryParts(draft.url);

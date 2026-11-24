@@ -139,6 +139,13 @@ export function HttpPage({visible}:{visible:boolean}){
       setModal(undefined);toast('success','请求已保存');
     }catch(e){setFeedback(errorText(e));}finally{setSaving(false);}
   }
+  async function copyCurl(){
+    try{
+      const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
+      const variables=await client.copyCurl(checked(),environment,files);
+      toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
+    }catch(e){toast('error',errorText(e));}
+  }
   async function send(){
     const sendId=crypto.randomUUID();
     update({transfer:{id:sendId,phase:'sending'},error:undefined,result:undefined});
@@ -196,6 +203,7 @@ export function HttpPage({visible}:{visible:boolean}){
       <div className="http-tab-panel" role="tabpanel" id="http-request-panel" aria-labelledby={'http-tab-'+id}>
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
+        <button className="btn btn-ghost btn-sm" disabled={!resolved.target || !!resolved.missing.length || incompleteForm} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
         <button className="btn btn-secondary btn-sm" disabled={busy || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-env-bar">

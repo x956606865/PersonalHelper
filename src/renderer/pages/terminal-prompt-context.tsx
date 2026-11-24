@@ -3,7 +3,7 @@ import { Icon } from '../components/icon';
 import { useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import type { useEditorRequest } from './terminal-editor-bridge';
-import { quoteShellArgument } from './terminal-shell-argument';
+import { quoteShellArgument } from '../../contracts/terminal-shell-argument';
 
 export function TerminalPromptContext({ remote, paneId, directory, branch, ready, notice, request, run, focusEditor }: {
   remote?:string; paneId: string; directory: string; branch?: string; ready: boolean; notice: string;

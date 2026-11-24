@@ -30,8 +30,10 @@ export async function saveRequest(directory:string,input:unknown){
   await writeJsonFile(join(directory,entry.id+'.json'),entry);
 }
 
+export const httpUploads=z.array(z.object({path:z.string().min(1).refine(isAbsolute),type:z.string()})).max(256);
+
 async function prepareUpload(request:HttpRequest,input:unknown){
-  const files=z.array(z.object({path:z.string().min(1).refine(isAbsolute),type:z.string()})).max(256).parse(input);
+  const files=httpUploads.parse(input);
   const count=request.multipart?.filter(part=>part.kind==='file').length??0;
   if(files.length!==count)throw new Error('请为每个文件字段选择文件。');
   if(!request.multipart)return;

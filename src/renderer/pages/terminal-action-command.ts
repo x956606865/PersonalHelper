@@ -1,6 +1,6 @@
 import {forEachChild,parse,type SyntaxNode,type Word} from 'unbash';
 import type {CommandParameter,SavedCommand} from './terminal-saved-commands';
-import {quoteShellArgument} from './terminal-shell-argument';
+import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 
 export function parameterOptions(parameter:CommandParameter) {
   return [...new Set((parameter.options ?? '').split('\n').map(s=>s.trim()).filter(Boolean))];
