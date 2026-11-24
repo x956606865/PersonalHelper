@@ -12,6 +12,7 @@ export interface Pane {
   title: string;
   message: string;
   directoryFrom?: string;
+  initialCommand?:string;
   approvalTicket?: string;
   cwd?: string;
 }

@@ -572,3 +572,12 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .terminal-pane:hover .terminal-pane-grip, .terminal-pane-grip:focus-visible { opacity: 1; }
 .terminal-pane-grip:active { cursor: grabbing; }
 .terminal-detach-label { padding-right: 6px; font-size: 12px; white-space: nowrap; }
+
+.terminal-action-dialog,.saved-action-fields {display:grid;gap:12px;min-width:0}
+.terminal-action-target {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--border)}
+.terminal-action-target code {color:var(--muted-foreground);overflow-wrap:anywhere}
+.terminal-action-preview {margin:0;padding:10px 12px;max-height:24vh;overflow:auto;background:var(--muted);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--font-mono);user-select:text}
+.saved-action-fields {border-top:1px solid var(--border);padding-top:10px}
+.saved-action-fields textarea {min-height:56px}
+.terminal-icon.terminal-action-pin {display:inline-flex;align-items:center;gap:5px;width:auto;padding-inline:6px}
+.terminal-action-pin span {max-width:9em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

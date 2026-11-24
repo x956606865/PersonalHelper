@@ -39,7 +39,7 @@ function shellTheme() {
   return getComputedStyle(document.documentElement).colorScheme === 'dark' ? dark : light;
 }
 
-export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message' | 'remoteDirectory' | 'pm2Home' | 'dockerContext'>>) => void;
+export type UpdatePane = (id: string, patch: Partial<Pick<Pane, 'state' | 'title' | 'message' | 'remoteDirectory' | 'initialCommand' | 'pm2Home' | 'dockerContext'>>) => void;
 
 const decorations = { matchBackground: '#967448', matchOverviewRuler: '#967448',
   activeMatchBackground: '#c5844e', activeMatchColorOverviewRuler: '#c5844e' };
@@ -402,6 +402,31 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
     if (text) term.paste(text);
     term.input('\x1b[D'.repeat(afterCursor) + key, true);
   };
+  const launchedAction=useRef(false);
+  useLayoutEffect(()=>{
+    const command=pane.initialCommand;
+    if(!command || launchedAction.current)return;
+    if(nativeShell || pane.state==='failed' || pane.state==='exited'){
+      launchedAction.current=true;
+      update(id,{initialCommand:undefined});
+      toast('error','新窗格未进入集成 shell，运维命令未运行。');
+      return;
+    }
+    if(!docked || !prompt?.lastLine || pane.state!=='running' || ((ssh || container) && !pane.remoteDirectory))return;
+    let cancelled=false;
+    const location=(ssh || container)?Promise.resolve(pane.remoteDirectory):api.terminal!.workingDirectory(id);
+    void location.then(actual=>{
+      if(cancelled || launchedAction.current)return;
+      launchedAction.current=true;
+      update(id,{initialCommand:undefined});
+      if(actual!==cwd){toast('error','新窗格工作目录与预览不同，运维命令未运行。');return;}
+      sendDraft(command,0,'\r');
+    },()=>{
+      if(cancelled)return;
+      launchedAction.current=true;update(id,{initialCommand:undefined});toast('error','无法核对新窗格工作目录，运维命令未运行。');
+    });
+    return ()=>{cancelled=true;};
+  },[pane.initialCommand,pane.state,pane.remoteDirectory,id,cwd,ssh,container,docked,prompt?.lastLine,nativeShell,toast,update]);
   const fillDraft = (command: string) => {
     const field = editor.current;
     if (!field) {

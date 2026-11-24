@@ -1,4 +1,4 @@
-import { TerminalToolPicker, type TerminalTool } from './terminal-tool-picker';
+import { actionToolId, TerminalToolPicker, type TerminalTool } from './terminal-tool-picker';
 import { TerminalBackground } from './terminal-background';
 import { TerminalTunnels } from './terminal-tunnels';
 import { TerminalDocker } from './terminal-docker';
@@ -21,7 +21,8 @@ import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } fro
 import { adjacentPane, newPane, placeLayout, replaceNode, restorableLayout } from './terminal-layout';
 import type { ContainerShellTarget, Divider, Layout, Pane, PaneDirection, SplitAxis } from './terminal-layout';
 import { TerminalAiDialog, type TerminalAgentStatus, type TerminalAiTarget } from './terminal-block-question';
-import { SaveCommandDialog, type SavedCommand } from './terminal-saved-commands';
+import {TerminalActionDialog} from './terminal-action-dialog';
+import { readSavedCommands, savedCommandsChanged, savedCommandPrefix, SaveCommandDialog, type SavedCommand } from './terminal-saved-commands';
 import { TerminalPane, type UpdatePane } from './terminal-pane';
 import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
@@ -119,6 +120,15 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [approvalTicket,setApprovalTicket] = useState<string>();
   const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
+  const [createAction,setCreateAction]=useState(false);
+  const [actions,setActions]=useState(readSavedCommands);
+  const [action,setAction]=useState<{entry:SavedCommand;pane:string;tab:string}>();
+  useEffect(()=>{
+    const refresh=()=>setActions(readSavedCommands());
+    const sync=(event:StorageEvent)=>{if(event.key===null || event.key.startsWith(savedCommandPrefix))refresh();};
+    window.addEventListener(savedCommandsChanged,refresh);window.addEventListener('storage',sync);
+    return ()=>{window.removeEventListener(savedCommandsChanged,refresh);window.removeEventListener('storage',sync);};
+  },[]);
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [backgroundOpen,setBackgroundOpen]=useState(false);
   const [tunnelPane,setTunnelPane]=useState<{id:string;host:string}>();
@@ -171,7 +181,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     ? focusedPane.id : directorySource;
   useEffect(()=>{if(!directorySource || !focusedPane?.ssh)setFirewallOpen(false);},[directorySource,focusedPane?.ssh]);
   const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -460,6 +470,15 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {id:'nginx',name:'Nginx 管理',icon:'server',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
     {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
   );
+  terminalTools.push({id:'new-action',name:'新增运维按钮',icon:'plus',open:()=>setCreateAction(true)});
+  for(const entry of actions) terminalTools.push({
+    id:actionToolId(entry.name),name:entry.name,icon:'play',showName:true,
+    disabled:!focusedPane || focusedPane.state!=='running' || !!focusedPane.approvalTicket || (!!backgroundHost && !focusedPane.remoteDirectory),
+    open:()=>{if(focusedPane && activeTab)setAction({entry,pane:focusedPane.id,tab:activeTab.id});},
+  });
+  const actionSource=action && tabs.find(tab=>tab.id===action.tab);
+  const actionPane=actionSource && placeLayout(actionSource.layout).panes.find(p=>p.pane.id===action?.pane)?.pane;
+  useEffect(()=>{if(action && (!actionPane || actionPane.state!=='running'))setAction(undefined);},[action,actionPane]);
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
     <div className="terminal-bar">
       <div className="terminal-tablist" role="tablist" aria-label="终端标签">
@@ -542,6 +561,15 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
+    {createAction && <SaveCommandDialog source="" createAction close={()=>setCreateAction(false)}/>}
+    {action && actionSource && actionPane?.state==='running' && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id}
+      remote={!!(actionPane.ssh || actionPane.container)} cwd={actionPane.remoteDirectory}
+      host={actionPane.container?containerLabel(actionPane.container.host,actionPane.container.context,actionPane.container.name):actionPane.ssh?sshLabel(actionPane.ssh):'本机 Mac'}
+      close={()=>setAction(undefined)} run={(cwd,command)=>{
+        setAction(undefined);
+        splitPane('row',actionSource,actionPane.id,{...newPane(),ssh:actionPane.ssh,
+          container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:command});
+      }}/>}
     {firewallOpen && focusedPane?.ssh && directorySource && <TerminalFirewall key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setFirewallOpen(false)}/>}
     {nginxPane && <TerminalNginx key={nginxPane.id} pane={nginxPane.id} host={nginxPane.host} close={()=>setNginxPane(undefined)}/>}
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}

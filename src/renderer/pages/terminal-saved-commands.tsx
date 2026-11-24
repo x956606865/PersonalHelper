@@ -2,8 +2,12 @@ import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, useToast } from '../components/ui';
 import { Icon } from '../components/icon';
 
-const prefix = 'reipanel.terminal.savedCommand.';
-export interface CommandParameter { label: string; start: number; end: number }
+import {isActionPinned,setActionPin} from './terminal-tool-picker';
+import {prepareAction,validActionValue} from './terminal-action-command';
+
+export const savedCommandsChanged='terminal-saved-commands-changed';
+export const savedCommandPrefix = 'reipanel.terminal.savedCommand.';
+export interface CommandParameter { label: string; start: number; end: number; type?: "text"|"number"|"choice"; options?:string }
 export interface SavedCommand { name: string; command: string; parameters: CommandParameter[] }
 
 // Older entries are literal shell text. A NUL tag distinguishes a parameter record
@@ -31,13 +35,13 @@ export function resizeParameter(parameters: CommandParameter[], index: number, d
   });
 }
 
-function readSavedCommands(): SavedCommand[] {
+export function readSavedCommands(): SavedCommand[] {
   const entries: SavedCommand[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (!key?.startsWith(prefix)) continue;
+    if (!key?.startsWith(savedCommandPrefix)) continue;
     const command = localStorage.getItem(key);
-    if (command !== null) entries.push(readEntry(key.slice(prefix.length), command));
+    if (command !== null) entries.push(readEntry(key.slice(savedCommandPrefix.length), command));
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -56,8 +60,9 @@ function parametersAfterEdit(previous: string, next: string, parameters: Command
   });
 }
 
-export function SaveCommandDialog({ source, close }: { source: string | SavedCommand; close: () => void }) {
+export function SaveCommandDialog({ source, close, createAction=false }: { createAction?:boolean; source: string | SavedCommand; close: () => void }) {
   const original = typeof source === 'string' ? undefined : source;
+  const [pinned,setPinned]=useState(createAction || (!!original && isActionPinned(original.name)));
   const [name, setName] = useState(original?.name ?? '');
   const [command, setCommand] = useState(typeof source === 'string' ? source : source.command);
   const [error, setError] = useState('');
@@ -71,10 +76,10 @@ export function SaveCommandDialog({ source, close }: { source: string | SavedCom
   }, [parameters]);
   const canMark = selection[1] > selection[0] && selection[1] <= command.length &&
     parameters.every(p => selection[1] <= p.start || selection[0] >= p.end);
-  const canSave = !!name.trim() && !!command.trim() && parameters.every(p => !!p.label.trim() && p.end > p.start);
+  const canSave = !!name.trim() && !!command.trim() && parameters.every(p=>p.label.trim() && p.end>p.start);
   const toast = useToast();
   const id = useId();
-  return <Dialog title={original ? '编辑常用命令' : '存为常用命令'} onClose={close} footer={<>
+  return <Dialog title={createAction ? '新增运维按钮' : original ? '编辑常用命令' : '存为常用命令'} onClose={close} footer={<>
     <button type="button" className="btn btn-secondary" onClick={close}>取消</button>
     <button type="submit" form={id} className="btn btn-primary" disabled={!canSave}>保存</button>
   </>}>
@@ -82,28 +87,39 @@ export function SaveCommandDialog({ source, close }: { source: string | SavedCom
       e.preventDefault();
       const label = name.trim();
       if (!canSave) return;
+      if(pinned || parameters.some(p=>p.type && p.type!=='text')){
+        try {
+          const {fields}=prepareAction({name:label,command,parameters});
+          for(const {parameter,value} of fields){
+            if(validActionValue(parameter,value))continue;
+            setError('请核对「'+parameter.label+'」的默认值和输入类型。');return;
+          }
+        } catch(reason){setError(String(reason).replace(/^Error: /,''));return;}
+      }
       try {
-        const key = prefix + label;
+        const key = savedCommandPrefix + label;
         const existing = localStorage.getItem(key);
-        if (original && localStorage.getItem(prefix + original.name) === null) {
+        if (original && localStorage.getItem(savedCommandPrefix + original.name) === null) {
           setError('这条命令已被移走，请重新打开常用命令'); return;
         }
-        if (existing !== null && (original ? label !== original.name : readEntry(label, existing).command !== command)) { setError('名称已被其他命令使用'); return; }
+        if (existing !== null && (original ? label !== original.name : createAction || readEntry(label, existing).command !== command)) { setError('名称已被其他命令使用'); return; }
         localStorage.setItem(key, parameters.length ? parameterTag + JSON.stringify({
           command, parameters: parameters.map(p => ({ ...p, label: p.label.trim() })),
         }) : command);
-        if (original && original.name !== label) localStorage.removeItem(prefix + original.name);
+        setActionPin(label,pinned,original?.name);
+        if (original && original.name !== label) localStorage.removeItem(savedCommandPrefix + original.name);
       } catch { setError('无法保存到本机'); return; }
+      window.dispatchEvent(new Event(savedCommandsChanged));
       toast('success', '已保存「' + label + '」');
       close();
     }}>
       <label className="mark-field">名称<input className="input" value={name} onChange={e => { setName(e.target.value); setError(''); }}/></label>
       {error && <div role="alert">{error}</div>}
       <label className="mark-field">命令原文
-        <textarea aria-readonly={!original} className="saved-command-preview" value={command} rows={1}
-          onBeforeInput={e => { if (!original) e.preventDefault(); }}
+        <textarea aria-readonly={!original && !createAction} className="saved-command-preview" value={command} rows={1}
+          onBeforeInput={e => { if (!original && !createAction) e.preventDefault(); }}
           onChange={e => {
-            if (!original) return;
+            if (!original && !createAction) return;
             const text = e.currentTarget.value;
             setParameters(parametersAfterEdit(command, text, parameters, e.currentTarget.selectionEnd));
             setCommand(text);
@@ -116,7 +132,7 @@ export function SaveCommandDialog({ source, close }: { source: string | SavedCom
         focusNew.current = sorted.indexOf(added);
         setParameters(sorted);
       }}>将选中文字设为参数</button>
-      {parameters.map((p, i) => <div key={i} className="saved-parameter-fields">
+      {parameters.map((p, i) => <div key={i} className="saved-action-fields"><div className="saved-parameter-fields">
         <label className="mark-field">参数名称<input ref={el => { names.current[i] = el; }} className="input" value={p.label} placeholder="例如：端口"
           onChange={e => setParameters(parameters.map((item, j) => j === i ? { ...p, label: e.target.value } : item))}/></label>
         <label className="mark-field">默认值<textarea className="input saved-parameter-default" rows={1}
@@ -130,7 +146,13 @@ export function SaveCommandDialog({ source, close }: { source: string | SavedCom
           setParameters(parameters.filter((_, j) => j !== i));
           setSelection([0, 0]);
         }}>取消标记</button>
+        </div>
+        <label className="mark-field">输入类型<select className="input" aria-label="输入类型" value={p.type ?? 'text'}
+          onChange={e=>setParameters(parameters.map((item,j)=>j===i?{...p,type:e.target.value as CommandParameter['type']}:item))}>
+          <option value="text">文本</option><option value="number">数字</option><option value="choice">单选</option></select></label>
+        {p.type==='choice' && <label className="mark-field">选项（每行一个，含默认值）<textarea className="input" value={p.options ?? ''} onChange={e=>setParameters(parameters.map((item,j)=>j===i?{...p,options:e.target.value}:item))}/></label>}
       </div>)}
+      <label><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 固定到终端工具栏</label>
     </form>
   </Dialog>;
 }

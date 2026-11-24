@@ -5,6 +5,7 @@ export interface TerminalTool {
   id:string;
   name:string;
   icon:IconName;
+  showName?:boolean;
   disabled?:boolean;
   pressed?:boolean;
   title?:string;
@@ -18,21 +19,37 @@ function readPins():string[] {
   } catch { return []; }
 }
 
+export const actionToolId=(name:string)=>'saved:'+name;
+export const isActionPinned=(name:string)=>readPins().includes(actionToolId(name));
+function savePins(pins:string[]) {
+  localStorage.setItem(preference,JSON.stringify(pins));
+  window.dispatchEvent(new Event('terminal-pins-changed'));
+}
+export function setActionPin(name:string,pinned:boolean,oldName?:string) {
+  const pins=readPins();
+  const id=actionToolId(name), old=actionToolId(oldName ?? name);
+  if(old===id && pins.includes(id)===pinned)return;
+  const next=pins.flatMap(item=>item===old?(pinned?[id]:[]):[item]);
+  if(pinned && !next.includes(id))next.push(id);
+  savePins([...new Set(next)]);
+}
+
 export function TerminalToolPicker({tools}:{tools:TerminalTool[]}) {
   const [pins,setPins]=useState(readPins);
   const menu=useRef<HTMLDivElement>(null);
   const id=useId();
   useEffect(()=>{
     const sync=(event:StorageEvent)=>{if(event.key===preference || event.key===null)setPins(readPins());};
+    const refresh=()=>setPins(readPins());
+    window.addEventListener('terminal-pins-changed',refresh);
     window.addEventListener('storage',sync);
-    return ()=>window.removeEventListener('storage',sync);
+    return ()=>{window.removeEventListener('storage',sync);window.removeEventListener('terminal-pins-changed',refresh);};
   },[]);
 
   function togglePin(tool:string) {
     const current=readPins();
     const next=current.includes(tool) ? current.filter(id=>id!==tool) : [...current,tool];
-    localStorage.setItem(preference,JSON.stringify(next));
-    setPins(next);
+    savePins(next);
   }
   function launch(tool:TerminalTool) {
     menu.current?.hidePopover();
@@ -41,8 +58,8 @@ export function TerminalToolPicker({tools}:{tools:TerminalTool[]}) {
   return <>
     {pins.map(id=>{
       const tool=tools.find(item=>item.id===id);
-      return tool && <button type="button" key={id} className="terminal-icon terminal-pinned-tool" title={tool.title ?? tool.name} aria-label={tool.name}
-        aria-pressed={tool.pressed} disabled={tool.disabled} onClick={()=>launch(tool)}><Icon name={tool.icon}/></button>;
+      return tool && <button type="button" key={id} className={'terminal-icon terminal-pinned-tool'+(tool.showName?' terminal-action-pin':'')} title={tool.title ?? tool.name} aria-label={tool.name}
+        aria-pressed={tool.pressed} disabled={tool.disabled} onClick={()=>launch(tool)}><Icon name={tool.icon}/>{tool.showName && <span>{tool.name}</span>}</button>;
     })}
     <button type="button" className="terminal-icon terminal-labeled terminal-picker-trigger" popoverTarget={id}
       aria-haspopup="dialog" aria-label="终端工具" title="终端工具"><Icon name="grid"/>工具<Icon name="chevronDown" size={12}/></button>
