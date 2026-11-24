@@ -44,7 +44,7 @@ export type HttpRequest=z.infer<typeof httpTemplate>;
 const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
 export type PausedRows=z.infer<typeof pausedRows>;
 export const requestExample=z.object({
-  id:z.uuid(),name:z.string().trim().min(1).max(120),query:z.string(),pausedQuery:pausedRows.shape.query.optional(),pausedForm:httpTemplate.shape.pausedForm,
+  importKey:z.string().optional(),id:z.uuid(),name:z.string().trim().min(1).max(120),query:z.string(),pausedQuery:pausedRows.shape.query.optional(),pausedForm:httpTemplate.shape.pausedForm,
   pathParams:fields.shape.pathParams,body:fields.shape.body,contentType:z.string().optional(),
   multipart:fields.shape.multipart,binary:fields.shape.binary,headerOverrides:fields.shape.headers.optional(),
   source:z.object({method:fields.shape.method,url:fields.shape.url,headers:fields.shape.headers,auth:httpAuth.optional()}).optional(),
@@ -70,7 +70,9 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
 
 const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120)});
 export const savedRequest=z.discriminatedUnion('kind',[
-  libraryEntry.extend({kind:z.literal('http').optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional(),examples:z.array(requestExample).optional()}),
+  libraryEntry.extend({kind:z.literal('http').optional(),openApi:z.object({
+    documentId:z.string(),label:z.string(),destinationId:z.uuid().optional(),method:z.enum(httpMethods),path:z.string(),fingerprint:z.string(),
+  }).optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional(),examples:z.array(requestExample).optional()}),
   libraryEntry.extend({kind:z.literal('websocket'),auth:httpAuth.optional(),request:socketDraft.refine(draft=>socketTemplateUrl(draft.url),'请填写有效的 WebSocket 地址。')}),
 ]);
 export type SavedRequest=z.infer<typeof savedRequest>;
@@ -84,6 +86,7 @@ export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
 export interface HttpClient {
+  importFilePath(file:File):string;
   socket(action:SocketAction):Promise<void>;
   onSocket(listener:(event:SocketUpdate)=>void):()=>void;
   readWorkspace():Promise<HttpWorkspace|null>;

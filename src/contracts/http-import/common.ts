@@ -48,8 +48,9 @@ export function setForm(request:HttpRequest,params:unknown,mime:string){
     request.body=encodeHttpPairs(pairs(params));setHeader(request,'Content-Type','application/x-www-form-urlencoded');
   }
 }
-export interface Candidate {id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[];auth?:HttpAuth;inheritedAuth?:HttpAuth;paused?:PausedRows}
+export interface Candidate {openApiPath?:string;id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[];auth?:HttpAuth;inheritedAuth?:HttpAuth;paused?:PausedRows}
 export class ImportPreview {
+  openApiTitle?:string;
   items:Candidate[]=[];
   warnings=new Set<string>();
   emptyFolders:string[][]=[];

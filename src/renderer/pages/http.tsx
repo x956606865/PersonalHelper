@@ -350,9 +350,23 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
   }
   async function duplicate(entry:SavedRequest){
-    const copy={...entry,id:crypto.randomUUID(),name:copyName(entry)};
+    const copy={...entry,openApi:undefined,id:crypto.randomUUID(),name:copyName(entry)};
     try{await client.save(copy);rememberEntry(copy);toast('success','已复制为「'+copy.name+'」');}
     catch(e){toast('error',errorText(e));}
+  }
+  function importedEntry(entry:SavedRequest){
+    const prior=entries.find(row=>row.id===entry.id);
+    if(prior && prior.kind!=='websocket' && entry.kind!=='websocket'){
+      setTabs(items=>items.map(item=>{
+        if(item.id!==entry.id || item.exampleId || item.transfer || item.draft.binary?.file || item.draft.multipart?.some(p=>p.file))return item;
+        const validated=httpTemplate.safeParse(item.draft);
+        if(!validated.success || JSON.stringify(validated.data)!==JSON.stringify(prior.request)
+          || JSON.stringify(item.paused)!==JSON.stringify(prior.paused??{query:[],headers:[]})
+          || JSON.stringify(item.auth)!==JSON.stringify(prior.auth))return item;
+        return {...item,draft:entry.request,paused:entry.paused??{query:[],headers:[]},auth:entry.auth};
+      }));
+    }
+    rememberEntry(entry);
   }
   function forgetEntry(entry:SavedRequest){
     setEntries(rows=>rows.filter(row=>row.id!==entry.id));
@@ -422,7 +436,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           savedPaused.query=selectedHttp.paused?.query??[];
           if(currentExample.source)savedPaused.headers=selectedHttp.paused?.headers??[];
         }
-        entry={...metadata,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
@@ -657,7 +671,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}
       save={saveResponseExample} close={()=>setModal(undefined)}/>}
     {modal==='import' && <HttpImportDialog folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
-      saved={rememberEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
+      saved={importedEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
     {(modal==='save' || modal==='saveAs') && <Dialog title={modal==='saveAs'?'另存为新请求':'保存请求'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={()=>setModal(undefined)}>取消</button>
       <button className="btn btn-primary" disabled={saving || !value.trim()} onClick={()=>void save()}>保存</button></>}>

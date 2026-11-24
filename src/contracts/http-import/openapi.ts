@@ -4,6 +4,7 @@ import {appendQuery,draft,ImportPreview,literal,obj,rows,setHeader,str} from './
 export function readOpenApi(doc:Fields,documentUrl?:string){
   const swagger=doc.swagger==='2.0';
   const preview=new ImportPreview(swagger?'Swagger 2.0':'OpenAPI '+str(doc.openapi));
+  preview.openApiTitle=str(obj(doc.info).title).trim() || '未命名文档';
   function resolve(input:unknown):Fields{
     let item=obj(input);
     const seen=new Set<string>();
@@ -100,15 +101,20 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
       }
       const item=preview.add(name,groups,()=>build());
       if(!item)continue;
-      for(const ex of examples.values())preview.addExample(item,ex.label,()=>build(ex.key,ex.mime));
+      item.openApiPath=url;
+      for(const [id,ex] of examples){
+        const added=preview.addExample(item,ex.label,()=>build(ex.key,ex.mime));
+        if(added)added.importKey=JSON.stringify(['request',id]);
+      }
       for(const [code,raw] of Object.entries(obj(op.responses))){
         try{
           for(const [mime,media] of Object.entries(obj(resolve(raw).content))){
             for(const [key,data] of Object.entries(obj(obj(media).examples))){
               const entry=resolve(data);
               if(!Object.hasOwn(entry,'value')){preview.warnings.add(name+' / '+key+'：响应示例缺少内联值。');continue;}
-              preview.addExample(item,str(entry.summary)||key,()=>item.request,{status:/^\d{3}$/.test(code)?Number(code):undefined,
+              const added=preview.addExample(item,str(entry.summary)||key,()=>item.request,{status:/^\d{3}$/.test(code)?Number(code):undefined,
                 headers:[['Content-Type',mime]],body:mime.includes('json')?JSON.stringify(entry.value,null,2):literal(entry.value)});
+              if(added)added.importKey=JSON.stringify(['response',code,mime,key]);
             }
           }
         }catch{preview.warnings.add(name+'：部分响应示例的引用无法解析。');}

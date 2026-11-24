@@ -170,7 +170,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
 
 function createHttpClient(projectId:string):HttpClient{
   const invoke=(channel:string,...args:unknown[])=>ipcRenderer.invoke(channel,projectId,...args);
-  return {socket:action=>invoke('http:socket',action),
+  return {importFilePath:file=>webUtils.getPathForFile(file),socket:action=>invoke('http:socket',action),
     onSocket:listener=>onChanged('http:socket-update:'+projectId,event=>listener(event as import('../contracts/http-websocket').SocketUpdate)),
     readWorkspace:()=>invoke('http:read-workspace'),writeWorkspace:edit=>invoke('http:write-workspace',edit),
     listCookies:environment=>invoke('http:cookies',environment),

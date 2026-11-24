@@ -1,5 +1,6 @@
+import {importRow,mergeExamples,prepareReimport,type ReimportPlan,type SourceLocation} from '../../contracts/http-import/reimport';
 import {folderAuthChain} from '../../contracts/http-auth';
-import {useRef,useState} from 'react';
+import {useMemo,useRef,useState} from 'react';
 import type {HttpFolder,HttpRequest,SavedRequest} from '../../contracts/http-client';
 import {importCurl} from '../../contracts/http-curl';
 import {isCurl,previewImport} from '../../contracts/http-import';
@@ -19,22 +20,43 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
   const [selection,select]=useState(new Set<string>()),[written,setWritten]=useState(new Set<string>());
   const [destination,target]=useState(''),[error,fail]=useState(''),[busy,setBusy]=useState(false);
   const file=useRef<HTMLInputElement>(null);
-  function inspect(text:string,documentUrl?:string){
-    fail('');
+  const [plan,setPlan]=useState<ReimportPlan>();
+  const [sourceId,setSourceId]=useState('');
+  const [location,setLocation]=useState<SourceLocation>();
+  const [links,setLinks]=useState(new Map<string,string>());
+  const matches=useMemo(()=>new Map(plan && preview?preview.items.map(item=>[item.id,importRow(plan,sourceId,item,links.get(item.id))]):[]),[plan,sourceId,preview,links]);
+  const eligible=preview?.items.filter(item=>matches.get(item.id)?.action!=='跳过')??[];
+  function chooseDocument(next:ImportPreview,prepared:ReimportPlan|undefined,id:string){
+    setSourceId(id);setLinks(new Map());
+    target(prepared?.documents.get(id)?.destinationId??'');
+    select(new Set(next.items.filter(item=>!prepared || importRow(prepared,id,item).action!=='跳过').map(item=>item.id)));
+    setWritten(new Set());
+  }
+  async function inspect(text:string,origin?:SourceLocation,documentUrl?:string){
+    fail('');setBusy(true);
     try{
       const next=previewImport(text,documentUrl);
-      setPreview(next);select(new Set(next.items.map(item=>item.id)));setWritten(new Set());
+      const prepared=next.openApiTitle?await prepareReimport(next,await client.list(),origin):undefined;
+      setPlan(prepared);setPreview(next);chooseDocument(next,prepared,prepared?.documentId??'');
     }catch(e){fail(e instanceof Error?e.message:'读取接口文件失败。');}
+    finally{setBusy(false);}
   }
   async function load(input:File){
     setBusy(true);fail('');
-    try{const text=await input.text();setSource(text);inspect(text);}
-    catch{fail('无法读取所选文件。');}finally{setBusy(false);}
+    try{
+      const text=await input.text(),path=client.importFilePath(input);
+      const origin:SourceLocation|undefined=path?{kind:'file',value:path,label:input.name}:undefined;
+      setLocation(origin);setSource(text);await inspect(text,origin);
+    }catch{fail('无法读取所选文件。');}finally{setBusy(false);}
   }
   async function loadUrl(){
     setBusy(true);fail('');
-    try{const doc=await client.loadImportDocument(url);setSource(doc.text);inspect(doc.text,doc.url);}
-    catch(e){fail(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
+    try{
+      const doc=await client.loadImportDocument(url),address=new URL(url);
+      address.hash='';
+      setLocation(undefined);setSource(doc.text);
+      await inspect(doc.text,{kind:'url',value:address.href,label:address.host+address.pathname},doc.url);
+    }catch(e){fail(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }
   async function save(){
@@ -42,6 +64,8 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
     setBusy(true);fail('');
     const known=[...folders],finished=new Set(written);
     const planned=preview;
+    const document=plan?.documents.get(sourceId);
+    const originalDestination=document?document.destinationId:destination||undefined;
     async function ensurePath(groups:string[]){
       let parent=destination||null;
       const path:string[]=[];
@@ -62,10 +86,14 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
       if(selection.size+written.size===preview.items.length)for(const path of preview.emptyFolders)await ensurePath(path);
       for(const item of preview.items){
         if(!selection.has(item.id) || finished.has(item.id))continue;
-        const folderId=await ensurePath(item.groups);
+        const match=matches.get(item.id);
+        if(match?.action==='跳过')continue;
+        const previous=match?.previous;
+        const folderId=previous?previous.folderId:await ensurePath(item.groups);
         const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth;
         const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
-        const entry={id:item.id,name:item.name,folderId,request:item.request,examples:item.examples,auth,paused:item.paused};
+        const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
+          examples:match?mergeExamples(previous?.examples,item.examples):item.examples,auth:previous?.auth??auth,paused:item.paused};
         await client.save(entry);saved(entry);finished.add(item.id);
       }
       done(finished.size);
@@ -84,7 +112,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
     {preview?<><button className="btn btn-secondary" disabled={busy} onClick={()=>{setPreview(undefined);fail('');}}>返回</button>
       <button className="btn btn-primary" disabled={busy || (!selection.size && (preview.items.length>0 || !preview.emptyFolders.length))} onClick={()=>void save()}>{busy?'正在导入…':(preview.items.length?'导入 '+selection.size+' 条请求':'导入文件夹')}</button></>:<>
       {!urlMode && isCurl(source) && <button className="btn btn-secondary" onClick={()=>{try{open(importCurl(source));close();}catch(e){fail(String(e));}}}>填入请求</button>}
-      <button className="btn btn-primary" disabled={busy || !(urlMode?url:source).trim()} onClick={()=>urlMode?void loadUrl():inspect(source)}>{urlMode?'读取并预览':'预览'}</button></>}
+      <button className="btn btn-primary" disabled={busy || !(urlMode?url:source).trim()} onClick={()=>urlMode?void loadUrl():void inspect(source,location)}>{urlMode?'读取并预览':'预览'}</button></>}
   </>}>
     {!preview?<div className="http-import-source">
       <div className="http-tabs http-import-modes">{[false,true].map(remote=><button key={String(remote)} disabled={busy} aria-pressed={urlMode===remote} onClick={()=>{setUrlMode(remote);fail('');}}>{remote?'文档 URL':'文件或文本'}</button>)}</div>
@@ -92,19 +120,33 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
       <button className="btn btn-secondary" disabled={busy} onClick={()=>file.current?.click()}><Icon name="folder" size={14}/>选择文件</button>
       <input ref={file} hidden aria-label="接口文件" type="file" onChange={e=>{const item=e.target.files?.[0];e.target.value='';if(item)void load(item);}}/>
       <label className="http-label">或粘贴内容<textarea aria-label="导入内容" className="input http-code" spellCheck={false}
-        placeholder="OpenAPI / Swagger、Postman、Apifox、Insomnia、HAR、YApi、.http 或 cURL" disabled={busy} value={source} onChange={e=>{setSource(e.target.value);fail('');}}/></label></>}
+        placeholder="OpenAPI / Swagger、Postman、Apifox、Insomnia、HAR、YApi、.http 或 cURL" disabled={busy} value={source} onChange={e=>{setLocation(undefined);setSource(e.target.value);fail('');}}/></label></>}
     </div>:<div className="http-import-preview">
       <div className="http-import-summary"><strong>{preview.format}</strong><span>{preview.items.length} 条可导入请求{preview.emptyFolders.length>0 && ' · '+preview.emptyFolders.length+' 个空文件夹'}</span></div>
+      {plan && <label className="http-label">来源文档<select className="input" value={sourceId} disabled={busy || written.size>0}
+        onChange={e=>chooseDocument(preview,plan,e.target.value)}>
+        {!plan.documents.has(plan.documentId) && <option value={plan.documentId}>新文档 · {plan.label}</option>}
+        {[...plan.documents].map(([id,doc])=><option key={id} value={id}>{doc.label}{[...plan.documents.values()].filter(other=>other.label===doc.label).length>1?' · '+id.slice(0,8):''}</option>)}
+      </select></label>}
       <fieldset disabled={busy}><FolderSelect paths={paths} value={destination} onChange={target} label="导入到文件夹"/></fieldset>
       {preview.warnings.size>0 && <details><summary>{preview.warnings.size} 项导入提示</summary><ul>{[...preview.warnings].map(w=><li key={w}>{w}</li>)}</ul></details>}
-      {preview.items.length>0 && <label className="http-import-all"><input type="checkbox" disabled={busy} checked={selection.size>0 && selection.size+written.size===preview.items.length}
-        ref={input=>{if(input)input.indeterminate=selection.size>0 && selection.size+written.size<preview.items.length;}}
-        onChange={e=>select(e.target.checked?new Set(preview.items.filter(x=>!written.has(x.id)).map(x=>x.id)):new Set())}/>全选</label>}
+      {preview.items.length>0 && <label className="http-import-all"><input type="checkbox" disabled={busy || !eligible.length || written.size===eligible.length} checked={selection.size>0 && selection.size+written.size===eligible.length}
+        ref={input=>{if(input)input.indeterminate=selection.size>0 && selection.size+written.size<eligible.length;}}
+        onChange={e=>select(e.target.checked?new Set(eligible.filter(x=>!written.has(x.id)).map(x=>x.id)):new Set())}/>全选</label>}
       <div className="http-import-list">{[...sections].map(([key,items])=><section key={key}>
         {items[0]!.groups.length>0 && <h3>{items[0]!.groups.join(' / ')}</h3>}
-        {items.map(item=><label key={item.id}><input type="checkbox" aria-label={item.name} disabled={busy || written.has(item.id)} checked={selection.has(item.id) || written.has(item.id)}
+        {items.map(item=><div key={item.id}><label><input type="checkbox" aria-label={item.name} disabled={busy || written.has(item.id) || matches.get(item.id)?.action==='跳过'} checked={selection.has(item.id) || written.has(item.id)}
           onChange={e=>{const next=new Set(selection);if(e.target.checked)next.add(item.id);else next.delete(item.id);select(next);}}/>
-          <b className="http-method">{item.request.method}</b><span>{item.name}{!!item.examples?.length && <small> · {item.examples.length} 个示例</small>}<code>{item.request.url.split(/[?#]/,1)[0]}</code></span></label>)}
+          <b className="http-method">{item.request.method}</b><span>{item.name}{!!item.examples?.length && <small> · {item.examples.length} 个示例</small>}<code>{item.openApiPath??item.request.url.split(/[?#]/,1)[0]}</code></span>
+          {plan && <small className="http-import-action">{selection.has(item.id) || written.has(item.id)?matches.get(item.id)?.action:'跳过'}</small>}</label>
+          {!!matches.get(item.id)?.candidates.length && <select className="input http-import-link" aria-label={'关联已有请求 · '+item.name}
+            disabled={busy || written.has(item.id)} value={links.get(item.id)??''}
+            onChange={e=>setLinks(new Map(links).set(item.id,e.target.value))}>
+            <option value="">新增独立请求</option>
+            {matches.get(item.id)!.candidates.map(entry=><option key={entry.id} value={entry.id}
+              disabled={[...links].some(([other,id])=>other!==item.id && id===entry.id)}>
+              更新 · {paths.get(entry.folderId??'')??'根目录'} / {entry.name}</option>)}
+          </select>}</div>)}
       </section>)}</div>
     </div>}
     {error && <Notice tone="error">{error}</Notice>}
