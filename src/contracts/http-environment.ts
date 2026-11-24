@@ -46,14 +46,48 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
     });
   }
   const {base,query,fragment}=queryParts(draft.url);
-  const address=expand(base);
+  // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
+  const {pathParams,...template}=draft;
+  const values=new Map(pathParams),pathFields=new Map<string,string>();
+  const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
+  let pathError='';
+  const pathname=base.slice(prefix.length).split('/').map(segment=>{
+    const filled=segment.replace(/(?<!\{)\{([A-Za-z_][\w.-]*)\}(?!\})/g,(token,key:string)=>{
+      const value=values.get(key)??'';
+      pathFields.set(key,value);
+      if(!value){
+        pathError ||= '请填写路径参数 '+key+'。';
+        return token;
+      }
+      const encoded=encodeURIComponent(value);
+      const secret=sensitiveKey(key);
+      if(secret){secrets.add(value);secrets.add(encoded);}
+      return format?.({key,value,secret},true)??encoded;
+    });
+    if(filled!==segment && (filled==='.' || filled==='..'))pathError='路径参数不能形成单独的 . 或 .. 路径段。';
+    return filled;
+  }).join('/');
+  const address=expand(prefix+pathname);
   const incompleteAddress=missing.size>0;
   const queryText=expand(query,true);
   const url=address+(query?'?'+queryText:'')+expand(fragment);
-  let target='';
+  let target='',preview='';
   try{
     const parsed=new URL(url);
-    if(!incompleteAddress && !parsed.username && !parsed.password && ['http:','https:'].includes(parsed.protocol))target=parsed.host;
+    if(!incompleteAddress && !parsed.username && !parsed.password && ['http:','https:'].includes(parsed.protocol)){
+      target=parsed.host;
+      if(pathFields.size && !pathError && !missing.size){
+        parsed.hash='';
+        preview=parsed.href;
+        // Preserve query order and escaping while masking credential values in the preview.
+        const mark=preview.indexOf('?');
+        if(mark>=0)preview=preview.slice(0,mark+1)+preview.slice(mark+1).split('&').map(pair=>{
+          const key=new URLSearchParams(pair).keys().next().value;
+          return key && sensitiveKey(key)?pair.split('=',1)[0]+'=••••':pair;
+        }).join('&');
+        preview=maskHttpText(preview,[...secrets].flatMap(value=>[value,encodeURIComponent(value)]));
+      }
+    }
   }catch{/* The URL may still be under edit. */}
   const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value)]);
   const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
@@ -61,7 +95,7 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
   const multipart=allowsHttpBody(draft.method)?draft.multipart?.map(part=>part.kind==='text'
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
-  return {request:{...draft,url,headers,body,multipart},target,missing:[...missing],secrets:[...secrets]};
+  return {request:{...template,url,headers,body,multipart},pathFields,pathError,preview,target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

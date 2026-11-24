@@ -154,3 +154,13 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-folder-menu button {display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;background:transparent;color:inherit;border:0;border-radius:5px;font:inherit;font-size:13px;cursor:pointer}
 .http-folder-menu button:hover,.http-folder-menu button:focus-visible {outline:0;background:var(--accent)}
 .http-library-row:has(.http-folder-menu:popover-open) .http-row-action {opacity:1}
+
+.http-card fieldset.http-path-fields {margin:14px 0 0}
+.http-path-fields legend {margin:0 0 7px;padding:0;font-size:13px;font-weight:600}
+.http-path-values {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px 16px}
+.http-path-values label {min-width:0;display:flex;align-items:center;gap:8px}
+.http-path-values code {font:12px var(--font-mono);overflow-wrap:anywhere}
+.http-path-values input {min-width:0;flex:1}
+.http-path-preview {margin-top:8px;display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--muted-foreground)}
+.http-path-preview span {flex:none}
+.http-path-preview code {font-family:var(--font-mono);overflow-wrap:anywhere;user-select:text;color:var(--foreground)}

@@ -12,6 +12,7 @@ function validUrl(value:string){
 const fields=z.object({
   method:z.enum(httpMethods),
   followRedirects:z.boolean().optional(),
+  pathParams:z.array(z.tuple([z.string(),z.string().max(32768)])).optional(),
   url:z.string().trim().min(1).max(32768),
   headers:z.array(z.tuple([z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),z.string().max(65536).regex(/^[^\r\n\0]*$/)])).max(256),
   multipart:z.array(multipartPart).max(256).optional(),

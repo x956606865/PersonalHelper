@@ -7,6 +7,7 @@ type Encoding=''|'url'|'json';
 
 export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Upload[]=[],hasSessionCookie=false){
   const actual=resolveHttpDraft(draft,env);
+  if(actual.pathError)throw new Error(actual.pathError);
   if(actual.missing.length || !httpRequest.safeParse(actual.request).success)throw new Error('请检查请求地址、变量和请求头。');
   const prefix='reicurl'+crypto.randomUUID().replaceAll('-','');
   const bindings=new Map<string,string>();

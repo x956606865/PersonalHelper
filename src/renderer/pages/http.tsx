@@ -163,7 +163,7 @@ export function HttpPage({visible}:{visible:boolean}){
     setValue(which==='save'?selected?.name??'':'');setFeedback('');setModal(which);
   }
   function checked(){
-    const result=httpTemplate.safeParse({...draft,headers:draft.headers.filter(([k,v])=>k || v),multipart:parts,body:allowsHttpBody(draft.method)?draft.body:''});
+    const result=httpTemplate.safeParse({...draft,pathParams:resolved.pathFields.size?[...resolved.pathFields]:undefined,headers:draft.headers.filter(([k,v])=>k || v),multipart:parts,body:allowsHttpBody(draft.method)?draft.body:''});
     if(!result.success)throw new Error('请检查 HTTP 地址、请求头和表单字段。');
     return result.data;
   }
@@ -190,6 +190,7 @@ export function HttpPage({visible}:{visible:boolean}){
     const sendId=crypto.randomUUID();
     update({transfer:{id:sendId,phase:'sending'},error:undefined,result:undefined});
     try{
+      if(resolved.pathError)throw new Error(resolved.pathError);
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
       const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
       const reply=await client.send(resolved.request,{sendId,download,requestId:id,name:selected?.name??'',
@@ -212,7 +213,8 @@ export function HttpPage({visible}:{visible:boolean}){
     }
   }
 
-  const sendDisabled=saving || !resolved.target || !!resolved.missing.length || incompleteForm;
+  const incompleteRequest=!resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
+  const sendDisabled=saving || incompleteRequest;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onFocusCapture={e=>{lastFocus.current=e.target;}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
@@ -242,7 +244,7 @@ export function HttpPage({visible}:{visible:boolean}){
       <div className="http-tab-panel" role="tabpanel" id="http-request-panel" aria-labelledby={'http-tab-'+id}>
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
-        <button className="btn btn-ghost btn-sm" disabled={!resolved.target || !!resolved.missing.length || incompleteForm} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
+        <button className="btn btn-ghost btn-sm" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
         <button className="btn btn-secondary btn-sm" disabled={busy || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-env-bar">
@@ -260,6 +262,14 @@ export function HttpPage({visible}:{visible:boolean}){
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
+          {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
+            <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=><label key={key}><code>{key}</code>
+              <input className="input" aria-label={'路径参数 '+key} type={sensitiveKey(key)?'password':'text'} spellCheck={false}
+                placeholder="输入参数值" value={value} onChange={e=>setDraft({...draft,pathParams:[...new Map(resolved.pathFields).set(key,e.target.value)]})}/>
+            </label>)}</div>
+            {resolved.preview && <div className="http-path-preview"><span>实际地址</span><code aria-label="实际请求地址">{resolved.preview}</code></div>}
+            {resolved.pathError && <p className="http-muted" role="status">{resolved.pathError}</p>}
+          </fieldset>}
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体'] as const).map(name=><button key={name} aria-pressed={tab===name}
