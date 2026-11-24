@@ -50,19 +50,25 @@ export const httpUploads=z.array(z.object({path:z.string().min(1).refine(isAbsol
 
 async function prepareUpload(request:HttpRequest,input:unknown){
   const files=httpUploads.parse(input);
-  const count=request.multipart?.filter(part=>part.kind==='file').length??0;
+  const count=request.binary?1:(request.multipart?.filter(part=>part.kind==='file').length??0);
   if(files.length!==count)throw new Error('请为每个文件字段选择文件。');
+  async function selectedFile(index:number,mediaType?:string){
+    const file=files[index]!;
+    const name=basename(file.path);
+    try{
+      if(!(await stat(file.path)).isFile())throw new Error();
+      const type=mediaType || file.type || 'application/octet-stream';
+      const blob=await openAsBlob(file.path,{type});
+      return new File([blob],name,{type});
+    }catch{throw new Error('无法读取 '+name+'，请重新选择文件。');}
+  }
+  if(request.binary)return selectedFile(0);
   if(!request.multipart)return;
   const form=new FormData();
   let index=0;
   for(const part of request.multipart){
-    if(part.kind==='text'){form.append(part.name,part.value);continue;}
-    const file=files[index++]!;
-    try{
-      if(!(await stat(file.path)).isFile())throw new Error();
-      const blob=await openAsBlob(file.path,{type:part.mediaType || file.type || 'application/octet-stream'});
-      form.append(part.name,blob,basename(file.path));
-    }catch{throw new Error('无法读取 '+basename(file.path)+'，请重新选择文件。');}
+    if(part.kind==='text')form.append(part.name,part.value);
+    else form.append(part.name,await selectedFile(index++,part.mediaType));
   }
   return form;
 }
@@ -85,10 +91,10 @@ async function writeResponseFile(response:Response,destination:string,signal:Abo
 const redirectStatuses=new Set([301,302,303,307,308]);
 
 // Use manual redirects so the response view and cookie jar see the same requests.
-async function followRequest(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[],capture:HeaderCapture){
+async function followRequest(request:HttpRequest,upload:FormData|File|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[],capture:HeaderCapture){
   let url=new URL(request.url),method=request.method;
-  let body=form??(allowsHttpBody(method) && (request.body || method==='POST')?request.body:undefined);
-  let headers=request.headers.filter(([key])=>!/^content-length$/i.test(key) && !(form && /^content-type$/i.test(key)));
+  let body=upload??(allowsHttpBody(method) && (request.body || method==='POST')?request.body:undefined);
+  let headers=request.headers.filter(([key])=>!/^content-length$/i.test(key) && !(request.multipart && /^content-type$/i.test(key)));
   for(;;){
     const outgoing=headers.slice();
     const cookie=cookies.header(environment,{url:url.href,headers});
@@ -177,7 +183,7 @@ function redactor(request:HttpRequest,variables:string[]){
 export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,cookies:HttpCookies,files:unknown,
   cancel:AbortSignal,onReceiving:()=>void,destination?:string):Promise<HttpSendResult>{
   const request=httpRequest.parse(input);
-  const form=await prepareUpload(request,files);
+  const upload=await prepareUpload(request,files);
   const environment=context.environment?.id??'';
   const secrets=new Set(context.secrets);
   let mask=redactor(request,context.secrets);
@@ -185,14 +191,14 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
   const capture:HeaderCapture={};
-  const snapshotRequest=()=>sentRequestSnapshot(request,form,capture,record,redactor(request,[...secrets]),context);
+  const snapshotRequest=()=>sentRequestSnapshot(request,upload,capture,record,redactor(request,[...secrets]),context);
   const hops:HttpHop[]=[];
   const maskedHops=()=>hops.map(hop=>({...hop,url:mask(hop.url)}));
   let response:HttpResponse;
   const signal=destination?cancel:AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
   try{
     signal.throwIfAborted();
-    const transfer=await followRequest(request,form,signal,cookies,environment,secrets,hops,capture);
+    const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture);
     mask=redactor(request,[...secrets]);
     response=await readResponse(transfer,signal,onReceiving,clock,destination);
     if(hops.length>1)response.hops=maskedHops();

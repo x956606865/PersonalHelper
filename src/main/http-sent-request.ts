@@ -45,7 +45,7 @@ function maskPairs(encoded:string){
   }).join('&');
 }
 
-export function sentRequestSnapshot(request:HttpRequest,form:FormData|undefined,capture:HeaderCapture,
+export function sentRequestSnapshot(request:HttpRequest,upload:FormData|File|undefined,capture:HeaderCapture,
   environment:Pick<SentRequest,'environmentId'|'environmentName'>,mask:(text:string)=>string,context:SendContext):SentRequest|undefined{
   if(!capture.headers)return;
   const url=new URL(request.url);
@@ -73,11 +73,12 @@ export function sentRequestSnapshot(request:HttpRequest,form:FormData|undefined,
       if(changed)body=JSON.stringify(json,null,2);
     }catch{/* Raw or incomplete JSON is still a sendable body. */}
   }
-  const multipart=form?Array.from(form.entries(),([name,value])=>({name:mask(name),file:typeof value!=='string',
+  const multipart=upload instanceof FormData?Array.from(upload.entries(),([name,value])=>({name:mask(name),file:typeof value!=='string',
     value:sensitiveKey(name)?hidden:mask(typeof value==='string'?value:value.name),
     mediaType:typeof value!=='string' && /^[\w.+-]+\/[\w.+-]+$/.test(value.type)?value.type:undefined})):undefined;
   return {environmentId:environment.environmentId,environmentName:environment.environmentName,method:request.method,
     url:mask(address),headers,body:mask(body),multipart,
+    binary:upload instanceof File?{name:mask(upload.name),bytes:upload.size}:undefined,
     edit:{headerNames:request.headers.map(([key])=>mask(key.toLowerCase())),auth:context.auth,
       headerBindings:context.headerBindings,followRedirects:request.followRedirects}};
 }

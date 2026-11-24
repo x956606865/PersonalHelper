@@ -25,17 +25,20 @@ import './http.css';
 import {MultipartEditor,type DraftPart} from './http-multipart';
 import {multipartType} from '../../contracts/http-multipart';
 
-type Draft=Omit<HttpRequest,'multipart'> & {multipart?:DraftPart[]};
+type Draft=Omit<HttpRequest,'multipart'|'binary'> & {
+  multipart?:DraftPart[];binary?:NonNullable<HttpRequest['binary']> & {file?:File};
+};
+const binaryFormat='@binary';
 const emptyRequest=():HttpRequest=>({method:'GET',url:'',headers:[],body:''});
 const client=api.http!;
-const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)'};
+const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)',[binaryFormat]:'二进制文件'};
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
   result?:HttpSendResult;transfer?:Transfer;error?:string;
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
-  return {id,number,envId,draft,paused,tab:draft.multipart || draft.body?'请求体':'查询参数',responseTab:'正文'};
+  return {id,number,envId,draft,paused,tab:draft.binary || draft.multipart || draft.body?'请求体':'查询参数',responseTab:'正文'};
 }
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
 function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,toggles=false){
@@ -82,7 +85,8 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
 function storedTab({id,number,draft,paused,envId,auth,tab}:RequestTab):WorkspaceTab{
   const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,name:part.name,value:part.value}:
     {kind:part.kind,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
-  return {id,number,draft:{...draft,multipart},paused,envId,auth,tab};
+  const binary=draft.binary?{hint:draft.binary.hint}:undefined;
+  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab};
 }
 
 export function HttpPage({visible}:{visible:boolean}){
@@ -168,9 +172,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function selectEnvironment(envId:string){
     update({envId});localStorage.setItem('reipanel.http.environment',envId);
   }
-  const rawType=draft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase()??'';
-  const contentType=draft.multipart?multipartType:rawType===multipartType?'raw-multipart':rawType;
+  const typeHeader=draft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1]??'';
+  const rawType=typeHeader.split(';')[0]?.trim().toLowerCase()??'';
+  const contentType=draft.binary?binaryFormat:draft.multipart?multipartType:rawType===multipartType?'raw-multipart':rawType;
   const parts=allowsHttpBody(draft.method)?draft.multipart:undefined;
+  const binary=allowsHttpBody(draft.method)?draft.binary:undefined;
+  function uploadFiles(){
+    if(binary?.file)return [binary.file];
+    return (parts??[]).flatMap(part=>part.file?[part.file]:[]);
+  }
   const incompleteForm=parts?.some(part=>!part.name || (part.kind==='file' && !part.file));
   function updateHeaders(rows:PairRow[],nextDraft=draft){
     const split=splitRows(rows);
@@ -184,8 +194,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function changeType(type:string){
     const rows=pairRows(draft.headers,paused.headers).filter(row=>row.pair[0].toLowerCase()!=='content-type');
-    if(type && type!==multipartType)rows.push({pair:['Content-Type',type],enabled:true});
-    updateHeaders(rows,{...draft,multipart:type===multipartType?[]:undefined,body:type===multipartType?'':draft.body});
+    if(type && type!==multipartType && type!==binaryFormat)rows.push({pair:['Content-Type',type],enabled:true});
+    updateHeaders(rows,{...draft,binary:type===binaryFormat?{}:undefined,multipart:type===multipartType?[]:undefined,
+      body:type===multipartType || type===binaryFormat?'':draft.body});
+  }
+  function setBinaryType(value:string){
+    const rows=pairRows(draft.headers,paused.headers).filter(row=>row.pair[0].toLowerCase()!=='content-type');
+    if(value)rows.push({pair:['Content-Type',value],enabled:true});
+    updateHeaders(rows);
   }
   const [loadError,setLoadError]=useState('');
   const [modal,setModal]=useState<'import'|'save'|'saveAs'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
@@ -224,7 +240,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   },[id]);
   function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
-    const reuse=request && !selected && !active.auth && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !result && !transfer;
+    const reuse=request && !selected && !active.auth && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !draft.binary && !result && !transfer;
     const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId,savedPaused),auth};
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
@@ -267,7 +283,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setValue(which==='saveAs' && selected?copyName(selected):selected?.name??'');setFeedback('');setModal(which);
   }
   function checked(){
-    const result=httpTemplate.safeParse({...draft,pathParams:resolved.pathFields.size?[...resolved.pathFields]:undefined,headers:draft.headers.filter(([k,v])=>k || v),multipart:parts,body:allowsHttpBody(draft.method)?draft.body:''});
+    const result=httpTemplate.safeParse({...draft,pathParams:resolved.pathFields.size?[...resolved.pathFields]:undefined,headers:draft.headers.filter(([k,v])=>k || v),multipart:parts,binary,body:allowsHttpBody(draft.method)?draft.body:''});
     if(!result.success)throw new Error('请检查 HTTP 地址、请求头和表单字段。');
     return result.data;
   }
@@ -289,7 +305,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   async function copyCurl(){
     try{
-      const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
+      const files=uploadFiles();
       const variables=await client.copyCurl(applyAuth(checked(),policy,managedHeaders),environment,files);
       toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
     }catch(e){toast('error',errorText(e));}
@@ -300,7 +316,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     try{
       if(resolved.pathError)throw new Error(resolved.pathError);
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
-      const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
+      const files=uploadFiles();
       const reply=await client.send(resolved.request,{sendId,download,auth:policy,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,error:active.error});return;}
@@ -321,7 +337,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
   }
 
-  const incompleteRequest=refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
+  const incompleteRequest=refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm || (!!binary && !binary.file);
   const sendDisabled=saving || incompleteRequest;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onInput={e=>rememberFocus(e.target)} onSelect={e=>rememberFocus(e.target)} onFocusCapture={e=>{lastFocus.current=e.target;rememberFocus(e.target);}}><div className="page-inner">
@@ -391,7 +407,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
             {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}
           </select></label>
-          {draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
+          {binary?<div className="http-binary-editor">
+            <div className="http-file-field"><label className="btn btn-secondary btn-sm">{binary.file?'更换文件':'选择文件'}
+              <input type="file" aria-label="选择请求体文件" onChange={e=>{
+                const file=e.target.files?.[0];if(file)setDraft({...draft,binary:{hint:file.name,file}});e.target.value='';
+              }}/></label><span data-selected={!!binary.file} title={binary.hint}>{binary.file?binary.file.name:binary.hint?'待选择 · '+binary.hint:'尚未选择'}</span>
+              {binary.file && <small>{binary.file.size.toLocaleString()} 字节</small>}</div>
+            <label className="http-binary-type">Content-Type<input className="input" value={typeHeader} spellCheck={false}
+              placeholder={binary.file?.type || 'application/octet-stream'} onChange={e=>setBinaryType(e.target.value)}/></label>
+          </div>:draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>}
           {tab==='鉴权' && <><AuthFields auth={active.auth} change={auth=>update({auth})} variables={variableNames} inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>
             {!validAuth && <p className="http-missing">请填写有效的环境变量名和请求头名称。</p>}</>}

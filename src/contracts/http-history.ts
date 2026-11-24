@@ -28,6 +28,7 @@ export interface HttpHistoryPage {
 export interface SentRequest {
   environmentId:string|null;environmentName:string;method:HttpMethod;url:string;
   headers:[string,string][];body:string;
+  binary?:{name:string;bytes:number};
   multipart?:{name:string;value:string;file:boolean;mediaType?:string}[];
   edit?:{headerNames:string[];auth?:HttpAuth;headerBindings?:[string,string][];followRedirects?:boolean};
 }

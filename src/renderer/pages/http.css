@@ -198,3 +198,9 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-sent-request pre {margin:0;user-select:text}
 .http-history-actions {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .http-history-actions>.http-tabs {flex:1;margin:0}
+.http-binary-editor {display:grid;gap:12px}
+.http-binary-type {display:flex;align-items:center;gap:10px;font-size:13px}
+.http-binary-type input {width:min(100%,320px);min-width:0}
+.http-binary-editor small,.http-sent-file span {color:var(--muted-foreground);font-size:12px;white-space:nowrap}
+.http-sent-file {display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.http-sent-file strong {overflow-wrap:anywhere;font-size:13px}

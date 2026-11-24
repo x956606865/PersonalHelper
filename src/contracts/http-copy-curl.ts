@@ -79,7 +79,12 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
     argument('header',value?key+': '+value:key+';');
   }
   if(hasSessionCookie)argument('header','Cookie: '+reference('COOKIE'));
-  if(request.multipart){
+  if(request.binary){
+    const file=uploads[0];
+    if(!file?.path)throw new Error('请先选择请求体文件。');
+    if(!hasType)argument('header','Content-Type: '+(file.type || 'application/octet-stream'));
+    argument('data-binary','@'+file.path);
+  }else if(request.multipart){
     let fileIndex=0;
     for(const part of request.multipart){
       if(part.name.includes('='))throw new Error('cURL 表单字段名无法包含等号。');

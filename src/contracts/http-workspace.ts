@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {binaryBody} from './http-client';
 import {httpMethods} from './http-method';
 
 // Editor rows may be incomplete, unlike a request validated for sending.
@@ -17,7 +18,7 @@ export const workspaceTab=z.object({
   id:z.uuid(),number:z.number().int().positive(),envId:z.string(),auth:auth.optional(),
   tab:z.enum(['查询参数','请求头','请求体','鉴权']),paused:z.object({query:paused,headers:paused}),
   draft:z.object({method:z.enum(httpMethods),url:z.string(),headers:z.array(pair),body:z.string(),followRedirects:z.boolean().optional(),
-    pathParams:z.array(pair).optional(),multipart:z.array(upload).optional()}),
+    pathParams:z.array(pair).optional(),multipart:z.array(upload).optional(),binary:binaryBody.optional()}),
 });
 export const workspaceLayout=z.object({
   ids:z.array(z.uuid()).min(1),activeId:z.uuid(),

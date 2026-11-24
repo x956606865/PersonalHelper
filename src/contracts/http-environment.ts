@@ -95,7 +95,8 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
   const multipart=allowsHttpBody(draft.method)?draft.multipart?.map(part=>part.kind==='text'
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
-  return {request:{...template,url,headers,body,multipart},pathFields,pathError,preview,target,missing:[...missing],secrets:[...secrets]};
+  const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;
+  return {request:{...template,url,headers,body,multipart,binary},pathFields,pathError,preview,target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

@@ -11,7 +11,9 @@ function validUrl(value:string){
   try{const url=new URL(value);return ['http:','https:'].includes(url.protocol) && !url.username && !url.password;}
   catch{return false;}
 }
+export const binaryBody=z.object({hint:z.string().max(1024).optional()});
 const fields=z.object({
+  binary:binaryBody.optional(),
   method:z.enum(httpMethods),
   credentialHeader:headerName.optional(),
   followRedirects:z.boolean().optional(),
@@ -21,9 +23,12 @@ const fields=z.object({
   multipart:z.array(multipartPart).max(256).optional(),
   body:z.string().max(2*1024*1024),
 });
-const requestBody=(r:{method:HttpMethod;body:string;multipart?:unknown[]})=>r.multipart ? allowsHttpBody(r.method) && !r.body : allowsHttpBody(r.method) || !r.body;
-export const httpTemplate=fields.refine(requestBody,'GET 和 HEAD 请求不能携带请求体。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
-export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'GET 和 HEAD 请求不能携带请求体。');
+function requestBody(r:{method:HttpMethod;body:string;multipart?:unknown[];binary?:unknown}){
+  if(r.binary || r.multipart)return allowsHttpBody(r.method) && !r.body && !(r.binary && r.multipart);
+  return allowsHttpBody(r.method) || !r.body;
+}
+export const httpTemplate=fields.refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
+export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'请检查当前方法和请求体格式。');
 export type HttpRequest=z.infer<typeof httpRequest>;
 const pausedPair=z.object({
   index:z.number().int().nonnegative(),
