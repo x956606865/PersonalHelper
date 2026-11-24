@@ -1,0 +1,228 @@
+{
+  "info": {
+    "name": "订单",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "业务",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{orderToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "订单",
+          "item": [
+            {
+              "name": "归档",
+              "item": []
+            },
+            {
+              "name": "查询",
+              "item": [
+                {
+                  "name": "订单列表",
+                  "request": {
+                    "method": "POST",
+                    "url": {
+                      "raw": "{{baseUrl}}/orders/:account?status=all",
+                      "host": "{{baseUrl}}",
+                      "path": [
+                        "orders",
+                        ":account"
+                      ],
+                      "query": [
+                        {
+                          "key": "debug",
+                          "value": "off",
+                          "disabled": true
+                        },
+                        {
+                          "key": "status",
+                          "value": "all"
+                        }
+                      ],
+                      "variable": [
+                        {
+                          "key": "account",
+                          "value": "default"
+                        }
+                      ]
+                    },
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "X-Inactive",
+                        "value": "later",
+                        "disabled": true
+                      },
+                      {
+                        "key": "X-Team",
+                        "value": "orders"
+                      }
+                    ],
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\"status\":\"all\"}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "response": [
+                    {
+                      "name": "待付款",
+                      "originalRequest": {
+                        "method": "POST",
+                        "url": {
+                          "raw": "{{baseUrl}}/orders/:account?status=pending",
+                          "host": "{{baseUrl}}",
+                          "path": [
+                            "orders",
+                            ":account"
+                          ],
+                          "query": [
+                            {
+                              "key": "status",
+                              "value": "pending"
+                            }
+                          ],
+                          "variable": [
+                            {
+                              "key": "account",
+                              "value": "17"
+                            }
+                          ]
+                        },
+                        "header": [
+                          {
+                            "key": "X-Team",
+                            "value": "orders"
+                          },
+                          {
+                            "key": "X-Inactive",
+                            "value": "later",
+                            "disabled": true
+                          },
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\"status\":\"pending\",\"note\":\"待付款\"}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "name": "已完成",
+                      "originalRequest": {
+                        "method": "POST",
+                        "url": {
+                          "raw": "{{baseUrl}}/orders/:account?status=completed&tag=one&tag=two",
+                          "host": "{{baseUrl}}",
+                          "path": [
+                            "orders",
+                            ":account"
+                          ],
+                          "query": [
+                            {
+                              "key": "status",
+                              "value": "completed"
+                            },
+                            {
+                              "key": "tag",
+                              "value": "one"
+                            },
+                            {
+                              "key": "tag",
+                              "value": "two"
+                            }
+                          ],
+                          "variable": [
+                            {
+                              "key": "account",
+                              "value": "42"
+                            }
+                          ]
+                        },
+                        "header": [
+                          {
+                            "key": "X-Team",
+                            "value": "archive"
+                          },
+                          {
+                            "key": "X-Inactive",
+                            "value": "later",
+                            "disabled": true
+                          },
+                          {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                          }
+                        ],
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"status\": \"completed\",\n  \"note\": \"已完成，待归档\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      },
+                      "code": 202,
+                      "status": "Accepted",
+                      "header": [
+                        {
+                          "key": "X-Source",
+                          "value": "archive"
+                        }
+                      ],
+                      "body": "{\n  \"status\": \"completed\",\n  \"note\": \"订单已完成\",\n  \"token\": \"{{orderToken}}\"\n}"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "订单状态",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/status",
+                  "host": "{{baseUrl}}",
+                  "path": [
+                    "status"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": []
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

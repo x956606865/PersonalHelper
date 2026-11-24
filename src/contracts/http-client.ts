@@ -92,6 +92,7 @@ export interface HttpClient {
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   loadImportDocument(url:string):Promise<{url:string;text:string}>;
+  exportFolder(id:string):Promise<{count:number;skipped:number}|null>;
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;

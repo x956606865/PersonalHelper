@@ -1,3 +1,4 @@
+import {folderAuthChain} from '../../contracts/http-auth';
 import {useRef,useState} from 'react';
 import type {HttpFolder,HttpRequest,SavedRequest} from '../../contracts/http-client';
 import {importCurl} from '../../contracts/http-curl';
@@ -39,19 +40,31 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
     if(!preview || busy)return;
     setBusy(true);fail('');
     const known=[...folders],finished=new Set(written);
+    const planned=preview;
+    async function ensurePath(groups:string[]){
+      let parent=destination||null;
+      const path:string[]=[];
+      for(const name of groups){
+        path.push(name);
+        let folder=known.find(f=>f.parentId===parent && f.name===name);
+        if(!folder){
+          folder=await api.http!.createFolder(parent,name);
+          const auth=planned.folderAuth.get(JSON.stringify(path));
+          if(auth)folder=await api.http!.updateFolder(folder.id,{auth});
+          known.push(folder);folderCreated(folder);
+        }
+        parent=folder.id;
+      }
+      return parent??undefined;
+    }
     try{
+      if(selection.size+written.size===preview.items.length)for(const path of preview.emptyFolders)await ensurePath(path);
       for(const item of preview.items){
         if(!selection.has(item.id) || finished.has(item.id))continue;
-        let parent=destination||null;
-        for(const name of item.groups){
-          let folder=known.find(f=>f.parentId===parent && f.name===name);
-          if(!folder){
-            folder=await api.http!.createFolder(parent,name);
-            known.push(folder);folderCreated(folder);
-          }
-          parent=folder.id;
-        }
-        const entry={id:item.id,name:item.name,folderId:parent??undefined,request:item.request,examples:item.examples};
+        const folderId=await ensurePath(item.groups);
+        const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth;
+        const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
+        const entry={id:item.id,name:item.name,folderId,request:item.request,examples:item.examples,auth,paused:item.paused};
         await api.http!.save(entry);saved(entry);finished.add(item.id);
       }
       done(finished.size);
@@ -68,7 +81,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
   return <Dialog wide title="导入请求" closeLabel="关闭" onClose={()=>{if(!busy)close();}} footer={<>
     <button className="btn btn-secondary" disabled={busy} onClick={close}>取消</button>
     {preview?<><button className="btn btn-secondary" disabled={busy} onClick={()=>{setPreview(undefined);fail('');}}>返回</button>
-      <button className="btn btn-primary" disabled={busy || !selection.size} onClick={()=>void save()}>{busy?'正在导入…':'导入 '+selection.size+' 条请求'}</button></>:<>
+      <button className="btn btn-primary" disabled={busy || (!selection.size && (preview.items.length>0 || !preview.emptyFolders.length))} onClick={()=>void save()}>{busy?'正在导入…':(preview.items.length?'导入 '+selection.size+' 条请求':'导入文件夹')}</button></>:<>
       {!urlMode && isCurl(source) && <button className="btn btn-secondary" onClick={()=>{try{open(importCurl(source));close();}catch(e){fail(String(e));}}}>填入请求</button>}
       <button className="btn btn-primary" disabled={busy || !(urlMode?url:source).trim()} onClick={()=>urlMode?void loadUrl():inspect(source)}>{urlMode?'读取并预览':'预览'}</button></>}
   </>}>
@@ -80,7 +93,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
       <label className="http-label">或粘贴内容<textarea aria-label="导入内容" className="input http-code" spellCheck={false}
         placeholder="OpenAPI / Swagger、Postman、Apifox、Insomnia、HAR、YApi、.http 或 cURL" disabled={busy} value={source} onChange={e=>{setSource(e.target.value);fail('');}}/></label></>}
     </div>:<div className="http-import-preview">
-      <div className="http-import-summary"><strong>{preview.format}</strong><span>{preview.items.length} 条可导入请求</span></div>
+      <div className="http-import-summary"><strong>{preview.format}</strong><span>{preview.items.length} 条可导入请求{preview.emptyFolders.length>0 && ' · '+preview.emptyFolders.length+' 个空文件夹'}</span></div>
       <fieldset disabled={busy}><FolderSelect paths={paths} value={destination} onChange={target} label="导入到文件夹"/></fieldset>
       {preview.warnings.size>0 && <details><summary>{preview.warnings.size} 项导入提示</summary><ul>{[...preview.warnings].map(w=><li key={w}>{w}</li>)}</ul></details>}
       {preview.items.length>0 && <label className="http-import-all"><input type="checkbox" disabled={busy} checked={selection.size>0 && selection.size+written.size===preview.items.length}

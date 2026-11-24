@@ -1,3 +1,4 @@
+import type {HttpAuth} from '../http-auth';
 import {exampleValues} from '../http-examples';
 import {httpTemplate,requestExample,type RequestExample,type HttpRequest,type PausedRows} from '../http-client';
 import {allowsHttpBody,httpMethods} from '../http-method';
@@ -37,16 +38,18 @@ export function setForm(request:HttpRequest,params:unknown,mime:string){
       const name=str(row.name??row.key);
       if(row.type!=='file' && !row.fileName)return [{kind:'text' as const,name,value:literal(row.value)}];
       const sources=Array.isArray(row.src)?row.src:[row.src??row.fileName??row.value];
-      return (sources.length?sources:['']).map(file=>({kind:'file' as const,name,hint:str(file).split(/[/\\]/).pop()}));
+      return (sources.length?sources:['']).map(file=>({kind:'file' as const,name,hint:str(file).split(/[/\\]/).pop(),mediaType:str(row.contentType)||undefined}));
     });
   }else{
     request.body=encodeHttpPairs(pairs(params));setHeader(request,'Content-Type','application/x-www-form-urlencoded');
   }
 }
-export interface Candidate {id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[]}
+export interface Candidate {id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[];auth?:HttpAuth;inheritedAuth?:HttpAuth;paused?:PausedRows}
 export class ImportPreview {
   items:Candidate[]=[];
   warnings=new Set<string>();
+  emptyFolders:string[][]=[];
+  folderAuth=new Map<string,HttpAuth>();
   constructor(readonly format:string){}
   add(name:string,groups:string[],read:()=>HttpRequest){
     try{

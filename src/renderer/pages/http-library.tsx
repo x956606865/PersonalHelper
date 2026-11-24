@@ -3,7 +3,7 @@ import {insideFolder,type HttpFolder,type SavedRequest} from '../../contracts/ht
 import {httpAuth,folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
 import {Icon} from '../components/icon';
-import {Dialog,Notice} from '../components/ui';
+import {Dialog,Notice,useToast} from '../components/ui';
 import {api} from '../lib/bridge';
 
 export function indexFolders(folders:HttpFolder[]){
@@ -63,6 +63,13 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   copy:(entry:SavedRequest)=>void;deleted:(entry:SavedRequest)=>void;running:(id:string)=>boolean;
   variables:string[];folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
 }){
+  const toast=useToast();
+  async function exportFolder(folder:HttpFolder){
+    try{
+      const result=await api.http!.exportFolder(folder.id);
+      if(result)toast('success','已导出 '+result.count+' 条 HTTP 请求'+(result.skipped?'，跳过 '+result.skipped+' 条 WebSocket 请求':''));
+    }catch(e){toast('error',String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
+  }
   const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(new Set<string>());
   const [deletion,setDeletion]=useState<SavedRequest>();
   const [auth,setAuth]=useState<HttpAuth>();
@@ -138,6 +145,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
             <button role="menuitem" onClick={()=>begin({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
             <button role="menuitem" onClick={()=>begin({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
             <button role="menuitem" onClick={()=>begin({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
+            <button role="menuitem" onClick={()=>void exportFolder(folder)}><Icon name="download" size={14}/>导出 Postman Collection v2.1…</button>
           </LibraryMenu>
         </div>{expanded && tree(folder.id)}</li>;
       })}

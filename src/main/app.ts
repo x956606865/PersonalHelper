@@ -1,3 +1,5 @@
+import {exportPostmanFolder} from '../contracts/http-postman-export';
+import {writeJsonFile} from './json-file';
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
 import {cookieKey,httpRequest,curlDraft} from '../contracts/http-client';
@@ -564,6 +566,20 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('http:read-workspace',(event,...args)=>{httpSender(event,args,0);return httpDrafts.read();});
     ipcMain.handle('http:write-workspace',(event,...args)=>{httpSender(event,args,1);httpDrafts.write(args[0]);});
     const folders=new HttpFolders(path.join(userData,'http-folders.sqlite'));
+    ipcMain.handle('http:export-folder',async(event,...args)=>{
+      const window=httpSender(event,args,1);
+      const id=folders.destination(args[0]);
+      if(!id)throw new Error('请选择要导出的文件夹。');
+      const [entries,envs]=await Promise.all([listRequests(requestDirectory),listEnvironments(environmentDirectory)]);
+      const result=exportPostmanFolder(id,folders.list(),entries,envs);
+      const filename=result.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'')||'Collection';
+      const picked=await dialog.showSaveDialog(window,{title:'导出 Postman Collection v2.1',
+        defaultPath:filename+'.postman_collection.json',filters:[{name:'Postman Collection',extensions:['json']}],
+        properties:['showOverwriteConfirmation','createDirectory']});
+      if(picked.canceled || !picked.filePath)return null;
+      await writeJsonFile(picked.filePath,result.collection);
+      return {count:result.count,skipped:result.skipped};
+    });
     ipcMain.handle('http:load-import-document',(event,...args)=>{httpSender(event,args,1);return loadImportDocument(args[0]);});
     ipcMain.handle('http:folders',(event,...args)=>{httpSender(event,args,0);return folders.list();});
     ipcMain.handle('http:create-folder',(event,...args)=>{httpSender(event,args,2);return folders.create(args[0],args[1]);});

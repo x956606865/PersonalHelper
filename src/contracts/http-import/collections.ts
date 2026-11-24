@@ -1,3 +1,4 @@
+import {httpAuth,type HttpAuth} from '../http-auth';
 import type {HttpRequest} from '../http-client';
 import {allowsHttpBody} from '../http-method';
 import {queryParts} from '../http-environment';
@@ -15,6 +16,16 @@ function bearer(request:HttpRequest,auth:Fields,preview:ImportPreview){
   }else if(kind && !['none','noauth','inherit'].includes(kind))preview.warnings.add('请在发送前配置 '+kind+' 鉴权。');
 }
 
+function postmanAuth(data:Fields):HttpAuth|undefined{
+  const type=str(data.type);
+  const attributes=new Map(pairs(data[type]));
+  const variable=(key:string)=>/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/.exec(attributes.get(key)??'')?.[1];
+  const value=type==='noauth'?{kind:'none'}:type==='bearer'?{kind:'bearer',variable:variable('token')}:
+    type==='basic'?{kind:'basic',usernameVariable:variable('username'),passwordVariable:variable('password')}:
+    type==='apikey' && attributes.get('in')==='header'?{kind:'apiKey',header:attributes.get('key'),variable:variable('value')}:undefined;
+  return httpAuth.safeParse(value).data;
+}
+
 function postmanRequest(raw:unknown,inherited:Fields,preview:ImportPreview){
   const data=obj(raw),url=obj(data.url);
   const hosts=Array.isArray(url.host)?url.host.join('.'):str(url.host);
@@ -27,13 +38,16 @@ function postmanRequest(raw:unknown,inherited:Fields,preview:ImportPreview){
   }
   const request=draft(data.method??'GET',colonParams(typeof raw==='string'?raw:address));
   request.headers=pairs(data.header);request.pathParams=pairs(url.variable);
-  bearer(request,obj(data.auth??inherited),preview);
+  const auth=obj(data.auth??inherited);
+  if(!postmanAuth(auth))bearer(request,auth,preview);
   const body=obj(data.body);
   if(body.mode==='raw'){
     request.body=str(body.raw);
     if(obj(obj(body.options).raw).language==='json')setHeader(request,'Content-Type','application/json');
   }else if(body.mode==='urlencoded' || body.mode==='formdata'){
     setForm(request,body[body.mode],body.mode==='formdata'?'multipart/form-data':'application/x-www-form-urlencoded');
+  }else if(body.mode==='file'){
+    request.binary={hint:str(obj(body.file).src).split(/[/\\]/).pop()||undefined};
   }else if(body.mode && body.mode!=='none')throw new Error('未支持的正文格式 '+body.mode);
   return request;
 }
@@ -45,12 +59,23 @@ export function readPostman(doc:Fields){
     for(const item of rows(items)){
       const name=str(item.name);
       if(rows(item.event).length)preview.warnings.add('集合脚本不会导入。');
-      if(Array.isArray(item.item)){visit(item.item,[...path,name],obj(item.auth??inherited));continue;}
+      if(Array.isArray(item.item)){
+        const groups=[...path,name],policy=postmanAuth(obj(item.auth));
+        if(policy)preview.folderAuth.set(JSON.stringify(groups),policy);
+        if(!item.item.length && groups.every(g=>g.trim() && g.length<=120))preview.emptyFolders.push(groups);
+        visit(item.item,groups,obj(item.auth??inherited));continue;
+      }
       const candidate=preview.add(name,path,()=>postmanRequest(item.request,inherited,preview));
       if(!candidate)continue;
+      const data=obj(item.request);
+      candidate.auth=postmanAuth(obj(data.auth));
+      candidate.inheritedAuth=postmanAuth(inherited);
+      const paused={query:pausedQueryRows(obj(data.url).query),headers:pausedQueryRows(data.header)};
+      if(paused.query.length || paused.headers.length)candidate.paused=paused;
       for(const row of rows(item.response)){
-        const response={status:typeof row.code==='number'?row.code:undefined,statusText:str(row.status),
-          headers:pairs(row.header),body:str(row.body)};
+        const hasResponse=['code','status','header','body'].some(key=>row[key]!=null);
+        const response=hasResponse?{status:typeof row.code==='number'?row.code:undefined,statusText:str(row.status),
+          headers:pairs(row.header),body:str(row.body)}:undefined;
         preview.addExample(candidate,str(row.name),()=>{
           const original=row.originalRequest?postmanRequest(row.originalRequest,inherited,preview):candidate.request;
           if(original.method!==candidate.request.method)throw new Error('示例方法与接口不同');
