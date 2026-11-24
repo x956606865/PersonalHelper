@@ -134,6 +134,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   chooseSshFile:kind => ipcRenderer.invoke('terminal:ssh-choose-file',kind),
   createSsh:(id,cols,rows,host,cwd) => ipcRenderer.invoke('terminal:ssh',id,cols,rows,host,cwd),
   pm2Request:(...args)=>ipcRenderer.invoke('terminal:pm2',...args),
+  firewallRequest:(...args)=>ipcRenderer.invoke('terminal:firewall',...args),
   nginxRequest:(...args)=>ipcRenderer.invoke('terminal:nginx',...args),
   nginxApplyInTerminal:(...args)=>ipcRenderer.invoke('terminal:nginx-apply',...args),
   openDocker:(pane,cwd,context)=>ipcRenderer.invoke('terminal:docker-open',pane,cwd,context),

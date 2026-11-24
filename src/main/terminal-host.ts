@@ -3,6 +3,8 @@ import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
+import {requestFirewall} from './terminal-firewall';
+import type {FirewallRequest} from '../contracts/terminal-firewall';
 import {PaneNginx} from './terminal-nginx';
 import type {NginxRequest} from '../contracts/terminal-nginx';
 import {parseSoftware,softwareProbe,softwarePath} from './terminal-software';
@@ -249,6 +251,11 @@ export class TerminalHost {
   pm2(owner:number,pane:string) {
     const source=this.owned(owner,pane);
     return source.pm2 ??= new PanePm2(source.agentTarget);
+  }
+  firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
+    const source=this.owned(owner,pane);
+    if(!source.remote || source.containerShell)throw new Error('请选择已连接的 SSH 窗格。');
+    return requestFirewall(source.remote,request,password);
   }
   nginx(owner:number,pane:string) {
     const source=this.owned(owner,pane);

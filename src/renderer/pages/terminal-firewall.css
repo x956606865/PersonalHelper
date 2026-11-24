@@ -1,0 +1,28 @@
+.dialog.wide:has(.firewall-panel) {max-width:720px}
+.firewall-panel {display:grid;gap:12px;min-width:0;font-size:13px}
+.firewall-panel h3,.firewall-panel p {margin:0}
+.firewall-panel h3 {font-size:14px;font-weight:600}
+.firewall-host,.firewall-heading,.firewall-actions {display:flex;align-items:center;gap:8px}
+.firewall-host {border-bottom:1px solid var(--border);padding-bottom:12px}
+.firewall-host strong,.firewall-review dd {overflow-wrap:anywhere}
+.firewall-host code {background:var(--muted);border-radius:4px;padding:2px 6px}
+.firewall-host button,.firewall-heading button {margin-left:auto}
+.firewall-meta {color:var(--muted-foreground);font-size:12px}
+.firewall-rules,.firewall-output {max-height:34vh;overflow:auto}
+.firewall-rules {border:1px solid var(--border);border-radius:var(--radius-sm)}
+.firewall-rules table {width:100%;border-collapse:collapse;font-size:12px}
+.firewall-rules th,.firewall-rules td {text-align:left;padding:8px 10px}
+.firewall-rules th {position:sticky;top:0;background:var(--muted);font-weight:500}
+.firewall-rules td {font-family:var(--font-mono);border-top:1px solid var(--hairline)}
+.firewall-rules td:last-child {text-align:right}
+.firewall-output {margin:0;padding:12px;background:var(--muted);border-radius:var(--radius-sm);font:12px/1.6 var(--font-mono);user-select:text}
+.firewall-form,.firewall-review {display:grid;gap:14px}
+.firewall-form label {display:grid;gap:5px;font-size:12px}
+.firewall-fields {display:grid;gap:10px;grid-template-columns:1fr 1fr 2fr}
+.firewall-form .input {width:100%;min-width:0}
+.firewall-actions {justify-content:flex-end}
+.firewall-review dl {display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0;padding:14px;background:var(--muted);border-radius:var(--radius-sm)}
+.firewall-review dt {color:var(--muted-foreground)}
+.firewall-review dd {margin:0;font-family:var(--font-mono)}
+.firewall-error {white-space:pre-wrap;color:var(--destructive)}
+@media(max-width:520px){.firewall-fields {grid-template-columns:1fr 1fr}.firewall-fields label:last-child {grid-column:1/-1}}
