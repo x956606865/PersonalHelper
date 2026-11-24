@@ -1,3 +1,4 @@
+import type {SocketAction,SocketUpdate} from './http-websocket';
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext,SentRequest} from './http-history';
@@ -68,6 +69,8 @@ export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
 export interface HttpClient {
+  socket(action:SocketAction):Promise<void>;
+  onSocket(listener:(event:SocketUpdate)=>void):()=>void;
   readWorkspace():Promise<HttpWorkspace|null>;
   writeWorkspace(edit:WorkspaceEdit):Promise<void>;
   listCookies(environment:string|null):Promise<HttpCookie[]>;

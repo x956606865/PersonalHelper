@@ -1,0 +1,41 @@
+import type {WebContents} from 'electron';
+import {socketAction,type SocketUpdate} from '../contracts/http-websocket';
+
+export class HttpWebSockets{
+  private sockets=new Map<string,WebSocket>();
+
+  handle(owner:WebContents,input:unknown){
+    const action=socketAction.parse(input);
+    const key=owner.id+':'+action.id;
+    const current=this.sockets.get(key);
+    const publish=(event:SocketUpdate)=>{
+      if(!owner.isDestroyed())owner.send('http:socket-update',event);
+    };
+    if(action.kind==='disconnect'){current?.close(1000);return;}
+    if(action.kind==='send'){
+      if(current?.readyState!==WebSocket.OPEN)throw new Error('连接尚未打开。');
+      current.send(action.body);
+      publish({id:action.id,kind:'message',message:{direction:'发送',time:Date.now(),body:action.body}});
+      return;
+    }
+    if(current)throw new Error('此标签已有 WebSocket 连接。');
+    const socket=new WebSocket(action.url);
+    socket.binaryType='arraybuffer';
+    this.sockets.set(key,socket);
+    const cleanup=()=>{
+      if(this.sockets.get(key)!==socket)return false;
+      this.sockets.delete(key);
+      owner.off('destroyed',dispose);owner.off('did-navigate',dispose);owner.off('render-process-gone',dispose);
+      socket.onopen=null;socket.onmessage=null;socket.onclose=null;socket.onerror=null;
+      return true;
+    };
+    const finish=(error?:string)=>{if(cleanup())publish({id:action.id,kind:'closed',error});};
+    const dispose=()=>{if(cleanup())socket.close();};
+    owner.once('destroyed',dispose);owner.once('did-navigate',dispose);owner.once('render-process-gone',dispose);
+    socket.onopen=()=>publish({id:action.id,kind:'opened'});
+    socket.onmessage=e=>publish({id:action.id,kind:'message',message:{direction:'接收',time:Date.now(),
+      body:typeof e.data==='string'?e.data:'二进制消息 · '+e.data.byteLength+' 字节'}});
+    socket.onerror=()=>finish('WebSocket 连接失败，请检查地址、网络和 TLS 证书。');
+    socket.onclose=e=>finish(e.wasClean?undefined:'连接异常关闭（'+e.code+'）');
+  }
+}

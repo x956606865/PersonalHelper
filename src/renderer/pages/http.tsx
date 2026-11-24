@@ -7,6 +7,8 @@ import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
+import {WebSocketPanel,type SocketPhase} from './http-websocket';
+import type {SocketAction,SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
@@ -38,6 +40,7 @@ const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSO
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
+  socketPhase?:SocketPhase;socketMessages?:SocketMessage[];socketError?:string;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
@@ -90,11 +93,11 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
       </section>;
 }
 
-function storedTab({id,number,draft,paused,envId,auth,tab}:RequestTab):WorkspaceTab{
+function storedTab({id,number,draft,paused,envId,auth,tab,ws}:RequestTab):WorkspaceTab{
   const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,name:part.name,value:part.value}:
     {kind:part.kind,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
   const binary=draft.binary?{hint:draft.binary.hint}:undefined;
-  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab};
+  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws};
 }
 
 export function HttpPage({visible}:{visible:boolean}){
@@ -133,7 +136,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const byId=new Map(old?.tabs.map(t=>[t.id,t]));
     const changed=tabs.filter(t=>{
       const before=byId.get(t.id);
-      return !before || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
+      return !before || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
     });
     const ids=tabs.map(t=>t.id);
     if(!changed.length && old?.activeId===activeId && old.focus===focus && old.tabs.length===tabs.length && old.tabs.every((t,i)=>t.id===ids[i]))return;
@@ -249,9 +252,25 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   useEffect(()=>{
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[id]);
+  useEffect(()=>client.onSocket(event=>setTabs(items=>items.map(item=>{
+    if(item.id!==event.id)return item;
+    if(event.kind==='opened')return {...item,socketPhase:'open'};
+    if(event.kind==='closed')return {...item,socketPhase:'closed',socketError:item.socketPhase==='closing'?undefined:event.error};
+    return {...item,socketMessages:[...(item.socketMessages??[]),event.message]};
+  }))),[]);
+  function openSocket(){
+    const item={...createTab(nextNumber.current++,''),ws:{url:'',format:'text' as const,body:''}};
+    setTabs(items=>[...items,item]);setActiveId(item.id);
+  }
+  async function runSocket(action:SocketAction){
+    if(action.kind==='connect')update({socketPhase:'connecting',socketError:undefined,socketMessages:[]});
+    if(action.kind==='disconnect')update({socketPhase:'closing'});
+    try{await client.socket(action);}
+    catch(e){update({socketError:errorText(e),...(action.kind==='connect'?{socketPhase:'closed' as const}:{})});}
+  }
   function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
-    const reuse=request && !selected && !active.auth && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !draft.binary && !result && !transfer;
+    const reuse=request && !active.ws && !selected && !active.auth && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !draft.binary && !result && !transfer;
     const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId,savedPaused),auth};
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
@@ -262,7 +281,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(items=>[...items,item]);setActiveId(item.id);setShowHistory(false);
   }
   function closeTab(item:RequestTab){
-    if(item.transfer)return;
+    if(item.transfer || (item.socketPhase && item.socketPhase!=='closed'))return;
     const remaining=tabs.filter(other=>other.id!==item.id);
     if(!remaining.length)remaining.push(createTab(nextNumber.current++,envId));
     if(item.id===activeId)setActiveId(remaining[Math.min(tabs.indexOf(item),remaining.length-1)]!.id);
@@ -372,7 +391,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && !!t.transfer)}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
-          const title=entries.find(e=>e.id===item.id)?.name??('新请求 '+item.number);
+          const title=item.ws?'WebSocket '+item.number:entries.find(e=>e.id===item.id)?.name??('新请求 '+item.number);
+          const socketBusy=!!item.socketPhase && item.socketPhase!=='closed';
           return <div key={item.id} className="http-request-tab" data-active={item.id===id}>
             <button role="tab" id={'http-tab-'+item.id} aria-controls="http-request-panel" aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
               title={title} onClick={()=>setActiveId(item.id)} onKeyDown={e=>{
@@ -381,15 +401,18 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
                 if(next<0)return;
                 e.preventDefault();const target=tabs[next]!.id;setActiveId(target);document.getElementById('http-tab-'+target)?.focus();
               }}>
-              {item.transfer?<Icon name="loader" size={12} label="请求中"/>:<span className="http-method">{item.draft.method}</span>}
+              {item.transfer?<Icon name="loader" size={12} label="请求中"/>:!item.ws && <span className="http-method">{item.draft.method}</span>}
               <span className="http-tab-title">{title}</span>
             </button>
-            <button className="http-close-tab" aria-label={'关闭 '+title} disabled={!!item.transfer}
-              title={item.transfer?'请先取消请求':'关闭标签'} onClick={()=>closeTab(item)}><Icon name="x" size={12}/></button>
+            <button className="http-close-tab" aria-label={'关闭 '+title} disabled={!!item.transfer || socketBusy}
+              title={socketBusy?'请先断开连接':item.transfer?'请先取消请求':'关闭标签'} onClick={()=>closeTab(item)}><Icon name="x" size={12}/></button>
           </div>;
         })}
-      </div><button className="btn btn-ghost btn-icon btn-sm" aria-label="新建请求" title="新建请求" onClick={()=>open()}><Icon name="plus" size={14}/></button></div>
+      </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
+        <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={openSocket}><Icon name="plus" size={14}/>WebSocket</button></div>
       <div className="http-tab-panel" role="tabpanel" id="http-request-panel" aria-labelledby={'http-tab-'+id}>
+      {active.ws?<WebSocketPanel id={id} draft={active.ws} change={ws=>update({ws})} phase={active.socketPhase}
+        messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
         <button className="btn btn-ghost btn-sm" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
@@ -452,8 +475,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>
         </div>
-      </section>
-      {tabs.map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
+      </section>}
+      {tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
         <ResponseCard item={item} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
       </Activity>)}
       </div>

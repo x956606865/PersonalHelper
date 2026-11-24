@@ -84,6 +84,7 @@
     "react-dom": "19.3.1",
     "streamdown": "2.8.0",
     "typescript": "7.0.2",
-    "unbash": "6.0.5"
+    "unbash": "6.0.5",
+    "ws": "8.23.0"
   }
 }

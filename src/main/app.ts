@@ -7,6 +7,7 @@ import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
 import {httpUploads,listRequests,deleteRequest,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
@@ -597,6 +598,10 @@ if (!app.requestSingleInstanceLock()) {
       const {command,variables}=copyableCurl(draft,env,httpUploads.parse(args[2]),hasCookie);
       await clipboard.writeText(command);
       return variables;
+    });
+    const httpSockets=new HttpWebSockets();
+    ipcMain.handle('http:socket',(event,...args)=>{
+      httpSender(event,args,1);httpSockets.handle(event.sender,args[0]);
     });
     const httpTransfers=new Map<string,AbortController>();
     ipcMain.handle('http:cancel',(event,...args)=>{
