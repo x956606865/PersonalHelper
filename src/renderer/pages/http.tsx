@@ -401,7 +401,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const bindings: [string,number][]=credentials.flatMap(({key,value})=>{
         const index=resolved.secrets.indexOf(value);return index<0?[]:[[key,index]];
       });
-      const reply=await client.send(resolved.request,{sendId,download,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
+      const reply=await client.send(resolved.request,{sendId,download,oauth:resolved.oauth,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
@@ -472,7 +472,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy || socketBusy} title="编辑环境"
       aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
   </>;
-  const authFields=<AuthFields auth={active.auth} change={auth=>update({auth})} variables={variableNames}
+  const authFields=<AuthFields http={!active.ws} auth={active.auth} change={auth=>update({auth})} variables={variableNames}
     inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>;
   const timeoutInvalid=draft.timeoutSeconds!==undefined && !httpTimeout.safeParse(draft.timeoutSeconds).success;
   const incompleteRequest=timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
@@ -573,7 +573,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           </div>:draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>)}
           {tab==='鉴权' && <>{authFields}
-            {!validAuth && <p className="http-missing">请填写有效的环境变量名和请求头名称。</p>}</>}
+            {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
           {tab==='请求头' && <InheritedHeaders preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>

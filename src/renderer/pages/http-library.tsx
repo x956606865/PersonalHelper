@@ -27,6 +27,7 @@ export function indexFolders(folders:HttpFolder[]){
 
 export function folderAuthSource(folder:HttpFolder|undefined,paths:Map<string,string>){
   if(!folder?.auth)return '上级未设置鉴权';
+  if(folder.auth.kind==='oauth2')return (paths.get(folder.id)??folder.name)+' · OAuth 2.0 客户端凭据';
   if(folder.auth.kind==='basic')return (paths.get(folder.id)??folder.name)+' · Basic Auth';
   if(folder.auth.kind==='queryApiKey')return (paths.get(folder.id)??folder.name)+' · 查询参数 '+folder.auth.param+'={{'+folder.auth.variable+'}}';
   const kind=folder.auth.kind==='none'?'无需鉴权':folder.auth.kind==='bearer'?'Bearer Token':'API Key';

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {oauthCredentials} from './http-oauth';
 import {headerName,httpAuth,type HttpAuth} from './http-auth';
 import type {HttpMethod} from './http-method';
 
@@ -6,7 +7,7 @@ import type {HttpMethod} from './http-method';
 const headerBinding=z.tuple([headerName,z.string().regex(/^(?:(?:Bearer|Basic) )?\{\{[A-Za-z_][A-Za-z0-9_]*\}\}$/i)]);
 
 export const sendContext=z.object({
-  download:z.boolean().optional(),auth:httpAuth.optional(),headerBindings:z.array(headerBinding).max(256).optional(),
+  download:z.boolean().optional(),oauth:oauthCredentials.optional(),auth:httpAuth.optional(),headerBindings:z.array(headerBinding).max(256).optional(),
   sendId:z.uuid(),requestId:z.uuid(),name:z.string().max(120),
   environment:z.object({id:z.uuid(),name:z.string().max(120)}).optional(),
   exampleBindings:z.array(z.tuple([z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),z.number().int().nonnegative()])).max(128).optional(),

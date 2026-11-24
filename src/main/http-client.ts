@@ -1,3 +1,4 @@
+import {clientCredentialsToken} from './http-oauth';
 import {archiveValues} from '../contracts/http-archive-values';
 import {eventStreamParser} from './http-event-stream';
 import {randomUUID} from 'node:crypto';
@@ -212,6 +213,15 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const signal=deadline?AbortSignal.any([cancel,deadline]):cancel;
   try{
     signal.throwIfAborted();
+    if(context.auth?.kind==='oauth2'){
+      if(!context.oauth || !environment)throw new Error('请选择包含 OAuth 客户端凭据的环境。');
+      secrets.add(context.oauth.clientSecret);
+      const token=await clientCredentialsToken(environment,context.oauth,signal);
+      signal.throwIfAborted();
+      secrets.add(token);
+      request.headers=request.headers.filter(([key])=>key.toLowerCase()!=='authorization');
+      request.headers.push(['Authorization','Bearer '+token]);
+    }
     const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture);
     mask=redactor(request,[...secrets]);
     response=await readResponse(transfer,signal,onReceiving,clock,mask,destination);
@@ -242,6 +252,11 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   }
   response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
   const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(download?`已保存 ${download.name}（${download.bytes} 字节）`:snapshot.body)};
+  if(context.auth?.kind==='oauth2'){
+    const hidden=sensitiveLiterals(request,[...secrets]);
+    response.body=maskHttpText(response.body,hidden);
+    response.statusText=maskHttpText(response.statusText,hidden);
+  }
   try{history.add({...record,...archived});}
   catch{return {...response,historyWarning:'已收到响应，但请求历史写入失败。'};}
   return response;

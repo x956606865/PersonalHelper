@@ -14,6 +14,8 @@ const attribute=(key:string,value:string)=>({key,value,type:'string'});
 function postmanAuth(auth?:HttpAuth){
   switch(auth?.kind){
     case 'none':return {type:'noauth'};
+    case 'oauth2':return {type:'oauth2',oauth2:[attribute('grant_type','client_credentials'),attribute('accessTokenUrl',auth.tokenUrl),
+      attribute('clientId',ref(auth.clientIdVariable)),attribute('clientSecret',ref(auth.clientSecretVariable)),attribute('scope',auth.scope),attribute('client_authentication','header')]};
     case 'basic':return {type:'basic',basic:[attribute('username',ref(auth.usernameVariable)),attribute('password',ref(auth.passwordVariable))]};
     case 'bearer':return {type:'bearer',bearer:[attribute('token',ref(auth.variable))]};
     case 'queryApiKey':return {type:'apikey',apikey:[attribute('in','query'),attribute('key',auth.param),attribute('value',ref(auth.variable))]};

@@ -21,6 +21,8 @@ function postmanAuth(data:Fields):HttpAuth|undefined{
   const attributes=new Map(pairs(data[type]));
   const variable=(key:string)=>/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/.exec(attributes.get(key)??'')?.[1];
   const value=type==='noauth'?{kind:'none'}:type==='bearer'?{kind:'bearer',variable:variable('token')}:
+    type==='oauth2' && attributes.get('grant_type')==='client_credentials' && (attributes.get('client_authentication')??'header')==='header'?
+      {kind:'oauth2',tokenUrl:attributes.get('accessTokenUrl'),clientIdVariable:variable('clientId'),clientSecretVariable:variable('clientSecret'),scope:attributes.get('scope')??''}:
     type==='basic'?{kind:'basic',usernameVariable:variable('username'),passwordVariable:variable('password')}:
     type==='apikey' && attributes.get('in')==='query'?{kind:'queryApiKey',param:attributes.get('key'),variable:variable('value')}:
     type==='apikey' && attributes.get('in')==='header'?{kind:'apiKey',header:attributes.get('key'),variable:variable('value')}:undefined;

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {oauthEndpoint,type OAuthCredentials} from './http-oauth';
 import {allowsHttpBody} from './http-method';
 import type {AuthDraft} from './http-auth';
 import type {HttpRequest} from './http-client';
@@ -63,14 +64,14 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       const variable=variables.get(key);
       if(!variable?.value){missing.add(key);return '';}
       const value=variable.value;
-      const protectedValue=credential || key===queryAuth?.variable;
+      const protectedValue=credential || key===queryAuth?.variable || key===oauthAuth?.clientSecretVariable;
       if(protectedValue || variable.secret || sensitiveKey(key))secrets.add(value);
       return format?.(protectedValue?{...variable,secret:true}:variable,query) ?? (query?encodeURIComponent(value):value);
     });
   }
   const {base,query,fragment}=queryParts(draft.url);
   // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
-  const {pathParams,basicAuth,queryAuth,...template}=draft;
+  const {pathParams,basicAuth,queryAuth,oauthAuth,...template}=draft;
   const values=new Map(pathParams),pathFields=new Map<string,string>();
   const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
   let pathError='';
@@ -119,6 +120,12 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   }catch{/* The URL may still be under edit. */}
   const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase() || sensitiveKey(key) || /^(?:(?:proxy-)?authorization|cookie)$/i.test(key))]);
   let authError='';
+  let oauth:OAuthCredentials|undefined;
+  if(oauthAuth){
+    oauth={tokenUrl:expand(oauthAuth.tokenUrl),scope:expand(oauthAuth.scope).trim(),
+      clientId:expand('{{'+oauthAuth.clientIdVariable+'}}'),clientSecret:expand('{{'+oauthAuth.clientSecretVariable+'}}',false,true)};
+    if(!missing.size && !oauthEndpoint(oauth.tokenUrl))authError='Token URL 需要 HTTPS 地址，本机调试也可使用回环 HTTP 地址。';
+  }
   if(basicAuth){
     const user=variables.get(basicAuth.usernameVariable),password=variables.get(basicAuth.passwordVariable);
     if(!user?.value)missing.add(basicAuth.usernameVariable);
@@ -141,7 +148,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
   const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;
-  return {request:{...template,url,headers,body,multipart,binary,credentialQuery:queryAuth?.param},pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
+  return {request:{...template,url,headers,body,multipart,binary,credentialQuery:queryAuth?.param},oauth,pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

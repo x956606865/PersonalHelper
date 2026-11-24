@@ -14,6 +14,7 @@ const auth=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('none')}),
   z.object({kind:z.literal('basic'),usernameVariable:z.string(),passwordVariable:z.string()}),
   z.object({kind:z.literal('bearer'),variable:z.string()}),
+  z.object({kind:z.literal('oauth2'),tokenUrl:z.string(),clientIdVariable:z.string(),clientSecretVariable:z.string(),scope:z.string()}),
   z.object({kind:z.literal('queryApiKey'),variable:z.string(),param:z.string()}),
   z.object({kind:z.literal('apiKey'),variable:z.string(),header:z.string()}),
 ]);
