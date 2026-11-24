@@ -120,3 +120,18 @@ ORDER BY failures DESC, service;
 复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --statement-stats`。同批回归覆盖表数据筛选排序、SQL 取消与只读保护、常用 SQL 跨重启、活动与锁等待，以及 SSH 断连后的本机查询。
 
 [总耗时与 SQL 详情](assets/database-postgres/statement-stats/remote-total.png) · [平均耗时排序](assets/database-postgres/statement-stats/remote-mean.png) · [跨前 50 条查找](assets/database-postgres/statement-stats/search.png)
+
+## 查看 SQL 执行计划
+
+在 SQL 编辑器输入一条查询，点击「查看计划」。工作台通过当前只读连接配置打开查询会话，用 PostgreSQL 的 EXPLAIN（JSON 格式，ANALYZE 关闭）返回预计执行计划，按父子层级显示节点类型、表、索引和预计行数。修改草稿或切换连接时，旧计划会从界面消失。
+
+在 macOS 打包版、Docker PostgreSQL 17 和 SSH 跳板上验收。两个 inventory 库的 ops.request_log 各有 120,000 行，数据相同。只给远端 request_key 建普通索引，两边均已更新表统计。查询按 request_key = 74618 精确筛选并对 duration_ms 求和。
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 本机直连查看计划 | Aggregate 下为 Seq Scan，表为 ops.request_log，扫描节点预计输出 1 行。 |
+| SSH 远端查看同一草稿的计划 | Aggregate 下为 Index Scan，索引为 request_log_key_idx，扫描节点预计输出 1 行。 |
+| 核对执行次数 | 用 pg_stat_statements 查询 browser 账号的目标语句累计调用次数，包含以 PREPARE 开头记录的统计文本。两边查看计划后均为 0。 |
+| 在远端追加第二条 SQL 后查看计划 | 隐藏旧计划并显示语句错误，两边目标查询次数仍为 0。恢复原文按一次 ⌘Enter 后，本机 0 次、远端 1 次，结果为 618。 |
+
+复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --explain`。[本机顺序扫描](assets/database-postgres/explain/local.png) · [远端索引扫描](assets/database-postgres/explain/remote.png)

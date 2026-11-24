@@ -1,8 +1,21 @@
 import {Client,type ClientConfig} from 'pg';
 import Cursor from 'pg-cursor';
-import type {DbReply,DbRequest} from '../contracts/database';
+import type {DbReply,DbRequest,PlanStep} from '../contracts/database';
 
-type SqlRequest=Extract<DbRequest,{kind:'sql'}>;
+interface PgPlan {
+  'Node Type':string;'Relation Name'?:string;Schema?:string;'Index Name'?:string;'Plan Rows'?:number;Plans?:PgPlan[];
+}
+
+function planSteps(root:PgPlan){
+  const steps:PlanStep[]=[];
+  function visit(node:PgPlan,depth:number){
+    steps.push({depth,type:node['Node Type'],relation:node['Relation Name'],schema:node.Schema,index:node['Index Name'],rows:node['Plan Rows']});
+    for(const child of node.Plans??[])visit(child,depth+1);
+  }
+  visit(root,0);
+  return steps;
+}
+type SqlRequest=Extract<DbRequest,{kind:'sql'|'explain'}>;
 type Result=Extract<DbReply,{kind:'sql'}>;
 interface Run {id:string;pid?:number;cancelled:boolean}
 
@@ -17,7 +30,8 @@ export class DatabaseSql {
     if(run.pid)await this.control.query('SELECT pg_catalog.pg_terminate_backend($1)',[run.pid]);
   }
 
-  async execute({sql,limit,run:id}:SqlRequest):Promise<DbReply>{
+  async execute(request:SqlRequest):Promise<DbReply>{
+    const {sql,run:id}=request;
     if(this.active)throw new Error('当前连接已有查询正在执行。');
     const run:Run={id,cancelled:false};
     this.active=run;
@@ -34,6 +48,14 @@ export class DatabaseSql {
       const parse={text:'PREPARE reipanel_query AS '+sql,queryMode:'extended'};
       await client.query(parse);
       if(run.cancelled)return {kind:'cancelled'};
+      if(request.kind==='explain'){
+        const plan=await client.query<{'QUERY PLAN':{Plan:PgPlan}[]}>(
+          'EXPLAIN (FORMAT JSON, VERBOSE TRUE, ANALYZE FALSE) EXECUTE reipanel_query');
+        const root=plan.rows[0]?.['QUERY PLAN']?.[0]?.Plan;
+        if(!root)throw new Error('PostgreSQL 未返回预计执行计划。');
+        return run.cancelled?{kind:'cancelled'}:{kind:'plan',steps:planSteps(root)};
+      }
+      const {limit}=request;
       const cursor=client.query(new Cursor<(string|null)[]>(sql,[],{rowMode:'array',types:{getTypeParser:()=>(value:string)=>value}}));
       const result=await new Promise<Result>((resolve,reject)=>{
         cursor.read(limit+1,(error,rows,metadata)=>{

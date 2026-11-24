@@ -122,7 +122,7 @@ export class DatabaseHost {
     const s=this.sessions.get(req.session);
     if(req.kind==='close'){if(s?.owner===owner)this.close(req.session);return {kind:'ok'};}
     if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
-    if(req.kind==='sql')return s.sql!.execute(req);
+    if(req.kind==='sql' || req.kind==='explain')return s.sql!.execute(req);
     if(req.kind==='cancelSql'){await s.sql!.cancel(req.run);return {kind:'ok'};}
     if(req.kind==='statementStats')return statementStats(s.client,req);
     if(req.kind==='activity'){

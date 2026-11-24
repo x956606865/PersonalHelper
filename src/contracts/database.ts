@@ -16,12 +16,14 @@ const tableFilter=z.discriminatedUnion('op',[
 const tableSort=z.object({column:text,direction:z.enum(['asc','desc'])});
 export type TableFilter=z.infer<typeof tableFilter>;
 export type TableSort=z.infer<typeof tableSort>;
+const sqlRun={session:z.uuid(),run:z.uuid(),sql:z.string().trim().min(1).max(262144).refine(value=>!value.includes('\0'))};
 export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('list')}),
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
   z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
   z.object({kind:z.literal('close'),session:z.uuid()}),
-  z.object({kind:z.literal('sql'),session:z.uuid(),run:z.uuid(),sql:z.string().trim().min(1).max(262144).refine(value=>!value.includes('\0')),limit:z.union([z.literal(50),z.literal(100),z.literal(500)])}),
+  z.object({kind:z.literal('sql'),...sqlRun,limit:z.union([z.literal(50),z.literal(100),z.literal(500)])}),
+  z.object({kind:z.literal('explain'),...sqlRun}),
   z.object({kind:z.literal('cancelSql'),session:z.uuid(),run:z.uuid()}),
   z.object({kind:z.literal('statementStats'),session:z.uuid(),order:z.enum(['total','mean','calls']),search:z.string().max(256).optional(),mine:z.boolean().optional()}),
   z.object({kind:z.literal('activity'),session:z.uuid()}),
@@ -36,7 +38,9 @@ export interface DbActivity {
 }
 export type StatementOrder='total'|'mean'|'calls';
 export interface StatementStat {role:string;sql:string|null;calls:string;total:number;mean:number}
+export interface PlanStep {depth:number;type:string;relation?:string;schema?:string;index?:string;rows?:number}
 export type DbReply =
+  | {kind:'plan';steps:PlanStep[]}
   | {kind:'statementStats';rows:StatementStat[];unavailable?:string}
   | {kind:'activity';sessions:DbActivity[]}
   | {kind:'profiles';profiles:DatabaseProfile[]}
