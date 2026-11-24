@@ -67,7 +67,7 @@ export class ImportPreview {
     try{
       const request=httpTemplate.parse(read());
       const example=requestExample.parse({...exampleValues(request,item.request.headers),pausedQuery:pausedQuery?.length?pausedQuery:undefined,id:crypto.randomUUID(),name:name.trim().slice(0,120)||'示例 '+((item.examples?.length??0)+1),response});
-      (item.examples??=[]).push(example);
+      (item.examples??=[]).push(example);return example;
     }catch{this.warnings.add(item.name+' / '+name+'：示例格式无效，已跳过。');}
   }
 

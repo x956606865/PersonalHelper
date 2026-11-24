@@ -1,5 +1,6 @@
-import {ExampleControls} from './http-examples';
-import {applyExample,exampleValues} from '../../contracts/http-examples';
+import {archiveValues,credentialVariables} from '../../contracts/http-archive-values';
+import {ExampleControls,ExampleNameDialog} from './http-examples';
+import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
 import type {RequestExample} from '../../contracts/http-client';
 import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
@@ -44,6 +45,7 @@ type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
   socketPhase?:SocketPhase;socketTarget?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
+  exampleRequest?:ReturnType<typeof sentExampleRequest>;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
@@ -70,7 +72,7 @@ function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,t
   </div>;
 }
 
-function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
+function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>void;item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
   const response=result && 'status' in result?result:undefined;
   const hops=result && 'hops' in result?result.hops:undefined;
@@ -79,7 +81,8 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
   if(response)views.push('响应头');
   if(sent)views.push('实际请求');
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
-        {response && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}<strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
+        {response && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}<strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span>
+          {response.exampleResponse && item.exampleRequest && <button className="btn btn-secondary btn-sm" onClick={onSaveExample}><Icon name="book" size={14}/>保存为示例</button>}</div>}</header>
         {!!hops?.length && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
           {hops.map((hop,index)=><li key={index}><b>{hop.status}</b><span>{hop.method}</span><code>{hop.url}</code></li>)}
         </ol></div>}
@@ -220,7 +223,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     updateHeaders(rows);
   }
   const [loadError,setLoadError]=useState('');
-  const [modal,setModal]=useState<'import'|'save'|'saveAs'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
+  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [saving,setSaving]=useState(false);
   const busy=saving || !!transfer;
   useEffect(()=>client.onReceiving(({sendId,events})=>setTabs(items=>items.map(item=>{
@@ -326,8 +329,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function chooseExample(example?:RequestExample){
     if(!selectedHttp)return;
     const values=example??exampleValues(selectedHttp.request);
-    update({draft:applyExample(draft,values,currentExample,selectedHttp.request.headers),exampleId:example?.id,
-      paused:{...paused,query:example?example.pausedQuery??[]:selectedHttp.paused?.query??[]},
+    const base=currentExample?.source?selectedHttp.request:draft;
+    update({draft:applyExample(base,values,currentExample,selectedHttp.request.headers),exampleId:example?.id,
+      auth:example?.source?example.source.auth:currentExample?.source?selectedHttp.auth:active.auth,
+      paused:{headers:example?.source?[]:currentExample?.source?selectedHttp.paused?.headers??[]:paused.headers,query:example?example.pausedQuery??[]:selectedHttp.paused?.query??[]},
       tab:values.body || values.multipart || values.binary?'请求体':'查询参数'});
   }
   function captureExample(request:HttpRequest,name:string,previous?:RequestExample):RequestExample{
@@ -339,6 +344,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const example=captureExample(checked(),name);
     const entry={...selectedHttp,examples:[...selectedHttp.examples??[],example]};
     await client.save(entry);rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
+  }
+  async function saveResponseExample(name:string,requestName?:string){
+    const captured=active.exampleRequest;
+    if(!captured || !result || !('exampleResponse' in result) || !result.exampleResponse)throw new Error('未找到这次响应。');
+    const example:RequestExample={...captured,id:crypto.randomUUID(),name,response:result.exampleResponse};
+    const entry=selectedHttp??{id,name:requestName || name,auth:captured.source.auth,
+      request:applyExample(emptyRequest(),example)};
+    const saved={...entry,examples:[...selectedHttp?.examples??[],example]};
+    await client.save(saved);rememberEntry(saved);toast('success','已保存示例「'+name+'」');
   }
   async function save(){
     if(!value.trim()){setFeedback('请填写请求名称。');return;}
@@ -354,11 +368,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         let request=checked(),examples=selectedHttp?.examples;
         if(currentExample && selectedHttp){
           const example=captureExample(request,currentExample.name,currentExample);
+          if(currentExample.source){
+            Object.assign(example,sentExampleRequest(request,policy,archiveValues(credentialVariables(environment?[environment]:[],[policy]))));
+          }
           examples=examples?.map(item=>item.id===example.id?example:item);
-          request=applyExample(request,exampleValues(selectedHttp.request),example,selectedHttp.request.headers);
+          request=currentExample.source?selectedHttp.request:applyExample(request,exampleValues(selectedHttp.request),example,selectedHttp.request.headers);
           savedPaused.query=selectedHttp.paused?.query??[];
+          if(currentExample.source)savedPaused.headers=selectedHttp.paused?.headers??[];
         }
-        entry={...metadata,auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
@@ -387,7 +405,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(resolved.pathError)throw new Error(resolved.pathError);
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
       const files=uploadFiles();
-      const reply=await client.send(resolved.request,{sendId,download,auth:policy,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
+      const credentials=credentialVariables(environment?[environment]:[],[policy]);
+      const bindings: [string,number][]=credentials.flatMap(({key,value})=>{
+        const index=resolved.secrets.indexOf(value);return index<0?[]:[[key,index]];
+      });
+      const reply=await client.send(resolved.request,{sendId,download,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
@@ -398,7 +420,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         const header=resolved.request.headers.find(([key])=>key.toLowerCase()==='authorization');
         if(header)displayedSecrets.push(header[1].slice('Basic '.length));
       }
-      update({responseTab:!reply.body && !reply.download && !reply.headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';',1)[0]?.trim().toLowerCase()==='text/event-stream')?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
+      // Pair the reply with the values this send closed over. Keep the portable endpoint
+      // and auth policy, while freezing resolved business parameters and the request body.
+      const {base,fragment}=queryParts(draft.url);
+      const {query}=queryParts(resolved.request.url);
+      const headers=policy?applyAuth(resolved.request,{kind:'none'},policy.kind==='apiKey'?[...managedHeaders,policy.header]:managedHeaders).headers:resolved.request.headers;
+      const exampleRequest=reply.exampleResponse?sentExampleRequest({...resolved.request,headers,
+        url:base+(query?'?'+query:'')+fragment,pathParams:[...resolved.pathFields]},policy,archiveValues(credentials)):undefined;
+      update({exampleRequest,responseTab:!reply.body && !reply.download && !reply.headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';',1)[0]?.trim().toLowerCase()==='text/event-stream')?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
     }
     catch(e){update({error:maskHttpText(errorText(e),resolved.secrets)});}finally{update({transfer:undefined});}
   }
@@ -534,7 +563,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         </div>
       </section>}
       {tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
-        <ResponseCard item={item} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
+        <ResponseCard item={item} onSaveExample={()=>setModal('responseExample')} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
       </Activity>)}
       </div>
     </div></div>
@@ -547,6 +576,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
+    {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}
+      save={saveResponseExample} close={()=>setModal(undefined)}/>}
     {modal==='import' && <HttpImportDialog folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
       saved={rememberEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
     {(modal==='save' || modal==='saveAs') && <Dialog title={modal==='saveAs'?'另存为新请求':'保存请求'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>

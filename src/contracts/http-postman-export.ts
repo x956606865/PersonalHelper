@@ -1,7 +1,7 @@
-import {visit} from 'jsonc-parser/lib/esm/main';
+import {archiveValues,credentialVariables} from './http-archive-values';
 import type {HttpAuth} from './http-auth';
 import type {HttpFolder,HttpRequest,PausedRows,SavedRequest} from './http-client';
-import {encodeHttpPairs,queryParts,sensitiveKey,type HttpEnvironment} from './http-environment';
+import {encodeHttpPairs,queryParts,type HttpEnvironment} from './http-environment';
 import {applyExample} from './http-examples';
 
 type Pair=[string,string];
@@ -19,43 +19,7 @@ function postmanAuth(auth?:HttpAuth){
   }
 }
 
-// Templates are never resolved. An archived payload can already contain an environment credential.
-function exportValues(environments:HttpEnvironment[],policies:(HttpAuth|undefined)[]){
-  const credentialNames=new Set(policies.flatMap(auth=>auth?.kind==='basic'?[auth.passwordVariable]:
-    auth?.kind==='apiKey' || auth?.kind==='bearer'?[auth.variable]:[]));
-  const secrets=new Map<string,string>();
-  for(const env of environments)for(const variable of env.variables){
-    if(variable.value && (variable.secret || sensitiveKey(variable.key) || credentialNames.has(variable.key)))secrets.set(variable.value,ref(variable.key));
-  }
-  const escape=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const literals=[...secrets.keys()].sort((a,b)=>b.length-a.length);
-  const matcher=literals.length?new RegExp('\\{\\{\\s*\\w+\\s*\\}\\}|'+literals.map(value=>value.length>=8?escape(value):'(?<![\\p{L}\\p{N}_])'+escape(value)+'(?![\\p{L}\\p{N}_])').join('|'),'gu'):undefined;
-  function text(value:string){return matcher?value.replace(matcher,match=>secrets.get(match)??match):value;}
-  function field(key:string,value:string){
-    if(!value)return value;
-    const auth=/^(?:proxy-)?authorization$/i.test(key);
-    if(!auth && !sensitiveKey(key) && !/^(?:set-)?cookie$/i.test(key))return text(value);
-    const scheme=auth?value.match(/^(Bearer|Basic)\s+/i)?.[0]??'':'';
-    const secret=value.slice(scheme.length);
-    if(/^\{\{\s*\w+\s*\}\}$/.test(secret))return value;
-    const variable=/^bearer/i.test(scheme)?'token':key.replace(/\W/g,'_').replace(/^(?=\d)/,'_');
-    return scheme+(secrets.get(secret)??ref(variable));
-  }
-  function body(source:string){
-    if(!/^\s*[[{]/.test(source))return text(source);
-    const pieces:string[]=[];
-    let start=0,invalid=false;
-    visit(source,{onError:()=>{invalid=true;},onLiteralValue:(value,offset,length,_line,_column,path)=>{
-      if(typeof value!=='string')return;
-      const key=path().at(-1);
-      const safe=typeof key==='string'?field(key,value):text(value);
-      if(safe!==value){pieces.push(source.slice(start,offset),JSON.stringify(safe));start=offset+length;}
-    }});
-    return invalid?text(source):pieces.join('')+source.slice(start);
-  }
-  return {text,field,body};
-}
-type Values=ReturnType<typeof exportValues>;
+type Values=ReturnType<typeof archiveValues>;
 function rows(pairs:Pair[],values:Values,paused:PausedRows['query']=[]):Row[]{
   const result:Row[]=pairs.map(([key,value])=>({key,value:values.field(key,value)}));
   for(const {index,pair:[key,value]} of paused)result.splice(index,0,{key,value:values.field(key,value),disabled:true});
@@ -89,7 +53,7 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
   const byId=new Map(folders.map(f=>[f.id,f]));
   const folder=byId.get(id);
   if(!folder)throw new Error('找不到要导出的文件夹。');
-  const values=exportValues(environments,[...folders.map(f=>f.auth),...entries.map(e=>e.auth)]);
+  const values=archiveValues(credentialVariables(environments,[...folders.map(f=>f.auth),...entries.map(e=>e.auth)]));
   let skipped=0,count=0;
   function branch(folder:HttpFolder):Item{
     const item=folders.filter(f=>f.parentId===folder.id).sort((a,b)=>a.name.localeCompare(b.name)).map(branch);
@@ -99,7 +63,7 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
       const request=serializeRequest(entry.request,entry.auth,entry.paused,values);
       const response=(entry.examples??[]).map(example=>{
         const draft=applyExample(entry.request,example);
-        const originalRequest=serializeRequest(draft,entry.auth,{query:example.pausedQuery??[],headers:entry.paused?.headers??[]},values);
+        const originalRequest=serializeRequest(draft,example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values);
         const sample=example.response;
         return {name:example.name,originalRequest,code:sample?.status,status:sample?.statusText,
           header:sample?rows(sample.headers,values):undefined,body:sample?values.body(sample.body):undefined};

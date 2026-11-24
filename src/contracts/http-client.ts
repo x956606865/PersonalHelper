@@ -47,6 +47,7 @@ export const requestExample=z.object({
   id:z.uuid(),name:z.string().trim().min(1).max(120),query:z.string(),pausedQuery:pausedRows.shape.query.optional(),
   pathParams:fields.shape.pathParams,body:fields.shape.body,contentType:z.string().optional(),
   multipart:fields.shape.multipart,binary:fields.shape.binary,headerOverrides:fields.shape.headers.optional(),
+  source:z.object({method:fields.shape.method,url:fields.shape.url,headers:fields.shape.headers,auth:httpAuth.optional()}).optional(),
   response:z.object({status:z.number().int().optional(),statusText:z.string().optional(),headers:z.array(z.tuple([z.string(),z.string()])),body:z.string()}).optional(),
 });
 export type RequestExample=z.infer<typeof requestExample>;
@@ -74,7 +75,7 @@ export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpStreamEvent {receivedAt:number;name:string;data:string}
 export interface HttpReceiving {sendId:string;events?:HttpStreamEvent[]}
 export interface HttpHop {method:HttpMethod;url:string;status:number}
-export interface HttpResponse {sentRequest?:SentRequest;hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
+export interface HttpResponse {exampleResponse?:RequestExample['response'];sentRequest?:SentRequest;hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export type HttpSendResult=HttpResponse | {canceled:true;sentRequest?:SentRequest;historyWarning?:string} | {error:string;hops:HttpHop[];sentRequest?:SentRequest;historyWarning?:string};
 export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
 export type HttpCookieKey=z.infer<typeof cookieKey>;

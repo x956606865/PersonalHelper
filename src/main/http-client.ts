@@ -1,3 +1,4 @@
+import {archiveValues} from '../contracts/http-archive-values';
 import {eventStreamParser} from './http-event-stream';
 import {randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
@@ -160,7 +161,7 @@ async function readResponse(response:Response,signal:AbortSignal,onReceiving:(ev
   return {...summary,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
 }
 
-function redactor(request:HttpRequest,variables:string[]){
+function sensitiveLiterals(request:HttpRequest,variables:string[]){
   const secrets=new Set(variables);
   for(const [key,value] of request.headers){
     if(/^(?:proxy-)?authorization$/i.test(key))secrets.add(value.replace(/^\S+\s+/, ''));
@@ -180,7 +181,10 @@ function redactor(request:HttpRequest,variables:string[]){
     forms.add(value);forms.add(JSON.stringify(value).slice(1,-1));
     forms.add(encodeURIComponent(Buffer.from(value).toString('utf8')));
   }
-  const values=[...forms];
+  return [...forms];
+}
+function redactor(request:HttpRequest,variables:string[]){
+  const values=sensitiveLiterals(request,variables);
   return (text:string)=>maskHttpText(text,values)
     // Also mask tokens issued by the server, which may not appear in the request.
     .replace(/("(?:[\w-]*token|password|client_secret|api[_-]?key)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,'$1"••••"')
@@ -229,6 +233,12 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   }
   response.sentRequest=snapshotRequest();
   const {headers,download,hops:_hops,...snapshot}=response;
+  if(context.exampleBindings && !download && !response.truncated){
+    const variables=context.exampleBindings.flatMap(([key,index])=>context.secrets[index]?[{key,value:context.secrets[index]!}]:[]);
+    const safe=archiveValues(variables,sensitiveLiterals(request,[...secrets]));
+    response.exampleResponse={status:response.status,statusText:safe.text(response.statusText),
+      headers:headers.map(([key,value])=>[key,safe.field(key,value)]),body:safe.body(response.body)};
+  }
   response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
   const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(download?`已保存 ${download.name}（${download.bytes} 字节）`:snapshot.body)};
   try{history.add({...record,...archived});}

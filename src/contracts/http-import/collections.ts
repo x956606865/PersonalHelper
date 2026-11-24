@@ -1,5 +1,5 @@
 import {httpAuth,type HttpAuth} from '../http-auth';
-import type {HttpRequest} from '../http-client';
+import type {HttpRequest,RequestExample} from '../http-client';
 import {allowsHttpBody} from '../http-method';
 import {queryParts} from '../http-environment';
 import {active,appendQuery,draft,ImportPreview,literal,obj,pairs,pausedQueryRows,rows,setForm,setHeader,str,type Fields} from './common';
@@ -76,21 +76,25 @@ export function readPostman(doc:Fields){
         const hasResponse=['code','status','header','body'].some(key=>row[key]!=null);
         const response=hasResponse?{status:typeof row.code==='number'?row.code:undefined,statusText:str(row.status),
           headers:pairs(row.header),body:str(row.body)}:undefined;
-        preview.addExample(candidate,str(row.name),()=>{
+        let source:RequestExample['source'];
+        const example=preview.addExample(candidate,str(row.name),()=>{
           const original=row.originalRequest?postmanRequest(row.originalRequest,inherited,preview):candidate.request;
-          if(original.method!==candidate.request.method)throw new Error('示例方法与接口不同');
-          const segments=(url:string)=>queryParts(url).base.replace(/^(?:https?:\/\/[^/]+|\{\{[^}]+\}\})/i,'').split('/');
-          const path=segments(candidate.request.url),actual=segments(original.url);
+          const endpoint=queryParts(candidate.request.url),actual=queryParts(original.url);
+          const path=endpoint.base.split('/'),segments=actual.base.split('/');
           const values=new Map(original.pathParams);
-          if(path.length!==actual.length)throw new Error('示例路径与接口不同');
-          path.forEach((segment,i)=>{
-            if(segment===actual[i])return;
+          const sameRoute=original.method===candidate.request.method && path.length===segments.length && path.every((segment,i)=>{
+            if(segment===segments[i])return true;
             const key=/^\{([\w.-]+)\}$/.exec(segment)?.[1];
-            if(!key)throw new Error('示例路径与接口不同');
-            values.set(key,decodeURIComponent(actual[i]!));
+            if(!key)return false;
+            values.set(key,decodeURIComponent(segments[i]!));return true;
           });
-          return {...original,pathParams:[...values]};
+          if(row.originalRequest && (!sameRoute || obj(row.originalRequest).auth)){
+            const auth=postmanAuth(obj(obj(row.originalRequest).auth??data.auth??inherited));
+            source={method:original.method,url:(sameRoute?endpoint.base:actual.base)+actual.fragment,headers:original.headers,auth};
+          }
+          return sameRoute?{...original,pathParams:[...values]}:original;
         },response,pausedQueryRows(obj(obj(row.originalRequest??item.request).url).query));
+        if(example && source)example.source=source;
       }
     }
   }
