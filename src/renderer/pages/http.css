@@ -227,3 +227,12 @@ textarea.http-json-body-input {position:relative;display:block;background:transp
 .http-json-body-input::selection {background:color-mix(in srgb,var(--primary) 25%,transparent);color:transparent}
 .http-json-body-editor[data-composing] .http-json-body-highlight {visibility:hidden}
 .http-json-body-editor[data-composing] textarea {color:var(--foreground)}
+
+.http-pair-actions {display:flex;align-items:center;gap:8px}
+textarea.http-paste-input {min-height:94px;display:block}
+.http-paste-preview {max-height:32vh;overflow:auto;border:1px solid var(--border);border-radius:8px}
+.http-paste-preview table {width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;text-align:left;font:13px/1.5 var(--font-mono)}
+.http-paste-preview th,.http-paste-preview td {padding:7px 12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.http-paste-preview th {position:sticky;top:0;background:var(--muted);font:500 12px var(--font-sans,sans-serif);color:var(--muted-foreground)}
+.http-paste-preview th:first-child {width:40%}
+.http-paste-preview td {border-top:1px solid var(--border);user-select:text}

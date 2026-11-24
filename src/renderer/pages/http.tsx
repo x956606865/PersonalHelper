@@ -22,6 +22,7 @@ import {Dialog,Notice,useToast} from '../components/ui';
 import {api} from '../lib/bridge';
 import './http.css';
 
+import {BulkPaste} from './http-bulk-paste';
 import {JsonRequestBody} from './http-json-request';
 import {MultipartEditor,type DraftPart} from './http-multipart';
 import {multipartType} from '../../contracts/http-multipart';
@@ -56,7 +57,9 @@ function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,t
         onChange={e=>edit(i,[key,e.target.value])}/>
       <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(rows.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
     </div>)}
-    <button className="btn btn-secondary btn-sm" onClick={()=>update([...rows,{pair:['',''],enabled:true}])}><Icon name="plus" size={14}/>添加{label}</button>
+    <footer className="http-pair-actions"><button className="btn btn-secondary btn-sm" onClick={()=>update([...rows,{pair:['',''],enabled:true}])}><Icon name="plus" size={14}/>添加{label}</button>
+      {toggles && <BulkPaste key={label} kind={label==='参数'?'查询参数':'请求头'} append={more=>update([...rows,...more])}/>}
+    </footer>
   </div>;
 }
 
