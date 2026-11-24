@@ -22,6 +22,7 @@ import {Dialog,Notice,useToast} from '../components/ui';
 import {api} from '../lib/bridge';
 import './http.css';
 
+import {JsonRequestBody} from './http-json-request';
 import {MultipartEditor,type DraftPart} from './http-multipart';
 import {multipartType} from '../../contracts/http-multipart';
 
@@ -339,6 +340,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
 
   const incompleteRequest=refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm || (!!binary && !binary.file);
   const sendDisabled=saving || incompleteRequest;
+  const jsonBody=contentType==='application/json' || contentType.endsWith('+json');
+  const bodySelector=<label className="http-body-type">正文格式<select className="input" value={contentType} onChange={e=>changeType(e.target.value)}>
+      {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}
+    </select></label>;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onInput={e=>rememberFocus(e.target)} onSelect={e=>rememberFocus(e.target)} onFocusCapture={e=>{lastFocus.current=e.target;rememberFocus(e.target);}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
@@ -403,10 +409,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
             <label className="http-redirect-option"><input type="checkbox" checked={!!draft.followRedirects}
               onChange={e=>setDraft({...draft,followRedirects:e.target.checked})}/>跟随重定向</label></div>
-          {tab==='请求体' && <><label className="http-body-type">正文格式<select className="input" value={contentType} onChange={e=>changeType(e.target.value)}>
-            {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-            {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}
-          </select></label>
+          {tab==='请求体' && (jsonBody?<JsonRequestBody value={draft.body} change={body=>setDraft({...draft,body})}>{bodySelector}</JsonRequestBody>:<>{bodySelector}
           {binary?<div className="http-binary-editor">
             <div className="http-file-field"><label className="btn btn-secondary btn-sm">{binary.file?'更换文件':'选择文件'}
               <input type="file" aria-label="选择请求体文件" onChange={e=>{
@@ -416,7 +419,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             <label className="http-binary-type">Content-Type<input className="input" value={typeHeader} spellCheck={false}
               placeholder={binary.file?.type || 'application/octet-stream'} onChange={e=>setBinaryType(e.target.value)}/></label>
           </div>:draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
-            <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>}
+            <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>)}
           {tab==='鉴权' && <><AuthFields auth={active.auth} change={auth=>update({auth})} variables={variableNames} inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>
             {!validAuth && <p className="http-missing">请填写有效的环境变量名和请求头名称。</p>}</>}
           {tab==='请求头' && pairsEditor(pairRows(draft.headers,paused.headers),updateHeaders,'请求头',true)}

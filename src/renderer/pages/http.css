@@ -204,3 +204,26 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-binary-editor small,.http-sent-file span {color:var(--muted-foreground);font-size:12px;white-space:nowrap}
 .http-sent-file {display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
 .http-sent-file strong {overflow-wrap:anywhere;font-size:13px}
+.http-json-body-toolbar,.http-json-body-issue {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.http-json-body-toolbar {justify-content:space-between;margin-bottom:10px}
+.http-json-body-toolbar .http-body-type {margin:0}
+.http-json-body-issue {margin-top:6px;color:var(--destructive);font-size:13px}
+.http-json-body-issue button {padding:3px 1px;border:0;background:transparent;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+textarea.http-json-body-input {height:auto}
+.http-json-body-editor {position:relative}
+.http-json-body-editor>.http-code {
+  padding:10px 12px;white-space:pre-wrap;overflow-wrap:break-word;scrollbar-gutter:stable;
+  font:13px/1.6 var(--font-mono);font-variant-ligatures:none;tab-size:4;
+}
+.http-json-body-highlight {
+  position:absolute;inset:0;overflow:hidden;border:1px solid transparent;border-radius:var(--radius-lg);
+  pointer-events:none;user-select:none;
+}
+.http-json-body-highlight::after {content:'\200b'}
+.http-json-number {color:light-dark(#185d91,#94c8f5)}
+.http-json-literal {color:light-dark(#8a481b,#f5b17c)}
+.http-json-variable {color:light-dark(#9a285a,#ffabd0)}
+textarea.http-json-body-input {position:relative;display:block;background:transparent;color:transparent;caret-color:var(--foreground)}
+.http-json-body-input::selection {background:color-mix(in srgb,var(--primary) 25%,transparent);color:transparent}
+.http-json-body-editor[data-composing] .http-json-body-highlight {visibility:hidden}
+.http-json-body-editor[data-composing] textarea {color:var(--foreground)}
