@@ -7,6 +7,9 @@ export function fieldKey(p:DatabaseProfile,schema:string,table:string){
   return 'reipanel.database.fields.'+JSON.stringify([p.id,p.host,p.port,p.database,p.user,p.tls,p.ssh && sshEndpoint(p.ssh),schema,table]);
 }
 export type FieldMode='auto'|'text'|'json'|'boolean';
+export function readFieldModes(key:string):Record<string,FieldMode>{
+  try{return JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};}catch{return {};}
+}
 // Keep the original number and string tokens, including high-precision PostgreSQL numerics.
 function formatJson(raw:string){
   JSON.parse(raw);

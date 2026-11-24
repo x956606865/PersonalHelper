@@ -29,14 +29,19 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('cachedSchemas'),id:z.uuid()}),
   z.object({kind:z.literal('schema'),session:z.uuid(),schema:text,known:z.string().optional(),force:z.boolean().optional()}),
   z.object({kind:z.literal('activity'),session:z.uuid()}),
+  z.object({kind:z.literal('record'),session:z.uuid(),schema:text,table:text,
+    keys:z.array(z.object({column:text,value:filterValue})).min(1).max(32)}),
   z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
 export const dbPageSize=50;
 export interface DbColumn {name:string;type:string;nullable:boolean;primary:boolean}
+const foreignKey=z.object({name:z.string(),schema:z.string(),table:z.string(),
+  columns:z.array(z.object({source:z.string(),target:z.string()})).min(1)});
+export type ForeignKey=z.infer<typeof foreignKey>;
 export const schemaSnapshot=z.object({
   schema:z.string(),version:z.string(),updated:z.number(),
-  tables:z.array(z.object({name:z.string(),ddl:z.string(),indexes:z.array(z.string()),
+  tables:z.array(z.object({name:z.string(),ddl:z.string(),indexes:z.array(z.string()),foreignKeys:z.array(foreignKey).default([]),
     columns:z.array(z.object({name:z.string(),type:z.string(),nullable:z.boolean(),primary:z.boolean()}))})),
 });
 export type SchemaSnapshot=z.infer<typeof schemaSnapshot>;

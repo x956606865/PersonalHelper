@@ -8,7 +8,8 @@ import {savedHosts} from './terminal-ssh-hosts';
 import {StatementStatsPanel} from './database-statement-stats';
 import {ActivityPanel} from './database-activity';
 import {SqlEditor} from './database-sql';
-import {Definitions,OfflineDefinitions,fieldKey,fieldValue,type FieldMode} from './database-definitions';
+import {Definitions,OfflineDefinitions,fieldKey,fieldValue,readFieldModes,type FieldMode} from './database-definitions';
+import {RelatedRecord,type RecordRequest} from './database-related-record';
 import './database.css';
 
 const db=api.database;
@@ -59,9 +60,11 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
 const filterLabels={equals:'等于',contains:'包含',isNull:'为空'};
 interface TableQuery {page:number;filter?:TableFilter;sort?:TableSort}
 
-function TableBrowser({session,schema,definition,settingsKey}:{session:string;schema:string;definition:TableDefinition;settingsKey:string}) {
+function TableBrowser({session,schema,definition,profile}:{session:string;schema:string;definition:TableDefinition;profile:DatabaseProfile}) {
   const name=definition.name;
-  const [modes,setModes]=useState<Record<string,FieldMode>>(()=>{try{return JSON.parse(localStorage.getItem(settingsKey) ?? '{}') ?? {};}catch{return {};}});
+  const settingsKey=fieldKey(profile,schema,name);
+  const [modes,setModes]=useState(()=>readFieldModes(settingsKey));
+  const [related,setRelated]=useState<RecordRequest>();
   function changeMode(column:string,mode:FieldMode){
     const next={...modes,[column]:mode};localStorage.setItem(settingsKey,JSON.stringify(next));setModes(next);
   }
@@ -79,6 +82,9 @@ function TableBrowser({session,schema,definition,settingsKey}:{session:string;sc
     },e=>{if(live)setError(message(e));});
     return ()=>{live=false;};
   },[session,schema,name,definition,query,tab]);
+  const links=columns.map(c=>definition.foreignKeys.filter(fk=>fk.columns.some(k=>k.source===c.name)).map(fk=>({
+    fk,parts:fk.columns.map(k=>({index:columns.findIndex(col=>col.name===k.source),target:k.target})),
+  })));
   function editFilter(){
     setColumn(filter?.column ?? columns[0]?.name ?? '');
     setOp(filter?.op ?? 'equals');setValue(filter && filter.op!=='isNull'?filter.value:'');setEditing(true);
@@ -118,12 +124,27 @@ function TableBrowser({session,schema,definition,settingsKey}:{session:string;sc
         const active=sort?.column===c.name;
         return <th scope="col" key={c.name} aria-sort={active?(sort.direction==='asc'?'ascending':'descending'):'none'}>
           <button onClick={()=>sortBy(c.name)} aria-label={'按 '+c.name+' 排序'}>{c.name}<span aria-hidden="true">{active?(sort.direction==='asc'?'↑':'↓'):'↕'}</span></button></th>;
-      })}</tr></thead><tbody>{data?.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} title={v??'NULL'}>{fieldValue(v,data.columns[j]!.type,modes[data.columns[j]!.name])}</td>)}</tr>)}</tbody></table>
+      })}</tr></thead><tbody>{data?.rows.map((row,i)=><tr key={i}>{row.map((v,j)=>{
+        const column=data.columns[j]!;
+        const display=fieldValue(v,column.type,modes[column.name]);
+        return <td key={j} title={v??'NULL'}>{display}{links[j]?.map(({fk,parts})=>{
+          const keys:RecordRequest['keys']=[];
+          for(const part of parts){
+            const value=row[part.index];
+            if(value==null || value.length>4096)return null;
+            keys.push({column:part.target,value});
+          }
+          const label='查看关联记录 '+fk.schema+'.'+fk.table+' ('+keys.map(k=>k.column).join(', ')+')';
+          return <button key={fk.name} className="db-related-link" type="button" title={label} aria-label={label}
+            onClick={()=>setRelated({kind:'record',session,schema:fk.schema,table:fk.table,keys})}><Icon name="link" size={14}/></button>;
+        })}</td>;
+      })}</tr>)}</tbody></table>
         {error ? <Notice tone="error">{error}</Notice> : !data ? <p role="status">正在读取…</p> :
           !data.rows.length && <p>{filter?'没有符合条件的记录。':'本页没有数据。'}</p>}</div>
       <footer><span>{data && (data.rows.length?'第 '+(page*dbPageSize+1)+'–'+(page*dbPageSize+data.rows.length)+' 行':'0 行')}</span>
         <button className="btn btn-secondary btn-sm" disabled={!page || !data} onClick={()=>setQuery({...query,page:page-1})}>上一页</button>
         <button className="btn btn-secondary btn-sm" disabled={!data?.more} onClick={()=>setQuery({...query,page:page+1})}>下一页</button></footer></>}
+    {related && <RelatedRecord profile={profile} request={related} source={name} close={()=>setRelated(undefined)}/>}
   </section>;
 }
 
@@ -191,7 +212,7 @@ function ConnectionBrowser({profile,edit,view,setView}:{profile:DatabaseProfile;
         <div className="db-table-list-head"><h3>表</h3><button aria-label="刷新 Schema 结构" title="刷新 Schema 结构" onClick={()=>{manualRefresh.current=true;setReload(n=>n+1);}}><Icon name="refresh" size={14}/></button></div>
         {current?.tables.map(t=><button key={t.name} aria-pressed={t.name===table}
           onClick={()=>setTable(t.name)}><Icon name="grid" size={14}/>{t.name}</button>)}</aside>
-      {schemaError?<Notice tone="error">{schemaError}</Notice>:definition?<TableBrowser key={JSON.stringify([session,schema,table])} session={session} schema={schema} definition={definition} settingsKey={fieldKey(profile,schema,table)}/>:<p>{current || !schema?'当前 Schema 没有可读表。':'正在读取结构…'}</p>}</div>}</>}
+      {schemaError?<Notice tone="error">{schemaError}</Notice>:definition?<TableBrowser key={JSON.stringify([session,schema,table])} session={session} schema={schema} definition={definition} profile={profile}/>:<p>{current || !schema?'当前 Schema 没有可读表。':'正在读取结构…'}</p>}</div>}</>}
   </section>;
 }
 

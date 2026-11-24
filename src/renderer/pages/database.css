@@ -124,3 +124,10 @@
 .db-completion [role=option][aria-selected=true],.db-completion [role=option]:hover {background:var(--accent);color:var(--accent-foreground)}
 .db-completion code {overflow:hidden;text-overflow:ellipsis;font:13px var(--font-mono)}
 .db-completion [role=option] span {font-size:12px;color:var(--muted-foreground)}
+.db-related-link {display:inline-flex;align-items:center;justify-content:center;width:22px;height:20px;margin-inline-start:4px;padding:0;vertical-align:middle;border:0;border-radius:4px;background:transparent;color:var(--primary);cursor:pointer;user-select:none}
+.db-related-link:hover,.db-related-link:focus-visible {background:var(--accent)}
+.db-record-fields {margin:0;border-block:1px solid var(--border);overflow:auto;max-height:50vh;user-select:text}
+.db-record-fields>div {display:grid;grid-template-columns:minmax(100px,32%) 1fr;gap:14px;padding:9px 4px;font:13px/1.6 var(--font-mono)}
+.db-record-fields>div+div {border-top:1px solid var(--border)}
+.db-record-fields dt {color:var(--muted-foreground);overflow-wrap:anywhere}
+.db-record-fields dd {margin:0;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}

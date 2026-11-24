@@ -158,6 +158,15 @@ export class DatabaseHost {
       // JSON and XML have a text representation but no native ordering/equality operators.
       return {ref,comparable:/^(json|xml)(\[\])?$/.test(column.type) ? ref+'::text' : ref};
     }
+    const names=columns.map(c=>'left(r.'+escapeIdentifier(c.name)+'::text,4097)');
+    const table=escapeIdentifier(req.schema)+'.'+escapeIdentifier(req.table);
+    if(req.kind==='record'){
+      const predicate=req.keys.map((key,i)=>columnRef(key.column).ref+' = $'+(i+1)).join(' and ');
+      const {rows}=await s.client.query<(string|null)[]>({rowMode:'array',text:'select '+names.join(',')+
+        ' from '+table+' as r where '+predicate+' limit 2',values:req.keys.map(key=>key.value)});
+      if(rows.length>1)throw new Error('关联条件匹配多条记录，请刷新表结构。');
+      return {kind:'data',columns,rows,more:false};
+    }
     const values:(string|number)[]=[dbPageSize+1,req.page*dbPageSize];
     let where='';
     if(req.filter){
@@ -171,8 +180,6 @@ export class DatabaseHost {
     const order=columns.filter(c=>c.primary).map(c=>'r.'+escapeIdentifier(c.name));
     if(!order.length)order.push('r.tableoid','r.ctid');
     if(req.sort)order.unshift(columnRef(req.sort.column).comparable+' '+req.sort.direction+' nulls last');
-    const names=columns.map(c=>'left(r.'+escapeIdentifier(c.name)+'::text,4097)');
-    const table=escapeIdentifier(req.schema)+'.'+escapeIdentifier(req.table);
     const data=await s.client.query<(string|null)[]>({rowMode:'array',text:'select '+names.join(',')+
       ' from '+table+' as r'+where+' order by '+order.join(',')+' limit $1 offset $2',values});
     return {kind:'data',columns:columns,rows:data.rows.slice(0,dbPageSize),more:data.rows.length>dbPageSize};

@@ -11,17 +11,29 @@ const relations=`select c.* from pg_class c join pg_namespace n on n.oid=c.relna
   and c.relkind in ('r','p') and has_table_privilege(c.oid,'SELECT')`;
 
 // Fingerprint catalog rows, without deparsing definitions or reading table data on each poll.
+const foreignKeyColumns=`select c.oid,c.conname,c.conrelid,n.nspname,ref.relname,k.pos,
+    src.attname as source,dst.attname as target
+  from rel join pg_constraint c on c.conrelid=rel.oid and c.contype='f'
+  join pg_class ref on ref.oid=c.confrelid join pg_namespace n on n.oid=ref.relnamespace
+  cross join lateral unnest(c.conkey,c.confkey) with ordinality as k(srcnum,dstnum,pos)
+  join pg_attribute src on src.attrelid=c.conrelid and src.attnum=k.srcnum
+  join pg_attribute dst on dst.attrelid=c.confrelid and dst.attnum=k.dstnum
+  where has_schema_privilege(n.oid,'USAGE') and has_table_privilege(ref.oid,'SELECT')`;
 const revision=`with rel as (${relations}), entries as (
   select 'r' k,oid id,0 sub,relname::text v from rel
   union all select 'a',a.attrelid,a.attnum,a.xmin::text||':'||t.xmin::text from pg_attribute a
     join rel on rel.oid=a.attrelid join pg_type t on t.oid=a.atttypid where a.attnum>0 and not a.attisdropped
   union all select 'd',d.oid,0,d.xmin::text from pg_attrdef d join rel on rel.oid=d.adrelid
   union all select 'c',c.oid,0,c.xmin::text from pg_constraint c join rel on rel.oid=c.conrelid
+  union all select 'f',fk.oid,fk.pos,row(fk.nspname,fk.relname,fk.target)::text from (${foreignKeyColumns}) fk
   union all select 'i',i.indexrelid,0,i.xmin::text||':'||ic.relname from pg_index i
     join rel on rel.oid=i.indrelid join pg_class ic on ic.oid=i.indexrelid
-) select md5(coalesce(string_agg(row(k,id,sub,v)::text,',' order by k,id,sub),'')) as version from entries`;
+) select 'fk1:'||md5(coalesce(string_agg(row(k,id,sub,v)::text,',' order by k,id,sub),'')) as version from entries`;
 
-const definitions=`with rel as (${relations})
+const definitions=`with rel as (${relations}), fk as (${foreignKeyColumns}), links as (
+  select conrelid,conname,nspname,relname,json_agg(json_build_object('source',source,'target',target) order by pos) as columns
+  from fk group by conrelid,conname,nspname,relname
+)
 select r.relname as name,pg_get_partkeydef(r.oid) as partition,
   coalesce((select json_agg(json_build_object('name',a.attname,'type',format_type(a.atttypid,a.atttypmod),
     'nullable',not a.attnotnull,'primary',exists(select from pg_index i where i.indrelid=r.oid and i.indisprimary
@@ -35,6 +47,8 @@ select r.relname as name,pg_get_partkeydef(r.oid) as partition,
       case when a.attnotnull then ' NOT NULL' end)) order by a.attnum)
     from pg_attribute a left join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
     where a.attrelid=r.oid and a.attnum>0 and not a.attisdropped),'[]') as columns,
+  coalesce((select json_agg(json_build_object('name',conname,'schema',nspname,'table',relname,'columns',columns) order by conname)
+    from links where conrelid=r.oid),'[]') as "foreignKeys",
   array(select 'CONSTRAINT '||quote_ident(c.conname)||' '||pg_get_constraintdef(c.oid)
     from pg_constraint c where c.conrelid=r.oid and c.contype in ('p','u','f','c','x') order by c.conname) as constraints,
   array(select pg_get_indexdef(i.indexrelid)||';' from pg_index i where i.indrelid=r.oid order by i.indexrelid) as indexes
@@ -57,12 +71,12 @@ export class DatabaseSchemaCache {
     const version=result.rows[0]!.version;
     const cached=this.get(schema) ?? await readJsonFile(file,schemaSnapshot);
     if(!force && cached && cached.version===version){this.snapshots.set(schema,cached);return cached;}
-    type Row={name:string;partition:string|null;columns:(TableDefinition['columns'][number]&{definition:string})[];constraints:string[];indexes:string[]};
+    type Row={name:string;partition:string|null;columns:(TableDefinition['columns'][number]&{definition:string})[];constraints:string[];indexes:string[];foreignKeys:TableDefinition['foreignKeys']};
     const {rows}=await client.query<Row>(definitions,[schema]);
-    const tables=rows.map(({name,columns,constraints,partition,indexes})=>{
+    const tables=rows.map(({name,columns,constraints,partition,indexes,foreignKeys})=>{
       const parts=[...columns.map(c=>c.definition),...constraints];
       const ddl='CREATE TABLE '+escapeIdentifier(schema)+'.'+escapeIdentifier(name)+' (\n  '+parts.join(',\n  ')+'\n)'+(partition?' PARTITION BY '+partition:'')+';';
-      return {name,ddl,indexes,columns:columns.map(({definition,...c})=>c)};
+      return {name,ddl,indexes,foreignKeys,columns:columns.map(({definition,...c})=>c)};
     });
     const snapshot={schema,version,updated:Date.now(),tables};
     await mkdir(this.directory,{recursive:true,mode:0o700});await writeJsonFile(file,snapshot);

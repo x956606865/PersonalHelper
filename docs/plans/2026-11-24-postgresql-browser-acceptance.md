@@ -166,3 +166,18 @@ ORDER BY failures DESC, service;
 | 在远端新增列并刷新 Schema | 远端可筛选并填入 `"release tag"`，本机的同名表仍只有本机字段。 |
 
 类型检查、macOS 打包和 `node scripts/database-postgres-smoke.mjs --completion` 通过。[SSH 候选](assets/database-postgres/sql-completion/remote.png) · [本机候选](assets/database-postgres/sql-completion/local.png)
+
+## 从外键值查看关联记录
+
+在表数据里点击外键值旁的链接图标，会用当前只读连接打开目标记录。详情显示目标 Schema、表、连接名和库名。点击「返回」或按 Esc 回到来源表。外键为空、键值预览被截断时，单元格不提供跳转。
+
+macOS 打包版通过本机直连和 SSH 隧道访问两个独立的 Docker PostgreSQL 17。两边库名均为 inventory，ops.deployments.service_id 引用 registry.services.service_id。每个库各有 120 条部署和一条 ID 为 42 的服务。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 远端筛选 status 等于 failed，按 id 降序翻至第二页，点击第一行的 42 旁的链接 | 详情为远端预发布库的 registry.services，service_id 为 42，name 为 REMOTE。 |
+| 点击「返回 deployments」 | 筛选仍为 failed，排序仍为 id 降序，页脚仍为第 51–60 行。逐行核对 ID 为 20、18、16、14、12、10、8、6、4、2。 |
+| 在返回页拖选第一行的 42 并按 ⌘C | 原生文本选区和系统剪贴板内容均为 42。详情保持关闭。ID 为 18 的部署外键为空，没有链接。 |
+| 切换本机开发库，点击同表的 42 | 同一目标表的服务名为 LOCAL。按 Esc 返回。 |
+
+验证命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --foreign-keys`。[远端关联记录](assets/database-postgres/foreign-keys/remote-record.png) · [返回第二页并复制](assets/database-postgres/foreign-keys/remote-return.png) · [本机关联记录](assets/database-postgres/foreign-keys/local-record.png)
