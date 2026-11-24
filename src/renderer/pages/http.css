@@ -287,3 +287,13 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-header-origin small,.http-header-value small,.http-header-source {overflow-wrap:anywhere;color:var(--muted-foreground);font-size:12px}
 .http-header-source {grid-column:2/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .http-header-source span {flex-wrap:wrap}
+
+.http-timing-toggle {display:inline-flex;align-items:center;gap:4px;padding:3px 6px;background:transparent;color:inherit;border:0;border-radius:4px;font:inherit;font-variant-numeric:tabular-nums;cursor:pointer}
+.http-timing-toggle:hover,.http-timing-toggle[aria-expanded=true] {background:var(--muted);color:var(--foreground)}
+.http-timing {margin:12px 0;padding:12px 14px;border-radius:8px;background:var(--muted);font-size:13px}
+.http-timing dl {margin:0;display:grid;gap:8px}
+.http-timing dl>div {display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:12px}
+.http-timing dd {margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(60px,auto);align-items:center;gap:12px;text-align:right;font-variant-numeric:tabular-nums}
+.http-timing-track {height:4px;background:var(--border);border-radius:3px;overflow:hidden}
+.http-timing-track i {display:block;height:100%;border-radius:inherit;background:var(--primary)}
+.http-history-body>.http-timing:first-child {margin-top:0}

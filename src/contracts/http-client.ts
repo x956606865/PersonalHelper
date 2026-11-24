@@ -1,7 +1,7 @@
 import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
-import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext,SentRequest} from './http-history';
+import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,HttpTiming,SendContext,SentRequest} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
 import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
@@ -77,8 +77,9 @@ export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpStreamEvent {receivedAt:number;name:string;data:string}
 export interface HttpReceiving {sendId:string;events?:HttpStreamEvent[]}
 export interface HttpHop {method:HttpMethod;url:string;status:number}
-export interface HttpResponse {exampleResponse?:RequestExample['response'];sentRequest?:SentRequest;hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
-export type HttpSendResult=HttpResponse | {canceled:true;sentRequest?:SentRequest;historyWarning?:string} | {error:string;hops:HttpHop[];sentRequest?:SentRequest;historyWarning?:string};
+export interface HttpDuration {elapsed:number;timing:HttpTiming}
+export interface HttpResponse extends HttpDuration {exampleResponse?:RequestExample['response'];sentRequest?:SentRequest;hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;body:string;truncated:boolean;historyWarning?:string}
+export type HttpSendResult=HttpResponse | (HttpDuration & ({canceled:true;sentRequest?:SentRequest;historyWarning?:string} | {error:string;hops:HttpHop[];sentRequest?:SentRequest;historyWarning?:string}));
 export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}

@@ -7,7 +7,7 @@ import {mkdir,open,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {allowsHttpBody} from '../contracts/http-method';
-import {httpRequest,savedRequest,type HttpRequest,type HttpHop,type HttpResponse,type HttpSendResult,type HttpStreamEvent} from '../contracts/http-client';
+import {httpRequest,savedRequest,type HttpRequest,type HttpHop,type HttpResponse,type HttpDuration,type HttpSendResult,type HttpStreamEvent} from '../contracts/http-client';
 import {z} from 'zod';
 import type {SendContext} from '../contracts/http-history';
 import type {HttpCookies} from './http-cookies';
@@ -128,13 +128,13 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
   }
 }
 
-async function readResponse(response:Response,signal:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,started:number,mask:(text:string)=>string,destination?:string):Promise<HttpResponse>{
+async function readResponse(response:Response,signal:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,mask:(text:string)=>string,destination?:string):Promise<Omit<HttpResponse,keyof HttpDuration>>{
   const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText};
   if(destination){
     onReceiving();
     try{
       const download=await writeResponseFile(response,destination,signal);
-      return {...summary,download,body:'',truncated:false,elapsed:Math.round(performance.now()-started)};
+      return {...summary,download,body:'',truncated:false};
     }finally{
       if(response.body && !response.body.locked)await response.body.cancel().catch(()=>{});
     }
@@ -160,7 +160,7 @@ async function readResponse(response:Response,signal:AbortSignal,onReceiving:(ev
     if(bytes>limit){truncated=true;await reader.cancel();break;}
   }
   parts.push(decoder.decode());
-  return {...summary,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
+  return {...summary,body:parts.join(''),truncated};
 }
 
 function sensitiveLiterals(request:HttpRequest,variables:string[]){
@@ -208,6 +208,18 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const hops:HttpHop[]=[];
   const maskedHops=()=>hops.map(hop=>({...hop,url:mask(hop.url)}));
   let response:HttpResponse;
+  // Cumulative, rounded boundaries make the displayed phases add up to the recorded total.
+  const elapsed=()=>Math.round(performance.now()-clock);
+  let businessStart:number|undefined,headersAt:number|undefined,oauthReused=false;
+  function duration():HttpDuration{
+    const total=elapsed();
+    return {elapsed:total,timing:{
+      oauthMs:context.auth?.kind==='oauth2'?(businessStart??total):undefined,
+      oauthReused:oauthReused||undefined,
+      headersMs:businessStart===undefined?undefined:(headersAt??total)-businessStart,
+      bodyMs:headersAt===undefined?undefined:total-headersAt,
+    }};
+  }
   const timeoutSeconds=request.timeoutSeconds??(destination?undefined:60);
   const deadline=timeoutSeconds===undefined?undefined:AbortSignal.timeout(timeoutSeconds*1000);
   const signal=deadline?AbortSignal.any([cancel,deadline]):cancel;
@@ -216,31 +228,34 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
     if(context.auth?.kind==='oauth2'){
       if(!context.oauth || !environment)throw new Error('请选择包含 OAuth 客户端凭据的环境。');
       secrets.add(context.oauth.clientSecret);
-      const token=await clientCredentialsToken(environment,context.oauth,signal);
+      const {token,reused}=await clientCredentialsToken(environment,context.oauth,signal);
+      oauthReused=reused;
       signal.throwIfAborted();
       secrets.add(token);
       request.headers=request.headers.filter(([key])=>key.toLowerCase()!=='authorization');
       request.headers.push(['Authorization','Bearer '+token]);
     }
+    businessStart=context.auth?.kind==='oauth2'?elapsed():0;
     const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture);
+    headersAt=elapsed();
     mask=redactor(request,[...secrets]);
-    response=await readResponse(transfer,signal,onReceiving,clock,mask,destination);
+    response={...await readResponse(transfer,signal,onReceiving,mask,destination),...duration()};
     if(hops.length>1)response.hops=maskedHops();
     if(!destination)signal.throwIfAborted();
   }
   catch(error){
+    const measured=duration();
     const sentRequest=snapshotRequest();
     if(cancel.aborted && signal.reason===cancel.reason){
-      try{history.add({...record,sentRequest,status:null,statusText:'已取消',body:'',truncated:false,elapsed:Math.round(performance.now()-clock)});}
-      catch{return {canceled:true,sentRequest,historyWarning:'请求已取消，但历史写入失败。'};}
-      return {canceled:true,sentRequest};
+      try{history.add({...record,sentRequest,status:null,statusText:'已取消',body:'',truncated:false,...measured});}
+      catch{return {...measured,canceled:true,sentRequest,historyWarning:'请求已取消，但历史写入失败。'};}
+      return {...measured,canceled:true,sentRequest};
     }
     mask=redactor(request,[...secrets]);
     const timedOut=deadline?.aborted && signal.reason===deadline.reason;
     const reason=timedOut?'请求已超时（'+timeoutSeconds+' 秒）':mask(error instanceof Error?error.message:'请求失败');
-    history.add({...record,sentRequest,status:null,statusText:timedOut?'已超时':'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
-    if(timedOut || sentRequest || hops.length)return {error:reason,sentRequest,hops:request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status)?maskedHops():[]};
-    throw new Error(reason);
+    history.add({...record,sentRequest,status:null,statusText:timedOut?'已超时':'请求失败',body:reason,truncated:false,...measured});
+    return {...measured,error:reason,sentRequest,hops:request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status)?maskedHops():[]};
   }
   response.sentRequest=snapshotRequest();
   const {headers,download,hops:_hops,...snapshot}=response;

@@ -14,6 +14,7 @@ import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-lib
 import {WebSocketPanel,type SocketPhase} from './http-websocket';
 import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
+import {HttpTimingDetails} from './http-timing';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import type {SentRequest} from '../../contracts/http-history';
@@ -56,6 +57,7 @@ function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:stri
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
 function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>void;item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
+  const [showTiming,setShowTiming]=useState(false);
   const response=result && 'status' in result?result:undefined;
   const hops=result && 'hops' in result?result.hops:undefined;
   const sent=result?.sentRequest;
@@ -63,8 +65,11 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
   if(response)views.push('响应头');
   if(sent)views.push('实际请求');
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
-        {response && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}<strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span>
-          {response.exampleResponse && item.exampleRequest && <button className="btn btn-secondary btn-sm" onClick={onSaveExample}><Icon name="book" size={14}/>保存为示例</button>}</div>}</header>
+        {result && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}{response && <strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong>}
+          <button className="http-timing-toggle" aria-expanded={showTiming} aria-label={'耗时明细，'+result.elapsed+' ms'} onClick={()=>setShowTiming(!showTiming)}>
+            {result.elapsed} ms<Icon name={showTiming?'chevronUp':'chevronDown'} size={12}/></button>
+          {response?.exampleResponse && item.exampleRequest && <button className="btn btn-secondary btn-sm" onClick={onSaveExample}><Icon name="book" size={14}/>保存为示例</button>}</div>}</header>
+        {result && showTiming && <HttpTimingDetails timing={result.timing} elapsed={result.elapsed}/>}
         {!!hops?.length && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
           {hops.map((hop,index)=><li key={index}><b>{hop.status}</b><span>{hop.method}</span><code>{hop.url}</code></li>)}
         </ol></div>}

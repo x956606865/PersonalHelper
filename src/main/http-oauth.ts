@@ -10,7 +10,7 @@ export async function clientCredentialsToken(environment:string,credentials:OAut
   const started=Date.now();
   for(const [id,entry] of tokens)if(entry.expires<=started)tokens.delete(id);
   const cached=tokens.get(key);
-  if(cached)return cached.value;
+  if(cached)return {token:cached.value,reused:true};
 
   const body=new URLSearchParams({grant_type:'client_credentials'});
   if(scope)body.set('scope',scope);
@@ -32,5 +32,5 @@ export async function clientCredentialsToken(environment:string,credentials:OAut
     throw new Error('OAuth Token 服务未返回有效的 Bearer Token。');
   const seconds=Number(data.expires_in);
   if(Number.isSafeInteger(seconds) && seconds>0)tokens.set(key,{value:data.access_token,expires:started+seconds*1000});
-  return data.access_token as string;
+  return {token:data.access_token as string,reused:false};
 }

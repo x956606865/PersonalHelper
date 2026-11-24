@@ -23,14 +23,17 @@ export class HttpHistory{
       if(!db.prepare("SELECT 1 FROM pragma_table_info('history') WHERE name='sentRequest'").get()){
         db.exec('ALTER TABLE history ADD COLUMN sentRequest TEXT');
       }
+      if(!db.prepare("SELECT 1 FROM pragma_table_info('history') WHERE name='timing'").get()){
+        db.exec('ALTER TABLE history ADD COLUMN timing TEXT');
+      }
       this.connection=db;
     }
     return this.connection;
   }
   add(entry:HistoryWrite){
-    this.db.prepare(`INSERT INTO history(requestId,name,started,environmentId,environmentName,method,host,status,statusText,elapsed,body,truncated,sentRequest)
-      VALUES(@requestId,@name,@started,@environmentId,@environmentName,@method,@host,@status,@statusText,@elapsed,@body,@truncated,@sentRequest)`)
-      .run({...entry,sentRequest:entry.sentRequest?JSON.stringify(entry.sentRequest):null,truncated:Number(entry.truncated)});
+    this.db.prepare(`INSERT INTO history(requestId,name,started,environmentId,environmentName,method,host,status,statusText,elapsed,body,truncated,sentRequest,timing)
+      VALUES(@requestId,@name,@started,@environmentId,@environmentName,@method,@host,@status,@statusText,@elapsed,@body,@truncated,@sentRequest,@timing)`)
+      .run({...entry,timing:entry.timing?JSON.stringify(entry.timing):null,sentRequest:entry.sentRequest?JSON.stringify(entry.sentRequest):null,truncated:Number(entry.truncated)});
   }
   list(input:unknown):HttpHistoryPage{
     const {requestId,environmentId,page}=historyFilter.parse(input);
@@ -46,9 +49,9 @@ export class HttpHistory{
     return {items:rows.slice(0,size),more:rows.length>size,environments};
   }
   detail(id:unknown):HttpHistoryDetail{
-    const row=this.db.prepare<[number],Omit<HttpHistoryDetail,'sentRequest'> & {sentRequest:string|null}>('SELECT '+summary+',body,truncated,sentRequest FROM history WHERE id=?')
+    const row=this.db.prepare<[number],Omit<HttpHistoryDetail,'sentRequest'|'timing'> & {sentRequest:string|null;timing:string|null}>('SELECT '+summary+',body,truncated,sentRequest,timing FROM history WHERE id=?')
       .get(z.number().int().positive().parse(id));
     if(!row)throw new Error('找不到这条请求历史。');
-    return {...row,sentRequest:row.sentRequest?JSON.parse(row.sentRequest):undefined,truncated:Boolean(row.truncated)};
+    return {...row,timing:row.timing?JSON.parse(row.timing):undefined,sentRequest:row.sentRequest?JSON.parse(row.sentRequest):undefined,truncated:Boolean(row.truncated)};
   }
 }
