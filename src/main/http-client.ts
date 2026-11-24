@@ -1,10 +1,11 @@
+import {eventStreamParser} from './http-event-stream';
 import {randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {mkdir,open,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {allowsHttpBody} from '../contracts/http-method';
-import {httpRequest,savedRequest,type HttpRequest,type HttpHop,type HttpResponse,type HttpSendResult} from '../contracts/http-client';
+import {httpRequest,savedRequest,type HttpRequest,type HttpHop,type HttpResponse,type HttpSendResult,type HttpStreamEvent} from '../contracts/http-client';
 import {z} from 'zod';
 import type {SendContext} from '../contracts/http-history';
 import type {HttpCookies} from './http-cookies';
@@ -124,7 +125,7 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
   }
 }
 
-async function readResponse(response:Response,signal:AbortSignal,onReceiving:()=>void,started:number,destination?:string):Promise<HttpResponse>{
+async function readResponse(response:Response,signal:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,started:number,mask:(text:string)=>string,destination?:string):Promise<HttpResponse>{
   const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText};
   if(destination){
     onReceiving();
@@ -135,6 +136,9 @@ async function readResponse(response:Response,signal:AbortSignal,onReceiving:()=
       if(response.body && !response.body.locked)await response.body.cancel().catch(()=>{});
     }
   }
+  const mediaType=response.headers.get('content-type')?.split(';',1)[0]?.trim().toLowerCase();
+  const parseEvents=mediaType==='text/event-stream'?eventStreamParser(mask):undefined;
+  if(parseEvents)onReceiving([]);
   const reader=response.body?.getReader();
   const limit=2*1024*1024;
   const decoder=new TextDecoder();
@@ -143,9 +147,12 @@ async function readResponse(response:Response,signal:AbortSignal,onReceiving:()=
   while(reader){
     const {value,done}=await reader.read();
     if(done)break;
-    if(bytes===0 && value.length)onReceiving();
+    if(!parseEvents && bytes===0 && value.length)onReceiving();
     const remaining=limit-bytes;
-    parts.push(decoder.decode(value.subarray(0,remaining),{stream:true}));
+    const chunk=decoder.decode(value.subarray(0,remaining),{stream:true});
+    parts.push(chunk);
+    const events=parseEvents?.(chunk);
+    if(events?.length)onReceiving(events);
     bytes+=value.length;
     if(bytes>limit){truncated=true;await reader.cancel();break;}
   }
@@ -181,7 +188,7 @@ function redactor(request:HttpRequest,variables:string[]){
 }
 
 export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,cookies:HttpCookies,files:unknown,
-  cancel:AbortSignal,onReceiving:()=>void,destination?:string):Promise<HttpSendResult>{
+  cancel:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,destination?:string):Promise<HttpSendResult>{
   const request=httpRequest.parse(input);
   const upload=await prepareUpload(request,files);
   const environment=context.environment?.id??'';
@@ -202,7 +209,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
     signal.throwIfAborted();
     const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture);
     mask=redactor(request,[...secrets]);
-    response=await readResponse(transfer,signal,onReceiving,clock,destination);
+    response=await readResponse(transfer,signal,onReceiving,clock,mask,destination);
     if(hops.length>1)response.hops=maskedHops();
     if(!destination)signal.throwIfAborted();
   }

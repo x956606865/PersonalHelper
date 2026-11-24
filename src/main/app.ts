@@ -626,8 +626,8 @@ if (!app.requestSingleInstanceLock()) {
           if(picked.canceled || !picked.filePath || controller.signal.aborted)return null;
           destination=picked.filePath;
         }
-        return await sendRequest(args[0],context,httpHistory,cookies,args[2],controller.signal,()=>{
-          if(!sender.isDestroyed())sender.send('http:receiving',context.sendId);
+        return await sendRequest(args[0],context,httpHistory,cookies,args[2],controller.signal,events=>{
+          if(!sender.isDestroyed())sender.send('http:receiving',{sendId:context.sendId,events});
         },destination);
       }finally{
         sender.off('destroyed',cancel);

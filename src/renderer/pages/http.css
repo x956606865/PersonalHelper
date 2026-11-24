@@ -242,3 +242,14 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-paste-preview th {position:sticky;top:0;background:var(--muted);font:500 12px var(--font-sans,sans-serif);color:var(--muted-foreground)}
 .http-paste-preview th:first-child {width:40%}
 .http-paste-preview td {border-top:1px solid var(--border);user-select:text}
+
+.http-stream-title {display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:12px 0 8px}
+.http-stream-title h3 {margin:0;font-size:14px}
+.http-stream-title span {font-size:12px;color:var(--muted-foreground)}
+.http-stream-scroll {max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:8px}
+.http-stream table {width:100%;border-spacing:0;table-layout:fixed;font:13px/1.5 var(--font-mono);text-align:left;user-select:text}
+.http-stream th,.http-stream td {padding:8px 12px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
+.http-stream th {position:sticky;top:0;background:var(--muted);font:500 12px var(--font-sans,sans-serif);color:var(--muted-foreground)}
+.http-stream th:first-child {width:128px}.http-stream th:nth-child(2) {width:22%}
+.http-stream time {white-space:nowrap}
+.http-stream td {border-top:1px solid var(--border)}

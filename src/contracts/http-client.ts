@@ -59,6 +59,8 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
 
 export const savedRequest=z.object({id:z.uuid(),folderId:z.uuid().optional(),auth:httpAuth.optional(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
+export interface HttpStreamEvent {receivedAt:number;name:string;data:string}
+export interface HttpReceiving {sendId:string;events?:HttpStreamEvent[]}
 export interface HttpHop {method:HttpMethod;url:string;status:number}
 export interface HttpResponse {sentRequest?:SentRequest;hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export type HttpSendResult=HttpResponse | {canceled:true;sentRequest?:SentRequest;historyWarning?:string} | {error:string;hops:HttpHop[];sentRequest?:SentRequest;historyWarning?:string};
@@ -72,7 +74,7 @@ export interface HttpClient {
   removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
   copyCurl(draft:AuthDraft,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
   cancel(sendId:string):Promise<void>;
-  onReceiving(listener:(sendId:string)=>void):()=>void;
+  onReceiving(listener:(update:HttpReceiving)=>void):()=>void;
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   loadImportDocument(url:string):Promise<{url:string;text:string}>;

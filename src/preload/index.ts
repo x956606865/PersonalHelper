@@ -188,7 +188,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),
     history:filter=>ipcRenderer.invoke('http:history',filter),historyDetail:id=>ipcRenderer.invoke('http:history-detail',id),
     cancel:id=>ipcRenderer.invoke('http:cancel',id),
-    onReceiving:listener=>onChanged('http:receiving',id=>listener(id as string)),
+    onReceiving:listener=>onChanged('http:receiving',update=>listener(update as import('../contracts/http-client').HttpReceiving)),
     send:(request,context,files=[])=>ipcRenderer.invoke('http:send',request,context,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type})))},
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),

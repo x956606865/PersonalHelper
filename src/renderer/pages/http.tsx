@@ -1,5 +1,5 @@
 import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult} from '../../contracts/http-client';
+import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
@@ -7,6 +7,7 @@ import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
+import {EventStreamView} from './http-event-stream';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import type {SentRequest} from '../../contracts/http-history';
@@ -37,7 +38,7 @@ const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSO
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
-  result?:HttpSendResult;transfer?:Transfer;error?:string;
+  result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
   return {id,number,envId,draft,paused,tab:draft.binary || draft.multipart || draft.body?'请求体':'查询参数',responseTab:'正文'};
@@ -76,8 +77,11 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
         {!!hops?.length && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
           {hops.map((hop,index)=><li key={index}><b>{hop.status}</b><span>{hop.method}</span><code>{hop.url}</code></li>)}
         </ol></div>}
-        {views.length>1 && <div className="http-tabs">{views.map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name}</button>)}</div>}
-        {sent && responseTab==='实际请求'?<SentRequestView request={sent}/>:error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<>
+        {views.length>1 && <div className="http-tabs">{views.map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name==='正文' && item.events?'事件':name}</button>)}</div>}
+        {sent && responseTab==='实际请求'?<SentRequestView request={sent}/>:item.events && responseTab==='正文'?<>
+          {error && <Notice tone="error">{error}</Notice>}
+          <EventStreamView events={item.events} state={transfer?(transfer.phase==='canceling'?'正在停止':'接收中'):result && 'canceled' in result?'已停止':response?.truncated?'已达到 2 MiB 上限':'已结束'}/>
+        </>:error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<>
           {responseTab==='正文'?(response.download?<div className="http-download-result" role="status">
             <Icon name="download" size={16}/><strong>已保存 {response.download.name}</strong><span>{response.download.bytes.toLocaleString()} 字节</span>
           </div>:<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>):
@@ -211,8 +215,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [modal,setModal]=useState<'import'|'save'|'saveAs'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [saving,setSaving]=useState(false);
   const busy=saving || !!transfer;
-  useEffect(()=>client.onReceiving(sendId=>setTabs(items=>items.map(item=>item.transfer?.id===sendId && item.transfer.phase==='sending'
-    ?{...item,transfer:{id:sendId,phase:'receiving'}}:item))),[]);
+  useEffect(()=>client.onReceiving(({sendId,events})=>setTabs(items=>items.map(item=>{
+    if(item.transfer?.id!==sendId)return item;
+    return {...item,transfer:item.transfer.phase==='sending'?{id:sendId,phase:'receiving'}:item.transfer,
+      events:events?(item.events??[]).concat(events):item.events};
+  }))),[]);
   useEffect(()=>{
     let active=true;
     Promise.all([client.listEnvironments(),client.listFolders(),client.list()]).then(([envs,dirs,requests])=>{
@@ -316,7 +323,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   async function send(download=false){
     const sendId=crypto.randomUUID();
-    update({transfer:{id:sendId,phase:'sending'},error:undefined,result:undefined});
+    update({transfer:{id:sendId,phase:'sending'},responseTab:'正文',events:undefined,error:undefined,result:undefined});
     try{
       if(resolved.authError)throw new Error(resolved.authError);
       if(resolved.pathError)throw new Error(resolved.pathError);
@@ -324,7 +331,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const files=uploadFiles();
       const reply=await client.send(resolved.request,{sendId,download,auth:policy,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
-      if(reply===null){update({result,error:active.error});return;}
+      if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
       if('error' in reply){update({error:reply.error,result:reply,responseTab:'正文'});return;}
       if('canceled' in reply){update({result:reply,responseTab:'正文'});return;}
@@ -333,7 +340,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         const header=resolved.request.headers.find(([key])=>key.toLowerCase()==='authorization');
         if(header)displayedSecrets.push(header[1].slice('Basic '.length));
       }
-      update({responseTab:!reply.body && !reply.download?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
+      update({responseTab:!reply.body && !reply.download && !reply.headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';',1)[0]?.trim().toLowerCase()==='text/event-stream')?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
     }
     catch(e){update({error:maskHttpText(errorText(e),resolved.secrets)});}finally{update({transfer:undefined});}
   }
@@ -401,7 +408,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
           <input disabled={busy} aria-label="请求 URL" type="url" className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" value={draft.url} onChange={e=>setDraft({...draft,url:e.target.value})}/>
-          {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':'取消请求'}</button>:
+          {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
