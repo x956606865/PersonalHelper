@@ -20,6 +20,7 @@ const sqlRun={session:z.uuid(),run:z.uuid(),sql:z.string().max(262144).refine(va
 export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('list')}),
   z.object({kind:z.literal('exportCsv'),name:z.string().max(80),columns:z.array(z.string()),rows:z.array(z.array(z.string().nullable())).max(500)}),
+  z.object({kind:z.literal('exportFullCsv'),...sqlRun,name:z.string().max(80)}),
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
   z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
   z.object({kind:z.literal('close'),session:z.uuid()}),
@@ -67,6 +68,7 @@ export interface PlanStep {depth:number;type:string;relation?:string;schema?:str
 export interface SqlHistoryEntry {id:number;sql:string;started:number;elapsed:number;status:'success'|'failed'|'cancelled'}
 export type DbReply =
   | {kind:'csvExport';saved:boolean}
+  | {kind:'fullCsv';rows:number;historyWarning?:string}
   | {kind:'sqlHistory';entries:SqlHistoryEntry[];more:boolean}
   | {kind:'schema';snapshot:SchemaSnapshot}
   | {kind:'cachedSchemas';items:SchemaSnapshot[]}

@@ -26,7 +26,8 @@ const lockChain=process.argv.includes('--lock-chain');
 const sqlTabs=process.argv.includes('--sql-tabs');
 const csvExport=process.argv.includes('--csv-export');
 const restoreTabs=process.argv.includes('--restore-tabs');
-const shots=restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const fullCsv=process.argv.includes('--full-csv');
+const shots=fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -80,7 +81,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -105,7 +106,7 @@ try{
     const {seed}=await import('./database-readonly-sql.mjs');
     seed(psql,local,'payments');seed(psql,remote,'worker');
   }
-  if(restoreTabs || csvExport || sqlTabs || history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
+  if(fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
   if(completion)for(const [id,column] of [[local,'local_note'],[remote,'region']]){
     psql(id,`CREATE TABLE ops.deployments (id integer primary key, ${column} text);
       INSERT INTO ops.deployments VALUES (42,'east'); GRANT SELECT ON ops.deployments TO browser`);
@@ -133,6 +134,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(fullCsv)await (await import('./database-full-csv.mjs')).verifyFullCsv(app,page,psql,local,remote,root);
   if(csvExport)await (await import('./database-csv-export.mjs')).verifyCsvExport(app,page,psql,local,remote,root);
   if(sqlTabs)await (await import('./database-sql-tabs.mjs')).verifySqlTabs(page,psql,local,remote);
   if(history)await (await import('./database-history.mjs')).recordHistory(page,psql,remote);

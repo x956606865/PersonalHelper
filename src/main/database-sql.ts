@@ -1,5 +1,6 @@
 import {Client,type ClientConfig} from 'pg';
 import Cursor from 'pg-cursor';
+import {writeFullCsv} from './database-csv';
 import type {DbReply,DbRequest,PlanStep,SqlHistoryEntry} from '../contracts/database';
 
 interface PgPlan {
@@ -15,8 +16,7 @@ function planSteps(root:PgPlan){
   visit(root,0);
   return steps;
 }
-type SqlRequest=Extract<DbRequest,{kind:'sql'|'explain'}>;
-type Result=Extract<DbReply,{kind:'sql'}>;
+type SqlRequest=Extract<DbRequest,{kind:'sql'|'explain'}> | (Extract<DbRequest,{kind:'exportFullCsv'}> & {destination:string});
 interface Run {pid?:number;cancelled:boolean}
 
 export class DatabaseSql {
@@ -47,7 +47,7 @@ export class DatabaseSql {
     }
     const cancelled=result.kind==='cancelled';
     try{save(cancelled?'cancelled':'success');}
-    catch{if(result.kind==='sql' || result.kind==='cancelled')result.historyWarning='本机执行历史保存失败。';}
+    catch{if(result.kind==='sql' || result.kind==='fullCsv' || result.kind==='cancelled')result.historyWarning='本机执行历史保存失败。';}
     return result;
   }
 
@@ -85,15 +85,17 @@ export class DatabaseSql {
         if(!root)throw new Error('PostgreSQL 未返回预计执行计划。');
         return run.cancelled?{kind:'cancelled'}:{kind:'plan',steps:planSteps(root)};
       }
-      const {limit}=request;
+      const batchSize=request.kind==='exportFullCsv'?1000:request.limit+1;
       const cursor=client.query(new Cursor<(string|null)[]>(sql,[],{rowMode:'array',types:{getTypeParser:()=>(value:string)=>value}}));
-      const result=await new Promise<Result>((resolve,reject)=>{
-        cursor.read(limit+1,(error,rows,metadata)=>{
+      const first=await new Promise<{columns:string[];rows:(string|null)[][]}>((resolve,reject)=>{
+        cursor.read(batchSize,(error,rows,metadata)=>{
           if(error){reject(error);return;}
-          resolve({kind:'sql',columns:metadata.fields.map(f=>f.name),rows:rows.slice(0,limit),more:rows.length>limit});
+          resolve({columns:metadata.fields.map(f=>f.name),rows});
         });
       });
-      return run.cancelled?{kind:'cancelled'}:result;
+      if(run.cancelled)return {kind:'cancelled'};
+      if(request.kind==='exportFullCsv')return await writeFullCsv(request.destination,cursor,first.columns,first.rows,batchSize,()=>run.cancelled);
+      return {kind:'sql',columns:first.columns,rows:first.rows.slice(0,request.limit),more:first.rows.length>request.limit};
     }catch(e){
       if(run.cancelled)return {kind:'cancelled'};
       if((e as {code?:string}).code==='25006')throw new Error('只读事务拒绝写入（25006）。');

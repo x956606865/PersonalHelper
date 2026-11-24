@@ -328,3 +328,18 @@ macOS 打包版分别直连与经 SSH 跳板连接两个 Docker PostgreSQL 17 �
 | 核对 pg_stat_statements | 重开、输入和切换后，基准 SQL 两端仍各执行 1 次，两份排行草稿和明细查询均为 0 次。按 ⌘Enter 后明细计数从本机 0、远端 0 变为本机 0、远端 1，返回 REMOTE 和 check 21。 |
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --restore-tabs`。[重开后的远端标签](assets/database-postgres/restore-tabs/remote.png) · [本机同名库](assets/database-postgres/restore-tabs/local.png) · [远端执行结果](assets/database-postgres/restore-tabs/executed.png)
+
+## 分批导出完整 SQL 查询结果为 CSV
+
+在 SQL 标签结果表上方点击「重跑原查询并导出全部…」，选择目标 CSV 后，工作台在当前连接的独立只读事务中重新执行产生预览的 SQL。新查询反映导出时的数据。PostgreSQL 游标每批读取最多 1000 行，写完一批再读下一批。列名只写一次，全部写完后才替换目标文件。旁边的「导出这 N 行」仍直接保存上次显示的结果。
+
+macOS 打包版通过 SSH 访问 Docker PostgreSQL 17 的 inventory 库。验收脚本代选系统保存面板的路径，打包版实际读库并写出文件，再用 Python 的 CSV 解析器逐格核对。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 从 2507 条远端记录中预览前 500 行，修改草稿，另向库中新增第 2508 条 | 取消保存后没有发起查询。确认全量导出后，文件按原 SQL 顺序包含 2508 行和一份表头，包含新增记录，中文、逗号、换行、双引号和空字符串均与预期一致。界面仍显示 500 行及修改后的草稿。 |
+| 核对执行次数，再点「导出这 500 行」 | 全量导出使远端原 SQL 的完成次数增加 1，草稿及本机同名库的执行次数均为 0。预览导出只保存前 500 行，完成次数保持不变。 |
+| 第二次向同一文件导出，在第二批暂停时点「取消导出」 | 临时文件已写入一份表头与 1000 行，取消后查询后端退出，临时文件清除，已有的完整 CSV 逐字节保持一致。 |
+| 恰好 1000 行和空结果 | 分别解析出一份表头与 1000 行、仅一份表头。 |
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --full-csv`。[全量导出完成](assets/database-postgres/full-csv/completed.png) · [分批导出中](assets/database-postgres/full-csv/running.png)

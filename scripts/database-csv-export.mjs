@@ -4,13 +4,13 @@ import {mkdir,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const readCsv=file=>JSON.parse(execFileSync('python3',['-c',`
+export const readCsv=file=>JSON.parse(execFileSync('python3',['-c',`
 import csv, json, sys
 with open(sys.argv[1], encoding="utf-8", newline="") as f:
     print(json.dumps(list(csv.reader(f, strict=True))))
 `,file],{encoding:'utf8'}));
 
-async function chooseDestination(app,file,expectedName){
+export async function chooseDestination(app,file,expectedName){
   // Substitute only the OS file selection. The packaged app serializes and writes the file.
   await app.evaluate(({dialog},{file,expectedName})=>{
     const original=dialog.showSaveDialog;
