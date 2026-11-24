@@ -1,6 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
 import type {DatabaseProfile,DbReply,DbRequest,SchemaSnapshot} from '../../contracts/database';
-import {sshEndpoint} from '../../contracts/ssh';
 import {api} from '../lib/bridge';
 import {Notice} from '../components/ui';
 
@@ -10,18 +9,17 @@ import {SqlHistoryDialog} from './database-history';
 import {SavedSqlActions} from './database-saved-sql';
 
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
-const drafts=new Map<string,string>();
-
-export function SqlEditor({session,profile,schemas,snapshot}:{session:string;profile:DatabaseProfile;schemas:string[];snapshot?:SchemaSnapshot}){
+export interface EditorConnection {session:string;profile:DatabaseProfile;schemas:string[];snapshot?:SchemaSnapshot}
+export function SqlEditor({session,profile,schemas,snapshot,target,formId,sql,updateDraft,onBusy}:EditorConnection & {
+  target:string;formId:string;sql:string;updateDraft:(value:string)=>void;onBusy:(busy:boolean)=>void;
+}){
   const request=api.database!.request;
-  const target=JSON.stringify([profile.id,profile.database,profile.host,profile.port,profile.user,profile.ssh && sshEndpoint(profile.ssh)]);
-  const [sql,setSql]=useState(()=>drafts.get(target)??''),[limit,setLimit]=useState<Limit>(100);
+  const [limit,setLimit]=useState<Limit>(100);
   const [result,setResult]=useState<Extract<DbReply,{kind:'sql'}>>(),[error,setError]=useState('');
   const [plan,setPlan]=useState<{source:string;data:Extract<DbReply,{kind:'plan'}>}>();
   const [status,setStatus]=useState<'idle'|'running'|'planning'|'stopping'|'cancelled'>('idle');
   const [history,setHistory]=useState(false);
   const editor=useRef<HTMLTextAreaElement>(null);
-  function updateDraft(value:string){setSql(value);drafts.set(target,value);}
   function fillDraft(value:string){
     updateDraft(value);
     requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});
@@ -34,6 +32,7 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
   async function execute(kind:'sql'|'explain'='sql'){
     if(current.current || !sql.trim())return;
     const run=crypto.randomUUID();current.current=run;
+    onBusy(true);
     setStatus(kind==='explain'?'planning':'running');setResult(undefined);setPlan(undefined);setError('');
     try{
       const reply=await request(kind==='sql'?{kind,session,run,sql,limit}:{kind,session,run,sql});
@@ -44,7 +43,7 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
       setStatus(reply.kind==='cancelled'?'cancelled':'idle');
     }catch(e){
       if(current.current===run){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': (Error: )?)?/,''));setStatus('idle');}
-    }finally{if(current.current===run)current.current=undefined;}
+    }finally{if(current.current===run){current.current=undefined;onBusy(false);}}
   }
   async function cancel(){
     const run=current.current;if(!run)return;
@@ -55,7 +54,9 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
   }
   const busy=status==='running' || status==='planning' || status==='stopping';
   return <section className="db-sql" aria-label="只读 SQL 查询">
-    <SqlDraftInput editor={editor} value={sql} change={updateDraft} execute={()=>void execute()} session={session} schemas={schemas} snapshot={snapshot}/>
+    <form id={formId} onSubmit={e=>{e.preventDefault();void execute();}}>
+      <SqlDraftInput editor={editor} value={sql} change={updateDraft} session={session} schemas={schemas} snapshot={snapshot}/>
+    </form>
     <div className="db-sql-tools"><div className="db-saved-actions">
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setHistory(true)}>执行历史</button>
       <SavedSqlActions target={target} location={profile.name+' · '+profile.database} sql={sql} fill={fillDraft}/>
@@ -63,7 +64,7 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
       onChange={e=>setLimit(Number(e.target.value) as Limit)}>{[50,100,500].map(n=><option key={n} value={n}>{n} 行</option>)}</select></label>
       {busy?<button className="btn btn-secondary btn-sm" disabled={status==='stopping'} onClick={()=>void cancel()}>取消查询</button>:
         <><button className="btn btn-secondary btn-sm" disabled={!sql.trim()} onClick={()=>void execute('explain')}>查看计划</button>
-        <button className="btn btn-primary btn-sm" disabled={!sql.trim()} onClick={()=>void execute()}>执行 <kbd>⌘↵</kbd></button></>}</div>
+        <button className="btn btn-primary btn-sm" disabled={!sql.trim()} type="submit" form={formId}>执行 <kbd>⌘↵</kbd></button></>}</div>
     {history && <SqlHistoryDialog session={session} location={profile.name+' · '+profile.database} close={()=>setHistory(false)} fill={fillDraft}/>}
     {error && <Notice tone="error">{error}</Notice>}
     {(result || status!=='idle') && <p className="db-sql-status" role="status">{result?(result.more?'仅显示前 '+result.rows.length+' 行':'返回 '+result.rows.length+' 行'):

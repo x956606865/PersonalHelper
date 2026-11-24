@@ -4,10 +4,10 @@ import {api} from '../lib/bridge';
 import {completionAt,insertionFor} from './database-completion';
 
 interface Props {
-  editor:RefObject<HTMLTextAreaElement|null>;value:string;change:(sql:string)=>void;execute:()=>void;
+  editor:RefObject<HTMLTextAreaElement|null>;value:string;change:(sql:string)=>void;
   session:string;schemas:string[];snapshot?:SchemaSnapshot;
 }
-export function SqlDraftInput({editor,value,change,execute,session,schemas,snapshot}:Props){
+export function SqlDraftInput({editor,value,change,session,schemas,snapshot}:Props){
   const [caret,setCaret]=useState<number|null>(null),[selected,setSelected]=useState(0);
   const [cache,setCache]=useState<Map<string,SchemaSnapshot>>(()=>new Map(snapshot?[[snapshot.schema,snapshot]]:[]));
   const listId=useId(),list=useRef<HTMLDivElement>(null);
@@ -48,7 +48,7 @@ export function SqlDraftInput({editor,value,change,execute,session,schemas,snaps
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing || e.keyCode===229)return;
         if((e.metaKey || e.ctrlKey) && e.key==='Enter'){
-          e.preventDefault();close();if(!e.repeat)execute();return;
+          close();return;
         }
         if(!options.length)return;
         if(e.key==='Escape'){e.preventDefault();close();return;}

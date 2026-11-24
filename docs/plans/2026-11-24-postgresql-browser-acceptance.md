@@ -285,3 +285,18 @@ macOS 打包版分别直连和通过 SSH 连接两个 Docker PostgreSQL 17 的 `
 | 提交 B 后刷新 | C 保持选中，详情显示无阻塞 PID，两条更新都已生效。 |
 
 另用受限账号复测，能看到自己会话的 SQL，其他账号持锁会话的 SQL 显示为「当前账号不可见」。通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --lock-chain --activity`。[完整链](assets/database-postgres/lock-chain/full.png) · [本机同名库](assets/database-postgres/lock-chain/local.png) · [提交 A 后](assets/database-postgres/lock-chain/shortened.png) · [提交 B 后](assets/database-postgres/lock-chain/released.png)
+
+## 同一连接的多个 SQL 标签页
+
+在「SQL 查询」点加号新建标签，双击标签名或点铅笔重命名。切换查询标签保留各自的草稿、结果、滚动位置和运行状态。⌘Enter 执行当前标签的 SQL，取消操作按本次查询的运行 ID 定位 PostgreSQL 后端。正在运行的标签须先取消或等查询结束才能关闭。
+
+macOS 打包版通过 SSH 跳板连接隔离的 Docker PostgreSQL 17，在远端 inventory 的「失败排行」和「请求明细」标签实测。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 运行排行，修改草稿并向下滚动，再到明细运行 90 秒慢查询 | 排行返回 80 行。切回后，未执行的注释、80 行结果及其顺序均保留，结果区的 scrollTop 仍为 612 像素。远端 pg_stat_statements 中排行只执行了一次。 |
+| 明细运行期间用第三个标签查询当前账号，然后关闭第三个标签 | 第三个标签正常返回 browser；远端 pg_stat_activity 中明细仍是同一 PID。 |
+| 回到明细点「取消查询」 | 慢查询 PID 消失，历史中只有该条标为已取消。排行的结果、草稿和滚动位置仍在。 |
+| 在明细输入新 SQL，用左右方向键切换回明细，焦点在标签栏时按 ⌘Enter | 明细返回 inventory。服务器记录远端排行和新明细各执行 1 次，本机同名库中两者均为 0 次。 |
+
+通过 `npm run typecheck`、`npm run package`、`node scripts/database-postgres-smoke.mjs --sql-tabs`。另用 `--sql` 回归跨连接草稿、只读事务拒绝写入、结果行数限制及切换连接时的查询清理。[明细运行时查看排行](assets/database-postgres/sql-tabs/ranking.png) · [取消明细查询](assets/database-postgres/sql-tabs/cancelled.png)

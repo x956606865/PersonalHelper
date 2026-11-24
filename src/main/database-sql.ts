@@ -17,21 +17,25 @@ function planSteps(root:PgPlan){
 }
 type SqlRequest=Extract<DbRequest,{kind:'sql'|'explain'}>;
 type Result=Extract<DbReply,{kind:'sql'}>;
-interface Run {id:string;pid?:number;cancelled:boolean}
+interface Run {pid?:number;cancelled:boolean}
 
 export class DatabaseSql {
-  private active?:Run;
+  private active=new Map<string,Run>();
   constructor(private config:ClientConfig,private control:Client,private record:(entry:Omit<SqlHistoryEntry,'id'>)=>void){}
 
   async cancel(id?:string){
-    const run=this.active;
-    if(!run || (id && run.id!==id))return;
-    run.cancelled=true;
-    if(run.pid)await this.control.query('SELECT pg_catalog.pg_terminate_backend($1)',[run.pid]);
+    const runs=id===undefined?Array.from(this.active.values()):[this.active.get(id)];
+    const pids:number[]=[];
+    for(const run of runs){
+      if(!run)continue;
+      run.cancelled=true;
+      if(run.pid)pids.push(run.pid);
+    }
+    if(pids.length)await this.control.query('SELECT pg_catalog.pg_terminate_backend(pid) FROM unnest($1::int[]) AS pid',[pids]);
   }
 
   async execute(request:SqlRequest):Promise<DbReply>{
-    if(this.active)throw new Error('当前连接已有查询正在执行。');
+    if(this.active.has(request.run))throw new Error('此查询正在执行。');
     if(request.kind==='explain')return this.runQuery(request);
     const started=Date.now(),begin=performance.now();
     const save=(status:SqlHistoryEntry['status'])=>this.record({sql:request.sql,started,elapsed:Math.round(performance.now()-begin),status});
@@ -49,8 +53,8 @@ export class DatabaseSql {
 
   private async runQuery(request:SqlRequest):Promise<DbReply>{
     const {sql,run:id}=request;
-    const run:Run={id,cancelled:false};
-    this.active=run;
+    const run:Run={cancelled:false};
+    this.active.set(id,run);
     const client=new Client({...this.config,application_name:'reiPanel SQL'});
     // This connection is disposable. The catalog connection remains available for cancellation.
     client.on('error',()=>{});
@@ -98,7 +102,7 @@ export class DatabaseSql {
       // Closing the dedicated connection releases its cursor and rolls back the transaction.
       run.pid=undefined;
       await client.end().catch(()=>{});
-      this.active=undefined;
+      this.active.delete(id);
     }
   }
 }

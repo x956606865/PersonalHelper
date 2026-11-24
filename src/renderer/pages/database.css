@@ -200,3 +200,15 @@
 .db-lock-chain li header .db-lock-app {color:var(--foreground);overflow-wrap:anywhere}
 .db-lock-edge {margin-inline-start:auto}
 .db-activity .db-lock-chain li h3 {margin:6px 0 4px;font-size:12px}
+.db-query-bar {display:flex;align-items:center;gap:6px;padding:12px 16px 0}
+.db-query-tabs {display:flex;gap:4px;min-width:0;overflow-x:auto;align-items:center}
+.db-query-tab {display:flex;flex:none;align-items:center;gap:2px;height:32px;padding:0 4px;border:1px solid transparent;border-radius:7px;color:var(--muted-foreground)}
+.db-query-tab[data-active=true] {background:var(--muted);border-color:var(--border);color:var(--foreground)}
+.db-query-tab button,.db-query-add {display:inline-flex;align-items:center;justify-content:center;gap:6px;background:transparent;border:0;border-radius:4px;color:inherit;cursor:pointer}
+.db-query-tab [role=tab] {display:block;max-width:22ch;padding:4px 6px;font:inherit;font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.db-query-tab input {width:16ch;height:26px;padding:2px 6px}
+.db-query-action {width:22px;height:22px}
+.db-query-action:disabled {opacity:.4;cursor:default}
+.db-query-add {width:30px;height:30px;flex:none;color:var(--muted-foreground)}
+.db-query-add:hover,.db-query-tab button:enabled:hover {background:var(--accent);color:var(--accent-foreground)}
+.db-query-running {display:inline-block;width:7px;height:7px;margin-inline-start:6px;vertical-align:middle;border-radius:50%;background:var(--primary)}

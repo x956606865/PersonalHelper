@@ -8,7 +8,7 @@ import {savedHosts} from './terminal-ssh-hosts';
 import {SpacePanel} from './database-space';
 import {StatementStatsPanel} from './database-statement-stats';
 import {ActivityPanel} from './database-activity';
-import {SqlEditor} from './database-sql';
+import {SqlTabs} from './database-sql-tabs';
 import {Definitions,OfflineDefinitions,fieldKey,fieldValue,readFieldModes,type FieldMode} from './database-definitions';
 import {TableCompare} from './database-table-compare';
 import {RelatedRecord,type RecordRequest} from './database-related-record';
@@ -211,7 +211,7 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
       <button aria-pressed={view==='activity'} onClick={()=>setView('activity')}>活动与锁等待</button>
       <button aria-pressed={view==='stats'} onClick={()=>setView('stats')}>SQL 耗时排行</button>
       <button aria-pressed={view==='space'} onClick={()=>setView('space')}>空间占用</button></div>
-      {view==='space'?<SpacePanel key={session} session={session}/>:view==='stats'?<StatementStatsPanel key={session} session={session} profile={profile}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlEditor key={session} session={session} profile={profile} schemas={catalog.schemas} snapshot={current}/>:<div className="db-work">
+      {view==='space'?<SpacePanel key={session} session={session}/>:view==='stats'?<StatementStatsPanel key={session} session={session} profile={profile}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlTabs key={session} session={session} profile={profile} schemas={catalog.schemas} snapshot={current}/>:<div className="db-work">
       <aside className="db-objects"><label>Schema<select aria-label="Schema" className="input" value={schema} onChange={e=>{const next=e.target.value;localStorage.setItem(schemaKey,next);setSchemaError('');setSchema(next);setSnapshot(undefined);setTable('');setReload(0);}}>
         {catalog.schemas.map(name=><option key={name}>{name}</option>)}</select></label>
         <div className="db-table-list-head"><h3>表</h3><button aria-label="刷新 Schema 结构" title="刷新 Schema 结构" onClick={()=>{manualRefresh.current=true;setReload(n=>n+1);}}><Icon name="refresh" size={14}/></button></div>
