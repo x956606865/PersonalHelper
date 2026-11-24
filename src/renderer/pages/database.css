@@ -145,3 +145,4 @@
 .db-compare-change header {margin-bottom:6px;font-size:13px}
 .db-compare-change header span {color:var(--muted-foreground);font-size:12px}
 .db-compare-change pre {margin:0;padding:8px 10px;border-radius:5px;background:var(--muted);font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.db-stats-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}

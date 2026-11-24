@@ -17,7 +17,8 @@ const metadata=process.argv.includes('--metadata');
 const completion=process.argv.includes('--completion');
 const foreignKeys=process.argv.includes('--foreign-keys');
 const compare=process.argv.includes('--table-compare');
-const shots=compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const observation=process.argv.includes('--observation');
+const shots=observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -70,7 +71,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(savedSql || statementStats || explain || completion || compare)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(savedSql || statementStats || explain || completion || compare || observation)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -123,6 +124,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(observation)await (await import('./database-statement-observation.mjs')).verifyObservation(page,psql,local,remote);
   if(compare)await (await import('./database-table-compare-smoke.mjs')).verifyComparison(page,psql,local,remote);
   if(foreignKeys)await (await import('./database-related-record-smoke.mjs')).verifyRelatedRecord(app,page);
   if(completion)await (await import('./database-completion-smoke.mjs')).verifyCompletion(page,psql,local,remote);

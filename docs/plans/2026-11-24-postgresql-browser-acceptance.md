@@ -196,3 +196,17 @@ macOS 打包版分别直连、经 SSH 隧道连接两个 Docker PostgreSQL 17 �
 | 独立检查约束分组 | 仅改变远端 valid_status 的检查表达式，刷新远端后只出现一条同名约束的定义差异。 |
 
 复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --table-compare`。[三处差异](assets/database-postgres/table-compare/differences.png) · [本机刷新后归零](assets/database-postgres/table-compare/aligned.png)
+
+## 区间 SQL 耗时排行
+
+在「SQL 耗时排行」点「开始观测」，结束时再次采样。每次采样限定当前库，按账号、queryid 和顶层执行标记匹配记录。先计算全部可识别语句的执行次数与总耗时增量，再按区间总耗时取前 50 条。区间平均耗时为总耗时增量除以执行次数增量。普通账号只展示其有权识别的 SQL。[PostgreSQL 统计视图](https://www.postgresql.org/docs/17/pgstatstatements.html)
+
+同一工作台窗口切到本机再回到 SSH 连接，可以继续结束原来的观测。起止采样执行只读查询，未调用服务器统计重置函数。
+
+| 打包版与 Docker PostgreSQL 17 场景 | 实测结果 |
+| --- | --- |
+| SSH 的 inventory 预先执行 A（order_events）6 次、B（stock_snapshot）2 次，并放入 52 条其他查询 | A 的累计总耗时排第一，B 在累计前 50 名之外。 |
+| 开始观测，远端再执行 3 次较慢的 B；切到本机 inventory 执行 B 5 次和本机探针 3 次，再切回远端结束 | B 在区间榜第一，仅计 3 次。逐项以服务器计数器差值核对总耗时及均值。A 和本机探针均未出现在区间榜。 |
+| 回看服务端累计值 | 远端 A 的 6 次及总耗时保持原值，远端 B 累计 5 次，本机 B 也单独累计 5 次。 |
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --observation`。[开始前的累计榜](assets/database-postgres/observation/cumulative.png) · [结束后的区间榜](assets/database-postgres/observation/interval.png)

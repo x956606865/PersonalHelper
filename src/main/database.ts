@@ -10,7 +10,7 @@ import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint} from '../contracts/ssh';
-import {statementStats} from './database-statement-stats';
+import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
 import {DatabaseSql} from './database-sql';
 import {writeJsonFile} from './json-file';
@@ -22,10 +22,11 @@ const stored=databaseProfile.extend({secret:z.string().optional()});
 type Stored=z.infer<typeof stored>;
 const endpoint=(p:DatabaseProfile)=>JSON.stringify([p.host,p.port,p.database,p.user,p.tls,p.ssh && sshEndpoint(p.ssh)]);
 interface Session {
-  owner:number;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
+  owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
 }
 export class DatabaseHost {
   private sessions=new Map<string,Session>();
+  private observations=new Map<number,Map<string,StatementObservation>>();
   private directory:string;
   private passwords:SshPasswords;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void) {
@@ -53,7 +54,7 @@ export class DatabaseHost {
     const shutdown=()=>{void s.client?.end().catch(()=>{});s.child?.kill();s.ssh?.close();};
     if(s.sql)void s.sql.cancel().then(shutdown,shutdown);else shutdown();
   }
-  release(owner:number){for(const [id,s] of this.sessions)if(s.owner===owner)this.close(id);}
+  release(owner:number){this.observations.delete(owner);for(const [id,s] of this.sessions)if(s.owner===owner)this.close(id);}
   private async open(owner:number,id:string,credentials:()=>Promise<{profile:DatabaseProfile;password:string}>):Promise<Extract<DbReply,{kind:'catalog'}>> {
     if(this.sessions.has(id))throw new Error('连接正在使用。');
     const s:Session={owner};this.sessions.set(id,s);
@@ -96,7 +97,7 @@ export class DatabaseHost {
         join pg_namespace n on c.relnamespace=n.oid where c.relkind in ('r','p') and n.nspname=any($1::text[])
         and has_table_privilege(c.oid,'SELECT') order by 1,2`,[schemas.rows.map(r=>r.name)]);
       check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
-      s.schemaCache=this.cache(profile);
+      s.schemaCache=this.cache(profile);s.target=JSON.stringify([profile.id,endpoint(profile)]);
       s.sql=new DatabaseSql(config,client);
       return s.catalog;
     } catch(e){if(active())this.close(id);throw e;}
@@ -130,6 +131,13 @@ export class DatabaseHost {
     if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
     if(req.kind==='sql' || req.kind==='explain')return s.sql!.execute(req);
     if(req.kind==='cancelSql'){await s.sql!.cancel(req.run);return {kind:'ok'};}
+    if(req.kind==='observation'){
+      let targets=this.observations.get(owner);
+      if(!targets){targets=new Map();this.observations.set(owner,targets);}
+      let observation=targets.get(s.target!);
+      if(!observation){observation=new StatementObservation();targets.set(s.target!,observation);}
+      return observation.request(s.client,req.action);
+    }
     if(req.kind==='statementStats')return statementStats(s.client,req);
     if(req.kind==='activity'){
       const activity=await s.client.query<DbActivity>(`SELECT pid, application_name AS application, state,
