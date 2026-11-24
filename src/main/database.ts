@@ -8,9 +8,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {safeStorage} from 'electron';
 import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
-import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbColumn,type DbReply,type DbRequest} from '../contracts/database';
+import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint} from '../contracts/ssh';
 import {statementStats} from './database-statement-stats';
+import {DatabaseSchemaCache} from './database-schema';
 import {DatabaseSql} from './database-sql';
 import {writeJsonFile} from './json-file';
 import {SshPasswords} from './ssh-password';
@@ -21,16 +22,17 @@ const stored=databaseProfile.extend({secret:z.string().optional()});
 type Stored=z.infer<typeof stored>;
 const endpoint=(p:DatabaseProfile)=>JSON.stringify([p.host,p.port,p.database,p.user,p.tls,p.ssh && sshEndpoint(p.ssh)]);
 interface Session {
-  owner:number;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
+  owner:number;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
 }
 export class DatabaseHost {
   private sessions=new Map<string,Session>();
   private directory:string;
   private passwords:SshPasswords;
-  constructor(directory:string,private disconnected:(owner:number,session:string)=>void) {
-    this.directory=join(directory,'database-connections');
-    this.passwords=new SshPasswords(join(directory,'ssh-credentials'));
+  constructor(private root:string,private disconnected:(owner:number,session:string)=>void) {
+    this.directory=join(root,'database-connections');
+    this.passwords=new SshPasswords(join(root,'ssh-credentials'));
   }
+  private cache(p:DatabaseProfile){return new DatabaseSchemaCache(this.root,JSON.stringify([p.id,endpoint(p)]));}
   private file(id:string){return join(this.directory,id+'.json');}
   private async load(id:string):Promise<Stored|undefined> {
     try{return stored.parse(JSON.parse(await readFile(this.file(id),'utf8')));}
@@ -94,6 +96,7 @@ export class DatabaseHost {
         join pg_namespace n on c.relnamespace=n.oid where c.relkind in ('r','p') and n.nspname=any($1::text[])
         and has_table_privilege(c.oid,'SELECT') order by 1,2`,[schemas.rows.map(r=>r.name)]);
       check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
+      s.schemaCache=this.cache(profile);
       s.sql=new DatabaseSql(config,client);
       return s.catalog;
     } catch(e){if(active())this.close(id);throw e;}
@@ -110,6 +113,9 @@ export class DatabaseHost {
       }
       const password=req.password ?? (retained?(await safeStorage.decryptStringAsync(Buffer.from(retained,'base64'))).result:'');
       const id=randomUUID();try {await this.open(owner,id,async()=>({profile:p,password}));return {kind:'ok'};}finally{this.close(id);}
+    }
+    if(req.kind==='cachedSchemas'){
+      const p=await this.load(req.id);return {kind:'cachedSchemas',items:p?await this.cache(p).saved():[]};
     }
     if(req.kind==='open'){
       return this.open(owner,req.session,async()=>{
@@ -136,14 +142,17 @@ export class DatabaseHost {
         ORDER BY (wait_event_type='Lock') DESC NULLS LAST, (state='active') DESC NULLS LAST, query_start, pid`);
       return {kind:'activity',sessions:activity.rows};
     }
-    if(!s.catalog.tables.some(t=>t.schema===req.schema && t.name===req.table))throw new Error('该表不在当前连接的可读目录内。');
-    const columns=await s.client.query<DbColumn>(`select a.attname as name,format_type(a.atttypid,a.atttypmod) as type,
-      not a.attnotnull as nullable,exists(select 1 from pg_index i where i.indrelid=c.oid and i.indisprimary
-      and a.attnum=any((i.indkey::smallint[])[0:i.indnkeyatts-1])) as primary
-      from pg_attribute a join pg_class c on c.oid=a.attrelid join pg_namespace n on n.oid=c.relnamespace
-      where n.nspname=$1 and c.relname=$2 and c.relkind in ('r','p') and a.attnum>0 and not a.attisdropped order by a.attnum`,[req.schema,req.table]);
+    if(!s.catalog.schemas.includes(req.schema))throw new Error('Schema 不在当前连接的目录内。');
+    if(req.kind==='schema'){
+      const snapshot=await s.schemaCache!.refresh(s.client,req.schema,req.force);
+      return !req.force && req.known===snapshot.version ? {kind:'ok'} : {kind:'schema',snapshot};
+    }
+    const snapshot=s.schemaCache!.get(req.schema) ?? await s.schemaCache!.refresh(s.client,req.schema);
+    const tableInfo=snapshot.tables.find(t=>t.name===req.table);
+    if(!tableInfo)throw new Error('该表不在当前连接的可读目录内。');
+    const columns=tableInfo.columns;
     function columnRef(name:string) {
-      const column=columns.rows.find(col=>col.name===name);
+      const column=columns.find(col=>col.name===name);
       if(!column)throw new Error('该列已不存在，请刷新表。');
       const ref='r.'+escapeIdentifier(name);
       // JSON and XML have a text representation but no native ordering/equality operators.
@@ -159,13 +168,13 @@ export class DatabaseHost {
         where=req.filter.op==='equals' ? ' where '+comparable+' = $3' : ' where strpos('+ref+'::text,$3) > 0';
       }
     }
-    const order=columns.rows.filter(c=>c.primary).map(c=>'r.'+escapeIdentifier(c.name));
+    const order=columns.filter(c=>c.primary).map(c=>'r.'+escapeIdentifier(c.name));
     if(!order.length)order.push('r.tableoid','r.ctid');
     if(req.sort)order.unshift(columnRef(req.sort.column).comparable+' '+req.sort.direction+' nulls last');
-    const names=columns.rows.map(c=>'left(r.'+escapeIdentifier(c.name)+'::text,4097)');
+    const names=columns.map(c=>'left(r.'+escapeIdentifier(c.name)+'::text,4097)');
     const table=escapeIdentifier(req.schema)+'.'+escapeIdentifier(req.table);
     const data=await s.client.query<(string|null)[]>({rowMode:'array',text:'select '+names.join(',')+
       ' from '+table+' as r'+where+' order by '+order.join(',')+' limit $1 offset $2',values});
-    return {kind:'data',columns:columns.rows,rows:data.rows.slice(0,dbPageSize),more:data.rows.length>dbPageSize};
+    return {kind:'data',columns:columns,rows:data.rows.slice(0,dbPageSize),more:data.rows.length>dbPageSize};
   }
 }

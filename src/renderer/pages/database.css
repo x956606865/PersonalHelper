@@ -106,3 +106,13 @@
 .db-plan td:first-child {font-weight:550}
 .db-plan td:first-child span {color:var(--muted-foreground)}
 .db-plan :is(td,th):last-child {text-align:right;font-variant-numeric:tabular-nums}
+.db-table-list-head {display:flex;align-items:center;justify-content:space-between;margin:14px 0 5px}
+.db-table-list-head h3 {margin:0 4px;padding:0}
+.db-table-list-head button {width:auto}
+.db-definitions {padding:0 16px 16px;max-height:52vh;overflow:auto;user-select:text}
+.db-definitions h3 {margin:14px 0 6px;font-size:13px}
+.db-definitions h3 span {font-weight:400;color:var(--muted-foreground)}
+.db-definitions pre,.db-json pre {margin:0 0 6px;padding:10px 12px;background:var(--muted);border-radius:6px;font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.db-json summary {cursor:pointer;overflow:hidden;text-overflow:ellipsis}
+.db-json pre {margin-top:6px}
+.db-field-mode.input {width:auto;height:28px;font-size:12px}

@@ -135,3 +135,18 @@ ORDER BY failures DESC, service;
 | 在远端追加第二条 SQL 后查看计划 | 隐藏旧计划并显示语句错误，两边目标查询次数仍为 0。恢复原文按一次 ⌘Enter 后，本机 0 次、远端 1 次，结果为 618。 |
 
 复测通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --explain`。[本机顺序扫描](assets/database-postgres/explain/local.png) · [远端索引扫描](assets/database-postgres/explain/remote.png)
+
+## Schema 结构缓存与字段显示
+
+首次打开 Schema 会缓存其中所有可读表的列、默认值、约束、表结构 DDL 预览和索引定义。缓存按连接、目标端点、账号、库和 Schema 保存在本机，记录采集时间。重连时先核对系统目录版本。断连后可选已缓存的 Schema 查看结构快照，表数据仍须在线读取。表结构预览用于查阅，未涵盖权限、触发器、存储参数等完整迁移所需的对象属性。
+
+「表浏览」可见时每 12 秒检查当前 Schema 的系统目录，检测到变化后重新取定义。表列表旁的刷新按钮可立即重新读取。SQL 编辑器继续使用只读事务，验收中的 DDL 由独立的 psql 会话执行。
+
+| 打包版操作 | 验收结果 |
+| --- | --- |
+| 在直连与 SSH 的 inventory 库创建同名的 ops.deployments | 远端表自动出现在列表。IDENTITY、CHECK、主键和索引可查，两台机器显示各自的索引。 |
+| 在远端新增 region 列，删除原索引并新建 region 索引 | 保持 DDL 页打开即可看到新列、新索引和旧索引消失。本机增加 local_note 后点击刷新，立即看到该列。 |
+| 查看 details，再把远端 healthy 的显示方式改为原文 | JSON 可以展开。远端布尔值显示 true，本机同名列仍按类型显示「是」。 |
+| 退出重开，再断开 SSH 跳板 | 字段偏好仍在。远端的本地快照能查看 region 定义和对应索引，断连页面没有数据预览。 |
+
+复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --metadata`。使用独立测试配置、Docker PostgreSQL 17 和 SSH 隧道。[在线 DDL](assets/database-postgres/schema-cache/remote.png) · [字段显示](assets/database-postgres/schema-cache/fields.png) · [断连快照](assets/database-postgres/schema-cache/offline.png)

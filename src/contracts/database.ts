@@ -26,12 +26,21 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('explain'),...sqlRun}),
   z.object({kind:z.literal('cancelSql'),session:z.uuid(),run:z.uuid()}),
   z.object({kind:z.literal('statementStats'),session:z.uuid(),order:z.enum(['total','mean','calls']),search:z.string().max(256).optional(),mine:z.boolean().optional()}),
+  z.object({kind:z.literal('cachedSchemas'),id:z.uuid()}),
+  z.object({kind:z.literal('schema'),session:z.uuid(),schema:text,known:z.string().optional(),force:z.boolean().optional()}),
   z.object({kind:z.literal('activity'),session:z.uuid()}),
   z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
 export const dbPageSize=50;
 export interface DbColumn {name:string;type:string;nullable:boolean;primary:boolean}
+export const schemaSnapshot=z.object({
+  schema:z.string(),version:z.string(),updated:z.number(),
+  tables:z.array(z.object({name:z.string(),ddl:z.string(),indexes:z.array(z.string()),
+    columns:z.array(z.object({name:z.string(),type:z.string(),nullable:z.boolean(),primary:z.boolean()}))})),
+});
+export type SchemaSnapshot=z.infer<typeof schemaSnapshot>;
+export type TableDefinition=SchemaSnapshot['tables'][number];
 export interface DbActivity {
   pid:number;application:string;state:string|null;seconds:number|null;
   waitType:string|null;waitEvent:string|null;blockers:number[];sql:string|null;
@@ -40,6 +49,8 @@ export type StatementOrder='total'|'mean'|'calls';
 export interface StatementStat {role:string;sql:string|null;calls:string;total:number;mean:number}
 export interface PlanStep {depth:number;type:string;relation?:string;schema?:string;index?:string;rows?:number}
 export type DbReply =
+  | {kind:'schema';snapshot:SchemaSnapshot}
+  | {kind:'cachedSchemas';items:SchemaSnapshot[]}
   | {kind:'plan';steps:PlanStep[]}
   | {kind:'statementStats';rows:StatementStat[];unavailable?:string}
   | {kind:'activity';sessions:DbActivity[]}
