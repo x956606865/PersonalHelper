@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {allowsHttpBody} from './http-method';
 import type {HttpRequest} from './http-client';
 
 const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
@@ -20,9 +21,13 @@ export function queryParts(value:string){
   return {base:mark<0?address:address.slice(0,mark),query:mark<0?'':address.slice(mark+1),fragment};
 }
 
+export function encodeHttpPairs(pairs:[string,string][]){
+  return new URLSearchParams(pairs).toString().replace(/%7B%7B(?:\+)*([A-Za-z_][A-Za-z0-9_]*)(?:\+)*%7D%7D/gi,'{{$1}}');
+}
+
 export function withQuery(value:string,pairs:[string,string][]){
   const {base,fragment}=queryParts(value);
-  const query=new URLSearchParams(pairs).toString().replace(/%7B%7B(?:\+)*([A-Za-z_][A-Za-z0-9_]*)(?:\+)*%7D%7D/gi,'{{$1}}');
+  const query=encodeHttpPairs(pairs);
   return base+(query?'?'+query:'')+fragment;
 }
 
@@ -50,7 +55,8 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment){
     if(!incompleteAddress && !parsed.username && !parsed.password && ['http:','https:'].includes(parsed.protocol))target=parsed.host;
   }catch{/* The URL may still be under edit. */}
   const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value)]);
-  const body=draft.method==='GET'?'':expand(draft.body);
+  const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
+  const body=allowsHttpBody(draft.method)?expand(draft.body,form):'';
   return {request:{...draft,url,headers,body},target,missing:[...missing],secrets:[...secrets]};
 }
 

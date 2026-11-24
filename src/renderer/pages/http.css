@@ -50,3 +50,9 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-history-body {padding:12px 16px}.http-history-body h3 {font-size:13px;margin:0 0 8px}
 .http-history-body pre {margin:0;padding:12px;border-radius:6px;background:var(--muted);max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 var(--font-mono);user-select:text}
 .http-history-pages {justify-content:flex-end}
+.http-address {grid-template-columns:100px minmax(0,1fr) auto}
+.http-body-type {display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--muted-foreground);font-size:13px}
+.http-header-table {border-collapse:collapse;width:100%;table-layout:fixed;font:13px/1.5 var(--font-mono);user-select:text}
+.http-header-table th,.http-header-table td {padding:7px 10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.http-header-table th {width:34%;font-weight:500;color:var(--muted-foreground)}
+.http-header-table tr+tr {border-top:1px solid var(--border)}

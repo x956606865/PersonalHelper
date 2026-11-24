@@ -1,5 +1,6 @@
 import {mkdir,readdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {allowsHttpBody} from '../contracts/http-method';
 import {httpRequest,savedRequest,type HttpRequest,type HttpResponse} from '../contracts/http-client';
 import {z} from 'zod';
 import {sendContext} from '../contracts/http-history';
@@ -32,7 +33,7 @@ async function fetchResponse(request:HttpRequest):Promise<HttpResponse>{
   const started=performance.now();
   const response=await fetch(request.url,{
     method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length'),
-    body:request.method==='POST'?request.body:undefined,
+    body:allowsHttpBody(request.method) && (request.body || request.method==='POST')?request.body:undefined,
     redirect:'manual',signal:AbortSignal.timeout(60000),
   });
   const reader=response.body?.getReader();
@@ -49,7 +50,7 @@ async function fetchResponse(request:HttpRequest):Promise<HttpResponse>{
     if(bytes>limit){truncated=true;await reader.cancel();break;}
   }
   parts.push(decoder.decode());
-  return {status:response.status,statusText:response.statusText,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
+  return {headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
 }
 
 function redactor(request:HttpRequest,variables:string[]){
@@ -91,7 +92,9 @@ export async function sendRequest(input:unknown,metadata:unknown,history:HttpHis
     history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
     throw new Error(reason);
   }
-  const archived={...response,statusText:mask(response.statusText),body:mask(response.body)};
+  const {headers,...snapshot}=response;
+  response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
+  const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(snapshot.body)};
   try{history.add({...record,...archived});}
   catch{return {...response,historyWarning:'已收到响应，但请求历史写入失败。'};}
   return response;

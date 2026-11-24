@@ -1,5 +1,8 @@
 import {httpTemplate,type HttpRequest} from './http-client';
 
+import {queryParts} from './http-environment';
+import {httpMethods,allowsHttpBody} from './http-method';
+
 // Tokenize the literal arguments of a single POSIX-style cURL command.
 function argumentsOf(command:string){
   const text=command.trim().replace(/\r\n/g,'\n');
@@ -41,7 +44,7 @@ function argumentsOf(command:string){
 export function importCurl(command:string):HttpRequest{
   const [executable,...args]=argumentsOf(command);
   if(executable!=='curl' && executable!=='/usr/bin/curl')throw new Error('请粘贴以 curl 开头的命令。');
-  let method='',url:string|undefined,json=false;
+  let method='',url:string|undefined,json=false,head=false,queryData=false;
   const data:string[]=[],headers:HttpRequest['headers']=[];
   function address(value:string){
     if(url!==undefined)throw new Error('每个请求只支持一个 URL。');
@@ -50,10 +53,15 @@ export function importCurl(command:string):HttpRequest{
   for(let i=0;i<args.length;i++){
     const arg=args[i]!;
     if(!arg.startsWith('-')){address(arg);continue;}
-    if(['--compressed','-s','--silent','-S','--show-error','-sS','-g','--globoff'].includes(arg))continue;
+    if(/^-[sSgiIG]+$/.test(arg)){
+      head ||= arg.includes('I');queryData ||= arg.includes('G');continue;
+    }
+    if(arg==='--head'){head=true;continue;}
+    if(arg==='--get'){queryData=true;continue;}
+    if(['--include','--show-headers','--compressed','--silent','--show-error','--globoff'].includes(arg))continue;
     const split=arg.startsWith('--')?arg.indexOf('='):arg.length>2?2:-1;
     const flag=split<0?arg:arg.slice(0,split);
-    if(!['-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--json'].includes(flag))
+    if(!['-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--data-urlencode','--json'].includes(flag))
       throw new Error('此 cURL 选项暂不支持：'+flag);
     const value=split<0?args[++i]:arg.slice(split+(arg.startsWith('--')?1:0));
     if(value===undefined)throw new Error('cURL 选项缺少参数：'+flag);
@@ -69,15 +77,29 @@ export function importCurl(command:string):HttpRequest{
       headers.push(['Cookie',value]);continue;
     }
     if(flag!=='--data-raw' && value.startsWith('@'))throw new Error('请将文件内容直接填入请求体。');
+    if(flag==='--data-urlencode'){
+      const equals=value.indexOf('=');
+      if(equals<0 && value.includes('@'))throw new Error('请将文件内容直接填入参数。');
+      const encoded=encodeURIComponent(value.slice(equals+1)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())
+        .replace(/%7B%7B([A-Za-z_][A-Za-z0-9_]*)%7D%7D/gi,'{{$1}}');
+      data.push((equals>0?value.slice(0,equals+1):'')+encoded);continue;
+    }
     if(flag==='--json')json=true;
     data.push(value);
   }
-  if(method && method!=='GET' && method!=='POST')throw new Error('首版支持 GET 和 POST。');
-  if(data.length && method==='GET')throw new Error('首版 GET 仅支持 URL 查询参数。');
+  if(head && method && method!=='HEAD')throw new Error('--head 和显式请求方法冲突。');
+  const chosen=httpMethods.find(m=>m===(method || (head?'HEAD':data.length && !queryData?'POST':'GET')));
+  if(!chosen)throw new Error('不支持此 HTTP 方法。');
+  if(queryData && url && data.length){
+    const {base,query,fragment}=queryParts(url);
+    url=base+'?'+[query,...data].filter(Boolean).join('&')+fragment;
+    data.length=0;
+  }
+  if(data.length && !allowsHttpBody(chosen))throw new Error(chosen+' 请求不能携带请求体。');
   const has=(name:string)=>headers.some(([key])=>key.toLowerCase()===name);
   if(data.length && !has('content-type'))headers.push(['Content-Type',json?'application/json':'application/x-www-form-urlencoded']);
   if(json && !has('accept'))headers.push(['Accept','application/json']);
-  const parsed=httpTemplate.safeParse({method:method || (data.length?'POST':'GET'),url,headers,body:data.join(json?'':'&')});
+  const parsed=httpTemplate.safeParse({method:chosen,url,headers,body:data.join(json?'':'&')});
   if(!parsed.success)throw new Error('请检查 HTTP 地址、请求头和请求体。');
   return parsed.data;
 }

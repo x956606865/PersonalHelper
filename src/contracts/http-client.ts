@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
@@ -7,18 +8,18 @@ function validUrl(value:string){
   catch{return false;}
 }
 const fields=z.object({
-  method:z.enum(['GET','POST']),
+  method:z.enum(httpMethods),
   url:z.string().trim().min(1).max(32768),
   headers:z.array(z.tuple([z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),z.string().max(65536).regex(/^[^\r\n\0]*$/)])).max(256),
   body:z.string().max(2*1024*1024),
 });
-const requestBody=(r:{method:string;body:string})=>r.method!=='GET' || !r.body;
-export const httpTemplate=fields.refine(requestBody,'GET 请求不能携带请求体。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
-export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'GET 请求不能携带请求体。');
+const requestBody=(r:{method:HttpMethod;body:string})=>allowsHttpBody(r.method) || !r.body;
+export const httpTemplate=fields.refine(requestBody,'GET 和 HEAD 请求不能携带请求体。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
+export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'GET 和 HEAD 请求不能携带请求体。');
 export type HttpRequest=z.infer<typeof httpRequest>;
 export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate});
 export type SavedRequest=z.infer<typeof savedRequest>;
-export interface HttpResponse {status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
+export interface HttpResponse {headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export interface HttpClient {
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
