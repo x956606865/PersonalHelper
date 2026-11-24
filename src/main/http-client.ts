@@ -2,9 +2,9 @@ import {mkdir,readdir,readFile,stat} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
 import {basename,isAbsolute,join} from 'node:path';
 import {allowsHttpBody} from '../contracts/http-method';
-import {httpRequest,savedRequest,type HttpRequest,type HttpResponse} from '../contracts/http-client';
+import {httpRequest,savedRequest,type HttpRequest,type HttpResponse,type HttpSendResult} from '../contracts/http-client';
 import {z} from 'zod';
-import {sendContext} from '../contracts/http-history';
+import type {SendContext} from '../contracts/http-history';
 import type {HttpHistory} from './http-history';
 import {httpEnvironment,sensitiveKey,maskHttpText} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
@@ -49,12 +49,12 @@ async function prepareUpload(request:HttpRequest,input:unknown){
   return form;
 }
 
-async function fetchResponse(request:HttpRequest,form?:FormData):Promise<HttpResponse>{
+async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,onReceiving:()=>void):Promise<HttpResponse>{
   const started=performance.now();
   const response=await fetch(request.url,{
     method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length' && !(form && key.toLowerCase()==='content-type')),
     body:form??(allowsHttpBody(request.method) && (request.body || request.method==='POST')?request.body:undefined),
-    redirect:'manual',signal:AbortSignal.timeout(60000),
+    redirect:'manual',signal,
   });
   const reader=response.body?.getReader();
   const limit=2*1024*1024;
@@ -64,6 +64,7 @@ async function fetchResponse(request:HttpRequest,form?:FormData):Promise<HttpRes
   while(reader){
     const {value,done}=await reader.read();
     if(done)break;
+    if(bytes===0 && value.length)onReceiving();
     const remaining=limit-bytes;
     parts.push(decoder.decode(value.subarray(0,remaining),{stream:true}));
     bytes+=value.length;
@@ -100,16 +101,27 @@ function redactor(request:HttpRequest,variables:string[]){
     .replace(/\b(Bearer\s+)[a-z0-9._~+/=-]+/gi,'$1••••');
 }
 
-export async function sendRequest(input:unknown,metadata:unknown,history:HttpHistory,files:unknown=[]):Promise<HttpResponse>{
-  const request=httpRequest.parse(input),context=sendContext.parse(metadata);
+export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,files:unknown,
+  cancel:AbortSignal,onReceiving:()=>void):Promise<HttpSendResult>{
+  const request=httpRequest.parse(input);
   const form=await prepareUpload(request,files);
   const mask=redactor(request,context.secrets);
   const started=Date.now(),clock=performance.now();
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
   let response:HttpResponse;
-  try{response=await fetchResponse(request,form);}
+  const signal=AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
+  try{
+    signal.throwIfAborted();
+    response=await fetchResponse(request,form,signal,onReceiving);
+    signal.throwIfAborted();
+  }
   catch(error){
+    if(cancel.aborted && signal.reason===cancel.reason){
+      try{history.add({...record,status:null,statusText:'已取消',body:'',truncated:false,elapsed:Math.round(performance.now()-clock)});}
+      catch{return {canceled:true,historyWarning:'请求已取消，但历史写入失败。'};}
+      return {canceled:true};
+    }
     const reason=mask(error instanceof Error?error.message:'请求失败');
     history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
     throw new Error(reason);

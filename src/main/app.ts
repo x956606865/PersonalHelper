@@ -1,3 +1,4 @@
+import {sendContext} from '../contracts/http-history';
 import {listRequests,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpHistory} from './http-history';
 import {DatabaseHost} from './database';
@@ -553,7 +554,29 @@ if (!app.requestSingleInstanceLock()) {
     const httpHistory=new HttpHistory(path.join(userData,'http-history.sqlite'));
     ipcMain.handle('http:history',(event,...args)=>{httpSender(event,args,1);return httpHistory.list(args[0]);});
     ipcMain.handle('http:history-detail',(event,...args)=>{httpSender(event,args,1);return httpHistory.detail(args[0]);});
-    ipcMain.handle('http:send',(event,...args)=>{httpSender(event,args,3);return sendRequest(args[0],args[1],httpHistory,args[2]);});
+    const httpTransfers=new Map<string,AbortController>();
+    ipcMain.handle('http:cancel',(event,...args)=>{
+      httpSender(event,args,1);
+      if(typeof args[0]==='string')httpTransfers.get(event.sender.id+':'+args[0])?.abort();
+    });
+    ipcMain.handle('http:send',async(event,...args)=>{
+      httpSender(event,args,3);
+      const context=sendContext.parse(args[1]);
+      const sender=event.sender,key=sender.id+':'+context.sendId;
+      if(httpTransfers.has(key))throw new Error('请求已在发送。');
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      httpTransfers.set(key,controller);
+      sender.once('destroyed',cancel);
+      try{
+        return await sendRequest(args[0],context,httpHistory,args[2],controller.signal,()=>{
+          if(!sender.isDestroyed())sender.send('http:receiving',context.sendId);
+        });
+      }finally{
+        sender.off('destroyed',cancel);
+        httpTransfers.delete(key);
+      }
+    });
     const appRoot = app.getAppPath();
     const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));
     let choosingUpdate = false;

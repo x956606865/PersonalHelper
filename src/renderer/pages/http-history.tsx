@@ -13,6 +13,7 @@ function HistoryBody({id}:{id:number}){
   },[id]);
   if(error)return <Notice tone="error">{error}</Notice>;
   if(!entry)return <p role="status">正在读取响应…</p>;
+  if(entry.status===null && entry.statusText==='已取消')return <p className="http-history-body">请求已取消，未保存响应正文。</p>;
   return <section className="http-history-body" aria-label="历史响应正文">
     <h3>{entry.status===null?'错误信息':'响应正文'}</h3>
     {entry.truncated && <small>仅保留前 2 MiB 正文</small>}
@@ -42,7 +43,7 @@ export function HttpHistoryDialog({requestId,name,close}:{requestId?:string;name
           <Icon name={selected===item.id?'chevronDown':'chevronRight'} size={14}/>
           <span className="http-history-destination"><strong>{item.environmentName}{!requestId && ' · '+(item.name || '未命名请求')}</strong>
             <code>{item.method} {item.host}</code></span>
-          <span className="http-history-result"><b data-ok={item.status!==null && item.status>=200 && item.status<300}>{item.status??'请求失败'}</b><span>{item.elapsed} ms</span></span>
+          <span className="http-history-result"><b data-canceled={item.status===null && item.statusText==='已取消'} data-ok={item.status!==null && item.status>=200 && item.status<300}>{item.status??item.statusText}</b><span>{item.elapsed} ms</span></span>
           <time dateTime={new Date(item.started).toISOString()}>{new Date(item.started).toLocaleString()}</time>
         </button>
         {selected===item.id && <HistoryBody key={item.id} id={item.id}/>}

@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {historyFilter,type HttpHistoryDetail,type HttpHistoryItem,type HttpHistoryPage} from '../contracts/http-history';
 
 type HistoryWrite=Omit<HttpHistoryDetail,'id'> & {requestId:string};
-const summary='id,name,started,environmentId,environmentName,method,host,status,elapsed';
+const summary='id,name,started,environmentId,environmentName,method,host,status,statusText,elapsed';
 
 export class HttpHistory{
   private connection?:Database.Database;
@@ -43,7 +43,7 @@ export class HttpHistory{
     return {items:rows.slice(0,size),more:rows.length>size,environments};
   }
   detail(id:unknown):HttpHistoryDetail{
-    const row=this.db.prepare<[number],HttpHistoryDetail>('SELECT '+summary+',statusText,body,truncated FROM history WHERE id=?')
+    const row=this.db.prepare<[number],HttpHistoryDetail>('SELECT '+summary+',body,truncated FROM history WHERE id=?')
       .get(z.number().int().positive().parse(id));
     if(!row)throw new Error('找不到这条请求历史。');
     return {...row,truncated:Boolean(row.truncated)};

@@ -23,12 +23,15 @@ export type HttpRequest=z.infer<typeof httpRequest>;
 export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate});
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpResponse {headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
+export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string};
 export interface HttpClient {
+  cancel(sendId:string):Promise<void>;
+  onReceiving(listener:(sendId:string)=>void):()=>void;
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   list():Promise<SavedRequest[]>;
   save(entry:SavedRequest):Promise<void>;
   history(filter:HistoryFilter):Promise<HttpHistoryPage>;
   historyDetail(id:number):Promise<HttpHistoryDetail>;
-  send(request:HttpRequest,context:SendContext,files?:File[]):Promise<HttpResponse>;
+  send(request:HttpRequest,context:SendContext,files?:File[]):Promise<HttpSendResult>;
 }

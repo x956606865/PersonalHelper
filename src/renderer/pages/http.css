@@ -9,7 +9,9 @@
 .http-item {width:100%;display:flex;align-items:baseline;gap:8px;border:0;border-radius:6px;padding:9px 7px;text-align:start;background:transparent;color:inherit;cursor:pointer;overflow-wrap:anywhere}
 .http-item[aria-pressed=true],.http-item:hover {background:var(--accent)}
 .http-method {font:600 11px var(--font-mono);color:var(--muted-foreground)}
-.http-card fieldset {border:0;padding:0;margin:16px 0 0;min-width:0}
+.http-controls {margin-top:16px}
+.http-history-result b[data-canceled=true] {color:var(--muted-foreground)}
+.http-card fieldset {border:0;padding:0;margin:0;min-width:0}
 .http-address,.http-pairs>div {display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:8px}
 .http-tabs {display:flex;gap:16px;margin:16px 0 12px;border-bottom:1px solid var(--border)}
 .http-tabs button {border:0;border-bottom:2px solid transparent;padding:7px 0;color:var(--muted-foreground);background:transparent;font:inherit;font-size:13px;cursor:pointer}
