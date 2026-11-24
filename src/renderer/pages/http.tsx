@@ -10,7 +10,7 @@ import {HttpHistoryDialog} from './http-history';
 import {ResponseVariableDialog} from './http-response-variable';
 import type {ResponseField} from './http-json-lines';
 import {EnvironmentDialog} from './http-environment';
-import {importCurl} from '../../contracts/http-curl';
+import {HttpImportDialog} from './http-import';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
 import {api} from '../lib/bridge';
@@ -218,7 +218,7 @@ export function HttpPage({visible}:{visible:boolean}){
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onFocusCapture={e=>{lastFocus.current=e.target;}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
-      <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入 cURL</button></header>
+      <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
     {loadError && <Notice tone="error">{loadError}</Notice>}
     <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} open={entry=>open(entry.request,entry.id,entry.paused)}
       folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry}/><div className="http-work">
@@ -301,15 +301,13 @@ export function HttpPage({visible}:{visible:boolean}){
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
-    {modal && <Dialog title={modal==='save'?'保存请求':'导入 cURL'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
+    {modal==='import' && <HttpImportDialog folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
+      saved={rememberEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
+    {modal==='save' && <Dialog title="保存请求" onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={()=>setModal(undefined)}>取消</button>
-      <button className="btn btn-primary" disabled={saving || !value.trim()} onClick={()=>{
-        if(modal==='save'){void save();return;}
-        try{open(importCurl(value));setModal(undefined);setValue('');}catch(e){setFeedback(errorText(e));}
-      }}>{modal==='save'?'保存':'填入请求'}</button></>}>
-      {modal==='save'?<div className="http-folder-fields"><label className="http-label">请求名称<input className="input" maxLength={120} value={value} onChange={e=>setValue(e.target.value)}/></label>
-        <FolderSelect paths={folderIndex.paths} value={saveFolder} onChange={setSaveFolder} label="保存到文件夹"/></div>:
-        <textarea aria-label="cURL 命令" className="input http-code" placeholder="curl 'https://api.example.com/…'" spellCheck={false} value={value} onChange={e=>{setValue(e.target.value);setFeedback('');}}/>}
+      <button className="btn btn-primary" disabled={saving || !value.trim()} onClick={()=>void save()}>保存</button></>}>
+      <div className="http-folder-fields"><label className="http-label">请求名称<input className="input" maxLength={120} value={value} onChange={e=>setValue(e.target.value)}/></label>
+        <FolderSelect paths={folderIndex.paths} value={saveFolder} onChange={setSaveFolder} label="保存到文件夹"/></div>
       {feedback && <Notice tone="error">{feedback}</Notice>}
     </Dialog>}
   </div></main></Activity>;

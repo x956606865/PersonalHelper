@@ -3,6 +3,7 @@ import {HttpCookies} from './http-cookies';
 import {cookieKey,httpRequest,httpTemplate} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
+import {loadImportDocument} from './http-import-document';
 import {HttpFolders} from './http-folders';
 import {httpUploads,listRequests,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpHistory} from './http-history';
@@ -558,6 +559,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('http:save-environment',(event,...args)=>{httpSender(event,args,1);return saveEnvironment(environmentDirectory,args[0]);});
     ipcMain.handle('http:list',(event,...args)=>{httpSender(event,args,0);return listRequests(requestDirectory);});
     const folders=new HttpFolders(path.join(userData,'http-folders.sqlite'));
+    ipcMain.handle('http:load-import-document',(event,...args)=>{httpSender(event,args,1);return loadImportDocument(args[0]);});
     ipcMain.handle('http:folders',(event,...args)=>{httpSender(event,args,0);return folders.list();});
     ipcMain.handle('http:create-folder',(event,...args)=>{httpSender(event,args,2);return folders.create(args[0],args[1]);});
     ipcMain.handle('http:update-folder',(event,...args)=>{httpSender(event,args,2);return folders.update(args[0],args[1]);});

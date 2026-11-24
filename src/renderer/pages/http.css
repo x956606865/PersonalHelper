@@ -164,3 +164,21 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-path-preview {margin-top:8px;display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--muted-foreground)}
 .http-path-preview span {flex:none}
 .http-path-preview code {font-family:var(--font-mono);overflow-wrap:anywhere;user-select:text;color:var(--foreground)}
+
+.http-import-source,.http-import-preview {display:grid;gap:12px;min-height:0}
+.http-import-source>button {justify-self:start}
+.http-import-source textarea {min-height:140px}
+.http-import-preview fieldset {border:0;margin:0;padding:0;min-width:0}
+.http-import-preview details {font-size:12px;color:var(--muted-foreground)}
+.http-import-preview details ul {max-height:100px;overflow:auto;margin:6px 0}
+.http-import-summary,.http-import-all,.http-import-list label {display:flex;align-items:center;gap:8px}
+.http-import-summary span,.http-import-list code {font-size:12px;color:var(--muted-foreground)}
+.http-import-list {max-height:36vh;overflow:auto}
+.http-import-list h3 {margin:0;padding:8px;background:var(--muted);border-radius:6px;font-size:12px}
+.http-import-list label {padding:8px;cursor:pointer}
+.http-import-list .http-method {flex:0 0 5ch}
+.http-import-all,.http-import-list label {font-size:13px}
+.http-import-list code {display:block;overflow-wrap:anywhere}
+.http-import-preview input[type=checkbox] {accent-color:var(--primary)}
+.http-import-modes {margin:0}
+.http-import-preview details summary {cursor:pointer}

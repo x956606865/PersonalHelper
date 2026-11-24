@@ -41,8 +41,8 @@ try{
   await button('接口').click();
   await environment('本机',localUrl,'unused-local');await url.fill('{{baseUrl}}/local');
   await button('新建请求').click();await environment('QA',qaUrl,token);
-  await button('导入 cURL').click();
-  await dialog.getByLabel('cURL 命令').fill("curl '{{baseUrl}}/old' -H 'Authorization: Bearer {{token}}' --json '{}'");
+  await button('导入请求').click();
+  await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/old' -H 'Authorization: Bearer {{token}}' --json '{}'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   await button('保存请求').click();await dialog.getByLabel('请求名称').fill('发布检查');await button('保存').click();
   await dialog.waitFor({state:'hidden'});

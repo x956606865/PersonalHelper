@@ -34,7 +34,7 @@ try{
   await mkdir(shots,{recursive:true});service.listen(0,'127.0.0.1');await once(service,'listening');
   const base='http://127.0.0.1:'+service.address().port+'/releases';
   await launch();const dialog=page.getByRole('dialog');
-  await button('导入 cURL').click();await dialog.getByLabel('cURL 命令').fill("curl '"+base+"?tag=beta&tag=stable' -H 'X-Debug: 1'");
+  await button('导入请求').click();await dialog.getByLabel('导入内容').fill("curl '"+base+"?tag=beta&tag=stable' -H 'X-Debug: 1'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   assert.ok(await check('启用参数 1').isChecked());assert.ok(await check('启用参数 2').isChecked());
   await check('启用参数 1').uncheck();assert.equal(await url().inputValue(),base+'?tag=stable');

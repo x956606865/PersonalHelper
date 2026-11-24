@@ -35,8 +35,8 @@ async function createFolder(name,parent){
   await dialog().getByLabel('文件夹名称').fill(name);await button('创建').click();await dialog().waitFor({state:'hidden'});
 }
 async function saveRequest(base,resource,group){
-  await button('导入 cURL').click();
-  await dialog().getByLabel('cURL 命令').fill("curl '"+base+'/'+resource+"/detail?id=42&view=full' -H 'X-Module: "+resource+"'");
+  await button('导入请求').click();
+  await dialog().getByLabel('导入内容').fill("curl '"+base+'/'+resource+"/detail?id=42&view=full' -H 'X-Module: "+resource+"'");
   await button('填入请求').click();await button('保存请求').click();
   await dialog().getByLabel('请求名称').fill('查详情');
   await dialog().getByLabel('保存到文件夹').selectOption({label:'业务接口 / '+group});

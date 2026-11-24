@@ -59,8 +59,8 @@ with zipfile.ZipFile(sys.argv[1],"w") as archive:
   await dialog.getByLabel('变量值 1').fill(qaUrl);
   await dialog.getByLabel('变量值 2').fill(token);
   await button('保存环境').click();
-  await button('导入 cURL').click();
-  await dialog.getByLabel('cURL 命令').fill("curl '{{baseUrl}}/export' -H 'Authorization: Bearer {{token}}'");
+  await button('导入请求').click();
+  await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/export' -H 'Authorization: Bearer {{token}}'");
   await button('填入请求').click();
   assert.equal(await follow.isChecked(),false);
   await button('发送').click();
@@ -86,8 +86,8 @@ with zipfile.ZipFile(sys.argv[1],"w") as archive:
   execFileSync('unzip',['-tq',download]);
   await page.screenshot({path:path.join(shots,'followed.png')});
 
-  await button('导入 cURL').click();
-  await dialog.getByLabel('cURL 命令').fill("curl -L '{{baseUrl}}/submit' -d 'kind=weekly' -H 'Authorization: Bearer {{token}}'");
+  await button('导入请求').click();
+  await dialog.getByLabel('导入内容').fill("curl -L '{{baseUrl}}/submit' -d 'kind=weekly' -H 'Authorization: Bearer {{token}}'");
   await button('填入请求').click();assert.equal(await follow.isChecked(),true);
   await button('发送').click();await trace.getByText('303',{exact:true}).waitFor();
   assert.deepEqual(await rows.locator('b').allTextContents(),['307','303','200']);

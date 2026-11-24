@@ -56,8 +56,8 @@ try{
   for(const file of fixtures)await writeFile(path.join(temp,file.name),file.bytes);
   server.listen(0,'127.0.0.1');await once(server,'listening');
   await launch();
-  await button('导入 cURL').click();
-  await page.getByLabel('cURL 命令').fill("curl 'http://127.0.0.1:"+server.address().port+"/upload' -H 'Content-Type: multipart/form-data; boundary=old-boundary' -F 'note="+note+"' -F 'files=@/not-selected/old-one.txt' -F 'files=@/not-selected/old-two.bin'");
+  await button('导入请求').click();
+  await page.getByLabel('导入内容').fill("curl 'http://127.0.0.1:"+server.address().port+"/upload' -H 'Content-Type: multipart/form-data; boundary=old-boundary' -F 'note="+note+"' -F 'files=@/not-selected/old-one.txt' -F 'files=@/not-selected/old-two.bin'");
   await button('填入请求').click();await page.getByRole('dialog').waitFor({state:'hidden'});
   assert.equal(await page.getByLabel('请求方法').inputValue(),'POST');
   assert.equal(await page.getByLabel('文本值 1').inputValue(),note);

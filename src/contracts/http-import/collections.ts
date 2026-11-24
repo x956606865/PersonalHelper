@@ -1,0 +1,155 @@
+import type {HttpRequest} from '../http-client';
+import {allowsHttpBody} from '../http-method';
+import {queryParts} from '../http-environment';
+import {active,appendQuery,draft,ImportPreview,literal,obj,pairs,rows,setForm,setHeader,str,type Fields} from './common';
+
+function colonParams(url:string){
+  const {base,query,fragment}=queryParts(url);
+  return base.replace(/\/:([\w.-]+)(?=\/|$)/g,'/{$1}')+(query?'?'+query:'')+fragment;
+}
+function bearer(request:HttpRequest,auth:Fields,preview:ImportPreview){
+  const kind=str(auth.type);
+  if(kind==='bearer'){
+    const token=str(auth.token)||str(rows(auth.bearer).find(x=>x.key==='token')?.value)||'{{token}}';
+    setHeader(request,'Authorization','Bearer '+token);
+  }else if(kind && !['none','noauth','inherit'].includes(kind))preview.warnings.add('请在发送前配置 '+kind+' 鉴权。');
+}
+
+export function readPostman(doc:Fields){
+  const preview=new ImportPreview('Postman Collection');
+  if(rows(doc.variable).length)preview.warnings.add('集合变量需在工作台环境中配置。');
+  function visit(items:unknown,path:string[],inherited:Fields){
+    for(const item of rows(items)){
+      const name=str(item.name);
+      if(rows(item.event).length)preview.warnings.add('集合脚本不会导入。');
+      if(Array.isArray(item.item)){visit(item.item,[...path,name],obj(item.auth??inherited));continue;}
+      preview.add(name,path,()=>{
+        const data=obj(item.request),url=obj(data.url);
+        const hosts=Array.isArray(url.host)?url.host.join('.'):str(url.host);
+        const pathname=Array.isArray(url.path)?url.path.join('/'):str(url.path);
+        let address=str(data.url)||str(url.raw);
+        if(!address && hosts)address=(url.protocol?url.protocol+'://':'')+hosts+(url.port?':'+url.port:'')+(pathname?'/'+pathname:'');
+        if(Array.isArray(url.query)){
+          const {base,fragment}=queryParts(address);
+          address=appendQuery(base+fragment,pairs(url.query));
+        }
+        const request=draft(data.method??'GET',colonParams(typeof item.request==='string'?item.request:address));
+        request.headers=pairs(data.header);request.pathParams=pairs(url.variable);
+        bearer(request,obj(data.auth??inherited),preview);
+        const body=obj(data.body);
+        if(body.mode==='raw'){
+          request.body=str(body.raw);
+          if(obj(obj(body.options).raw).language==='json')setHeader(request,'Content-Type','application/json');
+        }else if(body.mode==='urlencoded' || body.mode==='formdata'){
+          setForm(request,body[body.mode],body.mode==='formdata'?'multipart/form-data':'application/x-www-form-urlencoded');
+        }else if(body.mode && body.mode!=='none')throw new Error('未支持的正文格式 '+body.mode);
+        return request;
+      });
+    }
+  }
+  visit(doc.item,[],obj(doc.auth));
+  return preview;
+}
+
+export function readHar(doc:Fields){
+  const preview=new ImportPreview('HAR');
+  for(const entry of rows(obj(doc.log).entries)){
+    const r=obj(entry.request),url=str(r.url),location=URL.parse(url);
+    preview.add(location?.pathname??url,[location?.host??''],()=>{
+      const request=draft(r.method,url);
+      request.headers=pairs(r.headers).filter(([key])=>!key.startsWith(':') && !/^(content-length|host)$/i.test(key));
+      setHeader(request,'Cookie',pairs(r.cookies).map(([key,value])=>key+'='+value).join('; '));
+      const post=obj(r.postData);
+      const mime=str(post.mimeType);
+      if(Array.isArray(post.params))setForm(request,post.params,mime);
+      else if(allowsHttpBody(request.method)){request.body=str(post.text);setHeader(request,'Content-Type',mime);}
+      return request;
+    });
+  }
+  return preview;
+}
+
+const insomniaVars=(value:string)=>value.replace(/\{\{\s*_\.([\w]+)\s*\}\}/g,'{{$1}}');
+export function readInsomnia(doc:Fields){
+  const preview=new ImportPreview('Insomnia');
+  function add(item:Fields,path:string[]){
+    preview.add(str(item.name),path,()=>{
+      if(item.method===undefined)throw new Error('仅支持 HTTP 请求');
+      const request=draft(item.method,colonParams(insomniaVars(str(item.url))));
+      request.url=appendQuery(request.url,pairs(item.parameters).map(([k,v])=>[k,insomniaVars(v)]));
+      request.pathParams=pairs(item.pathParameters);
+      request.headers=pairs(item.headers).map(([k,v])=>[k,insomniaVars(v)]);
+      const body=obj(item.body),mime=str(body.mimeType);
+      if(Array.isArray(body.params))setForm(request,body.params,mime);
+      else{request.body=str(body.text);setHeader(request,'Content-Type',mime);}
+      request.body=insomniaVars(request.body);
+      bearer(request,obj(item.authentication),preview);
+      request.headers=request.headers.map(([k,v])=>[k,insomniaVars(v)]);
+      return request;
+    });
+  }
+  if(Array.isArray(doc.resources)){
+    const resources=rows(doc.resources),groups=new Map(resources.filter(r=>r._type==='request_group').map(r=>[r._id,r]));
+    for(const item of resources.filter(r=>r._type==='request')){
+      const path:string[]=[],seen=new Set<unknown>();
+      let parent=groups.get(item.parentId);
+      while(parent && !seen.has(parent._id)){seen.add(parent._id);path.unshift(str(parent.name));parent=groups.get(parent.parentId);}
+      add(item,path);
+    }
+  }else{
+    function visit(items:unknown,path:string[]){
+      for(const item of rows(items)){
+        if(Array.isArray(item.children))visit(item.children,[...path,str(item.name)]);
+        else add(item,path);
+      }
+    }
+    visit(doc.collection,[]);
+  }
+  return preview;
+}
+
+export function readApifox(doc:Fields){
+  const preview=new ImportPreview('Apifox');
+  function visit(items:unknown,path:string[]){
+    for(const item of rows(items)){
+      if(item.api){
+        const api=obj(item.api),p=obj(api.parameters),body=obj(api.requestBody);
+        preview.add(str(api.name??item.name),path,()=>{
+          const route=str(api.path);
+          const request=draft(api.method,appendQuery(route.startsWith('/')?'{{baseUrl}}'+route:route,pairs(p.query)));
+          request.pathParams=pairs(p.path);request.headers=pairs(p.header);
+          const mime=body.type==='json'?'application/json':str(body.type);
+          if(mime==='multipart/form-data' || mime==='application/x-www-form-urlencoded')setForm(request,body.parameters,mime);
+          else if(mime && mime!=='none'){
+            setHeader(request,'Content-Type',mime);
+            const first=rows(body.examples)[0];
+            request.body=literal(body.data??body.example??first?.value??first?.data??obj(body.jsonSchema).example);
+          }
+          return request;
+        });
+      }
+      if(Array.isArray(item.items))visit(item.items,[...path,str(item.name)]);
+    }
+  }
+  visit(doc.apiCollection,[]);
+  return preview;
+}
+
+export function readYapi(groups:unknown[]){
+  const preview=new ImportPreview('YApi');
+  for(const group of rows(groups))for(const api of rows(group.list)){
+    preview.add(str(api.title),[str(group.name)],()=>{
+      const request=draft(api.method,appendQuery('{{baseUrl}}'+str(api.path),pairs(api.req_query)));
+      request.headers=pairs(api.req_headers);request.pathParams=pairs(api.req_params);
+      if(api.req_body_type==='form'){
+        const file=active(api.req_body_form).some(p=>p.type==='file');
+        setForm(request,api.req_body_form,file?'multipart/form-data':'application/x-www-form-urlencoded');
+      }else if(!api.req_body_is_json_schema){
+        request.body=str(api.req_body_other);
+        if(api.req_body_type==='json')setHeader(request,'Content-Type','application/json');
+      }else preview.warnings.add('YApi JSON Schema 需在发送前填写实际正文。');
+      return request;
+    });
+  }
+  return preview;
+}

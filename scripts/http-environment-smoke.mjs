@@ -53,9 +53,9 @@ try{
   const local=await endpoint('本机'),qa=await endpoint('QA');
   const counts=()=>[local.requests.length,qa.requests.length];
   await mkdir(shots,{recursive:true});await launch();
-  await button('导入 cURL').click();
+  await button('导入请求').click();
   const url='{{baseUrl}}/health?service={{service}}';
-  await page.getByRole('textbox',{name:'cURL 命令'}).fill("curl '"+url+"' -H 'Authorization: Bearer {{token}}'");
+  await page.getByRole('textbox',{name:'导入内容'}).fill("curl '"+url+"' -H 'Authorization: Bearer {{token}}'");
   await button('填入请求').click();
   assert.equal(await button('发送').isDisabled(),true);
   await button('保存请求').click();await page.getByLabel('请求名称').fill('服务健康检查');await button('保存').click();

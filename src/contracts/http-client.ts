@@ -59,6 +59,7 @@ export interface HttpClient {
   onReceiving(listener:(sendId:string)=>void):()=>void;
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
+  loadImportDocument(url:string):Promise<{url:string;text:string}>;
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;

@@ -37,8 +37,8 @@ try{
   const response=page.getByRole('region',{name:'响应',exact:true});
   const dialog=page.getByRole('dialog');
   const url='http://127.0.0.1:'+server.address().port+'/verify?batch=first';
-  await button('接口').click();await button('导入 cURL').click();
-  await page.getByLabel('cURL 命令').fill("curl '"+url+"' -F 'note="+note+"' -F 'files=@manifest.txt'");
+  await button('接口').click();await button('导入请求').click();
+  await page.getByLabel('导入内容').fill("curl '"+url+"' -F 'note="+note+"' -F 'files=@manifest.txt'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   const session=await page.context().newCDPSession(page);
   try{

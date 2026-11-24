@@ -53,7 +53,7 @@ try{
   }
   await button('接口').click();
   await createEnv('QA',qaUrl);
-  await button('导入 cURL').click();await dialog.getByLabel('cURL 命令').fill("curl '{{baseUrl}}/upload?batch=qa73' -F 'note="+note+"' -F 'files=@manifest.txt'");
+  await button('导入请求').click();await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/upload?batch=qa73' -F 'note="+note+"' -F 'files=@manifest.txt'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   const session=await page.context().newCDPSession(page);
   try{
