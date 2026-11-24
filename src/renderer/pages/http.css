@@ -259,6 +259,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-ws-address {margin-top:12px}.http-ws-address input {flex:1;min-width:0}
 .http-ws-compose {justify-content:space-between;margin:16px 0 6px;font-size:13px}
 .http-ws-compose select {height:28px}
-.http-ws textarea {display:block;min-height:90px}
+.http-ws textarea {display:block;min-height:calc(5lh + 22px)}
 .http-ws-send {justify-content:flex-end;margin-top:8px}.http-ws-send span {font-size:12px;color:var(--destructive)}
 .http-card.http-stream>.http-stream-scroll {margin-top:12px}

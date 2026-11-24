@@ -56,6 +56,8 @@ function LibraryMenu({id,label,title,children}:{id:string;label:string;title:str
     </div>
   </>;
 }
+function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':entry.request.method;}
+
 export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,variables,copy,deleted,running}:{
   entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(entry:SavedRequest)=>void;running:(id:string)=>boolean;
@@ -112,13 +114,13 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
     const path=paths.get(entry.folderId??'')??'根目录';
     return <li key={entry.id} className="http-library-row" data-selected={activeId===entry.id}>
       <button className="http-item" aria-pressed={activeId===entry.id} onClick={()=>open(entry)}>
-        <span className="http-method">{entry.request.method}</span>
+        <span className="http-method">{methodLabel(entry)}</span>
         <span className="http-library-title">{entry.name}{needle && <small>{path}</small>}</span>
       </button>
       <LibraryMenu id={'request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
         <button role="menuitem" onClick={()=>copy(entry)}><Icon name="copy" size={14}/>复制</button>
         <button role="menuitem" onClick={()=>begin({kind:'move',entry},entry.folderId)}><Icon name="folderInput" size={14}/>移动到…</button>
-        <button role="menuitem" disabled={running(entry.id)} title={running(entry.id)?'请先取消正在发送的请求':undefined}
+        <button role="menuitem" disabled={running(entry.id)} title={running(entry.id)?(entry.kind==='websocket'?'请先断开连接':'请先取消正在发送的请求'):undefined}
           onClick={()=>{setDeletion(entry);setError('');}}><Icon name="trash" size={14}/>删除</button>
       </LibraryMenu>
     </li>;
@@ -160,8 +162,8 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
       footer={<><button className="btn btn-secondary" autoFocus disabled={busy} onClick={()=>setDeletion(undefined)}>取消</button>
         <button className="btn btn-danger" disabled={busy} onClick={()=>void confirmDelete()}>删除请求</button></>}>
       <div className="http-delete-target"><strong>{paths.get(deletion.folderId??'')??'根目录'} / {deletion.name}</strong>
-        <span>{deletion.request.method}</span></div>
-      <p>历史记录会保留。已打开的标签会转为独立草稿。</p>
+        <span>{methodLabel(deletion)}</span></div>
+      <p>{deletion.kind!=='websocket' && '历史记录会保留。'}已打开的标签会转为独立草稿。</p>
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
     {operation && <Dialog title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}

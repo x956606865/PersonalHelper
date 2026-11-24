@@ -8,7 +8,7 @@ import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
 import {WebSocketPanel,type SocketPhase} from './http-websocket';
-import type {SocketAction,SocketMessage} from '../../contracts/http-websocket';
+import type {SocketAction,SocketDraft,SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
@@ -258,8 +258,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     if(event.kind==='closed')return {...item,socketPhase:'closed',socketError:item.socketPhase==='closing'?undefined:event.error};
     return {...item,socketMessages:[...(item.socketMessages??[]),event.message]};
   }))),[]);
-  function openSocket(){
-    const item={...createTab(nextNumber.current++,''),ws:{url:'',format:'text' as const,body:''}};
+  function openSocket(ws:SocketDraft={url:'',format:'text',body:''},savedId?:string){
+    if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
+    const item={...createTab(nextNumber.current++,'',undefined,savedId),ws};
     setTabs(items=>[...items,item]);setActiveId(item.id);
   }
   async function runSocket(action:SocketAction){
@@ -304,7 +305,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEntries(rows=>rows.filter(row=>row.id!==entry.id));
     const newId=crypto.randomUUID();
     const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth;
-    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.auth??inherited}:t));
+    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.ws?undefined:t.auth??inherited}:t));
     setActiveId(current=>current===entry.id?newId:current);
     toast('success','请求已删除');
   }
@@ -321,14 +322,23 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     if(!value.trim()){setFeedback('请填写请求名称。');return;}
     setSaving(true);
     try{
-      const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
-      const savedPaused={query:paused.query,headers:headers.paused};
-      const entry={id:modal==='saveAs'?crypto.randomUUID():id,auth:active.auth,folderId:saveFolder||undefined,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+      const metadata={id:modal==='saveAs'?crypto.randomUUID():id,folderId:saveFolder||undefined,name:value.trim()};
+      let entry:SavedRequest;
+      if(active.ws){
+        entry={...metadata,kind:'websocket',request:active.ws};
+      }else{
+        const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
+        const savedPaused={query:paused.query,headers:headers.paused};
+        entry={...metadata,auth:active.auth,request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+      }
       await client.save(entry);
       rememberEntry(entry);
       if(modal==='saveAs'){
-        const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab};
-        setTabs(items=>[...items,item]);setActiveId(item.id);
+        if(entry.kind==='websocket')openSocket(entry.request,entry.id);
+        else{
+          const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab};
+          setTabs(items=>[...items,item]);setActiveId(item.id);
+        }
       }
       setModal(undefined);toast('success','请求已保存');
     }catch(e){setFeedback(errorText(e));}finally{setSaving(false);}
@@ -387,11 +397,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>open(entry.request,entry.id,entry.paused,entry.auth)}
-      folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && !!t.transfer)}/><div className="http-work">
+    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>entry.kind==='websocket'?openSocket(entry.request,entry.id):open(entry.request,entry.id,entry.paused,entry.auth)}
+      folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
-          const title=item.ws?'WebSocket '+item.number:entries.find(e=>e.id===item.id)?.name??('新请求 '+item.number);
+          const title=entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
           const socketBusy=!!item.socketPhase && item.socketPhase!=='closed';
           return <div key={item.id} className="http-request-tab" data-active={item.id===id}>
             <button role="tab" id={'http-tab-'+item.id} aria-controls="http-request-panel" aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
@@ -409,9 +419,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           </div>;
         })}
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
-        <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={openSocket}><Icon name="plus" size={14}/>WebSocket</button></div>
+        <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button></div>
       <div className="http-tab-panel" role="tabpanel" id="http-request-panel" aria-labelledby={'http-tab-'+id}>
-      {active.ws?<WebSocketPanel id={id} draft={active.ws} change={ws=>update({ws})} phase={active.socketPhase}
+      {active.ws?<WebSocketPanel id={id} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
