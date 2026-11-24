@@ -1,3 +1,6 @@
+import {ExampleControls} from './http-examples';
+import {applyExample,exampleValues} from '../../contracts/http-examples';
+import type {RequestExample} from '../../contracts/http-client';
 import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
@@ -93,11 +96,11 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
       </section>;
 }
 
-function storedTab({id,number,draft,paused,envId,auth,tab,ws}:RequestTab):WorkspaceTab{
+function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId}:RequestTab):WorkspaceTab{
   const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,name:part.name,value:part.value}:
     {kind:part.kind,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
   const binary=draft.binary?{hint:draft.binary.hint}:undefined;
-  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws};
+  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId};
 }
 
 export function HttpPage({visible}:{visible:boolean}){
@@ -136,7 +139,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const byId=new Map(old?.tabs.map(t=>[t.id,t]));
     const changed=tabs.filter(t=>{
       const before=byId.get(t.id);
-      return !before || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
+      return !before || before.exampleId!==t.exampleId || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
     });
     const ids=tabs.map(t=>t.id);
     if(!changed.length && old?.activeId===activeId && old.focus===focus && old.tabs.length===tabs.length && old.tabs.every((t,i)=>t.id===ids[i]))return;
@@ -167,6 +170,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
+  const selectedHttp=selected?.kind==='websocket'?undefined:selected;
+  const currentExample=selectedHttp?.examples?.find(item=>item.id===active.exampleId);
   const chain=folderAuthChain(selected?.folderId,folderIndex.byId);
   const policy=active.auth??chain[0]?.auth;
   const managedHeaders=chain.flatMap(f=>f.auth?.kind==='apiKey'?[f.auth.header]:[]);
@@ -318,6 +323,23 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     if(!result.success)throw new Error('请检查 HTTP 地址、请求头和表单字段。');
     return result.data;
   }
+  function chooseExample(example?:RequestExample){
+    if(!selectedHttp)return;
+    const values=example??exampleValues(selectedHttp.request);
+    update({draft:applyExample(draft,values,currentExample,selectedHttp.request.headers),exampleId:example?.id,
+      paused:{...paused,query:example?example.pausedQuery??[]:selectedHttp.paused?.query??[]},
+      tab:values.body || values.multipart || values.binary?'请求体':'查询参数'});
+  }
+  function captureExample(request:HttpRequest,name:string,previous?:RequestExample):RequestExample{
+    return {...exampleValues(request,selectedHttp?.request.headers),name,id:previous?.id??crypto.randomUUID(),
+      pausedQuery:paused.query.length?paused.query:undefined,response:previous?.response};
+  }
+  async function createExample(name:string){
+    if(!selectedHttp)return;
+    const example=captureExample(checked(),name);
+    const entry={...selectedHttp,examples:[...selectedHttp.examples??[],example]};
+    await client.save(entry);rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
+  }
   async function save(){
     if(!value.trim()){setFeedback('请填写请求名称。');return;}
     setSaving(true);
@@ -329,14 +351,21 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       }else{
         const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
         const savedPaused={query:paused.query,headers:headers.paused};
-        entry={...metadata,auth:active.auth,request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        let request=checked(),examples=selectedHttp?.examples;
+        if(currentExample && selectedHttp){
+          const example=captureExample(request,currentExample.name,currentExample);
+          examples=examples?.map(item=>item.id===example.id?example:item);
+          request=applyExample(request,exampleValues(selectedHttp.request),example,selectedHttp.request.headers);
+          savedPaused.query=selectedHttp.paused?.query??[];
+        }
+        entry={...metadata,auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
       if(modal==='saveAs'){
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);
         else{
-          const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab};
+          const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab,exampleId:active.exampleId};
           setTabs(items=>[...items,item]);setActiveId(item.id);
         }
       }
@@ -460,6 +489,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
+          {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
+            choose={chooseExample} create={createExample}/>}
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
             <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=><label key={key}><code>{key}</code>
               <input className="input" aria-label={'路径参数 '+key} type={sensitiveKey(key)?'password':'text'} spellCheck={false}

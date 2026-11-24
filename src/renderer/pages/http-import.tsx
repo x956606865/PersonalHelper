@@ -51,7 +51,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
           }
           parent=folder.id;
         }
-        const entry={id:item.id,name:item.name,folderId:parent??undefined,request:item.request};
+        const entry={id:item.id,name:item.name,folderId:parent??undefined,request:item.request,examples:item.examples};
         await api.http!.save(entry);saved(entry);finished.add(item.id);
       }
       done(finished.size);
@@ -90,7 +90,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
         {items[0]!.groups.length>0 && <h3>{items[0]!.groups.join(' / ')}</h3>}
         {items.map(item=><label key={item.id}><input type="checkbox" aria-label={item.name} disabled={busy || written.has(item.id)} checked={selection.has(item.id) || written.has(item.id)}
           onChange={e=>{const next=new Set(selection);if(e.target.checked)next.add(item.id);else next.delete(item.id);select(next);}}/>
-          <b className="http-method">{item.request.method}</b><span>{item.name}<code>{item.request.url.split(/[?#]/,1)[0]}</code></span></label>)}
+          <b className="http-method">{item.request.method}</b><span>{item.name}{!!item.examples?.length && <small> · {item.examples.length} 个示例</small>}<code>{item.request.url.split(/[?#]/,1)[0]}</code></span></label>)}
       </section>)}</div>
     </div>}
     {error && <Notice tone="error">{error}</Notice>}

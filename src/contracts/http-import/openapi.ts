@@ -20,7 +20,11 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
   }
   function example(item:Fields){
     const schema=resolve(item.schema);
-    return item.example??resolve(Object.values(obj(item.examples))[0]).value??schema.example??item.default??schema.default??(Array.isArray(schema.examples)?schema.examples[0]:undefined);
+    if(Object.hasOwn(item,'example'))return item.example;
+    for(const raw of Object.values(obj(item.examples))){
+      try{const entry=resolve(raw);if(Object.hasOwn(entry,'value'))return entry.value;}catch{/* Try the next inline example for the default draft. */}
+    }
+    return schema.example??item.default??schema.default??(Array.isArray(schema.examples)?schema.examples[0]:undefined);
   }
   function server(operation:Fields,path:Fields){
     const location=documentUrl?new URL(documentUrl):undefined;
@@ -43,17 +47,30 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
       const op=obj(raw),name=str(op.summary??op.operationId)||method.toUpperCase()+' '+url;
       const folder=str(op['x-apifox-folder']);
       const groups=folder?(folder.match(/(?:\\.|[^/])+/g)??[]).map(s=>s.replace(/\\(.)/g,'$1')):Array.isArray(op.tags)?[str(op.tags[0])]:[];
-      preview.add(name,groups,()=>{
+      const examples=new Map<string,{label:string;key:string;mime?:string}>();
+      function readExample(item:Fields,key?:string){
+        const named=obj(item.examples);
+        if(key!==undefined && Object.hasOwn(named,key)){
+          const entry=resolve(named[key]);
+          if(!Object.hasOwn(entry,'value'))throw new Error('示例缺少内联值');
+          return entry.value;
+        }
+        return example(item);
+      }
+      function build(key?:string,chosenMime?:string){
         const request=draft(method,server(op,path).replace(/\/$/,'')+url);
         const params=new Map<string,Fields>(),query:Pair[]=[];
         for(const data of [...rows(path.parameters),...rows(op.parameters)]){
           const p=resolve(data);params.set(p.in+':'+p.name,p);
         }
         for(const p of params.values()){
-          const key=str(p.name),val=example(p);
-          if(p.in==='path')(request.pathParams??=[]).push([key,literal(val)]);
-          if(p.in==='query')query.push([key,literal(val)]);
-          if(p.in==='header')request.headers.push([key,literal(val)]);
+          const paramName=str(p.name),val=readExample(p,key);
+          if(key===undefined)for(const [id,raw] of Object.entries(obj(p.examples))){
+            examples.set(id,{label:str(obj(raw).summary)||id,key:id});
+          }
+          if(p.in==='path')(request.pathParams??=[]).push([paramName,literal(val)]);
+          if(p.in==='query')query.push([paramName,literal(val)]);
+          if(p.in==='header')request.headers.push([paramName,literal(val)]);
           if(p.in==='body'){
             const consumes=op.consumes??doc.consumes;
             setHeader(request,'Content-Type',(Array.isArray(consumes)?str(consumes[0]):'')||'application/json');
@@ -63,9 +80,16 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         }
         request.url=appendQuery(request.url,query);
         const content=obj(resolve(op.requestBody).content);
-        const mime=Object.keys(content).find(k=>k.includes('json'))??Object.keys(content)[0];
+        if(key===undefined)for(const [type,media] of Object.entries(content)){
+          for(const [id,raw] of Object.entries(obj(obj(media).examples))){
+            let entry:Fields;
+            try{entry=resolve(raw);}catch{preview.warnings.add(name+' / '+id+'：正文示例的引用无法解析。');continue;}
+            examples.set(examples.get(id)?.mime?type+' '+id:id,{label:str(entry.summary)||id,key:id,mime:type});
+          }
+        }
+        const mime=chosenMime??Object.keys(content).find(k=>k.includes('json'))??Object.keys(content)[0];
         if(mime){
-          const val=example(obj(content[mime]));
+          const val=readExample(obj(content[mime]),key);
           setHeader(request,'Content-Type',mime);
           if(val!==undefined)request.body=mime.includes('json')?JSON.stringify(val,null,2):literal(val);
           else preview.warnings.add(name+'：正文未提供示例，请在发送前填写');
@@ -73,7 +97,22 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         const security=op.security??doc.security;
         if(Array.isArray(security) && security.length)preview.warnings.add('请在发送前配置文档所需的鉴权。');
         return request;
-      });
+      }
+      const item=preview.add(name,groups,()=>build());
+      if(!item)continue;
+      for(const ex of examples.values())preview.addExample(item,ex.label,()=>build(ex.key,ex.mime));
+      for(const [code,raw] of Object.entries(obj(op.responses))){
+        try{
+          for(const [mime,media] of Object.entries(obj(resolve(raw).content))){
+            for(const [key,data] of Object.entries(obj(obj(media).examples))){
+              const entry=resolve(data);
+              if(!Object.hasOwn(entry,'value')){preview.warnings.add(name+' / '+key+'：响应示例缺少内联值。');continue;}
+              preview.addExample(item,str(entry.summary)||key,()=>item.request,{status:/^\d{3}$/.test(code)?Number(code):undefined,
+                headers:[['Content-Type',mime]],body:mime.includes('json')?JSON.stringify(entry.value,null,2):literal(entry.value)});
+            }
+          }
+        }catch{preview.warnings.add(name+'：部分响应示例的引用无法解析。');}
+      }
     }
   }
   return preview;

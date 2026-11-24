@@ -267,3 +267,9 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-ws-auth {margin-top:12px}
 .http-ws-auth summary {cursor:pointer;font-size:13px;width:fit-content}
 .http-ws-auth fieldset {border:0;padding:10px 0 0;margin:0;min-width:0}
+
+.http-examples,.http-examples>label {display:flex;align-items:center;gap:8px}
+.http-examples {margin-top:10px;flex-wrap:wrap;font-size:13px}
+.http-examples select {max-width:240px}
+.http-example-response {display:grid;gap:12px;min-width:0}
+.http-example-response pre {margin:0;padding:12px;max-height:50vh;overflow:auto;background:var(--muted);border-radius:8px}

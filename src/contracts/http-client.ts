@@ -43,6 +43,13 @@ const pausedPair=z.object({
 });
 const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
 export type PausedRows=z.infer<typeof pausedRows>;
+export const requestExample=z.object({
+  id:z.uuid(),name:z.string().trim().min(1).max(120),query:z.string(),pausedQuery:pausedRows.shape.query.optional(),
+  pathParams:fields.shape.pathParams,body:fields.shape.body,contentType:z.string().optional(),
+  multipart:fields.shape.multipart,binary:fields.shape.binary,headerOverrides:fields.shape.headers.optional(),
+  response:z.object({status:z.number().int().optional(),statusText:z.string().optional(),headers:z.array(z.tuple([z.string(),z.string()])),body:z.string()}).optional(),
+});
+export type RequestExample=z.infer<typeof requestExample>;
 export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth}
 export const folderChange=z.union([
   z.object({auth:httpAuth.nullable()}).strict(),
@@ -60,7 +67,7 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
 
 const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120)});
 export const savedRequest=z.discriminatedUnion('kind',[
-  libraryEntry.extend({kind:z.literal('http').optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional()}),
+  libraryEntry.extend({kind:z.literal('http').optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional(),examples:z.array(requestExample).optional()}),
   libraryEntry.extend({kind:z.literal('websocket'),auth:httpAuth.optional(),request:socketDraft.refine(draft=>socketTemplateUrl(draft.url),'请填写有效的 WebSocket 地址。')}),
 ]);
 export type SavedRequest=z.infer<typeof savedRequest>;

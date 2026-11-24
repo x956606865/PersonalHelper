@@ -1,7 +1,7 @@
 import type {HttpRequest} from '../http-client';
 import {allowsHttpBody} from '../http-method';
 import {queryParts} from '../http-environment';
-import {active,appendQuery,draft,ImportPreview,literal,obj,pairs,rows,setForm,setHeader,str,type Fields} from './common';
+import {active,appendQuery,draft,ImportPreview,literal,obj,pairs,pausedQueryRows,rows,setForm,setHeader,str,type Fields} from './common';
 
 function colonParams(url:string){
   const {base,query,fragment}=queryParts(url);
@@ -15,6 +15,29 @@ function bearer(request:HttpRequest,auth:Fields,preview:ImportPreview){
   }else if(kind && !['none','noauth','inherit'].includes(kind))preview.warnings.add('请在发送前配置 '+kind+' 鉴权。');
 }
 
+function postmanRequest(raw:unknown,inherited:Fields,preview:ImportPreview){
+  const data=obj(raw),url=obj(data.url);
+  const hosts=Array.isArray(url.host)?url.host.join('.'):str(url.host);
+  const pathname=Array.isArray(url.path)?url.path.join('/'):str(url.path);
+  let address=str(data.url)||str(url.raw);
+  if(!address && hosts)address=(url.protocol?url.protocol+'://':'')+hosts+(url.port?':'+url.port:'')+(pathname?'/'+pathname:'');
+  if(Array.isArray(url.query)){
+    const {base,fragment}=queryParts(address);
+    address=appendQuery(base+fragment,pairs(url.query));
+  }
+  const request=draft(data.method??'GET',colonParams(typeof raw==='string'?raw:address));
+  request.headers=pairs(data.header);request.pathParams=pairs(url.variable);
+  bearer(request,obj(data.auth??inherited),preview);
+  const body=obj(data.body);
+  if(body.mode==='raw'){
+    request.body=str(body.raw);
+    if(obj(obj(body.options).raw).language==='json')setHeader(request,'Content-Type','application/json');
+  }else if(body.mode==='urlencoded' || body.mode==='formdata'){
+    setForm(request,body[body.mode],body.mode==='formdata'?'multipart/form-data':'application/x-www-form-urlencoded');
+  }else if(body.mode && body.mode!=='none')throw new Error('未支持的正文格式 '+body.mode);
+  return request;
+}
+
 export function readPostman(doc:Fields){
   const preview=new ImportPreview('Postman Collection');
   if(rows(doc.variable).length)preview.warnings.add('集合变量需在工作台环境中配置。');
@@ -23,28 +46,27 @@ export function readPostman(doc:Fields){
       const name=str(item.name);
       if(rows(item.event).length)preview.warnings.add('集合脚本不会导入。');
       if(Array.isArray(item.item)){visit(item.item,[...path,name],obj(item.auth??inherited));continue;}
-      preview.add(name,path,()=>{
-        const data=obj(item.request),url=obj(data.url);
-        const hosts=Array.isArray(url.host)?url.host.join('.'):str(url.host);
-        const pathname=Array.isArray(url.path)?url.path.join('/'):str(url.path);
-        let address=str(data.url)||str(url.raw);
-        if(!address && hosts)address=(url.protocol?url.protocol+'://':'')+hosts+(url.port?':'+url.port:'')+(pathname?'/'+pathname:'');
-        if(Array.isArray(url.query)){
-          const {base,fragment}=queryParts(address);
-          address=appendQuery(base+fragment,pairs(url.query));
-        }
-        const request=draft(data.method??'GET',colonParams(typeof item.request==='string'?item.request:address));
-        request.headers=pairs(data.header);request.pathParams=pairs(url.variable);
-        bearer(request,obj(data.auth??inherited),preview);
-        const body=obj(data.body);
-        if(body.mode==='raw'){
-          request.body=str(body.raw);
-          if(obj(obj(body.options).raw).language==='json')setHeader(request,'Content-Type','application/json');
-        }else if(body.mode==='urlencoded' || body.mode==='formdata'){
-          setForm(request,body[body.mode],body.mode==='formdata'?'multipart/form-data':'application/x-www-form-urlencoded');
-        }else if(body.mode && body.mode!=='none')throw new Error('未支持的正文格式 '+body.mode);
-        return request;
-      });
+      const candidate=preview.add(name,path,()=>postmanRequest(item.request,inherited,preview));
+      if(!candidate)continue;
+      for(const row of rows(item.response)){
+        const response={status:typeof row.code==='number'?row.code:undefined,statusText:str(row.status),
+          headers:pairs(row.header),body:str(row.body)};
+        preview.addExample(candidate,str(row.name),()=>{
+          const original=row.originalRequest?postmanRequest(row.originalRequest,inherited,preview):candidate.request;
+          if(original.method!==candidate.request.method)throw new Error('示例方法与接口不同');
+          const segments=(url:string)=>queryParts(url).base.replace(/^(?:https?:\/\/[^/]+|\{\{[^}]+\}\})/i,'').split('/');
+          const path=segments(candidate.request.url),actual=segments(original.url);
+          const values=new Map(original.pathParams);
+          if(path.length!==actual.length)throw new Error('示例路径与接口不同');
+          path.forEach((segment,i)=>{
+            if(segment===actual[i])return;
+            const key=/^\{([\w.-]+)\}$/.exec(segment)?.[1];
+            if(!key)throw new Error('示例路径与接口不同');
+            values.set(key,decodeURIComponent(actual[i]!));
+          });
+          return {...original,pathParams:[...values]};
+        },response,pausedQueryRows(obj(obj(row.originalRequest??item.request).url).query));
+      }
     }
   }
   visit(doc.item,[],obj(doc.auth));
@@ -113,20 +135,36 @@ export function readApifox(doc:Fields){
   function visit(items:unknown,path:string[]){
     for(const item of rows(items)){
       if(item.api){
-        const api=obj(item.api),p=obj(api.parameters),body=obj(api.requestBody);
-        preview.add(str(api.name??item.name),path,()=>{
+        const api=obj(item.api),params=obj(api.parameters),body=obj(api.requestBody);
+        function requestFor(p:Fields,payload:Fields){
           const route=str(api.path);
           const request=draft(api.method,appendQuery(route.startsWith('/')?'{{baseUrl}}'+route:route,pairs(p.query)));
           request.pathParams=pairs(p.path);request.headers=pairs(p.header);
-          const mime=body.type==='json'?'application/json':str(body.type);
-          if(mime==='multipart/form-data' || mime==='application/x-www-form-urlencoded')setForm(request,body.parameters,mime);
+          const mime=payload.type==='json'?'application/json':str(payload.type);
+          if(mime==='multipart/form-data' || mime==='application/x-www-form-urlencoded')setForm(request,payload.parameters,mime);
           else if(mime && mime!=='none'){
             setHeader(request,'Content-Type',mime);
-            const first=rows(body.examples)[0];
-            request.body=literal(body.data??body.example??first?.value??first?.data??obj(body.jsonSchema).example);
+            const first=rows(payload.examples)[0];
+            request.body=literal(payload.data??payload.sampleValue??payload.example??first?.value??first?.data??obj(payload.jsonSchema).example);
           }
           return request;
-        });
+        }
+        const candidate=preview.add(str(api.name??item.name),path,()=>requestFor(params,body));
+        if(candidate){
+          for(const row of rows(api.cases??item.cases)){
+            preview.addExample(candidate,str(row.name),()=>requestFor({...params,...obj(row.parameters)},
+              row.requestBody?{...body,...obj(row.requestBody)}:body),undefined,pausedQueryRows(obj(row.parameters).query??params.query));
+          }
+          for(const row of rows(api.responseExamples)){
+            const definition=rows(api.responses).find(r=>r.id===row.responseId);
+            const code=Number(definition?.code);
+            preview.addExample(candidate,str(row.name??row.oasKey),()=>candidate.request,{headers:[],
+              status:Number.isInteger(code)?code:undefined,body:literal(row.data)});
+          }
+          for(const row of rows(body.examples)){
+            preview.addExample(candidate,str(row.name??row.summary??row.oasKey??row.key),()=>({...candidate.request,body:literal(row.value??row.data)}));
+          }
+        }
       }
       if(Array.isArray(item.items))visit(item.items,[...path,str(item.name)]);
     }

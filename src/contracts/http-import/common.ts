@@ -1,4 +1,5 @@
-import {httpTemplate,type HttpRequest} from '../http-client';
+import {exampleValues} from '../http-examples';
+import {httpTemplate,requestExample,type RequestExample,type HttpRequest,type PausedRows} from '../http-client';
 import {allowsHttpBody,httpMethods} from '../http-method';
 import {encodeHttpPairs,hasVariables,queryParts,sensitiveKey} from '../http-environment';
 
@@ -8,8 +9,13 @@ export const obj=(v:unknown):Fields=>v!==null && typeof v==='object' && !Array.i
 export const rows=(v:unknown):Fields[]=>Array.isArray(v)?v.map(obj):[];
 export const str=(v:unknown)=>typeof v==='string'?v:'';
 export const literal=(v:unknown)=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
-export const active=(v:unknown)=>rows(v).filter(row=>row.disabled!==true && row.enabled!==false);
+export const active=(v:unknown)=>rows(v).filter(row=>row.disabled!==true && row.enabled!==false && row.enable!==false);
 export const pairs=(v:unknown):Pair[]=>active(v).map(row=>[str(row.key??row.name),literal(row.value??row.example??row.default)] as Pair).filter(([name])=>name!=='');
+export function pausedQueryRows(input:unknown):PausedRows['query']{
+  const entries=rows(input).filter(row=>str(row.key??row.name));
+  return entries.flatMap((row,index)=>row.disabled===true || row.enabled===false || row.enable===false
+    ?[{index,pair:[str(row.key??row.name),literal(row.value??row.example??row.default)] as Pair}]:[]);
+}
 export function appendQuery(url:string,params:Pair[]){
   if(!params.length)return url;
   const {base,query,fragment}=queryParts(url);
@@ -37,7 +43,7 @@ export function setForm(request:HttpRequest,params:unknown,mime:string){
     request.body=encodeHttpPairs(pairs(params));setHeader(request,'Content-Type','application/x-www-form-urlencoded');
   }
 }
-export interface Candidate {id:string;name:string;groups:string[];request:HttpRequest}
+export interface Candidate {id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[]}
 export class ImportPreview {
   items:Candidate[]=[];
   warnings=new Set<string>();
@@ -50,7 +56,16 @@ export class ImportPreview {
       if(request.headers.some(([key,value])=>value && !hasVariables(value) && (sensitiveKey(key) || /^(?:cookie|(?:proxy-)?authorization)$/i.test(key))))
         this.warnings.add('部分请求头含有凭据，导入后会随请求保存。');
       if(groups.some(group=>group.length>120))throw new Error('文件夹名称超过 120 字');
-      this.items.push({id:crypto.randomUUID(),name:(name.trim()||request.method+' '+request.url).slice(0,120),groups:groups.filter(Boolean),request:parsed.data});
+      const item:Candidate={id:crypto.randomUUID(),name:(name.trim()||request.method+' '+request.url).slice(0,120),groups:groups.filter(Boolean),request:parsed.data};
+      this.items.push(item);return item;
     }catch(error){this.warnings.add((name||'未命名请求')+'：'+(error instanceof Error?error.message:'无法导入'));}
   }
+  addExample(item:Candidate,name:string,read:()=>HttpRequest,response?:RequestExample['response'],pausedQuery?:PausedRows['query']){
+    try{
+      const request=httpTemplate.parse(read());
+      const example=requestExample.parse({...exampleValues(request,item.request.headers),pausedQuery:pausedQuery?.length?pausedQuery:undefined,id:crypto.randomUUID(),name:name.trim().slice(0,120)||'示例 '+((item.examples?.length??0)+1),response});
+      (item.examples??=[]).push(example);
+    }catch{this.warnings.add(item.name+' / '+name+'：示例格式无效，已跳过。');}
+  }
+
 }
