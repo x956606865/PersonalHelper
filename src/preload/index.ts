@@ -179,6 +179,8 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     removeCookie:(environment,key)=>ipcRenderer.invoke('http:remove-cookie',environment,key),
     copyCurl:(draft,environment,files)=>ipcRenderer.invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
     listEnvironments:()=>ipcRenderer.invoke('http:environments'),saveEnvironment:entry=>ipcRenderer.invoke('http:save-environment',entry),
+    listFolders:()=>ipcRenderer.invoke('http:folders'),createFolder:(parent,name)=>ipcRenderer.invoke('http:create-folder',parent,name),
+    moveRequest:(id,folder)=>ipcRenderer.invoke('http:move-request',id,folder),
     list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),
     history:filter=>ipcRenderer.invoke('http:history',filter),historyDetail:id=>ipcRenderer.invoke('http:history-detail',id),
     cancel:id=>ipcRenderer.invoke('http:cancel',id),

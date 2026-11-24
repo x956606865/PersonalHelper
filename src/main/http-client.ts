@@ -33,6 +33,14 @@ export async function saveRequest(directory:string,input:unknown){
   await writeJsonFile(join(directory,entry.id+'.json'),entry);
 }
 
+export async function moveRequest(directory:string,id:unknown,folderId:string|undefined){
+  const filename=join(directory,z.uuid().parse(id)+'.json');
+  const entry=savedRequest.parse(JSON.parse(await readFile(filename,'utf8')));
+  entry.folderId=folderId;
+  await writeJsonFile(filename,entry);
+  return entry;
+}
+
 export const httpUploads=z.array(z.object({path:z.string().min(1).refine(isAbsolute),type:z.string()})).max(256);
 
 async function prepareUpload(request:HttpRequest,input:unknown){

@@ -28,7 +28,8 @@ const pausedPair=z.object({
 });
 const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
 export type PausedRows=z.infer<typeof pausedRows>;
-export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
+export interface HttpFolder {id:string;parentId:string|null;name:string}
+export const savedRequest=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpHop {method:HttpMethod;url:string;status:number}
 export interface HttpResponse {hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
@@ -44,6 +45,9 @@ export interface HttpClient {
   onReceiving(listener:(sendId:string)=>void):()=>void;
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
+  listFolders():Promise<HttpFolder[]>;
+  createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
+  moveRequest(id:string,folderId:string|null):Promise<SavedRequest>;
   list():Promise<SavedRequest[]>;
   save(entry:SavedRequest):Promise<void>;
   history(filter:HistoryFilter):Promise<HttpHistoryPage>;

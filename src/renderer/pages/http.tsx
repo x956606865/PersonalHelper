@@ -1,8 +1,9 @@
-import {Activity,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {httpTemplate,type HttpRequest,type SavedRequest,type PausedRows,type HttpSendResult} from '../../contracts/http-client';
+import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {httpTemplate,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult} from '../../contracts/http-client';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
+import {FolderSelect,HttpLibrary,indexFolders} from './http-library';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import {HttpHistoryDialog} from './http-history';
@@ -71,6 +72,11 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
 export function HttpPage({visible}:{visible:boolean}){
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
+  const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
+  const folderIndex=useMemo(()=>indexFolders(folders),[folders]);
+  function rememberEntry(entry:SavedRequest){
+    setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
+  }
   const nextNumber=useRef(2);
   const [tabs,setTabs]=useState(()=>[createTab(1,localStorage.getItem('reipanel.http.environment')??'')]);
   const [activeId,setActiveId]=useState(tabs[0]!.id);
@@ -122,6 +128,7 @@ export function HttpPage({visible}:{visible:boolean}){
   useEffect(()=>{
     let active=true;
     client.listEnvironments().then(rows=>{if(active)setEnvironments(rows);},e=>{if(active)setLoadError(errorText(e));});
+    client.listFolders().then(rows=>{if(active)setFolders(rows);},e=>{if(active)setLoadError(errorText(e));});
     client.list().then(rows=>{if(active)setEntries(rows);},e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
@@ -152,6 +159,7 @@ export function HttpPage({visible}:{visible:boolean}){
     setTabs(remaining);
   }
   function dialog(which:'import'|'save'){
+    setSaveFolder(selected?.folderId??'');
     setValue(which==='save'?selected?.name??'':'');setFeedback('');setModal(which);
   }
   function checked(){
@@ -165,9 +173,9 @@ export function HttpPage({visible}:{visible:boolean}){
     try{
       const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
       const savedPaused={query:paused.query,headers:headers.paused};
-      const entry={id,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+      const entry={id,folderId:saveFolder||undefined,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       await client.save(entry);
-      setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
+      rememberEntry(entry);
       setModal(undefined);toast('success','请求已保存');
     }catch(e){setFeedback(errorText(e));}finally{setSaving(false);}
   }
@@ -210,12 +218,8 @@ export function HttpPage({visible}:{visible:boolean}){
     <header className="page-head"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入 cURL</button></header>
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div className="http-layout"><aside className="http-library">
-      <header><h2>已保存请求</h2></header>
-      {entries.length===0 && <p>暂无已保存请求</p>}
-      {entries.map(entry=><button key={entry.id} className="http-item" aria-pressed={entry.id===id} onClick={()=>open(entry.request,entry.id,entry.paused)}>
-        <span className="http-method" data-method={entry.request.method}>{entry.request.method}</span><span>{entry.name}</span></button>)}
-    </aside><div className="http-work">
+    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} open={entry=>open(entry.request,entry.id,entry.paused)}
+      created={folder=>setFolders(rows=>[...rows,folder])} moved={rememberEntry}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=entries.find(e=>e.id===item.id)?.name??('新请求 '+item.number);
@@ -293,7 +297,8 @@ export function HttpPage({visible}:{visible:boolean}){
         if(modal==='save'){void save();return;}
         try{open(importCurl(value));setModal(undefined);setValue('');}catch(e){setFeedback(errorText(e));}
       }}>{modal==='save'?'保存':'填入请求'}</button></>}>
-      {modal==='save'?<label className="http-label">请求名称<input className="input" maxLength={120} value={value} onChange={e=>setValue(e.target.value)}/></label>:
+      {modal==='save'?<div className="http-folder-fields"><label className="http-label">请求名称<input className="input" maxLength={120} value={value} onChange={e=>setValue(e.target.value)}/></label>
+        <FolderSelect paths={folderIndex.paths} value={saveFolder} onChange={setSaveFolder} label="保存到文件夹"/></div>:
         <textarea aria-label="cURL 命令" className="input http-code" placeholder="curl 'https://api.example.com/…'" spellCheck={false} value={value} onChange={e=>{setValue(e.target.value);setFeedback('');}}/>}
       {feedback && <Notice tone="error">{feedback}</Notice>}
     </Dialog>}

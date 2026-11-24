@@ -8,7 +8,6 @@
 .http-library p,.http-muted,.http-summary {color:var(--muted-foreground);font-size:13px}
 .http-library p,.http-muted {margin:14px 0 4px}
 .http-item {width:100%;display:flex;align-items:baseline;gap:8px;border:0;border-radius:6px;padding:9px 7px;text-align:start;background:transparent;color:inherit;cursor:pointer;overflow-wrap:anywhere}
-.http-item[aria-pressed=true],.http-item:hover {background:var(--accent)}
 .http-method {font:600 11px var(--font-mono);color:var(--muted-foreground)}
 .http-controls {margin-top:16px}
 .http-history-result b[data-canceled=true] {color:var(--muted-foreground)}
@@ -133,3 +132,21 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-redirect-trace li {display:grid;grid-template-columns:3ch 6ch minmax(0,1fr);gap:10px;align-items:baseline;font:12px/1.5 var(--font-mono);user-select:text}
 .http-redirect-trace li span {color:var(--muted-foreground)}
 .http-redirect-trace code {overflow-wrap:anywhere}
+
+.http-library-search {display:flex;align-items:center;gap:7px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;color:var(--muted-foreground);margin-bottom:8px}
+.http-library-search:focus-within {border-color:var(--primary)}
+.http-library-search input {background:transparent;color:var(--foreground);border:0;outline:0;min-width:0;width:100%;font:inherit;font-size:13px}
+.http-library-list {list-style:none;margin:0;padding:0}
+.http-library-list .http-library-list:not(:empty) {margin-inline-start:8px;padding-inline-start:5px;border-inline-start:1px solid var(--border)}
+.http-library-row {display:flex;align-items:center;gap:2px;border-radius:6px}
+.http-library-row:hover,.http-library-row:focus-within {background:var(--muted)}
+.http-library-row[data-selected=true] {background:var(--accent)}
+.http-library-row .http-item,.http-folder-toggle {flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;padding:7px 4px}
+.http-folder-toggle {align-items:center;border:0;color:inherit;font:inherit;font-size:13px;text-align:left;background:transparent;cursor:pointer}
+.http-folder-toggle svg {flex-shrink:0;color:var(--muted-foreground)}
+.http-folder-toggle span,.http-library-title {min-width:0;overflow-wrap:anywhere}
+.http-library-title small {display:block;color:var(--muted-foreground);font-size:11px;margin-top:3px}
+.http-row-action {opacity:0;flex-shrink:0}
+.http-library-row:hover .http-row-action,.http-library-row:focus-within .http-row-action {opacity:1}
+@media(hover:none){.http-row-action {opacity:1}}
+.http-folder-fields {display:grid;gap:12px}

@@ -3,7 +3,8 @@ import {HttpCookies} from './http-cookies';
 import {cookieKey,httpRequest,httpTemplate} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
-import {httpUploads,listRequests,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {HttpFolders} from './http-folders';
+import {httpUploads,listRequests,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpHistory} from './http-history';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
@@ -556,7 +557,15 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('http:environments',(event,...args)=>{httpSender(event,args,0);return listEnvironments(environmentDirectory);});
     ipcMain.handle('http:save-environment',(event,...args)=>{httpSender(event,args,1);return saveEnvironment(environmentDirectory,args[0]);});
     ipcMain.handle('http:list',(event,...args)=>{httpSender(event,args,0);return listRequests(requestDirectory);});
-    ipcMain.handle('http:save',(event,...args)=>{httpSender(event,args,1);return saveRequest(requestDirectory,args[0]);});
+    const folders=new HttpFolders(path.join(userData,'http-folders.sqlite'));
+    ipcMain.handle('http:folders',(event,...args)=>{httpSender(event,args,0);return folders.list();});
+    ipcMain.handle('http:create-folder',(event,...args)=>{httpSender(event,args,2);return folders.create(args[0],args[1]);});
+    ipcMain.handle('http:move-request',(event,...args)=>{httpSender(event,args,2);return moveRequest(requestDirectory,args[0],folders.destination(args[1]));});
+    ipcMain.handle('http:save',(event,...args)=>{
+      httpSender(event,args,1);
+      folders.destination(args[0]?.folderId);
+      return saveRequest(requestDirectory,args[0]);
+    });
     const cookies=new HttpCookies(path.join(userData,'http-cookies.sqlite'));
     const cookieEnvironment=httpEnvironment.shape.id.nullable();
     ipcMain.handle('http:cookies',(event,...args)=>{
