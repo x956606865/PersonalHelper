@@ -80,5 +80,5 @@ export function sentRequestSnapshot(request:HttpRequest,upload:FormData|File|und
     url:mask(address),headers,body:mask(body),multipart,
     binary:upload instanceof File?{name:mask(upload.name),bytes:upload.size}:undefined,
     edit:{headerNames:request.headers.map(([key])=>mask(key.toLowerCase())),auth:context.auth,
-      headerBindings:context.headerBindings,followRedirects:request.followRedirects}};
+      headerBindings:context.headerBindings,followRedirects:request.followRedirects,timeoutSeconds:request.timeoutSeconds}};
 }

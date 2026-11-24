@@ -75,6 +75,7 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
       throw new Error('cURL 会把自定义凭据头转发给重定向站点。请关闭跟随重定向后复制。');
     args.push(implicitMethod?'--location':'--follow','--max-redirs','20','--proto-redir','=http,https');
   }
+  if(request.timeoutSeconds!==undefined)args.push('--max-time',String(request.timeoutSeconds));
   if(request.method==='HEAD')args.push('--head');
   else if(!request.followRedirects || !implicitMethod)args.push('--request',request.method);
   const {base,query,fragment}=queryParts(request.url);

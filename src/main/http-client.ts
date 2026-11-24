@@ -195,7 +195,9 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const hops:HttpHop[]=[];
   const maskedHops=()=>hops.map(hop=>({...hop,url:mask(hop.url)}));
   let response:HttpResponse;
-  const signal=destination?cancel:AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
+  const timeoutSeconds=request.timeoutSeconds??(destination?undefined:60);
+  const deadline=timeoutSeconds===undefined?undefined:AbortSignal.timeout(timeoutSeconds*1000);
+  const signal=deadline?AbortSignal.any([cancel,deadline]):cancel;
   try{
     signal.throwIfAborted();
     const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture);
@@ -212,9 +214,10 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
       return {canceled:true,sentRequest};
     }
     mask=redactor(request,[...secrets]);
-    const reason=mask(error instanceof Error?error.message:'请求失败');
-    history.add({...record,sentRequest,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
-    if(sentRequest || hops.length)return {error:reason,sentRequest,hops:request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status)?maskedHops():[]};
+    const timedOut=deadline?.aborted && signal.reason===deadline.reason;
+    const reason=timedOut?'请求已超时（'+timeoutSeconds+' 秒）':mask(error instanceof Error?error.message:'请求失败');
+    history.add({...record,sentRequest,status:null,statusText:timedOut?'已超时':'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
+    if(timedOut || sentRequest || hops.length)return {error:reason,sentRequest,hops:request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status)?maskedHops():[]};
     throw new Error(reason);
   }
   response.sentRequest=snapshotRequest();

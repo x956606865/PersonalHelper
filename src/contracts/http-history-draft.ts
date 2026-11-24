@@ -35,7 +35,7 @@ export function historyDraft(sent:SentRequest,needsCookie=false):HttpRequest{
     if(!supplied && !(name==='cookie' && needsCookie) && !(name==='content-type' && sent.binary))continue;
     headers.push([refill(key),value.includes('••••')?(bindings.get(name)??refill(value)):value]);
   }
-  return {method:sent.method,url:refill(sent.url),body:refill(sent.body),headers,followRedirects:edit?.followRedirects,
+  return {method:sent.method,url:refill(sent.url),body:refill(sent.body),headers,followRedirects:edit?.followRedirects,timeoutSeconds:edit?.timeoutSeconds,
     binary:sent.binary?{hint:sent.binary.name}:undefined,
     multipart:sent.multipart?.map(part=>part.file?{kind:'file',name:refill(part.name),hint:part.value,mediaType:part.mediaType}:
       {kind:'text',name:refill(part.name),value:refill(part.value)})};

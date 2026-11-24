@@ -11,12 +11,16 @@ function validUrl(value:string){
   try{const url=new URL(value);return ['http:','https:'].includes(url.protocol) && !url.username && !url.password;}
   catch{return false;}
 }
+// Node timers accept at most a signed 32-bit delay in milliseconds.
+export const maxTimeoutSeconds=Math.floor(0x7fffffff/1000);
+export const httpTimeout=z.number().int().positive().max(maxTimeoutSeconds);
 export const binaryBody=z.object({hint:z.string().max(1024).optional()});
 const fields=z.object({
   binary:binaryBody.optional(),
   method:z.enum(httpMethods),
   credentialHeader:headerName.optional(),
   followRedirects:z.boolean().optional(),
+  timeoutSeconds:httpTimeout.optional(),
   pathParams:z.array(z.tuple([z.string(),z.string().max(32768)])).optional(),
   url:z.string().trim().min(1).max(32768),
   headers:z.array(z.tuple([z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),z.string().max(65536).regex(/^[^\r\n\0]*$/)])).max(256),

@@ -124,7 +124,11 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-download-result span {color:var(--muted-foreground);font-variant-numeric:tabular-nums}
 @media(max-width:650px){.http-address {grid-template-columns:88px minmax(0,1fr)}.http-send-actions {grid-column:1/-1;justify-content:flex-end}}
 
-.http-redirect-option {margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+.http-request-options {flex-wrap:wrap;align-items:center;row-gap:5px}
+.http-transport-options {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-left:auto;padding:3px 0}
+.http-timeout-option {display:flex;align-items:center;gap:5px;font-size:13px}
+.http-timeout-option .input {width:8ch;height:26px;padding:0 6px;text-align:center;font-variant-numeric:tabular-nums}
+.http-redirect-option {display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
 .http-redirect-option input {margin:0;accent-color:var(--primary)}
 .http-redirect-trace {margin-top:14px;padding:10px 12px;border-radius:8px;background:var(--muted)}
 .http-redirect-trace h3 {margin:0 0 6px;font-size:12px;font-weight:600}

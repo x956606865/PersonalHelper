@@ -30,6 +30,6 @@ export interface SentRequest {
   headers:[string,string][];body:string;
   binary?:{name:string;bytes:number};
   multipart?:{name:string;value:string;file:boolean;mediaType?:string}[];
-  edit?:{headerNames:string[];auth?:HttpAuth;headerBindings?:[string,string][];followRedirects?:boolean};
+  edit?:{headerNames:string[];auth?:HttpAuth;headerBindings?:[string,string][];followRedirects?:boolean;timeoutSeconds?:number};
 }
 export interface HttpHistoryDetail extends HttpHistoryItem {body:string;truncated:boolean;sentRequest?:SentRequest;needsCookie?:boolean}

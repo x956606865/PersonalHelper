@@ -1,4 +1,4 @@
-import {httpTemplate,type HttpRequest} from './http-client';
+import {httpTemplate,httpTimeout,type HttpRequest} from './http-client';
 
 import {queryParts} from './http-environment';
 import {httpMethods,allowsHttpBody} from './http-method';
@@ -47,6 +47,7 @@ export function importCurl(command:string):HttpRequest{
   const [executable,...args]=argumentsOf(command);
   if(executable!=='curl' && executable!=='/usr/bin/curl')throw new Error('请粘贴以 curl 开头的命令。');
   let method='',url:string|undefined,json=false,head=false,queryData=false,followRedirects=false;
+  let timeoutSeconds:number|undefined;
   const multipart:MultipartPart[]=[];
   const data:string[]=[],headers:HttpRequest['headers']=[];
   function address(value:string){
@@ -64,13 +65,18 @@ export function importCurl(command:string):HttpRequest{
     if(arg==='--no-location'){followRedirects=false;continue;}
     if(arg==='--head'){head=true;continue;}
     if(arg==='--get'){queryData=true;continue;}
-    if(['--include','--show-headers','--compressed','--silent','--show-error','--globoff'].includes(arg))continue;
+    if(['--disable','--include','--show-headers','--compressed','--silent','--show-error','--globoff'].includes(arg))continue;
     const split=arg.startsWith('--')?arg.indexOf('='):arg.length>2?2:-1;
     const flag=split<0?arg:arg.slice(0,split);
-    if(!['-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--data-urlencode','--json','-F','--form','--form-string'].includes(flag))
+    if(!['-m','--max-time','-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--data-urlencode','--json','-F','--form','--form-string'].includes(flag))
       throw new Error('此 cURL 选项暂不支持：'+flag);
     const value=split<0?args[++i]:arg.slice(split+(arg.startsWith('--')?1:0));
     if(value===undefined)throw new Error('cURL 选项缺少参数：'+flag);
+    if(flag==='-m' || flag==='--max-time'){
+      timeoutSeconds=Number(value);
+      if(!httpTimeout.safeParse(timeoutSeconds).success)throw new Error('请求超时需要填写有效的正整数秒数。');
+      continue;
+    }
     if(['-F','--form','--form-string'].includes(flag)){multipart.push(...curlFormParts(value,flag==='--form-string'));continue;}
     if(flag==='--url'){address(value);continue;}
     if(flag==='-X' || flag==='--request'){method=value.toUpperCase();continue;}
@@ -107,7 +113,7 @@ export function importCurl(command:string):HttpRequest{
   const has=(name:string)=>headers.some(([key])=>key.toLowerCase()===name);
   if(data.length && !has('content-type'))headers.push(['Content-Type',json?'application/json':'application/x-www-form-urlencoded']);
   if(json && !has('accept'))headers.push(['Accept','application/json']);
-  const parsed=httpTemplate.safeParse({method:chosen,url,...(followRedirects?{followRedirects}:{}),headers:multipart.length?headers.filter(([key])=>key.toLowerCase()!=='content-type'):headers,multipart:multipart.length?multipart:undefined,body:data.join(json?'':'&')});
+  const parsed=httpTemplate.safeParse({method:chosen,url,...(timeoutSeconds===undefined?{}:{timeoutSeconds}),...(followRedirects?{followRedirects}:{}),headers:multipart.length?headers.filter(([key])=>key.toLowerCase()!=='content-type'):headers,multipart:multipart.length?multipart:undefined,body:data.join(json?'':'&')});
   if(!parsed.success)throw new Error('请检查 HTTP 地址、请求头和请求体。');
   return parsed.data;
 }
