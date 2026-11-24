@@ -305,3 +305,10 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-xml-attribute {color:light-dark(#185d91,#94c8f5)}
 .http-xml-value {color:light-dark(#25633d,#8fcca8)}
 .http-xml-markup {color:var(--muted-foreground)}
+
+.http-response>header,.http-response .http-summary {flex-wrap:wrap}
+.http-response .http-summary {justify-content:flex-end}
+.http-size {margin:12px 0;padding:12px 14px;border-radius:8px;background:var(--muted);font-size:13px}
+.http-size dl {margin:0;display:grid;gap:8px}
+.http-size dl>div {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.http-size dd {margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}

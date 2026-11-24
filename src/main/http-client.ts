@@ -130,11 +130,13 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
 
 async function readResponse(response:Response,signal:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,mask:(text:string)=>string,destination?:string):Promise<Omit<HttpResponse,keyof HttpDuration>>{
   const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText};
+  const length=response.headers.get('content-length');
+  const declaredBytes=length!==null && /^\d+$/.test(length) && Number.isSafeInteger(Number(length))?Number(length):undefined;
   if(destination){
     onReceiving();
     try{
       const download=await writeResponseFile(response,destination,signal);
-      return {...summary,download,body:'',truncated:false};
+      return {...summary,download,size:{capturedBytes:download.bytes,declaredBytes},body:'',truncated:false};
     }finally{
       if(response.body && !response.body.locked)await response.body.cancel().catch(()=>{});
     }
@@ -160,7 +162,7 @@ async function readResponse(response:Response,signal:AbortSignal,onReceiving:(ev
     if(bytes>limit){truncated=true;await reader.cancel();break;}
   }
   parts.push(decoder.decode());
-  return {...summary,body:parts.join(''),truncated};
+  return {...summary,size:{capturedBytes:Math.min(bytes,limit),declaredBytes},body:parts.join(''),truncated};
 }
 
 function sensitiveLiterals(request:HttpRequest,variables:string[]){

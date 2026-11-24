@@ -23,6 +23,10 @@ export type HistoryFilter=z.infer<typeof historyFilter>;
 export interface HttpTiming {
   oauthMs?:number;oauthReused?:boolean;headersMs?:number;bodyMs?:number;
 }
+export interface HttpResponseSize {
+  capturedBytes:number;
+  declaredBytes?:number;
+}
 export interface HttpHistoryItem {
   id:number;name:string;started:number;environmentId:string|null;environmentName:string;
   method:string;host:string;status:number|null;statusText:string;elapsed:number;
@@ -37,4 +41,4 @@ export interface SentRequest {
   multipart?:{name:string;value:string;file:boolean;mediaType?:string}[];
   edit?:{headerNames:string[];auth?:HttpAuth;headerBindings?:[string,string][];followRedirects?:boolean;timeoutSeconds?:number};
 }
-export interface HttpHistoryDetail extends HttpHistoryItem {timing?:HttpTiming;body:string;truncated:boolean;sentRequest?:SentRequest;needsCookie?:boolean}
+export interface HttpHistoryDetail extends HttpHistoryItem {size?:HttpResponseSize;timing?:HttpTiming;body:string;truncated:boolean;sentRequest?:SentRequest;needsCookie?:boolean}

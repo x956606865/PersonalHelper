@@ -14,6 +14,8 @@ import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-lib
 import {WebSocketPanel,type SocketPhase} from './http-websocket';
 import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
+import {bytes} from '../lib/format-bytes';
+import {HttpSizeDetails} from './http-response-size';
 import {HttpTimingDetails} from './http-timing';
 import {XmlResponseBody} from './http-xml';
 import {HtmlResponseBody} from './http-html';
@@ -59,7 +61,7 @@ function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:stri
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
 function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>void;item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
-  const [showTiming,setShowTiming]=useState(false);
+  const [detail,setDetail]=useState<'timing'|'size'|null>(null);
   const response=result && 'status' in result?result:undefined;
   const mediaType=response?.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';',1)[0]?.trim().toLowerCase();
   const xml=mediaType==='text/xml' || mediaType==='application/xml' || mediaType?.endsWith('+xml');
@@ -70,10 +72,14 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
   if(sent)views.push('实际请求');
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
         {result && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}{response && <strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong>}
-          <button className="http-timing-toggle" aria-expanded={showTiming} aria-label={'耗时明细，'+result.elapsed+' ms'} onClick={()=>setShowTiming(!showTiming)}>
-            {result.elapsed} ms<Icon name={showTiming?'chevronUp':'chevronDown'} size={12}/></button>
+          <button className="http-timing-toggle" aria-expanded={detail==='timing'} aria-label={'耗时明细，'+result.elapsed+' ms'} onClick={()=>setDetail(detail==='timing'?null:'timing')}>
+            {result.elapsed} ms<Icon name={detail==='timing'?'chevronUp':'chevronDown'} size={12}/></button>
+          {response && <button className="http-timing-toggle" aria-expanded={detail==='size'} aria-label={'响应大小，'+bytes(response.size.capturedBytes)+(response.truncated?'，已截断':'')}
+            onClick={()=>setDetail(detail==='size'?null:'size')}>
+            {bytes(response.size.capturedBytes)}{response.truncated?' · 已截断':''}<Icon name={detail==='size'?'chevronUp':'chevronDown'} size={12}/></button>}
           {response?.exampleResponse && item.exampleRequest && <button className="btn btn-secondary btn-sm" onClick={onSaveExample}><Icon name="book" size={14}/>保存为示例</button>}</div>}</header>
-        {result && showTiming && <HttpTimingDetails timing={result.timing} elapsed={result.elapsed}/>}
+        {response && detail==='size' && <HttpSizeDetails size={response.size} truncated={response.truncated}/>}
+        {result && detail==='timing' && <HttpTimingDetails timing={result.timing} elapsed={result.elapsed}/>}
         {!!hops?.length && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
           {hops.map((hop,index)=><li key={index}><b>{hop.status}</b><span>{hop.method}</span><code>{hop.url}</code></li>)}
         </ol></div>}

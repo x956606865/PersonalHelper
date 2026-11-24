@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import type {HttpHistoryDetail,HttpHistoryPage,SentRequest} from '../../contracts/http-history';
+import {HttpSizeDetails} from './http-response-size';
 import {HttpTimingDetails} from './http-timing';
 import {SentRequestView} from './http-sent-request';
 import {api} from '../lib/bridge';
@@ -20,6 +21,7 @@ function HistoryBody({id,edit}:{id:number;edit:EditHistory}){
   if(!entry)return <p role="status">正在读取响应…</p>;
   return <div className="http-history-body">
     {entry.timing && <HttpTimingDetails timing={entry.timing} elapsed={entry.elapsed}/>}
+    {entry.size && <HttpSizeDetails size={entry.size} truncated={entry.truncated}/>}
     {entry.sentRequest && <div className="http-history-actions"><div className="http-tabs">{(['响应','实际请求'] as const).map(name=>
       <button key={name} aria-pressed={name===view} onClick={()=>setView(name)}>{name}</button>)}</div>
       <button className="btn btn-secondary btn-sm" onClick={()=>edit(entry.sentRequest!,entry.needsCookie)}><Icon name="plus" size={14}/>在新标签编辑</button></div>}
