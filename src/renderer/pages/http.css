@@ -1,0 +1,26 @@
+.http-layout {display:grid;grid-template-columns:minmax(145px,220px) minmax(0,1fr);gap:18px;align-items:start}
+.http-work {display:grid;gap:16px;min-width:0}
+.http-library,.http-card {background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;min-width:0}
+.http-library {padding:12px}
+.http-library header,.http-card header,.http-summary {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.http-layout h2 {font-size:15px;line-height:22px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.http-library p,.http-muted,.http-summary {color:var(--muted-foreground);font-size:13px}
+.http-library p,.http-muted {margin:14px 0 4px}
+.http-item {width:100%;display:flex;align-items:baseline;gap:8px;border:0;border-radius:6px;padding:9px 7px;text-align:start;background:transparent;color:inherit;cursor:pointer;overflow-wrap:anywhere}
+.http-item[aria-pressed=true],.http-item:hover {background:var(--accent)}
+.http-method {font:600 11px var(--font-mono);color:var(--muted-foreground)}
+.http-card fieldset {border:0;padding:0;margin:16px 0 0;min-width:0}
+.http-address,.http-pairs>div {display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:8px}
+.http-tabs {display:flex;gap:16px;margin:16px 0 12px;border-bottom:1px solid var(--border)}
+.http-tabs button {border:0;border-bottom:2px solid transparent;padding:7px 0;color:var(--muted-foreground);background:transparent;font:inherit;font-size:13px;cursor:pointer}
+.http-tabs button[aria-pressed=true] {border-color:var(--primary);color:var(--foreground);font-weight:600}
+.http-tabs button:disabled {opacity:.45;cursor:default}
+.http-code,.http-response pre {font:13px/1.6 var(--font-mono);width:100%}
+textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
+.http-pairs {display:grid;gap:7px}.http-pairs>div {grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto}.http-pairs>button {justify-self:start}
+.http-summary strong {background:var(--muted);padding:3px 8px;border-radius:5px;color:var(--foreground)}
+.http-summary strong[data-ok=true] {background:light-dark(#e6f4eb,#193324);color:light-dark(#225e38,#9bdeaf)}
+.http-response pre {margin:14px 0 0;padding:12px;max-height:400px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:7px;background:var(--muted)}
+.http-response .notice {margin-top:12px}
+.http-label {display:grid;gap:6px}
+@media(max-width:850px){.http-layout {grid-template-columns:minmax(0,1fr)}.http-item{width:auto;display:inline-flex}}

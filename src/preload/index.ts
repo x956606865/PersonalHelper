@@ -175,6 +175,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
       return () => ipcRenderer.removeListener('ai:sample-text', handler);
     },
   }, ...(terminal && { terminal, database:{request:request=>ipcRenderer.invoke('database:request',request),onDisconnect:handler=>onChanged('database:disconnect',session=>handler(session as string))} }),
+  http:{list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),send:request=>ipcRenderer.invoke('http:send',request)},
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
     setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),

@@ -18,6 +18,7 @@ import { ProjectsPage } from './pages/projects';
 import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
+import {HttpPage} from './pages/http';
 import {DatabasePage} from './pages/database';
 import { TerminalPage } from './pages/terminal';
 
@@ -31,11 +32,12 @@ export type Route =
   | { page: 'pinboard' }
   | { page: 'settings'; section?:'ai' }
   | { page: 'tools' }
+  | { page: 'http' }
   | { page: 'database' }
   | { page: 'terminal' };
 export type Navigate = (route: Route) => void;
 
-const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key: string }> = [
+const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key?: string }> = [
   { page: 'today', label: '今日', icon: 'sun', key: '1' },
   // Added later; the older pages keep their ⌘1–⌘5.
   { page: 'dashboard', label: '看板', icon: 'grid', key: '6' },
@@ -44,6 +46,7 @@ const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key: str
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
+  ...(api.http ? [{page:'http',label:'接口',icon:'link'}] as const : []),
   ...(api.database ? [{ page:'database',label:'数据库',icon:'database',key:'9' }] as const : []),
   ...(api.terminal ? [{ page: 'terminal', label: '终端', icon: 'terminal', key: '8' }] as const : []),
 ];
@@ -98,7 +101,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
     <div className="shell" inert={Boolean(reload)}>
       <nav className="rail" aria-label="主导航">
         <img className="rail-logo" src="./logo.png" alt={PRODUCT_NAME} width={44} height={44} draggable={false} />
-        {nav.filter(n => enabled.includes(n.page)).map((n) => <button key={n.page} type="button" className="rail-item" title={`${n.label}（⌘${n.key}）`}
+        {nav.filter(n => enabled.includes(n.page)).map((n) => <button key={n.page} type="button" className="rail-item" title={n.key?`${n.label}（⌘${n.key}）`:n.label}
           aria-current={route.page === n.page ? 'page' : undefined} onClick={() => navigate({ page: n.page })}>
           <Icon name={n.icon} size={20} />{n.label}
         </button>)}
@@ -111,6 +114,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
+      {route.page === 'http' && <HttpPage/>}
       {route.page === 'database' && <DatabasePage/>}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}
