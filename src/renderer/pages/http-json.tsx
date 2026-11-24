@@ -109,7 +109,8 @@ function JsonViewer({body,lines,saveField}:{body:string;lines:JsonLine[];saveFie
     </div>
     {raw?<pre aria-label="响应原文" className="http-json-raw">{body}</pre>:
       <pre className="http-json-code" ref={view} tabIndex={0} aria-label="格式化 JSON" onScroll={e=>setScroll(e.currentTarget.scrollTop)}>
-        <span className="http-json-lines" style={{paddingTop:first*lineHeight,paddingBottom:(visible.length-last)*lineHeight}}>
+        {first>0 && <span key={'before-'+first} aria-hidden="true" className="http-json-spacer" style={{height:first*lineHeight}}/>}
+        <span className="http-json-lines">
           {visible.slice(first,last).map(i=>{
             const line=lines[i]!,closed=folded.has(i);
             const comma=closed?lines[line.end!]!.comma:line.comma;
@@ -125,6 +126,7 @@ function JsonViewer({body,lines,saveField}:{body:string;lines:JsonLine[];saveFie
             </span>;
           })}
         </span>
+        {last<visible.length && <span key={'after-'+(visible.length-last)} aria-hidden="true" className="http-json-spacer" style={{height:(visible.length-last)*lineHeight}}/>}
       </pre>}
   </div>;
 }

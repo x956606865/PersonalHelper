@@ -83,6 +83,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-json pre {margin:0;user-select:text;white-space:pre;overflow-wrap:normal}
 .http-json .http-json-code {padding:8px 0;background:var(--muted);overflow-anchor:none}
 .http-json-lines {display:block;width:max-content;min-width:100%}
+.http-json-spacer {display:block}
 .http-json-line {display:block;height:22px;line-height:22px}
 .http-json-line[data-active=true] {background:color-mix(in srgb,var(--primary) 8%,transparent)}
 .http-json-line mark {background:light-dark(#ffdc83,#99721b);color:var(--foreground);border-radius:2px}
@@ -297,3 +298,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-timing-track {height:4px;background:var(--border);border-radius:3px;overflow:hidden}
 .http-timing-track i {display:block;height:100%;border-radius:inherit;background:var(--primary)}
 .http-history-body>.http-timing:first-child {margin-top:0}
+
+.http-html-preview {display:block;width:100%;height:clamp(200px,32vh,360px);box-sizing:border-box;border:1px solid var(--border);border-radius:8px;background:#fff;color-scheme:light}
+.http-response pre.http-html-raw {margin:0;white-space:pre;overflow:auto}
