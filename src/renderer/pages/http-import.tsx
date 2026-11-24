@@ -90,13 +90,13 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
         if(match?.action==='跳过')continue;
         const previous=match?.previous;
         if(previous && match?.sameRequest){
-          const entry={...previous,parameters:item.parameters};
+          const entry={...previous,bodyDefinition:item.bodyDefinition,parameters:item.parameters};
           await client.save(entry);saved(entry);finished.add(item.id);continue;
         }
         const folderId=previous?previous.folderId:await ensurePath(item.groups);
         const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth;
         const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
-        const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,parameters:item.parameters,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
+        const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,bodyDefinition:item.bodyDefinition,parameters:item.parameters,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
           examples:match?mergeExamples(previous?.examples,item.examples):item.examples,auth:previous?.auth??auth,paused:item.paused};
         await client.save(entry);saved(entry);finished.add(item.id);
       }

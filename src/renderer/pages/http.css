@@ -339,3 +339,18 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-parameter-choices {margin-top:10px;flex-wrap:wrap}
 .http-parameter-choices button {max-width:100%;padding:4px 8px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:inherit;font:12px var(--font-mono);overflow-wrap:anywhere;cursor:pointer}
 .http-parameter-choices button:is([aria-pressed=true],:hover) {background:var(--accent)}
+.http-json-body-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.http-schema-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;max-height:60vh;overflow:auto}
+.http-schema-grid h3 {margin:0 0 8px;font-size:13px;font-weight:600}
+.http-schema-grid pre,.http-schema-fields {border-radius:8px;margin:0;border:1px solid var(--border)}
+.http-schema-grid pre {padding:12px 14px;background:var(--muted);font:12px/1.65 var(--font-mono);overflow:auto}
+.http-schema-fields {overflow:hidden}
+.http-schema-fields>p {margin:12px}
+.http-schema-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;min-height:36px}
+.http-schema-row+.http-schema-row {border-top:1px solid var(--border)}
+.http-schema-row label {display:flex;align-items:center;gap:6px;min-width:0}
+.http-schema-row input {margin:0;flex:none;accent-color:var(--primary)}
+.http-schema-row code {overflow-wrap:anywhere;font:12px var(--font-mono)}
+.http-schema-row span {margin-inline-start:auto;color:var(--muted-foreground);font-size:11px}
+.http-schema-row select.input {width:auto;max-width:100%}
+@media(max-width:640px){.http-schema-grid{grid-template-columns:1fr}}

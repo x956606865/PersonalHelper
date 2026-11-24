@@ -437,7 +437,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           savedPaused.query=selectedHttp.paused?.query??[];
           if(currentExample.source)savedPaused.headers=selectedHttp.paused?.headers??[];
         }
-        entry={...metadata,parameters:selectedHttp?.parameters,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,bodyDefinition:selectedHttp?.bodyDefinition,parameters:selectedHttp?.parameters,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
@@ -643,7 +643,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               <label className="http-redirect-option"><input type="checkbox" checked={!!draft.followRedirects}
               onChange={e=>setDraft({...draft,followRedirects:e.target.checked})}/>跟随重定向</label></div></div>
           {timeoutInvalid && <p className="http-missing" role="alert">超时需填写 1 至 {maxTimeoutSeconds} 之间的整数秒数。</p>}
-          {tab==='请求体' && (jsonBody?<JsonRequestBody value={draft.body} change={body=>setDraft({...draft,body})}>{bodySelector}</JsonRequestBody>:<>{bodySelector}
+          {tab==='请求体' && (jsonBody?<JsonRequestBody key={JSON.stringify([id,active.exampleId])} definition={selectedHttp?.bodyDefinition} value={draft.body} change={body=>setDraft({...draft,body})}>{bodySelector}</JsonRequestBody>:<>{bodySelector}
           {binary?<div className="http-binary-editor">
             <div className="http-file-field"><label className="btn btn-secondary btn-sm">{binary.file?'更换文件':'选择文件'}
               <input type="file" aria-label="选择请求体文件" onChange={e=>{

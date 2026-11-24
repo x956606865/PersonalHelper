@@ -1,4 +1,5 @@
 import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
+import {bodyDefinition} from './http-body-definition';
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,HttpResponseSize,HttpTiming,SendContext,SentRequest} from './http-history';
@@ -76,7 +77,7 @@ export type OpenApiParameter=z.infer<typeof openApiParameter>;
 
 const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120)});
 export const savedRequest=z.discriminatedUnion('kind',[
-  libraryEntry.extend({kind:z.literal('http').optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
+  libraryEntry.extend({kind:z.literal('http').optional(),bodyDefinition:bodyDefinition.optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
     documentId:z.string(),label:z.string(),destinationId:z.uuid().optional(),method:z.enum(httpMethods),path:z.string(),fingerprint:z.string(),
   }).optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional(),examples:z.array(requestExample).optional()}),
   libraryEntry.extend({kind:z.literal('websocket'),auth:httpAuth.optional(),request:socketDraft.refine(draft=>socketTemplateUrl(draft.url),'请填写有效的 WebSocket 地址。')}),

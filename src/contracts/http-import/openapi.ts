@@ -1,3 +1,4 @@
+import {readBodyDefinition,type BodyDefinition} from '../http-body-definition';
 import type {OpenApiParameter} from '../http-client';
 import type {Fields,Pair} from './common';
 import {appendQuery,draft,ImportPreview,literal,obj,rows,setHeader,str} from './common';
@@ -60,6 +61,12 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         return example(item);
       }
       const definitions:OpenApiParameter[]=[];
+      let bodyDefinition:BodyDefinition|undefined;
+      function captureBody(schema:unknown){
+        if(!schema)return;
+        try{bodyDefinition=readBodyDefinition(schema,resolve);}
+        catch{preview.warnings.add(name+'：此 JSON 结构暂不支持生成草稿，可手动填写正文。');}
+      }
       function build(key?:string,chosenMime?:string){
         const request=draft(method,server(op,path).replace(/\/$/,'')+url);
         const params=new Map<string,Fields>(),query:Pair[]=[];
@@ -83,7 +90,9 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
           if(p.in==='header')request.headers.push([paramName,literal(val)]);
           if(p.in==='body'){
             const consumes=op.consumes??doc.consumes;
-            setHeader(request,'Content-Type',(Array.isArray(consumes)?str(consumes[0]):'')||'application/json');
+            const mime=(Array.isArray(consumes)?str(consumes[0]):'')||'application/json';
+            setHeader(request,'Content-Type',mime);
+            if(key===undefined && mime.includes('json'))captureBody(p.schema);
             if(val!==undefined)request.body=JSON.stringify(val,null,2);
           }
           if(p.in==='formData' || p.in==='cookie')preview.warnings.add(name+'：请核对 '+p.in+' 参数');
@@ -99,10 +108,12 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         }
         const mime=chosenMime??Object.keys(content).find(k=>k.includes('json'))??Object.keys(content)[0];
         if(mime){
-          const val=readExample(obj(content[mime]),key);
+          const media=obj(content[mime]);
+          if(key===undefined && mime.includes('json'))captureBody(media.schema);
+          const val=readExample(media,key);
           setHeader(request,'Content-Type',mime);
           if(val!==undefined)request.body=mime.includes('json')?JSON.stringify(val,null,2):literal(val);
-          else preview.warnings.add(name+'：正文未提供示例，请在发送前填写');
+          else if(!bodyDefinition)preview.warnings.add(name+'：正文未提供示例，请在发送前填写');
         }
         const security=op.security??doc.security;
         if(Array.isArray(security) && security.length)preview.warnings.add('请在发送前配置文档所需的鉴权。');
@@ -111,6 +122,7 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
       const item=preview.add(name,groups,()=>build());
       if(!item)continue;
       item.openApiPath=url;
+      if(bodyDefinition)item.bodyDefinition=bodyDefinition;
       if(definitions.length)item.parameters=definitions;
       for(const [id,ex] of examples){
         const added=preview.addExample(item,ex.label,()=>build(ex.key,ex.mime));

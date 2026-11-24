@@ -50,7 +50,8 @@ export function importRow(plan:ReimportPlan,documentId:string,item:Candidate,lin
   const source:Source={documentId,label:plan.documents.get(documentId)?.label??plan.label,method:item.request.method,path,
     fingerprint:plan.fingerprints.get(item.id)!};
   const sameRequest=previous?.openApi?.fingerprint===source.fingerprint;
-  const unchanged=sameRequest && JSON.stringify(previous?.parameters)===JSON.stringify(item.parameters);
+  const unchanged=sameRequest && JSON.stringify(previous?.parameters)===JSON.stringify(item.parameters)
+    && JSON.stringify(previous?.bodyDefinition)===JSON.stringify(item.bodyDefinition);
   const action:ImportAction=!previous?'新增':unchanged?'跳过':'更新';
   return {action,previous,source,candidates,sameRequest};
 }

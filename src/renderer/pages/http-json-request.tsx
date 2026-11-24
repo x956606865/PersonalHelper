@@ -1,3 +1,6 @@
+import type {BodyDefinition} from '../../contracts/http-body-definition';
+import {BodyGenerator} from './http-body-generator';
+import {coloredDraft} from './http-json-colors';
 import {VariableField} from './http-variable-field';
 import {useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {format,ParseErrorCode,visit} from 'jsonc-parser';
@@ -42,26 +45,13 @@ export function formatJsonDraft(source:string):{text:string}|{issue:JsonIssue}{
   return {text:pieces.join('')};
 }
 
-// Render original lexemes, including partial strings while typing. Never deserialize numbers.
-function coloredDraft(source:string){
-  const tokens=/("(?:\\[^\r\n]?|[^"\\\r\n])*"?)(\s*:)?|\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b/g;
-  const pieces:ReactNode[]=[];
-  let end=0;
-  for(const match of source.matchAll(tokens)){
-    const start=match.index!;
-    pieces.push(source.slice(end,start));
-    const token=match[1]??match[0];
-    const kind=match[1]?(match[2]?'key':'string'):token.startsWith('{{')?'variable':/^[tfn]/.test(token)?'literal':'number';
-    const parts=match[1] && token.includes('{{')?token.split(/(\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\})/g):[token];
-    pieces.push(<span key={start} className={'http-json-'+kind}>{parts.map((part,i)=>
-      i%2===1?<span key={i} className="http-json-variable">{part}</span>:part)}</span>);
-    end=start+token.length;
+export function JsonRequestBody({value,change,children,definition}:{definition?:BodyDefinition;value:string;change:(text:string)=>void;children:ReactNode}){
+  const [generating,setGenerating]=useState(false);
+  const [replacement,setReplacement]=useState<{before:string;after:string}>();
+  function apply(text:string){
+    setReplacement(value && value!==text?{before:value,after:text}:undefined);
+    setIssue(undefined);change(text);setGenerating(false);
   }
-  pieces.push(source.slice(end));
-  return pieces;
-}
-
-export function JsonRequestBody({value,change,children}:{value:string;change:(text:string)=>void;children:ReactNode}){
   const issueId=useId();
   const field=useRef<HTMLTextAreaElement>(null);
   const overlay=useRef<HTMLDivElement>(null);
@@ -87,8 +77,13 @@ export function JsonRequestBody({value,change,children}:{value:string;change:(te
   }
   return <>
     <div className="http-json-body-toolbar">{children}
-      <button type="button" className="btn btn-secondary btn-sm" onClick={reformat} disabled={!value}>格式化</button>
+      <div className="http-json-body-actions">
+      {replacement?.after===value && <button type="button" className="btn btn-ghost btn-sm"
+        onClick={()=>{change(replacement.before);setReplacement(undefined);setIssue(undefined);}}>撤销填入</button>}
+      {definition && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setGenerating(true)}>生成草稿</button>}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={reformat} disabled={!value}>格式化</button></div>
     </div>
+    {generating && definition && <BodyGenerator definition={definition} hasDraft={!!value} fill={apply} close={()=>setGenerating(false)}/>}
     <VariableField value={value} change={text=>{setIssue(undefined);change(text);}}>{props=><div className="http-json-body-editor" data-composing={composing || undefined}>
       <div className="http-code http-json-body-highlight" aria-hidden="true" ref={overlay}>{colors}</div>
       <textarea {...props} ref={field} className="input http-code http-json-body-input" aria-label="请求体" placeholder="输入 JSON"
