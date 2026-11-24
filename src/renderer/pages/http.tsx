@@ -3,6 +3,7 @@ import {httpTemplate,type HttpRequest,type SavedRequest,type HttpSendResult} fro
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,withQuery,type HttpEnvironment} from '../../contracts/http-environment';
 import {HttpResponseBody} from './http-json';
+import {HttpCookieDialog} from './http-cookies';
 import {HttpHistoryDialog} from './http-history';
 import {EnvironmentDialog} from './http-environment';
 import {importCurl} from '../../contracts/http-curl';
@@ -66,6 +67,7 @@ export function HttpPage({visible}:{visible:boolean}){
     setTabs(items=>items.map(item=>item.id===id?{...item,...change}:item));
   }
   function setDraft(draft:Draft){update({draft});}
+  const [showCookies,setShowCookies]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
@@ -211,6 +213,7 @@ export function HttpPage({visible}:{visible:boolean}){
               if(e.target.value==='new')setEnvDialog('new');else selectEnvironment(e.target.value);
             }}><option value="">无环境</option>{environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}<option value="new">＋ 新建环境…</option></select></label>
             {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy} title="编辑环境" aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
+            <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
             {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
           </div>
           <div className="http-address"><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
@@ -241,6 +244,7 @@ export function HttpPage({visible}:{visible:boolean}){
       </Activity>)}
       </div>
     </div></div>
+    {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
     {envDialog && <EnvironmentDialog initial={envDialog==='edit'?environment:undefined} close={()=>setEnvDialog(undefined)} saved={env=>{
       setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));

@@ -5,6 +5,7 @@ import {allowsHttpBody} from '../contracts/http-method';
 import {httpRequest,savedRequest,type HttpRequest,type HttpResponse,type HttpSendResult} from '../contracts/http-client';
 import {z} from 'zod';
 import type {SendContext} from '../contracts/http-history';
+import type {HttpCookies} from './http-cookies';
 import type {HttpHistory} from './http-history';
 import {httpEnvironment,sensitiveKey,maskHttpText} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
@@ -51,13 +52,14 @@ async function prepareUpload(request:HttpRequest,input:unknown){
   return form;
 }
 
-async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,onReceiving:()=>void):Promise<HttpResponse>{
+async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,onReceiving:()=>void,onHeaders:(headers:Headers)=>void):Promise<HttpResponse>{
   const started=performance.now();
   const response=await fetch(request.url,{
     method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length' && !(form && key.toLowerCase()==='content-type')),
     body:form??(allowsHttpBody(request.method) && (request.body || request.method==='POST')?request.body:undefined),
     redirect:'manual',signal,
   });
+  onHeaders(response.headers);
   const reader=response.body?.getReader();
   const limit=2*1024*1024;
   const decoder=new TextDecoder();
@@ -103,11 +105,14 @@ function redactor(request:HttpRequest,variables:string[]){
     .replace(/\b(Bearer\s+)[a-z0-9._~+/=-]+/gi,'$1••••');
 }
 
-export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,files:unknown,
+export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,cookies:HttpCookies,files:unknown,
   cancel:AbortSignal,onReceiving:()=>void):Promise<HttpSendResult>{
   const request=httpRequest.parse(input);
   const form=await prepareUpload(request,files);
-  const mask=redactor(request,context.secrets);
+  const environment=context.environment?.id??'';
+  const cookie=cookies.header(environment,request);
+  if(cookie)request.headers.push(['Cookie',cookie]);
+  let mask=redactor(request,context.secrets);
   const started=Date.now(),clock=performance.now();
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
@@ -115,7 +120,10 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const signal=AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
   try{
     signal.throwIfAborted();
-    response=await fetchResponse(request,form,signal,onReceiving);
+    response=await fetchResponse(request,form,signal,onReceiving,headers=>{
+      const issued=cookies.receive(environment,request.url,headers.getSetCookie());
+      if(issued.length)mask=redactor(request,[...context.secrets,...issued]);
+    });
     signal.throwIfAborted();
   }
   catch(error){

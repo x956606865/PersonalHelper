@@ -1,6 +1,7 @@
 import {copyableCurl} from '../contracts/http-copy-curl';
-import {httpTemplate} from '../contracts/http-client';
-import {httpEnvironment} from '../contracts/http-environment';
+import {HttpCookies} from './http-cookies';
+import {cookieKey,httpTemplate} from '../contracts/http-client';
+import {resolveHttpDraft,httpEnvironment} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {httpUploads,listRequests,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpHistory} from './http-history';
@@ -554,12 +555,23 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('http:save-environment',(event,...args)=>{httpSender(event,args,1);return saveEnvironment(environmentDirectory,args[0]);});
     ipcMain.handle('http:list',(event,...args)=>{httpSender(event,args,0);return listRequests(requestDirectory);});
     ipcMain.handle('http:save',(event,...args)=>{httpSender(event,args,1);return saveRequest(requestDirectory,args[0]);});
+    const cookies=new HttpCookies(path.join(userData,'http-cookies.sqlite'));
+    const cookieEnvironment=httpEnvironment.shape.id.nullable();
+    ipcMain.handle('http:cookies',(event,...args)=>{
+      httpSender(event,args,1);return cookies.list(cookieEnvironment.parse(args[0])??'');
+    });
+    ipcMain.handle('http:remove-cookie',(event,...args)=>{
+      httpSender(event,args,2);return cookies.remove(cookieEnvironment.parse(args[0])??'',cookieKey.parse(args[1]));
+    });
     const httpHistory=new HttpHistory(path.join(userData,'http-history.sqlite'));
     ipcMain.handle('http:history',(event,...args)=>{httpSender(event,args,1);return httpHistory.list(args[0]);});
     ipcMain.handle('http:history-detail',(event,...args)=>{httpSender(event,args,1);return httpHistory.detail(args[0]);});
     ipcMain.handle('http:copy-curl',async(event,...args)=>{
       httpSender(event,args,3);
-      const {command,variables}=copyableCurl(httpTemplate.parse(args[0]),httpEnvironment.optional().parse(args[1]),httpUploads.parse(args[2]));
+      const draft=httpTemplate.parse(args[0]),env=httpEnvironment.optional().parse(args[1]);
+      const resolved=resolveHttpDraft(draft,env);
+      const hasCookie=!!resolved.target && !!cookies.header(env?.id??'',resolved.request);
+      const {command,variables}=copyableCurl(draft,env,httpUploads.parse(args[2]),hasCookie);
       await clipboard.writeText(command);
       return variables;
     });
@@ -578,7 +590,7 @@ if (!app.requestSingleInstanceLock()) {
       httpTransfers.set(key,controller);
       sender.once('destroyed',cancel);
       try{
-        return await sendRequest(args[0],context,httpHistory,args[2],controller.signal,()=>{
+        return await sendRequest(args[0],context,httpHistory,cookies,args[2],controller.signal,()=>{
           if(!sender.isDestroyed())sender.send('http:receiving',context.sendId);
         });
       }finally{

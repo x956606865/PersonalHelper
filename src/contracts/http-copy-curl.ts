@@ -5,7 +5,7 @@ import {quoteShellArgument as quote} from './terminal-shell-argument';
 type Upload={path:string;type:string};
 type Encoding=''|'url'|'json';
 
-export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Upload[]=[]){
+export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Upload[]=[],hasSessionCookie=false){
   const actual=resolveHttpDraft(draft,env);
   if(actual.missing.length || !httpRequest.safeParse(actual.request).success)throw new Error('请检查请求地址、变量和请求头。');
   const prefix='reicurl'+crypto.randomUUID().replaceAll('-','');
@@ -71,6 +71,7 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
     if(/^content-type$/i.test(key)){hasType=true;formEncoded=/^application\/x-www-form-urlencoded(?:;|$)/i.test(value);}
     argument('header',value?key+': '+value:key+';');
   }
+  if(hasSessionCookie)argument('header','Cookie: '+reference('COOKIE'));
   if(request.multipart){
     let fileIndex=0;
     for(const part of request.multipart){

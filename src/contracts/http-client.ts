@@ -24,7 +24,12 @@ export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).ma
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpResponse {headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string};
+export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
+export type HttpCookieKey=z.infer<typeof cookieKey>;
+export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
 export interface HttpClient {
+  listCookies(environment:string|null):Promise<HttpCookie[]>;
+  removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
   copyCurl(draft:HttpRequest,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
   cancel(sendId:string):Promise<void>;
   onReceiving(listener:(sendId:string)=>void):()=>void;

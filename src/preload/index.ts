@@ -175,7 +175,9 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
       return () => ipcRenderer.removeListener('ai:sample-text', handler);
     },
   }, ...(terminal && { terminal, database:{request:request=>ipcRenderer.invoke('database:request',request),onDisconnect:handler=>onChanged('database:disconnect',session=>handler(session as string))} }),
-  http:{copyCurl:(draft,environment,files)=>ipcRenderer.invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
+  http:{listCookies:environment=>ipcRenderer.invoke('http:cookies',environment),
+    removeCookie:(environment,key)=>ipcRenderer.invoke('http:remove-cookie',environment,key),
+    copyCurl:(draft,environment,files)=>ipcRenderer.invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
     listEnvironments:()=>ipcRenderer.invoke('http:environments'),saveEnvironment:entry=>ipcRenderer.invoke('http:save-environment',entry),
     list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),
     history:filter=>ipcRenderer.invoke('http:history',filter),historyDetail:id=>ipcRenderer.invoke('http:history-detail',id),
