@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {allowsHttpBody} from './http-method';
 import type {HttpRequest} from './http-client';
 
-const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
+export const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 export const httpEnvironment=z.object({
   id:z.uuid(),name:z.string().trim().min(1).max(120),
   variables:z.array(z.object({key:variableKey,value:z.string().max(32768),secret:z.boolean()})).max(128),

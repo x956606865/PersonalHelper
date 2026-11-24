@@ -110,3 +110,9 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-cookie-info summary {cursor:pointer;width:fit-content}
 .http-cookie-info details code {display:block;margin-top:5px;user-select:text}
 .http-cookie-empty {margin:4px 0}
+.http-json-save {margin-left:12px;padding:0 6px;border:0;border-radius:4px;height:20px;vertical-align:baseline;background:var(--card);color:var(--primary);font:12px var(--font-sans, sans-serif);cursor:pointer;user-select:none;opacity:0}
+.http-json-line:hover .http-json-save,.http-json-line:focus-within .http-json-save {opacity:1}
+.http-field-form {display:grid;gap:14px}
+.http-field-source {display:flex;gap:10px;align-items:baseline;overflow-wrap:anywhere;font-size:13px}
+.http-field-source span {font-weight:600}.http-field-source code {color:var(--muted-foreground)}
+.http-field-value {display:block;max-height:140px;overflow:auto;border-radius:7px;background:var(--muted);padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 var(--font-mono);user-select:text}

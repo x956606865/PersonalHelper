@@ -1,15 +1,17 @@
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Icon} from '../components/icon';
-import {findJson,jsonLines,type JsonLine} from './http-json-lines';
+import {findJson,jsonLines,responseField,type ResponseField,type JsonLine} from './http-json-lines';
 
-export function HttpResponseBody({body,truncated}:{body:string;truncated:boolean}){
+type SaveField=(field:ResponseField)=>void;
+
+export function HttpResponseBody({body,truncated,saveField}:{body:string;truncated:boolean;saveField?:SaveField}){
   const lines=useMemo(()=>truncated?undefined:jsonLines(body),[body,truncated]);
   if(!lines)return <>{truncated && <p>仅显示前 2 MiB 正文。</p>}<pre>{body || '（空正文）'}</pre></>;
-  return <JsonViewer body={body} lines={lines}/>;
+  return <JsonViewer body={body} lines={lines} saveField={saveField}/>;
 }
 
 const lineHeight=22;
-function JsonViewer({body,lines}:{body:string;lines:JsonLine[]}){
+function JsonViewer({body,lines,saveField}:{body:string;lines:JsonLine[];saveField?:SaveField}){
   const [raw,setRaw]=useState(false),[search,setSearch]=useState(false);
   const [query,setQuery]=useState(''),[cursor,setCursor]=useState(0);
   const [folded,setFolded]=useState(()=>new Set<number>());
@@ -118,6 +120,8 @@ function JsonViewer({body,lines}:{body:string;lines:JsonLine[]}){
               {line.key!==undefined && <><span className="http-json-key">{highlight(line.key,i,'key')}</span>{': '}</>}
               <span className={line.token.startsWith('"')?'http-json-string':undefined}>{highlight(line.token,i,'token')}</span>
               {closed && <span className="http-json-ellipsis">{' … '+lines[line.end!]!.token}</span>}{comma?',':''}
+              {saveField && line.parent>=0 && line.token!==']' && line.token!=='}' &&
+                <button className="http-json-save" onClick={()=>saveField(responseField(body,lines,i))}>存为环境变量</button>}
             </span>;
           })}
         </span>

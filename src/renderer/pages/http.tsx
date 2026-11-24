@@ -5,6 +5,8 @@ import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,wi
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import {HttpHistoryDialog} from './http-history';
+import {ResponseVariableDialog} from './http-response-variable';
+import type {ResponseField} from './http-json-lines';
 import {EnvironmentDialog} from './http-environment';
 import {importCurl} from '../../contracts/http-curl';
 import {Icon} from '../components/icon';
@@ -42,13 +44,13 @@ function pairsEditor(pairs:[string,string][],update:(pairs:[string,string][])=>v
   </div>;
 }
 
-function ResponseCard({item,select}:{item:RequestTab;select:(name:RequestTab['responseTab'])=>void}){
+function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
   const response=result && !('canceled' in result)?result:undefined;
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
         {response && <div className="http-summary"><strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
         {error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<><div className="http-tabs">{(['正文','响应头'] as const).map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name}</button>)}</div>
-          {responseTab==='正文'?<HttpResponseBody body={response.body} truncated={response.truncated}/>:
+          {responseTab==='正文'?<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>:
             <table className="http-header-table" aria-label="响应头"><tbody>{response.headers.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}</tbody></table>}</>:
           <p className="http-muted" role="status">{transfer?{sending:'正在发送请求…',receiving:'正在接收响应…',canceling:'正在取消…'}[transfer.phase]:'发送请求后在这里查看响应。'}</p>}
       </section>;
@@ -70,9 +72,13 @@ export function HttpPage({visible}:{visible:boolean}){
   const [showCookies,setShowCookies]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
+  const [field,setField]=useState<ResponseField>();
   const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
   const environment=environments.find(e=>e.id===envId);
   const resolved=resolveHttpDraft(draft,environment);
+  function rememberEnvironment(env:HttpEnvironment){
+    setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
+  }
   function selectEnvironment(envId:string){
     update({envId,result:undefined,error:undefined});localStorage.setItem('reipanel.http.environment',envId);
   }
@@ -240,14 +246,17 @@ export function HttpPage({visible}:{visible:boolean}){
         </div>
       </section>
       {tabs.map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
-        <ResponseCard item={item} select={responseTab=>update({responseTab})}/>
+        <ResponseCard item={item} saveField={item.id===id && environment?setField:undefined} select={responseTab=>update({responseTab})}/>
       </Activity>)}
       </div>
     </div></div>
+    {field && environment && <ResponseVariableDialog field={field} environment={environment} close={()=>setField(undefined)} saved={env=>{
+      rememberEnvironment(env);setField(undefined);toast('success','变量已保存到 '+env.name);
+    }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
     {envDialog && <EnvironmentDialog initial={envDialog==='edit'?environment:undefined} close={()=>setEnvDialog(undefined)} saved={env=>{
-      setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
+      rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
     {modal && <Dialog title={modal==='save'?'保存请求':'导入 cURL'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
