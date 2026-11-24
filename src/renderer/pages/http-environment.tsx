@@ -3,9 +3,10 @@ import {httpEnvironment,sensitiveKey,type HttpEnvironment} from '../../contracts
 import {importPostmanEnvironment} from '../../contracts/http-postman-environment';
 import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
 
 export function EnvironmentDialog({mode,initial,existingNames,credentialKeys,close,saved}:{mode:'new'|'edit'|'import';initial?:HttpEnvironment;existingNames:string[];credentialKeys:ReadonlySet<string>;close:()=>void;saved:(env:HttpEnvironment)=>void}){
+  const {client}=useHttpProject();
   const [env,setEnv]=useState<HttpEnvironment>(()=>initial??{id:crypto.randomUUID(),name:'',variables:[
     {key:'baseUrl',value:'',secret:false},{key:'token',value:'',secret:true},
   ]});
@@ -27,7 +28,7 @@ export function EnvironmentDialog({mode,initial,existingNames,credentialKeys,clo
     const parsed=httpEnvironment.safeParse(env);
     if(!parsed.success){setError('请填写环境名。变量名以字母或下划线开头，可含数字，且不能重复。');return;}
     setBusy(true);
-    try{await api.http!.saveEnvironment(parsed.data);saved(parsed.data);}
+    try{await client.saveEnvironment(parsed.data);saved(parsed.data);}
     catch{setError('环境保存失败，请重试。');}finally{setBusy(false);}
   }
   return <Dialog wide title={mode==='import'?'导入 Postman 环境':initial?'编辑环境':'新建环境'} closeLabel="关闭" onClose={()=>{if(!busy)close();}} footer={<>

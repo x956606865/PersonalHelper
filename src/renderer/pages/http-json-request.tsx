@@ -1,4 +1,4 @@
-import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {format,ParseErrorCode,visit} from 'jsonc-parser';
 
 interface JsonIssue {offset:number;line:number;column:number;message:string}
@@ -61,6 +61,7 @@ function coloredDraft(source:string){
 }
 
 export function JsonRequestBody({value,change,children}:{value:string;change:(text:string)=>void;children:ReactNode}){
+  const issueId=useId();
   const field=useRef<HTMLTextAreaElement>(null);
   const overlay=useRef<HTMLDivElement>(null);
   const [composing,setComposing]=useState(false);
@@ -90,11 +91,11 @@ export function JsonRequestBody({value,change,children}:{value:string;change:(te
     <div className="http-json-body-editor" data-composing={composing || undefined}>
       <div className="http-code http-json-body-highlight" aria-hidden="true" ref={overlay}>{colors}</div>
       <textarea ref={field} className="input http-code http-json-body-input" aria-label="请求体" placeholder="输入 JSON"
-      rows={8} spellCheck={false} aria-invalid={!!issue} aria-describedby={issue?'http-json-body-issue':undefined}
+      rows={8} spellCheck={false} aria-invalid={!!issue} aria-describedby={issue?issueId:undefined}
         onScroll={syncScroll} onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
         value={value} onChange={e=>{setIssue(undefined);change(e.target.value);}}/>
     </div>
-    {issue && <div className="http-json-body-issue" id="http-json-body-issue" role="status">
+    {issue && <div className="http-json-body-issue" id={issueId} role="status">
       <span>{issue.message}</span>
       <button type="button" onClick={jump}>第 {issue.line} 行，第 {issue.column} 列</button>
     </div>}

@@ -3,18 +3,19 @@ import type {HttpHistoryDetail,HttpHistoryPage,SentRequest} from '../../contract
 import {HttpSizeDetails} from './http-response-size';
 import {HttpTimingDetails} from './http-timing';
 import {SentRequestView} from './http-sent-request';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 
 type EditHistory=(request:SentRequest,needsCookie?:boolean)=>void;
 
 function HistoryBody({id,edit}:{id:number;edit:EditHistory}){
+  const {client}=useHttpProject();
   const [view,setView]=useState<'响应'|'实际请求'>('响应');
   const [entry,setEntry]=useState<HttpHistoryDetail>(),[error,setError]=useState('');
   useEffect(()=>{
     let active=true;
-    api.http!.historyDetail(id).then(row=>{if(active)setEntry(row);},()=>{if(active)setError('读取这次响应失败。');});
+    client.historyDetail(id).then(row=>{if(active)setEntry(row);},()=>{if(active)setError('读取这次响应失败。');});
     return ()=>{active=false;};
   },[id]);
   if(error)return <Notice tone="error">{error}</Notice>;
@@ -35,12 +36,13 @@ function HistoryBody({id,edit}:{id:number;edit:EditHistory}){
 }
 
 export function HttpHistoryDialog({requestId,name,close,edit}:{requestId?:string;name?:string;close:()=>void;edit:EditHistory}){
+  const {client}=useHttpProject();
   const [env,setEnv]=useState('all'),[page,setPage]=useState(0),[selected,setSelected]=useState<number>();
   const [data,setData]=useState<HttpHistoryPage>(),[error,setError]=useState('');
   useEffect(()=>{
     let active=true;
     setData(undefined);setError('');setSelected(undefined);
-    api.http!.history({requestId,environmentId:env==='all'?undefined:env==='none'?null:env,page}).then(
+    client.history({requestId,environmentId:env==='all'?undefined:env==='none'?null:env,page}).then(
       rows=>{if(active)setData(rows);},()=>{if(active)setError('读取请求历史失败。');});
     return ()=>{active=false;};
   },[env,page,requestId]);

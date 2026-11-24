@@ -18,7 +18,7 @@ import { ProjectsPage } from './pages/projects';
 import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
-import {HttpPage} from './pages/http';
+import {HttpPage} from './pages/http-projects';
 import {DatabasePage} from './pages/database';
 import { TerminalPage } from './pages/terminal';
 
@@ -32,7 +32,7 @@ export type Route =
   | { page: 'pinboard' }
   | { page: 'settings'; section?:'ai' }
   | { page: 'tools' }
-  | { page: 'http' }
+  | { page: 'http'; projectId?:string }
   | { page: 'database' }
   | { page: 'terminal' };
 export type Navigate = (route: Route) => void;
@@ -117,7 +117,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
-      {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible}/>}
+      {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible} requestedId={route.page==='http'?route.projectId:undefined} navigate={navigate}/>}
       {route.page === 'database' && <DatabasePage/>}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}

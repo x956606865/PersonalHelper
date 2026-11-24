@@ -1,4 +1,4 @@
-import type {ReactNode} from 'react';
+import {useId,type ReactNode} from 'react';
 import {socketTemplateUrl,type resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {Notice} from '../components/ui';
 
@@ -15,6 +15,7 @@ interface WebSocketPanelProps {
 
 export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,previousSource,environmentControls,environmentReady,
   authFields,validAuth,save,change,phase,messages,error,run}:WebSocketPanelProps){
+  const bodyId=useId();
   const active=phase==='connecting' || phase==='open' || phase==='closing';
   const {address,header,error:handshakeError}=handshake;
   const canSave=libraryReady && validAuth && socketTemplateUrl(draft.url);
@@ -39,10 +40,10 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prev
       {!active && !validAuth?<p className="http-missing">请填写有效的环境变量名和请求头名称。</p>:
         !active && handshakeError && <p className="http-missing">{handshakeError}</p>}
       {error && <Notice tone="error">{error}</Notice>}
-      <div className="http-ws-compose"><label htmlFor={'ws-body-'+id}>消息</label>
+      <div className="http-ws-compose"><label htmlFor={bodyId}>消息</label>
         <select aria-label="消息格式" className="input" value={draft.format}
           onChange={e=>change({...draft,format:e.target.value==='json'?'json':'text'})}><option value="text">文本</option><option value="json">JSON</option></select></div>
-      <textarea id={'ws-body-'+id} aria-label="消息正文" className="input http-code" rows={5} spellCheck={false} value={draft.body}
+      <textarea id={bodyId} aria-label="消息正文" className="input http-code" rows={5} spellCheck={false} value={draft.body}
         placeholder={draft.format==='json'?'输入 JSON 消息':'输入文本消息'} onChange={e=>change({...draft,body:e.target.value})}/>
       <div className="http-ws-send">{invalidJson && <span role="status">JSON 格式有误</span>}
         <button className="btn btn-primary btn-sm" disabled={phase!=='open' || invalidJson || !draft.body}

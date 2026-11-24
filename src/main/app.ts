@@ -1,17 +1,5 @@
-import {postmanEnvironment} from '../contracts/http-postman-environment';
-import {exportPostmanFolder} from '../contracts/http-postman-export';
-import {writeJsonFile} from './json-file';
-import {copyableCurl} from '../contracts/http-copy-curl';
-import {HttpCookies} from './http-cookies';
-import {cookieKey,httpRequest,curlDraft} from '../contracts/http-client';
-import {resolveHttpDraft,httpEnvironment,variableKey} from '../contracts/http-environment';
-import {sendContext} from '../contracts/http-history';
-import {loadImportDocument} from './http-import-document';
-import {HttpDraftStore} from './http-workspace';
-import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,deleteRequest,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
-import {HttpWebSockets} from './http-websocket';
-import {HttpHistory} from './http-history';
+import {registerHttpIpc} from './http-ipc';
+import {defaultHttpProjectId} from '../contracts/http-project';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
 import { SshFileAccess } from './ssh-file-access';
@@ -553,116 +541,20 @@ if (!app.requestSingleInstanceLock()) {
     }
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
-    const requestDirectory=path.join(userData,'http-requests');
-    function httpSender(event:IpcMainInvokeEvent,args:unknown[],arity:number){
-      const window=verifySender(event,args,arity);
+    registerHttpIpc(userData,(event,args,count)=>{
+      const window=verifySender(event,args,count);
       if(!mainWindows().includes(window))throw new Error('接口请求仅可在主窗口使用。');
       return window;
-    }
-    const environmentDirectory=path.join(userData,'http-environments');
-    ipcMain.handle('http:environments',(event,...args)=>{httpSender(event,args,0);return listEnvironments(environmentDirectory);});
-    ipcMain.handle('http:save-environment',(event,...args)=>{httpSender(event,args,1);return saveEnvironment(environmentDirectory,args[0]);});
-    ipcMain.handle('http:list',(event,...args)=>{httpSender(event,args,0);return listRequests(requestDirectory);});
-    const httpDrafts=new HttpDraftStore(path.join(userData,'http-workspace.sqlite'));
-    ipcMain.handle('http:read-workspace',(event,...args)=>{httpSender(event,args,0);return httpDrafts.read();});
-    ipcMain.handle('http:write-workspace',(event,...args)=>{httpSender(event,args,1);httpDrafts.write(args[0]);});
-    const folders=new HttpFolders(path.join(userData,'http-folders.sqlite'));
-    async function exportPostmanFile(window:BrowserWindow,name:string,kind:'环境'|'Collection',suffix:string,content:unknown){
-      const filename=name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'')||kind;
-      const picked=await dialog.showSaveDialog(window,{title:kind==='Collection'?'导出 Postman Collection v2.1':'导出 Postman 环境',defaultPath:filename+suffix,
-        filters:[{name:'Postman '+kind,extensions:['json']}],properties:['showOverwriteConfirmation','createDirectory']});
-      if(picked.canceled || !picked.filePath)return false;
-      await writeJsonFile(picked.filePath,content);
-      return true;
-    }
-    ipcMain.handle('http:export-environment',async(event,...args)=>{
-      const window=httpSender(event,args,2);
-      const env=httpEnvironment.parse(args[0]),keys=variableKey.array().max(128).parse(args[1]);
-      return exportPostmanFile(window,env.name,'环境','.postman_environment.json',postmanEnvironment(env,new Set(keys)));
-    });
-    ipcMain.handle('http:export-folder',async(event,...args)=>{
-      const window=httpSender(event,args,1);
-      const id=folders.destination(args[0]);
-      if(!id)throw new Error('请选择要导出的文件夹。');
-      const [entries,envs]=await Promise.all([listRequests(requestDirectory),listEnvironments(environmentDirectory)]);
-      const result=exportPostmanFolder(id,folders.list(),entries,envs);
-      const written=await exportPostmanFile(window,result.name,'Collection','.postman_collection.json',result.collection);
-      return written?{count:result.count,skipped:result.skipped}:null;
-    });
-    ipcMain.handle('http:load-import-document',(event,...args)=>{httpSender(event,args,1);return loadImportDocument(args[0]);});
-    ipcMain.handle('http:folders',(event,...args)=>{httpSender(event,args,0);return folders.list();});
-    ipcMain.handle('http:create-folder',(event,...args)=>{httpSender(event,args,2);return folders.create(args[0],args[1]);});
-    ipcMain.handle('http:update-folder',(event,...args)=>{httpSender(event,args,2);return folders.update(args[0],args[1]);});
-    ipcMain.handle('http:delete-request',(event,...args)=>{httpSender(event,args,1);return deleteRequest(requestDirectory,args[0]);});
-    ipcMain.handle('http:move-request',(event,...args)=>{httpSender(event,args,2);return moveRequest(requestDirectory,args[0],folders.destination(args[1]));});
-    ipcMain.handle('http:save',(event,...args)=>{
-      httpSender(event,args,1);
-      folders.destination(args[0]?.folderId);
-      return saveRequest(requestDirectory,args[0]);
-    });
-    const cookies=new HttpCookies(path.join(userData,'http-cookies.sqlite'));
-    const cookieEnvironment=httpEnvironment.shape.id.nullable();
-    ipcMain.handle('http:cookies',(event,...args)=>{
-      httpSender(event,args,1);return cookies.list(cookieEnvironment.parse(args[0])??'');
-    });
-    ipcMain.handle('http:remove-cookie',(event,...args)=>{
-      httpSender(event,args,2);return cookies.remove(cookieEnvironment.parse(args[0])??'',cookieKey.parse(args[1]));
-    });
-    const httpHistory=new HttpHistory(path.join(userData,'http-history.sqlite'));
-    ipcMain.handle('http:history',(event,...args)=>{httpSender(event,args,1);return httpHistory.list(args[0]);});
-    ipcMain.handle('http:history-detail',(event,...args)=>{
-      httpSender(event,args,1);
-      const detail=httpHistory.detail(args[0]);
-      return {...detail,needsCookie:detail.sentRequest && cookies.needsCookieForDraft(detail.sentRequest)};
-    });
-    ipcMain.handle('http:copy-curl',async(event,...args)=>{
-      httpSender(event,args,3);
-      const draft=curlDraft.parse(args[0]),env=httpEnvironment.optional().parse(args[1]);
-      const resolved=resolveHttpDraft(draft,env);
-      const hasCookie=!!resolved.target && !!cookies.header(env?.id??'',resolved.request);
-      const {command,variables}=copyableCurl(draft,env,httpUploads.parse(args[2]),hasCookie);
-      await clipboard.writeText(command);
-      return variables;
-    });
-    const httpSockets=new HttpWebSockets();
-    ipcMain.handle('http:socket',(event,...args)=>{
-      httpSender(event,args,1);httpSockets.handle(event.sender,args[0]);
-    });
-    const httpTransfers=new Map<string,AbortController>();
-    ipcMain.handle('http:cancel',(event,...args)=>{
-      httpSender(event,args,1);
-      if(typeof args[0]==='string')httpTransfers.get(event.sender.id+':'+args[0])?.abort();
-    });
-    ipcMain.handle('http:send',async(event,...args)=>{
-      const window=httpSender(event,args,3);
-      const context=sendContext.parse(args[1]);
-      const sender=event.sender,key=sender.id+':'+context.sendId;
-      if(httpTransfers.has(key))throw new Error('请求已在发送。');
-      const controller=new AbortController();
-      const cancel=()=>controller.abort();
-      httpTransfers.set(key,controller);
-      sender.once('destroyed',cancel);
-      try{
-        let destination:string|undefined;
-        if(context.download){
-          const request=httpRequest.parse(args[0]);
-          const segment=new URL(request.url).pathname.split('/').pop()??'';
-          let name=segment;
-          try{name=decodeURIComponent(segment);}catch{/* Keep literal percent escapes. */}
-          const picked=await dialog.showSaveDialog(window,{
-            title:'发送并下载',buttonLabel:'保存并发送',defaultPath:name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'').trim() || '响应文件',
-            properties:['showOverwriteConfirmation','createDirectory'],
-          });
-          if(picked.canceled || !picked.filePath || controller.signal.aborted)return null;
-          destination=picked.filePath;
-        }
-        return await sendRequest(args[0],context,httpHistory,cookies,args[2],controller.signal,events=>{
-          if(!sender.isDestroyed())sender.send('http:receiving',{sendId:context.sendId,events});
-        },destination);
-      }finally{
-        sender.off('destroyed',cancel);
-        httpTransfers.delete(key);
+    },async id=>{
+      if(!core)throw new Error('项目模块尚未就绪。');
+      const project=await core.request('projects.get',{id});
+      if(project.ok)return;
+      if(id===defaultHttpProjectId && project.error.code==='PROJECT_NOT_FOUND'){
+        const created=await core.request('projects.create',{id,name:'默认项目',category:'software'});
+        if(created.ok || created.error.code==='PROJECT_ALREADY_EXISTS')return;
+        throw new Error(created.error.message);
       }
+      throw new Error(project.error.message);
     });
     const appRoot = app.getAppPath();
     const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));

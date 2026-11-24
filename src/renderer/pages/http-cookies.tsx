@@ -2,21 +2,22 @@ import {useEffect,useState} from 'react';
 import type {HttpCookie} from '../../contracts/http-client';
 import type {HttpEnvironment} from '../../contracts/http-environment';
 import {Dialog,Notice} from '../components/ui';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
 
 export function HttpCookieDialog({environment,close}:{environment?:HttpEnvironment;close:()=>void}){
+  const {client}=useHttpProject();
   const id=environment?.id??null;
   const [rows,setRows]=useState<HttpCookie[]>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
-    api.http!.listCookies(id).then(list=>{if(active)setRows(list);},()=>{if(active)setError('读取 Cookie 失败。');});
+    client.listCookies(id).then(list=>{if(active)setRows(list);},()=>{if(active)setError('读取 Cookie 失败。');});
     return ()=>{active=false;};
   },[id]);
   async function remove(cookie:HttpCookie){
     setBusy(true);setError('');
     try{
       const {domain,path,name}=cookie;
-      setRows(await api.http!.removeCookie(id,{domain,path,name}));
+      setRows(await client.removeCookie(id,{domain,path,name}));
     }catch{setError('清除 Cookie 失败。');}
     finally{setBusy(false);}
   }

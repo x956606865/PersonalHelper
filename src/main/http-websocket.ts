@@ -2,6 +2,7 @@ import type {WebContents} from 'electron';
 import {socketAction,type SocketUpdate} from '../contracts/http-websocket';
 
 export class HttpWebSockets{
+  constructor(private readonly projectId:string){}
   private sockets=new Map<string,WebSocket>();
 
   handle(owner:WebContents,input:unknown){
@@ -9,7 +10,7 @@ export class HttpWebSockets{
     const key=owner.id+':'+action.id;
     const current=this.sockets.get(key);
     const publish=(event:SocketUpdate)=>{
-      if(!owner.isDestroyed())owner.send('http:socket-update',event);
+      if(!owner.isDestroyed())owner.send('http:socket-update:'+this.projectId,event);
     };
     if(action.kind==='disconnect'){current?.close(1000);return;}
     if(action.kind==='send'){

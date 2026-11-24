@@ -1,3 +1,5 @@
+import type {HttpClient} from '../contracts/http-client';
+import {defaultHttpProjectId} from '../contracts/http-project';
 import type { ApprovalReminderEvent, TerminalBlockTarget, TerminalClient, TerminalEvent, TerminalReloadRequest } from '../contracts/terminal';
 import { collectShelfFile } from './shelf-file';
 import { createPinboardClient } from '../client/pinboard-client';
@@ -166,6 +168,29 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   confirmReload: force => ipcRenderer.invoke('terminal:confirm-reload', force),
 } : undefined;
 
+function createHttpClient(projectId:string):HttpClient{
+  const invoke=(channel:string,...args:unknown[])=>ipcRenderer.invoke(channel,projectId,...args);
+  return {socket:action=>invoke('http:socket',action),
+    onSocket:listener=>onChanged('http:socket-update:'+projectId,event=>listener(event as import('../contracts/http-websocket').SocketUpdate)),
+    readWorkspace:()=>invoke('http:read-workspace'),writeWorkspace:edit=>invoke('http:write-workspace',edit),
+    listCookies:environment=>invoke('http:cookies',environment),
+    removeCookie:(environment,key)=>invoke('http:remove-cookie',environment,key),
+    copyCurl:(draft,environment,files)=>invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
+    listEnvironments:()=>invoke('http:environments'),saveEnvironment:entry=>invoke('http:save-environment',entry),
+    loadImportDocument:url=>invoke('http:load-import-document',url),
+    exportEnvironment:(env,keys)=>invoke('http:export-environment',env,keys),
+    exportFolder:id=>invoke('http:export-folder',id),
+    listFolders:()=>invoke('http:folders'),createFolder:(parent,name)=>invoke('http:create-folder',parent,name),
+    updateFolder:(id,change)=>invoke('http:update-folder',id,change),
+    deleteRequest:id=>invoke('http:delete-request',id),
+    moveRequest:(id,folder)=>invoke('http:move-request',id,folder),
+    list:()=>invoke('http:list'),save:entry=>invoke('http:save',entry),
+    history:filter=>invoke('http:history',filter),historyDetail:id=>invoke('http:history-detail',id),
+    cancel:id=>invoke('http:cancel',id),
+    onReceiving:listener=>onChanged('http:receiving:'+projectId,update=>listener(update as import('../contracts/http-client').HttpReceiving)),
+    send:(request,context,files=[])=>invoke('http:send',request,context,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type})))};
+}
+
 const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   mode: 'tasks', ai: {
     request: action => ipcRenderer.invoke('ai:settings', action),
@@ -175,25 +200,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
       return () => ipcRenderer.removeListener('ai:sample-text', handler);
     },
   }, ...(terminal && { terminal, database:{request:request=>ipcRenderer.invoke('database:request',request),onDisconnect:handler=>onChanged('database:disconnect',session=>handler(session as string))} }),
-  http:{socket:action=>ipcRenderer.invoke('http:socket',action),
-    onSocket:listener=>onChanged('http:socket-update',event=>listener(event as import('../contracts/http-websocket').SocketUpdate)),
-    readWorkspace:()=>ipcRenderer.invoke('http:read-workspace'),writeWorkspace:edit=>ipcRenderer.invoke('http:write-workspace',edit),
-    listCookies:environment=>ipcRenderer.invoke('http:cookies',environment),
-    removeCookie:(environment,key)=>ipcRenderer.invoke('http:remove-cookie',environment,key),
-    copyCurl:(draft,environment,files)=>ipcRenderer.invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
-    listEnvironments:()=>ipcRenderer.invoke('http:environments'),saveEnvironment:entry=>ipcRenderer.invoke('http:save-environment',entry),
-    loadImportDocument:url=>ipcRenderer.invoke('http:load-import-document',url),
-    exportEnvironment:(env,keys)=>ipcRenderer.invoke('http:export-environment',env,keys),
-    exportFolder:id=>ipcRenderer.invoke('http:export-folder',id),
-    listFolders:()=>ipcRenderer.invoke('http:folders'),createFolder:(parent,name)=>ipcRenderer.invoke('http:create-folder',parent,name),
-    updateFolder:(id,change)=>ipcRenderer.invoke('http:update-folder',id,change),
-    deleteRequest:id=>ipcRenderer.invoke('http:delete-request',id),
-    moveRequest:(id,folder)=>ipcRenderer.invoke('http:move-request',id,folder),
-    list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),
-    history:filter=>ipcRenderer.invoke('http:history',filter),historyDetail:id=>ipcRenderer.invoke('http:history-detail',id),
-    cancel:id=>ipcRenderer.invoke('http:cancel',id),
-    onReceiving:listener=>onChanged('http:receiving',update=>listener(update as import('../contracts/http-client').HttpReceiving)),
-    send:(request,context,files=[])=>ipcRenderer.invoke('http:send',request,context,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type})))},
+  http:createHttpClient(defaultHttpProjectId),httpForProject:createHttpClient,
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
     setEnabled: enabled => ipcRenderer.invoke('shelf:set-enabled', enabled),

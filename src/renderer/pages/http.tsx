@@ -31,7 +31,8 @@ import {EnvironmentDialog} from './http-environment';
 import {HttpImportDialog} from './http-import';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
+import {defaultHttpProjectId} from '../../contracts/http-project';
 import './http.css';
 
 import {pairsEditor} from './http-pairs';
@@ -46,7 +47,6 @@ type Draft=Omit<HttpRequest,'multipart'|'binary'> & {
 };
 const binaryFormat='@binary';
 const emptyRequest=():HttpRequest=>({method:'GET',url:'',headers:[],body:''});
-const client=api.http!;
 const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)',[binaryFormat]:'二进制文件'};
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
@@ -103,7 +103,8 @@ function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId}:RequestT
   return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId};
 }
 
-export function HttpPage({visible}:{visible:boolean}){
+export function HttpProjectWorkspace({visible}:{visible:boolean}){
+  const {client}=useHttpProject();
   const [workspace,setWorkspace]=useState<HttpWorkspace|null>();
   const [error,setError]=useState('');
   const [attempt,retry]=useState(0);
@@ -119,6 +120,11 @@ export function HttpPage({visible}:{visible:boolean}){
 }
 
 function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|null}){
+  const {client,id:projectId}=useHttpProject();
+  const suffix=projectId===defaultHttpProjectId?'':'-'+projectId;
+  const environmentKey='reipanel.http.environment'+suffix;
+  const panelId='http-request-panel'+suffix;
+  const tabPrefix='http-tab'+suffix+'-';
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
   const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
@@ -126,7 +132,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function rememberEntry(entry:SavedRequest){
     setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
   }
-  const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.map(tab=>({...tab,responseTab:'正文'}))??[createTab(1,localStorage.getItem('reipanel.http.environment')??'')]);
+  const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.map(tab=>({...tab,responseTab:'正文'}))??[createTab(1,localStorage.getItem(environmentKey)??'')]);
   const nextNumber=useRef(1+Math.max(...tabs.map(tab=>tab.number)));
   const [activeId,setActiveId]=useState(initial?.layout.activeId??tabs[0]!.id);
   type Focus=NonNullable<WorkspaceLayout['focus']>;
@@ -149,7 +155,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       .then(()=>setDraftError(false),()=>{previous.current=null;setDraftError(true);});
   },[tabs,activeId,focus]);
   function rememberFocus(target:EventTarget){
-    if(!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || !target.closest('#http-request-panel'))return;
+    if(!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || !target.closest('#'+panelId))return;
     const label=target.getAttribute('aria-label');
     if(!label || target.type==='checkbox' || target.type==='file')return;
     const start=target.selectionStart,end=target.selectionEnd;
@@ -194,7 +200,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
   }
   function selectEnvironment(envId:string){
-    update({envId});localStorage.setItem('reipanel.http.environment',envId);
+    update({envId});localStorage.setItem(environmentKey,envId);
   }
   const typeHeader=effectiveDraft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1]??'';
   const rawType=typeHeader.split(';')[0]?.trim().toLowerCase()??'';
@@ -257,7 +263,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const saved=restoreFocus.current;
     restoreFocus.current=null;
     if(saved){
-      const input=document.querySelector<HTMLInputElement|HTMLTextAreaElement>('#http-request-panel [aria-label="'+CSS.escape(saved.label)+'"]');
+      const input=document.querySelector<HTMLInputElement|HTMLTextAreaElement>('#'+panelId+' [aria-label="'+CSS.escape(saved.label)+'"]');
       if(input?.checkVisibility() && !input.matches(':disabled')){
         input.focus({preventScroll:true});
         if(saved.start!==null && saved.end!==null)input.setSelectionRange(saved.start,saved.end);
@@ -515,12 +521,12 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           const title=entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
           const socketBusy=!!item.socketPhase && item.socketPhase!=='closed';
           return <div key={item.id} className="http-request-tab" data-active={item.id===id}>
-            <button role="tab" id={'http-tab-'+item.id} aria-controls="http-request-panel" aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
+            <button role="tab" id={tabPrefix+item.id} aria-controls={panelId} aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
               title={title} onClick={()=>setActiveId(item.id)} onKeyDown={e=>{
                 const next=e.key==='ArrowRight'?(i+1)%tabs.length:e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:
                   e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;
                 if(next<0)return;
-                e.preventDefault();const target=tabs[next]!.id;setActiveId(target);document.getElementById('http-tab-'+target)?.focus();
+                e.preventDefault();const target=tabs[next]!.id;setActiveId(target);document.getElementById(tabPrefix+target)?.focus();
               }}>
               {item.transfer?<Icon name="loader" size={12} label="请求中"/>:!item.ws && <span className="http-method">{item.draft.method}</span>}
               <span className="http-tab-title">{title}</span>
@@ -531,7 +537,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         })}
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button></div>
-      <div className="http-tab-panel" role="tabpanel" id="http-request-panel" aria-labelledby={'http-tab-'+id}>
+      <div className="http-tab-panel" role="tabpanel" id={panelId} aria-labelledby={tabPrefix+id}>
       {active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}

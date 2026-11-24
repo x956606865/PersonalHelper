@@ -1,12 +1,14 @@
-import {useState} from 'react';
+import {useId,useState} from 'react';
 import {httpEnvironment,sensitiveKey,variableKey,type HttpEnvironment} from '../../contracts/http-environment';
 import {Dialog,Notice} from '../components/ui';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
 import type {ResponseField} from './http-json-lines';
 
 export function ResponseVariableDialog({field,environment,close,saved}:{
   field:ResponseField;environment:HttpEnvironment;close:()=>void;saved:(env:HttpEnvironment)=>void;
 }){
+  const formId=useId();
+  const {client}=useHttpProject();
   const [name,setName]=useState(variableKey.safeParse(field.key).success?field.key:'');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const key=name.trim(),existing=environment.variables.find(v=>v.key===key);
@@ -22,14 +24,14 @@ export function ResponseVariableDialog({field,environment,close,saved}:{
     const result=httpEnvironment.safeParse({...environment,variables});
     if(!result.success){setError('每个环境最多可保存 128 个变量。');return;}
     setBusy(true);
-    try{await api.http!.saveEnvironment(result.data);saved(result.data);}
+    try{await client.saveEnvironment(result.data);saved(result.data);}
     catch{setError('保存环境变量失败。');setBusy(false);}
   }
   return <Dialog title="存为环境变量" closeLabel="关闭" onClose={()=>{if(!busy)close();}} footer={<>
     <button className="btn btn-secondary" onClick={close} disabled={busy}>取消</button>
-    <button className="btn btn-primary" form="http-save-response-field" type="submit" disabled={busy || !key || !!invalid}>{existing?'更新变量':'保存变量'}</button>
+    <button className="btn btn-primary" form={formId} type="submit" disabled={busy || !key || !!invalid}>{existing?'更新变量':'保存变量'}</button>
   </>}>
-    <form id="http-save-response-field" className="http-field-form" onSubmit={e=>{e.preventDefault();void save();}}>
+    <form id={formId} className="http-field-form" onSubmit={e=>{e.preventDefault();void save();}}>
       <div className="http-field-source"><span>{environment.name}</span><code>{field.path}</code></div>
       <label className="http-label">变量名<input className="input" value={name} spellCheck={false} disabled={busy}
         onChange={e=>{setName(e.target.value);setError('');}}/></label>

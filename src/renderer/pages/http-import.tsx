@@ -6,13 +6,14 @@ import {isCurl,previewImport} from '../../contracts/http-import';
 import type {Candidate,ImportPreview} from '../../contracts/http-import/common';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
 import {FolderSelect} from './http-library';
 
 export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,done}:{
   folders:HttpFolder[];paths:Map<string,string>;folderCreated:(folder:HttpFolder)=>void;saved:(entry:SavedRequest)=>void;
   open:(request:HttpRequest)=>void;close:()=>void;done:(count:number)=>void;
 }){
+  const {client}=useHttpProject();
   const [url,setUrl]=useState(''),[urlMode,setUrlMode]=useState(false);
   const [source,setSource]=useState(''),[preview,setPreview]=useState<ImportPreview>();
   const [selection,select]=useState(new Set<string>()),[written,setWritten]=useState(new Set<string>());
@@ -32,7 +33,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
   }
   async function loadUrl(){
     setBusy(true);fail('');
-    try{const doc=await api.http!.loadImportDocument(url);setSource(doc.text);inspect(doc.text,doc.url);}
+    try{const doc=await client.loadImportDocument(url);setSource(doc.text);inspect(doc.text,doc.url);}
     catch(e){fail(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }
@@ -48,9 +49,9 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
         path.push(name);
         let folder=known.find(f=>f.parentId===parent && f.name===name);
         if(!folder){
-          folder=await api.http!.createFolder(parent,name);
+          folder=await client.createFolder(parent,name);
           const auth=planned.folderAuth.get(JSON.stringify(path));
-          if(auth)folder=await api.http!.updateFolder(folder.id,{auth});
+          if(auth)folder=await client.updateFolder(folder.id,{auth});
           known.push(folder);folderCreated(folder);
         }
         parent=folder.id;
@@ -65,7 +66,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
         const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth;
         const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
         const entry={id:item.id,name:item.name,folderId,request:item.request,examples:item.examples,auth,paused:item.paused};
-        await api.http!.save(entry);saved(entry);finished.add(item.id);
+        await client.save(entry);saved(entry);finished.add(item.id);
       }
       done(finished.size);
     }catch(e){

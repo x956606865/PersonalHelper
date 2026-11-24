@@ -206,7 +206,7 @@ function EnvStatusRow({ target, onOpen }: { target: EnvTarget; onOpen?: () => vo
   </div>;
 }
 
-function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState('');
   const [category, setCategory] = useState<Category>('software');
   const [error, setError] = useState<string>();
@@ -265,6 +265,7 @@ function DockPinButton({ projectId }: { projectId: string }) {
 }
 
 function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: string; projectId: string; tab: ProjectTab; navigate: Navigate; onExpand?: () => void }) {
+  const httpEnabled=usePageEnabled('http');
   const project = useLive(() => api.projects.get({ id: projectId }), [(l) => api.projects.subscribe(l)], [projectId]);
   // The tab lives in the route so switching projects from the sidebar keeps it (PROJECT-R43).
   const setTab = (next: ProjectTab) => navigate({ page: 'projects', projectId, tab: next });
@@ -299,6 +300,7 @@ function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: str
             <ProjectDirectoryBar projectId={p.id} revision={p.revision} />
           </div>
           <div className="head-actions">
+            {httpEnabled && api.http && <button className="btn btn-secondary" onClick={() => navigate({page:'http',projectId:p.id})}><Icon name="link" />项目接口</button>}
             {!archived && <DockPinButton projectId={p.id} />}
             <button type="button" className="btn btn-ghost subtle" onClick={() => setDialog('rename')}><Icon name="pencil" />改名</button>
             <button type="button" className="btn btn-ghost subtle" onClick={() => setDialog('archive')}><Icon name="archive" />{archived ? '取消归档' : '归档项目'}</button>

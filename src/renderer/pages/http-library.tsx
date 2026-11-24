@@ -6,7 +6,7 @@ import {pairRows,type PairRow} from './http-pair-rows';
 import {AuthFields} from './http-auth';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
-import {api} from '../lib/bridge';
+import {useHttpProject} from './http-project-context';
 
 export function indexFolders(folders:HttpFolder[]){
   const children=new Map<string|null,HttpFolder[]>();
@@ -67,10 +67,11 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   copy:(entry:SavedRequest)=>void;deleted:(entry:SavedRequest)=>void;running:(id:string)=>boolean;
   variables:string[];folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
 }){
+  const {client,id:projectId,picker}=useHttpProject();
   const toast=useToast();
   async function exportFolder(folder:HttpFolder){
     try{
-      const result=await api.http!.exportFolder(folder.id);
+      const result=await client.exportFolder(folder.id);
       if(result)toast('success','已导出 '+result.count+' 条 HTTP 请求'+(result.skipped?'，跳过 '+result.skipped+' 条 WebSocket 请求':''));
     }catch(e){toast('error',String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
   }
@@ -102,12 +103,12 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
     setBusy(true);setError('');
     try{
       switch(operation.kind){
-        case 'create':folderChanged(await api.http!.createFolder(destination||null,name));break;
-        case 'headers':folderChanged(await api.http!.updateFolder(operation.folder.id,{headers}));break;
-        case 'auth':folderChanged(await api.http!.updateFolder(operation.folder.id,{auth:auth??null}));break;
-        case 'rename':folderChanged(await api.http!.updateFolder(operation.folder.id,{name}));break;
-        case 'moveFolder':folderChanged(await api.http!.updateFolder(operation.folder.id,{parentId:destination||null}));break;
-        case 'move':moved(await api.http!.moveRequest(operation.entry.id,destination||null));break;
+        case 'create':folderChanged(await client.createFolder(destination||null,name));break;
+        case 'headers':folderChanged(await client.updateFolder(operation.folder.id,{headers}));break;
+        case 'auth':folderChanged(await client.updateFolder(operation.folder.id,{auth:auth??null}));break;
+        case 'rename':folderChanged(await client.updateFolder(operation.folder.id,{name}));break;
+        case 'moveFolder':folderChanged(await client.updateFolder(operation.folder.id,{parentId:destination||null}));break;
+        case 'move':moved(await client.moveRequest(operation.entry.id,destination||null));break;
       }
       // Reveal the destination even when an ancestor was collapsed.
       setCollapsed(existing=>{
@@ -122,7 +123,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   async function confirmDelete(){
     if(!deletion || busy)return;
     setBusy(true);setError('');
-    try{await api.http!.deleteRequest(deletion.id);deleted(deletion);setDeletion(undefined);}
+    try{await client.deleteRequest(deletion.id);deleted(deletion);setDeletion(undefined);}
     catch(e){setError(String(e));}finally{setBusy(false);}
   }
   function requestRow(entry:SavedRequest){
@@ -132,7 +133,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
         <span className="http-method">{methodLabel(entry)}</span>
         <span className="http-library-title">{entry.name}{needle && <small>{path}</small>}</span>
       </button>
-      <LibraryMenu id={'request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
+      <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
         <button role="menuitem" onClick={()=>copy(entry)}><Icon name="copy" size={14}/>复制</button>
         <button role="menuitem" onClick={()=>begin({kind:'move',entry},entry.folderId)}><Icon name="folderInput" size={14}/>移动到…</button>
         <button role="menuitem" disabled={running(entry.id)} title={running(entry.id)?(entry.kind==='websocket'?'请先断开连接':'请先取消正在发送的请求'):undefined}
@@ -148,7 +149,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
           <button className="http-folder-toggle" aria-expanded={expanded} onClick={()=>setCollapsed(previous=>{
             const next=new Set(previous);if(expanded)next.add(folder.id);else next.delete(folder.id);return next;
           })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
-          <LibraryMenu id={'folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
+          <LibraryMenu id={projectId+'-folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
             <button role="menuitem" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
             <button role="menuitem" onClick={()=>begin({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
             <button role="menuitem" onClick={()=>begin({kind:'headers',folder})}><Icon name="listChecks" size={14}/>公共请求头</button>
@@ -170,7 +171,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   const unchanged=operation?.kind==='rename'?name.trim()===operation.folder.name:
     operation?.kind==='moveFolder'?destination===(operation.folder.parentId??''):
     operation?.kind==='move' && destination===(operation.entry.folderId??'');
-  return <aside className="http-library" aria-label="已保存请求"><header><h2>已保存请求</h2>
+  return <aside className="http-library" aria-label="已保存请求">{picker}<header><h2>已保存请求</h2>
     <button className="btn btn-ghost btn-icon btn-sm" aria-label="新建文件夹" title="新建文件夹" onClick={()=>begin({kind:'create'})}><Icon name="plus" size={16}/></button></header>
     <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder="搜索名称或 URL" value={query} onChange={e=>setQuery(e.target.value)}/></label>
     {needle?<ul className="http-library-list">{matches.map(requestRow)}</ul>:tree(null)}

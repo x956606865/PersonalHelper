@@ -196,7 +196,7 @@ function redactor(request:HttpRequest,variables:string[]){
 }
 
 export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,cookies:HttpCookies,files:unknown,
-  cancel:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,destination?:string):Promise<HttpSendResult>{
+  cancel:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,destination?:string,projectId=''):Promise<HttpSendResult>{
   const request=httpRequest.parse(input);
   const upload=await prepareUpload(request,files);
   const environment=context.environment?.id??'';
@@ -230,7 +230,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
     if(context.auth?.kind==='oauth2'){
       if(!context.oauth || !environment)throw new Error('请选择包含 OAuth 客户端凭据的环境。');
       secrets.add(context.oauth.clientSecret);
-      const {token,reused}=await clientCredentialsToken(environment,context.oauth,signal);
+      const {token,reused}=await clientCredentialsToken(projectId+':'+environment,context.oauth,signal);
       oauthReused=reused;
       signal.throwIfAborted();
       secrets.add(token);

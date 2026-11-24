@@ -1,0 +1,140 @@
+import {postmanEnvironment} from '../contracts/http-postman-environment';
+import {exportPostmanFolder} from '../contracts/http-postman-export';
+import {writeJsonFile} from './json-file';
+import {copyableCurl} from '../contracts/http-copy-curl';
+import {HttpCookies} from './http-cookies';
+import {cookieKey,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
+import {resolveHttpDraft,httpEnvironment,variableKey} from '../contracts/http-environment';
+import {sendContext} from '../contracts/http-history';
+import {loadImportDocument} from './http-import-document';
+import {HttpDraftStore} from './http-workspace';
+import {HttpFolders} from './http-folders';
+import {httpUploads,listRequests,deleteRequest,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {HttpWebSockets} from './http-websocket';
+import {HttpHistory} from './http-history';
+import path from 'node:path';
+import {mkdir} from 'node:fs/promises';
+import {ipcMain,dialog,clipboard,type BrowserWindow,type IpcMainInvokeEvent} from 'electron';
+import {defaultHttpProjectId} from '../contracts/http-project';
+import {taskIdSchema} from '../contracts/result';
+
+async function exportPostmanFile(window:BrowserWindow,name:string,kind:'环境'|'Collection',suffix:string,content:unknown){
+  const filename=name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'')||kind;
+  const picked=await dialog.showSaveDialog(window,{title:kind==='Collection'?'导出 Postman Collection v2.1':'导出 Postman 环境',defaultPath:filename+suffix,
+    filters:[{name:'Postman '+kind,extensions:['json']}],properties:['showOverwriteConfirmation','createDirectory']});
+  if(picked.canceled || !picked.filePath)return false;
+  await writeJsonFile(picked.filePath,content);
+  return true;
+}
+
+function projectStores(root:string,id:string){
+  return {
+    id,requests:path.join(root,'http-requests'),environments:path.join(root,'http-environments'),
+    drafts:new HttpDraftStore(path.join(root,'http-workspace.sqlite')),
+    folders:new HttpFolders(path.join(root,'http-folders.sqlite')),
+    cookies:new HttpCookies(path.join(root,'http-cookies.sqlite')),
+    history:new HttpHistory(path.join(root,'http-history.sqlite')),
+    sockets:new HttpWebSockets(id),transfers:new Map<string,AbortController>(),
+  };
+}
+type Stores=ReturnType<typeof projectStores>;
+
+export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,args:unknown[],count:number)=>BrowserWindow,checkProject:(id:string)=>Promise<void>){
+  const opened=new Map<string,Promise<Stores>>();
+  async function open(id:string){
+    await checkProject(id);
+    const root=id===defaultHttpProjectId?userData:path.join(userData,'http-projects',id);
+    await mkdir(root,{recursive:true,mode:0o700});
+    return projectStores(root,id);
+  }
+  function handle(channel:string,count:number,run:(stores:Stores,window:BrowserWindow,...args:unknown[])=>unknown){
+    ipcMain.handle('http:'+channel,async(event,...args)=>{
+      const window=verify(event,args,count+1);
+      const id=taskIdSchema.parse(args.shift());
+      let store=opened.get(id);
+      if(!store){
+        store=open(id).catch(error=>{opened.delete(id);throw error;});
+        opened.set(id,store);
+      }
+      return run(await store,window,...args);
+    });
+  }
+  handle('environments',0,s=>listEnvironments(s.environments));
+  handle('save-environment',1,(s,_,entry)=>saveEnvironment(s.environments,entry));
+  handle('list',0,s=>listRequests(s.requests));
+  handle('read-workspace',0,s=>s.drafts.read());
+  handle('write-workspace',1,(s,_,edit)=>s.drafts.write(edit));
+  handle('export-environment',2,(_,window,input,keys)=>{
+    const env=httpEnvironment.parse(input);
+    return exportPostmanFile(window,env.name,'环境','.postman_environment.json',postmanEnvironment(env,new Set(variableKey.array().max(128).parse(keys))));
+  });
+  handle('export-folder',1,async(s,window,input)=>{
+    const id=s.folders.destination(input);
+    if(!id)throw new Error('请选择要导出的文件夹。');
+    const [entries,envs]=await Promise.all([listRequests(s.requests),listEnvironments(s.environments)]);
+    const result=exportPostmanFolder(id,s.folders.list(),entries,envs);
+    const written=await exportPostmanFile(window,result.name,'Collection','.postman_collection.json',result.collection);
+    return written?{count:result.count,skipped:result.skipped}:null;
+  });
+  handle('load-import-document',1,(_,__,url)=>loadImportDocument(url));
+  handle('folders',0,s=>s.folders.list());
+  handle('create-folder',2,(s,_,parent,name)=>s.folders.create(parent,name));
+  handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));
+  handle('delete-request',1,(s,_,id)=>deleteRequest(s.requests,id));
+  handle('move-request',2,(s,_,id,folder)=>moveRequest(s.requests,id,s.folders.destination(folder)));
+  handle('save',1,(s,_,input)=>{
+    const entry=savedRequest.parse(input);
+    s.folders.destination(entry.folderId);
+    return saveRequest(s.requests,entry);
+  });
+  const cookieEnvironment=httpEnvironment.shape.id.nullable();
+  handle('cookies',1,(s,_,env)=>s.cookies.list(cookieEnvironment.parse(env)??''));
+  handle('remove-cookie',2,(s,_,env,key)=>s.cookies.remove(cookieEnvironment.parse(env)??'',cookieKey.parse(key)));
+  handle('history',1,(s,_,filter)=>s.history.list(filter));
+  handle('history-detail',1,(s,_,id)=>{
+    const detail=s.history.detail(id);
+    return {...detail,needsCookie:detail.sentRequest && s.cookies.needsCookieForDraft(detail.sentRequest)};
+  });
+  handle('copy-curl',3,async(s,_,input,environment,uploads)=>{
+    const draft=curlDraft.parse(input),env=httpEnvironment.optional().parse(environment);
+    const resolved=resolveHttpDraft(draft,env);
+    const hasCookie=!!resolved.target && !!s.cookies.header(env?.id??'',resolved.request);
+    const {command,variables}=copyableCurl(draft,env,httpUploads.parse(uploads),hasCookie);
+    await clipboard.writeText(command);
+    return variables;
+  });
+  handle('socket',1,(s,window,action)=>s.sockets.handle(window.webContents,action));
+  handle('cancel',1,(s,window,id)=>{
+    if(typeof id==='string')s.transfers.get(window.webContents.id+':'+id)?.abort();
+  });
+  handle('send',3,async(s,window,input,settings,uploads)=>{
+    const context=sendContext.parse(settings);
+    const sender=window.webContents,key=sender.id+':'+context.sendId;
+    if(s.transfers.has(key))throw new Error('请求已在发送。');
+    const controller=new AbortController();
+    const cancel=()=>controller.abort();
+    s.transfers.set(key,controller);
+    sender.once('destroyed',cancel);
+    try{
+      let destination:string|undefined;
+      if(context.download){
+        const request=httpRequest.parse(input);
+        const segment=new URL(request.url).pathname.split('/').pop()??'';
+        let name=segment;
+        try{name=decodeURIComponent(segment);}catch{/* Keep literal percent escapes. */}
+        const picked=await dialog.showSaveDialog(window,{
+          title:'发送并下载',buttonLabel:'保存并发送',defaultPath:name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'').trim() || '响应文件',
+          properties:['showOverwriteConfirmation','createDirectory'],
+        });
+        if(picked.canceled || !picked.filePath || controller.signal.aborted)return null;
+        destination=picked.filePath;
+      }
+      return await sendRequest(input,context,s.history,s.cookies,uploads,controller.signal,events=>{
+        if(!sender.isDestroyed())sender.send('http:receiving:'+s.id,{sendId:context.sendId,events});
+      },destination,s.id);
+    }finally{
+      sender.off('destroyed',cancel);
+      s.transfers.delete(key);
+    }
+  });
+}

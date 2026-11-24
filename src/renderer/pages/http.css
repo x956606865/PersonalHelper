@@ -312,3 +312,5 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-size dl {margin:0;display:grid;gap:8px}
 .http-size dl>div {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .http-size dd {margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.http-project-picker {display:grid;gap:6px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground)}
+.http-project-picker select {width:100%;min-width:0;color:var(--foreground)}
