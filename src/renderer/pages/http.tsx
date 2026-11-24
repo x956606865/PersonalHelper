@@ -9,6 +9,7 @@ import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
+import {SentRequestView} from './http-sent-request';
 import {HttpHistoryDialog} from './http-history';
 import {ResponseVariableDialog} from './http-response-variable';
 import type {ResponseField} from './http-json-lines';
@@ -28,7 +29,7 @@ const client=api.http!;
 const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)'};
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
-  draft:Draft;responseTab:'正文'|'响应头';
+  draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
   result?:HttpSendResult;transfer?:Transfer;error?:string;
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
@@ -57,12 +58,17 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
   const {responseTab,result,transfer,error}=item;
   const response=result && 'status' in result?result:undefined;
   const hops=result && 'hops' in result?result.hops:undefined;
+  const sent=result?.sentRequest;
+  const views:RequestTab['responseTab'][]=['正文'];
+  if(response)views.push('响应头');
+  if(sent)views.push('实际请求');
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
-        {response && <div className="http-summary"><strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
-        {hops && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
+        {response && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}<strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
+        {!!hops?.length && <div className="http-redirect-trace"><h3>重定向链</h3><ol aria-label="重定向链">
           {hops.map((hop,index)=><li key={index}><b>{hop.status}</b><span>{hop.method}</span><code>{hop.url}</code></li>)}
         </ol></div>}
-        {error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<><div className="http-tabs">{(['正文','响应头'] as const).map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name}</button>)}</div>
+        {views.length>1 && <div className="http-tabs">{views.map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name}</button>)}</div>}
+        {sent && responseTab==='实际请求'?<SentRequestView request={sent}/>:error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<>
           {responseTab==='正文'?(response.download?<div className="http-download-result" role="status">
             <Icon name="download" size={16}/><strong>已保存 {response.download.name}</strong><span>{response.download.bytes.toLocaleString()} 字节</span>
           </div>:<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>):
@@ -156,7 +162,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
   }
   function selectEnvironment(envId:string){
-    update({envId,result:undefined,error:undefined});localStorage.setItem('reipanel.http.environment',envId);
+    update({envId});localStorage.setItem('reipanel.http.environment',envId);
   }
   const rawType=draft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase()??'';
   const contentType=draft.multipart?multipartType:rawType===multipartType?'raw-multipart':rawType;
@@ -290,8 +296,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
-      if('error' in reply){update({error:reply.error,result:reply});return;}
-      if('canceled' in reply){update({result:reply});return;}
+      if('error' in reply){update({error:reply.error,result:reply,responseTab:'正文'});return;}
+      if('canceled' in reply){update({result:reply,responseTab:'正文'});return;}
       update({responseTab:!reply.body && !reply.download?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)}});
     }
     catch(e){update({error:maskHttpText(errorText(e),resolved.secrets)});}finally{update({transfer:undefined});}
@@ -385,7 +391,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         </div>
       </section>
       {tabs.map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
-        <ResponseCard item={item} saveField={item.id===id && environment?setField:undefined} select={responseTab=>update({responseTab})}/>
+        <ResponseCard item={item} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
       </Activity>)}
       </div>
     </div></div>

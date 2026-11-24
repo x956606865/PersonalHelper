@@ -20,14 +20,17 @@ export class HttpHistory{
       );
       CREATE INDEX IF NOT EXISTS history_request ON history(requestId,started DESC,id DESC);
       CREATE INDEX IF NOT EXISTS history_env ON history(environmentId,started DESC,id DESC);`);
+      if(!db.prepare("SELECT 1 FROM pragma_table_info('history') WHERE name='sentRequest'").get()){
+        db.exec('ALTER TABLE history ADD COLUMN sentRequest TEXT');
+      }
       this.connection=db;
     }
     return this.connection;
   }
   add(entry:HistoryWrite){
-    this.db.prepare(`INSERT INTO history(requestId,name,started,environmentId,environmentName,method,host,status,statusText,elapsed,body,truncated)
-      VALUES(@requestId,@name,@started,@environmentId,@environmentName,@method,@host,@status,@statusText,@elapsed,@body,@truncated)`)
-      .run({...entry,truncated:Number(entry.truncated)});
+    this.db.prepare(`INSERT INTO history(requestId,name,started,environmentId,environmentName,method,host,status,statusText,elapsed,body,truncated,sentRequest)
+      VALUES(@requestId,@name,@started,@environmentId,@environmentName,@method,@host,@status,@statusText,@elapsed,@body,@truncated,@sentRequest)`)
+      .run({...entry,sentRequest:entry.sentRequest?JSON.stringify(entry.sentRequest):null,truncated:Number(entry.truncated)});
   }
   list(input:unknown):HttpHistoryPage{
     const {requestId,environmentId,page}=historyFilter.parse(input);
@@ -43,9 +46,9 @@ export class HttpHistory{
     return {items:rows.slice(0,size),more:rows.length>size,environments};
   }
   detail(id:unknown):HttpHistoryDetail{
-    const row=this.db.prepare<[number],HttpHistoryDetail>('SELECT '+summary+',body,truncated FROM history WHERE id=?')
+    const row=this.db.prepare<[number],Omit<HttpHistoryDetail,'sentRequest'> & {sentRequest:string|null}>('SELECT '+summary+',body,truncated,sentRequest FROM history WHERE id=?')
       .get(z.number().int().positive().parse(id));
     if(!row)throw new Error('找不到这条请求历史。');
-    return {...row,truncated:Boolean(row.truncated)};
+    return {...row,sentRequest:row.sentRequest?JSON.parse(row.sentRequest):undefined,truncated:Boolean(row.truncated)};
   }
 }

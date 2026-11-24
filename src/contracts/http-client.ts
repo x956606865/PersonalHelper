@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
-import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext} from './http-history';
+import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext,SentRequest} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
 import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
@@ -50,8 +50,8 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
 export const savedRequest=z.object({id:z.uuid(),folderId:z.uuid().optional(),auth:httpAuth.optional(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpHop {method:HttpMethod;url:string;status:number}
-export interface HttpResponse {hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
-export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string} | {error:string;hops:HttpHop[];historyWarning?:string};
+export interface HttpResponse {sentRequest?:SentRequest;hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
+export type HttpSendResult=HttpResponse | {canceled:true;sentRequest?:SentRequest;historyWarning?:string} | {error:string;hops:HttpHop[];sentRequest?:SentRequest;historyWarning?:string};
 export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}

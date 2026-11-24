@@ -188,3 +188,11 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-delete-target {display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
 .http-delete-target span {font:600 12px var(--font-mono);color:var(--muted-foreground)}
 .http-delete-target+p {font-size:13px;color:var(--muted-foreground)}
+.http-history-body>.http-tabs {margin-top:0}
+.http-sent-target {display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;padding:10px 12px;background:var(--muted);border-radius:7px;font-size:13px}
+.http-sent-target code {overflow-wrap:anywhere;user-select:text}
+.http-sent-request {display:grid;gap:16px}
+.http-sent-request details {margin-top:5px;color:var(--muted-foreground);font-size:12px}
+.http-sent-request summary {width:fit-content;padding:4px 0;cursor:pointer}
+.http-sent-request h3 {margin:0 0 6px;font-size:13px;font-weight:600}
+.http-sent-request pre {margin:0;user-select:text}

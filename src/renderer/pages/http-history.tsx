@@ -1,10 +1,12 @@
 import {useEffect,useState} from 'react';
 import type {HttpHistoryDetail,HttpHistoryPage} from '../../contracts/http-history';
+import {SentRequestView} from './http-sent-request';
 import {api} from '../lib/bridge';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 
 function HistoryBody({id}:{id:number}){
+  const [view,setView]=useState<'响应'|'实际请求'>('响应');
   const [entry,setEntry]=useState<HttpHistoryDetail>(),[error,setError]=useState('');
   useEffect(()=>{
     let active=true;
@@ -13,12 +15,16 @@ function HistoryBody({id}:{id:number}){
   },[id]);
   if(error)return <Notice tone="error">{error}</Notice>;
   if(!entry)return <p role="status">正在读取响应…</p>;
-  if(entry.status===null && entry.statusText==='已取消')return <p className="http-history-body">请求已取消，未保存响应正文。</p>;
-  return <section className="http-history-body" aria-label="历史响应正文">
-    <h3>{entry.status===null?'错误信息':'响应正文'}</h3>
-    {entry.truncated && <small>仅保留前 2 MiB 正文</small>}
-    <pre>{entry.body || '（空正文）'}</pre>
-  </section>;
+  return <div className="http-history-body">
+    {entry.sentRequest && <div className="http-tabs">{(['响应','实际请求'] as const).map(name=>
+      <button key={name} aria-pressed={name===view} onClick={()=>setView(name)}>{name}</button>)}</div>}
+    {view==='实际请求' && entry.sentRequest?<SentRequestView request={entry.sentRequest}/>:
+      entry.status===null && entry.statusText==='已取消'?<p>请求已取消，未保存响应正文。</p>:
+      <section aria-label="历史响应正文"><h3>{entry.status===null?'错误信息':'响应正文'}</h3>
+        {entry.truncated && <small>仅保留前 2 MiB 正文</small>}
+        <pre>{entry.body || '（空正文）'}</pre>
+      </section>}
+  </div>;
 }
 
 export function HttpHistoryDialog({requestId,name,close}:{requestId?:string;name?:string;close:()=>void}){

@@ -11,6 +11,7 @@ import type {HttpCookies} from './http-cookies';
 import type {HttpHistory} from './http-history';
 import {httpEnvironment,sensitiveKey,maskHttpText} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
+import {captureInitialRequest,sentRequestSnapshot,type HeaderCapture} from './http-sent-request';
 
 async function listEntries<T extends {name:string}>(directory:string,schema:z.ZodType<T>){
   await mkdir(directory,{recursive:true,mode:0o700});
@@ -84,7 +85,7 @@ async function writeResponseFile(response:Response,destination:string,signal:Abo
 const redirectStatuses=new Set([301,302,303,307,308]);
 
 // Use manual redirects so the response view and cookie jar see the same requests.
-async function followRequest(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[]){
+async function followRequest(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[],capture:HeaderCapture){
   let url=new URL(request.url),method=request.method;
   let body=form??(allowsHttpBody(method) && (request.body || method==='POST')?request.body:undefined);
   let headers=request.headers.filter(([key])=>!/^content-length$/i.test(key) && !(form && /^content-type$/i.test(key)));
@@ -96,7 +97,8 @@ async function followRequest(request:HttpRequest,form:FormData|undefined,signal:
       for(const part of cookie.split(';'))secrets.add(part.slice(part.indexOf('=')+1).trim());
     }
     for(const [key,value] of url.searchParams)if(sensitiveKey(key))secrets.add(value);
-    const response=await fetch(url,{method,headers:outgoing,body,redirect:'manual',signal});
+    const send=()=>fetch(url,{method,headers:outgoing,body,redirect:'manual',signal});
+    const response=await (hops.length?send():captureInitialRequest(capture,send));
     for(const value of cookies.receive(environment,url.href,response.headers.getSetCookie()))secrets.add(value);
     hops.push({method,url:url.href,status:response.status});
     const location=response.headers.get('location');
@@ -182,30 +184,34 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const started=Date.now(),clock=performance.now();
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
+  const capture:HeaderCapture={};
+  const snapshotRequest=()=>sentRequestSnapshot(request,form,capture,record,redactor(request,[...secrets]));
   const hops:HttpHop[]=[];
   const maskedHops=()=>hops.map(hop=>({...hop,url:mask(hop.url)}));
   let response:HttpResponse;
   const signal=destination?cancel:AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
   try{
     signal.throwIfAborted();
-    const transfer=await followRequest(request,form,signal,cookies,environment,secrets,hops);
+    const transfer=await followRequest(request,form,signal,cookies,environment,secrets,hops,capture);
     mask=redactor(request,[...secrets]);
     response=await readResponse(transfer,signal,onReceiving,clock,destination);
     if(hops.length>1)response.hops=maskedHops();
     if(!destination)signal.throwIfAborted();
   }
   catch(error){
+    const sentRequest=snapshotRequest();
     if(cancel.aborted && signal.reason===cancel.reason){
-      try{history.add({...record,status:null,statusText:'已取消',body:'',truncated:false,elapsed:Math.round(performance.now()-clock)});}
-      catch{return {canceled:true,historyWarning:'请求已取消，但历史写入失败。'};}
-      return {canceled:true};
+      try{history.add({...record,sentRequest,status:null,statusText:'已取消',body:'',truncated:false,elapsed:Math.round(performance.now()-clock)});}
+      catch{return {canceled:true,sentRequest,historyWarning:'请求已取消，但历史写入失败。'};}
+      return {canceled:true,sentRequest};
     }
     mask=redactor(request,[...secrets]);
     const reason=mask(error instanceof Error?error.message:'请求失败');
-    history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
-    if(request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status))return {error:reason,hops:maskedHops()};
+    history.add({...record,sentRequest,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
+    if(sentRequest || hops.length)return {error:reason,sentRequest,hops:request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status)?maskedHops():[]};
     throw new Error(reason);
   }
+  response.sentRequest=snapshotRequest();
   const {headers,download,hops:_hops,...snapshot}=response;
   response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
   const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(download?`已保存 ${download.name}（${download.bytes} 字节）`:snapshot.body)};

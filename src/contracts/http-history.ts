@@ -20,4 +20,9 @@ export interface HttpHistoryItem {
 export interface HttpHistoryPage {
   items:HttpHistoryItem[];more:boolean;environments:{id:string|null;name:string}[];
 }
-export interface HttpHistoryDetail extends HttpHistoryItem {body:string;truncated:boolean}
+export interface SentRequest {
+  environmentId:string|null;environmentName:string;method:string;url:string;
+  headers:[string,string][];body:string;
+  multipart?:{name:string;value:string;file:boolean}[];
+}
+export interface HttpHistoryDetail extends HttpHistoryItem {body:string;truncated:boolean;sentRequest?:SentRequest}
