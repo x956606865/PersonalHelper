@@ -180,7 +180,7 @@ try {
     return canvas.toDataURL().split(',')[1];
   },cat);
   await app.evaluate(({net},{customBase,customModel,png}) => {
-    const imageUrl = 'https://cdn.example.com/sticker.png';
+    const imageUrl = new URL('/sticker.png',customBase).href;
     let generations = 0;
     let rejected = false;
     net.fetch = async (url, init) => {

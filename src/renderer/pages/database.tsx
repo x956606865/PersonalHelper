@@ -8,6 +8,7 @@ import {savedHosts} from './terminal-ssh-hosts';
 import {SpacePanel} from './database-space';
 import {StatementStatsPanel} from './database-statement-stats';
 import {ActivityPanel} from './database-activity';
+import {migrateSqlStorage} from './database-sql-storage';
 import {SqlTabs} from './database-sql-tabs';
 import {Definitions,OfflineDefinitions,fieldKey,fieldValue,readFieldModes,type FieldMode} from './database-definitions';
 import {TableCompare} from './database-table-compare';
@@ -229,6 +230,8 @@ export function DatabasePage(){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
   const [error,setError]=useState(''),[loaded,setLoaded]=useState(false);
   useEffect(()=>{let live=true;db!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){
+    try{for(const saved of r.profiles)migrateSqlStorage(saved,localStorage);}
+    catch{setError('旧版 SQL 草稿或常用 SQL 未全部迁移，本机仍保留原记录。');}
     const previous=localStorage.getItem(lastSqlConnection);
     const restored=r.profiles.find(p=>p.id===previous);
     setProfiles(r.profiles);setSelected(restored?.id??r.profiles[0]?.id??'');setView(restored?'sql':'tables');setLoaded(true);}},

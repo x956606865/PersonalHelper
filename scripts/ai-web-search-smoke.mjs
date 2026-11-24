@@ -42,7 +42,11 @@ try {
         const privateQuery = question.includes('项目源码');
         let name = 'web_search', args, content = '搜索已关闭';
         if (enabled && (!tool || (ffmpeg && toolsRun.length < 13))) {
-          if (privateQuery) {
+          if (question==='按上次提过的方法搜索') {
+            args={query:'track.internalCaption() API',containsPrivateData:false};
+          } else if (question==='按上一轮的文件名搜索') {
+            args={query:'captions.ts troubleshooting',containsPrivateData:false};
+          } else if (privateQuery) {
             name = 'read_file'; args = {path:'captions.ts'};
           } else {
             const query = ffmpeg ? ['FFmpeg 自带语音识别 asr 滤镜', 'site:ffmpeg.org ffmpeg-filters whisper', 'ffmpeg whisper model language zh subtitles'][toolsRun.length % 3] : 'TypeScript TS2322';
@@ -53,7 +57,7 @@ try {
           if (!tool.content.includes('track.internalCaption()')) throw new Error('Missing project source');
           args = {query:'ffmpeg track.internalCaption()', containsPrivateData:false};
         } else if (enabled) {
-          content = tool.content.includes('fixture-evidence') ? (ffmpeg ? '已完成 FFmpeg 资料查询。' : '已查阅文档。') : tool.content;
+          content = privateQuery ? '源码中调用 track.internalCaption()。' : tool.content.includes('fixture-evidence') ? (ffmpeg ? '已完成 FFmpeg 资料查询。' : '已查阅文档。') : tool.content;
         }
         const call = !!args;
         const capped = question === '模拟模型输出上限';
@@ -134,6 +138,20 @@ try {
   await card.getByRole('button',{name:'允许这一次'}).click();
   await done(12000);
   assert.deepEqual((await state()).sent.slice(15).map(r=>r.body.query),['ffmpeg track.internalCaption()']);
+  await follow('按上一轮的文件名搜索');
+  await card.waitFor();
+  assert.equal(await card.locator('code').innerText(),'captions.ts troubleshooting');
+  assert.equal((await state()).sent.length,16);
+  await chat.screenshot({path:path.join(output,'prior-file-search.png')});
+  await card.getByRole('button',{name:'跳过搜索'}).click();
+  await done(12000);
+  assert.equal((await state()).sent.length,16);
+  await follow('按上次提过的方法搜索');
+  await card.waitFor();
+  assert.equal(await card.locator('code').innerText(),'track.internalCaption() API');
+  await card.getByRole('button',{name:'跳过搜索'}).click();
+  await done(12000);
+  assert.equal((await state()).sent.length,16);
   await follow('模拟模型输出上限');
   await chat.getByRole('alert').filter({hasText:'模型服务已达到输出上限'}).waitFor();
   assert.equal(await chat.getByText('保留这段回答',{exact:true}).count(),1);

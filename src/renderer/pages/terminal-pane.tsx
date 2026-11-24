@@ -437,15 +437,19 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
       event.preventDefault();
       const client = api.terminal, term = emulator.current;
       if (container || !client || !term || !focusAllowed || pane.state !== 'running') return;
-      const paths = Array.from(event.dataTransfer.files, file => client.pathForFile(file));
-      if (!paths.length || paths.some(path => !path)) return;
+      const files=Array.from(event.dataTransfer.files);
+      if (!files.length) return;
       if (searching) endSearch();
       select();
       if (ssh) {
         if (!pane.remoteDirectory) {toast('info','尚未取得远端当前目录。');return;}
-        openFiles({pane:id,cwd:pane.remoteDirectory,host:sshLabel(ssh),paths});
+        const cwd=pane.remoteDirectory;
+        void client.selectDroppedUploads(id,cwd,files).then(paths=>openFiles({pane:id,cwd,host:sshLabel(ssh),paths}),
+          error=>toast('error',String(error)));
         return;
       }
+      const paths=files.map(file=>client.pathForFile(file));
+      if(paths.some(path=>!path)) return;
       const quoted = paths.map(quoteShellArgument).join(' ');
       if (editor.current) {
         editor.current.focus();

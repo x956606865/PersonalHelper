@@ -33,7 +33,8 @@ export class DatabaseHost {
   private directory:string;
   private passwords:SshPasswords;
   private history:DatabaseHistory;
-  constructor(private root:string,private disconnected:(owner:number,session:string)=>void) {
+  constructor(private root:string,private disconnected:(owner:number,session:string)=>void,
+    private authorizeSshFiles:(owner:number,host:import('../contracts/ssh').SshHost)=>Promise<void>) {
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
@@ -70,6 +71,7 @@ export class DatabaseHost {
       const {profile,password}=await credentials();check();
       let host=profile.host;
       if(profile.ssh) {
+        await this.authorizeSshFiles(owner,profile.ssh);check();
         const ssh=s.ssh=new SshConnection(profile.ssh,integrationHook());
         const forward=ssh.databaseForward(profile.host,profile.port);
         const auth=profile.ssh.auth;

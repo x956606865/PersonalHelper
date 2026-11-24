@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,7 @@ import { probeTools } from './terminal-agent-tools';
 import { processProbe } from './terminal-process-list';
 import { systemProbe, parseRemoteReading } from './terminal-performance-ssh';
 import { paneProcesses } from './terminal-pane-processes';
+import { launchRemoteJob, publishRemoteGroup, stopRemoteJob } from './remote-job';
 
 const run = promisify(execFile);
 const quote = (s:string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -115,15 +116,20 @@ export abstract class RemoteShell {
     const script = 'builtin cd -P -- "$1" && [[ $PWD = "$1" ]] && eval "$2"';
     return this.channel('zsh -lc '+quote(script)+' -- '+quote(cwd)+' '+quote(command),tty);
   }
-  backgroundArgs(cwd:string,command:string) {
-    if (this.kind === 'container') {
-      return this.channel('exec zsh -lc '+quote('builtin cd -- "$1" && eval "$2"')+' -- '+quote(cwd)+' '+quote(command),true);
-    }
-    return this.transferArgs('cd "$1" && exec "${SHELL:-/bin/sh}" -lc "$2"',[cwd,command],true);
-  }
-  spawnRerun(cwd:string, command:string) {
-    return spawn(this.binary,this.commandArgs(cwd,command,false),
-      {env:this.env,detached:true,stdio:['ignore','pipe','pipe']});
+  prepareJob(cwd:string, command:string, background:boolean) {
+    if(!background)this.requireTrust(cwd);
+    const directory='/tmp/reipanel-job-'+randomUUID();
+    const shell=background && this.kind==='ssh'
+      ? ['sh','-c','cd "$1" && exec "${SHELL:-/bin/sh}" -lc "$2"']
+      : ['zsh','-lc',background?'builtin cd -- "$1" && eval "$2"':'builtin cd -P -- "$1" && [[ $PWD = "$1" ]] && eval "$2"'];
+    const args=this.transferArgs(launchRemoteJob,[directory,publishRemoteGroup,...shell,'--',cwd,command],background);
+    const stop=async()=>{
+      try {
+        await run(this.binary,this.transferArgs(stopRemoteJob,[directory]),{env:this.env,timeout:8000});
+        return true;
+      }catch{return false;}
+    };
+    return {args,stop};
   }
   async directory(cwd:string,source:SshRuleSource='remote'):Promise<BlockDirectory> {
     const [canonical,...rules]=(await this.query([cwd,'inspect','','',source])).split('\0');

@@ -25,7 +25,7 @@ export class SshConnection extends RemoteShell {
     this.options=[...(host.config ? ['-F',host.config] : []),...(host.port ? ['-p',String(host.port)] : [])];
     if (host.auth?.method === 'key') {
       this.options.push('-o','PreferredAuthentications=publickey','-o','IdentitiesOnly=yes','-i',host.auth.identity);
-      if (host.auth.certificate) this.options.push('-o','CertificateFile="'+host.auth.certificate.replace(/["\\]/g,'\\$&')+'"');
+      if (host.auth.certificate) this.options.push('-o','CertificateFile="'+host.auth.certificate.replaceAll('%','%%').replace(/["\\]/g,'\\$&')+'"');
     } else if (host.auth?.method === 'password') {
       this.options.push('-o','PreferredAuthentications=password','-o','PasswordAuthentication=yes','-o','NumberOfPasswordPrompts=1','-o','BatchMode=no');
     }

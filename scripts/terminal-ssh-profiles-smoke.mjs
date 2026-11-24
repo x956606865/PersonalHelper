@@ -1,3 +1,4 @@
+import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -10,7 +11,7 @@ const root=await mkdtemp('/private/tmp/rei-ssh-profiles-');
 const profile=path.join(root,'profile'), config=path.join(root,'ssh_config'), identity=path.join(root,'client key');
 const cert=path.join(root,'issued certificate.pub'), ca=path.join(root,'test-ca');
 const password=randomBytes(20).toString('base64url');
-const shots=path.resolve('docs/plans/assets/macos-terminal/ssh-profiles');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal/ssh-profiles');
 const executablePath=path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let app,page,container;
@@ -20,6 +21,7 @@ const openList=()=>openTerminalTool(page,'SSH 主机');
 const shot=name=>!process.argv.includes('--native-shell') && page.getByRole('dialog').screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
 async function launch() {
   app=await _electron.launch({executablePath,args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});
+  await permitFixtureSshFiles(app,[config,identity,cert]);
   page=await app.firstWindow(); page.setDefaultTimeout(15000); await page.emulateMedia({reducedMotion:'reduce'});
   await button('终端').click();
 }
@@ -90,6 +92,7 @@ try {
   await openList(); await button('连接 签名证书').click(); await connected('签名证书','CERT');
   const updatedPassword=randomBytes(20).toString('base64url');
   input('tester:'+updatedPassword+'\n','chpasswd');
+  await rm(path.join(profile,'ssh-credentials',id));
   await openList(); await button('编辑 开发服务器').click(); await field('密码').fill(updatedPassword);
   await button('保存连接').click(); await button('连接 开发服务器').click(); await connected('开发服务器','ROTATED');
   const credentials=await readdir(path.join(profile,'ssh-credentials'));

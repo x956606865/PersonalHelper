@@ -60,6 +60,11 @@ server.listen(0,'127.0.0.1',()=>{
     await button(panel,'启动服务').click();const form=page.getByRole('dialog',{name:'启动 PM2 服务'});
     assert.ok((await form.innerText()).includes(home));
     await form.getByLabel('进程名').fill(app);await form.getByLabel('工作目录').fill(cwd);await form.getByLabel('入口文件').fill(entry);
+    const tabs=page.locator('.terminal-tab[role=tab]'), panes=page.locator('.terminal-pane');
+    const before=[await tabs.count(),await panes.count()];
+    for(const key of ['Meta+t','Meta+d','Meta+w'])await form.getByLabel('入口文件').press(key);
+    assert.equal(await form.getByLabel('入口文件').inputValue(),entry);
+    assert.deepEqual([await tabs.count(),await panes.count()],before);
     if(home===sshHome) await form.screenshot({path:path.join(shots,'start.png')});
     await button(form,'确认启动').click();
     try {await service.getByRole('cell',{name:'运行中'}).waitFor();}

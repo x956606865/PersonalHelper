@@ -1,3 +1,4 @@
+import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 import { _electron } from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -37,7 +38,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=path.resolve('docs/plans/assets/macos-terminal',pm2Actions ? 'pm2-actions' : pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal',pm2Actions ? 'pm2-actions' : pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -86,6 +87,7 @@ async function accept() {
   const launch=()=>_electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,CODEX_HOME:ruleSources || drafting ? localGlobal : root,PI_CODING_AGENT_DIR:ruleSources || drafting ? localGlobal : root}});
   app=await launch();
+  await permitFixtureSshFiles(app,[config]);
   page=await app.firstWindow(); page.setDefaultTimeout(18000); await page.emulateMedia({reducedMotion:'reduce'});
   await app.evaluate(({net})=>{
     const fetch=net.fetch.bind(net); globalThis.sshRequests=[];

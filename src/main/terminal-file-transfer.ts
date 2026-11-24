@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdtemp,open,rename,rm} from 'node:fs/promises';
@@ -13,6 +14,31 @@ function filename(name:string) {
   if (!name || name==='.' || name==='..' || name!==basename(name) || name.includes('\0')) throw new Error('无效的文件名。');
   return name;
 }
+// The native picker and the preload's File bridge are the only issuers. Each window
+// has one transfer dialog. A fresh choice replaces its previous selection.
+export class UploadSelections {
+  private batches=new Map<number,{pane:string;cwd:string;files:Map<string,string>}>();
+  select(owner:number,pane:string,cwd:string,paths:string[]) {
+    directory(cwd);
+    const files=new Map<string,string>();
+    for(const path of paths) {
+      if(!isAbsolute(path) || path.includes('\0'))throw new Error('请选择本机文件。');
+      files.set(randomUUID(),path);
+    }
+    this.batches.set(owner,{pane,cwd,files});
+    return [...files].map(([id,path])=>({id,name:basename(path)}));
+  }
+  take(owner:number,pane:string,cwd:string,id:string) {
+    const batch=this.batches.get(owner);
+    const path=batch?.files.get(id);
+    if(!batch || !path || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请选择要上传到此处的本机文件。');
+    batch.files.delete(id);
+    if(!batch.files.size)this.clear(owner);
+    return path;
+  }
+  clear(owner:number){this.batches.delete(owner);}
+}
+
 const listScript=`cd "$1" || exit 1
 for file in ./* ./.[!.]* ./..?*; do
   if [ -f "$file" ]; then printf '%s\\0' "\${file#./}"; fi
@@ -51,9 +77,7 @@ export async function uploadRemote(remote:SshConnection,cwd:string,source:string
     const {child,closed}=channel(remote,uploadScript,[cwd,filename(basename(source)),String(stat.size)]);
     child.stdout.resume();
     const sent=pipeline(file.createReadStream(),child.stdin);
-    const [exit,stream]=await Promise.allSettled([closed,sent]);
-    if (exit.status==='rejected') throw exit.reason;
-    if (stream.status==='rejected') throw stream.reason;
+    await Promise.all([closed,sent]).catch(async error=>{child.kill();await Promise.allSettled([closed,sent]);throw error;});
   } finally {await file.close();}
 }
 

@@ -46,7 +46,7 @@ export interface BlockDirectory { remoteKind?:'container'|'ssh'; localRules?:str
 const blockSchema = z.object({ remotePane:z.uuid().optional(), command: z.string(), cwd: z.string().min(1), status: z.number().int(), output: z.string().nullable() });
 export type AiBlock = z.infer<typeof blockSchema>;
 
-const turnSchema = z.object({ question: z.string(), corrections:z.array(z.string()).optional(), answer: z.string() });
+const turnSchema = z.object({ question: z.string(), accessedPaths:z.array(z.string()).optional(), projectFragments:z.array(z.string()).optional(), corrections:z.array(z.string()).optional(), answer: z.string() });
 export type AiTurn = z.infer<typeof turnSchema>;
 
 const clientId = z.string().min(1);
@@ -102,6 +102,7 @@ export interface AiReply {
   repairLog?: OperationStep[];
   blockReads?:string[];
   accessedPaths?: string[];
+  projectFragments?: string[];
   searches?: WebSearchRecord[];
   directory?: BlockDirectory;
 }

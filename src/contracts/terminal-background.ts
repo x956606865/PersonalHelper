@@ -4,7 +4,7 @@ export interface BackgroundTask {
   cwd:string;
   command:string;
   started:number;
-  status:'running'|'stopping'|'stopped'|'succeeded'|'failed';
+  status:'running'|'stopping'|'stopped'|'unconfirmed'|'succeeded'|'failed';
   code?:number;
 }
 export interface BackgroundSnapshot {

@@ -1,3 +1,4 @@
+import { downloadedSticker, imageReplyJson } from './sticker-image-response';
 import { z } from 'zod';
 import type { ImageBinding } from '../contracts/ai';
 import { aiHubMixContentHeaders, aiHubMixOrigin } from './aihubmix';
@@ -20,7 +21,7 @@ function detail(value:unknown) {
 }
 
 async function readImageReply(response:Response, key:string) {
-  const body = await response.json().catch(() => null);
+  const body = await imageReplyJson(response);
   if (response.ok && !body?.error) return body;
 
   const error = body?.error;
@@ -80,11 +81,9 @@ export async function generateSticker(binding:ImageBinding & {key:string}, descr
     if (image?.b64_json) return 'data:image/png;base64,' + image.b64_json;
     const imageUrl = origin ? image?.content_url : image?.url;
     if (provider === 'OpenAI 兼容' && imageUrl) {
-      const url = URL.parse(imageUrl,origin);
+      const url = URL.parse(imageUrl,baseUrl);
       if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('生图服务返回的图片地址无效。');
-      const download = await fetchHttpResponse(url.href, {signal,headers:origin ? aiHubMixContentHeaders(url,key) : undefined});
-      if (!download.ok) await readImageReply(download,key);
-      return 'data:image/png;base64,' + Buffer.from(await download.arrayBuffer()).toString('base64');
+      return downloadedSticker(url,new URL(baseUrl),origin ? aiHubMixContentHeaders(url,key) : undefined,signal);
     }
   } else {
     const response = await fetchHttpResponse('https://generativelanguage.googleapis.com/v1beta/interactions', {

@@ -18,7 +18,7 @@ export async function statementStats(client:Client,{order,search,mine}:Extract<D
       total_exec_time AS total, mean_exec_time AS mean
       FROM ${escapeIdentifier(schema)}.pg_stat_statements AS s
       WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
-        AND (NOT $1::boolean OR userid=current_user::regrole)
+        AND (NOT $1::boolean OR userid=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=current_user))
         AND ($2::text='' OR (queryid IS NOT NULL AND strpos(lower(query),lower($2))>0))
       ORDER BY s.${sort} DESC, userid, queryid LIMIT 50`,[mine??false,search??'']);
     return {kind:'statementStats',rows:result.rows};

@@ -12,12 +12,20 @@ export const webSearchTool: Tool = {
 
 export interface SearchConnection { provider: SearchProvider; key: () => Promise<string>; confirm: ConfirmTool }
 
+export function projectFragments(query:string,context:readonly string[]) {
+  const fragments = query.match(/(?:[\w./~-]*\/[\w./-]+|[\w$]+(?:\.[\w$]+)*\([^()]*\)|(?:const|let|var|def|class|return)\s+[\w$]+|[\w$.]+\s*(?:===?|=>|:=|=(?!=))\s*[^\s]+|\b\w+_\w+\b)/gu) ?? [];
+  return [...new Set(fragments.filter(fragment => fragment.length >= 5 && context.some(source => source.includes(fragment))))];
+}
+
 // Match code and local paths actually present in the model's project context.
 // Public search terms, including unfamiliar names and non-English text, pass through.
-function quotesProjectData(query: string, context: readonly string[]) {
+function quotesProjectData(query: string, context: readonly string[], paths: ReadonlySet<string>) {
   if (/(?:^|\s)(?:~\/|\/Users\/|\/home\/)[^\s]+/.test(query)) return true;
-  const fragments = query.match(/(?:[\w./~-]*\/[\w./-]+|[\w$]+(?:\.[\w$]+)*\([^()]*\)|(?:const|let|var|def|class|return)\s+[\w$]+|[\w$.]+\s*(?:===?|=>|:=|=(?!=))\s*[^\s]+|\b\w+_\w+\b)/gu) ?? [];
-  return fragments.some(fragment => fragment.length >= 5 && context.some(source => source.includes(fragment)));
+  for (const path of paths) {
+    const relative=path.replace(/^\.\//,'');
+    if (relative.length > 1 && /[./]/.test(relative) && query.includes(relative)) return true;
+  }
+  return projectFragments(query,context).length > 0;
 }
 
 const resultsSchema = z.object({results:z.array(z.object({
@@ -25,7 +33,7 @@ const resultsSchema = z.object({results:z.array(z.object({
 }))});
 const argumentsSchema = z.object({query:z.string().trim().min(1).max(128).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u), containsPrivateData:z.boolean()}).strict();
 
-export async function runWebSearch(connection: SearchConnection, call: ToolCall, signal: AbortSignal, records: WebSearchRecord[], projectContext: readonly string[]): Promise<ToolResultMessage> {
+export async function runWebSearch(connection: SearchConnection, call: ToolCall, signal: AbortSignal, records: WebSearchRecord[], projectContext: readonly string[], paths: ReadonlySet<string>): Promise<ToolResultMessage> {
   const result = {role:'toolResult' as const, toolCallId:call.id, toolName:call.name, timestamp:Date.now()};
   const args = argumentsSchema.safeParse(call.arguments);
   if (!args.success) return {...result,isError:true,content:[{type:'text',text:'需要单行搜索词（最多 128 个字符）和隐私标记。'}]};
@@ -34,7 +42,7 @@ export async function runWebSearch(connection: SearchConnection, call: ToolCall,
   const record: WebSearchRecord = {provider,query,sources:[]};
   records.push(record);
   try {
-    if ((containsPrivateData || quotesProjectData(query,projectContext)) && await connection.confirm({kind:'search',provider,query},signal) !== 'allow')
+    if ((containsPrivateData || quotesProjectData(query,projectContext,paths)) && await connection.confirm({kind:'search',provider,query},signal) !== 'allow')
       throw new Error('用户未允许发送这条搜索词。请使用已有资料继续。');
     signal.throwIfAborted();
     const tavily = provider === 'Tavily';

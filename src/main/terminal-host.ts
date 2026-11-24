@@ -71,7 +71,10 @@ export function integrationHook() {
 }
 
 interface Session {
+  id:string;
   background?:boolean;
+  stopRemoteJob?:()=>Promise<boolean>;
+  remoteStopConfirmed?:boolean;
   docker?:PaneDocker;
   pm2?:PanePm2;
   containerShell?:{target:PaneDocker;id:string};
@@ -181,7 +184,8 @@ export class TerminalHost {
     const id=randomUUID();
     this.validateNew(id,100,30);
     const pty=require('node-pty') as typeof import('node-pty');
-    const args=remote ? remote.backgroundArgs(cwd,command) : ['-lc',command];
+    const job=remote?.prepareJob(cwd,command,true);
+    const args=job?.args ?? ['-lc',command];
     const child=pty.spawn(remote?.binary ?? shell,args,{env,cwd:remote ? homedir() : cwd,cols:100,rows:30,name:'xterm-256color'});
     const task:BackgroundTask={id,command,host:remote?.label ?? '本机 Mac',cwd,started:Date.now(),status:'running'};
     const entry={owner,task,output:'',truncated:false};
@@ -191,10 +195,12 @@ export class TerminalHost {
       if(entry.output.length>65536) {entry.output=entry.output.slice(-65536);entry.truncated=true;}
     });
     session.background=true;
-    void session.exited.then(({code,closed})=>{
-      task.code=code;
-      task.status=closed ? 'stopped' : code===0 ? 'succeeded' : 'failed';
-      const finished=[...this.backgroundTasks.values()].filter(e=>e.owner===owner && e.task.code!==undefined);
+    session.stopRemoteJob=job?.stop;
+    void session.exited.then(async({code,closed})=>{
+      await session.stopping;
+      if(!closed || !job)task.code=code;
+      task.status=closed ? session.remoteStopConfirmed===false?'unconfirmed':'stopped' : code===0 ? 'succeeded' : 'failed';
+      const finished=[...this.backgroundTasks.values()].filter(e=>e.owner===owner && !['running','stopping'].includes(e.task.status));
       for(const old of finished.slice(0,Math.max(0,finished.length-50))) this.backgroundTasks.delete(old.task.id);
     });
     return id;
@@ -299,7 +305,7 @@ export class TerminalHost {
   private track(owner:number,id:string,terminal:TerminalProcess,onExit?:()=>void,onData?:(data:string)=>void):Session {
     let resolveExit!: (result:PaneCommandExit) => void;
     const exited = new Promise<PaneCommandExit>(resolve => { resolveExit = resolve; });
-    const session:Session = {owner,process:terminal,exited,interruptKey:false};
+    const session:Session = {id,owner,process:terminal,exited,interruptKey:false};
     this.sessions.set(id,session);
     const output = terminal.onData(onData ?? (data => this.send(owner, { id, type: 'data', data })));
     const exit = terminal.onExit(({ exitCode, signal }) => {
@@ -363,13 +369,28 @@ export class TerminalHost {
   setQuitting(value: boolean): void { this.quitting = value; }
 
   async stopAll(owner?: number): Promise<void> {
-    await Promise.all([...this.sessions.values()].filter(s => owner === undefined || s.owner === owner).map(s => this.stop(s)));
+    const sessions=()=>[...this.sessions.values()].filter(s => owner === undefined || s.owner === owner);
+    // Remote stop requests use the SSH master owned by the source pane.
+    await Promise.all(sessions().filter(s=>s.stopRemoteJob).map(s=>this.stop(s)));
+    await Promise.all(sessions().map(s=>this.stop(s)));
     for (const [id,entry] of this.backgroundTasks) {
       if(owner===undefined || entry.owner===owner) this.backgroundTasks.delete(id);
     }
   }
 
   private stop(session: Session): Promise<void> {
+    if(session.stopRemoteJob){
+      session.stopping ??= session.stopRemoteJob().then(async confirmed=>{
+        session.remoteStopConfirmed=confirmed;
+        if(!confirmed && this.sessions.get(session.id)===session){
+          session.process.write('\x03');
+          await Promise.race([session.exited,new Promise(resolve=>setTimeout(resolve,800))]);
+        }
+        if(this.sessions.get(session.id)===session)session.process.kill('SIGKILL');
+        await session.exited;
+      });
+      return session.stopping;
+    }
     if (!session.stopping) {
       // Deliver Ctrl+C to the foreground process group, including across an SSH PTY.
       const hangup=session.background ? setTimeout(()=>session.process.kill('SIGHUP'),800) : undefined;

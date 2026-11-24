@@ -42,6 +42,16 @@ export async function verifyCompletion(page,psql,local,remote){
   await option('Service checks').click();
   assert.equal(await editor.inputValue(),'SELECT * FROM ops."Service checks" WHERE id=1');
   assert.equal(await editor.evaluate(el=>el.selectionStart),'SELECT * FROM ops."Service checks"'.length);
+  for(const [remainingName,tail] of [
+    ['', ' WHERE id=1; SELECT 2;'],
+    ['', ' WHERE "status" = 1;'],
+    ['ervice checks"', ' WHERE "status" = 1;'],
+  ]){
+    await editor.fill('SELECT * FROM ops.'+remainingName+tail);
+    await editor.evaluate(el=>el.setSelectionRange(18,18));await page.keyboard.insertText('"S');
+    await option('Service checks').waitFor();await editor.press('Tab');
+    assert.equal(await editor.inputValue(),'SELECT * FROM ops."Service checks"'+tail);
+  }
   await editor.fill("-- FROM ops.");assert.equal(await list.count(),0);
   await editor.fill("SELECT 'FROM ops.");assert.equal(await list.count(),0);
 

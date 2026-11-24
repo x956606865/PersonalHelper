@@ -13,7 +13,8 @@ export async function databaseSpace(client:Client,request:Extract<DbRequest,{kin
       JOIN pg_index x ON x.indrelid=t.oid JOIN pg_class i ON i.oid=x.indexrelid
       WHERE t.oid=$1::oid AND ${visibleTable}
       ORDER BY bytes DESC, i.relname`,[request.tableOid]);
-    return {kind:'indexSpace',indexes:rows};
+    // Concurrently dropped indexes can lose their size or definition during the scan.
+    return {kind:'indexSpace',indexes:rows.filter(index=>index.bytes!=null && index.definition!=null)};
   }
   const {rows}=await client.query<TableSpace>(`WITH sizes AS (
       SELECT t.oid, n.nspname AS schema,t.relname AS name,

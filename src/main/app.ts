@@ -1,6 +1,7 @@
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
-import { sshHostSchema, type SshHost } from '../contracts/ssh';
+import { SshFileAccess } from './ssh-file-access';
+import { sshFileKind,sshFileLabels,sshLabel,sshHostSchema, type SshHost } from '../contracts/ssh';
 import { aiActionSchema } from '../contracts/ai';
 import { AgentApprovalReminder } from './agent-approval-reminder';
 import { AiSettingsHost } from './ai-settings';
@@ -21,7 +22,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
-import {remoteFiles,uploadRemote,downloadRemote} from './terminal-file-transfer';
+import {UploadSelections,remoteFiles,uploadRemote,downloadRemote} from './terminal-file-transfer';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
@@ -131,10 +132,23 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
   }
 }) : undefined;
 
+const uploadSelections=new UploadSelections();
+const sshFiles=new SshFileAccess(path.join(userData,'ssh-file-permissions'));
+function authorizeSshFiles(owner:number,host:SshHost) {
+  return sshFiles.authorize(host,async files=>{
+    const window=BrowserWindow.fromId(owner);
+    if(!window || window.isDestroyed())return false;
+    const detail=files.map(file=>sshFileLabels[file.kind]+' · '+file.path).join('\n');
+    const note=files.some(file=>file.kind==='config')?'\n\nSSH 配置可以在本机运行命令。':'';
+    const answer=await dialog.showMessageBox(window,{type:'question',message:'允许 SSH 使用这些本机文件？',
+      detail:sshLabel(host)+'\n\n'+detail+note,buttons:['取消','允许并记住'],defaultId:0,cancelId:0});
+    return answer.response===1 && !window.isDestroyed();
+  });
+}
 const database=new DatabaseHost(userData,(owner,session)=>{
   const window=BrowserWindow.fromId(owner);
   if(window && !window.isDestroyed() && window.webContents.getURL()===trustedURL)window.webContents.send('database:disconnect',session);
-});
+},authorizeSshFiles);
 let terminalWorkspace: Awaited<ReturnType<typeof openTerminalWorkspace>> | undefined;
 function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<typeof openTerminalWorkspace>>): void {
   function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {
@@ -162,13 +176,23 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const remote=host.remote(owner(event,args,2),args[0]);
     return remoteFiles(remote,args[1]);
   });
-  ipcMain.handle('terminal:upload-choose',async(event,...args)=>{
-    const window=BrowserWindow.fromId(owner(event,args,0))!;
-    return (await dialog.showOpenDialog(window,{title:'选择要上传的文件',properties:['openFile','multiSelections']})).filePaths;
+  ipcMain.handle('terminal:upload-choose',async(event,...args:[string,string])=>{
+    const id=owner(event,args,2),[pane,cwd]=args,window=BrowserWindow.fromId(id)!;
+    host.remote(id,pane);
+    const result=await dialog.showOpenDialog(window,{title:'选择要上传的文件',properties:['openFile','multiSelections']});
+    if(result.canceled)return [];
+    host.remote(id,pane);
+    return uploadSelections.select(id,pane,cwd,result.filePaths);
+  });
+  ipcMain.handle('terminal:upload-drop',(event,...args:[string,string,string[]])=>{
+    const id=owner(event,args,3),[pane,cwd,files]=args;
+    host.remote(id,pane);
+    return uploadSelections.select(id,pane,cwd,files);
   });
   ipcMain.handle('terminal:upload',(event,...args:[string,string,string])=>{
-    const remote=host.remote(owner(event,args,3),args[0]);
-    return uploadRemote(remote,args[1],args[2]);
+    const id=owner(event,args,3),[pane,cwd,selection]=args;
+    const remote=host.remote(id,pane);
+    return uploadRemote(remote,cwd,uploadSelections.take(id,pane,cwd,selection));
   });
   ipcMain.handle('terminal:download',async(event,...args:[string,string,string])=>{
     const id=owner(event,args,3), [pane,cwd,name]=args;
@@ -191,17 +215,22 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     owner(e,args,1); return passwords.forget(args[0]);
   });
   ipcMain.handle('terminal:ssh-choose-file',async (e,...args) => {
-    const window = BrowserWindow.fromId(owner(e,args,0))!;
-    const result = await dialog.showOpenDialog(window,{title:'选择 SSH 文件',defaultPath:path.join(app.getPath('home'),'.ssh'),
+    const window = BrowserWindow.fromId(owner(e,args,1))!;
+    const kind=sshFileKind.parse(args[0]);
+    const result = await dialog.showOpenDialog(window,{title:'选择'+sshFileLabels[kind],defaultPath:path.join(app.getPath('home'),'.ssh'),
       properties:['openFile','showHiddenFiles','dontAddToRecent']});
-    return result.filePaths[0] ?? null;
+    const selected=result.filePaths[0];
+    if(result.canceled || !selected)return null;
+    await sshFiles.remember({kind,path:selected});
+    return selected;
   });
   ipcMain.handle('terminal:ssh',async (e,...args:[string,number,number,SshHost,string|undefined]) => {
     const windowId = owner(e,args,5);
     const [id,cols,rows,profile,cwd] = args;
     const target = sshHostSchema.parse(profile);
+    await authorizeSshFiles(windowId,target);
     const password = target.auth?.method === 'password' ? await passwords.load(target,target.auth.credential) : undefined;
-    return host.createSsh(windowId,id,cols,rows,target,cwd,password);
+    return host.createSsh(owner(e,args,5),id,cols,rows,target,cwd,password);
   });
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
@@ -360,6 +389,7 @@ app.on('before-quit', (event) => {
 function releaseWindow(window: BrowserWindow): void {
   const id = window.id;
   terminalActive.delete(id);
+  uploadSelections.clear(id);
   for (const [notice, owner] of terminalNotices) {
     if (owner === id) { notice.close(); terminalNotices.delete(notice); }
   }

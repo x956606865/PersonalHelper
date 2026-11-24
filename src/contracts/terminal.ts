@@ -27,6 +27,8 @@ export const environmentToolIds = ['pm2','nvm','uv'] as const;
 export type AgentToolId = typeof agentToolIds[number] | typeof environmentToolIds[number];
 export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?:boolean; location?:string; version?:string; command?:string; reason?:string }
 
+export interface UploadSelection {id:string;name:string}
+
 export interface TerminalClient {
   onReadHistory(pane:string,read:(cwd:string,q:import('./runtime-history').HistoryQuery)=>import('./runtime-history').HistoryRow[]):()=>void;
   onReadJobs(pane:string, read:()=>Promise<string | null>):()=>void;
@@ -35,8 +37,9 @@ export interface TerminalClient {
   stopBackground(id:string):Promise<void>;
   sshTunnels(pane:string,request:import('./ssh-tunnel').TunnelRequest):Promise<import('./ssh-tunnel').SshTunnel[]>;
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
-  chooseUploadFiles():Promise<string[]>;
-  uploadFile(pane:string,cwd:string,file:string):Promise<void>;
+  chooseUploadFiles(pane:string,cwd:string):Promise<UploadSelection[]>;
+  selectDroppedUploads(pane:string,cwd:string,files:File[]):Promise<UploadSelection[]>;
+  uploadFile(pane:string,cwd:string,selection:string):Promise<void>;
   downloadFile(pane:string,cwd:string,name:string):Promise<boolean>;
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
@@ -58,7 +61,7 @@ export interface TerminalClient {
   openWebLink(url: string): Promise<void>;
   saveSshPassword(host:import('./ssh').SshHost,password:string):Promise<string>;
   forgetSshPassword(id:string):Promise<void>;
-  chooseSshFile():Promise<string|null>;
+  chooseSshFile(kind:import('./ssh').SshFileKind):Promise<string|null>;
   createSsh(id:string,cols:number,rows:number,host:import('./ssh').SshHost,cwd?:string):Promise<void>;
   createForApproval(ticket:string,id:string,cols:number,rows:number):Promise<void>;
   create(id: string, cols: number, rows: number, directoryFrom?: string, cwd?: string): Promise<void>;

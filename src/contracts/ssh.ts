@@ -16,3 +16,7 @@ export function sshLabel(host:SshHost) { return host.target + (host.port ? ':' +
 export function sshEndpoint(host:SshHost) {
   return JSON.stringify([host.target,host.port ?? null,host.config ?? null]);
 }
+
+export const sshFileKind=z.enum(['config','identity','certificate']);
+export type SshFileKind=z.infer<typeof sshFileKind>;
+export const sshFileLabels:Record<SshFileKind,string>={config:'SSH 配置文件',identity:'私钥文件',certificate:'OpenSSH 证书'};

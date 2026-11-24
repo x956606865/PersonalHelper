@@ -429,6 +429,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
+      if (pm2Open && document.querySelector('.dialog-backdrop:not(.leaving)')) return;
       if (acceptsKeys && !renaming && !e.repeat) action();
     };
     window.addEventListener('keydown', onKey, true);

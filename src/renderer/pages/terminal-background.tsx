@@ -4,7 +4,7 @@ import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 import type {BackgroundTask,BackgroundSnapshot} from '../../contracts/terminal-background';
 
-const states:Record<BackgroundTask['status'],string>={running:'运行中',stopping:'正在停止',stopped:'已停止',succeeded:'成功',failed:'失败'};
+const states:Record<BackgroundTask['status'],string>={running:'运行中',stopping:'正在停止',stopped:'已停止',unconfirmed:'远端状态未确认',succeeded:'成功',failed:'失败'};
 const failure=(error:unknown)=>String(error).replace(/^(?:Error: )?Error invoking remote method 'terminal:background-[^']+': (?:Error: )?/,'');
 export function TerminalBackground({pane,host,remoteDirectory,close}:{pane?:string;host?:string;remoteDirectory?:string;close:()=>void}) {
   const client=api.terminal!;

@@ -11,7 +11,7 @@ export async function checkContainerBackground({page,editor,sourceTab,containerT
   // The same path exists on both machines. A misrouted launch leaves distinct evidence.
   await writeFile(path.join(cwd,'monitor.sh'),'echo mac >> starts; echo MAC_ONLY; exit 9\n');
   const script=[
-    'echo $$ >> starts','pwd','echo "monitor pid=$$"','echo "stderr ready" >&2',
+    'trap "" INT TERM HUP','echo $$ >> starts','pwd','echo "monitor pid=$$"','echo "stderr ready" >&2',
     'i=0; while :; do i=$((i+1)); echo "sample $i"; sleep 0.2; done',
   ].join('\n');
   inside('mkdir','-p',cwd);
@@ -54,6 +54,7 @@ export async function checkContainerBackground({page,editor,sourceTab,containerT
   await dialog.getByRole('button',{name:'停止任务'}).click();
   await dialog.getByText('已停止',{exact:true}).waitFor();
   assert.equal(inside('sh','-c','if kill -0 "$1" 2>/dev/null; then echo live; else echo stopped; fi','sh',pid),'stopped');
+  await dialog.screenshot({path:path.join(shots,'stopped.png')});
   await close();
   assert.equal(await page.getByRole('textbox',{name:'命令编辑器',exact:true}).inputValue(),'echo original-draft');
   await containerTab.click();assert.equal(await editor.inputValue(),draft);

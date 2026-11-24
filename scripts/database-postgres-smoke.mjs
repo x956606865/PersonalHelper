@@ -1,3 +1,4 @@
+import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -48,6 +49,7 @@ let app,page;
 async function launch(){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});
+  await permitFixtureSshFiles(app,[path.join(root,'ssh_config')]);
   page=await app.firstWindow();page.setDefaultTimeout(18000);await page.emulateMedia({reducedMotion:'reduce'});
   await page.getByRole('button',{name:'数据库',exact:true}).click();
 }

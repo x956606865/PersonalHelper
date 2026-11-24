@@ -68,6 +68,11 @@ export async function verifySql(page,psql,local,remote){
   await run('SELECT n FROM generate_series(1, 200) AS n;');
   await page.getByText('仅显示前 50 行',{exact:true}).waitFor();const limited=await rows();
   assert.equal(limited.length,50);assert.equal(limited[0],'1');assert.equal(limited.at(-1),'50');
+  await run("SELECT CASE WHEN n=2 THEN repeat('好',400000) ELSE 'ok' END AS sample FROM generate_series(1,3) n");
+  await page.getByText(/仅显示前 1 行.*预览大小上限/).waitFor();assert.deepEqual(await rows(),['ok']);
+  await run("SELECT repeat('x',600000) AS sample FROM generate_series(1,8)");
+  await page.getByText(/仅显示前 6 行.*预览大小上限/).waitFor();
+  assert.equal(await result.locator('tbody tr').count(),6);
   await run('SELECT 1 AS empty WHERE false;');
   await page.getByText('返回 0 行',{exact:true}).waitFor();assert.equal(await result.getByRole('columnheader').innerText(),'empty');
   await run(slow);

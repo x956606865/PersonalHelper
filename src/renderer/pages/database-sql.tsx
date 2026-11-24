@@ -4,6 +4,7 @@ import {api} from '../lib/bridge';
 import {Notice,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 
+import {PlanParameters} from './database-statement-plan';
 import {PlanTable} from './database-plan-table';
 import {SqlDraftInput} from './database-sql-input';
 import {queryAt,statementRanges} from './database-sql-statements';
@@ -19,6 +20,7 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
   const [limit,setLimit]=useState<Limit>(100);
   const [result,setResult]=useState<Extract<DbReply,{kind:'sql'}> & {source:string}>(),[error,setError]=useState('');
   const [plan,setPlan]=useState<{source:string;data:Extract<DbReply,{kind:'plan'}>}>();
+  const [parameters,setParameters]=useState<{source:string;types:string[]}>();
   const [status,setStatus]=useState<'idle'|'running'|'planning'|'fullExport'|'stopping'|'cancelled'>('idle');
   const [history,setHistory]=useState(false);
   const [exporting,setExporting]=useState(false);
@@ -44,22 +46,24 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
     if(run)void request({kind:'cancelSql',session,run}).catch(()=>{});
   },[session,request]);
 
-  async function execute(kind:'sql'|'explain'|'exportFullCsv'='sql'){
+  async function execute(kind:'sql'|'explain'|'exportFullCsv'='sql',samples?:string[]){
     const source=kind==='exportFullCsv'?result?.source:queryAt(sql,ranges,editor.current?.selectionStart??start,editor.current?.selectionEnd??end);
     if(current.current || !source?.trim())return;
     const run=crypto.randomUUID();current.current=run;
     onBusy(true);
     setError('');
+    if(!samples)setParameters(undefined);
     if(kind==='exportFullCsv')setStatus('fullExport');
     else {setStatus(kind==='explain'?'planning':'running');setResult(undefined);setPlan(undefined);}
     try{
       const params={session,run,sql:source};
-      const reply=await request(kind==='sql'?{kind,...params,limit}:kind==='exportFullCsv'?{kind,...params,name:tabName}:{kind,...params});
+      const reply=await request(kind==='sql'?{kind,...params,limit}:kind==='exportFullCsv'?{kind,...params,name:tabName}:{kind,...params,values:samples??[]});
       if(current.current!==run)return;
       if(reply.kind==='sql')setResult({...reply,source});
       if('historyWarning' in reply && reply.historyWarning)setError(reply.historyWarning);
       if(reply.kind==='fullCsv')toast('success','已导出全部 '+reply.rows+' 行');
       if(kind==='exportFullCsv' && reply.kind==='cancelled')toast('info','全量导出已取消');
+      if(reply.kind==='planParameters')setParameters({source,types:reply.types});
       if(reply.kind==='plan')setPlan({source,data:reply});
       setStatus(reply.kind==='cancelled'?'cancelled':'idle');
     }catch(e){
@@ -89,11 +93,15 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
           {start!==end?'执行选区':ranges.length>1?'执行当前语句':'执行'} <kbd>⌘↵</kbd></button></>}</div>
     {history && <SqlHistoryDialog session={session} location={profile.name+' · '+profile.database} close={()=>setHistory(false)} fill={fillDraft}/>}
     {error && <Notice tone="error">{error}</Notice>}
-    {result?<div className="db-sql-result-head"><span className="db-sql-status" role="status">{result.more?'仅显示前 ':'返回 '}{result.rows.length} 行</span>
+    {result?<div className="db-sql-result-head"><span className="db-sql-status" role="status">{result.more?'仅显示前 ':'返回 '}{result.rows.length} 行{result.sizeLimited && ' · 达到预览大小上限'}</span>
       <div className="db-csv-actions"><button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void exportCsv()} title="导出为 CSV"><Icon name="download" size={14}/>导出这 {result.rows.length} 行</button>
         <button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void execute('exportFullCsv')} title={result.source}>
           {status==='fullExport'?'正在导出全部…':status==='stopping'?'正在取消…':'重跑原查询并导出全部…'}</button></div>
     </div>:status!=='idle' && <p className="db-sql-status" role="status">{status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
+    {parameters && parameters.source===activeSql && <div className="db-statement-plan">
+      <PlanParameters key={parameters.source} types={parameters.types} busy={busy} submit={values=>void execute('explain',values)}
+        onChange={()=>{setPlan(undefined);setError('');}}/>
+    </div>}
     {plan && plan.source===activeSql && <section aria-label="预计执行计划" className="db-plan">
       <h3>预计执行计划</h3><PlanTable steps={plan.data.steps}/></section>}
     {result && <div className="db-scroll"><table aria-label="SQL 查询结果"><thead><tr>{result.columns.map((name,i)=><th scope="col" key={i}>{name}</th>)}</tr></thead>

@@ -8,11 +8,11 @@ const groups=['列','约束','索引'] as const;
 type Group=typeof groups[number];
 type TableSnapshot={updated:number;objects:Record<Group,NamedDefinition[]>};
 
-function tableSnapshot(table:TableDefinition,updated:number):TableSnapshot {
+function tableSnapshot(table:TableDefinition,updated:number):TableSnapshot|undefined {
   const columns=table.columns.map(c=>({name:c.name,definition:c.definition!}));
   const indexes=table.indexes.filter((i):i is NamedDefinition=>typeof i!=='string');
   if(columns.some(c=>!c.definition) || !table.constraints || indexes.length!==table.indexes.length)
-    throw new Error('这个快照缺少对象定义，请刷新结构。');
+    return undefined;
   return {updated,objects:{列:columns,约束:table.constraints,索引:indexes}};
 }
 
@@ -24,7 +24,9 @@ async function loadTable(profile:DatabaseProfile,schema:string,name:string,force
     if(reply.kind!=='schema')throw new Error('无法读取结构快照。');
     const table=reply.snapshot.tables.find(t=>t.name===name);
     if(!table)throw new Error('此连接中找不到可读的同名表 '+schema+'.'+name+'。');
-    return tableSnapshot(table,reply.snapshot.updated);
+    const snapshot=tableSnapshot(table,reply.snapshot.updated);
+    if(!snapshot)throw new Error('这个快照缺少对象定义，请刷新结构。');
+    return snapshot;
   }finally{
     if(!sourceSession)await db.request({kind:'close',session}).catch(()=>{});
   }
@@ -36,7 +38,7 @@ function useSnapshot(profile:DatabaseProfile|undefined,schema:string,name:string
   useEffect(()=>{
     if(!profile || (initial && revision===0))return;
     let live=true;
-    loadTable(profile,schema,name,revision>0,session).then(snapshot=>{
+    loadTable(profile,schema,name,revision>0 || (!!session && !initial),session).then(snapshot=>{
       if(live)setResult({id:profile.id,revision,snapshot});
     },e=>{
       if(live)setResult({id:profile.id,revision,error:String(e).replace(/^Error: (Error invoking remote method '[^']+': (Error: )?)?/,'')});

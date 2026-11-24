@@ -3,7 +3,9 @@ import {Dialog,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 
-export interface TransferTarget {pane:string; host:string; cwd:string; paths:string[]}
+import type {UploadSelection} from '../../contracts/terminal';
+
+export interface TransferTarget {pane:string; host:string; cwd:string; paths:UploadSelection[]}
 export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>void}) {
   const {pane,host,cwd}=target,client=api.terminal!;
   const toast=useToast();
@@ -27,7 +29,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   },[mode,pane,cwd,client]);
   const choose=async()=>{
     try {
-      const picked=await client.chooseUploadFiles();
+      const picked=await client.chooseUploadFiles(pane,cwd);
       if(picked.length) {setPaths(picked);setError('');}
     } catch(e){setError(String(e));}
   };
@@ -39,8 +41,8 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
         toast('success','已下载 '+name);
       } else {
         for(const file of paths){
-          await client.uploadFile(pane,cwd,file);
-          setPaths(rest=>rest.filter(path=>path!==file));
+          setPaths(rest=>rest.filter(path=>path.id!==file.id));
+          await client.uploadFile(pane,cwd,file.id);
         }
         toast('success','已上传到 '+host+' · '+cwd);
       }
@@ -57,7 +59,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
       className={'btn btn-sm '+(mode===m?'btn-secondary':'btn-ghost')} onClick={()=>{setMode(m);setError('');}}>{m==='upload'?'上传到此处':'下载文件'}</button>)}</div>
     {mode==='download' ? loading ? <p>正在读取文件…</p> : files.length ? <select className="ssh-file-list" aria-label="远端文件" size={Math.min(7,Math.max(2,files.length))}
       disabled={busy} value={name} onChange={e=>setName(e.target.value)}>{files.map(f=><option key={f}>{f}</option>)}</select> : !error && <p>目录中没有普通文件</p>
-      : <div className="ssh-upload-files">{paths.map(file=><div key={file} title={file}><Icon name="file"/>{file.split('/').at(-1)}</div>)}
+      : <div className="ssh-upload-files">{paths.map(file=><div key={file.id} title={file.name}><Icon name="file"/>{file.name}</div>)}
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={choose}>选择本机文件…</button></div>}
     {error && <div role="alert" className="error">{error}</div>}
   </Dialog>;

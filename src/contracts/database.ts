@@ -82,7 +82,7 @@ export type DbReply =
   | {kind:'profiles';profiles:DatabaseProfile[]}
   | {kind:'catalog';database:string;schemas:string[];tables:{schema:string;name:string}[]}
   | {kind:'data';columns:DbColumn[];rows:(string|null)[][];more:boolean}
-  | {kind:'sql';historyWarning?:string;columns:string[];rows:(string|null)[][];more:boolean}
+  | {kind:'sql';historyWarning?:string;sizeLimited?:boolean;columns:string[];rows:(string|null)[][];more:boolean}
   | {kind:'cancelled';historyWarning?:string}
   | {kind:'ok'};
 export interface DatabaseClient {

@@ -5,6 +5,15 @@ interface Token {raw:string;start:number;end:number;identifier?:string}
 function identifier(raw:string){
   return raw.startsWith('"')?raw.slice(1).replace(/"$/,'').replaceAll('""','"'):raw.toLowerCase();
 }
+// A quote opened while editing may make the lexer include the rest of the draft.
+function completionEnd(sql:string,token:Token,caret:number){
+  if(!token.raw.startsWith('"'))return token.end;
+  if(!/^"(?:[^"]|"")*"$/u.test(token.raw))return caret;
+  // An opening quote on the next identifier can look like the missing closing quote.
+  const suffix=sql.slice(caret,token.end-1);
+  if(/[^\p{L}\p{N}_$"]/u.test(suffix) && /^[\p{L}\p{N}_$]/u.test(sql.slice(token.end,token.end+2)))return caret;
+  return token.end;
+}
 function keyword(t:Token|undefined,word:string){return t?.raw.toLowerCase()===word;}
 function relationStart(t:Token|undefined){return keyword(t,'from') || keyword(t,'join');}
 
@@ -29,10 +38,10 @@ export function completionAt(sql:string,caret:number):SqlCompletion|undefined{
   }
   let last=tokens[index-1],prefix='',start=caret,end=caret,quoted=false;
   if(last?.identifier!==undefined && last.end>=caret){
-    start=last.start;end=last.end;quoted=last.raw.startsWith('"');prefix=identifier(sql.slice(start,caret));
+    start=last.start;end=completionEnd(sql,last,caret);quoted=last.raw.startsWith('"');prefix=identifier(sql.slice(start,caret));
     index--;last=tokens[index-1];
   }else if(tokens[index]?.identifier!==undefined && tokens[index]?.start===caret){
-    end=tokens[index]!.end;quoted=tokens[index]!.raw.startsWith('"');
+    end=completionEnd(sql,tokens[index]!,caret);quoted=tokens[index]!.raw.startsWith('"');
   }
   if(last?.raw!=='.' || last.end!==start)return;
   const qualifier=tokens[index-2]?.identifier;

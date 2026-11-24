@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {UploadSelections} from '../src/main/terminal-file-transfer';
+import {SshFileAccess} from '../src/main/ssh-file-access';
 import path from 'node:path';
 import type { TerminalEvent } from '../src/contracts/terminal';
 import { terminalEnvironment, TerminalHost } from '../src/main/terminal-host';
@@ -119,4 +122,34 @@ test('startup failure can be retried with the same view id', () => {
     assert.throws(() => host.create(1, 'retry', 80, 24), /spawn-helper failed/);
   }
   assert.deepEqual(host.summary(), []);
+});
+
+test('SSH uploads consume the selected file once on the original target', () => {
+  const choices=new UploadSelections();
+  const [first,second]=choices.select(1,'pane-a','/remote',['/one/log.txt','/two/log.txt']);
+  assert.equal(first!.name,second!.name);
+  assert.throws(()=>choices.take(2,'pane-a','/remote',first!.id));
+  assert.throws(()=>choices.take(1,'pane-b','/remote',first!.id));
+  assert.throws(()=>choices.take(1,'pane-a','/elsewhere',first!.id));
+  assert.equal(choices.take(1,'pane-a','/remote',first!.id),'/one/log.txt');
+  assert.throws(()=>choices.take(1,'pane-a','/remote',first!.id));
+  choices.clear(1);
+  assert.throws(()=>choices.take(1,'pane-a','/remote',second!.id));
+});
+
+test('SSH remembers a selected file for its role across restarts', async () => {
+  const dir=await mkdtemp(path.join(tmpdir(),'rei-ssh-grants-'));
+  try{
+    const files=new SshFileAccess(dir);
+    const host={target:'fixture',config:'/custom/fixture-config'};
+    await assert.rejects(files.authorize(host,async entries=>{
+      assert.deepEqual(entries,[{kind:'config',path:host.config}]);return false;
+    }));
+    await files.authorize(host,async entries=>entries.length===1);
+    const reopened=new SshFileAccess(dir);
+    await reopened.authorize(host,()=>assert.fail('Unexpected repeat confirmation'));
+    await assert.rejects(reopened.authorize({...host,auth:{method:'key',identity:host.config}},async entries=>{
+      assert.deepEqual(entries,[{kind:'identity',path:host.config}]);return false;
+    }));
+  }finally{await rm(dir,{recursive:true,force:true});}
 });

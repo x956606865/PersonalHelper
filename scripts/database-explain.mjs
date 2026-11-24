@@ -40,6 +40,13 @@ WHERE request_key = 74618;`;
     assert.equal(await editor.inputValue(),query);assert.equal(await result.count(),0);
     assert.deepEqual(counts(),[0,0]);await page.locator('.db-page').screenshot({path:path.join(shots,shot+'.png')});
   }
+  const parameterized=query.replace('74618','$1');
+  await editor.fill(parameterized);await explain.click();
+  const parameters=page.getByRole('form',{name:'计划参数'});
+  await parameters.getByRole('textbox',{name:'$1 示例值'}).fill('74618');
+  await parameters.getByRole('button',{name:'生成计划'}).click();
+  await plan.getByRole('cell',{name:'request_log_key_idx',exact:true}).waitFor();
+  assert.equal(await editor.inputValue(),parameterized);assert.deepEqual(counts(),[0,0]);
   await editor.fill(query+' SELECT 2;');await editor.press('Meta+a');assert.equal(await plan.count(),0);await explain.click();
   await page.getByRole('alert').waitFor();assert.deepEqual(counts(),[0,0]);
   await editor.fill(query);await editor.press('Meta+Enter');await result.waitFor();

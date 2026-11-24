@@ -71,6 +71,9 @@ const server = createServer(async (req,res) => {
           assert.deepEqual(options.sort(),['@demo/admin',target]);
           name = 'ask_user'; args = {question,options}; break;
         }
+        case 6:
+          assert.ok(results.slice(4).every(text => text.includes('单独调用 ask_user')));
+          name='ask_user'; args={question,options:[target,'@demo/admin']}; break;
         default: throw Error('Unexpected tool call after clarification');
       }
     } else {
@@ -89,6 +92,7 @@ const server = createServer(async (req,res) => {
       }
     }
     const delta = name ? {tool_calls:[{index:0,id:'call_'+results.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]} : {content};
+    if(users.length===1 && results.length===4) delta.tool_calls.push({index:1,id:'other',type:'function',function:{name:'run_command',arguments:JSON.stringify({command:'echo unexpected'})}});
     const event = (delta,reason) => 'data: '+JSON.stringify({choices:[{index:0,delta,finish_reason:reason}]})+'\n\n';
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     res.end(event(delta,null)+event({},name?'tool_calls':'stop')+'data: [DONE]\n\n');

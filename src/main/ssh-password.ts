@@ -20,14 +20,23 @@ export class SshPasswords {
     // Open panes and saved layouts keep referring to the same credential after rotation.
     const existing = host.auth.credential;
     try {
-      await this.load(host,existing);
+      await this.read(host,existing).catch(error=>{
+        if ((error as NodeJS.ErrnoException).code!=='ENOENT') throw error;
+      });
       await rename(this.file(id),this.file(existing));
       return existing;
     } finally { await this.forget(id); }
   }
   async load(host:SshHost,id:string):Promise<string> {
+    try { return await this.read(host,id); }
+    catch(error) {
+      if ((error as NodeJS.ErrnoException).code==='ENOENT') throw new Error('找不到保存的密码，请编辑 SSH 连接并重新输入。');
+      throw error;
+    }
+  }
+  private async read(host:SshHost,id:string):Promise<string> {
     const {safeStorage} = require('electron') as typeof import('electron');
-    const bytes = await readFile(this.file(id)).catch(() => { throw new Error('找不到保存的密码，请编辑 SSH 连接并重新输入。'); });
+    const bytes = await readFile(this.file(id));
     const decrypted = await safeStorage.decryptStringAsync(bytes);
     const secret = JSON.parse(decrypted.result);
     if (secret.endpoint !== sshEndpoint(host) || typeof secret.password !== 'string') throw new Error('连接地址已改变，请重新保存密码。');

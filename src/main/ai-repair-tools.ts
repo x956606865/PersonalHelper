@@ -1,6 +1,7 @@
 import type { RemoteShell } from './terminal-remote-shell';
 import type { CommandOutputs } from './ai-command-output';
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -105,8 +106,16 @@ async function runCommand(root: string, command: string, rerun: boolean, interac
   };
   const transcript = session.outputs.start(command,session.remote?.historyId);
   let captureError:Error | undefined;
-  const child = session.remote ? session.remote.spawnRerun(root,command) : await spawnLocal();
-  const stop = () => { if (child.pid) signalProcessGroup(child.pid,'SIGKILL'); };
+  const remote=session.remote,job=remote?.prepareJob(root,command,false);
+  const child = remote && job ? spawn(remote.binary,job.args,{env:remote.env,detached:true,stdio:['ignore','pipe','pipe']}) : await spawnLocal();
+  let stopping:Promise<boolean>|undefined;
+  const stop = () => {
+    stopping ??= (async()=>{
+      const confirmed=job ? await job.stop() : true;
+      if(child.pid && child.exitCode===null && child.signalCode===null)signalProcessGroup(child.pid,'SIGKILL');
+      return confirmed;
+    })();
+  };
   signal.addEventListener('abort',stop,{once:true});
   let output = '', truncated = false;
   let userStopped = false;
@@ -138,10 +147,11 @@ async function runCommand(root: string, command: string, rerun: boolean, interac
       child.once('error',reject);
       child.once('close',resolve);
     });
+    const confirmed=await stopping;
     signal.throwIfAborted();
     if (captureError) throw captureError;
-    if (userStopped) session.declined = true;
-    const reason = userStopped ? '用户已停止' : status === null ? '被信号终止' : '退出 ' + status;
+    if (userStopped) session.declined = 'pane-stopped';
+    const reason = userStopped ? (confirmed?'用户已停止':'用户要求停止，远端进程状态未确认') : status === null ? '被信号终止' : '退出 ' + status;
     return {preview:transcript.finish(reason), ok:!userStopped && status === 0, summary:command + ' · ' + reason, output:(truncated ? '（较早输出已截取）\n' : '') + output};
   } catch (error) {
     transcript.discard();

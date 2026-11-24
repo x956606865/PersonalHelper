@@ -19,6 +19,43 @@ function planSteps(root:PgPlan){
 type SqlRequest=Extract<DbRequest,{kind:'sql'|'explain'}> | (Extract<DbRequest,{kind:'exportFullCsv'}> & {destination:string});
 interface Run {pid?:number;cancelled:boolean}
 
+type Row=(string|null)[];
+function readBatch(cursor:Cursor<Row>,size:number){
+  return new Promise<{columns:string[];rows:Row[]}>((resolve,reject)=>{
+    cursor.read(size,(error,rows,metadata)=>{
+      if(error){reject(error);return;}
+      resolve({columns:metadata.fields.map(field=>field.name),rows});
+    });
+  });
+}
+
+async function preview(client:Client,sql:string,limit:number,run:Run):Promise<DbReply>{
+  let bytes=0,complete=0,sizeLimited=false;
+  // Keep complete rows only. pg-cursor calls this parser before retaining each field.
+  const parse=(value:string)=>{
+    if(sizeLimited)return '';
+    const size=Buffer.byteLength(value);
+    bytes+=size;
+    if(complete<limit && (size>1024*1024 || bytes>4*1024*1024)){
+      sizeLimited=true;
+      return '';
+    }
+    return complete===limit?'':value;
+  };
+  const cursor=client.query(new Cursor<Row>(sql,[],{rowMode:'array',types:{getTypeParser:()=>parse}}));
+  cursor.on('row',()=>{if(!sizeLimited)complete++;});
+  const rows:Row[]=[];
+  while(!run.cancelled){
+    const size=Math.min(32,limit+1-rows.length);
+    const batch=await readBatch(cursor,size);
+    rows.push(...batch.rows.slice(0,Math.min(complete,limit)-rows.length));
+    if(sizeLimited || complete>limit || batch.rows.length<size){
+      return run.cancelled?{kind:'cancelled'}:{kind:'sql',columns:batch.columns,rows,more:sizeLimited || complete>limit,sizeLimited};
+    }
+  }
+  return {kind:'cancelled'};
+}
+
 export class DatabaseSql {
   private active=new Map<string,Run>();
   constructor(private config:ClientConfig,private control:Client,private record:(entry:Omit<SqlHistoryEntry,'id'>)=>void){}
@@ -85,17 +122,12 @@ export class DatabaseSql {
         if(!root)throw new Error('PostgreSQL 未返回预计执行计划。');
         return run.cancelled?{kind:'cancelled'}:{kind:'plan',steps:planSteps(root)};
       }
-      const batchSize=request.kind==='exportFullCsv'?1000:request.limit+1;
+      if(request.kind==='sql')return await preview(client,sql,request.limit,run);
+      const batchSize=1000;
       const cursor=client.query(new Cursor<(string|null)[]>(sql,[],{rowMode:'array',types:{getTypeParser:()=>(value:string)=>value}}));
-      const first=await new Promise<{columns:string[];rows:(string|null)[][]}>((resolve,reject)=>{
-        cursor.read(batchSize,(error,rows,metadata)=>{
-          if(error){reject(error);return;}
-          resolve({columns:metadata.fields.map(f=>f.name),rows});
-        });
-      });
+      const first=await readBatch(cursor,batchSize);
       if(run.cancelled)return {kind:'cancelled'};
-      if(request.kind==='exportFullCsv')return await writeFullCsv(request.destination,cursor,first.columns,first.rows,batchSize,()=>run.cancelled);
-      return {kind:'sql',columns:first.columns,rows:first.rows.slice(0,request.limit),more:first.rows.length>request.limit};
+      return await writeFullCsv(request.destination,cursor,first.columns,first.rows,batchSize,()=>run.cancelled);
     }catch(e){
       if(run.cancelled)return {kind:'cancelled'};
       if((e as {code?:string}).code==='25006')throw new Error('只读事务拒绝写入（25006）。');

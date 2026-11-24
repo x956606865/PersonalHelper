@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {z} from 'zod';
-import {sshEndpoint} from '../../contracts/ssh';
+import {sqlTarget} from './database-sql-storage';
 import {Icon} from '../components/icon';
 import {Notice} from '../components/ui';
 import {SqlEditor,type EditorConnection} from './database-sql';
@@ -13,8 +13,8 @@ const newTab=(n:number):QueryTab=>({id:crypto.randomUUID(),name:'查询 '+n,sql:
 
 export function SqlTabs(connection:EditorConnection){
   const {profile}=connection;
-  const target=JSON.stringify([profile.id,profile.database,profile.host,profile.port,profile.user,profile.ssh && sshEndpoint(profile.ssh)]);
-  const storageKey='reipanel.database.sqlTabs.v1.'+target+'.'+profile.tls;
+  const target=sqlTarget(profile);
+  const storageKey='reipanel.database.sqlTabs.v2.'+target;
   const [workspace,setWorkspace]=useState<Workspace>(()=>{
     try{
       const raw=localStorage.getItem(storageKey);
@@ -77,7 +77,7 @@ export function SqlTabs(connection:EditorConnection){
   }
   return <div ref={root} onKeyDown={e=>{
     if(!(e.metaKey || e.ctrlKey) || e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229 || renaming)return;
-    if(!(e.target instanceof HTMLElement) || !e.currentTarget.contains(e.target) || e.target.closest('[role=dialog]'))return;
+    if(!(e.target instanceof HTMLElement) || !e.currentTarget.contains(e.target) || e.target.closest('[role=dialog],.db-statement-plan'))return;
     e.preventDefault();
     if(!e.repeat)(document.getElementById('run-'+active) as HTMLFormElement|null)?.requestSubmit();
   }}>

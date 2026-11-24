@@ -4,7 +4,7 @@ import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { z } from 'zod';
 import type { Message, Model, Tool } from '@earendil-works/pi-ai';
 import type { AiTurn, LogCitation, OperationStep, ReasoningEffort, WebSearchRecord } from '../contracts/ai';
-import { runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
+import { projectFragments, runWebSearch, webSearchTool, type SearchConnection } from './ai-web-search';
 import { repairTools, runApprovedTool, runCommandTool, type CommandSession } from './ai-repair-tools';
 import { commandOutputTools } from './ai-command-output';
 import { blockOutputTools, runBlockOutputTool } from './ai-block-output';
@@ -75,23 +75,24 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const observed=new Set<number>();
   const snapshot=prompt.logSnapshot;
   if(snapshot) observed.add(snapshot.line);
-  let logAnswer='';
+  let answerText='';
   function logCitations():LogCitation[] {
     const lines=prompt.blockLines!;
-    const cited=new Set([...logAnswer.matchAll(/\]\(#log-L(\d+)\)/g)].map(match=>Number(match[1])));
+    const cited=new Set([...answerText.matchAll(/\]\(#log-L(\d+)\)/g)].map(match=>Number(match[1])));
     if(![...cited].some(n=>observed.has(n))) cited.add(snapshot!.line);
     return [...cited].filter(n=>observed.has(n)).map(line=>{
       const start=Math.max(1,line-2);
       return {command:snapshot!.label,runId:0,line,snapshot:{start,lines:lines.slice(start-1,line+2)}};
     });
   }
-  const evidence = () => ({accessedPaths:[...accessed], searches, repairLog, blockReads, citations:snapshot ? logCitations() : session && [...session.outputs.citations.values()]});
+  const evidence = (extraText='') => ({accessedPaths:[...accessed],projectFragments:projectFragments(answerText+'\n'+extraText,projectContext), searches, repairLog, blockReads, citations:snapshot ? logCitations() : session && [...session.outputs.citations.values()]});
   const approvalTools = session ? [...(!remote || session.general ? [runCommandTool] : []), ...repairTools.filter(tool=>session.originalCommand!==undefined || (session.general && tool.name==='edit_lines'))] : [];
   const utilities = prompt.toolDirectory && (remote || process.platform==='darwin')
     ? installedUtilityTools(await detectAgentTools(remote).catch(()=>[])) : [];
   const availableProjectTools = remote ? remoteProjectTools : projectTools;
   const baseTools = snapshot ? blockOutputTools : prompt.toolDirectory ? [...availableProjectTools, developmentTool, ...(session?.historyReaders?[historyTool,systemLogTool]:[]), ...(session?.historyReaders?.state?[serviceStateTool]:[]), ...(session?.hostReadings?[observeHostTool]:[]), ...utilities.map(entry=>entry.tool), ...(session?.readPane ? [paneProcessTool] : []), ...(session?.readJobs ? [paneJobsTool] : []), askUserTool, ...(prompt.blockLines?.length ? blockOutputTools : []), ...(search ? [webSearchTool] : []), ...approvalTools] : undefined;
-  const projectContext = [...(prompt.projectContext ?? [])];
+  const projectContext = [...(prompt.projectContext ?? []), ...(prompt.history ?? []).flatMap(turn=>turn.projectFragments ?? [])];
+  const searchPaths = new Set((prompt.history ?? []).flatMap(turn => turn.accessedPaths ?? []));
   while (true) {
     signal.throwIfAborted();
     const canReadRuns = session?.outputs.hasRuns();
@@ -114,7 +115,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
       if (event.type === 'done') finished = event.message;
       if (event.type === 'text_delta' && event.delta) {
         hasText = true;
-        if(snapshot) logAnswer+=event.delta;
+        answerText+=event.delta;
         if (reviewRemoteStep) pendingText += event.delta;
         else onText(event.delta);
       }
@@ -145,8 +146,10 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
     const question = requests.find(call => call.name === askUserTool.name);
     if (question) {
       const clarification = clarificationSchema.safeParse(question.arguments);
-      if (clarification.success && new Set(clarification.data.options).size === clarification.data.options.length)
-        return {...evidence(),clarification:clarification.data};
+      if (requests.length === 1 && clarification.success && new Set(clarification.data.options).size === clarification.data.options.length) {
+        if (pendingText) onText(pendingText);
+        return {...evidence([clarification.data.question,...clarification.data.options].join('\n')),clarification:clarification.data};
+      }
       messages.push(finished);
       for (const call of requests) messages.push({role:'toolResult',toolCallId:call.id,toolName:call.name,timestamp:Date.now(),isError:true,
         content:[{type:'text',text:'请单独调用 ask_user，提供一个问题和 2–6 个不同的非空选项。其他步骤尚未执行。'}]});
@@ -234,7 +237,7 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         continue;
       }
       if (search && call.name === webSearchTool.name) {
-        messages.push(await runWebSearch(search, call, signal, searches, projectContext));
+        messages.push(await runWebSearch(search, call, signal, searches, projectContext, searchPaths));
         continue;
       }
       const systemLog=call.name===systemLogTool.name && session?.historyReaders;
@@ -261,7 +264,10 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
         : remote ? await remote.projectTool(prompt.toolDirectory,call,signal) : await runProjectTool(prompt.toolDirectory,call,signal);
       messages.push(result);
       if (!result.isError) {
-        if (typeof call.arguments.path==='string') accessed.add(call.arguments.path);
+        if (typeof call.arguments.path==='string') {
+          accessed.add(call.arguments.path);
+          searchPaths.add(call.arguments.path);
+        }
         for (const part of result.content) if (part.type === 'text') projectContext.push(part.text);
       }
     }
