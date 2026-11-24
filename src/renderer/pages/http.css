@@ -67,3 +67,23 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-file-field input {position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
 .http-file-field span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted-foreground)}
 .http-file-field span[data-selected=true] {color:var(--foreground)}
+.http-json-tools,.http-json-find,.http-json-modes {display:flex;align-items:center;gap:4px}
+.http-json-tools {justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.http-json-modes {padding:3px;border-radius:7px;background:var(--muted);gap:2px}
+.http-json-modes button {border:0;border-radius:5px;background:transparent;color:var(--muted-foreground);padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.http-json-modes button[aria-pressed=true] {color:var(--foreground);background:var(--card);box-shadow:0 1px 3px #0002}
+.http-json-find {flex-wrap:wrap;font-size:12px;color:var(--muted-foreground)}
+.http-json-find .input {width:clamp(145px,20vw,240px);font-size:13px}
+.http-json-find [role=status] {font-variant-numeric:tabular-nums}
+.http-json pre {margin:0;user-select:text;white-space:pre;overflow-wrap:normal}
+.http-json .http-json-code {padding:8px 0;background:var(--muted);overflow-anchor:none}
+.http-json-lines {display:block;width:max-content;min-width:100%}
+.http-json-line {display:block;height:22px;line-height:22px}
+.http-json-line[data-active=true] {background:color-mix(in srgb,var(--primary) 8%,transparent)}
+.http-json-line mark {background:light-dark(#ffdc83,#99721b);color:var(--foreground);border-radius:2px}
+.http-json-key {color:light-dark(#5d4288,#cbb3f0)}
+.http-json-string {color:light-dark(#25633d,#8fcca8)}
+.http-json-gutter,.http-json-fold {display:inline-flex;width:24px;align-items:center;justify-content:center}
+.http-json-fold {border:0;padding:0;height:21px;background:transparent;color:var(--muted-foreground);vertical-align:middle;cursor:pointer}
+.http-json-fold:hover {color:var(--foreground);background:var(--accent);border-radius:4px}
+.http-json-ellipsis {color:var(--muted-foreground)}

@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {httpTemplate,type HttpRequest,type SavedRequest,type HttpResponse} from '../../contracts/http-client';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,withQuery,type HttpEnvironment} from '../../contracts/http-environment';
+import {HttpResponseBody} from './http-json';
 import {HttpHistoryDialog} from './http-history';
 import {EnvironmentDialog} from './http-environment';
 import {importCurl} from '../../contracts/http-curl';
@@ -146,7 +147,7 @@ export function HttpPage(){
       <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
         {response && <div className="http-summary"><strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
         {error?<Notice tone="error">{error}</Notice>:response?<><div className="http-tabs">{(['正文','响应头'] as const).map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>setResponseTab(name)}>{name}</button>)}</div>
-          {responseTab==='正文'?<>{response.truncated && <p>仅显示前 2 MiB 正文。</p>}<pre>{response.body || '（空正文）'}</pre></>:
+          {responseTab==='正文'?<HttpResponseBody body={response.body} truncated={response.truncated}/>:
             <table className="http-header-table" aria-label="响应头"><tbody>{response.headers.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}</tbody></table>}</>:
           <p className="http-muted">{busy?'正在处理…':'发送请求后在这里查看响应。'}</p>}
       </section>
