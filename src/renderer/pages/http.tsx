@@ -1,5 +1,6 @@
 import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {httpTemplate,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult} from '../../contracts/http-client';
+import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
@@ -26,9 +27,8 @@ const emptyRequest=():HttpRequest=>({method:'GET',url:'',headers:[],body:''});
 const client=api.http!;
 const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)'};
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
-type Tab='查询参数'|'请求头'|'请求体'|'鉴权';
-interface RequestTab {
-  id:string;number:number;auth?:HttpAuth;draft:Draft;paused:PausedRows;envId:string;tab:Tab;responseTab:'正文'|'响应头';
+interface RequestTab extends WorkspaceTab {
+  draft:Draft;responseTab:'正文'|'响应头';
   result?:HttpSendResult;transfer?:Transfer;error?:string;
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
@@ -71,7 +71,28 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
       </section>;
 }
 
+function storedTab({id,number,draft,paused,envId,auth,tab}:RequestTab):WorkspaceTab{
+  const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,name:part.name,value:part.value}:
+    {kind:part.kind,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
+  return {id,number,draft:{...draft,multipart},paused,envId,auth,tab};
+}
+
 export function HttpPage({visible}:{visible:boolean}){
+  const [workspace,setWorkspace]=useState<HttpWorkspace|null>();
+  const [error,setError]=useState('');
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{
+    let mounted=true;
+    client.readWorkspace().then(value=>{if(mounted)setWorkspace(value);},e=>{if(mounted)setError(errorText(e));});
+    return ()=>{mounted=false;};
+  },[attempt]);
+  if(workspace===undefined)return visible && <main className="page http-page"><div className="page-inner">
+    <h1 className="page-title">接口管理</h1>{error?<><Notice tone="error">{error}</Notice>
+    <button className="btn btn-secondary" onClick={()=>{setError('');retry(n=>n+1);}}>重新读取草稿</button></>:<p role="status">正在读取草稿…</p>}</div></main>;
+  return <HttpEditor visible={visible} initial={workspace}/>;
+}
+
+function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|null}){
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
   const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
@@ -79,9 +100,36 @@ export function HttpPage({visible}:{visible:boolean}){
   function rememberEntry(entry:SavedRequest){
     setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
   }
-  const nextNumber=useRef(2);
-  const [tabs,setTabs]=useState(()=>[createTab(1,localStorage.getItem('reipanel.http.environment')??'')]);
-  const [activeId,setActiveId]=useState(tabs[0]!.id);
+  const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.map(tab=>({...tab,responseTab:'正文'}))??[createTab(1,localStorage.getItem('reipanel.http.environment')??'')]);
+  const nextNumber=useRef(1+Math.max(...tabs.map(tab=>tab.number)));
+  const [activeId,setActiveId]=useState(initial?.layout.activeId??tabs[0]!.id);
+  type Focus=NonNullable<WorkspaceLayout['focus']>;
+  const [editorFocus,setEditorFocus]=useState<{id:string;field:Focus}|null>(()=>initial?.layout.focus?{id:initial.layout.activeId,field:initial.layout.focus}:null);
+  const focus=editorFocus?.id===activeId?editorFocus.field:null;
+  const previous=useRef<{tabs:RequestTab[];activeId:string;focus:WorkspaceLayout['focus']}|null>(null);
+  const [draftError,setDraftError]=useState(false);
+  useLayoutEffect(()=>{
+    const old=previous.current;
+    const byId=new Map(old?.tabs.map(t=>[t.id,t]));
+    const changed=tabs.filter(t=>{
+      const before=byId.get(t.id);
+      return !before || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
+    });
+    const ids=tabs.map(t=>t.id);
+    if(!changed.length && old?.activeId===activeId && old.focus===focus && old.tabs.length===tabs.length && old.tabs.every((t,i)=>t.id===ids[i]))return;
+    previous.current={tabs,activeId,focus};
+    const currentIds=new Set(ids);
+    void client.writeWorkspace({layout:{ids,activeId,focus},changed:changed.map(storedTab),removed:[...byId.keys()].filter(id=>!currentIds.has(id))})
+      .then(()=>setDraftError(false),()=>{previous.current=null;setDraftError(true);});
+  },[tabs,activeId,focus]);
+  function rememberFocus(target:EventTarget){
+    if(!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || !target.closest('#http-request-panel'))return;
+    const label=target.getAttribute('aria-label');
+    if(!label || target.type==='checkbox' || target.type==='file')return;
+    const start=target.selectionStart,end=target.selectionEnd;
+    setEditorFocus(old=>old?.id===activeId && old.field.label===label && old.field.start===start && old.field.end===end?
+      old:{id:activeId,field:{label,start,end}});
+  }
   const active=tabs.find(item=>item.id===activeId)!;
   const {id,draft,paused,envId,tab,result,transfer}=active;
   // Async callbacks retain the tab that initiated the operation.
@@ -100,6 +148,7 @@ export function HttpPage({visible}:{visible:boolean}){
   const policy=active.auth??chain[0]?.auth;
   const managedHeaders=chain.flatMap(f=>f.auth?.kind==='apiKey'?[f.auth.header]:[]);
   const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
+  const [libraryReady,setLibraryReady]=useState(false);
   const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
   const resolved=resolveHttpDraft(applyAuth(draft,policy,managedHeaders),environment);
   const variableNames=(environment?.variables??[]).map(v=>v.key);
@@ -136,15 +185,26 @@ export function HttpPage({visible}:{visible:boolean}){
     ?{...item,transfer:{id:sendId,phase:'receiving'}}:item))),[]);
   useEffect(()=>{
     let active=true;
-    client.listEnvironments().then(rows=>{if(active)setEnvironments(rows);},e=>{if(active)setLoadError(errorText(e));});
-    client.listFolders().then(rows=>{if(active)setFolders(rows);},e=>{if(active)setLoadError(errorText(e));});
-    client.list().then(rows=>{if(active)setEntries(rows);},e=>{if(active)setLoadError(errorText(e));});
+    Promise.all([client.listEnvironments(),client.listFolders(),client.list()]).then(([envs,dirs,requests])=>{
+      if(active){setEnvironments(envs);setFolders(dirs);setEntries(requests);setLibraryReady(true);}
+    },e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
   const strip=useRef<HTMLDivElement>(null);
   const lastFocus=useRef<HTMLElement|null>(null);
+  const restoreFocus=useRef(initial?.layout.focus);
   useLayoutEffect(()=>{
     if(!visible)return;
+    const saved=restoreFocus.current;
+    restoreFocus.current=null;
+    if(saved){
+      const input=document.querySelector<HTMLInputElement|HTMLTextAreaElement>('#http-request-panel [aria-label="'+CSS.escape(saved.label)+'"]');
+      if(input?.checkVisibility() && !input.matches(':disabled')){
+        input.focus({preventScroll:true});
+        if(saved.start!==null && saved.end!==null)input.setSelectionRange(saved.start,saved.end);
+        return;
+      }
+    }
     const previous=lastFocus.current;
     if(previous?.checkVisibility() && !previous.matches(':disabled'))previous.focus({preventScroll:true});
     else strip.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({preventScroll:true});
@@ -221,12 +281,13 @@ export function HttpPage({visible}:{visible:boolean}){
     }
   }
 
-  const incompleteRequest=!folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
+  const incompleteRequest=!libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
   const sendDisabled=saving || incompleteRequest;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
-  return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onFocusCapture={e=>{lastFocus.current=e.target;}}><div className="page-inner">
+  return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onInput={e=>rememberFocus(e.target)} onSelect={e=>rememberFocus(e.target)} onFocusCapture={e=>{lastFocus.current=e.target;rememberFocus(e.target);}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
+    {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
     <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>open(entry.request,entry.id,entry.paused,entry.auth)}
       folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry}/><div className="http-work">
@@ -256,9 +317,9 @@ export function HttpPage({visible}:{visible:boolean}){
         <button className="btn btn-secondary btn-sm" disabled={busy || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-env-bar">
-            <label>环境<select disabled={busy} aria-label="当前环境" className="input" value={environment?.id??''} onChange={e=>{
+            <label>环境<select disabled={busy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
               if(e.target.value==='new')setEnvDialog('new');else selectEnvironment(e.target.value);
-            }}><option value="">无环境</option>{environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}<option value="new">＋ 新建环境…</option></select></label>
+            }}><option value="">无环境</option>{envId && !environment && <option value={envId} disabled>{libraryReady?'原环境不可用':'读取环境中…'}</option>}{environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}<option value="new">＋ 新建环境…</option></select></label>
             {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy} title="编辑环境" aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
             <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
             {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}

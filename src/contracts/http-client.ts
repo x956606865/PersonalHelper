@@ -3,6 +3,7 @@ import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
+import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
 import {httpAuth,headerName,type HttpAuth} from './http-auth';
 import {multipartPart} from './http-multipart';
 
@@ -55,6 +56,8 @@ export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
 export interface HttpClient {
+  readWorkspace():Promise<HttpWorkspace|null>;
+  writeWorkspace(edit:WorkspaceEdit):Promise<void>;
   listCookies(environment:string|null):Promise<HttpCookie[]>;
   removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
   copyCurl(draft:HttpRequest,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
