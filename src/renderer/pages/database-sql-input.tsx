@@ -4,7 +4,7 @@ import {api} from '../lib/bridge';
 import {completionAt,insertionFor} from './database-completion';
 
 interface Props {
-  editor:RefObject<HTMLTextAreaElement|null>;value:string;change:(sql:string)=>void;
+  editor:RefObject<HTMLTextAreaElement|null>;value:string;change:(sql:string,start:number,end:number)=>void;
   session:string;schemas:string[];snapshot?:SchemaSnapshot;
 }
 export function SqlDraftInput({editor,value,change,session,schemas,snapshot}:Props){
@@ -36,13 +36,14 @@ export function SqlDraftInput({editor,value,change,session,schemas,snapshot}:Pro
     if(input.selectionStart!==caret || input.selectionEnd!==caret){close();return;}
     const insert=insertionFor(item.name,context.quoted);
     input.setRangeText(insert,context.start,context.end,'end');
-    change(input.value);close();
+    change(input.value,input.selectionStart,input.selectionEnd);close();
   }
   return <>
     <textarea ref={editor} className="db-sql-input" aria-label="SQL 草稿" spellCheck={false} maxLength={262144}
       aria-autocomplete="list" aria-controls={options.length?listId:undefined} aria-activedescendant={options.length?listId+'-'+active:undefined}
       placeholder="输入 SQL 查询…" value={value}
-      onChange={e=>{change(e.target.value);setSelected(0);setCaret(e.target.selectionStart===e.target.selectionEnd?e.target.selectionEnd:null);}}
+      onChange={e=>{const {value,selectionStart,selectionEnd}=e.currentTarget;
+        change(value,selectionStart,selectionEnd);setSelected(0);setCaret(selectionStart===selectionEnd?selectionEnd:null);}}
       onClick={close} onBlur={close}
       onCompositionStart={close}
       onKeyDown={e=>{

@@ -314,3 +314,17 @@ macOS 打包版通过 SSH 连接 Docker PostgreSQL 17 的 inventory 库。「失
 | 取消保存 | 取消后未生成文件，再次点击可正常保存。 |
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --csv-export`。[打包版导出截图](assets/database-postgres/csv-export/ranking.png)
+
+## 重开工作台后恢复 SQL 标签和草稿
+
+正常退出并用同一工作台配置重开，再进入「数据库」，会回到之前使用的 SQL 连接和标签。每个连接在本机按连接标识、数据库端点、库名、账号、TLS 和 SSH 目标分别保存标签名称、顺序、草稿、选中标签和文本选区。恢复时只加载编辑状态。
+
+macOS 打包版分别直连与经 SSH 跳板连接两个 Docker PostgreSQL 17 的 inventory 库。本机与远端各运行一次基准 SQL，再在各自的「失败排行」标签留下不同的未执行草稿。远端新增「请求明细」，把光标停在第三行 `WHERE id = 2` 的数字后，保留第四行 `ORDER BY id;`，正常退出。
+
+| 检查 | 打包版实测结果 |
+| --- | --- |
+| 重开并进入数据库模块 | 自动打开远端 inventory，依次显示「失败排行」「请求明细」，第二个标签选中。草稿逐字一致，焦点已在编辑器，选区起止偏移均为 76。 |
+| 直接输入并切换连接 | 键入 `1` 后条件变为 `id = 21`。本机 inventory 仅有自己的「失败排行」和 sum 草稿，远端同名标签保留 avg 草稿。回到远端仍选中「请求明细」，光标偏移为 77。 |
+| 核对 pg_stat_statements | 重开、输入和切换后，基准 SQL 两端仍各执行 1 次，两份排行草稿和明细查询均为 0 次。按 ⌘Enter 后明细计数从本机 0、远端 0 变为本机 0、远端 1，返回 REMOTE 和 check 21。 |
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --restore-tabs`。[重开后的远端标签](assets/database-postgres/restore-tabs/remote.png) · [本机同名库](assets/database-postgres/restore-tabs/local.png) · [远端执行结果](assets/database-postgres/restore-tabs/executed.png)

@@ -1,33 +1,47 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {z} from 'zod';
 import {sshEndpoint} from '../../contracts/ssh';
 import {Icon} from '../components/icon';
+import {Notice} from '../components/ui';
 import {SqlEditor,type EditorConnection} from './database-sql';
 
-interface QueryTab {id:string;name:string;sql:string}
-interface Workspace {tabs:QueryTab[];active:string;next:number}
-
-// Keep drafts when reconnecting to the same endpoint. Results and runs belong to the live session.
-const workspaces=new Map<string,Workspace>();
-const newTab=(n:number):QueryTab=>({id:crypto.randomUUID(),name:'查询 '+n,sql:''});
+const queryTab=z.object({id:z.uuid(),name:z.string(),sql:z.string(),start:z.number().int().nonnegative(),end:z.number().int().nonnegative()});
+const savedWorkspace=z.object({tabs:z.array(queryTab).min(1),active:z.uuid(),next:z.number().int().positive()});
+type QueryTab=z.infer<typeof queryTab>;
+type Workspace=z.infer<typeof savedWorkspace>;
+const newTab=(n:number):QueryTab=>({id:crypto.randomUUID(),name:'查询 '+n,sql:'',start:0,end:0});
 
 export function SqlTabs(connection:EditorConnection){
   const {profile}=connection;
   const target=JSON.stringify([profile.id,profile.database,profile.host,profile.port,profile.user,profile.ssh && sshEndpoint(profile.ssh)]);
+  const storageKey='reipanel.database.sqlTabs.v1.'+target+'.'+profile.tls;
   const [workspace,setWorkspace]=useState<Workspace>(()=>{
-    const saved=workspaces.get(target);
-    if(saved)return saved;
+    try{
+      const raw=localStorage.getItem(storageKey);
+      if(raw){
+        const saved=savedWorkspace.parse(JSON.parse(raw));
+        if(saved.tabs.some(tab=>tab.id===saved.active))return saved;
+      }
+    }catch{/* Start with an empty tab when a saved layout is unreadable. */}
     const first=newTab(1);
     return {tabs:[first],active:first.id,next:2};
   });
   const {tabs,active,next}=workspace;
   const [renaming,setRenaming]=useState<string>();
   const [busy,setBusy]=useState<Set<string>>(()=>new Set());
+  const [saveFailed,setSaveFailed]=useState(false);
   const root=useRef<HTMLDivElement>(null);
   const focusTab=useRef(false);
-  useEffect(()=>{workspaces.set(target,workspace);},[target,workspace]);
+  useEffect(()=>{
+    try{localStorage.setItem(storageKey,JSON.stringify(workspace));setSaveFailed(false);}
+    catch{setSaveFailed(true);}
+  },[storageKey,workspace]);
   function focusDraft(){root.current?.querySelector<HTMLTextAreaElement>('[role="tabpanel"]:not([hidden]) textarea')?.focus({preventScroll:true});}
   useLayoutEffect(()=>{
     const tab=document.getElementById('tab-'+active);
+    const draft=root.current?.querySelector<HTMLTextAreaElement>('[role="tabpanel"]:not([hidden]) textarea');
+    const selected=tabs.find(item=>item.id===active)!;
+    draft?.setSelectionRange(selected.start,selected.end);
     const strip=root.current?.querySelector('[role=tablist]');
     if(tab && strip){
       const box=tab.parentElement!.getBoundingClientRect(),bounds=strip.getBoundingClientRect();
@@ -37,8 +51,12 @@ export function SqlTabs(connection:EditorConnection){
     if(focusTab.current)tab?.focus({preventScroll:true});else focusDraft();
     focusTab.current=false;
   },[active]);
-  function updateTab(id:string,patch:Partial<Pick<QueryTab,'name'|'sql'>>){
-    setWorkspace(old=>({...old,tabs:old.tabs.map(tab=>tab.id===id?{...tab,...patch}:tab)}));
+  function updateTab(id:string,patch:Partial<Omit<QueryTab,'id'>>){
+    setWorkspace(old=>{
+      const tab=old.tabs.find(item=>item.id===id);
+      if(!tab || (Object.keys(patch) as (keyof typeof patch)[]).every(key=>tab[key]===patch[key]))return old;
+      return {...old,tabs:old.tabs.map(item=>item.id===id?{...item,...patch}:item)};
+    });
   }
   function select(id:string){setWorkspace(old=>({...old,active:id}));}
   function add(){
@@ -86,8 +104,13 @@ export function SqlTabs(connection:EditorConnection){
             disabled={busy.has(tab.id)} onClick={()=>close(tab.id)}><Icon name="x" size={12}/></button></>}
       </div>)}
     </div><button className="db-query-add" aria-label="新建查询标签" title="新建查询标签" onClick={add}><Icon name="plus" size={16}/></button></div>
-    {tabs.map(tab=><div role="tabpanel" id={'panel-'+tab.id} aria-labelledby={'tab-'+tab.id} hidden={active!==tab.id} key={tab.id}>
-      <SqlEditor {...connection} target={target} formId={'run-'+tab.id} tabName={tab.name} sql={tab.sql} updateDraft={sql=>updateTab(tab.id,{sql})} onBusy={value=>markBusy(tab.id,value)}/>
+    {saveFailed && <Notice tone="error">此设备无法保存 SQL 草稿。退出前请复制需要保留的内容。</Notice>}
+    {tabs.map(tab=><div role="tabpanel" id={'panel-'+tab.id} aria-labelledby={'tab-'+tab.id} hidden={active!==tab.id} key={tab.id}
+      onSelect={e=>{
+        const input=e.target;
+        if(input instanceof HTMLTextAreaElement && active===tab.id)updateTab(tab.id,{start:input.selectionStart,end:input.selectionEnd});
+      }}>
+      <SqlEditor {...connection} target={target} formId={'run-'+tab.id} tabName={tab.name} sql={tab.sql} updateDraft={(sql,start,end)=>updateTab(tab.id,{sql,start,end})} onBusy={value=>markBusy(tab.id,value)}/>
     </div>)}
   </div>;
 }

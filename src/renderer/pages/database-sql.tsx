@@ -12,7 +12,7 @@ import {SavedSqlActions} from './database-saved-sql';
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
 export interface EditorConnection {session:string;profile:DatabaseProfile;schemas:string[];snapshot?:SchemaSnapshot}
 export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabName,sql,updateDraft,onBusy}:EditorConnection & {
-  target:string;formId:string;tabName:string;sql:string;updateDraft:(value:string)=>void;onBusy:(busy:boolean)=>void;
+  target:string;formId:string;tabName:string;sql:string;updateDraft:(value:string,start:number,end:number)=>void;onBusy:(busy:boolean)=>void;
 }){
   const request=api.database!.request;
   const [limit,setLimit]=useState<Limit>(100);
@@ -33,7 +33,7 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
   }
   const editor=useRef<HTMLTextAreaElement>(null);
   function fillDraft(value:string){
-    updateDraft(value);
+    updateDraft(value,value.length,value.length);
     requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});
   }
   const current=useRef<string|undefined>(undefined);

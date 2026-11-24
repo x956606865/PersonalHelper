@@ -224,12 +224,21 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
 }
 
 export function DatabasePage(){
+  const lastSqlConnection='reipanel.database.lastSqlConnection';
   const [view,setView]=useState<DatabaseView>('tables');
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
   const [error,setError]=useState(''),[loaded,setLoaded]=useState(false);
-  useEffect(()=>{let live=true;db!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){setProfiles(r.profiles);setSelected(r.profiles[0]?.id??'');setLoaded(true);}},
+  useEffect(()=>{let live=true;db!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){
+    const previous=localStorage.getItem(lastSqlConnection);
+    const restored=r.profiles.find(p=>p.id===previous);
+    setProfiles(r.profiles);setSelected(restored?.id??r.profiles[0]?.id??'');setView(restored?'sql':'tables');setLoaded(true);}},
     e=>{if(live)setError(message(e));});return ()=>{live=false;};},[]);
   const profile=profiles.find(p=>p.id===selected);
+  useEffect(()=>{
+    if(!loaded)return;
+    if(profile && view==='sql')localStorage.setItem(lastSqlConnection,profile.id);
+    else localStorage.removeItem(lastSqlConnection);
+  },[loaded,profile,view]);
   return <main className="page db-page"><div className="page-inner"><header className="page-head"><h1 className="page-title">数据库</h1>
     <button className="btn btn-primary" onClick={()=>setEditing(newProfile())}><Icon name="plus" size={16}/>新建连接</button></header>
     {error && <Notice tone="error">{error}</Notice>}
