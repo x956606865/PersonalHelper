@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import type {DatabaseProfile,DbReply,DbRequest,SchemaSnapshot} from '../../contracts/database';
 import {api} from '../lib/bridge';
-import {Notice} from '../components/ui';
+import {Notice,useToast} from '../components/ui';
+import {Icon} from '../components/icon';
 
 import {PlanTable} from './database-plan-table';
 import {SqlDraftInput} from './database-sql-input';
@@ -10,8 +11,8 @@ import {SavedSqlActions} from './database-saved-sql';
 
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
 export interface EditorConnection {session:string;profile:DatabaseProfile;schemas:string[];snapshot?:SchemaSnapshot}
-export function SqlEditor({session,profile,schemas,snapshot,target,formId,sql,updateDraft,onBusy}:EditorConnection & {
-  target:string;formId:string;sql:string;updateDraft:(value:string)=>void;onBusy:(busy:boolean)=>void;
+export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabName,sql,updateDraft,onBusy}:EditorConnection & {
+  target:string;formId:string;tabName:string;sql:string;updateDraft:(value:string)=>void;onBusy:(busy:boolean)=>void;
 }){
   const request=api.database!.request;
   const [limit,setLimit]=useState<Limit>(100);
@@ -19,6 +20,17 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,sql,up
   const [plan,setPlan]=useState<{source:string;data:Extract<DbReply,{kind:'plan'}>}>();
   const [status,setStatus]=useState<'idle'|'running'|'planning'|'stopping'|'cancelled'>('idle');
   const [history,setHistory]=useState(false);
+  const [exporting,setExporting]=useState(false);
+  const toast=useToast();
+  async function exportCsv(){
+    if(!result || exporting)return;
+    setExporting(true);
+    try{
+      const reply=await request({kind:'exportCsv',name:tabName,columns:result.columns,rows:result.rows});
+      if(reply.kind==='csvExport' && reply.saved)toast('success','已导出 '+result.rows.length+' 行');
+    }catch(e){toast('error','CSV 导出失败。'+String(e).replace(/^Error: (Error invoking remote method '[^']+': (Error: )?)?/,''));}
+    finally{setExporting(false);}
+  }
   const editor=useRef<HTMLTextAreaElement>(null);
   function fillDraft(value:string){
     updateDraft(value);
@@ -67,8 +79,9 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,sql,up
         <button className="btn btn-primary btn-sm" disabled={!sql.trim()} type="submit" form={formId}>执行 <kbd>⌘↵</kbd></button></>}</div>
     {history && <SqlHistoryDialog session={session} location={profile.name+' · '+profile.database} close={()=>setHistory(false)} fill={fillDraft}/>}
     {error && <Notice tone="error">{error}</Notice>}
-    {(result || status!=='idle') && <p className="db-sql-status" role="status">{result?(result.more?'仅显示前 '+result.rows.length+' 行':'返回 '+result.rows.length+' 行'):
-      status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
+    {result?<div className="db-sql-result-head"><span className="db-sql-status" role="status">{result.more?'仅显示前 ':'返回 '}{result.rows.length} 行</span>
+      <button className="btn btn-secondary btn-sm" disabled={exporting} onClick={()=>void exportCsv()} title="导出为 CSV"><Icon name="download" size={14}/>导出这 {result.rows.length} 行</button>
+    </div>:status!=='idle' && <p className="db-sql-status" role="status">{status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
     {plan && plan.source===sql && <section aria-label="预计执行计划" className="db-plan">
       <h3>预计执行计划</h3><PlanTable steps={plan.data.steps}/></section>}
     {result && <div className="db-scroll"><table aria-label="SQL 查询结果"><thead><tr>{result.columns.map((name,i)=><th scope="col" key={i}>{name}</th>)}</tr></thead>

@@ -300,3 +300,17 @@ macOS 打包版通过 SSH 跳板连接隔离的 Docker PostgreSQL 17，在远端
 | 在明细输入新 SQL，用左右方向键切换回明细，焦点在标签栏时按 ⌘Enter | 明细返回 inventory。服务器记录远端排行和新明细各执行 1 次，本机同名库中两者均为 0 次。 |
 
 通过 `npm run typecheck`、`npm run package`、`node scripts/database-postgres-smoke.mjs --sql-tabs`。另用 `--sql` 回归跨连接草稿、只读事务拒绝写入、结果行数限制及切换连接时的查询清理。[明细运行时查看排行](assets/database-postgres/sql-tabs/ranking.png) · [取消明细查询](assets/database-postgres/sql-tabs/cancelled.png)
+
+## 导出当前 SQL 标签的查询结果为 CSV
+
+结果表上方的「导出这 N 行」保存当前标签已返回的列名和行，按屏幕上的列序和行序写入 UTF-8 CSV。默认文件名取自标签名称。修改草稿后仍可导出上一次的结果。文本字段用双引号包围，字段内的双引号写成两个双引号；字段内换行保留原样。SQL NULL 写成无引号的空字段，空字符串写成 `""`。
+
+macOS 打包版通过 SSH 连接 Docker PostgreSQL 17 的 inventory 库。「失败排行」返回 80 行后，将草稿替换为另一条 SQL，随后在「请求明细」启动 90 秒慢查询，再切回排行导出。脚本代选系统保存面板的目标路径，打包版实际写出「失败排行.csv」。
+
+| 核对项 | 实测结果 |
+| --- | --- |
+| 解析导出文件 | 用 Python 标准库 csv.reader 开启严格模式，按原始换行读取。3 个列名与 80 行共 240 个数据值逐格匹配，行序为 80 至 1，中文、英文逗号、双引号、LF 与 CRLF 均保留。 |
+| 执行次数与后台查询 | 远端 pg_stat_statements 显示导出前后排行均为 1 次，新草稿为 0 次，本机同名库的排行也是 0 次。远端 pg_stat_activity 中明细始终为活动状态，PID 前后均为 104。 |
+| 取消保存 | 取消后未生成文件，再次点击可正常保存。 |
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --csv-export`。[打包版导出截图](assets/database-postgres/csv-export/ranking.png)

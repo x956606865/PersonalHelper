@@ -72,6 +72,8 @@
 .db-sql-tools select {width:auto;height:30px}
 .db-sql-tools kbd {font:inherit;opacity:.8}
 .db-browser .db-sql-status {margin:12px 0 6px}
+.db-sql-result-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 6px}
+.db-sql-result-head .db-sql-status {margin:0}
 .db-sql .db-scroll {min-height:0}
 .db-sql-tools {flex-wrap:wrap}
 .db-saved-actions {display:flex;align-items:center;gap:4px;margin-right:auto}

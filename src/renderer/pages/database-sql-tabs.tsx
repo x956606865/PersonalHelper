@@ -87,7 +87,7 @@ export function SqlTabs(connection:EditorConnection){
       </div>)}
     </div><button className="db-query-add" aria-label="新建查询标签" title="新建查询标签" onClick={add}><Icon name="plus" size={16}/></button></div>
     {tabs.map(tab=><div role="tabpanel" id={'panel-'+tab.id} aria-labelledby={'tab-'+tab.id} hidden={active!==tab.id} key={tab.id}>
-      <SqlEditor {...connection} target={target} formId={'run-'+tab.id} sql={tab.sql} updateDraft={sql=>updateTab(tab.id,{sql})} onBusy={value=>markBusy(tab.id,value)}/>
+      <SqlEditor {...connection} target={target} formId={'run-'+tab.id} tabName={tab.name} sql={tab.sql} updateDraft={sql=>updateTab(tab.id,{sql})} onBusy={value=>markBusy(tab.id,value)}/>
     </div>)}
   </div>;
 }

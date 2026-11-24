@@ -5,7 +5,7 @@ import {mkdir,readdir,readFile} from 'node:fs/promises';
 import {isIP} from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {safeStorage} from 'electron';
+import {BrowserWindow,safeStorage} from 'electron';
 import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
@@ -15,6 +15,7 @@ import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
 import {DatabaseHistory} from './database-history';
 import {DatabaseSql} from './database-sql';
+import {exportResultCsv} from './database-csv';
 import {writeJsonFile} from './json-file';
 import {SshPasswords} from './ssh-password';
 import {SshConnection} from './terminal-ssh';
@@ -110,6 +111,7 @@ export class DatabaseHost {
   async request(owner:number,input:DbRequest):Promise<DbReply>{
     const req=dbRequest.parse(input);
     if(req.kind==='list')return this.list();
+    if(req.kind==='exportCsv')return {kind:'csvExport',saved:await exportResultCsv(BrowserWindow.fromId(owner)!,req)};
     if(req.kind==='save'||req.kind==='test'){
       const p=req.profile,old=await this.load(p.id);
       const retained=old && endpoint(old)===endpoint(p) ? old.secret : undefined;
