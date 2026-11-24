@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import {useToolInstaller} from './use-tool-installer';
 import type { AgentToolId, AgentToolStatus } from '../../contracts/terminal';
 import {environmentToolIds} from '../../contracts/terminal';
 import { Dialog } from '../components/ui';
@@ -32,10 +30,6 @@ export function AgentToolsDrawer({pane,host,cwd,environmentOpen,close}:{pane:str
   const [tools,setTools]=useState<AgentToolStatus[]>([]);
   const [checking,setChecking]=useState(true);
   const [error,setError]=useState('');
-  const [install,setInstall]=useState<{name:string;running:boolean}>();
-  const output=useRef<HTMLDivElement>(null);
-  const active=useRef<string>(undefined);
-  const disposeOutput=useRef<()=>void>(undefined);
   const mounted=useRef(false);
   async function refresh() {
     setChecking(true); setError('');
@@ -52,48 +46,15 @@ export function AgentToolsDrawer({pane,host,cwd,environmentOpen,close}:{pane:str
   useEffect(()=>{
     mounted.current=true;
     void refresh();
-    return ()=>{
-      mounted.current=false;
-      if (active.current) void client.close(active.current).catch(()=>{});
-      disposeOutput.current?.();
-    };
+    return ()=>{mounted.current=false;};
   },[pane]);
-
-  async function start(item:AgentToolStatus) {
-    if (!item.command || active.current) return;
-    const id=crypto.randomUUID();
-    active.current=id;
-    disposeOutput.current?.();
-    flushSync(()=>{setError('');setInstall({name:item.id,running:true});});
-    const term=new Terminal({fontSize:12,scrollback:300,cursorBlink:true,theme:{background:'#201f23',foreground:'#eeeaf0'}});
-    const fit=new FitAddon();
-    term.loadAddon(fit); term.open(output.current!); fit.fit(); term.textarea?.setAttribute('aria-label','工具安装终端'); term.focus(); output.current!.scrollIntoView({block:'nearest'});
-    const resize=new ResizeObserver(()=>fit.fit());
-    resize.observe(output.current!);
-    const input=term.onData(data=>{if(active.current===id) void client.write(id,data).catch(()=>{});});
-    const size=term.onResize(({cols,rows})=>{if(active.current===id) void client.resize(id,cols,rows).catch(()=>{});});
-    const off=client.onEvent(event=>{
-      if (event.id!==id) return;
-      if (event.type==='data') {term.write(event.data);return;}
-      active.current=undefined;
-      setInstall({name:item.id,running:false});
-      void refresh().then(result=>{
-        if (!mounted.current || !result) return;
-        if (event.code!==0) setError('安装已结束，退出码 '+event.code+'。');
-        else if (!result.find(tool=>tool.id===item.id)?.location) setError('安装程序已退出，当前环境仍未检测到 '+item.id+'。');
-      });
-    });
-    disposeOutput.current=()=>{off();size.dispose();input.dispose();resize.disconnect();term.dispose();};
-    try {
-      await client.installAgentTool(pane,id,item.id,item.command,term.cols,term.rows);
-      if (!mounted.current) await client.close(id).catch(()=>{});
-    } catch (err) {
-      if (!mounted.current) return;
-      active.current=undefined;
-      setInstall({name:item.id,running:false});setError(String(err));
-    }
-  }
-  const running=Boolean(install?.running);
+  const installer=useToolInstaller(pane,async (tool,code)=>{
+    const result=await refresh();
+    if(!mounted.current || !result)return;
+    if(code!==0)setError('安装已结束，退出码 '+code+'。');
+    else if(!result.find(item=>item.id===tool)?.location)setError('安装程序已退出，当前环境仍未检测到 '+tool+'。');
+  });
+  const {running}=installer;
   const recommended=tools.filter(tool=>!primary.has(tool.id) && tool.recommended);
   const more=tools.filter(tool=>!primary.has(tool.id) && !tool.recommended && !environmentToolIds.some(id=>id===tool.id));
   const row=(tool:AgentToolStatus)=><section className="agent-tool-row" key={tool.id} aria-label={tool.id}>
@@ -103,8 +64,8 @@ export function AgentToolsDrawer({pane,host,cwd,environmentOpen,close}:{pane:str
         {tool.location ? <div className="agent-tool-detail"><span>{displayVersion(tool)}</span><code>{tool.location}</code></div> : <>
           {!host && tool.id==='rg' && <small>Agent 搜索可使用工作台内置版本。</small>}
           {tool.command ? <div className="agent-tool-install"><code>{tool.command}</code>
-            <button className="btn btn-secondary btn-sm" disabled={running || checking} onClick={()=>void start(tool)}>
-              <Icon name="download" size={14}/>{running && install?.name===tool.id?'安装中':'安装'}</button></div> : <small>{tool.reason}</small>}
+            <button className="btn btn-secondary btn-sm" disabled={running || checking} onClick={()=>{setError('');void installer.start(tool.id,tool.command!);}}>
+              <Icon name="download" size={14}/>{running && installer.name===tool.id?'安装中':'安装'}</button></div> : <small>{tool.reason}</small>}
         </>}
       </section>;
   return <Dialog title="Agent 工具" closeLabel={running ? undefined : '关闭'} onClose={close}
@@ -119,10 +80,8 @@ export function AgentToolsDrawer({pane,host,cwd,environmentOpen,close}:{pane:str
       {tools.filter(tool=>primary.has(tool.id)).map(row)}
       {recommended.length>0 && <div className="agent-tool-group"><h3>项目推荐</h3>{recommended.map(row)}</div>}
       {more.length>0 && <details className="agent-tool-more"><summary>更多工具 <span>{more.length}</span></summary>{more.map(row)}</details>}
-      {error && <p className="agent-tool-error" role="alert">{error}</p>}
-      {install && <div className="agent-tool-console"><header><strong>{install.name} 安装终端</strong>
-        {running && <button className="btn btn-ghost btn-sm" onClick={()=>{if(active.current) void client.write(active.current,'\x03').catch(()=>{});}}>中断</button>}</header>
-        <div ref={output} className="agent-tool-pty"/></div>}
+      {(error || installer.error) && <p className="agent-tool-error" role="alert">{error || installer.error}</p>}
+      {installer.console}
     </div>
   </Dialog>;
 }

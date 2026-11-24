@@ -44,11 +44,13 @@ export interface TerminalClient {
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
+  nginxRequest(pane:string,request:import('./terminal-nginx').NginxRequest):Promise<import('./terminal-nginx').NginxView>;
+  nginxApplyInTerminal(pane:string,session:string,request:Extract<import('./terminal-nginx').NginxRequest,{kind:'apply'}>,cols:number,rows:number):Promise<void>;
   openDocker(pane:string,cwd?:string,context?:string):Promise<import('./terminal-docker').DockerTarget>;
   dockerRequest(pane:string,token:string,request:import('./terminal-docker').DockerRequest):Promise<import('./terminal-docker').DockerView|null>;
   dockerShell(pane:string,token:string,container:string,id:string,cols:number,rows:number,cwd:string|undefined):Promise<void>;
   agentTools(pane:string,cwd?:string):Promise<AgentToolStatus[]>;
-  installAgentTool(pane:string,session:string,tool:AgentToolId,expectedCommand:string,cols:number,rows:number):Promise<void>;
+  installAgentTool(pane:string,session:string,tool:AgentToolId|'nginx',expectedCommand:string,cols:number,rows:number):Promise<void>;
   approvalVisibility(ticket:string,tabTitle:string,viewing:boolean):Promise<void>;
   onApprovalReminder(listener:(event:ApprovalReminderEvent) => void):() => void;
   workingDirectory(id: string): Promise<string>;

@@ -28,7 +28,7 @@ import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
 import { installMacMenu, reloadWindow, requestWindowReload } from './mac-menu';
 import { confirmMacQuit } from './mac-quit-prompt';
-import { completionText, longCommandMs, terminalFontShortcut, type DiagnosticLocation, type TerminalCompletionNotice } from '../contracts/terminal';
+import { completionText, longCommandMs, terminalFontShortcut, type DiagnosticLocation, type TerminalClient, type TerminalCompletionNotice } from '../contracts/terminal';
 import { EnvHost } from './env-host';
 import { EnvAppliedStore } from './env-applied-store';
 import { ENV_APPLIED_CHANNEL, getEnvAppliedSchema } from '../contracts/env-applied';
@@ -158,6 +158,8 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   }
   ipcMain.handle('database:request',(event,...args:[import('../contracts/database').DbRequest])=>database.request(owner(event,args,1),args[0]));
   ipcMain.handle('terminal:pm2',(e,...args:[string,import('../contracts/terminal-pm2').Pm2Request])=>host.pm2(owner(e,args,2),args[0]).request(args[1]));
+  ipcMain.handle('terminal:nginx',(e,...args:Parameters<TerminalClient['nginxRequest']>)=>host.nginx(owner(e,args,2),args[0]).request(args[1]));
+  ipcMain.handle('terminal:nginx-apply',(e,...args:Parameters<TerminalClient['nginxApplyInTerminal']>)=>host.nginxApply(owner(e,args,5),...args));
   ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-shell',(e,...args:[string,string,string,string,number,number,string|undefined])=>host.dockerShell(owner(e,args,7),...args));
@@ -235,7 +237,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });
   ipcMain.handle('terminal:agent-tools',(e,...args:[string,string|undefined])=>host.agentTools(owner(e,args,2),...args));
-  ipcMain.handle('terminal:install-agent-tool',(e,...args:[string,string,import('../contracts/terminal').AgentToolId,string,number,number])=>
+  ipcMain.handle('terminal:install-agent-tool',(e,...args:Parameters<TerminalClient['installAgentTool']>)=>
     host.installAgentTool(owner(e,args,6),...args));
   ipcMain.handle('terminal:working-directory', (e, ...args: [string]) => {
     const directory = host.workingDirectory(owner(e, args, 1), args[0]);

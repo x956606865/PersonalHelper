@@ -1,0 +1,164 @@
+import {useEffect, useRef, useState} from 'react';
+import type {NginxRequest,NginxView} from '../../contracts/terminal-nginx';
+import {Icon} from '../components/icon';
+import {Dialog} from '../components/ui';
+import {api} from '../lib/bridge';
+import {useToolInstaller} from './use-tool-installer';
+import './terminal-nginx.css';
+
+type Status = Extract<NginxView, {kind:'status'}>;
+type Site = Extract<NginxView, {kind:'site'}>;
+type Preview = Extract<NginxView, {kind:'preview'}>;
+type Page = 'config' | 'probe' | 'access' | 'error';
+const actions: Record<Page,string> = {config:'配置', probe:'测试请求', access:'访问日志', error:'错误日志'};
+const blankSite = {domain:'', port:'80', upstream:''};
+
+function displayError(reason:unknown) {
+  return String(reason).replace(/^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Error: /,'');
+}
+
+function ConfigDiff({before,after}:Preview) {
+  const lines = (text:string) => text ? text.replace(/\n$/, '').split('\n') : [];
+  const oldLines = lines(before), newLines = lines(after);
+  let start=0, suffix=0;
+  while (start<oldLines.length && start<newLines.length && oldLines[start]===newLines[start]) start++;
+  while (suffix<oldLines.length-start && suffix<newLines.length-start && oldLines.at(-1-suffix)===newLines.at(-1-suffix)) suffix++;
+  const rows = (values:string[], mark:string) => values.map((line,index)=><div data-mark={mark} key={mark+index}><span aria-hidden="true">{mark}</span>{line}</div>);
+  return <div className="nginx-diff" aria-label="配置差异"><strong>配置差异</strong>{before===after ? <p>配置未改变</p> : <div className="nginx-diff-lines">
+    {rows(oldLines.slice(0,start),' ')}{rows(oldLines.slice(start,oldLines.length-suffix),'−')}
+    {rows(newLines.slice(start,newLines.length-suffix),'+')}{rows(suffix ? newLines.slice(-suffix) : [],' ')}
+  </div>}</div>;
+}
+
+export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:()=>void}) {
+  const [status,setStatus]=useState<Status>();
+  const [site,setSite]=useState<Site>();
+  const [draft,setDraft]=useState(blankSite);
+  const [preview,setPreview]=useState<Preview>();
+  const [page,setPage]=useState<Page>('config');
+  const [output,setOutput]=useState(''), [message,setMessage]=useState(''), [error,setError]=useState('');
+  const [busy,setBusy]=useState(false), lock=useRef(false), mounted=useRef(false);
+  const request=(input:NginxRequest)=>api.terminal!.nginxRequest(pane,input);
+
+  async function perform<T>(action:()=>Promise<T>) {
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setError('');setMessage('');
+    try {return await action();}
+    catch(reason){if(mounted.current)setError(displayError(reason));}
+    finally{lock.current=false;if(mounted.current)setBusy(false);}
+  }
+  function showSite(next?:Site) {
+    setSite(next);setDraft(next ? {domain:next.domain,port:String(next.port),upstream:next.upstream} : blankSite);
+    setPreview(undefined);setPage('config');setOutput('');setError('');setMessage('');
+  }
+  async function readSite(domain:string) {
+    const next=await request({kind:'site',domain});
+    if(mounted.current && next.kind==='site')showSite(next);
+  }
+  async function readStatus(initial=false) {
+    const next=await request({kind:'status'});
+    if(!mounted.current || next.kind!=='status')return;
+    setStatus(next);
+    if(initial && !next.managementIssue && next.sites.length)await readSite(next.sites[0]!);
+    else if(!next.installed || (site && !next.sites.includes(site.domain)))showSite();
+    return next;
+  }
+  useEffect(()=>{
+    mounted.current=true;void perform(()=>readStatus(true).then(()=>{}));
+    return ()=>{mounted.current=false;};
+  },[pane]);
+  async function applied(domain:string,feedback:string) {
+    await readStatus();await readSite(domain);
+    if(mounted.current)setMessage(feedback || '配置已应用');
+  }
+  const installer=useToolInstaller(pane,(tool,code)=>{void perform(async()=>{
+    if(tool==='nginx-apply'){
+      if(code!==0)throw new Error('应用配置失败，请查看上方终端诊断。');
+      await applied(draft.domain.trim(),'配置已应用');
+      return;
+    }
+    const next=await readStatus(true);
+    if(code!==0)throw new Error('安装程序退出，退出码 '+code+'。');
+    if(next && !next.installed)throw new Error('安装程序已结束，仍未检测到 Nginx。');
+  });});
+  const blocked=busy || installer.running;
+  const failure=useRef<HTMLPreElement>(null);
+  useEffect(()=>{
+    if(error || installer.error)failure.current?.scrollIntoView({block:'nearest'});
+  },[error,installer.error]);
+
+  function edit(key:keyof typeof draft,value:string) {
+    setDraft({...draft,[key]:value});setPreview(undefined);setMessage('');setError('');
+  }
+  async function save(mode:'preview'|'apply') {
+    if(installer.running)return;
+    const config={domain:draft.domain.trim(),port:Number(draft.port),upstream:draft.upstream.trim()};
+    if(mode==='preview'){
+      await perform(async()=>{
+        const result=await request({kind:'preview',...config});
+        if(mounted.current && result.kind==='preview')setPreview(result);
+      });
+      return;
+    }
+    if(!preview || preview.before===preview.after)return;
+    const applyRequest={kind:'apply' as const,...config,expected:preview.before};
+    const elevate=await perform(async()=>{
+      const result=await request(applyRequest);
+      if(!mounted.current)return;
+      if(result.kind==='sudoRequired')return true;
+      if(result.kind==='result')await applied(config.domain,result.output);
+    });
+    if(elevate && mounted.current)await installer.apply(applyRequest);
+  }
+  function openPage(value:Page) {
+    if(!site)return;
+    setPage(value);setError('');setMessage('');setOutput('');
+    if(value==='config')return;
+    void perform(async()=>{
+      const reply=await request(value==='probe' ? {kind:'probe',domain:site.domain,port:site.port} : {kind:'logs',domain:site.domain,channel:value});
+      if(mounted.current && reply.kind==='result')setOutput(reply.output || (value==='probe'?'响应正文为空':'暂无日志'));
+    });
+  }
+  const stateText=!status ? '检测中' : !status.installed ? '未安装' : status.running ? '运行中' : '未运行';
+  return <Dialog title="Nginx 管理" wide closeLabel={installer.running?undefined:'关闭'}
+    onClose={()=>{if(!busy)close();}} onDismiss={()=>{if(!blocked)close();}}
+    headerAction={installer.running && <button className="dialog-close btn btn-ghost btn-sm" onClick={close}>停止并关闭</button>}>
+    <div className="nginx-panel">
+      <div className="nginx-host"><Icon name="server" size={16}/><strong title={host}>{host}</strong>
+        {status?.version && <code>{status.version}</code>}
+        <span className="nginx-state" data-running={status?.running}><i/>{!status && error?'检测失败':stateText}</span>
+        <button className="btn btn-icon btn-ghost btn-sm" aria-label="刷新 Nginx 状态" title="刷新 Nginx 状态" disabled={blocked} onClick={()=>void perform(()=>readStatus().then(()=>{}))}><Icon name="refresh" size={14}/></button>
+      </div>
+      {status && !status.installed && <section className="nginx-install">
+        <h3>安装 Nginx</h3>{status.installCommand ? <><code>{status.installCommand}</code>
+          <button className="btn btn-primary" disabled={blocked} onClick={()=>void installer.start('nginx',status.installCommand!)}><Icon name="download" size={14}/>{installer.running?'正在安装…':'安装 Nginx'}</button></> : <p>当前主机未检测到可用的包管理器。</p>}
+      </section>}
+      {installer.console && <details className="nginx-console" open={installer.running || Boolean(installer.exitCode)}>
+        <summary>{installer.name==='nginx-apply'?'配置操作记录':'安装记录'}</summary>{installer.console}
+      </details>}
+      {status?.installed && <>
+        <div className="nginx-entry"><Icon name="file" size={14}/><span>配置入口</span><code>{status.config}</code></div>
+        {status.managementIssue ? <p className="notice" role="status">{status.managementIssue}</p> : <div className="nginx-work" data-sidebar={status.sites.length>0}>
+          {status.sites.length>0 && <nav className="nginx-sites" aria-label="托管站点"><header><h3>站点</h3>
+            <button className="btn btn-ghost btn-icon btn-sm" aria-label="新增站点" title="新增站点" disabled={blocked} onClick={()=>showSite()}><Icon name="plus" size={14}/></button></header>
+            {status.sites.map(domain=><button className="nginx-site" key={domain} disabled={blocked} aria-pressed={site?.domain===domain}
+              title={domain} onClick={()=>void perform(()=>readSite(domain))}>{domain}</button>)}
+          </nav>}
+          <section className="nginx-detail"><h3>{site?.domain || '新增反向代理'}</h3>
+            {site && <div className="nginx-tabs" role="group" aria-label="站点操作">{(Object.keys(actions) as Page[]).map(key=><button type="button" key={key} disabled={blocked} aria-pressed={page===key} onClick={()=>openPage(key)}>{actions[key]}</button>)}</div>}
+            {page==='config' ? <form className="nginx-form" onSubmit={event=>{event.preventDefault();void save('preview');}}>
+              <div className="nginx-address"><label>域名<input className="input" required value={draft.domain} disabled={blocked || !!site} placeholder="app.example.com" onChange={e=>edit('domain',e.target.value)}/></label>
+                <label>监听端口<input className="input" required type="number" min={1} max={65535} value={draft.port} disabled={blocked} onChange={e=>edit('port',e.target.value)}/></label></div>
+              <label>上游地址<input className="input" required type="url" placeholder="http://127.0.0.1:3000" value={draft.upstream} disabled={blocked} onChange={e=>edit('upstream',e.target.value)}/></label>
+              {preview && <ConfigDiff {...preview}/>}
+              <div className="nginx-form-actions"><button type="submit" className={'btn '+(preview?'btn-secondary':'btn-primary')} disabled={blocked || !draft.domain.trim() || !draft.upstream.trim()}>{preview?'重新预览':'预览配置'}</button>
+                {preview && <button type="button" className="btn btn-primary" disabled={blocked || preview.before===preview.after} onClick={()=>void save('apply')}>检查并应用</button>}</div>
+            </form> : <pre className="nginx-output" aria-label={page==='probe'?'测试结果':actions[page]+'内容'}>{busy?'正在读取…':output}</pre>}
+            {message && <div className="nginx-feedback" role="status"><Icon name="circleCheck" size={14}/><span>{message}</span></div>}
+          </section>
+        </div>}
+      </>}
+      {(error || installer.error) && <pre ref={failure} className="nginx-failure" role="alert">{error || displayError(installer.error)}</pre>}
+    </div>
+  </Dialog>;
+}

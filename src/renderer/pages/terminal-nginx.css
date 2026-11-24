@@ -1,0 +1,59 @@
+.dialog.wide:has(.nginx-panel) { max-width:740px; }
+.nginx-panel { display:grid; gap:14px; min-width:0; font-size:13px; }
+.nginx-panel h3 { margin:0; font-size:14px; line-height:1.5; font-weight:600; }
+.nginx-host, .nginx-entry, .nginx-feedback { display:flex; align-items:center; gap:8px; min-width:0; }
+.nginx-host { padding-bottom:10px; border-bottom:1px solid var(--border); }
+.nginx-host > strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nginx-host > svg, .nginx-entry > svg { flex-shrink:0; color:var(--muted-foreground); }
+.nginx-host > code, .nginx-entry > code { color:var(--muted-foreground); overflow-wrap:anywhere; font:12px/1.5 var(--font-mono); }
+.nginx-state { margin-left:auto; display:inline-flex; align-items:center; gap:6px; color:var(--muted-foreground); font-size:12px; white-space:nowrap; }
+.nginx-state i { width:7px; height:7px; border-radius:50%; background:var(--muted-foreground); }
+.nginx-state[data-running=true] i { background:var(--success); }
+.nginx-entry { align-items:baseline; gap:7px; color:var(--muted-foreground); font-size:12px; }
+.nginx-entry svg { align-self:center; }
+.nginx-entry span { flex-shrink:0; }
+.nginx-install { display:grid; justify-items:start; gap:12px; }
+.nginx-install > code { color:var(--muted-foreground); overflow-wrap:anywhere; font-family:var(--font-mono); }
+.nginx-install p { color:var(--muted-foreground); }
+.nginx-console summary { cursor:pointer; color:var(--muted-foreground); font-size:12px; }
+.nginx-console .agent-tool-console header { margin:8px 0; }
+.nginx-work { display:grid; min-width:0; }
+.nginx-work[data-sidebar=true] { grid-template-columns:minmax(118px, 26%) minmax(0,1fr); gap:20px; }
+.nginx-sites { padding-right:12px; border-right:1px solid var(--border); min-width:0; max-height:380px; overflow:auto; }
+.nginx-sites header { display:flex; align-items:center; justify-content:space-between; margin-bottom:5px; }
+.nginx-sites h3 { color:var(--muted-foreground); font-weight:500; font-size:12px; }
+.nginx-site { width:100%; border:0; border-radius:6px; padding:7px 9px; color:var(--foreground); background:transparent; font:inherit; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+.nginx-site:hover { background:var(--muted); }
+.nginx-site[aria-pressed=true] { background:var(--accent); color:var(--accent-foreground); font-weight:600; }
+.nginx-detail { display:grid; align-content:start; gap:12px; min-width:0; }
+.nginx-detail > h3 { overflow-wrap:anywhere; }
+.nginx-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; border-bottom:1px solid var(--border); }
+.nginx-tabs button { padding:5px 7px 7px; margin-bottom:-1px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--muted-foreground); font:inherit; font-size:12px; cursor:pointer; }
+.nginx-tabs button:hover { color:var(--foreground); }
+.nginx-tabs [aria-pressed=true] { border-color:var(--primary); color:var(--foreground); font-weight:600; }
+.nginx-form { display:grid; gap:12px; min-width:0; }
+.nginx-form label { display:grid; gap:5px; font-weight:500; font-size:12px; min-width:0; }
+.nginx-form input { width:100%; min-width:0; font:13px/1.45 var(--font-mono); }
+.nginx-form input:disabled { color:var(--muted-foreground); }
+.nginx-address { display:grid; grid-template-columns:minmax(0,1fr) 98px; gap:12px; }
+.nginx-form-actions { display:flex; justify-content:flex-end; gap:7px; }
+.nginx-diff { min-width:0; overflow:hidden; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.nginx-diff strong { display:block; padding:7px 10px; font-size:12px; font-weight:600; border-bottom:1px solid var(--hairline); }
+.nginx-diff p { padding:9px 10px; color:var(--muted-foreground); }
+.nginx-diff-lines, .nginx-output, .nginx-failure { user-select:text; font:12px/1.65 var(--font-mono); }
+.nginx-diff-lines { overflow:auto; max-height:210px; }
+.nginx-diff-lines div { display:flex; min-width:max-content; white-space:pre; padding-right:10px; }
+.nginx-diff-lines div > span { width:25px; flex-shrink:0; text-align:center; user-select:none; }
+.nginx-diff-lines [data-mark='+'] { background:color-mix(in srgb,var(--success) 12%,transparent); }
+.nginx-diff-lines [data-mark='−'] { background:color-mix(in srgb,var(--destructive) 10%,transparent); }
+.nginx-output, .nginx-failure { margin:0; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; padding:10px 12px; border-radius:var(--radius-sm); }
+.nginx-output { background:var(--muted); max-height:290px; }
+.nginx-failure { color:var(--destructive); background:color-mix(in srgb,var(--destructive) 7%,transparent); max-height:200px; }
+.nginx-feedback { align-items:flex-start; padding:5px 0; font-size:12px; }
+.nginx-feedback svg { flex-shrink:0; margin-top:2px; color:var(--success); }
+.nginx-feedback span { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:580px) {
+  .nginx-work[data-sidebar=true] { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .nginx-sites { max-height:100px; border-right:0; padding:0 0 8px; border-bottom:1px solid var(--border); }
+  .nginx-address { grid-template-columns:minmax(0,1fr) 76px; gap:8px; }
+}

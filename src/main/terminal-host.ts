@@ -3,6 +3,8 @@ import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
+import {PaneNginx} from './terminal-nginx';
+import type {NginxRequest} from '../contracts/terminal-nginx';
 import {parseSoftware,softwareProbe,softwarePath} from './terminal-software';
 import {promisify} from 'node:util';
 import {execFile} from 'node:child_process';
@@ -248,6 +250,19 @@ export class TerminalHost {
     const source=this.owned(owner,pane);
     return source.pm2 ??= new PanePm2(source.agentTarget);
   }
+  nginx(owner:number,pane:string) {
+    const source=this.owned(owner,pane);
+    if(source.containerShell)throw new Error('请选择本机或 SSH 窗格。');
+    return new PaneNginx(source.remote);
+  }
+  async nginxApply(owner:number,pane:string,id:string,request:Extract<NginxRequest,{kind:'apply'}>,cols:number,rows:number) {
+    const source=this.owned(owner,pane);
+    const cmd=await this.nginx(owner,pane).elevatedApply(request);
+    if(this.owned(owner,pane)!==source)throw new Error('原终端会话已结束。');
+    this.validateNew(id,cols,rows);
+    const pty=require('node-pty') as typeof import('node-pty');
+    this.track(owner,id,pty.spawn(cmd.file,cmd.args,{cols,rows,env:cmd.env,cwd:homedir(),name:'xterm-256color'}));
+  }
   async agentTools(owner:number,pane:string,cwd?:string) {
     const session=this.owned(owner,pane);
     const [tools,software]=await Promise.all([
@@ -258,9 +273,15 @@ export class TerminalHost {
     return [...tools,...parseSoftware(software)];
   }
 
-  async installAgentTool(owner:number,pane:string,id:string,tool:AgentToolId,expected:string,cols:number,rows:number) {
+  async installAgentTool(owner:number,pane:string,id:string,tool:AgentToolId|'nginx',expected:string,cols:number,rows:number) {
     const source=this.owned(owner,pane);
-    const item=(await this.agentTools(owner,pane)).find(item=>item.id===tool);
+    let item:{command?:string;release?:string}|undefined;
+    if(tool==='nginx'){
+      const status=await this.nginx(owner,pane).request({kind:'status'});
+      if(status.kind==='status' && !status.installed)item={command:status.installCommand};
+    }else{
+      item=(await this.agentTools(owner,pane)).find(item=>item.id===tool);
+    }
     if (!item?.command || item.command!==expected) throw new Error('工具状态已变化，请重新检测。');
     const env=source.remote && !item.release ? process.env : await localToolEnvironment();
     if (this.owned(owner,pane)!==source) throw new Error('原终端会话已结束。');

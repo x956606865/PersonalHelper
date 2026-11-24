@@ -5,6 +5,7 @@ import { TerminalDocker } from './terminal-docker';
 import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPm2} from './terminal-pm2';
+import {TerminalNginx} from './terminal-nginx';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
 import {SshHostsDialog} from './terminal-ssh-hosts';
@@ -125,6 +126,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
   const [pm2Open,setPm2Open]=useState(false);
+  const [nginxPane,setNginxPane]=useState<{id:string;host:string}>();
   const [performanceOpen,setPerformanceOpen]=useState(false);
   const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -166,7 +168,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const backgroundPane = container && focusedPane.state === 'running' && focusedPane.remoteDirectory && !focusedPane.approvalTicket
     ? focusedPane.id : directorySource;
   const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !preferencesOpen && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -451,6 +453,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
     {id:'pm2',name:'PM2 进程',icon:'activity',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
+    {id:'nginx',name:'Nginx 管理',icon:'server',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
     {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
   );
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
@@ -535,6 +538,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
+    {nginxPane && <TerminalNginx key={nginxPane.id} pane={nginxPane.id} host={nginxPane.host} close={()=>setNginxPane(undefined)}/>}
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}
       pane={focusedPane.id} cwd={focusedPane.remoteDirectory} home={focusedPane.pm2Home} host={backgroundHost || '本机 Mac'} close={()=>setPm2Open(false)}
       install={directorySource ? ()=>setToolsPane({id:focusedPane.id,environmentOpen:true,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)}) : undefined}/>}
