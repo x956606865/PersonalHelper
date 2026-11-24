@@ -1,6 +1,8 @@
 import {useMemo,useRef,useState,type ReactNode} from 'react';
-import {insideFolder,type HttpFolder,type SavedRequest} from '../../contracts/http-client';
+import {folderHeaderList,insideFolder,type HttpFolder,type SavedRequest} from '../../contracts/http-client';
 import {httpAuth,folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
+import {pairsEditor} from './http-pairs';
+import {pairRows,type PairRow} from './http-pair-rows';
 import {AuthFields} from './http-auth';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
@@ -37,7 +39,7 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
-type Operation={kind:'create'}|{kind:'move';entry:SavedRequest}|{kind:'rename'|'moveFolder'|'auth';folder:HttpFolder};
+type Operation={kind:'create'}|{kind:'move';entry:SavedRequest}|{kind:'rename'|'moveFolder'|'auth'|'headers';folder:HttpFolder};
 
 function LibraryMenu({id,label,title,children}:{id:string;label:string;title:string;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
@@ -73,6 +75,8 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   }
   const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(new Set<string>());
   const [deletion,setDeletion]=useState<SavedRequest>();
+  const [headerRows,setHeaderRows]=useState<PairRow[]>([]);
+  const headers=headerRows.map(row=>row.pair);
   const [auth,setAuth]=useState<HttpAuth>();
   const [operation,setOperation]=useState<Operation>(),[destination,setDestination]=useState(''),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -88,6 +92,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   const needle=query.trim().toLocaleLowerCase();
   const matches=needle?entries.filter(e=>e.name.toLocaleLowerCase().includes(needle)||e.request.url.toLocaleLowerCase().includes(needle)):[];
   function begin(action:Operation,folderId=''){
+    if(action.kind==='headers')setHeaderRows(pairRows(action.folder.headers?.length?action.folder.headers:[['','']]));
     if(action.kind==='auth')setAuth(action.folder.auth);
     setOperation(action);setName(action.kind==='rename'?action.folder.name:'');setDestination(folderId);setError('');
   }
@@ -97,6 +102,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
     try{
       switch(operation.kind){
         case 'create':folderChanged(await api.http!.createFolder(destination||null,name));break;
+        case 'headers':folderChanged(await api.http!.updateFolder(operation.folder.id,{headers}));break;
         case 'auth':folderChanged(await api.http!.updateFolder(operation.folder.id,{auth:auth??null}));break;
         case 'rename':folderChanged(await api.http!.updateFolder(operation.folder.id,{name}));break;
         case 'moveFolder':folderChanged(await api.http!.updateFolder(operation.folder.id,{parentId:destination||null}));break;
@@ -144,6 +150,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
           <LibraryMenu id={'folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
             <button role="menuitem" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
             <button role="menuitem" onClick={()=>begin({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
+            <button role="menuitem" onClick={()=>begin({kind:'headers',folder})}><Icon name="listChecks" size={14}/>公共请求头</button>
             <button role="menuitem" onClick={()=>begin({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
             <button role="menuitem" onClick={()=>begin({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
             <button role="menuitem" onClick={()=>void exportFolder(folder)}><Icon name="download" size={14}/>导出 Postman Collection v2.1…</button>
@@ -154,8 +161,8 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
     </ul>;
   }
   const editingName=operation?.kind==='create' || operation?.kind==='rename';
-  const actionLabel=operation?.kind==='create'?'创建':operation?.kind==='rename' || operation?.kind==='auth'?'保存':'移动';
-  const title=operation?.kind==='auth'?'文件夹鉴权 · '+paths.get(operation.folder.id):operation?.kind==='create'?'新建文件夹':operation?.kind==='rename'?'重命名文件夹':
+  const actionLabel=operation?.kind==='create'?'创建':operation?.kind==='rename' || operation?.kind==='auth' || operation?.kind==='headers'?'保存':'移动';
+  const title=operation?.kind==='headers'?'公共请求头 · '+paths.get(operation.folder.id):operation?.kind==='auth'?'文件夹鉴权 · '+paths.get(operation.folder.id):operation?.kind==='create'?'新建文件夹':operation?.kind==='rename'?'重命名文件夹':
     operation?'移动「'+(operation.kind==='move'?operation.entry.name:operation.folder.name)+'」':'';
   const destinations=operation?.kind==='moveFolder'
     ?new Map([...paths].filter(([id])=>!insideFolder(id,operation.folder.id,index.parents))):paths;
@@ -175,13 +182,17 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
       <p>{deletion.kind!=='websocket' && '历史记录会保留。'}已打开的标签会转为独立草稿。</p>
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
-    {operation && <Dialog title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
+    {operation && <Dialog wide={operation.kind==='headers'} title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
       footer={<><button className="btn btn-secondary" disabled={busy} onClick={()=>setOperation(undefined)}>取消</button>
-      <button className="btn btn-primary" disabled={busy || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
+      <button className="btn btn-primary" disabled={busy || (operation.kind==='headers' && !folderHeaderList.safeParse(headers).success) || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
       <div className="http-folder-fields">
         {editingName && <label className="http-label">文件夹名称<input className="input" autoFocus onFocus={e=>{if(operation.kind==='rename')e.target.select();}} maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>}
         {operation.kind==='auth' && <AuthFields auth={auth} change={setAuth} variables={variables} inherit="继承上级文件夹" source={folderAuthSource(folderAuthChain(operation.folder.parentId,index.byId)[0],paths)}/>}
-        {operation.kind!=='rename' && operation.kind!=='auth' && <FolderSelect paths={destinations} value={destination} onChange={setDestination} label={operation.kind==='create'?'上级文件夹':'目标文件夹'}/>}
+        {operation.kind==='headers' && <>
+          {pairsEditor(headerRows,setHeaderRows,'公共请求头')}
+          {headers.some(([key])=>key) && !folderHeaderList.safeParse(headers).success && <p className="http-missing">请检查请求头名称、值及重复项。</p>}
+        </>}
+        {operation.kind!=='rename' && operation.kind!=='auth' && operation.kind!=='headers' && <FolderSelect paths={destinations} value={destination} onChange={setDestination} label={operation.kind==='create'?'上级文件夹':'目标文件夹'}/>}
       </div>{error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
   </aside>;

@@ -276,3 +276,13 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-examples select {max-width:240px}
 .http-example-response {display:grid;gap:12px;min-width:0}
 .http-example-response pre {margin:0;padding:12px;max-height:50vh;overflow:auto;background:var(--muted);border-radius:8px}
+
+.http-header-editor {display:grid;gap:8px}
+.http-inherited-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;gap:12px;align-items:center;padding:9px 12px;border:1px solid var(--border);border-radius:8px}
+.http-header-origin,.http-header-value {display:grid;gap:3px;min-width:0}
+.http-header-origin strong,.http-header-value code,.http-header-source code {font:13px/1.5 var(--font-mono);overflow-wrap:anywhere}
+.http-header-origin small,.http-header-source span,.http-header-actions {display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
+.http-header-value small:empty {display:none}
+.http-header-origin small,.http-header-value small,.http-header-source {overflow-wrap:anywhere;color:var(--muted-foreground);font-size:12px}
+.http-header-source {grid-column:2/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.http-header-source span {flex-wrap:wrap}

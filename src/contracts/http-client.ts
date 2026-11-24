@@ -51,9 +51,11 @@ export const requestExample=z.object({
   response:z.object({status:z.number().int().optional(),statusText:z.string().optional(),headers:z.array(z.tuple([z.string(),z.string()])),body:z.string()}).optional(),
 });
 export type RequestExample=z.infer<typeof requestExample>;
-export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth}
+export const folderHeaderList=fields.shape.headers.refine(rows=>new Set(rows.map(([key])=>key.toLowerCase())).size===rows.length,'公共请求头名称不能重复。');
+export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth;headers?:HttpRequest['headers']}
 export const folderChange=z.union([
   z.object({auth:httpAuth.nullable()}).strict(),
+  z.object({headers:folderHeaderList}).strict(),
   z.object({name:z.string().trim().min(1).max(120)}).strict(),
   z.object({parentId:z.uuid().nullable()}).strict(),
 ]);

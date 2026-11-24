@@ -13,9 +13,12 @@ export class HttpFolders {
       CREATE UNIQUE INDEX IF NOT EXISTS folder_siblings ON folders(ifnull(parentId,''),name)`);
     if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='auth'").get())
       this.db.exec('ALTER TABLE folders ADD COLUMN auth TEXT');
+    if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='headers'").get())
+      this.db.exec('ALTER TABLE folders ADD COLUMN headers TEXT');
   }
   list():HttpFolder[]{
-    return this.db.prepare<[],Omit<HttpFolder,'auth'> & {auth:string|null}>('SELECT id,name,parentId,auth FROM folders').all().map(({auth,...folder})=>auth?{...folder,auth:JSON.parse(auth)}:folder);
+    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'> & {auth:string|null;headers:string|null}>('SELECT id,name,parentId,auth,headers FROM folders').all()
+      .map(({auth,headers,...folder})=>({...folder,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
   }
   destination(input:unknown){
     if(input==null)return undefined;
@@ -32,6 +35,10 @@ export class HttpFolders {
     const folders=this.list();
     const folder=folders.find(row=>row.id===id);
     if(!folder)throw new Error('找不到这个文件夹。');
+    if('headers' in change){
+      this.db.prepare('UPDATE folders SET headers=? WHERE id=?').run(JSON.stringify(change.headers),id);
+      return {...folder,headers:change.headers};
+    }
     if('auth' in change){
       this.db.prepare('UPDATE folders SET auth=? WHERE id=?').run(change.auth?JSON.stringify(change.auth):null,id);
       return {...folder,auth:change.auth??undefined};

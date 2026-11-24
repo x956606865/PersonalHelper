@@ -6,7 +6,7 @@ import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
-import {encodeHttpPairs,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
+import {encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
@@ -29,7 +29,9 @@ import {Dialog,Notice,useToast} from '../components/ui';
 import {api} from '../lib/bridge';
 import './http.css';
 
-import {BulkPaste} from './http-bulk-paste';
+import {pairsEditor} from './http-pairs';
+import {folderHeaders,withFolderHeaders} from '../../contracts/http-folder-headers';
+import {InheritedHeaders} from './http-inherited-headers';
 import {JsonRequestBody} from './http-json-request';
 import {MultipartEditor,type DraftPart} from './http-multipart';
 import {multipartType} from '../../contracts/http-multipart';
@@ -52,26 +54,6 @@ function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:stri
   return {id,number,envId,draft,paused,tab:draft.binary || draft.multipart || draft.body?'请求体':'查询参数',responseTab:'正文'};
 }
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
-function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:string,toggles=false){
-  function edit(index:number,pair:[string,string]){
-    update(rows.map((row,n)=>n===index?{pair,enabled:row.enabled}:row));
-  }
-  return <div className="http-pairs" data-toggles={toggles}>
-    {rows.map(({pair:[key,value],enabled},i)=><div key={i} data-enabled={enabled}>
-      {toggles && <input className="http-pair-check" type="checkbox" aria-label={'启用'+label+' '+(i+1)}
-        checked={enabled} onChange={e=>update(rows.map((row,n)=>n===i?{...row,enabled:e.target.checked}:row))}/>}
-      <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
-        onChange={e=>edit(i,[e.target.value,value])}/>
-      <input className="input" type={(sensitiveKey(key) || /^(authorization|proxy-authorization|cookie)$/i.test(key)) && !/^(?:(?:Bearer|Basic) )?\{\{\s*\w+\s*\}\}$/i.test(value)?'password':'text'} aria-label={label+'值 '+(i+1)} placeholder="值" value={value}
-        onChange={e=>edit(i,[key,e.target.value])}/>
-      <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(rows.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
-    </div>)}
-    <footer className="http-pair-actions"><button className="btn btn-secondary btn-sm" onClick={()=>update([...rows,{pair:['',''],enabled:true}])}><Icon name="plus" size={14}/>添加{label}</button>
-      {toggles && <BulkPaste key={label} kind={label==='参数'?'查询参数':'请求头'} append={more=>update([...rows,...more])}/>}
-    </footer>
-  </div>;
-}
-
 function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>void;item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
   const response=result && 'status' in result?result:undefined;
@@ -181,8 +163,16 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
   const [libraryReady,setLibraryReady]=useState(false);
   const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
-  const withAuth=applyAuth(draft,policy,ancestorPolicies);
+  const defaults=folderHeaders(selectedHttp?.folderId,folderIndex.byId);
+  const effectiveDraft=withFolderHeaders(draft,paused.headers,defaults);
+  const withAuth=applyAuth(effectiveDraft,policy,ancestorPolicies);
   const resolved=resolveHttpDraft(withAuth,environment);
+  function headerPreview([key,value]:[string,string]){
+    if(resolved.missing.length || !hasVariables(value))return;
+    if(!withAuth.headers.some(([name,template])=>name===key && template===value))return;
+    const actual=resolved.request.headers.find(([name])=>name===key);
+    if(actual)return maskHttpText(actual[1],resolved.secrets);
+  }
   const refills=historyRefills(withAuth);
   const variableNames=(environment?.variables??[]).filter(v=>v.enabled!==false).map(v=>v.key);
   function rememberEnvironment(env:HttpEnvironment){
@@ -191,7 +181,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function selectEnvironment(envId:string){
     update({envId});localStorage.setItem('reipanel.http.environment',envId);
   }
-  const typeHeader=draft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1]??'';
+  const typeHeader=effectiveDraft.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1]??'';
   const rawType=typeHeader.split(';')[0]?.trim().toLowerCase()??'';
   const contentType=draft.binary?binaryFormat:draft.multipart?multipartType:rawType===multipartType?'raw-multipart':rawType;
   const parts=allowsHttpBody(draft.method)?draft.multipart:undefined;
@@ -214,12 +204,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function changeType(type:string){
     const rows=pairRows(draft.headers,paused.headers).filter(row=>row.pair[0].toLowerCase()!=='content-type');
     if(type && type!==multipartType && type!==binaryFormat)rows.push({pair:['Content-Type',type],enabled:true});
+    else if(defaults.some(({pair})=>pair[0].toLowerCase()==='content-type'))rows.push({pair:['Content-Type',''],enabled:false});
     updateHeaders(rows,{...draft,binary:type===binaryFormat?{}:undefined,multipart:type===multipartType?[]:undefined,
       body:type===multipartType || type===binaryFormat?'':draft.body});
   }
   function setBinaryType(value:string){
     const rows=pairRows(draft.headers,paused.headers).filter(row=>row.pair[0].toLowerCase()!=='content-type');
-    if(value)rows.push({pair:['Content-Type',value],enabled:true});
+    if(value || defaults.some(({pair})=>pair[0].toLowerCase()==='content-type'))rows.push({pair:['Content-Type',value],enabled:!!value});
     updateHeaders(rows);
   }
   const [loadError,setLoadError]=useState('');
@@ -313,7 +304,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEntries(rows=>rows.filter(row=>row.id!==entry.id));
     const newId=crypto.randomUUID();
     const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth;
-    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.auth??inherited}:t));
+    const defaults=folderHeaders(entry.folderId,folderIndex.byId);
+    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.auth??inherited,draft:t.ws?t.draft:withFolderHeaders(t.draft,t.paused.headers,defaults)}:t));
     setActiveId(current=>current===entry.id?newId:current);
     toast('success','请求已删除');
   }
@@ -393,7 +385,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   async function copyCurl(){
     try{
       const files=uploadFiles();
-      const variables=await client.copyCurl(applyAuth(checked(),policy,ancestorPolicies),environment,files);
+      const variables=await client.copyCurl(applyAuth(withFolderHeaders(checked(),paused.headers,defaults),policy,ancestorPolicies),environment,files);
       toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
     }catch(e){toast('error',errorText(e));}
   }
@@ -448,7 +440,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
     const keys=credentialVariableNames([...folders,...entries,...tabs,...sources].map(item=>item.auth));
     // A request may bind a credential directly in a header or a query parameter.
-    for(const request of [...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources]){
+    for(const request of [...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
       const {query}=queryParts(request.url);
       for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
         if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
@@ -582,7 +574,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>)}
           {tab==='鉴权' && <>{authFields}
             {!validAuth && <p className="http-missing">请填写有效的环境变量名和请求头名称。</p>}</>}
-          {tab==='请求头' && pairsEditor(pairRows(draft.headers,paused.headers),updateHeaders,'请求头',true)}
+          {tab==='请求头' && <InheritedHeaders preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>
         </div>

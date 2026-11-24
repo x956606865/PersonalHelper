@@ -117,7 +117,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       }
     }
   }catch{/* The URL may still be under edit. */}
-  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase())]);
+  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase() || sensitiveKey(key) || /^(?:(?:proxy-)?authorization|cookie)$/i.test(key))]);
   let authError='';
   if(basicAuth){
     const user=variables.get(basicAuth.usernameVariable),password=variables.get(basicAuth.passwordVariable);
