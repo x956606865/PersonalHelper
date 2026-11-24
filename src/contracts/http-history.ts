@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 export const sendContext=z.object({
+  download:z.boolean().optional(),
   sendId:z.uuid(),requestId:z.uuid(),name:z.string().max(120),
   environment:z.object({id:z.uuid(),name:z.string().max(120)}).optional(),
   secrets:z.array(z.string().max(32768)).max(128),

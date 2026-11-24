@@ -56,7 +56,9 @@ function ResponseCard({item,select,saveField}:{item:RequestTab;select:(name:Requ
   return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
         {response && <div className="http-summary"><strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong><span>{response.elapsed} ms</span></div>}</header>
         {error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<><div className="http-tabs">{(['正文','响应头'] as const).map(name=><button key={name} aria-pressed={responseTab===name} onClick={()=>select(name)}>{name}</button>)}</div>
-          {responseTab==='正文'?<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>:
+          {responseTab==='正文'?(response.download?<div className="http-download-result" role="status">
+            <Icon name="download" size={16}/><strong>已保存 {response.download.name}</strong><span>{response.download.bytes.toLocaleString()} 字节</span>
+          </div>:<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>):
             <table className="http-header-table" aria-label="响应头"><tbody>{response.headers.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}</tbody></table>}</>:
           <p className="http-muted" role="status">{transfer?{sending:'正在发送请求…',receiving:'正在接收响应…',canceling:'正在取消…'}[transfer.phase]:'发送请求后在这里查看响应。'}</p>}
       </section>;
@@ -172,17 +174,18 @@ export function HttpPage({visible}:{visible:boolean}){
       toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
     }catch(e){toast('error',errorText(e));}
   }
-  async function send(){
+  async function send(download=false){
     const sendId=crypto.randomUUID();
     update({transfer:{id:sendId,phase:'sending'},error:undefined,result:undefined});
     try{
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
       const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
-      const reply=await client.send(resolved.request,{sendId,requestId:id,name:selected?.name??'',
+      const reply=await client.send(resolved.request,{sendId,download,requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
+      if(reply===null){update({result,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
       if('canceled' in reply){update({result:reply});return;}
-      update({responseTab:!reply.body?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)}});
+      update({responseTab:!reply.body && !reply.download?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)}});
     }
     catch(e){update({error:maskHttpText(errorText(e),resolved.secrets)});}finally{update({transfer:undefined});}
   }
@@ -196,6 +199,7 @@ export function HttpPage({visible}:{visible:boolean}){
     }
   }
 
+  const sendDisabled=saving || !resolved.target || !!resolved.missing.length || incompleteForm;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onFocusCapture={e=>{lastFocus.current=e.target;}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
@@ -245,7 +249,8 @@ export function HttpPage({visible}:{visible:boolean}){
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
           <input disabled={busy} aria-label="请求 URL" type="url" className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" value={draft.url} onChange={e=>setDraft({...draft,url:e.target.value})}/>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':'取消请求'}</button>:
-          <button className="btn btn-primary" disabled={saving || !resolved.target || !!resolved.missing.length || incompleteForm} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>}</div>
+          <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
+            <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体'] as const).map(name=><button key={name} aria-pressed={tab===name}

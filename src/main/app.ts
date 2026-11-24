@@ -1,6 +1,6 @@
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
-import {cookieKey,httpTemplate} from '../contracts/http-client';
+import {cookieKey,httpRequest,httpTemplate} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {httpUploads,listRequests,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
@@ -548,7 +548,9 @@ if (!app.requestSingleInstanceLock()) {
     const navigation = await openNavigationSettings(userData);
     const requestDirectory=path.join(userData,'http-requests');
     function httpSender(event:IpcMainInvokeEvent,args:unknown[],arity:number){
-      if(!mainWindows().includes(verifySender(event,args,arity)))throw new Error('接口请求仅可在主窗口使用。');
+      const window=verifySender(event,args,arity);
+      if(!mainWindows().includes(window))throw new Error('接口请求仅可在主窗口使用。');
+      return window;
     }
     const environmentDirectory=path.join(userData,'http-environments');
     ipcMain.handle('http:environments',(event,...args)=>{httpSender(event,args,0);return listEnvironments(environmentDirectory);});
@@ -581,7 +583,7 @@ if (!app.requestSingleInstanceLock()) {
       if(typeof args[0]==='string')httpTransfers.get(event.sender.id+':'+args[0])?.abort();
     });
     ipcMain.handle('http:send',async(event,...args)=>{
-      httpSender(event,args,3);
+      const window=httpSender(event,args,3);
       const context=sendContext.parse(args[1]);
       const sender=event.sender,key=sender.id+':'+context.sendId;
       if(httpTransfers.has(key))throw new Error('请求已在发送。');
@@ -590,9 +592,22 @@ if (!app.requestSingleInstanceLock()) {
       httpTransfers.set(key,controller);
       sender.once('destroyed',cancel);
       try{
+        let destination:string|undefined;
+        if(context.download){
+          const request=httpRequest.parse(args[0]);
+          const segment=new URL(request.url).pathname.split('/').pop()??'';
+          let name=segment;
+          try{name=decodeURIComponent(segment);}catch{/* Keep literal percent escapes. */}
+          const picked=await dialog.showSaveDialog(window,{
+            title:'发送并下载',buttonLabel:'保存并发送',defaultPath:name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'').trim() || '响应文件',
+            properties:['showOverwriteConfirmation','createDirectory'],
+          });
+          if(picked.canceled || !picked.filePath || controller.signal.aborted)return null;
+          destination=picked.filePath;
+        }
         return await sendRequest(args[0],context,httpHistory,cookies,args[2],controller.signal,()=>{
           if(!sender.isDestroyed())sender.send('http:receiving',context.sendId);
-        });
+        },destination);
       }finally{
         sender.off('destroyed',cancel);
         httpTransfers.delete(key);

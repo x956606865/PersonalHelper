@@ -1,6 +1,8 @@
-import {mkdir,readdir,readFile,stat} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {pipeline} from 'node:stream/promises';
+import {mkdir,open,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
-import {basename,isAbsolute,join} from 'node:path';
+import {basename,dirname,isAbsolute,join} from 'node:path';
 import {allowsHttpBody} from '../contracts/http-method';
 import {httpRequest,savedRequest,type HttpRequest,type HttpResponse,type HttpSendResult} from '../contracts/http-client';
 import {z} from 'zod';
@@ -52,7 +54,22 @@ async function prepareUpload(request:HttpRequest,input:unknown){
   return form;
 }
 
-async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,onReceiving:()=>void,onHeaders:(headers:Headers)=>void):Promise<HttpResponse>{
+async function writeResponseFile(response:Response,destination:string,signal:AbortSignal){
+  const temp=join(dirname(destination),'.reipanel-'+randomUUID()+'.tmp');
+  const file=await open(temp,'wx',0o600);
+  try{
+    const output=file.createWriteStream();
+    await pipeline(response.body??[],output,{signal});
+    signal.throwIfAborted();
+    await rename(temp,destination);
+    return {name:basename(destination),bytes:output.bytesWritten};
+  }finally{
+    await file.close();
+    await rm(temp,{force:true});
+  }
+}
+
+async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:AbortSignal,onReceiving:()=>void,onHeaders:(headers:Headers)=>void,destination?:string):Promise<HttpResponse>{
   const started=performance.now();
   const response=await fetch(request.url,{
     method:request.method,headers:request.headers.filter(([key])=>key.toLowerCase()!=='content-length' && !(form && key.toLowerCase()==='content-type')),
@@ -60,6 +77,16 @@ async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:
     redirect:'manual',signal,
   });
   onHeaders(response.headers);
+  const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText};
+  if(destination){
+    onReceiving();
+    try{
+      const download=await writeResponseFile(response,destination,signal);
+      return {...summary,download,body:'',truncated:false,elapsed:Math.round(performance.now()-started)};
+    }finally{
+      if(response.body && !response.body.locked)await response.body.cancel().catch(()=>{});
+    }
+  }
   const reader=response.body?.getReader();
   const limit=2*1024*1024;
   const decoder=new TextDecoder();
@@ -75,7 +102,7 @@ async function fetchResponse(request:HttpRequest,form:FormData|undefined,signal:
     if(bytes>limit){truncated=true;await reader.cancel();break;}
   }
   parts.push(decoder.decode());
-  return {headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
+  return {...summary,elapsed:Math.round(performance.now()-started),body:parts.join(''),truncated};
 }
 
 function redactor(request:HttpRequest,variables:string[]){
@@ -106,7 +133,7 @@ function redactor(request:HttpRequest,variables:string[]){
 }
 
 export async function sendRequest(input:unknown,context:SendContext,history:HttpHistory,cookies:HttpCookies,files:unknown,
-  cancel:AbortSignal,onReceiving:()=>void):Promise<HttpSendResult>{
+  cancel:AbortSignal,onReceiving:()=>void,destination?:string):Promise<HttpSendResult>{
   const request=httpRequest.parse(input);
   const form=await prepareUpload(request,files);
   const environment=context.environment?.id??'';
@@ -117,14 +144,14 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const record={requestId:context.requestId,name:mask(context.name),started,environmentId:context.environment?.id??null,
     environmentName:mask(context.environment?.name??'无环境'),method:request.method,host:mask(new URL(request.url).host)};
   let response:HttpResponse;
-  const signal=AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
+  const signal=destination?cancel:AbortSignal.any([cancel,AbortSignal.timeout(60000)]);
   try{
     signal.throwIfAborted();
     response=await fetchResponse(request,form,signal,onReceiving,headers=>{
       const issued=cookies.receive(environment,request.url,headers.getSetCookie());
       if(issued.length)mask=redactor(request,[...context.secrets,...issued]);
-    });
-    signal.throwIfAborted();
+    },destination);
+    if(!destination)signal.throwIfAborted();
   }
   catch(error){
     if(cancel.aborted && signal.reason===cancel.reason){
@@ -136,9 +163,9 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
     history.add({...record,status:null,statusText:'请求失败',body:reason,truncated:false,elapsed:Math.round(performance.now()-clock)});
     throw new Error(reason);
   }
-  const {headers,...snapshot}=response;
+  const {headers,download,...snapshot}=response;
   response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
-  const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(snapshot.body)};
+  const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(download?`已保存 ${download.name}（${download.bytes} 字节）`:snapshot.body)};
   try{history.add({...record,...archived});}
   catch{return {...response,historyWarning:'已收到响应，但请求历史写入失败。'};}
   return response;

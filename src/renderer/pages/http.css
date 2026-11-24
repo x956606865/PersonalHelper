@@ -119,3 +119,8 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-pairs[data-toggles=true]>div {grid-template-columns:20px minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center}
 .http-pair-check {width:15px;height:15px;justify-self:center;margin:0;accent-color:var(--primary);cursor:pointer}
 .http-pairs [data-enabled=false] .input {color:var(--muted-foreground);background:var(--muted)}
+.http-send-actions,.http-download-result {display:flex;align-items:center;gap:6px}
+.http-download-result {gap:10px;flex-wrap:wrap;padding:8px 0;font-size:13px}
+.http-download-result strong {overflow-wrap:anywhere}
+.http-download-result span {color:var(--muted-foreground);font-variant-numeric:tabular-nums}
+@media(max-width:650px){.http-address {grid-template-columns:88px minmax(0,1fr)}.http-send-actions {grid-column:1/-1;justify-content:flex-end}}

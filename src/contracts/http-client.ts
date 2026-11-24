@@ -29,7 +29,7 @@ const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair)
 export type PausedRows=z.infer<typeof pausedRows>;
 export const savedRequest=z.object({id:z.uuid(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
-export interface HttpResponse {headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
+export interface HttpResponse {download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}
 export type HttpSendResult=HttpResponse | {canceled:true;historyWarning?:string};
 export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
 export type HttpCookieKey=z.infer<typeof cookieKey>;
@@ -46,5 +46,5 @@ export interface HttpClient {
   save(entry:SavedRequest):Promise<void>;
   history(filter:HistoryFilter):Promise<HttpHistoryPage>;
   historyDetail(id:number):Promise<HttpHistoryDetail>;
-  send(request:HttpRequest,context:SendContext,files?:File[]):Promise<HttpSendResult>;
+  send(request:HttpRequest,context:SendContext,files?:File[]):Promise<HttpSendResult|null>;
 }
