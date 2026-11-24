@@ -102,7 +102,7 @@ async function followRequest(request:HttpRequest,form:FormData|undefined,signal:
     const next=URL.parse(location,url);
     if(!next || !['https:','http:'].includes(next.protocol) || next.username || next.password)throw new Error('重定向的目标不是有效的 HTTP 或 HTTPS 地址。');
     if(next.origin!==url.origin){
-      headers=headers.filter(([key])=>!sensitiveKey(key) && !/^(?:authorization|proxy-authorization|cookie|host)$/i.test(key));
+      headers=headers.filter(([key])=>key.toLowerCase()!==request.credentialHeader?.toLowerCase() && !sensitiveKey(key) && !/^(?:authorization|proxy-authorization|cookie|host)$/i.test(key));
     }
     if((response.status===303 && method!=='HEAD' && method!=='GET') || ([301,302].includes(response.status) && method==='POST')){
       method='GET';body=undefined;
@@ -145,7 +145,7 @@ function redactor(request:HttpRequest,variables:string[]){
   const secrets=new Set(variables);
   for(const [key,value] of request.headers){
     if(/^(?:proxy-)?authorization$/i.test(key))secrets.add(value.replace(/^\S+\s+/, ''));
-    else if(sensitiveKey(key))secrets.add(value);
+    else if(sensitiveKey(key) || key.toLowerCase()===request.credentialHeader?.toLowerCase())secrets.add(value);
     else if(/^cookie$/i.test(key)){
       for(const cookie of value.split(';')){
         const equals=cookie.indexOf('=');

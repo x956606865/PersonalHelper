@@ -11,9 +11,11 @@ export class HttpFolders {
     this.db=new Database(file);
     this.db.exec(`CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,name TEXT NOT NULL,parentId TEXT REFERENCES folders(id));
       CREATE UNIQUE INDEX IF NOT EXISTS folder_siblings ON folders(ifnull(parentId,''),name)`);
+    if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='auth'").get())
+      this.db.exec('ALTER TABLE folders ADD COLUMN auth TEXT');
   }
   list():HttpFolder[]{
-    return this.db.prepare<[],HttpFolder>('SELECT id,name,parentId FROM folders').all();
+    return this.db.prepare<[],Omit<HttpFolder,'auth'> & {auth:string|null}>('SELECT id,name,parentId,auth FROM folders').all().map(({auth,...folder})=>auth?{...folder,auth:JSON.parse(auth)}:folder);
   }
   destination(input:unknown){
     if(input==null)return undefined;
@@ -27,16 +29,21 @@ export class HttpFolders {
   }
   update(inputId:unknown,input:unknown):HttpFolder{
     const id=z.uuid().parse(inputId),change=folderChange.parse(input);
-    const folder=this.db.prepare<[string],HttpFolder>('SELECT id,name,parentId FROM folders WHERE id=?').get(id);
+    const folders=this.list();
+    const folder=folders.find(row=>row.id===id);
     if(!folder)throw new Error('找不到这个文件夹。');
+    if('auth' in change){
+      this.db.prepare('UPDATE folders SET auth=? WHERE id=?').run(change.auth?JSON.stringify(change.auth):null,id);
+      return {...folder,auth:change.auth??undefined};
+    }
     if('parentId' in change){
       const target=this.destination(change.parentId)??null;
-      const parents=new Map(this.list().map(row=>[row.id,row.parentId]));
+      const parents=new Map(folders.map(row=>[row.id,row.parentId]));
       if(insideFolder(target,id,parents))throw new Error('不能移动到自身或子文件夹。');
       folder.parentId=target;
     }else folder.name=change.name;
     this.checkName(folder.parentId,folder.name,id);
-    this.db.prepare('UPDATE folders SET name=@name,parentId=@parentId WHERE id=@id').run(folder);
+    this.db.prepare('UPDATE folders SET name=@name,parentId=@parentId WHERE id=@id').run({name:folder.name,parentId:folder.parentId,id});
     return folder;
   }
   create(parent:unknown,input:unknown):HttpFolder{

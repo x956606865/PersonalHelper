@@ -59,7 +59,7 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
   }
   const implicitMethod=['GET','POST','HEAD'].includes(request.method);
   if(request.followRedirects){
-    if(request.headers.some(([key])=>sensitiveKey(key) || /^proxy-authorization$/i.test(key)))
+    if(request.headers.some(([key])=>sensitiveKey(key) || /^proxy-authorization$/i.test(key) || (key.toLowerCase()===request.credentialHeader?.toLowerCase() && !/^authorization$/i.test(key))))
       throw new Error('cURL 会把自定义凭据头转发给重定向站点。请关闭跟随重定向后复制。');
     args.push(implicitMethod?'--location':'--follow','--max-redirs','20','--proto-redir','=http,https');
   }
@@ -74,7 +74,7 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
     if(/^(?:proxy-)?authorization$/i.test(key)){
       const [,scheme='',secret='']=/^((?:Bearer|Basic)\s+)?(.*)$/i.exec(raw)!;
       value=scheme+credential(secret,/^Bearer/i.test(scheme)?'token':key);
-    }else if(sensitiveKey(key) || /^cookie$/i.test(key))value=credential(raw,key);
+    }else if(sensitiveKey(key) || key.toLowerCase()===request.credentialHeader?.toLowerCase() || /^cookie$/i.test(key))value=credential(raw,key);
     if(/^content-type$/i.test(key)){hasType=true;formEncoded=/^application\/x-www-form-urlencoded(?:;|$)/i.test(value);}
     argument('header',value?key+': '+value:key+';');
   }

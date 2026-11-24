@@ -3,6 +3,7 @@ import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,SendContext} from './http-history';
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
+import {httpAuth,headerName,type HttpAuth} from './http-auth';
 import {multipartPart} from './http-multipart';
 
 function validUrl(value:string){
@@ -11,6 +12,7 @@ function validUrl(value:string){
 }
 const fields=z.object({
   method:z.enum(httpMethods),
+  credentialHeader:headerName.optional(),
   followRedirects:z.boolean().optional(),
   pathParams:z.array(z.tuple([z.string(),z.string().max(32768)])).optional(),
   url:z.string().trim().min(1).max(32768),
@@ -29,8 +31,9 @@ const pausedPair=z.object({
 });
 const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
 export type PausedRows=z.infer<typeof pausedRows>;
-export interface HttpFolder {id:string;parentId:string|null;name:string}
+export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth}
 export const folderChange=z.union([
+  z.object({auth:httpAuth.nullable()}).strict(),
   z.object({name:z.string().trim().min(1).max(120)}).strict(),
   z.object({parentId:z.uuid().nullable()}).strict(),
 ]);
@@ -43,7 +46,7 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
   return false;
 }
 
-export const savedRequest=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
+export const savedRequest=z.object({id:z.uuid(),folderId:z.uuid().optional(),auth:httpAuth.optional(),name:z.string().trim().min(1).max(120),request:httpTemplate,paused:pausedRows.optional()});
 export type SavedRequest=z.infer<typeof savedRequest>;
 export interface HttpHop {method:HttpMethod;url:string;status:number}
 export interface HttpResponse {hops?:HttpHop[];download?:{name:string;bytes:number};headers:[string,string][];status:number;statusText:string;elapsed:number;body:string;truncated:boolean;historyWarning?:string}

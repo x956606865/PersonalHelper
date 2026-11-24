@@ -1,5 +1,7 @@
 import {useMemo,useRef,useState,type ReactNode} from 'react';
 import {insideFolder,type HttpFolder,type SavedRequest} from '../../contracts/http-client';
+import {httpAuth,folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
+import {AuthFields} from './http-auth';
 import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 import {api} from '../lib/bridge';
@@ -18,7 +20,13 @@ export function indexFolders(folders:HttpFolder[]){
     }
   }
   visit(null,'');
-  return {children,paths,parents:new Map(folders.map(folder=>[folder.id,folder.parentId]))};
+  return {children,paths,byId:new Map(folders.map(f=>[f.id,f])),parents:new Map(folders.map(folder=>[folder.id,folder.parentId]))};
+}
+
+export function folderAuthSource(folder:HttpFolder|undefined,paths:Map<string,string>){
+  if(!folder?.auth)return '上级未设置鉴权';
+  const kind=folder.auth.kind==='none'?'无需鉴权':folder.auth.kind==='bearer'?'Bearer Token':'API Key';
+  return (paths.get(folder.id)??folder.name)+' · '+kind+(folder.auth.kind==='none'?'':' · {{'+folder.auth.variable+'}}');
 }
 
 export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,string>;value:string;onChange:(id:string)=>void;label:string}){
@@ -27,7 +35,7 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
-type Operation={kind:'create'}|{kind:'move';entry:SavedRequest}|{kind:'rename'|'moveFolder';folder:HttpFolder};
+type Operation={kind:'create'}|{kind:'move';entry:SavedRequest}|{kind:'rename'|'moveFolder'|'auth';folder:HttpFolder};
 
 function FolderMenu({folder,path,begin}:{folder:HttpFolder;path:string;begin:(op:Operation,dest?:string)=>void}){
   const ref=useRef<HTMLDivElement>(null);
@@ -48,16 +56,18 @@ function FolderMenu({folder,path,begin}:{folder:HttpFolder;path:string;begin:(op
         }
       }}>
       <button role="menuitem" onClick={()=>choose({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
+      <button role="menuitem" onClick={()=>choose({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
       <button role="menuitem" onClick={()=>choose({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
       <button role="menuitem" onClick={()=>choose({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
     </div>
   </>;
 }
-export function HttpLibrary({entries,index,activeId,open,folderChanged,moved}:{
+export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,variables}:{
   entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
-  folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
+  variables:string[];folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
 }){
   const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(new Set<string>());
+  const [auth,setAuth]=useState<HttpAuth>();
   const [operation,setOperation]=useState<Operation>(),[destination,setDestination]=useState(''),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const {children,paths}=index;
@@ -72,6 +82,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved}:{
   const needle=query.trim().toLocaleLowerCase();
   const matches=needle?entries.filter(e=>e.name.toLocaleLowerCase().includes(needle)||e.request.url.toLocaleLowerCase().includes(needle)):[];
   function begin(action:Operation,folderId=''){
+    if(action.kind==='auth')setAuth(action.folder.auth);
     setOperation(action);setName(action.kind==='rename'?action.folder.name:'');setDestination(folderId);setError('');
   }
   async function submit(){
@@ -80,6 +91,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved}:{
     try{
       switch(operation.kind){
         case 'create':folderChanged(await api.http!.createFolder(destination||null,name));break;
+        case 'auth':folderChanged(await api.http!.updateFolder(operation.folder.id,{auth:auth??null}));break;
         case 'rename':folderChanged(await api.http!.updateFolder(operation.folder.id,{name}));break;
         case 'moveFolder':folderChanged(await api.http!.updateFolder(operation.folder.id,{parentId:destination||null}));break;
         case 'move':moved(await api.http!.moveRequest(operation.entry.id,destination||null));break;
@@ -120,8 +132,8 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved}:{
     </ul>;
   }
   const editingName=operation?.kind==='create' || operation?.kind==='rename';
-  const actionLabel=operation?.kind==='create'?'创建':operation?.kind==='rename'?'保存':'移动';
-  const title=operation?.kind==='create'?'新建文件夹':operation?.kind==='rename'?'重命名文件夹':
+  const actionLabel=operation?.kind==='create'?'创建':operation?.kind==='rename' || operation?.kind==='auth'?'保存':'移动';
+  const title=operation?.kind==='auth'?'文件夹鉴权 · '+paths.get(operation.folder.id):operation?.kind==='create'?'新建文件夹':operation?.kind==='rename'?'重命名文件夹':
     operation?'移动「'+(operation.kind==='move'?operation.entry.name:operation.folder.name)+'」':'';
   const destinations=operation?.kind==='moveFolder'
     ?new Map([...paths].filter(([id])=>!insideFolder(id,operation.folder.id,index.parents))):paths;
@@ -135,10 +147,11 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved}:{
     {needle && !matches.length?<p>没有匹配的请求</p>:!needle && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
     {operation && <Dialog title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
       footer={<><button className="btn btn-secondary" disabled={busy} onClick={()=>setOperation(undefined)}>取消</button>
-      <button className="btn btn-primary" disabled={busy || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
+      <button className="btn btn-primary" disabled={busy || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
       <div className="http-folder-fields">
         {editingName && <label className="http-label">文件夹名称<input className="input" autoFocus onFocus={e=>{if(operation.kind==='rename')e.target.select();}} maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>}
-        {operation.kind!=='rename' && <FolderSelect paths={destinations} value={destination} onChange={setDestination} label={operation.kind==='create'?'上级文件夹':'目标文件夹'}/>}
+        {operation.kind==='auth' && <AuthFields auth={auth} change={setAuth} variables={variables} inherit="继承上级文件夹" source={folderAuthSource(folderAuthChain(operation.folder.parentId,index.byId)[0],paths)}/>}
+        {operation.kind!=='rename' && operation.kind!=='auth' && <FolderSelect paths={destinations} value={destination} onChange={setDestination} label={operation.kind==='create'?'上级文件夹':'目标文件夹'}/>}
       </div>{error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
   </aside>;

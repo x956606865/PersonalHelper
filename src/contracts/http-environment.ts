@@ -36,13 +36,13 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
   const variables=new Map(env?.variables.map(v=>[v.key,v]));
   const missing=new Set<string>();
   const secrets=new Set<string>();
-  function expand(text:string,query=false){
+  function expand(text:string,query=false,credential=false){
     return text.replace(placeholder,(_,key:string)=>{
       const variable=variables.get(key);
       if(!variable?.value){missing.add(key);return '';}
       const value=variable.value;
-      if(variable.secret || sensitiveKey(key))secrets.add(value);
-      return format?.(variable,query) ?? (query?encodeURIComponent(value):value);
+      if(credential || variable.secret || sensitiveKey(key))secrets.add(value);
+      return format?.(credential?{...variable,secret:true}:variable,query) ?? (query?encodeURIComponent(value):value);
     });
   }
   const {base,query,fragment}=queryParts(draft.url);
@@ -89,7 +89,7 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
       }
     }
   }catch{/* The URL may still be under edit. */}
-  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value)]);
+  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase())]);
   const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
   const body=allowsHttpBody(draft.method)?expand(draft.body,form):'';
   const multipart=allowsHttpBody(draft.method)?draft.multipart?.map(part=>part.kind==='text'

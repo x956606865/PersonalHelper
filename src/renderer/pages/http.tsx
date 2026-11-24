@@ -3,7 +3,9 @@ import {httpTemplate,type HttpRequest,type HttpFolder,type SavedRequest,type Pau
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
-import {FolderSelect,HttpLibrary,indexFolders} from './http-library';
+import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
+import {AuthFields} from './http-auth';
+import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import {HttpHistoryDialog} from './http-history';
@@ -24,9 +26,9 @@ const emptyRequest=():HttpRequest=>({method:'GET',url:'',headers:[],body:''});
 const client=api.http!;
 const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)'};
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
-type Tab='查询参数'|'请求头'|'请求体';
+type Tab='查询参数'|'请求头'|'请求体'|'鉴权';
 interface RequestTab {
-  id:string;number:number;draft:Draft;paused:PausedRows;envId:string;tab:Tab;responseTab:'正文'|'响应头';
+  id:string;number:number;auth?:HttpAuth;draft:Draft;paused:PausedRows;envId:string;tab:Tab;responseTab:'正文'|'响应头';
   result?:HttpSendResult;transfer?:Transfer;error?:string;
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
@@ -93,7 +95,14 @@ export function HttpPage({visible}:{visible:boolean}){
   const [field,setField]=useState<ResponseField>();
   const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
   const environment=environments.find(e=>e.id===envId);
-  const resolved=resolveHttpDraft(draft,environment);
+  const selected=entries.find(e=>e.id===id);
+  const chain=folderAuthChain(selected?.folderId,folderIndex.byId);
+  const policy=active.auth??chain[0]?.auth;
+  const managedHeaders=chain.flatMap(f=>f.auth?.kind==='apiKey'?[f.auth.header]:[]);
+  const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
+  const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
+  const resolved=resolveHttpDraft(applyAuth(draft,policy,managedHeaders),environment);
+  const variableNames=(environment?.variables??[]).map(v=>v.key);
   function rememberEnvironment(env:HttpEnvironment){
     setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
   }
@@ -132,7 +141,6 @@ export function HttpPage({visible}:{visible:boolean}){
     client.list().then(rows=>{if(active)setEntries(rows);},e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
-  const selected=entries.find(e=>e.id===id);
   const strip=useRef<HTMLDivElement>(null);
   const lastFocus=useRef<HTMLElement|null>(null);
   useLayoutEffect(()=>{
@@ -144,10 +152,10 @@ export function HttpPage({visible}:{visible:boolean}){
   useEffect(()=>{
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[id]);
-  function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows){
+  function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
-    const reuse=request && !selected && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !result && !transfer;
-    const item=createTab(reuse?active.number:nextNumber.current++,envId,request,savedId,savedPaused);
+    const reuse=request && !selected && !active.auth && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !result && !transfer;
+    const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId,savedPaused),auth};
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
   }
@@ -173,7 +181,7 @@ export function HttpPage({visible}:{visible:boolean}){
     try{
       const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
       const savedPaused={query:paused.query,headers:headers.paused};
-      const entry={id,folderId:saveFolder||undefined,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+      const entry={id,auth:active.auth,folderId:saveFolder||undefined,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       await client.save(entry);
       rememberEntry(entry);
       setModal(undefined);toast('success','请求已保存');
@@ -182,7 +190,7 @@ export function HttpPage({visible}:{visible:boolean}){
   async function copyCurl(){
     try{
       const files=(parts??[]).flatMap(part=>part.file?[part.file]:[]);
-      const variables=await client.copyCurl(checked(),environment,files);
+      const variables=await client.copyCurl(applyAuth(checked(),policy,managedHeaders),environment,files);
       toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
     }catch(e){toast('error',errorText(e));}
   }
@@ -213,14 +221,14 @@ export function HttpPage({visible}:{visible:boolean}){
     }
   }
 
-  const incompleteRequest=!resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
+  const incompleteRequest=!folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm;
   const sendDisabled=saving || incompleteRequest;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
   return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onFocusCapture={e=>{lastFocus.current=e.target;}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} open={entry=>open(entry.request,entry.id,entry.paused)}
+    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>open(entry.request,entry.id,entry.paused,entry.auth)}
       folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
@@ -245,7 +253,7 @@ export function HttpPage({visible}:{visible:boolean}){
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
         <button className="btn btn-ghost btn-sm" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
-        <button className="btn btn-secondary btn-sm" disabled={busy || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
+        <button className="btn btn-secondary btn-sm" disabled={busy || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-env-bar">
             <label>环境<select disabled={busy} aria-label="当前环境" className="input" value={environment?.id??''} onChange={e=>{
@@ -272,7 +280,7 @@ export function HttpPage({visible}:{visible:boolean}){
           </fieldset>}
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
-          <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体'] as const).map(name=><button key={name} aria-pressed={tab===name}
+          <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体','鉴权'] as const).map(name=><button key={name} aria-pressed={tab===name}
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
             <label className="http-redirect-option"><input type="checkbox" checked={!!draft.followRedirects}
               onChange={e=>setDraft({...draft,followRedirects:e.target.checked})}/>跟随重定向</label></div>
@@ -282,6 +290,8 @@ export function HttpPage({visible}:{visible:boolean}){
           </select></label>
           {draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)]),rows=>setDraft({...draft,body:encodeHttpPairs(rows.map(row=>row.pair))}),'表单字段'):
             <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>}
+          {tab==='鉴权' && <><AuthFields auth={active.auth} change={auth=>update({auth})} variables={variableNames} inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>
+            {!validAuth && <p className="http-missing">请填写有效的环境变量名和请求头名称。</p>}</>}
           {tab==='请求头' && pairsEditor(pairRows(draft.headers,paused.headers),updateHeaders,'请求头',true)}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>
