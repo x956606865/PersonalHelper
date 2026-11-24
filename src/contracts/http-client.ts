@@ -69,6 +69,7 @@ export interface HttpClient {
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;
+  deleteRequest(id:string):Promise<void>;
   moveRequest(id:string,folderId:string|null):Promise<SavedRequest>;
   list():Promise<SavedRequest[]>;
   save(entry:SavedRequest):Promise<void>;

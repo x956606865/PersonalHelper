@@ -9,7 +9,7 @@ import {_electron} from 'playwright-core';
 
 const root=await mkdtemp(path.join(tmpdir(),'rei-http-library-'));
 const profile=path.join(root,'profile');
-const shots=path.resolve('docs/plans/assets/http-library');
+const shots=process.env.REI_TEST_SCREENSHOTS??path.resolve('docs/plans/assets/http-library');
 const hits=[];
 const server=createServer((req,res)=>{hits.push(req.url);res.end();});
 let app,page;
@@ -85,12 +85,13 @@ with sqlite3.connect(sys.argv[1]) as db:
   await dialog().getByRole('button',{name:'关闭'}).click();
   // Keep an unsaved edit in the open tab while moving the saved version.
   await page.getByLabel('参数值 2').fill('draft-only');
-  await button('移动 查详情（业务接口 / 库存）').click();
+  await button('管理请求 查详情（业务接口 / 库存）').click();
+  await page.getByRole('menuitem',{name:'移动到…',exact:true}).click();
   await dialog().getByLabel('目标文件夹').selectOption({label:'业务接口 / 库存 / 归档'});
   await button('移动').click();await dialog().waitFor({state:'hidden'});
   assert.equal(await results().locator('small').innerText(),'业务接口 / 库存 / 归档');
   assert.equal(await page.getByLabel('参数值 2').inputValue(),'draft-only');
-  await button('关闭 查详情').click();await results().click();
+  await page.locator('.http-request-tab[data-active=true]').getByRole('button',{name:'关闭 查详情',exact:true}).click();await results().click();
   assert.equal(await page.getByLabel('参数值 1').inputValue(),'42');
   assert.equal(await page.getByLabel('参数值 2').inputValue(),'full');
   await button('请求头').click();assert.equal(await page.getByLabel('请求头名称 1').inputValue(),'X-Module');

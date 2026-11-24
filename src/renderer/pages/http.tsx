@@ -178,7 +178,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     updateHeaders(rows,{...draft,multipart:type===multipartType?[]:undefined,body:type===multipartType?'':draft.body});
   }
   const [loadError,setLoadError]=useState('');
-  const [modal,setModal]=useState<'import'|'save'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
+  const [modal,setModal]=useState<'import'|'save'|'saveAs'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [saving,setSaving]=useState(false);
   const busy=saving || !!transfer;
   useEffect(()=>client.onReceiving(sendId=>setTabs(items=>items.map(item=>item.transfer?.id===sendId && item.transfer.phase==='sending'
@@ -226,9 +226,30 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     if(item.id===activeId)setActiveId(remaining[Math.min(tabs.indexOf(item),remaining.length-1)]!.id);
     setTabs(remaining);
   }
-  function dialog(which:'import'|'save'){
+  function copyName(entry:SavedRequest){
+    const names=new Set(entries.filter(row=>row.folderId===entry.folderId).map(row=>row.name));
+    for(let i=1;;i++){
+      const suffix=i===1?' 副本':' 副本 '+i;
+      const name=entry.name.slice(0,120-suffix.length)+suffix;
+      if(!names.has(name))return name;
+    }
+  }
+  async function duplicate(entry:SavedRequest){
+    const copy={...entry,id:crypto.randomUUID(),name:copyName(entry)};
+    try{await client.save(copy);rememberEntry(copy);toast('success','已复制为「'+copy.name+'」');}
+    catch(e){toast('error',errorText(e));}
+  }
+  function forgetEntry(entry:SavedRequest){
+    setEntries(rows=>rows.filter(row=>row.id!==entry.id));
+    const newId=crypto.randomUUID();
+    const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth;
+    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.auth??inherited}:t));
+    setActiveId(current=>current===entry.id?newId:current);
+    toast('success','请求已删除');
+  }
+  function dialog(which:'import'|'save'|'saveAs'){
     setSaveFolder(selected?.folderId??'');
-    setValue(which==='save'?selected?.name??'':'');setFeedback('');setModal(which);
+    setValue(which==='saveAs' && selected?copyName(selected):selected?.name??'');setFeedback('');setModal(which);
   }
   function checked(){
     const result=httpTemplate.safeParse({...draft,pathParams:resolved.pathFields.size?[...resolved.pathFields]:undefined,headers:draft.headers.filter(([k,v])=>k || v),multipart:parts,body:allowsHttpBody(draft.method)?draft.body:''});
@@ -241,9 +262,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     try{
       const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
       const savedPaused={query:paused.query,headers:headers.paused};
-      const entry={id,auth:active.auth,folderId:saveFolder||undefined,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+      const entry={id:modal==='saveAs'?crypto.randomUUID():id,auth:active.auth,folderId:saveFolder||undefined,name:value.trim(),request:checked(),paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       await client.save(entry);
       rememberEntry(entry);
+      if(modal==='saveAs'){
+        const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab};
+        setTabs(items=>[...items,item]);setActiveId(item.id);
+      }
       setModal(undefined);toast('success','请求已保存');
     }catch(e){setFeedback(errorText(e));}finally{setSaving(false);}
   }
@@ -290,7 +315,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
     <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>open(entry.request,entry.id,entry.paused,entry.auth)}
-      folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry}/><div className="http-work">
+      folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && !!t.transfer)}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=entries.find(e=>e.id===item.id)?.name??('新请求 '+item.number);
@@ -314,6 +339,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
         <button className="btn btn-ghost btn-sm" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
+        {selected && <button className="btn btn-ghost btn-sm" disabled={busy || !validAuth || !draft.url.trim()} onClick={()=>dialog('saveAs')}>另存为</button>}
         <button className="btn btn-secondary btn-sm" disabled={busy || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-env-bar">
@@ -374,7 +400,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }}/>}
     {modal==='import' && <HttpImportDialog folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
       saved={rememberEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
-    {modal==='save' && <Dialog title="保存请求" onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
+    {(modal==='save' || modal==='saveAs') && <Dialog title={modal==='saveAs'?'另存为新请求':'保存请求'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={()=>setModal(undefined)}>取消</button>
       <button className="btn btn-primary" disabled={saving || !value.trim()} onClick={()=>void save()}>保存</button></>}>
       <div className="http-folder-fields"><label className="http-label">请求名称<input className="input" maxLength={120} value={value} onChange={e=>setValue(e.target.value)}/></label>

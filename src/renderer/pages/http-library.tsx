@@ -37,36 +37,31 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
 
 type Operation={kind:'create'}|{kind:'move';entry:SavedRequest}|{kind:'rename'|'moveFolder'|'auth';folder:HttpFolder};
 
-function FolderMenu({folder,path,begin}:{folder:HttpFolder;path:string;begin:(op:Operation,dest?:string)=>void}){
+function LibraryMenu({id,label,title,children}:{id:string;label:string;title:string;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
-  const menuId='http-folder-menu-'+folder.id;
-  function choose(op:Operation,dest?:string){
-    ref.current?.hidePopover();begin(op,dest);
-  }
   return <>
-    <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-haspopup="menu" popoverTarget={menuId}
-      aria-label={'管理文件夹 '+path} title="文件夹操作"><Icon name="more" size={14}/></button>
-    <div id={menuId} ref={ref} popover="auto" role="menu" className="http-folder-menu" aria-label="文件夹操作"
+    <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-haspopup="menu" popoverTarget={id}
+      aria-label={label} title={title}><Icon name="more" size={14}/></button>
+    <div id={id} ref={ref} popover="auto" role="menu" className="http-folder-menu" aria-label={title} onClick={()=>ref.current?.hidePopover()}
       onToggle={e=>{if(e.newState==='open')ref.current?.querySelector('button')?.focus();}}
       onKeyDown={e=>{
-        const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
+        const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
         const idx=buttons.indexOf(document.activeElement as HTMLButtonElement);
         if(e.key==='ArrowDown' || e.key==='ArrowUp'){
           e.preventDefault();buttons[(idx+buttons.length+(e.key==='ArrowDown'?1:-1))%buttons.length]?.focus();
         }
       }}>
-      <button role="menuitem" onClick={()=>choose({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
-      <button role="menuitem" onClick={()=>choose({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
-      <button role="menuitem" onClick={()=>choose({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
-      <button role="menuitem" onClick={()=>choose({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
+      {children}
     </div>
   </>;
 }
-export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,variables}:{
+export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,variables,copy,deleted,running}:{
   entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
+  copy:(entry:SavedRequest)=>void;deleted:(entry:SavedRequest)=>void;running:(id:string)=>boolean;
   variables:string[];folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
 }){
   const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(new Set<string>());
+  const [deletion,setDeletion]=useState<SavedRequest>();
   const [auth,setAuth]=useState<HttpAuth>();
   const [operation,setOperation]=useState<Operation>(),[destination,setDestination]=useState(''),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -106,6 +101,12 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
     }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }
+  async function confirmDelete(){
+    if(!deletion || busy)return;
+    setBusy(true);setError('');
+    try{await api.http!.deleteRequest(deletion.id);deleted(deletion);setDeletion(undefined);}
+    catch(e){setError(String(e));}finally{setBusy(false);}
+  }
   function requestRow(entry:SavedRequest){
     const path=paths.get(entry.folderId??'')??'根目录';
     return <li key={entry.id} className="http-library-row" data-selected={activeId===entry.id}>
@@ -113,8 +114,12 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
         <span className="http-method">{entry.request.method}</span>
         <span className="http-library-title">{entry.name}{needle && <small>{path}</small>}</span>
       </button>
-      <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-label={'移动 '+entry.name+'（'+path+'）'} title="移动到文件夹"
-        onClick={()=>begin({kind:'move',entry},entry.folderId)}><Icon name="folderInput" size={14}/></button>
+      <LibraryMenu id={'request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
+        <button role="menuitem" onClick={()=>copy(entry)}><Icon name="copy" size={14}/>复制</button>
+        <button role="menuitem" onClick={()=>begin({kind:'move',entry},entry.folderId)}><Icon name="folderInput" size={14}/>移动到…</button>
+        <button role="menuitem" disabled={running(entry.id)} title={running(entry.id)?'请先取消正在发送的请求':undefined}
+          onClick={()=>{setDeletion(entry);setError('');}}><Icon name="trash" size={14}/>删除</button>
+      </LibraryMenu>
     </li>;
   }
   function tree(parent:string|null):ReactNode{
@@ -125,7 +130,12 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
           <button className="http-folder-toggle" aria-expanded={expanded} onClick={()=>setCollapsed(previous=>{
             const next=new Set(previous);if(expanded)next.add(folder.id);else next.delete(folder.id);return next;
           })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
-          <FolderMenu folder={folder} path={paths.get(folder.id)!} begin={begin}/>
+          <LibraryMenu id={'folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
+            <button role="menuitem" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
+            <button role="menuitem" onClick={()=>begin({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
+            <button role="menuitem" onClick={()=>begin({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
+            <button role="menuitem" onClick={()=>begin({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
+          </LibraryMenu>
         </div>{expanded && tree(folder.id)}</li>;
       })}
       {(byFolder.get(parent??'')??[]).map(requestRow)}
@@ -145,6 +155,14 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
     <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder="搜索名称或 URL" value={query} onChange={e=>setQuery(e.target.value)}/></label>
     {needle?<ul className="http-library-list">{matches.map(requestRow)}</ul>:tree(null)}
     {needle && !matches.length?<p>没有匹配的请求</p>:!needle && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
+    {deletion && <Dialog title={'删除「'+deletion.name+'」？'} closeLabel="关闭" onClose={()=>{if(!busy)setDeletion(undefined);}}
+      footer={<><button className="btn btn-secondary" autoFocus disabled={busy} onClick={()=>setDeletion(undefined)}>取消</button>
+        <button className="btn btn-danger" disabled={busy} onClick={()=>void confirmDelete()}>删除请求</button></>}>
+      <div className="http-delete-target"><strong>{paths.get(deletion.folderId??'')??'根目录'} / {deletion.name}</strong>
+        <span>{deletion.request.method}</span></div>
+      <p>历史记录会保留。已打开的标签会转为独立草稿。</p>
+      {error && <Notice tone="error">{error}</Notice>}
+    </Dialog>}
     {operation && <Dialog title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
       footer={<><button className="btn btn-secondary" disabled={busy} onClick={()=>setOperation(undefined)}>取消</button>
       <button className="btn btn-primary" disabled={busy || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>

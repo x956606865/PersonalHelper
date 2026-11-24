@@ -6,7 +6,7 @@ import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {httpUploads,listRequests,deleteRequest,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpHistory} from './http-history';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
@@ -567,6 +567,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('http:folders',(event,...args)=>{httpSender(event,args,0);return folders.list();});
     ipcMain.handle('http:create-folder',(event,...args)=>{httpSender(event,args,2);return folders.create(args[0],args[1]);});
     ipcMain.handle('http:update-folder',(event,...args)=>{httpSender(event,args,2);return folders.update(args[0],args[1]);});
+    ipcMain.handle('http:delete-request',(event,...args)=>{httpSender(event,args,1);return deleteRequest(requestDirectory,args[0]);});
     ipcMain.handle('http:move-request',(event,...args)=>{httpSender(event,args,2);return moveRequest(requestDirectory,args[0],folders.destination(args[1]));});
     ipcMain.handle('http:save',(event,...args)=>{
       httpSender(event,args,1);

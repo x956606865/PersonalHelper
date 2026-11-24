@@ -183,6 +183,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     loadImportDocument:url=>ipcRenderer.invoke('http:load-import-document',url),
     listFolders:()=>ipcRenderer.invoke('http:folders'),createFolder:(parent,name)=>ipcRenderer.invoke('http:create-folder',parent,name),
     updateFolder:(id,change)=>ipcRenderer.invoke('http:update-folder',id,change),
+    deleteRequest:id=>ipcRenderer.invoke('http:delete-request',id),
     moveRequest:(id,folder)=>ipcRenderer.invoke('http:move-request',id,folder),
     list:()=>ipcRenderer.invoke('http:list'),save:entry=>ipcRenderer.invoke('http:save',entry),
     history:filter=>ipcRenderer.invoke('http:history',filter),historyDetail:id=>ipcRenderer.invoke('http:history-detail',id),
