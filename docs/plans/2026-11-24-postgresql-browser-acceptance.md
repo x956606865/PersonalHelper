@@ -225,3 +225,18 @@ macOS 打包版分别直连、经 SSH 隧道连接两个 Docker PostgreSQL 17 �
 两边点击「返回排行」后，逐项比对区间起止时间、榜单内容及选中 SQL。再回到 SQL 编辑器，两份原始草稿分别与测试前一致。本机先给整数参数输入 abc，看到类型错误后可以改为 74618 并重新生成。另从远端累计榜查找同一条 SQL 并生成计划，按 Esc 返回，两边的目标执行次数仍为 1。
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --ranked-plan --explain`。同次复测覆盖 SQL 编辑器原有的查看计划与显式执行入口。[本机顺序扫描](assets/database-postgres/ranked-plan/local.png) · [SSH 索引扫描](assets/database-postgres/ranked-plan/remote.png)
+
+## 数据库模块的留白与对齐
+
+在 macOS 打包版中分别以 1280 和 960 像素宽的内容视口检查数据库界面，数据来自临时 Docker PostgreSQL 17，覆盖本机直连与 SSH 跳板连接。
+
+| 页面 | 实测 |
+| --- | --- |
+| 空 Schema、耗时排行缺少扩展 | 修复前空 Schema 的提示紧贴左右分栏线，排行提示距内容左边界为 0。复测两种宽度的提示距左边界均为 16 px，排行提示底部内距为 12 px。 |
+| 表数据、列结构、筛选和分页 | 对 id 等于 42 应用筛选，结果为 REMOTE 的第 42 行。用实际文本坐标核对表名、首列表头、首列数据、筛选标签左缘和分页文字，横向偏差小于 1 px。 |
+| DDL、索引和结构对比 | DDL 标题与上方分隔线间距 16 px，标题文字与代码块至少间隔 6 px。打开本机和 SSH 的同名表进行对比并返回，两种宽度的对比框均无横向溢出。 |
+| SQL 编辑器、活动与锁等待、连接表单 | 从编辑器查看计划、保存与填入常用 SQL、执行后得到 42。保存表单的名称标签和输入框上下排列。切换活动页，打开 SSH 连接编辑表单并取消，两种宽度下页面均无横向溢出。 |
+
+复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --layout`。[窄窗空 Schema](assets/database-postgres/layout/empty-narrow.png) · [窄窗表数据](assets/database-postgres/layout/table-narrow.png) · [DDL 与索引](assets/database-postgres/layout/ddl.png) · [窄窗排行提示](assets/database-postgres/layout/stats-narrow.png)
+
+补充复测了真实锁等待、外键关联记录、SQL 补全、排行计划和 SSH 断连后的缓存 DDL。移除 PID 按钮自带的缩进后，PID 数字与列头左对齐，点击仍能展开对应会话。[锁等待与会话详情](assets/database-postgres/layout/activity.png)

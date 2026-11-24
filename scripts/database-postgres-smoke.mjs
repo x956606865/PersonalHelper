@@ -19,7 +19,8 @@ const foreignKeys=process.argv.includes('--foreign-keys');
 const compare=process.argv.includes('--table-compare');
 const observation=process.argv.includes('--observation');
 const rankedPlan=process.argv.includes('--ranked-plan');
-const shots=rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const layout=process.argv.includes('--layout');
+const shots=layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID(),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -125,6 +126,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(layout)await (await import('./database-layout.mjs')).verifyLayout(page);
   if(rankedPlan)await (await import('./database-ranked-plan.mjs')).verifyRankedPlan(page,psql,local,remote);
   if(observation)await (await import('./database-statement-observation.mjs')).verifyObservation(page,psql,local,remote);
   if(compare)await (await import('./database-table-compare-smoke.mjs')).verifyComparison(page,psql,local,remote);

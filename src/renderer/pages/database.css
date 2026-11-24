@@ -7,18 +7,18 @@
 .db-test {margin-right:auto}
 .db-connections {flex-wrap:wrap;gap:6px}
 .db-connections button,.db-objects button,.db-tabs button {font:inherit;color:var(--muted-foreground);background:transparent;border:0;cursor:pointer}
-.db-connections button {border:1px solid var(--border);padding:7px 12px;border-radius:7px}
+.db-connections button {max-width:100%;overflow-wrap:anywhere;text-align:start;border:1px solid var(--border);padding:7px 12px;border-radius:7px}
 .db-connections button[aria-pressed=true],.db-objects button[aria-pressed=true] {background:var(--accent);color:var(--accent-foreground)}
 .db-browser,.db-empty {background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden}
-.db-identity {padding:17px 18px 0}
+.db-identity {padding:16px 16px 4px;flex-wrap:wrap}
 .db-identity>div {flex-wrap:wrap;min-width:0}
 .db-identity h2,.db-result h2,.db-empty h2 {margin:0;font-size:18px;font-weight:650;overflow-wrap:anywhere}
 .db-identity code,.db-schema-name {color:var(--muted-foreground);overflow-wrap:anywhere}
 .db-state {white-space:nowrap;margin-left:auto;font-size:12px;color:var(--muted-foreground)}
 .db-state:before {content:'';display:inline-block;margin-right:6px;width:7px;height:7px;background:currentColor;border-radius:100%}
 .db-state[data-state=on] {color:light-dark(#27744d,#8bd1a3)} .db-state[data-state=off] {color:var(--destructive)}
-.db-endpoint {padding:4px 18px 15px;color:var(--muted-foreground);font:12px var(--font-mono);overflow-wrap:anywhere}
-.db-work {display:grid;grid-template-columns:minmax(140px,22%) minmax(0,1fr);border-top:1px solid var(--border);min-height:340px}
+.db-endpoint {padding:4px 16px 12px;color:var(--muted-foreground);font:12px var(--font-mono);overflow-wrap:anywhere}
+.db-work {display:grid;grid-template-columns:minmax(140px,22%) minmax(0,1fr);min-height:340px}
 .db-objects {padding:16px 12px;background:var(--muted);overflow:auto}
 .db-objects select {width:100%}
 .db-objects h3,.db-schema-name {font-size:12px;font-weight:500;color:var(--muted-foreground)}
@@ -26,7 +26,7 @@
 .db-objects button {width:100%;text-align:left;padding:6px 8px;border-radius:5px;overflow-wrap:anywhere}
 .db-result {min-width:0}
 .db-result>header {padding:12px 16px 6px}
-.db-tabs {padding:0 16px;border-bottom:1px solid var(--border)}
+.db-tabs {padding:0 12px;flex-wrap:wrap;border-bottom:1px solid var(--border)}
 .db-tabs button {padding:7px 4px;border-bottom:2px solid transparent}
 .db-tabs button[aria-pressed=true] {border-color:var(--primary);color:var(--foreground)}
 .db-scroll {overflow:auto;max-height:48vh;min-height:160px}
@@ -34,18 +34,25 @@
 .db-scroll th,.db-scroll td {padding:7px 12px;text-align:left;white-space:pre;border-bottom:1px solid var(--border);max-width:480px;overflow:hidden;text-overflow:ellipsis}
 .db-scroll th {position:sticky;top:0;background:var(--muted)}
 .db-scroll em,.db-result footer {color:var(--muted-foreground)}
-.db-result footer {border-top:1px solid var(--border);padding:8px 12px;font-size:12px}
+.db-result footer {border-top:1px solid var(--border);padding:8px 16px;font-size:12px}
 .db-result footer span {margin-right:auto}
 .db-offline,.db-empty {display:grid;justify-items:start;gap:12px;padding:20px}
 .db-empty {justify-items:center;padding:48px 16px;color:var(--muted-foreground)}
-.db-browser p,.db-empty p {margin:12px}
+/* Give messages in unpadded panels their own inset. Dialog descriptions and
+   content inside padded panels keep their local spacing. */
+:is(.db-browser,.db-work,.db-result,.db-activity,.db-stats,.db-scroll)>p {
+  padding:12px 16px;align-self:start;color:var(--muted-foreground)
+}
+:is(.db-work,.db-stats,.db-activity,.db-result>.db-scroll)>.notice {margin:12px 16px;align-self:start}
+:is(.db-result,.db-activity,.db-stats)>.db-scroll :is(th,td):first-child {padding-inline-start:16px}
+:is(.db-result,.db-activity,.db-stats)>.db-scroll :is(th,td):last-child {padding-inline-end:16px}
 .db-browser {overflow:clip}
-.db-identity {position:sticky;top:0;z-index:2;background:var(--card);padding-bottom:4px}
+.db-identity {position:sticky;top:0;z-index:2;background:var(--card)}
 .db-objects h3 {padding-top:12px}
 .db-offline {border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px}
 .db-offline p {margin:0;color:var(--muted-foreground);overflow-wrap:anywhere}
 .db-tabs .db-filter-toggle {display:flex;align-items:center;gap:5px;margin-left:auto}
-.db-filter-form,.db-active-filter {display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border)}
+.db-filter-form,.db-active-filter {display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 16px;border-bottom:1px solid var(--border)}
 .db-filter-form .input {width:auto;min-width:0;max-width:100%;height:30px}
 .db-filter-form input.input {flex:1 1 120px}
 .db-filter-form select:first-child {max-width:38%}
@@ -59,9 +66,9 @@
 .db-sql {padding:16px}
 .db-sql-input {display:block;box-sizing:border-box;width:100%;min-height:148px;padding:12px 14px;resize:vertical;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:7px;font:13px/1.6 var(--font-mono);tab-size:2}
 .db-sql-input:focus-visible {outline:2px solid var(--primary);outline-offset:1px}
-.db-sql-tools,.db-sql-tools label {display:flex;align-items:center;gap:8px}
+.db-sql-tools,.db-sql-tools>label {display:flex;align-items:center;gap:8px}
 .db-sql-tools {justify-content:space-between;margin:10px 0 14px}
-.db-sql-tools label,.db-browser .db-sql-status {font-size:12px;color:var(--muted-foreground)}
+.db-sql-tools>label,.db-browser .db-sql-status {font-size:12px;color:var(--muted-foreground)}
 .db-sql-tools select {width:auto;height:30px}
 .db-sql-tools kbd {font:inherit;opacity:.8}
 .db-browser .db-sql-status {margin:12px 0 6px}
@@ -87,11 +94,11 @@
 .db-activity .db-scroll {min-height:0}
 .db-activity tbody tr {cursor:pointer}
 .db-activity tbody tr:hover,.db-activity tr[data-selected=true] {background:var(--accent)}
-.db-session-pid {border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.db-session-pid {padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .db-waiting {color:light-dark(#934307,#ffc48d);font-weight:600}
 .db-session-detail {padding:16px}
 .db-session-detail strong {font:600 14px var(--font-mono)}
-.db-session-detail h3 {margin:14px 0 5px;font-weight:500}
+.db-activity .db-session-detail h3 {margin:14px 0 6px;font-weight:500}
 .db-session-detail pre {margin:0;padding:10px 12px;max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--muted);border-radius:6px;font:13px/1.6 var(--font-mono)}
 .db-stats>header {display:flex;align-items:center;justify-content:space-between;padding:12px 16px;font-size:13px;color:var(--muted-foreground)}
 .db-stats .db-scroll {min-height:0}
@@ -102,17 +109,19 @@
 .db-stats-filter {display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 16px 12px}
 .db-stats-filter .input {width:min(240px,100%);height:28px}
 .db-stats-filter label {display:flex;align-items:center;gap:5px;margin-left:auto;color:var(--muted-foreground);font-size:13px}
-.db-plan h3 {margin:16px 0 8px;font-size:14px;font-weight:600}
+.db-sql .db-plan h3 {margin:16px 0 8px;font-size:14px;font-weight:600}
 .db-plan td:first-child {font-weight:550}
 .db-plan td:first-child span {color:var(--muted-foreground)}
 .db-plan :is(td,th):last-child {text-align:right;font-variant-numeric:tabular-nums}
 .db-table-list-head {display:flex;align-items:center;justify-content:space-between;margin:14px 0 5px}
-.db-table-list-head h3 {margin:0 4px;padding:0}
+.db-objects .db-table-list-head h3 {margin:0;padding:0}
 .db-table-list-head button {width:auto}
-.db-definitions {padding:0 16px 16px;max-height:52vh;overflow:auto;user-select:text}
-.db-definitions h3 {margin:14px 0 6px;font-size:13px}
+.db-definitions {padding:16px;max-height:52vh;overflow:auto;user-select:text}
+.db-definitions h3 {padding-bottom:6px;font-size:13px}
+.db-definitions pre+h3 {padding-top:12px}
 .db-definitions h3 span {font-weight:400;color:var(--muted-foreground)}
-.db-definitions pre,.db-json pre {margin:0 0 6px;padding:10px 12px;background:var(--muted);border-radius:6px;font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.db-definitions pre,.db-json pre {margin:0;padding:10px 12px;background:var(--muted);border-radius:6px;font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.db-definitions pre+pre {margin-top:6px}
 .db-json summary {cursor:pointer;overflow:hidden;text-overflow:ellipsis}
 .db-json pre {margin-top:6px}
 .db-field-mode.input {width:auto;height:28px;font-size:12px}
@@ -136,11 +145,12 @@
 .db-compare-side {min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px}
 .db-compare-side>div:first-child,.db-compare-meta,.db-compare-change header {display:flex;align-items:center;gap:8px}
 .db-compare-side>div:first-child {min-height:30px;justify-content:space-between}
-.db-compare-side strong {overflow-wrap:anywhere}
+.db-compare-side strong,.db-compare-meta code,.db-compare-change header code {min-width:0;overflow-wrap:anywhere}
+.db-compare-change header span {flex:none}
 .db-compare-side select.input {width:auto;max-width:85%;height:30px}
 .db-compare-meta {margin-top:6px;flex-wrap:wrap;font-size:12px;color:var(--muted-foreground)}
 .db-compare .db-compare-count {margin:16px 0 6px;font-weight:600}
-.db-compare h3 {margin:14px 0 5px;color:var(--muted-foreground);font-size:13px}
+.db-compare h3 {padding:14px 0 5px;color:var(--muted-foreground);font-size:13px}
 .db-compare-change {padding:8px 0;border-top:1px solid var(--border)}
 .db-compare-change header {margin-bottom:6px;font-size:13px}
 .db-compare-change header span {color:var(--muted-foreground);font-size:12px}
