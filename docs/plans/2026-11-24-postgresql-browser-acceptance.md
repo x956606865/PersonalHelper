@@ -343,3 +343,18 @@ macOS 打包版通过 SSH 访问 Docker PostgreSQL 17 的 inventory 库。验收
 | 恰好 1000 行和空结果 | 分别解析出一份表头与 1000 行、仅一份表头。 |
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --full-csv`。[全量导出完成](assets/database-postgres/full-csv/completed.png) · [分批导出中](assets/database-postgres/full-csv/running.png)
+
+## 执行选区或光标所在的 SQL
+
+在一个查询标签内写入多条 SQL 后，⌘Enter 和执行按钮优先执行选区原文；光标没有选中文字时，执行所在的语句。「查看计划」使用同一范围。执行历史记录实际提交的 SQL。全量 CSV 始终重跑产生当前结果的 SQL。
+
+macOS 打包版通过 SSH 连接 Docker PostgreSQL 17 的 inventory 库，在同一草稿写三条查询。第二条包含字符串 `'告警;仍在运行'`。用键盘把光标移到字符串内的分号后，再选中第三条的查询正文。
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 在第二条查看预计计划，然后按 ⌘Enter | 查看计划后三条查询完成次数均为 0。执行后返回完整字符串和最大 ID 53，执行次数为 0、1、0。 |
+| 选中第三条，按 ⌘Enter | 得到 REMOTE，远端三条的完成次数为 0、1、1，本机为 0、0、0。执行历史正好两项，分别逐字匹配第三条的选区和第二条完整 SQL。 |
+| 光标回到第一条，点击「重跑原查询并导出全部…」 | 验收脚本代选保存路径，解析实际 CSV 得到列 scope_third 和值 REMOTE，远端计数变为 0、1、2。 |
+| 从较大的查询中选中内层 SELECT，点执行按钮 | 返回内层查询定义的列 picked。另用带嵌套块注释、美元引号、双引号列名和转义字符串的 SQL 实测，字段内的分号均正常保留。 |
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --statement-scope`。另用 `--completion --explain` 和 `--sql` 回归补全、预计计划、只读拒写及多语句选区校验。[光标所在语句](assets/database-postgres/statement-scope/caret.png) · [选区和结果](assets/database-postgres/statement-scope/selection.png) · [实际执行历史](assets/database-postgres/statement-scope/history.png)

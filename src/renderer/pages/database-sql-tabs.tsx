@@ -110,7 +110,7 @@ export function SqlTabs(connection:EditorConnection){
         const input=e.target;
         if(input instanceof HTMLTextAreaElement && active===tab.id)updateTab(tab.id,{start:input.selectionStart,end:input.selectionEnd});
       }}>
-      <SqlEditor {...connection} target={target} formId={'run-'+tab.id} tabName={tab.name} sql={tab.sql} updateDraft={(sql,start,end)=>updateTab(tab.id,{sql,start,end})} onBusy={value=>markBusy(tab.id,value)}/>
+      <SqlEditor {...connection} target={target} formId={'run-'+tab.id} tabName={tab.name} sql={tab.sql} start={tab.start} end={tab.end} updateDraft={(sql,start,end)=>updateTab(tab.id,{sql,start,end})} onBusy={value=>markBusy(tab.id,value)}/>
     </div>)}
   </div>;
 }

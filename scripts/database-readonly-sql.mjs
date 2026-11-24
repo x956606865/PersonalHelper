@@ -48,7 +48,8 @@ export async function verifySql(page,psql,local,remote){
   await run("UPDATE ops.service_runs SET status = 'passed' WHERE service = 'worker';");
   await page.getByRole('alert').filter({hasText:'25006'}).waitFor();
   await screenshot('readonly');
-  await run("COMMIT; UPDATE ops.service_runs SET status = 'passed';");
+  await editor.fill("COMMIT; UPDATE ops.service_runs SET status = 'passed';");
+  await editor.press('Meta+a');await editor.press('Meta+Enter');
   await page.getByRole('alert').filter({hasText:/syntax|multiple/i}).waitFor();
   assert.deepEqual([snapshot(local),snapshot(remote)],before);
 

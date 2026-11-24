@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {DatabaseProfile,DbReply,DbRequest,SchemaSnapshot} from '../../contracts/database';
 import {api} from '../lib/bridge';
 import {Notice,useToast} from '../components/ui';
@@ -6,13 +6,14 @@ import {Icon} from '../components/icon';
 
 import {PlanTable} from './database-plan-table';
 import {SqlDraftInput} from './database-sql-input';
+import {queryAt,statementRanges} from './database-sql-statements';
 import {SqlHistoryDialog} from './database-history';
 import {SavedSqlActions} from './database-saved-sql';
 
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
 export interface EditorConnection {session:string;profile:DatabaseProfile;schemas:string[];snapshot?:SchemaSnapshot}
-export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabName,sql,updateDraft,onBusy}:EditorConnection & {
-  target:string;formId:string;tabName:string;sql:string;updateDraft:(value:string,start:number,end:number)=>void;onBusy:(busy:boolean)=>void;
+export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabName,sql,start,end,updateDraft,onBusy}:EditorConnection & {
+  target:string;formId:string;tabName:string;sql:string;start:number;end:number;updateDraft:(value:string,start:number,end:number)=>void;onBusy:(busy:boolean)=>void;
 }){
   const request=api.database!.request;
   const [limit,setLimit]=useState<Limit>(100);
@@ -32,6 +33,8 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
     finally{setExporting(false);}
   }
   const editor=useRef<HTMLTextAreaElement>(null);
+  const ranges=useMemo(()=>statementRanges(sql),[sql]);
+  const activeSql=queryAt(sql,ranges,start,end);
   function fillDraft(value:string){
     updateDraft(value,value.length,value.length);
     requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});
@@ -42,7 +45,7 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
   },[session,request]);
 
   async function execute(kind:'sql'|'explain'|'exportFullCsv'='sql'){
-    const source=kind==='exportFullCsv'?result?.source:sql;
+    const source=kind==='exportFullCsv'?result?.source:queryAt(sql,ranges,editor.current?.selectionStart??start,editor.current?.selectionEnd??end);
     if(current.current || !source?.trim())return;
     const run=crypto.randomUUID();current.current=run;
     onBusy(true);
@@ -81,8 +84,9 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
     </div><label>最多返回 <select className="input" value={limit} disabled={busy}
       onChange={e=>setLimit(Number(e.target.value) as Limit)}>{[50,100,500].map(n=><option key={n} value={n}>{n} 行</option>)}</select></label>
       {busy?<button className="btn btn-secondary btn-sm" disabled={status==='stopping'} onClick={()=>void cancel()}>{result?'取消导出':'取消查询'}</button>:
-        <><button className="btn btn-secondary btn-sm" disabled={!sql.trim()} onClick={()=>void execute('explain')}>查看计划</button>
-        <button className="btn btn-primary btn-sm" disabled={!sql.trim()} type="submit" form={formId}>执行 <kbd>⌘↵</kbd></button></>}</div>
+        <><button className="btn btn-secondary btn-sm" disabled={!activeSql.trim()} onClick={()=>void execute('explain')}>查看计划</button>
+        <button className="btn btn-primary btn-sm" disabled={!activeSql.trim()} type="submit" form={formId}>
+          {start!==end?'执行选区':ranges.length>1?'执行当前语句':'执行'} <kbd>⌘↵</kbd></button></>}</div>
     {history && <SqlHistoryDialog session={session} location={profile.name+' · '+profile.database} close={()=>setHistory(false)} fill={fillDraft}/>}
     {error && <Notice tone="error">{error}</Notice>}
     {result?<div className="db-sql-result-head"><span className="db-sql-status" role="status">{result.more?'仅显示前 ':'返回 '}{result.rows.length} 行</span>
@@ -90,7 +94,7 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
         <button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void execute('exportFullCsv')} title={result.source}>
           {status==='fullExport'?'正在导出全部…':status==='stopping'?'正在取消…':'重跑原查询并导出全部…'}</button></div>
     </div>:status!=='idle' && <p className="db-sql-status" role="status">{status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
-    {plan && plan.source===sql && <section aria-label="预计执行计划" className="db-plan">
+    {plan && plan.source===activeSql && <section aria-label="预计执行计划" className="db-plan">
       <h3>预计执行计划</h3><PlanTable steps={plan.data.steps}/></section>}
     {result && <div className="db-scroll"><table aria-label="SQL 查询结果"><thead><tr>{result.columns.map((name,i)=><th scope="col" key={i}>{name}</th>)}</tr></thead>
       <tbody>{result.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} title={v??'NULL'}>{v===null?<em>NULL</em>:v}</td>)}</tr>)}</tbody></table></div>}

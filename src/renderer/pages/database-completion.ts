@@ -1,5 +1,5 @@
 // Resolve qualified identifiers in simple SELECTs. Strings and comments never introduce relations.
-const sqlToken=/(?<comment>--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$))|(?<literal>(?:[Ee]'(?:\\[\s\S]|''|[^'\\])*(?:'|$))|'(?:''|[^'])*(?:'|$)|(?<tag>\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)[\s\S]*?(?:\k<tag>|$))|(?<identifier>"(?:""|[^"])*(?:"|$)|[\p{L}_][\p{L}\p{N}_$]*)|\S/gu;
+import {sqlTokens} from './database-sql-statements';
 
 interface Token {raw:string;start:number;end:number;identifier?:string}
 function identifier(raw:string){
@@ -14,9 +14,9 @@ export interface SqlCompletion {
 export function completionAt(sql:string,caret:number):SqlCompletion|undefined{
   const tokens:Token[]=[];
   let index=0;
-  for(const match of sql.matchAll(sqlToken)){
-    const raw=match[0],start=match.index,end=start+raw.length;
-    if(match.groups?.comment){
+  for(const token of sqlTokens(sql)){
+    const {raw,start,end}=token;
+    if(token.comment){
       if(start<caret && caret<=end)return;
       continue;
     }
@@ -24,7 +24,7 @@ export function completionAt(sql:string,caret:number):SqlCompletion|undefined{
       if(start>=caret)break;
       tokens.length=0;index=0;continue;
     }
-    tokens.push({raw,start,end,identifier:match.groups?.identifier?identifier(raw):undefined});
+    tokens.push({raw,start,end,identifier:token.identifier?identifier(raw):undefined});
     if(start<caret)index=tokens.length;
   }
   let last=tokens[index-1],prefix='',start=caret,end=caret,quoted=false;

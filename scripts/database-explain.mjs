@@ -40,7 +40,7 @@ WHERE request_key = 74618;`;
     assert.equal(await editor.inputValue(),query);assert.equal(await result.count(),0);
     assert.deepEqual(counts(),[0,0]);await page.locator('.db-page').screenshot({path:path.join(shots,shot+'.png')});
   }
-  await editor.fill(query+' SELECT 2;');assert.equal(await plan.count(),0);await explain.click();
+  await editor.fill(query+' SELECT 2;');await editor.press('Meta+a');assert.equal(await plan.count(),0);await explain.click();
   await page.getByRole('alert').waitFor();assert.deepEqual(counts(),[0,0]);
   await editor.fill(query);await editor.press('Meta+Enter');await result.waitFor();
   assert.equal(await result.locator('tbody td').innerText(),'618');
