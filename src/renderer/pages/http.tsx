@@ -15,6 +15,7 @@ import {WebSocketPanel,type SocketPhase} from './http-websocket';
 import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
 import {HttpTimingDetails} from './http-timing';
+import {XmlResponseBody} from './http-xml';
 import {HtmlResponseBody} from './http-html';
 import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
@@ -60,7 +61,8 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
   const {responseTab,result,transfer,error}=item;
   const [showTiming,setShowTiming]=useState(false);
   const response=result && 'status' in result?result:undefined;
-  const html=response?.headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';',1)[0]?.trim().toLowerCase()==='text/html');
+  const mediaType=response?.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';',1)[0]?.trim().toLowerCase();
+  const xml=mediaType==='text/xml' || mediaType==='application/xml' || mediaType?.endsWith('+xml');
   const hops=result && 'hops' in result?result.hops:undefined;
   const sent=result?.sentRequest;
   const views:RequestTab['responseTab'][]=['正文'];
@@ -82,7 +84,7 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
         </>:error?<Notice tone="error">{error}</Notice>:result && 'canceled' in result?<p className="http-muted" role="status">已取消</p>:response?<>
           {responseTab==='正文'?(response.download?<div className="http-download-result" role="status">
             <Icon name="download" size={16}/><strong>已保存 {response.download.name}</strong><span>{response.download.bytes.toLocaleString()} 字节</span>
-          </div>:html && response.body && !response.truncated?<HtmlResponseBody body={response.body}/>:<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>):
+          </div>:mediaType==='text/html' && response.body && !response.truncated?<HtmlResponseBody body={response.body}/>:xml && response.body && !response.truncated?<XmlResponseBody body={response.body}/>:<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>):
             <table className="http-header-table" aria-label="响应头"><tbody>{response.headers.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}</tbody></table>}</>:
           <p className="http-muted" role="status">{transfer?{sending:'正在发送请求…',receiving:'正在接收响应…',canceling:'正在取消…'}[transfer.phase]:'发送请求后在这里查看响应。'}</p>}
       </section>;

@@ -301,3 +301,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 
 .http-html-preview {display:block;width:100%;height:clamp(200px,32vh,360px);box-sizing:border-box;border:1px solid var(--border);border-radius:8px;background:#fff;color-scheme:light}
 .http-response pre.http-html-raw {margin:0;white-space:pre;overflow:auto}
+.http-xml-tag {color:light-dark(#5d4288,#cbb3f0)}
+.http-xml-attribute {color:light-dark(#185d91,#94c8f5)}
+.http-xml-value {color:light-dark(#25633d,#8fcca8)}
+.http-xml-markup {color:var(--muted-foreground)}
