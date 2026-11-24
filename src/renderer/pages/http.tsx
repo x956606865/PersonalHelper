@@ -1,4 +1,4 @@
-import {Activity,useEffect,useRef,useState} from 'react';
+import {Activity,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {httpTemplate,type HttpRequest,type SavedRequest,type HttpSendResult} from '../../contracts/http-client';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {encodeHttpPairs,maskHttpText,queryParts,resolveHttpDraft,sensitiveKey,withQuery,type HttpEnvironment} from '../../contracts/http-environment';
@@ -53,7 +53,7 @@ function ResponseCard({item,select}:{item:RequestTab;select:(name:RequestTab['re
       </section>;
 }
 
-export function HttpPage(){
+export function HttpPage({visible}:{visible:boolean}){
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
   const nextNumber=useRef(2);
@@ -97,6 +97,13 @@ export function HttpPage(){
   },[]);
   const selected=entries.find(e=>e.id===id);
   const strip=useRef<HTMLDivElement>(null);
+  const lastFocus=useRef<HTMLElement|null>(null);
+  useLayoutEffect(()=>{
+    if(!visible)return;
+    const previous=lastFocus.current;
+    if(previous?.checkVisibility() && !previous.matches(':disabled'))previous.focus({preventScroll:true});
+    else strip.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({preventScroll:true});
+  },[visible]);
   useEffect(()=>{
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[id]);
@@ -156,7 +163,8 @@ export function HttpPage(){
     }
   }
 
-  return <main className="page http-page"><div className="page-inner">
+  // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
+  return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onFocusCapture={e=>{lastFocus.current=e.target;}}><div className="page-inner">
     <header className="page-head"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入 cURL</button></header>
     {loadError && <Notice tone="error">{loadError}</Notice>}
@@ -240,5 +248,5 @@ export function HttpPage(){
         <textarea aria-label="cURL 命令" className="input http-code" placeholder="curl 'https://api.example.com/…'" spellCheck={false} value={value} onChange={e=>{setValue(e.target.value);setFeedback('');}}/>}
       {feedback && <Notice tone="error">{feedback}</Notice>}
     </Dialog>}
-  </div></main>;
+  </div></main></Activity>;
 }

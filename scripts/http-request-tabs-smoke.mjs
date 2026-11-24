@@ -7,10 +7,11 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const temp=await mkdtemp(path.join(tmpdir(),'rei-http-tabs-'));
-const shots=path.resolve('docs/plans/assets/http-request-tabs');
+const switchModules=process.argv.includes('--switch-modules');
+const shots=path.resolve('docs/plans/assets',switchModules?'http-module-switch':'http-request-tabs');
 const name='部署 清单.txt',note='QA 发布验收',bytes=Buffer.from('release=73\n');
 const qaHits=[],localHits=[];
-let app,uploaded,qaResponse,localResponse;
+let app,page,uploaded,qaResponse,localResponse;
 const qa=createServer(async(req,res)=>{
   qaHits.push([req.method,req.url]);
   qaResponse=res;
@@ -32,9 +33,11 @@ const start=async(server)=>{
 try{
   await mkdir(shots,{recursive:true});await writeFile(path.join(temp,name),bytes);
   const [qaUrl,localUrl]=await Promise.all([start(qa),start(local)]);
+  if(switchModules)await writeFile(path.join(temp,'.zshrc'),'HISTFILE=/dev/null\n');
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
+    env:switchModules?{...process.env,ZDOTDIR:temp}:process.env,
     args:['--core-user-data='+path.join(temp,'profile'),'--use-mock-keychain']});
-  const page=await app.firstWindow();page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:'reduce'});
+  page=await app.firstWindow();page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:'reduce'});
   const button=name=>page.getByRole('button',{name,exact:true});
   const tab=name=>page.getByRole('tab',{name,exact:true});
   const response=page.getByRole('region',{name:'响应',exact:true});
@@ -58,7 +61,9 @@ try{
     const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector:'input[type=file]'});
     await session.send('DOM.setFileInputFiles',{nodeId,files:[path.join(temp,name)]});
   }finally{await session.detach();}
+  if(switchModules)await page.getByLabel('文本值 1').fill('已保存的旧备注');
   await save('上传');
+  if(switchModules)await page.getByLabel('文本值 1').fill(note);
   await button('新建请求').click();await createEnv('本机',localUrl);
   await url.fill('{{baseUrl}}/health?detail=full');await save('查状态');
   await page.getByText('请求已保存',{exact:true}).first().waitFor({state:'hidden'});
@@ -71,9 +76,33 @@ try{
   assert.equal(await env.locator('option:checked').innerText(),'本机');
   assert.equal(await page.getByLabel('参数值 1').inputValue(),'full');
   await button('发送').click();await response.getByText('正在接收响应…',{exact:true}).waitFor();
-  await tab('上传').click();localResponse.end('"status":"healthy"}');
-  await response.getByText('正在接收响应…',{exact:true}).waitFor();
-  await tab('查状态').click();await response.getByText('200 OK',{exact:true}).waitFor();
+  if(switchModules){
+    const nav=page.getByRole('navigation',{name:'主导航'});
+    await tab('查状态').focus();
+    await nav.getByRole('button',{name:'终端',exact:true}).click();
+    const terminal=page.getByRole('main',{name:'终端'});
+    const editor=terminal.getByLabel('命令编辑器');
+    await editor.fill('git status');
+    assert.equal(await editor.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator('main.http-page').isVisible(),false);
+    localResponse.end('"status":"healthy"}');
+    // Observe completion through read-only history while the terminal still owns focus.
+    await page.waitForFunction(async()=>(await window.reiPanel.http.history({page:0})).items.some(
+      item=>item.name==='查状态' && item.environmentName==='本机' && item.status===200));
+    assert.equal(await editor.inputValue(),'git status');
+    assert.equal(await editor.evaluate(el=>el===document.activeElement),true);
+    assert.equal(qaResponse.destroyed,false);
+    await terminal.screenshot({path:path.join(shots,'terminal.png')});
+    await nav.getByRole('button',{name:'接口',exact:true}).click();
+    assert.deepEqual(await page.getByRole('tablist',{name:'请求标签'}).getByRole('tab').evaluateAll(
+      nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['上传','查状态']);
+    assert.equal(await tab('查状态').getAttribute('aria-selected'),'true');
+    assert.equal(await tab('查状态').evaluate(el=>el===document.activeElement),true);
+  }else{
+    await tab('上传').click();localResponse.end('"status":"healthy"}');
+    await response.getByText('正在接收响应…',{exact:true}).waitFor();await tab('查状态').click();
+  }
+  await response.getByText('200 OK',{exact:true}).waitFor();
   await button('原文').click();
   const body='{"environment":"LOCAL","status":"healthy"}';
   assert.equal(await response.getByLabel('响应原文').textContent(),body);
@@ -96,8 +125,15 @@ try{
   assert.equal(await env.locator('option:checked').innerText(),'本机');
   assert.equal(await url.inputValue(),'{{baseUrl}}/health?detail=full');
   assert.deepEqual(qaHits,[['POST','/upload?batch=qa73']]);assert.deepEqual(localHits,[['GET','/health?detail=full']]);
-  console.log(JSON.stringify({qaHits,localHits,disconnected:qaResponse.destroyed,retainedFile:name,localBody:body}));
+  console.log(JSON.stringify({switchModules,qaHits,localHits,disconnected:qaResponse.destroyed,retainedFile:name,localBody:body}));
 }finally{
-  try{await app?.close();}finally{for(const server of [qa,local]){server.closeAllConnections();server.close();}
+  try{
+    if(switchModules && app && page && !page.isClosed()){
+      const closed=app.waitForEvent('close',{timeout:20000});
+      await app.evaluate(({app})=>app.quit()).catch(()=>{});
+      await Promise.race([closed,page.getByRole('button',{name:'停止并退出',exact:true}).click().catch(e=>{if(!page.isClosed())throw e;})]);
+      await closed;
+    }else await app?.close();
+  }finally{for(const server of [qa,local]){server.closeAllConnections();server.close();}
     await rm(temp,{recursive:true,force:true});}
 }

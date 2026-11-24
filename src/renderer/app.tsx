@@ -71,6 +71,9 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
   if (route !== requested) setRoute(route);
   const [zone, setZone] = useState(currentZone);
   const [terminalOpened, setTerminalOpened] = useState(false);
+  const httpVisible = route.page === 'http';
+  const [httpOpened, setHttpOpened] = useState(httpVisible);
+  useEffect(() => { if (httpVisible) setHttpOpened(true); }, [httpVisible]);
   const [reload, setReload] = useState<TerminalReloadRequest | null>(null);
   const cancelReload = useCallback(() => setReload(null), []);
   useEffect(() => api.terminal?.onReloadRequested(request => setReload(current => current ?? request)), []);
@@ -114,7 +117,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
-      {route.page === 'http' && <HttpPage/>}
+      {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible}/>}
       {route.page === 'database' && <DatabasePage/>}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}
