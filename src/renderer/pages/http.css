@@ -62,7 +62,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-header-table th {width:34%;font-weight:500;color:var(--muted-foreground)}
 .http-header-table tr+tr {border-top:1px solid var(--border)}
 .http-multipart {display:grid;gap:8px}
-.http-multipart-row {display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,2fr) auto;gap:8px;align-items:start}
+.http-multipart-row {display:grid;grid-template-columns:20px minmax(80px,1fr) minmax(0,2fr) auto;gap:8px;align-items:center}
 .http-multipart-row .input {width:100%;min-width:0}
 .http-multipart-row textarea {field-sizing:content;min-height:32px;max-height:140px;resize:none;line-height:20px;padding:5px 10px}
 .http-file-field,.http-form-actions {display:flex;gap:8px;align-items:center}
@@ -121,7 +121,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-field-value {display:block;max-height:140px;overflow:auto;border-radius:7px;background:var(--muted);padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 var(--font-mono);user-select:text}
 .http-pairs[data-toggles=true]>div {grid-template-columns:20px minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center}
 .http-pair-check {width:15px;height:15px;justify-self:center;margin:0;accent-color:var(--primary);cursor:pointer}
-.http-pairs [data-enabled=false] .input {color:var(--muted-foreground);background:var(--muted)}
+.http-pairs [data-enabled=false] .input,.http-multipart-row[data-enabled=false] .input {color:var(--muted-foreground);background:var(--muted)}
 .http-send-actions,.http-download-result {display:flex;align-items:center;gap:6px}
 .http-download-result {gap:10px;flex-wrap:wrap;padding:8px 0;font-size:13px}
 .http-download-result strong {overflow-wrap:anywhere}

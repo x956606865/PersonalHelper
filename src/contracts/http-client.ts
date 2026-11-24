@@ -16,6 +16,11 @@ function validUrl(value:string){
 export const maxTimeoutSeconds=Math.floor(0x7fffffff/1000);
 export const httpTimeout=z.number().int().positive().max(maxTimeoutSeconds);
 export const binaryBody=z.object({hint:z.string().max(1024).optional()});
+const pausedPair=z.object({
+  index:z.number().int().nonnegative(),
+  pair:z.tuple([z.string().max(65536),z.string().max(65536)]),
+  raw:z.string().max(32768).optional(),
+});
 const fields=z.object({
   binary:binaryBody.optional(),
   method:z.enum(httpMethods),
@@ -32,19 +37,14 @@ function requestBody(r:{method:HttpMethod;body:string;multipart?:unknown[];binar
   if(r.binary || r.multipart)return allowsHttpBody(r.method) && !r.body && !(r.binary && r.multipart);
   return allowsHttpBody(r.method) || !r.body;
 }
-export const httpTemplate=fields.refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
+export const httpTemplate=fields.extend({pausedForm:z.array(pausedPair).optional()}).refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
 export const curlDraft=httpTemplate.safeExtend({oauthAuth:oauthAuth.optional(),basicAuth:basicAuth.optional(),queryAuth:queryApiKey.optional()});
-export const httpRequest=fields.refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'请检查当前方法和请求体格式。');
-export type HttpRequest=z.infer<typeof httpRequest>;
-const pausedPair=z.object({
-  index:z.number().int().nonnegative(),
-  pair:z.tuple([z.string().max(65536),z.string().max(65536)]),
-  raw:z.string().max(32768).optional(),
-});
+export const httpRequest=fields.extend({multipart:fields.shape.multipart.transform(parts=>parts?.filter(part=>!part.disabled))}).refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'请检查当前方法和请求体格式。');
+export type HttpRequest=z.infer<typeof httpTemplate>;
 const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
 export type PausedRows=z.infer<typeof pausedRows>;
 export const requestExample=z.object({
-  id:z.uuid(),name:z.string().trim().min(1).max(120),query:z.string(),pausedQuery:pausedRows.shape.query.optional(),
+  id:z.uuid(),name:z.string().trim().min(1).max(120),query:z.string(),pausedQuery:pausedRows.shape.query.optional(),pausedForm:httpTemplate.shape.pausedForm,
   pathParams:fields.shape.pathParams,body:fields.shape.body,contentType:z.string().optional(),
   multipart:fields.shape.multipart,binary:fields.shape.binary,headerOverrides:fields.shape.headers.optional(),
   source:z.object({method:fields.shape.method,url:fields.shape.url,headers:fields.shape.headers,auth:httpAuth.optional()}).optional(),

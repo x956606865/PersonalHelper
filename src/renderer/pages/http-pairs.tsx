@@ -24,7 +24,7 @@ export function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:s
       {source?.(key)}
     </div>)}
     <footer className="http-pair-actions"><button className="btn btn-secondary btn-sm" onClick={()=>update([...rows,{pair:['',''],enabled:true}])}><Icon name="plus" size={14}/>添加{label}</button>
-      {toggles && <BulkPaste key={label} kind={label==='参数'?'查询参数':'请求头'} append={more=>update([...rows,...more])}/>}
+      {toggles && label!=='表单字段' && <BulkPaste key={label} kind={label==='参数'?'查询参数':'请求头'} append={more=>update([...rows,...more])}/>}
     </footer>
   </div>;
 }

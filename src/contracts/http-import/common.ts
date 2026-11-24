@@ -34,13 +34,17 @@ export function draft(method:unknown,url:string):HttpRequest{
 export function setForm(request:HttpRequest,params:unknown,mime:string){
   if(!allowsHttpBody(request.method))return;
   if(mime.startsWith('multipart/form-data')){
-    request.multipart=active(params).flatMap((row):NonNullable<HttpRequest['multipart']>=>{
+    request.multipart=rows(params).flatMap((row):NonNullable<HttpRequest['multipart']>=>{
       const name=str(row.name??row.key);
-      if(row.type!=='file' && !row.fileName)return [{kind:'text' as const,name,value:literal(row.value)}];
+      const disabled=row.disabled===true || row.enabled===false || row.enable===false?true:undefined;
+      if(disabled && !name)return [];
+      if(row.type!=='file' && !row.fileName)return [{kind:'text' as const,disabled,name,value:literal(row.value)}];
       const sources=Array.isArray(row.src)?row.src:[row.src??row.fileName??row.value];
-      return (sources.length?sources:['']).map(file=>({kind:'file' as const,name,hint:str(file).split(/[/\\]/).pop(),mediaType:str(row.contentType)||undefined}));
+      return (sources.length?sources:['']).map(file=>({kind:'file' as const,disabled,name,hint:str(file).split(/[/\\]/).pop(),mediaType:str(row.contentType)||undefined}));
     });
   }else{
+    const paused=pausedQueryRows(params);
+    if(paused.length)request.pausedForm=paused;
     request.body=encodeHttpPairs(pairs(params));setHeader(request,'Content-Type','application/x-www-form-urlencoded');
   }
 }

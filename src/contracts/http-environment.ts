@@ -71,7 +71,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   }
   const {base,query,fragment}=queryParts(draft.url);
   // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
-  const {pathParams,basicAuth,queryAuth,oauthAuth,...template}=draft;
+  const {pausedForm:_pausedForm,pathParams,basicAuth,queryAuth,oauthAuth,...template}=draft;
   const values=new Map(pathParams),pathFields=new Map<string,string>();
   const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
   let pathError='';
@@ -144,7 +144,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   }
   const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
   const body=allowsHttpBody(draft.method)?expand(draft.body,form):'';
-  const multipart=allowsHttpBody(draft.method)?draft.multipart?.map(part=>part.kind==='text'
+  const multipart=allowsHttpBody(draft.method)?draft.multipart?.filter(part=>!part.disabled).map(part=>part.kind==='text'
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
   const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;

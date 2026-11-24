@@ -5,7 +5,7 @@ import {encodeHttpPairs,queryParts,sensitiveKey} from './http-environment';
 import {allowsHttpBody} from './http-method';
 
 export function exampleValues(request:HttpRequest,baseHeaders:HttpRequest['headers']=request.headers){
-  const {body,multipart,binary,pathParams}=request;
+  const {body,pausedForm,multipart,binary,pathParams}=request;
   const contentType=request.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1];
   const editable=(key:string)=>!sensitiveKey(key) && !/^(?:content-type|cookie|(?:proxy-)?authorization|host|content-length)$/i.test(key);
   const changed=new Set(request.headers.filter(([key])=>editable(key)).map(([key])=>key.toLowerCase()));
@@ -14,10 +14,10 @@ export function exampleValues(request:HttpRequest,baseHeaders:HttpRequest['heade
     if(JSON.stringify(values(request.headers))===JSON.stringify(values(baseHeaders)))changed.delete(name);
   }
   const headerOverrides=changed.size?request.headers.filter(([key])=>changed.has(key.toLowerCase())):undefined;
-  return {headerOverrides,query:queryParts(request.url).query,pathParams,body,contentType,multipart,binary};
+  return {headerOverrides,query:queryParts(request.url).query,pathParams,body,pausedForm,contentType,multipart,binary};
 }
 
-type ExampleValues=Pick<RequestExample,'query'|'body'|'pathParams'|'contentType'|'multipart'|'binary'|'headerOverrides'|'source'>;
+type ExampleValues=Pick<RequestExample,'query'|'body'|'pausedForm'|'pathParams'|'contentType'|'multipart'|'binary'|'headerOverrides'|'source'>;
 
 export function applyExample(request:HttpRequest,example:ExampleValues,previous?:RequestExample,baseHeaders:HttpRequest['headers']=request.headers):HttpRequest{
   const method=example.source?.method??request.method;
@@ -33,7 +33,7 @@ export function applyExample(request:HttpRequest,example:ExampleValues,previous?
   }
   const canSendBody=allowsHttpBody(method);
   return {...request,method,url:base+(example.query?'?'+example.query:'')+fragment,headers:example.source?.headers??inheritedHeaders(),pathParams:example.pathParams,
-    body:canSendBody?example.body:'',multipart:canSendBody?example.multipart:undefined,binary:canSendBody?example.binary:undefined};
+    body:canSendBody?example.body:'',pausedForm:canSendBody?example.pausedForm:undefined,multipart:canSendBody?example.multipart:undefined,binary:canSendBody?example.binary:undefined};
 }
 
 // Capture the editor values used for this send, retaining variable references and file names only.

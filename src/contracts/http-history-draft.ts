@@ -49,6 +49,7 @@ export function historyRefills(draft:HttpRequest){
   for(const [key,value] of draft.headers)if(marker.test(key) || marker.test(value))fields.add('请求头 '+key);
   if(marker.test(draft.body))fields.add('请求体');
   for(const part of draft.multipart??[]){
+    if(part.disabled)continue;
     if(marker.test(part.name) || (part.kind==='text' && marker.test(part.value)))fields.add('表单字段 '+part.name);
   }
   return [...fields];

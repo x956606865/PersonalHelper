@@ -6,7 +6,9 @@ export type DraftPart=MultipartPart & {file?:File};
 export function MultipartEditor({parts,update}:{parts:DraftPart[];update:(parts:DraftPart[])=>void}){
   const replace=(index:number,part:DraftPart)=>update(parts.map((item,i)=>i===index?part:item));
   return <div className="http-multipart">
-    {parts.map((part,i)=><div className="http-multipart-row" key={i}>
+    {parts.map((part,i)=><div className="http-multipart-row" key={i} data-enabled={!part.disabled}>
+      <input type="checkbox" className="http-pair-check" aria-label={'启用表单字段 '+(i+1)} checked={!part.disabled}
+        onChange={e=>replace(i,{...part,disabled:e.target.checked?undefined:true})}/>
       <input className="input" aria-label={'字段名称 '+(i+1)} placeholder="字段名" value={part.name}
         onChange={e=>replace(i,{...part,name:e.target.value})}/>
       {part.kind==='text'?<textarea rows={1} className="input" aria-label={'文本值 '+(i+1)} placeholder="文本值" value={part.value}

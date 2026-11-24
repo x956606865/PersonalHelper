@@ -7,8 +7,8 @@ import {httpMethods} from './http-method';
 const pair=z.tuple([z.string(),z.string()]);
 const paused=z.array(z.object({index:z.number().int().nonnegative(),pair,raw:z.string().optional()}));
 const upload=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('text'),name:z.string(),value:z.string()}),
-  z.object({kind:z.literal('file'),name:z.string(),hint:z.string().optional(),mediaType:z.string().optional()}),
+  z.object({kind:z.literal('text'),disabled:z.literal(true).optional(),name:z.string(),value:z.string()}),
+  z.object({kind:z.literal('file'),disabled:z.literal(true).optional(),name:z.string(),hint:z.string().optional(),mediaType:z.string().optional()}),
 ]);
 const auth=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('none')}),
@@ -21,7 +21,7 @@ const auth=z.discriminatedUnion('kind',[
 export const workspaceTab=z.object({
   id:z.uuid(),number:z.number().int().positive(),envId:z.string(),auth:auth.optional(),
   exampleId:z.uuid().optional(),ws:socketDraft.optional(),tab:z.enum(['查询参数','请求头','请求体','鉴权']),paused:z.object({query:paused,headers:paused}),
-  draft:z.object({method:z.enum(httpMethods),url:z.string(),headers:z.array(pair),body:z.string(),timeoutSeconds:z.number().optional(),followRedirects:z.boolean().optional(),
+  draft:z.object({method:z.enum(httpMethods),url:z.string(),headers:z.array(pair),body:z.string(),pausedForm:paused.optional(),timeoutSeconds:z.number().optional(),followRedirects:z.boolean().optional(),
     pathParams:z.array(pair).optional(),multipart:z.array(upload).optional(),binary:binaryBody.optional()}),
 });
 export const workspaceLayout=z.object({

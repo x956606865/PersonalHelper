@@ -3,8 +3,8 @@ import {z} from 'zod';
 export const multipartType='multipart/form-data';
 const name=z.string().min(1).max(1024).regex(/^[^\r\n\0]+$/);
 export const multipartPart=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('text'),name,value:z.string().max(2*1024*1024)}),
-  z.object({kind:z.literal('file'),name,hint:z.string().max(1024).optional(),mediaType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).optional()}),
+  z.object({kind:z.literal('text'),disabled:z.literal(true).optional(),name,value:z.string().max(2*1024*1024)}),
+  z.object({kind:z.literal('file'),disabled:z.literal(true).optional(),name,hint:z.string().max(1024).optional(),mediaType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).optional()}),
 ]);
 export type MultipartPart=z.infer<typeof multipartPart>;
 
