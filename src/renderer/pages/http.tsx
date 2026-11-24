@@ -1,4 +1,4 @@
-import {archiveValues,credentialVariables} from '../../contracts/http-archive-values';
+import {archiveValues,credentialVariableNames,credentialVariables} from '../../contracts/http-archive-values';
 import {ExampleControls,ExampleNameDialog} from './http-examples';
 import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
 import type {RequestExample} from '../../contracts/http-client';
@@ -170,7 +170,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [field,setField]=useState<ResponseField>();
-  const [envDialog,setEnvDialog]=useState<'new'|'edit'>();
+  const [envDialog,setEnvDialog]=useState<'new'|'edit'|'import'>();
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
@@ -184,7 +184,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const withAuth=applyAuth(draft,policy,managedHeaders);
   const resolved=resolveHttpDraft(withAuth,environment);
   const refills=historyRefills(withAuth);
-  const variableNames=(environment?.variables??[]).map(v=>v.key);
+  const variableNames=(environment?.variables??[]).filter(v=>v.enabled!==false).map(v=>v.key);
   function rememberEnvironment(env:HttpEnvironment){
     setEnvironments(rows=>[...rows.filter(row=>row.id!==env.id),env].sort((a,b)=>a.name.localeCompare(b.name)));
   }
@@ -443,14 +443,39 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
 
   const socketBusy=!!active.socketPhase && active.socketPhase!=='closed';
   const handshake=active.ws?resolveSocketHandshake(active.ws.url,policy,environment):undefined;
+  function environmentCredentialKeys(){
+    const httpEntries=entries.filter(e=>e.kind!=='websocket');
+    const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
+    const keys=credentialVariableNames([...folders,...entries,...tabs,...sources].map(item=>item.auth));
+    // A request may bind a credential directly in a header or a query parameter.
+    for(const request of [...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources]){
+      const {query}=queryParts(request.url);
+      for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
+        if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
+        for(const match of value.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g))keys.add(match[1]!);
+      }
+    }
+    return keys;
+  }
+  async function exportEnvironment(env:HttpEnvironment){
+    try{
+      const keys=environmentCredentialKeys();
+      if(await client.exportEnvironment(env,env.variables.filter(v=>keys.has(v.key)).map(v=>v.key)))toast('success','已导出环境「'+env.name+'」，凭据值已留空');
+    }catch(e){toast('error',errorText(e));}
+  }
   const environmentControls=<>
     <label>环境<select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
-      if(e.target.value==='new')setEnvDialog('new');else selectEnvironment(e.target.value);
+      const value=e.target.value;
+      if(value==='new' || value==='import')setEnvDialog(value);
+      else if(value==='export' && environment)void exportEnvironment(environment);
+      else selectEnvironment(value);
     }}>
       <option value="">无环境</option>
       {envId && !environment && <option value={envId} disabled>{libraryReady?'原环境不可用':'读取环境中…'}</option>}
       {environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}
       <option value="new">＋ 新建环境…</option>
+      <option value="import" disabled={!libraryReady}>导入 Postman 环境…</option>
+      {environment && <option value="export" disabled={!libraryReady}>导出当前环境…</option>}
     </select></label>
     {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy || socketBusy} title="编辑环境"
       aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
@@ -572,7 +597,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
-    {envDialog && <EnvironmentDialog initial={envDialog==='edit'?environment:undefined} close={()=>setEnvDialog(undefined)} saved={env=>{
+    {envDialog && <EnvironmentDialog mode={envDialog} initial={envDialog==='edit'?environment:undefined} existingNames={environments.map(e=>e.name)} credentialKeys={environmentCredentialKeys()} close={()=>setEnvDialog(undefined)} saved={env=>{
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}

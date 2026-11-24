@@ -17,7 +17,7 @@ export function ResponseVariableDialog({field,environment,close,saved}:{
     :key && !variableKey.safeParse(key).success?'变量名只能包含字母、数字和下划线，且不能以数字开头。':'';
   async function save(){
     if(!key || invalid || busy)return;
-    const variable={key,value:field.value,secret};
+    const variable={...existing,key,value:field.value,secret};
     const variables=existing?environment.variables.map(v=>v.key===key?variable:v):[...environment.variables,variable];
     const result=httpEnvironment.safeParse({...environment,variables});
     if(!result.success){setError('每个环境最多可保存 128 个变量。');return;}

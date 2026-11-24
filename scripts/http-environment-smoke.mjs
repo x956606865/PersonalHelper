@@ -46,7 +46,8 @@ async function createEnv(env,token){
 async function verifyResponse(env){
   const response=page.getByRole('region',{name:'响应'});
   await response.getByText('200 OK',{exact:true}).waitFor();
-  assert.deepEqual(JSON.parse(await response.locator('pre').innerText()),{environment:env.name,authorization:'Bearer ••••'});
+  await response.getByRole('button',{name:'原文',exact:true}).click();
+  assert.deepEqual(JSON.parse(await response.getByLabel('响应原文').innerText()),{environment:env.name,authorization:'Bearer ••••'});
   assert.deepEqual(env.requests,[{host:env.host,path:'/health?service='+encodeURIComponent('库存 & API'),auth:'Bearer '+env.token}]);
 }
 try{

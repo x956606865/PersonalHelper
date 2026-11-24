@@ -33,9 +33,12 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-target code {overflow-wrap:anywhere;color:var(--foreground)}
 .http-missing {margin:8px 0 0;color:var(--destructive);font-size:13px}
 .http-env-form {margin:0;padding:0;border:0;min-width:0;display:grid;gap:16px}
+.http-env-import {display:flex;align-items:center;gap:10px;min-width:0}
+.http-env-import>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground);font-size:13px}
 .http-env-vars {display:grid;gap:8px}
-.http-env-row {display:grid;grid-template-columns:minmax(80px,1fr) minmax(100px,1.65fr) 32px 28px;gap:8px;align-items:center}
+.http-env-row {display:grid;grid-template-columns:32px minmax(80px,1fr) minmax(100px,1.65fr) 32px 28px;gap:8px;align-items:center}
 .http-env-row .input {min-width:0;width:100%}
+.http-env-labels>span:first-child,.http-env-labels>span:last-child {text-align:center}
 .http-env-labels {color:var(--muted-foreground);font-size:12px}
 .http-env-row input[type=checkbox]{justify-self:center;accent-color:var(--primary)}
 .http-env-form>button {justify-self:start}

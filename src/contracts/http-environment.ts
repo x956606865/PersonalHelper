@@ -6,7 +6,7 @@ import type {HttpRequest} from './http-client';
 export const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 export const httpEnvironment=z.object({
   id:z.uuid(),name:z.string().trim().min(1).max(120),
-  variables:z.array(z.object({key:variableKey,value:z.string().max(32768),secret:z.boolean()})).max(128),
+  variables:z.array(z.object({key:variableKey,value:z.string().max(32768),secret:z.boolean(),enabled:z.boolean().optional()})).max(128),
 }).refine(env=>new Set(env.variables.map(v=>v.key)).size===env.variables.length);
 export type HttpEnvironment=z.infer<typeof httpEnvironment>;
 export const sensitiveKey=(key:string)=>/token|password|secret|api[_-]?key/i.test(key);
@@ -34,7 +34,7 @@ export function withQuery(value:string,pairs:[string,string][]){
 
 export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   format?:(variable:HttpEnvironment['variables'][number],encoded:boolean)=>string|undefined){
-  const variables=new Map(env?.variables.map(v=>[v.key,v]));
+  const variables=new Map(env?.variables.filter(v=>v.enabled!==false).map(v=>[v.key,v]));
   const missing=new Set<string>();
   const secrets=new Set<string>();
   function expand(text:string,query=false,credential=false){

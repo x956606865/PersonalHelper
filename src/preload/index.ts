@@ -183,6 +183,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     copyCurl:(draft,environment,files)=>ipcRenderer.invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
     listEnvironments:()=>ipcRenderer.invoke('http:environments'),saveEnvironment:entry=>ipcRenderer.invoke('http:save-environment',entry),
     loadImportDocument:url=>ipcRenderer.invoke('http:load-import-document',url),
+    exportEnvironment:(env,keys)=>ipcRenderer.invoke('http:export-environment',env,keys),
     exportFolder:id=>ipcRenderer.invoke('http:export-folder',id),
     listFolders:()=>ipcRenderer.invoke('http:folders'),createFolder:(parent,name)=>ipcRenderer.invoke('http:create-folder',parent,name),
     updateFolder:(id,change)=>ipcRenderer.invoke('http:update-folder',id,change),
