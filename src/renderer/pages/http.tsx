@@ -3,7 +3,9 @@ import {archiveValues,credentialVariableNames,credentialVariables} from '../../c
 import {ExampleControls,ExampleNameDialog} from './http-examples';
 import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
 import type {RequestExample} from '../../contracts/http-client';
-import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent} from 'react';
+import {importCurl} from '../../contracts/http-curl';
+import {isCurl} from '../../contracts/http-import';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
@@ -58,6 +60,13 @@ interface RequestTab extends WorkspaceTab {
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
   return {id,number,envId,draft,paused,tab:draft.binary || draft.multipart || draft.body || draft.pausedForm?.length?'请求体':'查询参数',responseTab:'正文'};
+}
+function isBlankRequest(tab:RequestTab){
+  const {draft,paused}=tab;
+  return !tab.ws && !tab.auth && !tab.result && !tab.transfer && !tab.error && !tab.exampleId
+    && draft.method==='GET' && !draft.url && !draft.headers.length && !draft.body && !draft.multipart && !draft.binary
+    && draft.timeoutSeconds===undefined && !draft.followRedirects && !draft.pathParams?.length
+    && !draft.pausedForm?.length && !paused.headers.length && !paused.query.length;
 }
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
 function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>void;item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
@@ -257,6 +266,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     return ()=>{active=false;};
   },[]);
   const strip=useRef<HTMLDivElement>(null);
+  const addressInput=useRef<HTMLInputElement>(null);
+  const focusPastedAddress=useRef(false);
+  useLayoutEffect(()=>{
+    if(focusPastedAddress.current){
+      focusPastedAddress.current=false;
+      addressInput.current?.focus();
+    }
+  },[id,draft]);
   const lastFocus=useRef<HTMLElement|null>(null);
   const restoreFocus=useRef(initial?.layout.focus);
   useLayoutEffect(()=>{
@@ -297,10 +314,20 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
-    const reuse=request && !active.ws && !selected && !active.auth && !draft.url && draft.method==='GET' && !draft.headers.length && !paused.headers.length && !paused.query.length && !draft.body && !draft.multipart && !draft.binary && !result && !transfer;
-    const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId,savedPaused),auth};
+    const reuse=request && !selected && isBlankRequest(active);
+    const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId??(reuse?id:undefined),savedPaused),auth};
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
+  }
+  function pasteAddress(event:ClipboardEvent<HTMLInputElement>){
+    const text=event.clipboardData.getData('text/plain');
+    if(!isCurl(text))return;
+    event.preventDefault();
+    try{
+      const request=importCurl(text);
+      focusPastedAddress.current=true;
+      open(request);
+    }catch(error){toast('error',errorText(error));}
   }
   function openHistory(sent:SentRequest,needsCookie?:boolean){
     const item=createTab(nextNumber.current++,sent.environmentId??'',historyDraft(sent,needsCookie));
@@ -565,7 +592,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           <div className="http-address"><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
-          <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" />}</VariableField>
+          <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL 或粘贴 cURL 命令" />}</VariableField>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
