@@ -1,3 +1,4 @@
+import {VariableField} from './http-variable-field';
 import {useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {format,ParseErrorCode,visit} from 'jsonc-parser';
 
@@ -88,13 +89,13 @@ export function JsonRequestBody({value,change,children}:{value:string;change:(te
     <div className="http-json-body-toolbar">{children}
       <button type="button" className="btn btn-secondary btn-sm" onClick={reformat} disabled={!value}>格式化</button>
     </div>
-    <div className="http-json-body-editor" data-composing={composing || undefined}>
+    <VariableField value={value} change={text=>{setIssue(undefined);change(text);}}>{props=><div className="http-json-body-editor" data-composing={composing || undefined}>
       <div className="http-code http-json-body-highlight" aria-hidden="true" ref={overlay}>{colors}</div>
-      <textarea ref={field} className="input http-code http-json-body-input" aria-label="请求体" placeholder="输入 JSON"
+      <textarea {...props} ref={field} className="input http-code http-json-body-input" aria-label="请求体" placeholder="输入 JSON"
       rows={8} spellCheck={false} aria-invalid={!!issue} aria-describedby={issue?issueId:undefined}
-        onScroll={syncScroll} onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
-        value={value} onChange={e=>{setIssue(undefined);change(e.target.value);}}/>
-    </div>
+        onScroll={syncScroll} onCompositionStart={()=>{props.onCompositionStart();setComposing(true);}} onCompositionEnd={()=>setComposing(false)}
+        />
+    </div>}</VariableField>
     {issue && <div className="http-json-body-issue" id={issueId} role="status">
       <span>{issue.message}</span>
       <button type="button" onClick={jump}>第 {issue.line} 行，第 {issue.column} 列</button>

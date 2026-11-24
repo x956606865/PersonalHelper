@@ -314,3 +314,13 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-size dd {margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
 .http-project-picker {display:grid;gap:6px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground)}
 .http-project-picker select {width:100%;min-width:0;color:var(--foreground)}
+.http-variable-field {position:relative;min-width:0}
+.http-variable-field>.input {width:100%}
+.http-ws-address>.http-variable-field {flex:1}
+.http-variable-list {position:absolute;z-index:5;inset-inline-start:0;top:calc(100% + 4px);width:min(100%,420px);max-height:180px;overflow:auto;overscroll-behavior:contain;padding:4px;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 5px 16px #0002}
+.http-variable-list[data-above=true] {top:auto;bottom:calc(100% + 4px)}
+.http-variable-list [role=option] {display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 9px;border-radius:5px;cursor:pointer}
+.http-variable-list [role=option]:hover {background:var(--muted)}
+.http-variable-list [aria-selected=true] {background:var(--accent)}
+.http-variable-list code,.http-variable-list span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.http-variable-list span {color:var(--muted-foreground)}

@@ -1,3 +1,4 @@
+import {VariableField} from './http-variable-field';
 import type {ReactNode} from 'react';
 import {sensitiveKey} from '../../contracts/http-environment';
 import {Icon} from '../components/icon';
@@ -18,8 +19,7 @@ export function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:s
         checked={enabled} onChange={e=>update(rows.map((row,n)=>n===i?{...row,enabled:e.target.checked}:row))}/>}
       <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
         onChange={e=>edit(i,[e.target.value,value])}/>
-      <input className="input" type={secretPair(key,value)?'password':'text'} aria-label={label+'值 '+(i+1)} placeholder="值" value={value}
-        onChange={e=>edit(i,[key,e.target.value])}/>
+      <VariableField value={value} change={text=>edit(i,[key,text])}>{props=><input {...props} className="input" type={secretPair(key,value)?'password':'text'} aria-label={label+'值 '+(i+1)} placeholder="值"/>}</VariableField>
       <button className="btn btn-ghost btn-icon" aria-label={'移除'+label+' '+(i+1)} onClick={()=>update(rows.filter((_,n)=>i!==n))}><Icon name="x" size={14}/></button>
       {source?.(key)}
     </div>)}

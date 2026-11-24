@@ -1,3 +1,4 @@
+import {VariableField} from './http-variable-field';
 import {useId,type ReactNode} from 'react';
 import {socketTemplateUrl,type resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {Notice} from '../components/ui';
@@ -32,8 +33,7 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prev
       <div className="http-env-bar">{environmentControls}
         {target && <span className="http-target">目标 <code aria-label="目标主机">{target}</code></span>}
       </div>
-      <div className="http-ws-address"><input className="input" aria-label="WebSocket 地址" placeholder="ws:// 或 wss://" value={draft.url}
-        disabled={active} spellCheck={false} onChange={e=>change({...draft,url:e.target.value})}/>
+      <div className="http-ws-address"><VariableField value={draft.url} change={url=>change({...draft,url})}>{props=><input {...props} className="input" aria-label="WebSocket 地址" placeholder="ws:// 或 wss://" disabled={active} spellCheck={false}/>}</VariableField>
         {active?<button className="btn btn-secondary" disabled={phase==='closing'} onClick={()=>run({id,kind:'disconnect'})}>断开</button>:
           <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',url:address!,header})}>连接</button>}</div>
       <details className="http-ws-auth"><summary>鉴权</summary><fieldset disabled={active}>{authFields}</fieldset></details>

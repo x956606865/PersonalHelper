@@ -1,3 +1,4 @@
+import {VariableField,VariableOptions} from './http-variable-field';
 import {archiveValues,credentialVariableNames,credentialVariables} from '../../contracts/http-archive-values';
 import {ExampleControls,ExampleNameDialog} from './http-examples';
 import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
@@ -475,6 +476,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
     return keys;
   }
+  function completionOptions(){
+    if(!environment)return [];
+    const credentials=environmentCredentialKeys();
+    return environment.variables.filter(v=>v.enabled!==false).map(v=>({
+      key:v.key,preview:v.secret || sensitiveKey(v.key) || credentials.has(v.key)?undefined:v.value.slice(0,160),
+    }));
+  }
   async function exportEnvironment(env:HttpEnvironment){
     try{
       const keys=environmentCredentialKeys();
@@ -538,7 +546,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button></div>
       <div className="http-tab-panel" role="tabpanel" id={panelId} aria-labelledby={tabPrefix+id}>
-      {active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
+      <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
         environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
@@ -557,7 +565,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           <div className="http-address"><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
-          <input disabled={busy} aria-label="请求 URL" type="url" className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" value={draft.url} onChange={e=>setDraft({...draft,url:e.target.value})}/>
+          <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="https://api.example.com 或 {{baseUrl}}/health" />}</VariableField>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
@@ -597,14 +605,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             <label className="http-binary-type">Content-Type<input className="input" value={typeHeader} spellCheck={false}
               placeholder={binary.file?.type || 'application/octet-stream'} onChange={e=>setBinaryType(e.target.value)}/></label>
           </div>:draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)],draft.pausedForm),updateForm,'表单字段',true):
-            <textarea className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/>}</>)}
+            <VariableField value={draft.body} change={body=>setDraft({...draft,body})}>{props=><textarea {...props} className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} />}</VariableField>}</>)}
           {tab==='鉴权' && <>{authFields}
             {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
           {tab==='请求头' && <InheritedHeaders preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </fieldset>
         </div>
-      </section>}
+      </section>}</VariableOptions.Provider>
       {tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
         <ResponseCard item={item} onSaveExample={()=>setModal('responseExample')} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
       </Activity>)}

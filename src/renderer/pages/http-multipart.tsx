@@ -1,3 +1,4 @@
+import {VariableField} from './http-variable-field';
 import type {MultipartPart} from '../../contracts/http-multipart';
 import {Icon} from '../components/icon';
 
@@ -11,8 +12,7 @@ export function MultipartEditor({parts,update}:{parts:DraftPart[];update:(parts:
         onChange={e=>replace(i,{...part,disabled:e.target.checked?undefined:true})}/>
       <input className="input" aria-label={'字段名称 '+(i+1)} placeholder="字段名" value={part.name}
         onChange={e=>replace(i,{...part,name:e.target.value})}/>
-      {part.kind==='text'?<textarea rows={1} className="input" aria-label={'文本值 '+(i+1)} placeholder="文本值" value={part.value}
-        onChange={e=>replace(i,{...part,value:e.target.value})}/>:
+      {part.kind==='text'?<VariableField value={part.value} change={value=>replace(i,{...part,value})}>{props=><textarea {...props} rows={1} className="input" aria-label={'文本值 '+(i+1)} placeholder="文本值" />}</VariableField>:
         <div className="http-file-field"><label className="btn btn-secondary btn-sm">选择文件
           <input type="file" aria-label={'选择文件 '+(i+1)} onChange={e=>{
             const file=e.target.files?.[0];if(file)replace(i,{...part,file,hint:file.name});e.target.value='';
