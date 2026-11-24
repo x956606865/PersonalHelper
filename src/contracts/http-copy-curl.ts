@@ -1,18 +1,20 @@
-import {httpRequest,type HttpRequest} from './http-client';
+import type {AuthDraft} from './http-auth';
+import {httpRequest} from './http-client';
 import {queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from './http-environment';
 import {quoteShellArgument as quote} from './terminal-shell-argument';
 
 type Upload={path:string;type:string};
 type Encoding=''|'url'|'json';
 
-export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Upload[]=[],hasSessionCookie=false){
+export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload[]=[],hasSessionCookie=false){
   const actual=resolveHttpDraft(draft,env);
+  if(actual.authError)throw new Error(actual.authError);
   if(actual.pathError)throw new Error(actual.pathError);
   if(actual.missing.length || !httpRequest.safeParse(actual.request).success)throw new Error('请检查请求地址、变量和请求头。');
   const prefix='reicurl'+crypto.randomUUID().replaceAll('-','');
   const bindings=new Map<string,string>();
   const markers=new Map<string,{name:string;encoding:Encoding}>();
-  function reference(key:string,encoding:Encoding='',identity=key){
+  function bindingName(key:string,identity=key){
     let name=bindings.get(identity);
     if(!name){
       const base=key.toLowerCase()==='token'?'API_TOKEN':key.replace(/[^A-Za-z0-9_]/g,'_').toUpperCase();
@@ -21,11 +23,16 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
       while(used.has(name))name+='_';
       bindings.set(identity,name);
     }
+    return name;
+  }
+  function reference(key:string,encoding:Encoding='',identity=key){
+    const name=bindingName(key,identity);
     const marker=prefix+'x'+markers.size+'z';
     markers.set(marker,{name,encoding});return marker;
   }
-  const {request}=resolveHttpDraft(draft,env,(v,encoded)=>
-    v.secret || sensitiveKey(v.key)?reference(v.key,encoded?'url':''):undefined);
+  const {basicAuth,...template}=draft;
+  const {request}=resolveHttpDraft(template,env,(v,encoded)=>
+    v.secret || sensitiveKey(v.key) || v.key===basicAuth?.passwordVariable?reference(v.key,encoded?'url':''):undefined);
   function credential(value:string,key:string){
     return !value || value.includes(prefix)?value:reference(key,'',key+'='+value);
   }
@@ -56,6 +63,11 @@ export function copyableCurl(draft:HttpRequest,env?:HttpEnvironment,uploads:Uplo
         return ref?'"${'+ref.name+':?请先设置 '+ref.name+'}"':quote(piece);
       }).join('') || "''");
     }
+  }
+  if(basicAuth){
+    // Let curl construct the header at runtime. A defined empty password is valid.
+    const userName=bindingName(basicAuth.usernameVariable),passwordName=bindingName(basicAuth.passwordVariable);
+    args.push('--user','"${'+userName+':?请先设置 '+userName+'}:${'+passwordName+'?请先设置 '+passwordName+'}"');
   }
   const implicitMethod=['GET','POST','HEAD'].includes(request.method);
   if(request.followRedirects){

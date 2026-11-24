@@ -318,6 +318,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const sendId=crypto.randomUUID();
     update({transfer:{id:sendId,phase:'sending'},error:undefined,result:undefined});
     try{
+      if(resolved.authError)throw new Error(resolved.authError);
       if(resolved.pathError)throw new Error(resolved.pathError);
       if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
       const files=uploadFiles();
@@ -327,7 +328,12 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(reply.historyWarning)toast('error',reply.historyWarning);
       if('error' in reply){update({error:reply.error,result:reply,responseTab:'正文'});return;}
       if('canceled' in reply){update({result:reply,responseTab:'正文'});return;}
-      update({responseTab:!reply.body && !reply.download?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,resolved.secrets),statusText:maskHttpText(reply.statusText,resolved.secrets)}});
+      const displayedSecrets=[...resolved.secrets];
+      if(policy?.kind==='basic'){
+        const header=resolved.request.headers.find(([key])=>key.toLowerCase()==='authorization');
+        if(header)displayedSecrets.push(header[1].slice('Basic '.length));
+      }
+      update({responseTab:!reply.body && !reply.download?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
     }
     catch(e){update({error:maskHttpText(errorText(e),resolved.secrets)});}finally{update({transfer:undefined});}
   }
@@ -341,7 +347,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
   }
 
-  const incompleteRequest=refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || incompleteForm || (!!binary && !binary.file);
+  const incompleteRequest=refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
   const sendDisabled=saving || incompleteRequest;
   const jsonBody=contentType==='application/json' || contentType.endsWith('+json');
   const bodySelector=<label className="http-body-type">正文格式<select className="input" value={contentType} onChange={e=>changeType(e.target.value)}>
@@ -406,6 +412,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             {resolved.pathError && <p className="http-muted" role="status">{resolved.pathError}</p>}
           </fieldset>}
           {refills.length>0 && <p role="status" className="http-missing">请补填历史中已遮罩的值（{refills.join('、')}）。</p>}
+          {resolved.authError && <p role="status" className="http-missing">{resolved.authError}</p>}
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs">{(['查询参数','请求头','请求体','鉴权'] as const).map(name=><button key={name} aria-pressed={tab===name}

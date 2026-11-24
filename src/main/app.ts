@@ -1,6 +1,6 @@
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
-import {cookieKey,httpRequest,httpTemplate} from '../contracts/http-client';
+import {cookieKey,httpRequest,curlDraft} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
@@ -591,7 +591,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     ipcMain.handle('http:copy-curl',async(event,...args)=>{
       httpSender(event,args,3);
-      const draft=httpTemplate.parse(args[0]),env=httpEnvironment.optional().parse(args[1]);
+      const draft=curlDraft.parse(args[0]),env=httpEnvironment.optional().parse(args[1]);
       const resolved=resolveHttpDraft(draft,env);
       const hasCookie=!!resolved.target && !!cookies.header(env?.id??'',resolved.request);
       const {command,variables}=copyableCurl(draft,env,httpUploads.parse(args[2]),hasCookie);

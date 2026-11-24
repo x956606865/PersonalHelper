@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {allowsHttpBody} from './http-method';
+import type {AuthDraft} from './http-auth';
 import type {HttpRequest} from './http-client';
 
 export const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
@@ -31,7 +32,7 @@ export function withQuery(value:string,pairs:[string,string][]){
   return base+(query?'?'+query:'')+fragment;
 }
 
-export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
+export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   format?:(variable:HttpEnvironment['variables'][number],encoded:boolean)=>string|undefined){
   const variables=new Map(env?.variables.map(v=>[v.key,v]));
   const missing=new Set<string>();
@@ -47,7 +48,7 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
   }
   const {base,query,fragment}=queryParts(draft.url);
   // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
-  const {pathParams,...template}=draft;
+  const {pathParams,basicAuth,...template}=draft;
   const values=new Map(pathParams),pathFields=new Map<string,string>();
   const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
   let pathError='';
@@ -90,13 +91,30 @@ export function resolveHttpDraft(draft:HttpRequest,env?:HttpEnvironment,
     }
   }catch{/* The URL may still be under edit. */}
   const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase())]);
+  let authError='';
+  if(basicAuth){
+    const user=variables.get(basicAuth.usernameVariable),password=variables.get(basicAuth.passwordVariable);
+    if(!user?.value)missing.add(basicAuth.usernameVariable);
+    if(!password)missing.add(basicAuth.passwordVariable);
+    if(user?.value && password){
+      if(user.value.includes(':'))authError='Basic Auth 用户名不能含有冒号。';
+      else if(/[\x00-\x1f\x7f]/.test(user.value+password.value))authError='Basic Auth 凭据不能含有控制字符。';
+      else{
+        const bytes=new TextEncoder().encode(user.value+':'+password.value);
+        const encoded=btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(''));
+        headers.push(['Authorization','Basic '+encoded]);
+        if(password.value)secrets.add(password.value);
+        if(user.secret)secrets.add(user.value);
+      }
+    }
+  }
   const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
   const body=allowsHttpBody(draft.method)?expand(draft.body,form):'';
   const multipart=allowsHttpBody(draft.method)?draft.multipart?.map(part=>part.kind==='text'
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
   const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;
-  return {request:{...template,url,headers,body,multipart,binary},pathFields,pathError,preview,target,missing:[...missing],secrets:[...secrets]};
+  return {request:{...template,url,headers,body,multipart,binary},pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

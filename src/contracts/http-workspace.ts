@@ -11,6 +11,7 @@ const upload=z.discriminatedUnion('kind',[
 ]);
 const auth=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('none')}),
+  z.object({kind:z.literal('basic'),usernameVariable:z.string(),passwordVariable:z.string()}),
   z.object({kind:z.literal('bearer'),variable:z.string()}),
   z.object({kind:z.literal('apiKey'),variable:z.string(),header:z.string()}),
 ]);
