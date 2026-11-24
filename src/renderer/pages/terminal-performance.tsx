@@ -1,17 +1,12 @@
 import { useEffect, useState } from 'react';
 import { defaultRefreshSeconds, refreshSeconds, type Capacity, type ProcessSample, type SystemSample } from '../../contracts/terminal-performance';
 import { api } from '../lib/bridge';
+import {bytes} from '../lib/format-bytes';
 import { Icon } from '../components/icon';
 
 const intervalKey = 'reipanel.terminal.performanceSeconds';
 function readSeconds() {
   return refreshSeconds.find(value => value === Number(localStorage.getItem(intervalKey))) ?? defaultRefreshSeconds;
-}
-function bytes(value: number) {
-  const units = ['B','KiB','MiB','GiB','TiB'];
-  let index=0;
-  while (value>=1024 && index<units.length-1) { value/=1024; index++; }
-  return value.toLocaleString('zh-CN',{maximumFractionDigits:index && value<100 ? 1 : 0})+' '+units[index];
 }
 function Gauge({label,percent,capacity,hint,toggle,expanded}:{label:string;percent:number|null;capacity?:Capacity|null;hint?:string;toggle?:()=>void;expanded?:boolean}) {
   const Tag=toggle ? 'button' : 'div';

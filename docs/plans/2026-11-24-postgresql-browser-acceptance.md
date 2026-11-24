@@ -240,3 +240,19 @@ macOS 打包版分别直连、经 SSH 隧道连接两个 Docker PostgreSQL 17 �
 复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --layout`。[窄窗空 Schema](assets/database-postgres/layout/empty-narrow.png) · [窄窗表数据](assets/database-postgres/layout/table-narrow.png) · [DDL 与索引](assets/database-postgres/layout/ddl.png) · [窄窗排行提示](assets/database-postgres/layout/stats-narrow.png)
 
 补充复测了真实锁等待、外键关联记录、SQL 补全、排行计划和 SSH 断连后的缓存 DDL。移除 PID 按钮自带的缩进后，PID 数字与列头左对齐，点击仍能展开对应会话。[锁等待与会话详情](assets/database-postgres/layout/activity.png)
+
+## 表与索引空间占用排行
+
+「空间占用」按当前库中可读物理表的总字节数降序排列，分区按实际存储数据的叶子表计入。表数据使用 `pg_table_size`，包含 TOAST 存储，索引使用 `pg_indexes_size`。鼠标停在排行数值上可查看精确字节数。展开表名后按索引大小展示精确字节数与完整定义。手动刷新同时更新排行和已展开表的索引。
+
+macOS 打包版分别直连和通过 SSH 跳板连接两个 Docker PostgreSQL 17 的 inventory 库。两个 ops.request_events 均写入相同的 150,000 行并带有相同的主键。只有远端另外创建了 request_events_payload_idx。
+
+| ops.request_events | 表数据（B） | 索引（B） | 总占用（B） | 排名 |
+| --- | ---: | ---: | ---: | ---: |
+| 本机和 SSH，新增索引前 | 10,272,768 | 3,391,488 | 13,664,256 | 2 |
+| SSH，建索引后手动刷新 | 10,272,768 | 12,271,616 | 22,544,384 | 1 |
+| 切回本机 | 10,272,768 | 3,391,488 | 13,664,256 | 2 |
+
+远端展开的表在刷新后保留选中，新索引显示 8,880,128 B，与独立 psql 调用 pg_relation_size 的结果及总占用增量逐字节一致。两个索引的定义逐项匹配 pg_get_indexdef。切回本机只显示原主键索引。额外核对了无索引表的空状态和无 SELECT 权限的表不会进入排行。
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --space`。[SSH 新增索引后](assets/database-postgres/space/remote.png) · [切回本机](assets/database-postgres/space/local.png)

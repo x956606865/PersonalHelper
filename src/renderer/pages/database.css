@@ -164,3 +164,18 @@
 .db-statement-plan label {display:grid;gap:5px;font-size:12px;color:var(--muted-foreground)}
 .db-statement-plan .input {width:15ch;height:30px}
 .db-statement-plan .db-scroll {min-height:0}
+.db-space>header {display:flex;align-items:center;justify-content:space-between;padding:12px 16px;color:var(--muted-foreground);font-size:13px}
+.db-space>p,.db-space>.notice {padding:12px 16px}
+.db-space .db-scroll {min-height:0}
+.db-space .db-scroll :is(th,td) {text-align:right;font-variant-numeric:tabular-nums}
+.db-space .db-scroll :is(th,td):first-child {padding-inline-start:16px;text-align:left}
+.db-space .db-scroll :is(th,td):last-child {padding-inline-end:16px}
+.db-space tr[data-selected=true] {background:var(--accent)}
+.db-space td button {display:flex;align-items:center;gap:6px;max-width:100%;padding:0;border:0;background:transparent;font:inherit;text-align:left}
+.db-space td button span {overflow:hidden;text-overflow:ellipsis}
+.db-space td[colspan] {white-space:normal}
+.db-index-details {display:grid;gap:14px;padding:6px 0;user-select:text}
+.db-index-details header {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.db-index-details strong {overflow-wrap:anywhere}
+.db-index-details header span {white-space:nowrap}
+.db-index-details pre {margin:6px 0 0;padding:10px 12px;border-radius:6px;background:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}

@@ -10,6 +10,7 @@ import {Client,escapeIdentifier} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint} from '../contracts/ssh';
+import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
 import {DatabaseSql} from './database-sql';
@@ -139,6 +140,7 @@ export class DatabaseHost {
       return observation.request(s.client,req.action);
     }
     if(req.kind==='statementStats')return statementStats(s.client,req);
+    if(req.kind==='tableSpace' || req.kind==='indexSpace')return databaseSpace(s.client,req);
     if(req.kind==='activity'){
       const activity=await s.client.query<DbActivity>(`SELECT pid, application_name AS application, state,
         CASE WHEN state = 'active' THEN floor(extract(epoch FROM statement_timestamp()-query_start))::int END AS seconds,

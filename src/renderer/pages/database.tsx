@@ -5,6 +5,7 @@ import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 import {savedHosts} from './terminal-ssh-hosts';
+import {SpacePanel} from './database-space';
 import {StatementStatsPanel} from './database-statement-stats';
 import {ActivityPanel} from './database-activity';
 import {SqlEditor} from './database-sql';
@@ -150,7 +151,7 @@ function TableBrowser({session,schema,definition,profile,compare}:{session:strin
   </section>;
 }
 
-type DatabaseView='tables'|'sql'|'activity'|'stats';
+type DatabaseView='tables'|'sql'|'activity'|'stats'|'space';
 function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:DatabaseProfile;profiles:DatabaseProfile[];edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
   const [attempt,setAttempt]=useState(0),[session,setSession]=useState(''),[catalog,setCatalog]=useState<Catalog>();
   const [schema,setSchema]=useState(''),[table,setTable]=useState(''),[error,setError]=useState('');
@@ -208,8 +209,9 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
       <button aria-pressed={view==='tables'} onClick={()=>setView('tables')}>表浏览</button>
       <button aria-pressed={view==='sql'} onClick={()=>setView('sql')}>SQL 查询</button>
       <button aria-pressed={view==='activity'} onClick={()=>setView('activity')}>活动与锁等待</button>
-      <button aria-pressed={view==='stats'} onClick={()=>setView('stats')}>SQL 耗时排行</button></div>
-      {view==='stats'?<StatementStatsPanel key={session} session={session} profile={profile}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlEditor key={session} session={session} profile={profile} schemas={catalog.schemas} snapshot={current}/>:<div className="db-work">
+      <button aria-pressed={view==='stats'} onClick={()=>setView('stats')}>SQL 耗时排行</button>
+      <button aria-pressed={view==='space'} onClick={()=>setView('space')}>空间占用</button></div>
+      {view==='space'?<SpacePanel key={session} session={session}/>:view==='stats'?<StatementStatsPanel key={session} session={session} profile={profile}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlEditor key={session} session={session} profile={profile} schemas={catalog.schemas} snapshot={current}/>:<div className="db-work">
       <aside className="db-objects"><label>Schema<select aria-label="Schema" className="input" value={schema} onChange={e=>{const next=e.target.value;localStorage.setItem(schemaKey,next);setSchemaError('');setSchema(next);setSnapshot(undefined);setTable('');setReload(0);}}>
         {catalog.schemas.map(name=><option key={name}>{name}</option>)}</select></label>
         <div className="db-table-list-head"><h3>表</h3><button aria-label="刷新 Schema 结构" title="刷新 Schema 结构" onClick={()=>{manualRefresh.current=true;setReload(n=>n+1);}}><Icon name="refresh" size={14}/></button></div>

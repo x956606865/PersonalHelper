@@ -29,6 +29,8 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('statementStats'),session:z.uuid(),order:z.enum(['total','mean','calls']),search:z.string().max(256).optional(),mine:z.boolean().optional()}),
   z.object({kind:z.literal('cachedSchemas'),id:z.uuid()}),
   z.object({kind:z.literal('schema'),session:z.uuid(),schema:text,known:z.string().optional(),force:z.boolean().optional()}),
+  z.object({kind:z.literal('tableSpace'),session:z.uuid()}),
+  z.object({kind:z.literal('indexSpace'),session:z.uuid(),tableOid:z.number().int().positive().max(4294967295)}),
   z.object({kind:z.literal('activity'),session:z.uuid()}),
   z.object({kind:z.literal('record'),session:z.uuid(),schema:text,table:text,
     keys:z.array(z.object({column:text,value:filterValue})).min(1).max(32)}),
@@ -50,6 +52,8 @@ export const schemaSnapshot=z.object({
 });
 export type SchemaSnapshot=z.infer<typeof schemaSnapshot>;
 export type TableDefinition=SchemaSnapshot['tables'][number];
+export interface TableSpace {oid:number;schema:string;name:string;data:string;indexes:string;total:string}
+export interface IndexSpace extends NamedDefinition {bytes:string}
 export interface DbActivity {
   pid:number;application:string;state:string|null;seconds:number|null;
   waitType:string|null;waitEvent:string|null;blockers:number[];sql:string|null;
@@ -64,6 +68,8 @@ export type DbReply =
   | {kind:'plan';steps:PlanStep[]}
   | {kind:'observation';started?:number;ended?:number;rows:StatementStat[];unavailable?:string}
   | {kind:'statementStats';rows:StatementStat[];unavailable?:string}
+  | {kind:'tableSpace';tables:TableSpace[]}
+  | {kind:'indexSpace';indexes:IndexSpace[]}
   | {kind:'activity';sessions:DbActivity[]}
   | {kind:'profiles';profiles:DatabaseProfile[]}
   | {kind:'catalog';database:string;schemas:string[];tables:{schema:string;name:string}[]}
