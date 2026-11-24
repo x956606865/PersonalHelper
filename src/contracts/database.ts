@@ -23,7 +23,7 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
   z.object({kind:z.literal('close'),session:z.uuid()}),
   z.object({kind:z.literal('sql'),...sqlRun,limit:z.union([z.literal(50),z.literal(100),z.literal(500)])}),
-  z.object({kind:z.literal('explain'),...sqlRun}),
+  z.object({kind:z.literal('explain'),...sqlRun,values:z.array(filterValue).optional()}),
   z.object({kind:z.literal('cancelSql'),session:z.uuid(),run:z.uuid()}),
   z.object({kind:z.literal('observation'),session:z.uuid(),action:z.enum(['status','start','end'])}),
   z.object({kind:z.literal('statementStats'),session:z.uuid(),order:z.enum(['total','mean','calls']),search:z.string().max(256).optional(),mine:z.boolean().optional()}),
@@ -60,6 +60,7 @@ export interface PlanStep {depth:number;type:string;relation?:string;schema?:str
 export type DbReply =
   | {kind:'schema';snapshot:SchemaSnapshot}
   | {kind:'cachedSchemas';items:SchemaSnapshot[]}
+  | {kind:'planParameters';types:string[]}
   | {kind:'plan';steps:PlanStep[]}
   | {kind:'observation';started?:number;ended?:number;rows:StatementStat[];unavailable?:string}
   | {kind:'statementStats';rows:StatementStat[];unavailable?:string}

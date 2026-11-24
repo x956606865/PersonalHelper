@@ -4,6 +4,7 @@ import {sshEndpoint} from '../../contracts/ssh';
 import {api} from '../lib/bridge';
 import {Notice} from '../components/ui';
 
+import {PlanTable} from './database-plan-table';
 import {SqlDraftInput} from './database-sql-input';
 import {SavedSqlActions} from './database-saved-sql';
 
@@ -60,12 +61,7 @@ export function SqlEditor({session,profile,schemas,snapshot}:{session:string;pro
     {(result || status!=='idle') && <p className="db-sql-status" role="status">{result?(result.more?'仅显示前 '+result.rows.length+' 行':'返回 '+result.rows.length+' 行'):
       status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
     {plan && plan.source===sql && <section aria-label="预计执行计划" className="db-plan">
-      <h3>预计执行计划</h3><div className="db-scroll"><table aria-label="计划节点">
-        <thead><tr>{['计划节点','表','索引','预计行数'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{plan.data.steps.map((step,i)=><tr key={i}>
-          <td style={{paddingInlineStart:12+step.depth*16}}>{step.depth>0 && <span aria-hidden="true">↳ </span>}{step.type}</td>
-          <td>{[step.schema,step.relation].filter(Boolean).join('.')||'—'}</td><td>{step.index??'—'}</td><td>{step.rows??'—'}</td>
-        </tr>)}</tbody></table></div></section>}
+      <h3>预计执行计划</h3><PlanTable steps={plan.data.steps}/></section>}
     {result && <div className="db-scroll"><table aria-label="SQL 查询结果"><thead><tr>{result.columns.map((name,i)=><th scope="col" key={i}>{name}</th>)}</tr></thead>
       <tbody>{result.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} title={v??'NULL'}>{v===null?<em>NULL</em>:v}</td>)}</tr>)}</tbody></table></div>}
   </section>;

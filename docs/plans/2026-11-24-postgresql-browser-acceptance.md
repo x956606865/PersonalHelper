@@ -210,3 +210,18 @@ macOS 打包版分别直连、经 SSH 隧道连接两个 Docker PostgreSQL 17 �
 | 回看服务端累计值 | 远端 A 的 6 次及总耗时保持原值，远端 B 累计 5 次，本机 B 也单独累计 5 次。 |
 
 通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --observation`。[开始前的累计榜](assets/database-postgres/observation/cumulative.png) · [结束后的区间榜](assets/database-postgres/observation/interval.png)
+
+## 从耗时排行查看预计执行计划
+
+在累计榜或区间榜点开 SQL，选择「查看计划」。窗口显示来源连接名、库名和统计中的 SQL 文本。PostgreSQL 识别参数类型，用户按位置填写示例值。使用当前连接的账号和示例值生成预计计划，展示各节点、表、索引及预计行数。查看期间始终使用只读事务和 `ANALYZE FALSE`。
+
+用 macOS 打包版访问两个独立的 Docker PostgreSQL 17。两个 inventory 库均有 12 万行 ops.request_samples，只有 SSH 一侧有 request_samples_key_idx。分别开始观测，通过 PostgreSQL 绑定参数实际执行同一条 `SELECT duration_ms FROM ops.request_samples WHERE request_key = $1`，两边各执行一次。
+
+| 从区间详情填写 74618 | 扫描节点 | 索引 | 预计行数 | 服务端目标 SQL 次数（查看前 → 后） |
+| --- | --- | --- | ---: | --- |
+| 本机开发库 · inventory | Seq Scan | 无 | 1 | 1 → 1 |
+| 远端预发布库 · inventory | Index Scan | request_samples_key_idx | 1 | 1 → 1 |
+
+两边点击「返回排行」后，逐项比对区间起止时间、榜单内容及选中 SQL。再回到 SQL 编辑器，两份原始草稿分别与测试前一致。本机先给整数参数输入 abc，看到类型错误后可以改为 74618 并重新生成。另从远端累计榜查找同一条 SQL 并生成计划，按 Esc 返回，两边的目标执行次数仍为 1。
+
+通过 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --ranked-plan --explain`。同次复测覆盖 SQL 编辑器原有的查看计划与显式执行入口。[本机顺序扫描](assets/database-postgres/ranked-plan/local.png) · [SSH 索引扫描](assets/database-postgres/ranked-plan/remote.png)

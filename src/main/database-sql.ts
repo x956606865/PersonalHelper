@@ -49,8 +49,18 @@ export class DatabaseSql {
       await client.query(parse);
       if(run.cancelled)return {kind:'cancelled'};
       if(request.kind==='explain'){
-        const plan=await client.query<{'QUERY PLAN':{Plan:PgPlan}[]}>(
-          'EXPLAIN (FORMAT JSON, VERBOSE TRUE, ANALYZE FALSE) EXECUTE reipanel_query');
+        if(request.values?.length===0){
+          const params=await client.query<{types:string[]}>(`SELECT parameter_types::text[] AS types
+            FROM pg_catalog.pg_prepared_statements WHERE name='reipanel_query'`);
+          const types=params.rows[0]!.types;
+          if(types.length)return {kind:'planParameters',types};
+        }
+        // PREPARE above validates the single statement. Bind sample values through the
+        // protocol so PostgreSQL plans with their inferred types, including quoted text.
+        const prefix='EXPLAIN (FORMAT JSON, VERBOSE TRUE, ANALYZE FALSE) ';
+        const plan=await client.query<{'QUERY PLAN':{Plan:PgPlan}[]}>(request.values?.length
+          ? {text:prefix+sql,values:request.values}
+          : prefix+'EXECUTE reipanel_query');
         const root=plan.rows[0]?.['QUERY PLAN']?.[0]?.Plan;
         if(!root)throw new Error('PostgreSQL 未返回预计执行计划。');
         return run.cancelled?{kind:'cancelled'}:{kind:'plan',steps:planSteps(root)};

@@ -1,18 +1,21 @@
 import {useEffect,useState} from 'react';
-import type {DbReply,StatementOrder} from '../../contracts/database';
+import type {DatabaseProfile,DbReply,StatementOrder} from '../../contracts/database';
 import {Icon} from '../components/icon';
 import {Notice} from '../components/ui';
 import {api} from '../lib/bridge';
+
+import {StatementPlan} from './database-statement-plan';
 
 const labels={total:'总耗时',mean:'平均耗时',calls:'调用次数'};
 function time(ms:number){
   return ms>=1000?(ms/1000).toFixed(2)+' s':ms.toFixed(2)+' ms';
 }
 
-export function StatementStatsPanel({session}:{session:string}){
+export function StatementStatsPanel({session,profile}:{session:string;profile:DatabaseProfile}){
   const [order,setOrder]=useState<StatementOrder>('total'),[revision,setRevision]=useState(0);
   const [snapshot,setSnapshot]=useState<Extract<DbReply,{kind:'statementStats'}>>(),[error,setError]=useState('');
   const [input,setInput]=useState(''),[search,setSearch]=useState(''),[mine,setMine]=useState(false);
+  const [planSql,setPlanSql]=useState<string>();
   const [selected,setSelected]=useState<number>();
   const [observation,setObservation]=useState<Extract<DbReply,{kind:'observation'}>>();
   const [interval,setIntervalView]=useState(false),[sampling,setSampling]=useState(false),[sampleError,setSampleError]=useState('');
@@ -67,7 +70,8 @@ export function StatementStatsPanel({session}:{session:string}){
       {search && <button type="button" className="btn btn-ghost btn-sm" onClick={()=>{setInput('');setSearch('');refresh(order);}}>清除</button>}
       <label><input type="checkbox" checked={mine} onChange={e=>{setMine(e.target.checked);refresh(order);}}/>仅我的 SQL</label>
     </form>}
-    {detail && <section aria-label="SQL 文本" className="db-session-detail"><h3>SQL 文本 · {detail.role}</h3><pre>{detail.sql}</pre></section>}
+    {detail && <section aria-label="SQL 文本" className="db-session-detail"><header><h3>SQL 文本 · {detail.role}</h3>
+      {detail.sql && <button className="btn btn-secondary btn-sm" onClick={()=>setPlanSql(detail.sql!)}>查看计划</button>}</header><pre>{detail.sql}</pre></section>}
     {interval && observing?<p role="status">结束观测后查看区间内完成的 SQL。</p>:!interval && error?<Notice tone="error">{error}</Notice>:!shown?<p role="status">正在读取…</p>:shown.unavailable?<p role="status">{shown.unavailable}</p>:
       <div className="db-scroll"><table aria-label="SQL 耗时排行"><thead><tr><th scope="col">SQL</th><th scope="col">账号</th>
         {(['calls','total','mean'] as const).map(key=><th key={key} scope="col" aria-sort={(interval?'total':order)===key?'descending':'none'}>
@@ -77,5 +81,6 @@ export function StatementStatsPanel({session}:{session:string}){
           onClick={()=>setSelected(selected===i?undefined:i)}>{row.sql}</button>:<em>当前账号不可见</em>}</td>
         <td>{row.role}</td><td>{row.calls}</td><td>{time(row.total)}</td><td>{time(row.mean)}</td>
       </tr>)}</tbody></table>{!shown.rows.length && <p>{interval?'区间内没有可见的 SQL 执行记录。':search || mine?'没有符合条件的执行统计。':'当前库还没有执行统计。'}</p>}</div>}
+    {planSql && <StatementPlan session={session} profile={profile} sql={planSql} close={()=>setPlanSql(undefined)}/>}
   </section>;
 }

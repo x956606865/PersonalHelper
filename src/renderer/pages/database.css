@@ -95,7 +95,7 @@
 .db-session-detail pre {margin:0;padding:10px 12px;max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--muted);border-radius:6px;font:13px/1.6 var(--font-mono)}
 .db-stats>header {display:flex;align-items:center;justify-content:space-between;padding:12px 16px;font-size:13px;color:var(--muted-foreground)}
 .db-stats .db-scroll {min-height:0}
-.db-stats .db-scroll td:first-child {width:54%;max-width:220px}
+.db-stats>.db-scroll td:first-child {width:54%;max-width:220px}
 .db-stats tr[data-selected=true] {background:var(--accent)}
 .db-statement-text {display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:transparent;color:inherit;border:0;padding:2px 0;font:inherit;cursor:pointer}
 .db-statement-text:hover {text-decoration:underline}
@@ -146,3 +146,11 @@
 .db-compare-change header span {color:var(--muted-foreground);font-size:12px}
 .db-compare-change pre {margin:0;padding:8px 10px;border-radius:5px;background:var(--muted);font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .db-stats-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.db-stats .db-session-detail>header {justify-content:space-between;margin-bottom:8px}
+.db-stats .db-session-detail h3 {margin:0}
+.db-statement-plan {display:grid;gap:16px;overflow:auto}
+.db-statement-plan pre {margin:0;padding:10px 12px;max-height:24vh;overflow:auto;border-radius:6px;background:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:13px/1.6 var(--font-mono)}
+.db-statement-plan form {display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.db-statement-plan label {display:grid;gap:5px;font-size:12px;color:var(--muted-foreground)}
+.db-statement-plan .input {width:15ch;height:30px}
+.db-statement-plan .db-scroll {min-height:0}
