@@ -1,15 +1,16 @@
 import {useEffect,useRef,useState} from 'react';
-import type {DatabaseProfile,DbReply,DbRequest} from '../../contracts/database';
+import type {DatabaseProfile,DbReply,DbRequest,SchemaSnapshot} from '../../contracts/database';
 import {sshEndpoint} from '../../contracts/ssh';
 import {api} from '../lib/bridge';
 import {Notice} from '../components/ui';
 
+import {SqlDraftInput} from './database-sql-input';
 import {SavedSqlActions} from './database-saved-sql';
 
 type Limit=Extract<DbRequest,{kind:'sql'}>['limit'];
 const drafts=new Map<string,string>();
 
-export function SqlEditor({session,profile}:{session:string;profile:DatabaseProfile}){
+export function SqlEditor({session,profile,schemas,snapshot}:{session:string;profile:DatabaseProfile;schemas:string[];snapshot?:SchemaSnapshot}){
   const request=api.database!.request;
   const target=JSON.stringify([profile.id,profile.database,profile.host,profile.port,profile.user,profile.ssh && sshEndpoint(profile.ssh)]);
   const [sql,setSql]=useState(()=>drafts.get(target)??''),[limit,setLimit]=useState<Limit>(100);
@@ -46,11 +47,7 @@ export function SqlEditor({session,profile}:{session:string;profile:DatabaseProf
   }
   const busy=status==='running' || status==='planning' || status==='stopping';
   return <section className="db-sql" aria-label="只读 SQL 查询">
-    <textarea ref={editor} className="db-sql-input" aria-label="SQL 草稿" spellCheck={false} maxLength={262144}
-      placeholder="输入 SQL 查询…" value={sql} onChange={e=>updateDraft(e.target.value)}
-      onKeyDown={e=>{if((e.metaKey || e.ctrlKey) && e.key==='Enter' && !e.nativeEvent.isComposing){
-        e.preventDefault();if(!e.repeat)void execute();
-      }}}/>
+    <SqlDraftInput editor={editor} value={sql} change={updateDraft} execute={()=>void execute()} session={session} schemas={schemas} snapshot={snapshot}/>
     <div className="db-sql-tools"><SavedSqlActions target={target} location={profile.name+' · '+profile.database} sql={sql} fill={value=>{
       updateDraft(value);
       requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(value.length,value.length);});

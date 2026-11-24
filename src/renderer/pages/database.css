@@ -116,3 +116,11 @@
 .db-json summary {cursor:pointer;overflow:hidden;text-overflow:ellipsis}
 .db-json pre {margin-top:6px}
 .db-field-mode.input {width:auto;height:28px;font-size:12px}
+.db-completion {max-width:32rem;margin-top:6px;border:1px solid var(--border);border-radius:7px;background:var(--card);overflow:hidden}
+.db-completion-head,.db-completion [role=option] {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 10px}
+.db-completion-head {flex-wrap:wrap;color:var(--muted-foreground);font-size:11px;border-bottom:1px solid var(--border)}
+.db-completion [role=listbox] {max-height:158px;overflow:auto;padding:3px}
+.db-completion [role=option] {width:100%;text-align:left;border-radius:4px;border:0;color:inherit;background:transparent;cursor:pointer}
+.db-completion [role=option][aria-selected=true],.db-completion [role=option]:hover {background:var(--accent);color:var(--accent-foreground)}
+.db-completion code {overflow:hidden;text-overflow:ellipsis;font:13px var(--font-mono)}
+.db-completion [role=option] span {font-size:12px;color:var(--muted-foreground)}

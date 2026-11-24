@@ -150,3 +150,19 @@ ORDER BY failures DESC, service;
 | 退出重开，再断开 SSH 跳板 | 字段偏好仍在。远端的本地快照能查看 region 定义和对应索引，断连页面没有数据预览。 |
 
 复测命令为 `npm run typecheck`、`npm run package` 和 `node scripts/database-postgres-smoke.mjs --metadata`。使用独立测试配置、Docker PostgreSQL 17 和 SSH 隧道。[在线 DDL](assets/database-postgres/schema-cache/remote.png) · [字段显示](assets/database-postgres/schema-cache/fields.png) · [断连快照](assets/database-postgres/schema-cache/offline.png)
+
+## SQL 表名与列名补全
+
+在只读 SQL 编辑器输入 `FROM ops.` 可选择表。为表声明别名后，输入 `WHERE d.` 可选择列并查看类型。候选来自当前连接和库的 Schema 缓存，继续输入可筛选。↑↓ 选择，Tab 或鼠标点击填入，Esc 收起并保留草稿。第一版支持显式 Schema 和简单 SELECT 的表别名。
+
+在 macOS 打包版与两个 Docker PostgreSQL 17 的同名 inventory 库实测：
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 在 SSH 连接输入 `FROM ops.`，用方向键、Esc 和 Tab 操作 | 上下移动选中项，Esc 保留原草稿。继续输入 de 后只剩 deployments，Tab 填入后可继续输入别名和 WHERE。 |
+| 在两个连接输入同一段 `WHERE d.` | 远端显示 id 和 region，本机显示 id 和 local_note。 |
+| 在远端填入 region，追加筛选条件 | 两边 pg_stat_statements 中目标查询次数均为 0。按一次 ⌘Enter 后返回 id 42，本机 0 次，远端 1 次。 |
+| 在草稿中间点选带空格的表名 | 填入 `"Service checks"`，光标位于右引号后，后面的 WHERE 保留。行注释和字符串内输入 `FROM ops.` 时列表保持关闭。 |
+| 在远端新增列并刷新 Schema | 远端可筛选并填入 `"release tag"`，本机的同名表仍只有本机字段。 |
+
+类型检查、macOS 打包和 `node scripts/database-postgres-smoke.mjs --completion` 通过。[SSH 候选](assets/database-postgres/sql-completion/remote.png) · [本机候选](assets/database-postgres/sql-completion/local.png)
