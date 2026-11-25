@@ -6,7 +6,7 @@ import {exportPostmanFolder} from '../contracts/http-postman-export';
 import {writeJsonFile} from './json-file';
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
-import {insideFolder,libraryDeletion,requestName,cookieKey,editableCookie,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
+import {insideFolder,libraryDeletion,requestName,cookieKey,editableCookie,httpRequest,curlDraft,savedRequest,type HttpFolder,type SavedRequest} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment,variableKey} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
@@ -17,7 +17,7 @@ import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {ipcMain,dialog,clipboard,shell,type BrowserWindow,type IpcMainInvokeEvent} from 'electron';
 import {defaultHttpProjectId} from '../contracts/http-project';
 import {taskIdSchema} from '../contracts/result';
@@ -46,6 +46,7 @@ type Stores=ReturnType<typeof projectStores>;
 
 export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,args:unknown[],count:number)=>BrowserWindow,checkProject:(id:string)=>Promise<void>){
   const opened=new Map<string,Promise<Stores>>();
+  const deletions=new WeakMap<BrowserWindow,Map<string,{projectId:string;folders:HttpFolder[];entries:SavedRequest[]}>>();
   async function open(id:string){
     await checkProject(id);
     const root=id===defaultHttpProjectId?userData:path.join(userData,'http-projects',id);
@@ -140,9 +141,10 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     return {folders,entries,ids};
   });
   handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));
-  handle('delete-library-items',1,async(s,_,input)=>{
+  handle('delete-library-items',1,async(s,window,input)=>{
     const {requestIds,tree}=libraryDeletion.parse(input),ids=new Set(requestIds);
     const confirmed=new Set(tree?.folderIds);
+    let foldersToRemove:HttpFolder[]=[],entries:SavedRequest[];
     if(tree){
       const requests=await listRequests(s.requests);
       const folders=s.folders.list(),parents=new Map(folders.map(f=>[f.id,f.parentId]));
@@ -151,21 +153,53 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
       if(!subtree.length || subtree.length!==confirmed.size || subtree.some(f=>!confirmed.has(f.id))
           || members.length!==ids.size || members.some(r=>!ids.has(r.id)))
         throw new Error('文件夹内容已变化，请重新核对后删除。');
-    }
+      entries=members;
+    }else entries=await Promise.all([...ids].map(async id=>
+      savedRequest.parse(JSON.parse(await readFile(path.join(s.requests,id+'.json'),'utf8')))));
     if([...s.transfers.values()].some(t=>ids.has(t.requestId)) || s.sockets.usesRequests(ids))
       throw new Error('请先结束选中的请求或 WebSocket 连接。');
     const removed:string[]=[];
+    let error:string|undefined;
     try{
       for(const id of ids){await deleteHttpEntry(s.requests,id);removed.push(id);}
       if(tree){
         if((await listRequests(s.requests)).some(r=>r.folderId && confirmed.has(r.folderId)))
           throw new Error('文件夹中仍有请求，请重新核对。');
-        s.folders.deleteConfirmedTree(tree.root,confirmed);
+        foldersToRemove=s.folders.deleteConfirmedTree(tree.root,confirmed);
       }
-      return {removed};
     }catch{
-      return {removed,error:'删除未完成，请核对剩余项目后重试。'};
+      error='删除未完成，请核对剩余项目后重试。';
     }
+    if(!removed.length && !foldersToRemove.length)return {removed,error};
+    const done=new Set(removed),undoId=randomUUID();
+    const pending=deletions.get(window)??new Map();
+    pending.set(undoId,{projectId:s.id,folders:foldersToRemove,entries:entries.filter(entry=>done.has(entry.id))});
+    // ToastHost keeps at most four actions visible in this window.
+    if(pending.size>4)pending.delete(pending.keys().next().value!);
+    deletions.set(window,pending);
+    return {removed,error,undoId};
+  });
+  handle('undo-library-deletion',1,async(s,window,input)=>{
+    const id=taskIdSchema.parse(input),pending=deletions.get(window),batch=pending?.get(id);
+    if(!pending || !batch || batch.projectId!==s.id)throw new Error('这次删除已无法撤销。');
+    pending.delete(id);
+    const written:string[]=[];
+    try{
+      for(const entry of batch.entries){
+        await writeJsonFile(path.join(s.requests,entry.id+'.json'),entry,true);
+        written.push(entry.id);
+      }
+      s.folders.restoreDeleted(batch.folders,new Set(batch.entries.flatMap(entry=>entry.folderId?[entry.folderId]:[])));
+    }catch(error){
+      await Promise.all(written.map(id=>deleteHttpEntry(s.requests,id)));
+      pending.set(id,batch);
+      const code=(error as NodeJS.ErrnoException).code;
+      if(code==='EEXIST' || code==='SQLITE_CONSTRAINT_UNIQUE' || code==='SQLITE_CONSTRAINT_PRIMARYKEY')
+        throw new Error('原位置已被占用，请处理冲突后再撤销。');
+      if(code==='SQLITE_CONSTRAINT_FOREIGNKEY')throw new Error('原来的上级文件夹已被删除，请先恢复上级文件夹。');
+      throw error;
+    }
+    return {folders:batch.folders,entries:batch.entries};
   });
   handle('delete-request',1,(s,_,id)=>deleteHttpEntry(s.requests,id));
   handle('rename-request',2,(s,_,id,name)=>updateRequestMetadata(s.requests,id,{name:requestName.parse(name)}));

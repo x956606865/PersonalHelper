@@ -7,6 +7,19 @@ type Order=Record<string,string[]>;
 const root='root';
 const parentOf=(item:LibraryItem)=>'parentId' in item?item.parentId:item.folderId??null;
 
+// Put missing IDs back before their next surviving neighbour, keeping subsequent edits in place.
+export function insertRestoredIds(current:string[],original:string[],restored:Set<string>){
+  const present=new Set(current),before=new Map<string,string[]>();
+  let pending:string[]=[];
+  for(const id of original){
+    if(present.has(id)){
+      if(pending.length){before.set(id,pending);pending=[];}
+    }else if(restored.has(id))pending.push(id);
+  }
+  if(!before.size && !pending.length)return current;
+  return current.flatMap(id=>[...(before.get(id)??[]),id]).concat(pending);
+}
+
 export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<string,string|null>,
   siblings:(parent:string|null)=>LibraryItem[],move:(item:LibraryItem,parent:string|null)=>Promise<void>,
   reveal:(parent:string|null)=>void,onError:(message:string)=>void){
@@ -23,6 +36,25 @@ export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<stri
     return items.sort((a,b)=>(ranks.get(a.id)??ids.length)-(ranks.get(b.id)??ids.length));
   }
   function end(){setSource(undefined);setMarker(undefined);}
+  function rememberPositions(items:LibraryItem[]){
+    const groups=new Map<string,string[]>();
+    for(const item of items){
+      const parent=parentOf(item),key=parent??root;
+      if(!groups.has(key))groups.set(key,ordered(parent).map(sibling=>sibling.id));
+    }
+    return (restored:Set<string>)=>{
+      const latest:Order=JSON.parse(localStorage.getItem(key)??'{}');
+      let changed=false;
+      for(const [parent,original] of groups){
+        const ranks=latest[parent];
+        if(!ranks)continue; // This folder still uses its normal alphabetical order.
+        // Dragging another sibling while the toast was open can omit deleted IDs.
+        const merged=insertRestoredIds(ranks,original,restored);
+        if(merged!==ranks){latest[parent]=merged;changed=true;}
+      }
+      if(changed){localStorage.setItem(key,JSON.stringify(latest));setOrder(latest);}
+    };
+  }
   function copyOrder(folder:HttpFolder,ids:Record<string,string>){
     const next={...order};
     for(const parent of parents.keys()){
@@ -83,5 +115,5 @@ export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<stri
       e.preventDefault();end();void drop(source,place.parent,place.position,target);
     }};
   }
-  return {ordered,copyOrder,draggable,dropTarget,dragging:!!source};
+  return {ordered,copyOrder,rememberPositions,draggable,dropTarget,dragging:!!source};
 }

@@ -97,6 +97,16 @@ export class HttpFolders {
     if(!actual.length || actual.length!==confirmed.size || actual.some(f=>!confirmed.has(f.id)))
       throw new Error('文件夹结构已变化，请重新确认。');
     this.db.prepare('DELETE FROM folders WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...confirmed]));
+    return actual;
+  }
+  restoreDeleted(folders:HttpFolder[],destinations:Set<string>){
+    this.db.transaction(()=>{
+      // Insert the whole tree in one statement so parent keys are checked together.
+      this.db.prepare(`INSERT INTO folders(id,parentId,name,auth,headers,disabledHeaders,queryDefaults,baseUrlVariable)
+        SELECT value->>'id',value->>'parentId',value->>'name',value->>'auth',value->>'headers',
+          value->>'disabledHeaders',value->>'query',value->>'baseUrlVariable' FROM json_each(?)`).run(JSON.stringify(folders));
+      for(const id of destinations)this.destination(id);
+    })();
   }
   copyTree(input:unknown,copyName:string){
     const rootId=z.uuid().parse(input),all=this.list();

@@ -89,7 +89,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
   libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;exampleId?:string;open:(entry:SavedRequest,example?:RequestExample)=>void;
   exampleAction:(entry:SavedRequest,action:ExampleAction,example?:RequestExample)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(requestIds:string[],folderIds:string[])=>void;running:(id:string)=>boolean;
-  variables:string[];baseVariables:string[];foldersChanged:(folders:HttpFolder[])=>void;entriesChanged:(entries:SavedRequest[])=>void;
+  variables:string[];baseVariables:string[];foldersChanged:(folders:HttpFolder[])=>void;entriesChanged:(entries:SavedRequest[],restorePositions?:string[])=>void;
 }){
   const {client,id:projectId,picker}=useHttpProject();
   const toast=useToast();
@@ -248,16 +248,32 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     if(!deletion || busy || runningTarget)return;
     setBusy(true);setError('');
     try{
+      const positions=entries.map(entry=>entry.id);
+      const restoreOrder=drag.rememberPositions([...deletion.entries,...deletion.folderIds.map(id=>index.byId.get(id)!)]);
       const result=await client.deleteLibraryItems({requestIds:deletion.entries.map(r=>r.id),
         tree:deletion.folder?{root:deletion.folder.id,folderIds:deletion.folderIds}:undefined});
       if(result.removed.length || !result.error)deleted(result.removed,result.error?[]:deletion.folderIds);
+      if(result.undoId){
+        const undoId=result.undoId;
+        const target=deletion.folder && !result.error?'文件夹「'+deletion.folder.name+'」':
+          result.removed.length===1?'请求「'+deletion.entries.find(entry=>entry.id===result.removed[0])!.name+'」':result.removed.length+' 个请求';
+        async function undo(){
+          try{
+            const restored=await client.undoLibraryDeletion(undoId);
+            foldersChanged(restored.folders);entriesChanged(restored.entries,positions);
+            try{restoreOrder(new Set([...restored.folders,...restored.entries].map(item=>item.id)));}
+            catch{toast('error','内容已恢复，请求库排序未能保存。');}
+          }catch(e){toast('error',String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''),{label:'重试撤销',run:undo});}
+        }
+        toast('success','已删除'+target,{label:'撤销',run:undo});
+      }
       if(result.error){
         const done=new Set(result.removed),remaining=deletion.entries.filter(r=>!done.has(r.id));
         setDeletion({...deletion,entries:remaining});setError(result.error);
         if(selection)setSelection(new Set(remaining.map(e=>e.id)));
         return;
       }
-      setDeletion(undefined);setSelection(undefined);toast('success',deletion.folder?'文件夹已删除':'请求已删除');
+      setDeletion(undefined);setSelection(undefined);
     }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }

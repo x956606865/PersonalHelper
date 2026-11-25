@@ -191,6 +191,7 @@ function createHttpClient(projectId:string):HttpClient{
     copyFolder:(id,name)=>invoke('http:copy-folder',id,name),
     updateFolder:(id,change)=>invoke('http:update-folder',id,change),
     deleteLibraryItems:target=>invoke('http:delete-library-items',target),
+    undoLibraryDeletion:id=>invoke('http:undo-library-deletion',id),
     deleteRequest:id=>invoke('http:delete-request',id),
     renameRequest:(id,name)=>invoke('http:rename-request',id,name),
     moveRequest:(id,folder)=>invoke('http:move-request',id,folder),

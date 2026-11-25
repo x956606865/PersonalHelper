@@ -24,6 +24,7 @@ import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource,libraryCopyName} from './http-library';
+import {insertRestoredIds} from './http-library-drag';
 import {WebSocketPanel,type SocketPhase} from './http-websocket';
 import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
@@ -202,8 +203,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [projectQuery,setProjectQuery]=useState<QueryDefault[]>([]);
   const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
   const folderIndex=useMemo(()=>indexFolders(folders),[folders]);
-  function rememberEntries(changed:SavedRequest[]){
+  function rememberEntries(changed:SavedRequest[],restorePositions?:string[]){
     const ids=new Set(changed.map(entry=>entry.id));
+    if(restorePositions){
+      setEntries(rows=>{
+        const byId=new Map([...rows,...changed].map(entry=>[entry.id,entry]));
+        return insertRestoredIds(rows.map(row=>row.id),restorePositions,ids).map(id=>byId.get(id)!);
+      });
+      return;
+    }
     setEntries(rows=>[...rows.filter(entry=>!ids.has(entry.id)),...changed].sort((a,b)=>a.name.localeCompare(b.name)));
   }
   function rememberEntry(entry:SavedRequest){rememberEntries([entry]);}
