@@ -65,7 +65,7 @@ const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSO
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
-  socketPhase?:SocketPhase;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
+  socketPhase?:SocketPhase;socketProtocol?:string;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
   exampleRequest?:ReturnType<typeof sentExampleRequest>;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
@@ -388,7 +388,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   },[id]);
   useEffect(()=>client.onSocket(event=>setTabs(items=>items.map(item=>{
     if(item.id!==event.id)return item;
-    if(event.kind==='opened')return {...item,socketPhase:'open'};
+    if(event.kind==='opened')return {...item,socketPhase:'open',socketProtocol:event.protocol};
     if(event.kind==='closed')return {...item,socketPhase:'closed',socketError:item.socketPhase==='closing'?undefined:event.error};
     return {...item,socketMessages:[...(item.socketMessages??[]),event.message]};
   }))),[]);
@@ -398,7 +398,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(items=>[...items,item]);setActiveId(item.id);
   }
   async function runSocket(action:SocketAction){
-    if(action.kind==='connect')update({socketPhase:'connecting',socketTarget:handshake?.target,socketProxyUrl:action.proxyUrl,socketEnvironment:environment?.name,socketError:undefined,socketMessages:[]});
+    if(action.kind==='connect')update({socketPhase:'connecting',socketProtocol:undefined,socketTarget:handshake?.target,socketProxyUrl:action.proxyUrl,socketEnvironment:environment?.name,socketError:undefined,socketMessages:[]});
     if(action.kind==='disconnect')update({socketPhase:'closing'});
     try{await client.socket(action);}
     catch(e){update({socketError:errorText(e),...(action.kind==='connect'?{socketPhase:'closed' as const}:{})});}
@@ -498,8 +498,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const newId=replacements.get(t.id)??t.id;
       const draftCopy=!entry && t.draftCopy?{name:t.draftCopy.name}:undefined;
       const inherited=folderAuthChain(folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
-      if(t.ws)return {...t,id:newId,draftCopy,auth:t.auth??inherited};
       const defaults=folderHeaders(folderId,folderIndex.byId,projectPolicy);
+      if(t.ws){
+        const rows=t.ws.headers??[];
+        const names=new Set(rows.map(r=>r.pair[0].toLowerCase()));
+        const inheritedRows=defaults.filter(r=>r.folderId && !names.has(r.pair[0].toLowerCase())).map(r=>({pair:r.pair,enabled:!r.disabled}));
+        return {...t,id:newId,draftCopy,auth:t.auth??inherited,ws:inheritedRows.length?{...t.ws,headers:[...rows,...inheritedRows]}:t.ws};
+      }
       const query=inheritedQuery(projectQuery,folderId,folderIndex.byId);
       const draft=withQueryDefaults(withFolderHeaders(t.draft,t.paused.headers,defaults),t.paused.query,query);
       const active=new URLSearchParams(queryParts(draft.url).query);
@@ -652,14 +657,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
 
   const socketBusy=!!active.socketPhase && active.socketPhase!=='closed';
-  const handshake=active.ws?resolveSocketHandshake(active.ws.url,policy,environment,ancestorPolicies):undefined;
+  const handshake=active.ws?resolveSocketHandshake(active.ws,defaults,policy,environment,ancestorPolicies):undefined;
   function environmentCredentialKeys(){
     const httpEntries=entries.filter(e=>e.kind!=='websocket');
     const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
     const keys=credentialVariableNames([projectPolicy,...folders,...entries,...tabs,...sources].map(item=>item.auth));
     // A request may bind a credential directly in a header or a query parameter.
     const sharedQuery=[...projectQuery,...folders.flatMap(f=>f.query??[])];
-    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
+    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),
+      ...[...entries.flatMap(e=>e.kind==='websocket'?[e.request]:[]),...tabs.flatMap(t=>t.ws?[t.ws]:[])].map(ws=>({url:ws.url,headers:ws.headers?.map(r=>r.pair)??[]})),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
       const {query}=queryParts(request.url);
       for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
         if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
@@ -767,6 +773,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target} proxyUrl={socketBusy?active.socketProxyUrl:environment?.proxyUrl}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
+        headerFields={<InheritedHeaders label="握手头" defaults={defaults} paths={folderIndex.paths} rows={active.ws.headers??[]}
+          update={rows=>update({ws:{...active.ws!,headers:rows.length?rows:undefined}})}/>} protocol={active.socketProtocol}
         environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
       <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2>{selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>

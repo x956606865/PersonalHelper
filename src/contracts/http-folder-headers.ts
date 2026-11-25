@@ -1,4 +1,4 @@
-import type {HttpFolder,HttpRequest,PausedRows,ProjectPolicy} from './http-client';
+import type {HttpFolder,HttpRequest,ProjectPolicy} from './http-client';
 
 export interface FolderHeader {pair:[string,string];folderId:string|null;disabled?:boolean}
 
@@ -17,7 +17,7 @@ export function folderHeaders(id:string|null|undefined,folders:Map<string,HttpFo
 }
 
 // A paused request row suppresses the folder default just like an active override.
-export function withFolderHeaders<T extends HttpRequest>(draft:T,paused:PausedRows['headers'],defaults:FolderHeader[]):T{
+export function withFolderHeaders<T extends HttpRequest>(draft:T,paused:ReadonlyArray<{pair:[string,string]}>,defaults:FolderHeader[]):T{
   if(!defaults.length)return draft;
   const local=new Set([...draft.headers,...paused.map(row=>row.pair)].map(([key])=>key.toLowerCase()));
   return {...draft,headers:[...draft.headers,...defaults.filter(({pair,disabled})=>!disabled && !local.has(pair[0].toLowerCase())).map(row=>row.pair)]};

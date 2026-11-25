@@ -1,7 +1,7 @@
 import {VariableField} from './http-variable-field';
-import {useId,type ReactNode} from 'react';
+import {useId,useState,type ReactNode} from 'react';
 import {socketTemplateUrl,type resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
-import {Notice} from '../components/ui';
+import {Dialog,Notice} from '../components/ui';
 
 export type SocketPhase='connecting'|'open'|'closing'|'closed';
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'});
@@ -9,16 +9,17 @@ const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',sec
 interface WebSocketPanelProps {
   id:string;draft:SocketDraft;name?:string;libraryReady:boolean;
   handshake:ReturnType<typeof resolveSocketHandshake>;target?:string;proxyUrl?:string;previousSource?:string;environmentReady:boolean;
-  environmentControls:ReactNode;authFields:ReactNode;validAuth:boolean;
+  headerFields:ReactNode;protocol?:string;environmentControls:ReactNode;authFields:ReactNode;validAuth:boolean;
   phase?:SocketPhase;messages:SocketMessage[];error?:string;
   save:(mode:'save'|'saveAs')=>void;change:(draft:SocketDraft)=>void;run:(action:SocketAction)=>void;
 }
 
-export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,environmentControls,environmentReady,
+export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,headerFields,protocol,environmentControls,environmentReady,
   authFields,validAuth,save,change,phase,messages,error,run}:WebSocketPanelProps){
   const bodyId=useId();
+  const [preview,setPreview]=useState(false);
   const active=phase==='connecting' || phase==='open' || phase==='closing';
-  const {address,header,error:handshakeError}=handshake;
+  const {address,headers,protocols,error:handshakeError}=handshake;
   const canSave=libraryReady && validAuth && socketTemplateUrl(draft.url);
   const canConnect=libraryReady && environmentReady && validAuth && address && !handshakeError;
   let invalidJson=false;
@@ -33,11 +34,25 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prox
       <div className="http-env-bar">{environmentControls}</div>
       <div className="http-ws-address"><VariableField value={draft.url} change={url=>change({...draft,url})}>{props=><input {...props} className="input" aria-label="WebSocket 地址" placeholder="ws:// 或 wss://" disabled={active} spellCheck={false}/>}</VariableField>
         {active?<button className="btn btn-secondary" disabled={phase==='closing'} onClick={()=>run({id,kind:'disconnect'})}>断开</button>:
-          <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',url:address!,header,proxyUrl})}>连接</button>}</div>
+          <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',url:address!,headers,protocols,proxyUrl})}>连接</button>}</div>
       {target && <div className="http-ws-route">
         <span>目标 <code aria-label="目标主机">{target}</code></span>
         <span>{proxyUrl?<>经代理 <code>{proxyUrl}</code></>:'直连'}</span>
+        {phase==='open' && <span>协商子协议 <code>{protocol || '无'}</code></span>}
+        {!active && <button className="btn btn-ghost btn-sm" disabled={!canConnect} onClick={()=>setPreview(true)}>预览握手</button>}
       </div>}
+      <details className="http-ws-settings"><summary>握手设置</summary><fieldset disabled={active}>
+        <label className="http-label">子协议<input className="input" spellCheck={false} value={draft.protocols??''} placeholder="events.v2, events.v1"
+          onChange={e=>change({...draft,protocols:e.target.value || undefined})}/></label>
+        {headerFields}
+      </fieldset></details>
+      {preview && <Dialog title="握手预览" onClose={()=>setPreview(false)} closeLabel="关闭"><div className="http-request-preview">
+        <div className="http-preview-target"><code>{target}</code><small>{proxyUrl?'经代理 '+proxyUrl:'直连'}</small></div>
+        <section><h3>请求子协议</h3><code>{protocols.join(', ') || '无'}</code></section>
+        <section><h3>握手头</h3>{handshake.preview.length?<table className="http-preview-table" aria-label="握手头预览"><thead><tr><th>名称</th><th>值</th></tr></thead><tbody>
+          {handshake.preview.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}
+        </tbody></table>:<span className="http-muted">无</span>}</section>
+      </div></Dialog>}
       <details className="http-ws-auth"><summary>鉴权</summary><fieldset disabled={active}>{authFields}</fieldset></details>
       {!active && !validAuth?<p className="http-missing">请填写有效的环境变量名和请求头名称。</p>:
         !active && handshakeError && <p className="http-missing">{handshakeError}</p>}

@@ -28,7 +28,7 @@ export class HttpWebSockets{
     if(current)throw new Error('此标签已有 WebSocket 连接。');
     const route=openHttpRoute(action.proxyUrl,{proxyTunnel:true});
     let socket:WebSocket;
-    try{socket=new WebSocket(action.url,{dispatcher:route.dispatcher,headers:action.header?Object.fromEntries([action.header]):undefined});}
+    try{socket=new WebSocket(action.url,{dispatcher:route.dispatcher,headers:action.headers,protocols:action.protocols});}
     catch{void route.dispose();throw new Error('无法建立 WebSocket 连接，请检查地址和鉴权设置。');}
     socket.binaryType='arraybuffer';
     this.sockets.set(key,socket);
@@ -44,7 +44,7 @@ export class HttpWebSockets{
     const dispose=()=>{if(cleanup())socket.close();};
     owner.once('destroyed',dispose);owner.once('did-navigate',dispose);owner.once('render-process-gone',dispose);
     let opened=false;
-    socket.onopen=()=>{opened=true;publish({id:action.id,kind:'opened'});};
+    socket.onopen=()=>{opened=true;publish({id:action.id,kind:'opened',protocol:socket.protocol});};
     socket.onmessage=e=>publish({id:action.id,kind:'message',message:{direction:'接收',time:Date.now(),
       body:typeof e.data==='string'?e.data:'二进制消息 · '+e.data.byteLength+' 字节'}});
     socket.onerror=()=>finish(action.proxyUrl && !opened
