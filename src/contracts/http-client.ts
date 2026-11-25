@@ -111,6 +111,7 @@ export interface HttpClient {
   onSocket(listener:(event:SocketUpdate)=>void):()=>void;
   readWorkspace():Promise<HttpWorkspace|null>;
   writeWorkspace(edit:WorkspaceEdit):Promise<void>;
+  previewCookies(environment:string|null,url:string):Promise<boolean>;
   listCookies(environment:string|null):Promise<HttpCookie[]>;
   removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
   copyResponseValues(json:string):Promise<void>;

@@ -35,6 +35,7 @@ import {HttpResponseBody} from './http-json';
 import {HttpCookieDialog} from './http-cookies';
 import type {SentRequest} from '../../contracts/http-history';
 import {historyDraft,historyHeaderBindings,historyRefills} from '../../contracts/http-history-draft';
+import {RequestPreview} from './http-request-preview';
 import {SentRequestView} from './http-sent-request';
 import {HttpHistoryDialog} from './http-history';
 import {ResponseVariableDialog} from './http-response-variable';
@@ -290,7 +291,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     updateHeaders(rows);
   }
   const [loadError,setLoadError]=useState('');
-  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'|'openapi'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
+  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'|'openapi'|'preview'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [saving,setSaving]=useState(false);
   const busy=saving || !!transfer;
   useEffect(()=>client.onReceiving(({sendId,events})=>setTabs(items=>items.map(item=>{
@@ -690,7 +691,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
           <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL 或粘贴 cURL 命令" />}</VariableField>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
-          <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
+          <div className="http-send-actions"><button className="btn btn-ghost btn-icon" disabled={incompleteRequest} aria-label="预览请求" title="预览请求" onClick={()=>setModal('preview')}><Icon name="eye" size={16}/></button>
+            <button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} aria-label="发送并下载" title="发送并下载" onClick={()=>void send(true)}><Icon name="download" size={16}/></button></div>}</div>
           <div className="http-env-bar">
             {environmentControls}
@@ -769,6 +771,20 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
+    {modal==='preview' && resolved.target && <RequestPreview request={resolved.request} templateUrl={withAuth.url}
+      envName={environment?.name??'无环境'} envId={environment?.id??null} auth={policy}
+      authSource={active.auth?'接口':chain[0]?folderIndex.paths.get(chain[0].id)??chain[0].name:projectPolicy.auth?'项目':'—'}
+      secrets={[...new Set([...resolved.secrets,...credentialVariables(environment?[environment]:[],[...ancestorPolicies,policy]).map(v=>v.value)])]}
+      querySource={name=>{
+        if(new URLSearchParams(queryParts(draft.url).query).has(name))return '接口';
+        const row=queryDefaults.find(row=>row.pair[0]===name);
+        return row?(row.folderId?folderIndex.paths.get(row.folderId)??'文件夹':'项目'):'接口';
+      }} headerSource={name=>{
+        const key=name.toLowerCase();
+        if(draft.headers.some(([k])=>k.toLowerCase()===key))return '接口';
+        const row=defaults.find(row=>row.pair[0].toLowerCase()===key);
+        return row?(row.folderId?folderIndex.paths.get(row.folderId)??'文件夹':'项目'):'接口';
+      }} binaryType={binary?.file?.type} close={()=>setModal(undefined)}/>}
     {modal==='openapi' && selectedHttp?.reference && <OperationDocs entry={selectedHttp} busy={busy} close={()=>setModal(undefined)}
       server={(base,path)=>{const {query,fragment}=queryParts(draft.url);setDraft({...draft,url:base.replace(/\/$/,'')+path+(query?'?'+query:'')+fragment});setModal(undefined);}}/>}
     {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}

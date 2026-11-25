@@ -547,3 +547,21 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-project-config {display:flex;align-items:flex-end;gap:4px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 .http-project-config .http-project-picker {margin:0;padding:0;border:0;flex:1;min-width:0}
 .http-project-config>button {flex:none}
+
+.http-request-preview {display:grid;gap:18px;min-width:0;font-size:13px;user-select:text}
+.http-request-preview h3 {font-size:13px;font-weight:600;margin:0 0 7px}
+.http-preview-target {background:var(--http-surface);padding:12px 14px;border-radius:8px;display:grid;gap:6px}
+.http-preview-target>div,.http-preview-auth {display:flex;align-items:baseline;gap:12px}
+.http-preview-target strong {font:600 12px var(--font-mono);color:var(--primary)}
+.http-preview-target span,.http-request-preview small {color:var(--muted-foreground)}
+.http-preview-target code,.http-preview-table :is(th,td),.http-request-preview dd {overflow-wrap:anywhere}
+.http-preview-auth h3 {margin:0}
+.http-preview-table {border-collapse:collapse;width:100%;table-layout:fixed;text-align:left}
+.http-preview-table :is(th,td) {padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top;font-weight:400}
+.http-preview-table thead th {background:var(--http-surface);font-size:12px;color:var(--muted-foreground)}
+.http-preview-table th:first-child {width:29%}
+.http-preview-table :is(th,td):last-child {width:24%;color:var(--muted-foreground)}
+.http-preview-table tbody :is(th,td):not(:last-child),.http-request-preview pre {font:12px/1.5 var(--font-mono);white-space:pre-wrap}
+.http-request-preview pre {margin:0;background:var(--http-surface);border-radius:8px;padding:10px 12px;max-height:260px;overflow:auto;overflow-wrap:anywhere}
+.http-request-preview dl {margin:0}.http-request-preview dl div {display:grid;grid-template-columns:30% 1fr;padding:6px 0;gap:8px}
+.http-request-preview dd {margin:0}

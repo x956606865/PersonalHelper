@@ -118,6 +118,12 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     return saveRequest(s.requests,entry);
   });
   const cookieEnvironment=httpEnvironment.shape.id.nullable();
+  handle('preview-cookies',2,(s,_,env,input)=>{
+    const address=httpRequest.shape.url.parse(input);
+    const url=new URL(address);
+    if(!['http:','https:'].includes(url.protocol) || url.username || url.password)throw new Error('无效的请求地址。');
+    return !!s.cookies.header(cookieEnvironment.parse(env)??'',{url:url.href,headers:[]});
+  });
   handle('cookies',1,(s,_,env)=>s.cookies.list(cookieEnvironment.parse(env)??''));
   handle('remove-cookie',2,(s,_,env,key)=>s.cookies.remove(cookieEnvironment.parse(env)??'',cookieKey.parse(key)));
   handle('history',1,(s,_,filter)=>s.history.list(filter));

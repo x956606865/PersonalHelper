@@ -173,6 +173,7 @@ function createHttpClient(projectId:string):HttpClient{
   return {browserLogin:(action,context)=>invoke('http:browser-login',action,context),importFilePath:file=>webUtils.getPathForFile(file),socket:action=>invoke('http:socket',action),
     onSocket:listener=>onChanged('http:socket-update:'+projectId,event=>listener(event as import('../contracts/http-websocket').SocketUpdate)),
     readWorkspace:()=>invoke('http:read-workspace'),writeWorkspace:edit=>invoke('http:write-workspace',edit),
+    previewCookies:(environment,url)=>invoke('http:preview-cookies',environment,url),
     listCookies:environment=>invoke('http:cookies',environment),
     removeCookie:(environment,key)=>invoke('http:remove-cookie',environment,key),
     copyResponseValues:json=>invoke('http:copy-response-values',json),
