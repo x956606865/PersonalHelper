@@ -27,8 +27,13 @@ export async function listenDatabaseMcp(tools:AccessTools){
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     res.on('close',()=>void server.close().catch(()=>{}));
     try{
-      server.registerTool('list_tables',{description:'List the connection, database and tables available to request.'},()=>content(tools.catalog()));
-      server.registerTool('request_access',{description:'Request table permissions for one task. For each table, explain why in reason and choose mode: read (default), or propose_update for reading and proposing single-row changes. Only request propose_update for tables the task needs to modify. The user may narrow the grant. Check access_status before proceeding. Keep the ID private.',
+      server.registerTool('list_tables',{description:'Discover the connection, database and table names. Use this catalog to identify the business record and its directly related transactions for the current question.'},()=>content(tools.catalog()));
+      server.registerTool('request_access',{description:[
+        'Plan the first request around a specific query that can answer the question. For a stuck lifecycle state, the current record shows the symptom; its immediate upstream business event supplies the cause. When the catalog contains tables for both, request both in the first call so their records can be correlated under the same grant.',
+        'Investigate using approved rows first. Defer supporting diagnostics or other possible causes until evidence points there. A plausible hypothesis alone does not justify including a table.',
+        'Once the approved records explain the requested state, report the finding. For missing evidence, identify the unanswered question and explain what a specific additional table can establish before requesting it.',
+        'Give a concrete reason for each table. Use read for diagnosis (default); request propose_update only for a table the user asked to change. Check access_status for the approved scope and keep the request ID private.',
+      ].join(' '),
         inputSchema:{purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables})=>content(tools.request(purpose,tables)));
       server.registerTool('access_status',{description:'Check a previous request and its approved table subset.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
       server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
