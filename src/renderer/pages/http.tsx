@@ -127,11 +127,11 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
       </section>;
 }
 
-function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId}:RequestTab):WorkspaceTab{
+function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId,draftCopy}:RequestTab):WorkspaceTab{
   const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,disabled:part.disabled,name:part.name,value:part.value}:
     {kind:part.kind,disabled:part.disabled,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
   const binary=draft.binary?{hint:draft.binary.hint}:undefined;
-  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId};
+  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId,draftCopy};
 }
 
 // Compare editable values, including incomplete drafts. Workspace and library schemas can order keys differently.
@@ -231,7 +231,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const byId=new Map(old?.tabs.map(t=>[t.id,t]));
     const changed=tabs.filter(t=>{
       const before=byId.get(t.id);
-      return !before || before.exampleId!==t.exampleId || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
+      return !before || before.draftCopy!==t.draftCopy || before.exampleId!==t.exampleId || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
     });
     const ids=tabs.map(t=>t.id);
     if(!changed.length && old?.activeId===activeId && old.focus===focus && old.tabs.length===tabs.length && old.tabs.every((t,i)=>t.id===ids[i]))return;
@@ -266,14 +266,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
   const currentExample=selectedHttp?.examples?.find(item=>item.id===active.exampleId);
-  const chain=folderAuthChain(selected?.folderId,folderIndex.byId);
+  const contextFolder=selected?selected.folderId:active.draftCopy?.folderId;
+  const chain=folderAuthChain(contextFolder,folderIndex.byId);
   const policy=active.auth??chain[0]?.auth??projectPolicy.auth;
   const ancestorPolicies=[...chain.map(folder=>folder.auth),projectPolicy.auth];
   const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
   const [libraryReady,setLibraryReady]=useState(false);
-  const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
-  const defaults=folderHeaders(selectedHttp?.folderId,folderIndex.byId,projectPolicy);
-  const queryDefaults=inheritedQuery(projectQuery,selectedHttp?.folderId,folderIndex.byId);
+  const folderReady=!contextFolder || folderIndex.byId.has(contextFolder);
+  const defaults=folderHeaders(contextFolder,folderIndex.byId,projectPolicy);
+  const queryDefaults=inheritedQuery(projectQuery,contextFolder,folderIndex.byId);
   function inheritedDraft<T extends HttpRequest>(input:T){
     return withQueryDefaults(withFolderHeaders(input,paused.headers,defaults),paused.query,queryDefaults);
   }
@@ -409,6 +410,17 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
   }
+  function duplicateDraft(){
+    const number=nextNumber.current++;
+    const sourceName=selected?.name??active.draftCopy?.name??tabTitle(active);
+    const item:RequestTab={...createTab(number,envId,active.draft,undefined,active.paused),
+      draftCopy:{name:sourceName,folderId:contextFolder},auth:active.auth,ws:active.ws,tab:active.tab};
+    setTabs(items=>{
+      const index=items.findIndex(source=>source.id===id)+1;
+      return [...items.slice(0,index),item,...items.slice(index)];
+    });
+    setActiveId(item.id);
+  }
   function pasteAddress(event:ClipboardEvent<HTMLInputElement>){
     const text=event.clipboardData.getData('text/plain');
     if(!isCurl(text))return;
@@ -432,7 +444,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function requestClose(item:RequestTab,dirty:boolean){
     if(!dirty){closeTab(item);return;}
-    setClosingId(item.id);setFeedback('');setValue('');setSaveFolder('');
+    setClosingId(item.id);setFeedback('');setValue(item.draftCopy?tabTitle(item).slice(0,120):'');setSaveFolder(item.draftCopy?.folderId??'');
   }
   function closeTab(item:RequestTab){
     if(item.transfer || (item.socketPhase && item.socketPhase!=='closed'))return;
@@ -481,12 +493,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEntries(rows=>rows.filter(row=>!ids.has(row.id)));
     if(dirs.size)setFolders(rows=>rows.filter(row=>!dirs.has(row.id)));
     setTabs(items=>items.map(t=>{
-      const newId=replacements.get(t.id),entry=originals.get(t.id);
-      if(!newId || !entry)return t;
-      const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
-      if(t.ws)return {...t,id:newId,auth:t.auth??inherited};
-      const defaults=folderHeaders(entry.folderId,folderIndex.byId,projectPolicy);
-      const query=inheritedQuery(projectQuery,entry.folderId,folderIndex.byId);
+      const entry=originals.get(t.id),folderId=entry?entry.folderId:t.draftCopy?.folderId;
+      if(!entry && !(folderId && dirs.has(folderId)))return t;
+      const newId=replacements.get(t.id)??t.id;
+      const draftCopy=!entry && t.draftCopy?{name:t.draftCopy.name}:undefined;
+      const inherited=folderAuthChain(folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
+      if(t.ws)return {...t,id:newId,draftCopy,auth:t.auth??inherited};
+      const defaults=folderHeaders(folderId,folderIndex.byId,projectPolicy);
+      const query=inheritedQuery(projectQuery,folderId,folderIndex.byId);
       const draft=withQueryDefaults(withFolderHeaders(t.draft,t.paused.headers,defaults),t.paused.query,query);
       const active=new URLSearchParams(queryParts(draft.url).query);
       const localKeys=new Set([...active.keys(),...t.paused.query.map(r=>r.pair[0])]);
@@ -495,13 +509,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const headerKeys=new Set([...draft.headers,...t.paused.headers.map(row=>row.pair)].map(([key])=>key.toLowerCase()));
       const blockedHeaders=defaults.filter(row=>row.disabled && row.folderId && !headerKeys.has(row.pair[0].toLowerCase()));
       const headers=[...t.paused.headers,...blockedHeaders.map(({pair},i)=>({index:headerKeys.size+i,pair}))];
-      return {...t,id:newId,exampleId:undefined,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
+      return {...t,id:newId,draftCopy,exampleId:undefined,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
     }));
     setActiveId(current=>replacements.get(current)??current);
   }
   function dialog(which:'import'|'save'|'saveAs'){
-    setSaveFolder(selected?.folderId??'');
-    setValue(which==='saveAs' && selected?copyName(selected):selected?.name??'');setFeedback('');setModal(which);
+    setSaveFolder(contextFolder??'');
+    setValue(which==='saveAs' && selected?copyName(selected):selected?.name??(active.draftCopy?tabTitle(active).slice(0,120):''));setFeedback('');setModal(which);
   }
   function checked(enabledOnly=false){
     return checkedDraft(draft,resolved.pathFields,enabledOnly);
@@ -533,10 +547,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const captured=active.exampleRequest;
     if(!captured || !result || !('exampleResponse' in result) || !result.exampleResponse)throw new Error('未找到这次响应。');
     const example:RequestExample={...captured,id:crypto.randomUUID(),name,response:result.exampleResponse};
-    const entry=selectedHttp??{id,name:requestName || name,auth:captured.source.auth,
+    const entry=selectedHttp??{id,name:requestName || name,folderId:contextFolder,auth:captured.source.auth,
       request:applyExample(emptyRequest(),example)};
     const saved={...entry,examples:[...selectedHttp?.examples??[],example]};
-    await client.save(saved);rememberEntry(saved);toast('success','已保存示例「'+name+'」');
+    await client.save(saved);rememberEntry(saved);if(active.draftCopy)update({draftCopy:undefined});toast('success','已保存示例「'+name+'」');
   }
   async function save(){
     const target=closingTab??active;
@@ -572,6 +586,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       }
       await client.save(entry);
       rememberEntry(entry);
+      if(target.draftCopy && !closingTab && modal!=='saveAs')update({draftCopy:undefined});
       if(closingTab){closeTab(closingTab);setClosingId(undefined);}
       else if(modal==='saveAs'){
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);
@@ -604,7 +619,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const bindings: [string,number][]=credentials.flatMap(({key,value})=>{
         const index=outgoing.secrets.indexOf(value);return index<0?[]:[[key,index]];
       });
-      const reply=await client.send(outgoing.request,{sendId,download,oauth:outgoing.oauth,browserGrant:outgoing.browserGrant,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
+      const reply=await client.send(outgoing.request,{sendId,download,oauth:outgoing.oauth,browserGrant:outgoing.browserGrant,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??(active.draftCopy?tabTitle(active).slice(0,120):''),
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:outgoing.secrets},files);
       if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
@@ -668,7 +683,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }catch(e){toast('error',errorText(e));}
   }
   function tabTitle(item:RequestTab){
-    return entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
+    return entries.find(e=>e.id===item.id)?.name??(item.draftCopy?item.draftCopy.name+' · 副本 '+item.number:(item.ws?'WebSocket ':'新请求 ')+item.number);
   }
   const environmentControls=<>
     <label>环境<select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
@@ -746,14 +761,15 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           </div>;
         })}
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
-        <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button></div>
+        <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button>
+        <button className="btn btn-ghost btn-sm" disabled={!libraryReady} title="复制当前草稿到新标签" onClick={duplicateDraft}><Icon name="copy" size={14}/>复制草稿</button></div>
       <HttpSplitLayout panelId={panelId} tabId={id} labelledBy={tabPrefix+id} http={!active.ws} scroll={scrollByTab.current.get(id)!} editor={
       <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
         environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
-      <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2>{selected?.name??'新请求'}</h2>
+      <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2>{selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>
         <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>
         {selected && <button className="btn btn-ghost btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
