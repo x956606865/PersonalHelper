@@ -770,7 +770,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button>
         <button className="btn btn-ghost btn-sm" disabled={!libraryReady} title="复制当前草稿到新标签" onClick={duplicateDraft}><Icon name="copy" size={14}/>复制草稿</button></div>
       <HttpSplitLayout panelId={panelId} tabId={id} labelledBy={tabPrefix+id} http={!active.ws} scroll={scrollByTab.current.get(id)!} editor={
-      <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target} proxyUrl={socketBusy?active.socketProxyUrl:environment?.proxyUrl}
+      <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} environmentId={envId||null} environmentName={environment?.name} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target} proxyUrl={socketBusy?active.socketProxyUrl:environment?.proxyUrl}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
         headerFields={<InheritedHeaders label="握手头" defaults={defaults} paths={folderIndex.paths} rows={active.ws.headers??[]}

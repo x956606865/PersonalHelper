@@ -31,13 +31,14 @@ async function exportJsonFile(window:BrowserWindow,name:string,kind:'环境'|'Co
 }
 
 function projectStores(root:string,id:string){
+  const cookies=new HttpCookies(path.join(root,'http-cookies.sqlite'));
   return {
     id,requests:path.join(root,'http-requests'),environments:path.join(root,'http-environments'),
     drafts:new HttpDraftStore(path.join(root,'http-workspace.sqlite')),
     folders:new HttpFolders(path.join(root,'http-folders.sqlite')),
-    cookies:new HttpCookies(path.join(root,'http-cookies.sqlite')),
+    cookies,
     history:new HttpHistory(path.join(root,'http-history.sqlite')),
-    logins:new Map<string,AbortController>(),sockets:new HttpWebSockets(id),transfers:new Map<string,{controller:AbortController;requestId:string}>(),
+    logins:new Map<string,AbortController>(),sockets:new HttpWebSockets(id,cookies),transfers:new Map<string,{controller:AbortController;requestId:string}>(),
   };
 }
 type Stores=ReturnType<typeof projectStores>;

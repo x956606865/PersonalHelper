@@ -13,6 +13,11 @@ export function socketAddress(value:string){
   const url=URL.parse(value.trim());
   if(url && !url.username && !url.password && !url.href.includes('#'))return url.href;
 }
+export function socketCookieTarget(address:string){
+  const url=new URL(address);
+  url.protocol=url.protocol==='wss:'?'https:':'http:';
+  return url.origin+url.pathname;
+}
 export function socketTemplateUrl(url:string){return !!socketAddress(url) || hasVariables(url);}
 
 const handshakeHeader=z.tuple([headerName,z.string().max(65536).regex(/^[\t\x20-\x7e\x80-\xff]*$/)]);
@@ -43,7 +48,7 @@ export function resolveSocketHandshake(ws:SocketDraft,defaults:FolderHeader[],po
   return {address,headers,protocols,preview,target,error};
 }
 export const socketAction=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('connect'),id:z.uuid(),url:z.string().refine(value=>!!socketAddress(value)),headers:z.array(customHeader).optional(),protocols:protocolList.optional(),proxyUrl:httpProxyUrl.optional()}),
+  z.object({kind:z.literal('connect'),id:z.uuid(),environmentId:z.uuid().nullable().optional(),url:z.string().refine(value=>!!socketAddress(value)),headers:z.array(customHeader).optional(),protocols:protocolList.optional(),proxyUrl:httpProxyUrl.optional()}),
   z.object({kind:z.literal('send'),id:z.uuid(),body:z.string()}),
   z.object({kind:z.literal('disconnect'),id:z.uuid()}),
 ]);

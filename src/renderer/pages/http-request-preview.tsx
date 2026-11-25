@@ -1,10 +1,9 @@
-import {useEffect,useState} from 'react';
 import {parseTree,type Node as JsonNode} from 'jsonc-parser/lib/esm/main';
 import type {HttpAuth} from '../../contracts/http-auth';
 import type {HttpRequest} from '../../contracts/http-client';
 import {maskHttpText,queryParts,restoreHttpPlaceholders,sensitiveKey} from '../../contracts/http-environment';
 import {Dialog} from '../components/ui';
-import {useHttpProject} from './http-project-context';
+import {useHttpCookiePreview} from './use-http-cookie-preview';
 
 type Row={name:string;value:string;source:string};
 type Pair=[string,string];
@@ -59,18 +58,10 @@ interface Props {
 }
 
 export function RequestPreview({request,proxyUrl,templateUrl,envName,envId,auth,authSource,secrets,querySource,headerSource,binaryType,close}:Props){
-  const {client}=useHttpProject();
   const address=new URL(request.url);
   const cookieTarget=address.origin+address.pathname;
   const explicitCookie=request.headers.some(([key])=>key.toLowerCase()==='cookie');
-  const [cookie,setCookie]=useState<'loading'|'present'|'absent'|'error'>('loading');
-  useEffect(()=>{
-    if(explicitCookie)return;
-    let active=true;
-    client.previewCookies(envId,cookieTarget).then(found=>{if(active)setCookie(found?'present':'absent');},
-      ()=>{if(active)setCookie('error');});
-    return ()=>{active=false;};
-  },[client,envId,cookieTarget,explicitCookie]);
+  const cookie=useHttpCookiePreview(envId,explicitCookie?undefined:cookieTarget);
 
   const info=authInfo(auth),credentialQuery=request.credentialQuery;
   const secretForms=[...new Set(secrets.flatMap(value=>[value,JSON.stringify(value).slice(1,-1),encodeURIComponent(value),new URLSearchParams([['',value]]).toString().slice(1)]))];

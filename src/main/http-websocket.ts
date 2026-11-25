@@ -1,10 +1,11 @@
 import {WebSocket} from 'undici';
 import {openHttpRoute} from './http-route';
 import type {WebContents} from 'electron';
-import {socketAction,type SocketUpdate} from '../contracts/http-websocket';
+import type {HttpCookies} from './http-cookies';
+import {socketAction,socketCookieTarget,type SocketUpdate} from '../contracts/http-websocket';
 
 export class HttpWebSockets{
-  constructor(private readonly projectId:string){}
+  constructor(private readonly projectId:string,private readonly cookies:HttpCookies){}
   private sockets=new Map<string,WebSocket>();
 
   usesRequests(ids:Set<string>){
@@ -26,9 +27,12 @@ export class HttpWebSockets{
       return;
     }
     if(current)throw new Error('此标签已有 WebSocket 连接。');
+    const headers=action.headers??[];
+    const cookie=this.cookies.header(action.environmentId??'',{url:socketCookieTarget(action.url),headers});
+    if(cookie)headers.push(['Cookie',cookie]);
     const route=openHttpRoute(action.proxyUrl,{proxyTunnel:true});
     let socket:WebSocket;
-    try{socket=new WebSocket(action.url,{dispatcher:route.dispatcher,headers:action.headers,protocols:action.protocols});}
+    try{socket=new WebSocket(action.url,{dispatcher:route.dispatcher,headers,protocols:action.protocols});}
     catch{void route.dispose();throw new Error('无法建立 WebSocket 连接，请检查地址和鉴权设置。');}
     socket.binaryType='arraybuffer';
     this.sockets.set(key,socket);

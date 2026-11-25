@@ -605,3 +605,5 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-env-affected p {margin:8px 0 0;color:var(--muted-foreground);font-size:12px}
 
 .http-ws-settings fieldset {display:grid;gap:12px}
+
+.http-ws-cookie-source {display:block;margin-top:3px;font-family:var(--font-sans)}

@@ -1,25 +1,29 @@
 import {VariableField} from './http-variable-field';
 import {useId,useState,type ReactNode} from 'react';
-import {socketTemplateUrl,type resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
+import {useHttpCookiePreview} from './use-http-cookie-preview';
+import {socketCookieTarget,socketTemplateUrl,type resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {Dialog,Notice} from '../components/ui';
 
 export type SocketPhase='connecting'|'open'|'closing'|'closed';
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'});
 
 interface WebSocketPanelProps {
-  id:string;draft:SocketDraft;name?:string;libraryReady:boolean;
+  id:string;environmentId:string|null;environmentName?:string;draft:SocketDraft;name?:string;libraryReady:boolean;
   handshake:ReturnType<typeof resolveSocketHandshake>;target?:string;proxyUrl?:string;previousSource?:string;environmentReady:boolean;
   headerFields:ReactNode;protocol?:string;environmentControls:ReactNode;authFields:ReactNode;validAuth:boolean;
   phase?:SocketPhase;messages:SocketMessage[];error?:string;
   save:(mode:'save'|'saveAs')=>void;change:(draft:SocketDraft)=>void;run:(action:SocketAction)=>void;
 }
 
-export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,headerFields,protocol,environmentControls,environmentReady,
+export function WebSocketPanel({id,environmentId,environmentName,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,headerFields,protocol,environmentControls,environmentReady,
   authFields,validAuth,save,change,phase,messages,error,run}:WebSocketPanelProps){
   const bodyId=useId();
   const [preview,setPreview]=useState(false);
   const active=phase==='connecting' || phase==='open' || phase==='closing';
   const {address,headers,protocols,error:handshakeError}=handshake;
+  const explicitCookie=headers.some(([key])=>key.toLowerCase()==='cookie');
+  const cookie=useHttpCookiePreview(environmentId,preview && address && !explicitCookie?socketCookieTarget(address):undefined);
+  const includeCookie=!explicitCookie && cookie==='present';
   const canSave=libraryReady && validAuth && socketTemplateUrl(draft.url);
   const canConnect=libraryReady && environmentReady && validAuth && address && !handshakeError;
   let invalidJson=false;
@@ -34,7 +38,7 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prox
       <div className="http-env-bar">{environmentControls}</div>
       <div className="http-ws-address"><VariableField value={draft.url} change={url=>change({...draft,url})}>{props=><input {...props} className="input" aria-label="WebSocket 地址" placeholder="ws:// 或 wss://" disabled={active} spellCheck={false}/>}</VariableField>
         {active?<button className="btn btn-secondary" disabled={phase==='closing'} onClick={()=>run({id,kind:'disconnect'})}>断开</button>:
-          <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',url:address!,headers,protocols,proxyUrl})}>连接</button>}</div>
+          <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',environmentId,url:address!,headers,protocols,proxyUrl})}>连接</button>}</div>
       {target && <div className="http-ws-route">
         <span>目标 <code aria-label="目标主机">{target}</code></span>
         <span>{proxyUrl?<>经代理 <code>{proxyUrl}</code></>:'直连'}</span>
@@ -47,11 +51,13 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prox
         {headerFields}
       </fieldset></details>
       {preview && <Dialog title="握手预览" onClose={()=>setPreview(false)} closeLabel="关闭"><div className="http-request-preview">
-        <div className="http-preview-target"><code>{target}</code><small>{proxyUrl?'经代理 '+proxyUrl:'直连'}</small></div>
+        <div className="http-preview-target"><div><strong>WebSocket</strong><span>{environmentName??'无环境'}</span></div><code>{target}</code><small>{proxyUrl?'经代理 '+proxyUrl:'直连'}</small></div>
         <section><h3>请求子协议</h3><code>{protocols.join(', ') || '无'}</code></section>
-        <section><h3>握手头</h3>{handshake.preview.length?<table className="http-preview-table" aria-label="握手头预览"><thead><tr><th>名称</th><th>值</th></tr></thead><tbody>
-          {handshake.preview.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}
-        </tbody></table>:<span className="http-muted">无</span>}</section>
+        <section><h3>握手头</h3>{handshake.preview.length || includeCookie?<table className="http-preview-table" aria-label="握手头预览"><thead><tr><th>名称</th><th>值</th></tr></thead><tbody>
+          {handshake.preview.map(([key,value],i)=><tr key={i}><th scope="row">{key}{key.toLowerCase()==='cookie' && <small className="http-ws-cookie-source">显式请求头</small>}</th><td>{value}</td></tr>)}
+          {includeCookie && <tr><th scope="row">Cookie<small className="http-ws-cookie-source">环境 Cookie</small></th><td>••••</td></tr>}
+        </tbody></table>:<span className="http-muted">{explicitCookie || cookie==='absent'?'无':''}</span>}
+        {!explicitCookie && (cookie==='loading' || cookie==='error') && <small role="status">{cookie==='error'?'无法读取当前环境的 Cookie':'正在检查环境 Cookie…'}</small>}</section>
       </div></Dialog>}
       <details className="http-ws-auth"><summary>鉴权</summary><fieldset disabled={active}>{authFields}</fieldset></details>
       {!active && !validAuth?<p className="http-missing">请填写有效的环境变量名和请求头名称。</p>:
