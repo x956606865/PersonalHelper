@@ -83,6 +83,8 @@ export class DatabaseHost {
       if(profile.ssh) {
         await this.authorizeSshFiles(owner,profile.ssh);check();
         const ssh=s.ssh=new SshConnection(profile.ssh,integrationHook());
+        const jump=profile.ssh.jump;
+        await ssh.prepareJump(jump?.auth?.method==='password'?await this.passwords.load(jump,jump.auth.credential):undefined);check();
         const forward=ssh.databaseForward(profile.host,profile.port);
         const auth=profile.ssh.auth;
         const pass=auth?.method==='password' ? await this.passwords.load(profile.ssh,auth.credential) : undefined;

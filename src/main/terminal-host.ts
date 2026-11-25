@@ -130,13 +130,14 @@ export class TerminalHost {
     this.track(owner,id,this.spawn(cols,rows,cwd));
   }
 
-  async createSsh(owner:number,id:string,cols:number,rows:number,host:SshHost,cwd?:string,password?:string) {
+  async createSsh(owner:number,id:string,cols:number,rows:number,host:SshHost,cwd?:string,password?:string,jumpPassword?:string) {
     this.validateNew(id,cols,rows);
     if (cwd !== undefined && (typeof cwd !== 'string' || !isAbsolute(cwd))) throw new Error('远端目录无效。');
     const hook=integrationHook();
     const remote = new SshConnection(host,hook);
     try {
       const pty=require('node-pty') as typeof import('node-pty');
+      await remote.prepareJump(jumpPassword);
       const auth = password === undefined ? {} : await remote.passwordEnvironment(password);
       this.validateNew(id,cols,rows);
       const proc=pty.spawn('/usr/bin/ssh',remote.args(cwd),{cols,rows,name:'xterm-256color',env:{...terminalEnvironment(process.env,'/bin/zsh'),...auth}});
@@ -403,13 +404,14 @@ export class TerminalHost {
     const exit = terminal.onExit(({ exitCode, signal }) => {
       session.fileLog?.stop();
       session.diskScan?.cancel();
+      const routeError=exitCode===255 ? session.remote?.jumpFailure() : undefined;
       onExit?.();
       this.sessions.delete(id);
       output.dispose();
       exit.dispose();
       const code = signal ? 128 + signal : exitCode;
       resolveExit({code,closed:!!session.stopping,interruptKey:session.interruptKey});
-      this.send(owner, { id, type: 'exit', code });
+      this.send(owner, { id, type: 'exit', code,...(routeError?{routeError}:{}) });
     });
     return session;
   }

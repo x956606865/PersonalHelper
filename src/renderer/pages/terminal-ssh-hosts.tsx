@@ -19,11 +19,11 @@ export function savedHosts():SshHost[] {
   } catch { /* Older profiles may have an incomplete local storage entry. */ }
   return [];
 }
-function initialForm(host?:SshHost) {
+function initialForm(host?:SshHost,hosts:SshHost[]=[]) {
   const [first='',second] = (host?.target ?? '').split('@');
   const method:Method = host?.auth?.method ?? (host ? 'config' : 'password');
   const key = host?.auth?.method === 'key' ? host.auth : undefined;
-  return {name:host?.name ?? '',address:second ?? first,user:second ? first : '',port:host?.port?.toString() ?? '',
+  return {jumpIndex:host?.jump?String(hosts.findIndex(h=>h.id===host.jump?.id)):'',name:host?.name ?? '',address:second ?? first,user:second ? first : '',port:host?.port?.toString() ?? '',
     method,password:'',projectId:host?.projectId ?? '',environment:host?.environment ?? '',
     identity:key?.identity ?? '',certificate:key?.certificate ?? '',config:host?.config ?? ''};
 }
@@ -53,7 +53,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
     window.addEventListener('storage',refresh); return () => window.removeEventListener('storage',refresh);
   },[edit]);
   function begin(index:number) {
-    setForm(initialForm(hosts[index])); setEdit(index); setRemoving(undefined); setError('');
+    setForm(initialForm(hosts[index],hosts)); setEdit(index); setRemoving(undefined); setError('');
   }
   function persist(next:SshHost[]) {
     if (JSON.stringify(savedHosts())!==JSON.stringify(hosts)) throw new Error('连接列表已在其他窗口更新，请返回列表后重试。');
@@ -69,7 +69,12 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
       const address = form.address.trim(), user = form.user.trim();
       if (form.method==='password' && !user) throw new Error('请输入登录账号。');
       if (form.method==='key' && !form.identity.trim()) throw new Error('请选择 SSH 私钥。');
-      const result=sshHostSchema.safeParse({name:form.name.trim() || undefined,target:user ? user+'@'+address : address,
+      const next=hosts.slice();
+      const jumpIndex=form.jumpIndex==='' ? -1 : Number(form.jumpIndex);
+      let jump=next[jumpIndex];
+      if(form.jumpIndex!=='' && (!jump || jump.jump || jumpIndex===edit))throw new Error('请选择有效的单跳主机。');
+      if(jump && !jump.id){jump={...jump,id:crypto.randomUUID()};next[jumpIndex]=jump;}
+      const result=sshHostSchema.safeParse({id:previous?.id ?? crypto.randomUUID(),jump,name:form.name.trim() || undefined,target:user ? user+'@'+address : address,
         projectId:form.projectId || undefined,environment:form.environment.trim() || undefined,
         port:form.port ? Number(form.port) : undefined,config:form.config.trim() || undefined,
         auth:form.method==='key' ? {method:'key',identity:form.identity.trim(),certificate:form.certificate.trim() || undefined} : undefined});
@@ -86,7 +91,12 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
         if (!credential) throw new Error('请输入此主机的登录密码。');
         host.auth={method:'password',credential};
       }
-      const next=hosts.slice();
+      if(previous?.id){
+        for(const [i,item] of next.entries())if(item.jump?.id===previous.id){
+          if(host.jump)throw new Error('被其他连接使用的跳板机必须直连。');
+          next[i]={...item,jump:{...host,jump:undefined}};
+        }
+      }
       next[edit<0 ? hosts.length : edit]=host;
       persist(next); created=undefined;
       if (oldCredential && !(host.auth?.method==='password' && host.auth.credential===oldCredential)) await api.terminal!.forgetSshPassword(oldCredential);
@@ -99,7 +109,10 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
     if (busy) return;
     setBusy(true); setError('');
     try {
-      const auth=hosts[index]!.auth;
+      const removed=hosts[index]!;
+      const dependent=removed.id && hosts.find(h=>h.jump?.id===removed.id);
+      if(dependent)throw new Error('请先更改「'+(dependent.name || sshLabel(dependent))+'」的跳板机。');
+      const auth=removed.auth;
       persist(hosts.filter((_,i)=>i!==index));
       if (auth?.method==='password') await api.terminal!.forgetSshPassword(auth.credential);
     } catch (e) { setError(e instanceof Error ? e.message : '移除失败。'); }
@@ -133,7 +146,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
         <button className="ssh-connect" aria-label={'连接 '+(host.name || sshLabel(host))} onClick={()=>connect(host)}>
           <span className="ssh-server"><Icon name="server" size={20}/></span>
           <span className="ssh-details"><strong>{host.name || sshLabel(host)}</strong>
-            <small>{host.name && <>{sshLabel(host)} · </>}{host.environment && <>{host.environment} · </>}{methods[host.auth?.method ?? 'config']}</small></span>
+            <small>{host.name && <>{sshLabel(host)} · </>}{host.environment && <>{host.environment} · </>}{methods[host.auth?.method ?? 'config']}{host.jump && ' · 经由 '+(host.jump.name || sshLabel(host.jump))}</small></span>
           <Icon name="chevronRight" size={14}/></button>
         {removing===index ? <span className="ssh-row-actions"><button className="btn btn-secondary btn-sm" onClick={()=>setRemoving(undefined)}>取消</button>
           <button className="btn btn-sm danger-text" disabled={busy} onClick={()=>void remove(index)}>确认移除</button></span> :
@@ -157,6 +170,10 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
       <div className="ssh-address"><label className="ssh-field">主机地址或 SSH 别名<input className="input" required placeholder="dev.example.com" value={form.address} onChange={e=>update('address',e.target.value)}/></label>
         <label className="ssh-field">端口<input className="input" type="number" min="1" max="65535" placeholder="默认" value={form.port} onChange={e=>update('port',e.target.value)}/></label></div>
       <label className="ssh-field">账号<input className="input" autoComplete="off" required={form.method==='password'} value={form.user} placeholder="登录用户名" onChange={e=>update('user',e.target.value)}/></label>
+      {hosts.some((h,i)=>i!==edit && !h.jump) && <label className="ssh-field">经由跳板机
+        <select className="select" aria-label="经由跳板机" value={form.jumpIndex} disabled={!!previous?.id && hosts.some(h=>h.jump?.id===previous.id)} onChange={e=>update('jumpIndex',e.target.value)}>
+          <option value="">直连</option>{hosts.map((h,i)=>i!==edit && !h.jump && <option key={i} value={i}>{h.name ? h.name+' · '+sshLabel(h) : sshLabel(h)}</option>)}
+        </select></label>}
       <fieldset className="ssh-auth"><legend>认证方式</legend><div>{(Object.keys(methods) as Method[]).map(method=><label key={method}>
         <input type="radio" name="ssh-auth" checked={form.method===method} onChange={()=>setForm(current=>({...current,method,password:''}))}/>{methods[method]}</label>)}</div></fieldset>
       {form.method==='password' && <label className="ssh-field">密码<input className="input" type="password" autoComplete="new-password" value={form.password}

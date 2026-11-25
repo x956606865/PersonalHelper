@@ -2,7 +2,7 @@ import type { TerminalWorkspace } from './terminal-workspace';
 
 export type TerminalEvent =
   | { id: string; type: 'data'; data: string }
-  | { id: string; type: 'exit'; code: number };
+  | { id: string; type: 'exit'; code: number; routeError?:string };
 
 export interface TerminalReloadRequest { count: number; force: boolean }
 

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 const filePath = z.string().startsWith('/').regex(/^[^\x00\r\n]+$/);
-export const sshHostSchema = z.object({
+const sshProfile = z.object({
+  id:z.uuid().optional(),
   target:z.string().trim().max(255).regex(/^(?:[\w.][\w.-]*@)?[\w:\[][\w.:\[\]-]*$/),
   port:z.number().int().min(1).max(65535).optional(),
   config:filePath.optional(),
@@ -13,10 +14,13 @@ export const sshHostSchema = z.object({
     z.object({method:z.literal('key'),identity:filePath,certificate:filePath.optional()}),
   ]).optional(),
 });
+export const sshHostSchema=sshProfile.extend({jump:sshProfile.extend({jump:z.never().optional()}).optional()});
 export type SshHost = z.infer<typeof sshHostSchema>;
 export function sshLabel(host:SshHost) { return host.target + (host.port ? ':' + host.port : ''); }
 export function sshEndpoint(host:SshHost) {
-  return JSON.stringify([host.target,host.port ?? null,host.config ?? null]);
+  const endpoint:unknown[]=[host.target,host.port ?? null,host.config ?? null];
+  if(host.jump)endpoint.push([host.jump.target,host.jump.port ?? null,host.jump.config ?? null]);
+  return JSON.stringify(endpoint);
 }
 
 export const sshFileKind=z.enum(['config','identity','certificate']);

@@ -286,7 +286,7 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
           term.options.disableStdin = false;
           update(id,{state:'starting'});
           attach(client.createSsh(id,term.cols,term.rows,ssh,cwd),term.cols,term.rows);
-        } else update(id, { state:'exited', message:ssh && !approvalTicket ? (event.code===255?'SSH 连接已断开':'SSH 会话已结束')+' · '+sshLabel(ssh) : '进程已退出（' + event.code + '）' });
+        } else update(id, { state:'exited', message:event.routeError ?? (ssh && !approvalTicket ? (event.code===255?'SSH 连接已断开':'SSH 会话已结束')+' · '+sshLabel(ssh) : '进程已退出（' + event.code + '）') });
       });
     });
     const {cols,rows} = term;

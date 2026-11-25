@@ -136,7 +136,8 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
 
 const uploadSelections=new UploadSelections();
 const sshFiles=new SshFileAccess(path.join(userData,'ssh-file-permissions'));
-function authorizeSshFiles(owner:number,host:SshHost) {
+async function authorizeSshFiles(owner:number,host:SshHost):Promise<void> {
+  if(host.jump)await authorizeSshFiles(owner,host.jump);
   return sshFiles.authorize(host,async files=>{
     const window=BrowserWindow.fromId(owner);
     if(!window || window.isDestroyed())return false;
@@ -282,7 +283,8 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const target = sshHostSchema.parse(profile);
     await authorizeSshFiles(windowId,target);
     const password = target.auth?.method === 'password' ? await passwords.load(target,target.auth.credential) : undefined;
-    return host.createSsh(owner(e,args,5),id,cols,rows,target,cwd,password);
+    const jumpPassword=target.jump?.auth?.method==='password' ? await passwords.load(target.jump,target.jump.auth.credential) : undefined;
+    return host.createSsh(owner(e,args,5),id,cols,rows,target,cwd,password,jumpPassword);
   });
   ipcMain.handle('terminal:create', (e, ...args: [string, number, number, string | undefined, string | undefined]) => host.create(owner(e, args, 5), ...args));
   ipcMain.handle('terminal:get-workspace', (e, ...args) => { owner(e, args, 0); return workspace.get(); });

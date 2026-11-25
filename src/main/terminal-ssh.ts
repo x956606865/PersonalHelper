@@ -1,7 +1,7 @@
 import { RemoteShell } from './terminal-remote-shell';
 import { tunnelRequestSchema, type SshTunnel, type TunnelRequest } from '../contracts/ssh-tunnel';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
@@ -10,42 +10,85 @@ import { sshHostSchema, sshLabel, type SshHost } from '../contracts/ssh';
 
 const run = promisify(execFile);
 const quote = (s:string) => "'" + s.replaceAll("'", "'\\''") + "'";
+function sshOptions(host:SshHost) {
+  const options=[...(host.config ? ['-F',host.config] : []),...(host.port ? ['-p',String(host.port)] : [])];
+  if (host.auth?.method === 'key') {
+    options.push('-o','PreferredAuthentications=publickey','-o','IdentitiesOnly=yes','-i',host.auth.identity);
+    if (host.auth.certificate) options.push('-o','CertificateFile="'+host.auth.certificate.replaceAll('%','%%').replace(/["\\]/g,'\\$&')+'"');
+  } else if (host.auth?.method === 'password') {
+    options.push('-o','PreferredAuthentications=password','-o','PasswordAuthentication=yes','-o','NumberOfPasswordPrompts=1','-o','BatchMode=no');
+  }
+  return options;
+}
+
 export class SshConnection extends RemoteShell {
   private readonly dir:string;
   private readonly socket:string;
   private readonly options:string[];
   private readonly tunnels=new Map<number,SshTunnel>();
   private readonly changingPorts=new Set<number>();
-  private passwordServer?:Server;
+  private readonly passwordServers:Server[]=[];
   constructor(private readonly host:SshHost, hook:string) {
     super(sshLabel(host),hook,'/usr/bin/ssh',process.env,'ssh');
     sshHostSchema.parse(host);
     this.dir=mkdtempSync('/tmp/reipanel-ssh-');
     this.socket=join(this.dir,'mux');
-    this.options=[...(host.config ? ['-F',host.config] : []),...(host.port ? ['-p',String(host.port)] : [])];
-    if (host.auth?.method === 'key') {
-      this.options.push('-o','PreferredAuthentications=publickey','-o','IdentitiesOnly=yes','-i',host.auth.identity);
-      if (host.auth.certificate) this.options.push('-o','CertificateFile="'+host.auth.certificate.replaceAll('%','%%').replace(/["\\]/g,'\\$&')+'"');
-    } else if (host.auth?.method === 'password') {
-      this.options.push('-o','PreferredAuthentications=password','-o','PasswordAuthentication=yes','-o','NumberOfPasswordPrompts=1','-o','BatchMode=no');
+    this.options=sshOptions(host);
+    if(host.jump){
+      this.options.unshift('-o','ProxyCommand='+join(this.dir,'via-jump')+" '%h' '%p'");
     }
   }
-  async passwordEnvironment(secret:string) {
+  async prepareJump(password?:string) {
+    const jump=this.host.jump;
+    if(!jump)return;
+    const directory=join(this.dir,'hop');
+    mkdirSync(directory,{mode:0o700});
+    const env=password===undefined ? undefined : await this.passwordEnvironment(password,directory);
+    const args=sshOptions(jump).map(quote).join(' ');
+    const target=quote(jump.target);
+    const log=quote(join(directory,'stderr'));
+    const stage=quote(join(directory,'failure'));
+    // The proxy's stdin and stdout carry the target's SSH protocol, never shell input.
+    // Record the actual proxy ssh PID before exec so only its askpass can use this credential.
+    const execProxy=quote('printf "%s\\n" "$$" > '+quote(join(directory,'pid'))+'; exec "$@"');
+    const script=[
+      '#!/bin/sh',
+      'unset REIPANEL_SSH_AUTH_DIR SSH_ASKPASS_REQUIRE SSH_ASKPASS',
+      ...Object.entries(env ?? {}).map(([k,v])=>'export '+k+'='+quote(v)),
+      'LC_ALL=C /bin/sh -c '+execProxy+' -- /usr/bin/ssh -S none -o ConnectTimeout=10 '+args+' -W "[$1]:$2" -- '+target+' 2>'+log,
+      'status=$?',
+      'if [ "$status" != 0 ]; then',
+      '  if /usr/bin/grep -Eq "stdio forwarding failed|open failed:" '+log+'; then echo target > '+stage+'; else echo jump > '+stage+'; fi',
+      'fi',
+      'cat '+log+' >&2',
+      'exit "$status"',
+    ];
+    writeFileSync(join(this.dir,'via-jump'),script.join('\n')+'\n',{mode:0o700});
+  }
+  jumpFailure() {
+    if(!this.host.jump)return;
+    try{
+      const stage=readFileSync(join(this.dir,'hop','failure'),'utf8').trim();
+      const via=sshLabel(this.host.jump);
+      return stage==='jump'?'无法连接跳板机 · '+via:'跳板机 '+via+' 无法连接目标 · '+sshLabel(this.host);
+    }catch{return;}
+  }
+  async passwordEnvironment(secret:string,directory=this.dir) {
     const server = createServer(socket => {
       socket.on('error',() => {});
       socket.end(secret+'\n');
       secret = '';
       server.close();
     });
-    this.passwordServer = server;
-    server.listen(join(this.dir,'password'));
+    this.passwordServers.push(server);
+    server.listen(join(directory,'password'));
     await once(server,'listening');
-    return {SSH_ASKPASS:join(dirname(this.hook),'ssh-askpass'),SSH_ASKPASS_REQUIRE:'force',REIPANEL_SSH_AUTH_DIR:this.dir};
+    return {SSH_ASKPASS:join(dirname(this.hook),'ssh-askpass'),SSH_ASKPASS_REQUIRE:'force',REIPANEL_SSH_AUTH_DIR:directory};
   }
   bindPasswordProcess(pid:number) {
-    if (this.passwordServer) writeFileSync(join(this.dir,'pid'),String(pid),{mode:0o600});
+    if (this.host.auth?.method==='password') writeFileSync(join(this.dir,'pid'),String(pid),{mode:0o600});
   }
-  close() { if (this.passwordServer?.listening) this.passwordServer.close(); rmSync(this.dir,{force:true,recursive:true}); }
+  close() { for(const server of this.passwordServers)if(server.listening)server.close(); rmSync(this.dir,{force:true,recursive:true}); }
   args(cwd?:string) {
     const script=this.integration(cwd);
     return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3','-tt','--',this.host.target,'sh -c '+quote(script)];

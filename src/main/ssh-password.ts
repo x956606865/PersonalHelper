@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { sshEndpoint, sshHostSchema, type SshHost } from '../contracts/ssh';
 
+class ChangedEndpoint extends Error {}
+
 export class SshPasswords {
   constructor(private readonly directory:string) {}
   private file(id:string) { return join(this.directory,z.uuid().parse(id)); }
@@ -20,12 +22,15 @@ export class SshPasswords {
     // Open panes and saved layouts keep referring to the same credential after rotation.
     const existing = host.auth.credential;
     try {
-      await this.read(host,existing).catch(error=>{
-        if ((error as NodeJS.ErrnoException).code!=='ENOENT') throw error;
-      });
-      await rename(this.file(id),this.file(existing));
-      return existing;
-    } finally { await this.forget(id); }
+      await this.read(host,existing);
+    }catch(error){
+      // A gateway address can change after the target password was saved.
+      // Keep that old credential scoped to its route and return the newly entered one.
+      if(error instanceof ChangedEndpoint)return id;
+      if((error as NodeJS.ErrnoException).code!=='ENOENT'){await this.forget(id);throw error;}
+    }
+    try{await rename(this.file(id),this.file(existing));return existing;}
+    finally{await this.forget(id);}
   }
   async load(host:SshHost,id:string):Promise<string> {
     try { return await this.read(host,id); }
@@ -39,7 +44,7 @@ export class SshPasswords {
     const bytes = await readFile(this.file(id));
     const decrypted = await safeStorage.decryptStringAsync(bytes);
     const secret = JSON.parse(decrypted.result);
-    if (secret.endpoint !== sshEndpoint(host) || typeof secret.password !== 'string') throw new Error('连接地址已改变，请重新保存密码。');
+    if (secret.endpoint !== sshEndpoint(host) || typeof secret.password !== 'string') throw new ChangedEndpoint('连接地址已改变，请重新保存密码。');
     return secret.password;
   }
   async forget(id:string) { await rm(this.file(id),{force:true}); }
