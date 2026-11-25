@@ -8,7 +8,8 @@ import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const temp=await mkdtemp('/private/tmp/rei-site-pair-');
-const shots=path.resolve(process.env.REI_TEST_SCREENSHOTS || 'docs/plans/assets/macos-terminal/nginx-https');
+const availability=process.argv.includes('--availability');
+const shots=path.resolve(process.env.REI_TEST_SCREENSHOTS || (availability ? path.join(temp,'regression-shots') : 'docs/plans/assets/macos-terminal/nginx-https'));
 const domain='app.test',file='/etc/nginx/http.d/reipanel-app.test.conf';
 const run=(cmd,args,input)=>execFileSync(cmd,args,{encoding:'utf8',input}).trim();
 const docker=(...args)=>run('docker',args);
@@ -90,6 +91,10 @@ try{
   await button(panel,'配置').click();const hash=exec(b,'sha256sum',file);
   await panel.getByLabel('私钥路径').fill('/tmp/server-keys/wrong.key');await apply();await panel.getByRole('alert').filter({hasText:/mismatch|does not match/i}).waitFor();
   assert.equal(exec(b,'sha256sum',file),hash);assert.equal(https(b,'/still-alive'),'NODE-B /still-alive|200');await capture('certificate-rollback');
+  if(availability){
+    const {verifySiteAvailability}=await import('./terminal-nginx-availability-check.mjs');
+    await verifySiteAvailability({panel,page,backend:(...args)=>exec(b,...args),https:route=>https(b,route),domain,file});
+  }
   await button(panel,'关闭').click();await page.locator('#'+a.tab).click();await openTerminalTool(page,'Nginx 管理');
   await button(panel,domain).click();await panel.getByLabel('站点目录').waitFor();assert.equal(await panel.getByLabel('站点类型').inputValue(),'static');
   assert.equal(await panel.getByLabel('协议').inputValue(),'http');assert.equal(exec(a,'sha256sum',file),aHash);assert.equal(http(a,'/health'),'SPA-A|200');

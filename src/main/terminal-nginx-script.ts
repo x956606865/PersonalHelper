@@ -16,7 +16,8 @@ spa=$8
 certificate=$9
 shift 9
 key=$1
-shift
+availability=$2
+shift 2
 
 if ! binary=$(command -v nginx); then
   [ "$mode" = status ] || fail '当前主机未安装 Nginx。'
@@ -116,12 +117,15 @@ if [ -z "$issue" ] && [ -z "$sites" ]; then
   issue="无法在 $config 的 http 块中找到可读的标准站点 include 目录。"
 fi
 marker='# Managed by reiPanel Nginx'
+disabled_marker='# Disabled by reiPanel Nginx'
+is_disabled() { [ -f "$file" ] && [ "$(sed -n '2p' "$file")" = "$disabled_marker" ]; }
 if [ "$mode" = status ]; then
   printf 'installed\0%s\0%s\0%s\0%s\0' "$running" "$version" "$config" "$issue"
   if [ -n "$sites" ]; then
     for file in "$sites"/reipanel-*.conf; do
       [ -f "$file" ] && [ ! -L "$file" ] && [ "$(head -n 1 "$file" 2>/dev/null)" = "$marker" ] || continue
-      basename "$file" .conf | sed 's/^reipanel-//'
+      name=$(basename "$file" .conf | sed 's/^reipanel-//')
+      if is_disabled; then printf '%s\tdisabled\n' "$name"; else printf '%s\n' "$name"; fi
     done
   fi
   exit
@@ -141,7 +145,7 @@ check_owned() {
   fi
 }
 ca=''
-case "$upstream" in https://*)
+case "$availability:$upstream" in :https://*)
   for candidate in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem /etc/pki/tls/certs/ca-bundle.crt; do
     if [ -r "$candidate" ]; then ca=$candidate; break; fi
   done
@@ -160,7 +164,7 @@ render_proxy() {
   fi
   printf '%s\n' '    }'
 }
-render() {
+render_active() {
   listen=$port
   [ -z "$certificate" ] || listen="$port ssl"
   printf '%s\n' "$marker" 'server {' "    listen $listen;" "    server_name $domain;" \
@@ -187,6 +191,38 @@ render() {
     printf '%s\n' '    location / {' "        return 308 https://$https_host\$request_uri;" '    }' '}'
   fi
 }
+# Keep the original snippet inside the same atomic file as the disabled vhosts.
+# Only listener identity, logs and HTTP-01 stay live. No upstream is resolved.
+disable_config() {
+  awk -v marker="$marker" -v disabled="$disabled_marker" -v domain="$domain" '
+    BEGIN { print marker; print disabled }
+    { print "#| " $0 }
+    /^server \{$/ { block=1; named=0; listener=0; servers++; stub=stub "server {\n"; next }
+    block && $1=="server_name" && $2==domain ";" { named=1 }
+    block && $1=="listen" { listener=1 }
+    block && /^[ \t]+(listen|server_name|ssl_certificate|ssl_certificate_key|access_log|error_log)[ \t]+/ { stub=stub $0 "\n"; next }
+    block && /^    location \^~ \/\.well-known\/acme-challenge\/ \{$/ { challenge=1 }
+    challenge { stub=stub $0 "\n"; if ($0=="    }") challenge=0; next }
+    block && /^}$/ { if (!named || !listener) exit 1; stub=stub "    location / { return 503; }\n}\n"; block=0 }
+    END { if (!servers || block || challenge) exit 1; printf "%s", stub }
+  '
+}
+saved_config() {
+  if is_disabled; then sed -n 's/^#| //p' "$file"; else cat "$file"; fi
+}
+render() {
+  case "$availability" in
+    disable)
+      [ -f "$file" ] && ! is_disabled || fail '站点状态已变化，请刷新。'
+      disable_config < "$file" || fail '无法读取原站点配置。';;
+    enable)
+      is_disabled || fail '站点状态已变化，请刷新。'
+      saved_config;;
+    '')
+      if is_disabled; then render_active | disable_config; else render_active; fi;;
+    *) fail '未知站点状态。';;
+  esac
+}
 check_owned
 case "$mode" in
   preview)
@@ -194,14 +230,15 @@ case "$mode" in
     printf '\0'; render; exit;;
   site)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
-    awk 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
+    saved_config | awk 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
          !port && /^[ \t]*listen [0-9]+/ {port=$2; sub(/;/,"",port)}
          /^[ \t]*proxy_pass / {proxy=$2; sub(/;/,"",proxy)}
          /^    root "/ {root=quoted($0)}
          /try_files \$uri \$uri\/ \/index\.html;/ {spa="true"}
          /^    ssl_certificate "/ {cert=quoted($0)}
          /^    ssl_certificate_key "/ {key=quoted($0)}
-         END {print port; print proxy; print root; print spa; print cert; print key}' "$file"
+         END {print port; print proxy; print root; print spa; print cert; print key}'
+    if is_disabled; then echo disabled; else echo enabled; fi
     exit;;
   logs)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
@@ -249,14 +286,10 @@ if [ "$privileged" = true ]; then
   elif ! sudo -n true 2>/dev/null; then printf 'sudoRequired\0'; exit; fi
   # Run validation and rollback under the same elevated process; if the user
   # closes the PTY, restoring the file cannot depend on a surviving sudo ticket.
-  exec sudo -n /bin/sh -c "$1" -- apply "$domain" "$port" "$upstream" "$expected" "$elevation" "$root" "$spa" "$certificate" "$key" '' "$binary" "$config"
+  exec sudo -n /bin/sh -c "$1" -- apply "$domain" "$port" "$upstream" "$expected" "$elevation" "$root" "$spa" "$certificate" "$key" "$availability" '' "$binary" "$config"
 fi
 if [ "$#" -gt 1 ]; then
   [ "$binary" -ef "$2" ] && [ "$config" = "$3" ] || fail '提权后 Nginx 配置入口已变化，请刷新。'
-fi
-if [ -n "$root" ]; then
-  [ -d "$root" ] || fail "站点根目录不存在：$root"
-  [ -f "$root/index.html" ] || fail "站点根目录缺少 index.html：$root"
 fi
 # A single transaction owns the sequence of replacing, testing, activating and
 # restoring a snippet. It must exclude writers for other sites in this same config.
@@ -296,7 +329,15 @@ if [ -f "$file" ]; then
 else
   [ -z "$expected" ] || fail '站点在预览后已移除，请重新预览。'
 fi
-render | tee "$lock/candidate" >/dev/null
+# Enabling restores the stored site, even if another panel has edited its root.
+if [ "$availability" = enable ] && is_disabled; then
+  root=$(saved_config | sed -n 's/^    root "\(.*\)";$/\1/p')
+fi
+if [ -n "$root" ] && [ "$availability" != disable ]; then
+  [ -d "$root" ] || fail "站点根目录不存在：$root"
+  [ -f "$root/index.html" ] || fail "站点根目录缺少 index.html：$root"
+fi
+render > "$lock/candidate"
 chmod 644 "$lock/candidate"
 restore=true
 mv -f "$lock/candidate" "$file"

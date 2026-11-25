@@ -10,6 +10,7 @@ import './terminal-nginx.css';
 
 type Status = Extract<NginxView, {kind:'status'}>;
 type Site = Extract<NginxView, {kind:'site'}>;
+type Apply = Extract<NginxRequest,{kind:'apply'}>;
 type Preview = Extract<NginxView, {kind:'preview'}>;
 type Page = 'config' | 'certificate' | 'probe' | 'access' | 'error';
 const actions: Record<Page,string> = {config:'配置', certificate:'证书', probe:'测试请求', access:'访问日志', error:'错误日志'};
@@ -38,6 +39,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   const [draft,setDraft]=useState(blankSite);
   const [preview,setPreview]=useState<Preview>();
   const [certificate,setCertificate]=useState<NginxCertificateStatus>();
+  const pendingApply=useRef<Apply>(undefined);
   const certificateAction=useRef<NginxCertificateOperation>(undefined);
   const [page,setPage]=useState<Page>('config');
   const [logAuth,setLogAuth]=useState(false),password=useRef<HTMLInputElement>(null);
@@ -52,16 +54,16 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     catch(reason){if(mounted.current)setError(displayError(reason));}
     finally{lock.current=false;if(mounted.current)setBusy(false);}
   }
-  function showSite(next?:Site) {
-    setSite(next);setDraft(next ? {
+  function showSite(next?:Site,keepDraft=false) {
+    setSite(next);if(!keepDraft)setDraft(next ? {
       domain:next.domain,port:String(next.port),type:next.root?'static':'proxy',https:!!next.tls,upstream:next.upstream,
       root:next.root??'',spa:next.spa??false,certificate:next.tls?.certificate??'',key:next.tls?.key??'',
     } : blankSite);setCertificate(undefined);
     setPreview(undefined);setLogAuth(false);setPage('config');setOutput('');setError('');setMessage('');
   }
-  async function readSite(domain:string) {
+  async function readSite(domain:string,keepDraft=false) {
     const next=await request({kind:'site',domain});
-    if(mounted.current && next.kind==='site')showSite(next);
+    if(mounted.current && next.kind==='site')showSite(next,keepDraft);
   }
   async function readStatus(initial=false) {
     const next=await request({kind:'status'});
@@ -75,8 +77,10 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     mounted.current=true;void perform(()=>readStatus(true).then(()=>{}));
     return ()=>{mounted.current=false;};
   },[pane]);
-  async function applied(domain:string,feedback:string) {
-    await readStatus();await readSite(domain);
+  async function applied(change:Apply,feedback:string) {
+    const state=change.availability;
+    await readStatus();await readSite(change.domain,Boolean(state));
+    if(state)feedback=state==='disable'?'站点已停用，业务请求返回 503。':'站点已启用。';
     if(mounted.current)setMessage(feedback || '配置已应用');
   }
   async function readCertificate(domain:string) {
@@ -100,7 +104,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     }
     if(tool==='nginx-apply'){
       if(code!==0)throw new Error('应用配置失败，请查看上方终端诊断。');
-      await applied(draft.domain.trim(),'配置已应用');
+      if(pendingApply.current)await applied(pendingApply.current,'配置已应用');
       return;
     }
     const next=await readStatus(true);
@@ -130,14 +134,26 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
       return;
     }
     if(!preview || preview.before===preview.after)return;
-    const applyRequest={kind:'apply' as const,...config,expected:preview.before};
+    await applyChange({kind:'apply',...config,expected:preview.before});
+  }
+  async function applyChange(change:Apply) {
     const elevate=await perform(async()=>{
-      const result=await request(applyRequest);
+      const result=await request(change);
       if(!mounted.current)return;
       if(result.kind==='sudoRequired')return true;
-      if(result.kind==='result')await applied(config.domain,result.output);
+      if(result.kind==='result')await applied(change,result.output);
     });
-    if(elevate && mounted.current)await installer.apply(applyRequest);
+    if(elevate && mounted.current){
+      pendingApply.current=change;
+      await installer.apply(change);
+    }
+  }
+  async function toggleSite() {
+    if(!site || blocked)return;
+    const availability:NonNullable<Apply['availability']>=site.enabled?'disable':'enable';
+    const config={domain:site.domain,port:site.port,upstream:site.upstream,root:site.root,spa:site.spa,tls:site.tls,availability} as const;
+    const check=await perform(()=>request({kind:'preview',...config}));
+    if(check?.kind==='preview' && mounted.current)await applyChange({kind:'apply',...config,expected:check.before});
   }
   function openPage(value:Page,secret?:string) {
     if(!site)return;
@@ -169,7 +185,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
       <div className="nginx-host"><Icon name="server" size={16}/><strong title={host}>{host}</strong>
         {status?.version && <code>{status.version}</code>}
         <span className="nginx-state" data-running={status?.running}><i/>{!status && error?'检测失败':stateText}</span>
-        <button className="btn btn-icon btn-ghost btn-sm" aria-label="刷新 Nginx 状态" title="刷新 Nginx 状态" disabled={blocked} onClick={()=>void perform(()=>readStatus().then(()=>{}))}><Icon name="refresh" size={14}/></button>
+        <button className="btn btn-icon btn-ghost btn-sm" aria-label="刷新 Nginx 状态" title="刷新 Nginx 状态" disabled={blocked} onClick={()=>void perform(async()=>{const next=await readStatus();if(site && next?.sites.includes(site.domain))await readSite(site.domain,true);})}><Icon name="refresh" size={14}/></button>
       </div>
       {status && !status.installed && <section className="nginx-install">
         <h3>安装 Nginx</h3>{status.installCommand ? <><code>{status.installCommand}</code>
@@ -184,9 +200,10 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
           {status.sites.length>0 && <nav className="nginx-sites" aria-label="托管站点"><header><h3>站点</h3>
             <button className="btn btn-ghost btn-icon btn-sm" aria-label="新增站点" title="新增站点" disabled={blocked} onClick={()=>showSite()}><Icon name="plus" size={14}/></button></header>
             {status.sites.map(domain=><button className="nginx-site" key={domain} disabled={blocked} aria-pressed={site?.domain===domain}
-              title={domain} onClick={()=>void perform(()=>readSite(domain))}>{domain}</button>)}
+              aria-label={domain} title={domain} onClick={()=>void perform(()=>readSite(domain))}><span>{domain}</span>{status.disabledSites?.includes(domain) && <small>已停用</small>}</button>)}
           </nav>}
-          <section className="nginx-detail"><h3>{site?.domain || '新增站点'}</h3>
+          <section className="nginx-detail"><header className="nginx-site-heading"><h3>{site?.domain || '新增站点'}</h3>
+            {site && <button type="button" className="btn btn-secondary btn-sm" disabled={blocked} onClick={()=>void toggleSite()}>{site.enabled?'停用站点':'启用站点'}</button>}</header>
             {site && <div className="nginx-tabs" role="group" aria-label="站点操作">{(Object.keys(actions) as Page[]).map(key=><button type="button" key={key} disabled={blocked} aria-pressed={page===key} onClick={()=>openPage(key)}>{actions[key]}</button>)}</div>}
             {page==='config' ? <form className="nginx-form" onSubmit={event=>{event.preventDefault();void save('preview');}}>
               <label>域名<input className="input" required value={draft.domain} disabled={blocked || !!site} placeholder="app.example.com" onChange={e=>edit({domain:e.target.value})}/></label>

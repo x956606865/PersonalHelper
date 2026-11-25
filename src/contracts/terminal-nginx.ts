@@ -17,11 +17,12 @@ const site = {
   root:hostPath.optional(),spa:z.boolean().optional(),
   tls:z.object({certificate:hostPath,key:hostPath}).optional(),
 };
+const availability=z.enum(['enable','disable']).optional();
 export const nginxRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('status')}),
   z.object({kind:z.literal('site'),domain}),
-  z.object({kind:z.literal('preview'),...site}),
-  z.object({kind:z.literal('apply'),...site,expected:z.string().max(65536)}),
+  z.object({kind:z.literal('preview'),...site,availability}),
+  z.object({kind:z.literal('apply'),...site,availability,expected:z.string().max(65536)}),
   z.object({kind:z.literal('probe'),domain,port}),
   z.object({kind:z.literal('logs'),domain,channel:z.enum(['access','error'])}),
 ]).superRefine((request,ctx)=>{
@@ -33,8 +34,8 @@ export const nginxRequestSchema = z.discriminatedUnion('kind',[
 });
 export type NginxRequest = z.infer<typeof nginxRequestSchema>;
 export type NginxView =
-  | {kind:'status';installed:boolean;running:boolean;version:string;config:string;sites:string[];installCommand?:string;managementIssue?:string}
-  | ({kind:'site'} & z.infer<z.ZodObject<typeof site>>)
+  | {kind:'status';installed:boolean;running:boolean;version:string;config:string;sites:string[];disabledSites?:string[];installCommand?:string;managementIssue?:string}
+  | ({kind:'site';enabled:boolean} & z.infer<z.ZodObject<typeof site>>)
   | {kind:'preview';before:string;after:string}
   | {kind:'sudoRequired'}
   | {kind:'result';output:string};

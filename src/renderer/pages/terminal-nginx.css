@@ -26,7 +26,11 @@
 .nginx-site:hover { background:var(--muted); }
 .nginx-site[aria-pressed=true] { background:var(--accent); color:var(--accent-foreground); font-weight:600; }
 .nginx-detail { display:grid; align-content:start; gap:12px; min-width:0; }
-.nginx-detail > h3 { overflow-wrap:anywhere; }
+.nginx-site-heading,.nginx-site { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.nginx-site-heading h3 { min-width:0; overflow-wrap:anywhere; }
+.nginx-site-heading button,.nginx-site small { flex-shrink:0; }
+.nginx-site span { overflow:hidden; text-overflow:ellipsis; }
+.nginx-site small { color:var(--muted-foreground); font-size:11px; font-weight:400; }
 .nginx-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
 .nginx-tabs button { padding:6px 8px; border:0; border-radius:6px; background:transparent; color:var(--muted-foreground); font:inherit; font-size:12px; cursor:pointer; }
 .nginx-tabs button:hover { color:var(--foreground); }

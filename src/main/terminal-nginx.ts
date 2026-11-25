@@ -15,7 +15,7 @@ export class PaneNginx {
       'port' in req?String(req.port):req.kind==='logs'?req.channel:'',
       'upstream' in req?req.upstream:'',req.kind==='apply'?req.expected:'',tty?'tty':password?'password':'batch',
       'root' in req?req.root??'':'','spa' in req && req.spa?'true':'false',
-      'tls' in req?req.tls?.certificate??'':'','tls' in req?req.tls?.key??'':''];
+      'tls' in req?req.tls?.certificate??'':'','tls' in req?req.tls?.key??'':'','availability' in req?req.availability??'':''];
     if(req.kind==='apply')values.push(nginxShell);
     return {file:this.remote?.binary ?? '/bin/sh',
       args:this.remote?this.remote.transferArgs(nginxShell,values,tty):['-c',nginxShell,'--',...values],
@@ -51,18 +51,20 @@ export class PaneNginx {
     if(request.kind==='status'){
       if(tag==='missing')return {kind:'status',installed:false,running:false,version:'',config:'',sites:[],installCommand:first || undefined};
       if(tag!=='installed' || !second || !third)throw new Error('未能识别此主机的 Nginx 安装信息。');
-      return {kind:'status',installed:true,running:first==='true',version:second,config:third,managementIssue:fourth || undefined,sites:sites?.trim().split('\n').filter(Boolean) ?? []};
+      const entries=(sites || '').trimEnd().split('\n').filter(Boolean).map(line=>line.split('\t'));
+      return {kind:'status',installed:true,running:first==='true',version:second,config:third,managementIssue:fourth || undefined,sites:entries.map(([domain])=>domain!),
+        disabledSites:entries.filter(([,state])=>state==='disabled').map(([domain])=>domain!)};
     }
     if(request.kind==='preview'){
       if(first===undefined)throw new Error('未能读取配置预览。');
       return {kind:'preview',before:tag!,after:first};
     }
     if(request.kind==='site'){
-      const [port,upstream,root,spa,certificate,key]=stdout.split('\n');
+      const [port,upstream,root,spa,certificate,key,state]=stdout.split('\n');
       const site=nginxRequestSchema.safeParse({kind:'preview',domain:request.domain,port:Number(port),upstream,
         ...(root?{root,spa:spa==='true'}:{}),...(certificate||key?{tls:{certificate,key}}:{})});
       if(!site.success || site.data.kind!=='preview')throw new Error('站点配置已在面板外修改，无法识别站点参数。');
-      return {...site.data,kind:'site'};
+      return {...site.data,kind:'site',enabled:state!=='disabled'};
     }
     if(request.kind==='apply'){
       if(tag==='sudoRequired')return {kind:'sudoRequired'};
