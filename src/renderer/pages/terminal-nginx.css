@@ -33,9 +33,29 @@
 .nginx-tabs [aria-pressed=true] { background:var(--muted); color:var(--foreground); font-weight:600; }
 .nginx-form { display:grid; gap:12px; min-width:0; }
 .nginx-form label { display:grid; gap:5px; font-weight:500; font-size:12px; min-width:0; }
-.nginx-form input { width:100%; min-width:0; font:13px/1.45 var(--font-mono); }
+.nginx-form .input { width:100%; min-width:0; }
+.nginx-form input.input { font:13px/1.45 var(--font-mono); }
 .nginx-form input:disabled { color:var(--muted-foreground); }
-.nginx-address { display:grid; grid-template-columns:minmax(0,1fr) 98px; gap:12px; }
+.nginx-address { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(94px,1fr) minmax(78px,.7fr); gap:12px; }
+.nginx-key-paths { display:grid; gap:12px; }
+.nginx-form .nginx-checkbox { display:inline-flex; align-items:center; justify-self:start; gap:7px; font-weight:400; cursor:pointer; }
+.nginx-checkbox input { accent-color:var(--primary); margin:0; }
+.nginx-checkbox code { color:var(--muted-foreground); }
+.nginx-certificate { display:grid; gap:12px; min-width:0; }
+.nginx-certificate > header,.nginx-cert-actions,.nginx-cert-bound,.nginx-cert-terms { display:flex; align-items:center; gap:8px; }
+.nginx-certificate > header { justify-content:space-between; }
+.nginx-certificate h4 { margin:0; font-size:13px; font-weight:600; }
+.nginx-certificate p,.nginx-cert-hint { margin:0; color:var(--muted-foreground); font-size:12px; line-height:1.65; }
+.nginx-cert-info { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 12px; padding:12px; margin:0; border-radius:var(--radius-sm); background:var(--muted); font-size:12px; line-height:1.5; user-select:text; }
+.nginx-cert-info dt { color:var(--muted-foreground); }
+.nginx-cert-info dd { margin:0; overflow-wrap:anywhere; }
+.nginx-cert-info code,.nginx-cert-install code { font:12px/1.5 var(--font-mono); }
+.nginx-cert-install { display:grid; justify-items:start; gap:8px; }
+.nginx-cert-install code { overflow-wrap:anywhere; user-select:text; }
+.nginx-cert-actions,.nginx-cert-terms { flex-wrap:wrap; }
+.nginx-cert-bound,.nginx-cert-terms a { font-size:12px; }
+.nginx-cert-bound svg { color:var(--success); }
+.nginx-cert-terms a { color:var(--foreground); text-underline-offset:2px; }
 .nginx-form-actions { display:flex; justify-content:flex-end; gap:7px; }
 .nginx-diff { min-width:0; overflow:hidden; border:1px solid var(--border); border-radius:var(--radius-sm); }
 .nginx-diff strong { display:block; padding:7px 10px; font-size:12px; font-weight:600; border-bottom:1px solid var(--hairline); }
@@ -55,5 +75,5 @@
 @media(max-width:580px) {
   .nginx-work[data-sidebar=true] { grid-template-columns:minmax(0,1fr); gap:12px; }
   .nginx-sites { max-height:100px; border-right:0; padding:0 0 8px; border-bottom:1px solid var(--border); }
-  .nginx-address { grid-template-columns:minmax(0,1fr) 76px; gap:8px; }
+  .nginx-address { grid-template-columns:minmax(0,1.35fr) minmax(84px,1fr) minmax(65px,.7fr); gap:8px; }
 }

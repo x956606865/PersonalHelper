@@ -46,6 +46,8 @@ export interface TerminalClient {
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
   firewallRequest(pane:string,request:import('./terminal-firewall').FirewallRequest,password?:string):Promise<import('./terminal-firewall').FirewallSnapshot|'password'|'retryPassword'>;
   nginxRequest(pane:string,request:import('./terminal-nginx').NginxRequest,password?:string):Promise<import('./terminal-nginx').NginxView>;
+  nginxCertificate(pane:string,domain:string):Promise<import('./terminal-nginx-certificate').NginxCertificateStatus>;
+  nginxCertificateInTerminal(pane:string,session:string,request:import('./terminal-nginx-certificate').NginxCertificateOperation,cols:number,rows:number):Promise<void>;
   nginxApplyInTerminal(pane:string,session:string,request:Extract<import('./terminal-nginx').NginxRequest,{kind:'apply'}>,cols:number,rows:number):Promise<void>;
   openDocker(pane:string,cwd?:string,context?:string):Promise<import('./terminal-docker').DockerTarget>;
   dockerRequest(pane:string,token:string,request:import('./terminal-docker').DockerRequest):Promise<import('./terminal-docker').DockerView|null>;

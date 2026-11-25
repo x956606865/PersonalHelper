@@ -1,17 +1,19 @@
 import {useEffect, useRef, useState} from 'react';
 import type {NginxRequest,NginxView} from '../../contracts/terminal-nginx';
+import type {NginxCertificateOperation,NginxCertificateStatus} from '../../contracts/terminal-nginx-certificate';
 import {Icon} from '../components/icon';
 import {Dialog} from '../components/ui';
 import {api} from '../lib/bridge';
 import {useToolInstaller} from './use-tool-installer';
+import {NginxCertificatePage} from './terminal-nginx-certificate';
 import './terminal-nginx.css';
 
 type Status = Extract<NginxView, {kind:'status'}>;
 type Site = Extract<NginxView, {kind:'site'}>;
 type Preview = Extract<NginxView, {kind:'preview'}>;
-type Page = 'config' | 'probe' | 'access' | 'error';
-const actions: Record<Page,string> = {config:'配置', probe:'测试请求', access:'访问日志', error:'错误日志'};
-const blankSite = {domain:'', port:'80', upstream:''};
+type Page = 'config' | 'certificate' | 'probe' | 'access' | 'error';
+const actions: Record<Page,string> = {config:'配置', certificate:'证书', probe:'测试请求', access:'访问日志', error:'错误日志'};
+const blankSite = {domain:'',port:'80',type:'proxy',https:false,upstream:'',root:'',spa:false,certificate:'',key:''};
 
 function displayError(reason:unknown) {
   return String(reason).replace(/^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Error: /,'');
@@ -35,6 +37,8 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   const [site,setSite]=useState<Site>();
   const [draft,setDraft]=useState(blankSite);
   const [preview,setPreview]=useState<Preview>();
+  const [certificate,setCertificate]=useState<NginxCertificateStatus>();
+  const certificateAction=useRef<NginxCertificateOperation>(undefined);
   const [page,setPage]=useState<Page>('config');
   const [logAuth,setLogAuth]=useState(false),password=useRef<HTMLInputElement>(null);
   const [output,setOutput]=useState(''), [message,setMessage]=useState(''), [error,setError]=useState('');
@@ -49,7 +53,10 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     finally{lock.current=false;if(mounted.current)setBusy(false);}
   }
   function showSite(next?:Site) {
-    setSite(next);setDraft(next ? {domain:next.domain,port:String(next.port),upstream:next.upstream} : blankSite);
+    setSite(next);setDraft(next ? {
+      domain:next.domain,port:String(next.port),type:next.root?'static':'proxy',https:!!next.tls,upstream:next.upstream,
+      root:next.root??'',spa:next.spa??false,certificate:next.tls?.certificate??'',key:next.tls?.key??'',
+    } : blankSite);setCertificate(undefined);
     setPreview(undefined);setLogAuth(false);setPage('config');setOutput('');setError('');setMessage('');
   }
   async function readSite(domain:string) {
@@ -72,7 +79,25 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     await readStatus();await readSite(domain);
     if(mounted.current)setMessage(feedback || '配置已应用');
   }
+  async function readCertificate(domain:string) {
+    const next=await api.terminal!.nginxCertificate(pane,domain);
+    if(mounted.current)setCertificate(next);
+    return next;
+  }
   const installer=useToolInstaller(pane,(tool,code)=>{void perform(async()=>{
+    if(tool==='nginx-certificate'){
+      const op=certificateAction.current;
+      if(!op)return;
+      const next=await readCertificate(op.domain);
+      if(code!==0)throw new Error('证书操作退出，退出码 '+code+'。请查看证书操作记录。');
+      if(op.action==='install' && !next.installed)throw new Error('安装已结束，仍未检测到 Certbot。');
+      if(op.action==='issue' && !next.available)throw new Error('签发已结束，仍未读取到域名证书。');
+      if(mounted.current){
+        if(op.action==='renew')setMessage(next.expires && next.expires===certificate?.expires?'续期检查已完成，证书到期时间未变。':'续期检查已完成。');
+        else setMessage(op.action==='install'?'Certbot 已安装':'证书已签发，可用于此站点。');
+      }
+      return;
+    }
     if(tool==='nginx-apply'){
       if(code!==0)throw new Error('应用配置失败，请查看上方终端诊断。');
       await applied(draft.domain.trim(),'配置已应用');
@@ -88,12 +113,15 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     if(error || installer.error)failure.current?.scrollIntoView({block:'nearest'});
   },[error,installer.error]);
 
-  function edit(key:keyof typeof draft,value:string) {
-    setDraft({...draft,[key]:value});setPreview(undefined);setMessage('');setError('');
+  function edit(values:Partial<typeof draft>) {
+    setDraft({...draft,...values});setPreview(undefined);setMessage('');setError('');
   }
   async function save(mode:'preview'|'apply') {
     if(installer.running)return;
-    const config={domain:draft.domain.trim(),port:Number(draft.port),upstream:draft.upstream.trim()};
+    const config={domain:draft.domain.trim(),port:Number(draft.port),
+      upstream:draft.type==='static'?'':draft.upstream.trim(),
+      ...(draft.type==='static' && {root:draft.root.trim(),spa:draft.spa}),
+      ...(draft.https && {tls:{certificate:draft.certificate.trim(),key:draft.key.trim()}})};
     if(mode==='preview'){
       await perform(async()=>{
         const result=await request({kind:'preview',...config});
@@ -116,6 +144,10 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     setPage(value);setError('');setMessage('');setOutput('');
     if(secret===undefined)setLogAuth(false);
     if(value==='config')return;
+    if(value==='certificate'){
+      setCertificate(undefined);
+      void perform(()=>readCertificate(site.domain));return;
+    }
     void perform(async()=>{
       const reply=await request(value==='probe' ? {kind:'probe',domain:site.domain,port:site.port} : {kind:'logs',domain:site.domain,channel:value},secret);
       if(!mounted.current)return;
@@ -123,6 +155,12 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
       if(reply.kind==='result'){setLogAuth(false);setOutput(reply.output || (value==='probe'?'响应正文为空':'暂无日志'));}
     });
   }
+  function useCertificate(path:string,key:string) {
+    edit({https:true,port:(!draft.https && draft.port==='80')?'443':draft.port,certificate:path,key});
+    setPage('config');setMessage('证书路径已填入。预览并应用配置后即可启用 HTTPS。');
+  }
+  const ready=!!draft.domain.trim() && (draft.type==='static'?!!draft.root.trim():!!draft.upstream.trim()) &&
+    (!draft.https || (!!draft.certificate.trim() && !!draft.key.trim()));
   const stateText=!status ? '检测中' : !status.installed ? '未安装' : status.running ? '运行中' : '未运行';
   return <Dialog title="Nginx 管理" wide closeLabel={installer.running?undefined:'关闭'}
     onClose={()=>{if(!busy)close();}} onDismiss={()=>{if(!blocked)close();}}
@@ -138,7 +176,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
           <button className="btn btn-primary" disabled={blocked} onClick={()=>void installer.start('nginx',status.installCommand!)}><Icon name="download" size={14}/>{installer.running?'正在安装…':'安装 Nginx'}</button></> : <p>当前主机未检测到可用的包管理器。</p>}
       </section>}
       {installer.console && <details className="nginx-console" open={installer.running || Boolean(installer.exitCode)}>
-        <summary>{installer.name==='nginx-apply'?'配置操作记录':'安装记录'}</summary>{installer.console}
+        <summary>{installer.name==='nginx-apply'?'配置操作记录':installer.name==='nginx-certificate'?'证书操作记录':'安装记录'}</summary>{installer.console}
       </details>}
       {status?.installed && <>
         <div className="nginx-entry"><Icon name="file" size={14}/><span>配置入口</span><code>{status.config}</code></div>
@@ -148,16 +186,32 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
             {status.sites.map(domain=><button className="nginx-site" key={domain} disabled={blocked} aria-pressed={site?.domain===domain}
               title={domain} onClick={()=>void perform(()=>readSite(domain))}>{domain}</button>)}
           </nav>}
-          <section className="nginx-detail"><h3>{site?.domain || '新增反向代理'}</h3>
+          <section className="nginx-detail"><h3>{site?.domain || '新增站点'}</h3>
             {site && <div className="nginx-tabs" role="group" aria-label="站点操作">{(Object.keys(actions) as Page[]).map(key=><button type="button" key={key} disabled={blocked} aria-pressed={page===key} onClick={()=>openPage(key)}>{actions[key]}</button>)}</div>}
             {page==='config' ? <form className="nginx-form" onSubmit={event=>{event.preventDefault();void save('preview');}}>
-              <div className="nginx-address"><label>域名<input className="input" required value={draft.domain} disabled={blocked || !!site} placeholder="app.example.com" onChange={e=>edit('domain',e.target.value)}/></label>
-                <label>监听端口<input className="input" required type="number" min={1} max={65535} value={draft.port} disabled={blocked} onChange={e=>edit('port',e.target.value)}/></label></div>
-              <label>上游地址<input className="input" required type="url" placeholder="http://127.0.0.1:3000" value={draft.upstream} disabled={blocked} onChange={e=>edit('upstream',e.target.value)}/></label>
+              <label>域名<input className="input" required value={draft.domain} disabled={blocked || !!site} placeholder="app.example.com" onChange={e=>edit({domain:e.target.value})}/></label>
+              <div className="nginx-address">
+                <label>站点类型<select className="input" value={draft.type} disabled={blocked} onChange={e=>edit({type:e.target.value})}>
+                  <option value="proxy">反向代理</option><option value="static">静态站点</option></select></label>
+                <label>协议<select className="input" value={draft.https?'https':'http'} disabled={blocked} onChange={e=>{
+                  const https=e.target.value==='https';
+                  edit({https,port:draft.port===(draft.https?'443':'80')?(https?'443':'80'):draft.port});
+                }}><option value="http">HTTP</option><option value="https">HTTPS</option></select></label>
+                <label>监听端口<input className="input" required type="number" min={1} max={65535} value={draft.port} disabled={blocked} onChange={e=>edit({port:e.target.value})}/></label>
+              </div>
+              {draft.type==='static' ? <><label>站点目录<input className="input" required placeholder="/srv/www/site" value={draft.root} disabled={blocked} onChange={e=>edit({root:e.target.value})}/></label>
+                <label className="nginx-checkbox"><input type="checkbox" checked={draft.spa} disabled={blocked} onChange={e=>edit({spa:e.target.checked})}/>单页应用回退 <code>/index.html</code></label></> :
+                <label>上游地址<input className="input" required type="url" placeholder="http://127.0.0.1:3000" value={draft.upstream} disabled={blocked} onChange={e=>edit({upstream:e.target.value})}/></label>}
+              {draft.https && <div className="nginx-key-paths"><label>证书路径<input className="input" required placeholder="/etc/ssl/site/fullchain.pem" value={draft.certificate} disabled={blocked} onChange={e=>edit({certificate:e.target.value})}/></label>
+                <label>私钥路径<input className="input" required placeholder="/etc/ssl/site/privkey.pem" value={draft.key} disabled={blocked} onChange={e=>edit({key:e.target.value})}/></label>
+                {!site && <p className="nginx-cert-hint">首次申请证书，可先将站点以 HTTP 应用到 80 端口，再打开「证书」。</p>}</div>}
               {preview && <ConfigDiff {...preview}/>}
-              <div className="nginx-form-actions"><button type="submit" className={'btn '+(preview?'btn-secondary':'btn-primary')} disabled={blocked || !draft.domain.trim() || !draft.upstream.trim()}>{preview?'重新预览':'预览配置'}</button>
+              <div className="nginx-form-actions"><button type="submit" className={'btn '+(preview?'btn-secondary':'btn-primary')} disabled={blocked || !ready}>{preview?'重新预览':'预览配置'}</button>
                 {preview && <button type="button" className="btn btn-primary" disabled={blocked || preview.before===preview.after} onClick={()=>void save('apply')}>检查并应用</button>}</div>
-            </form> : logAuth ? <form className="nginx-form" onSubmit={e=>{
+            </form> : page==='certificate' && site ? <NginxCertificatePage key={site.domain} site={site} info={certificate} blocked={blocked}
+              refresh={()=>void perform(()=>readCertificate(site.domain))}
+              run={op=>{setMessage('');setError('');certificateAction.current=op;void installer.certificate(op);}}
+              useCertificate={useCertificate}/> : logAuth ? <form className="nginx-form" onSubmit={e=>{
               e.preventDefault();const field=password.current;
               if(field){const secret=field.value;field.value='';openPage(page,secret);}
             }}>

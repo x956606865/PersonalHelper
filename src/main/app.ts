@@ -181,6 +181,8 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:pm2',(e,...args:[string,import('../contracts/terminal-pm2').Pm2Request])=>host.pm2(owner(e,args,2),args[0]).request(args[1]));
   ipcMain.handle('terminal:firewall',(e,...args:Parameters<TerminalClient['firewallRequest']>)=>host.firewall(owner(e,args,args.length===3?3:2),...args));
   ipcMain.handle('terminal:nginx',(e,...args:Parameters<TerminalClient['nginxRequest']>)=>host.nginx(owner(e,args,args.length===3?3:2),args[0]).request(args[1],args[2]));
+  ipcMain.handle('terminal:nginx-certificate',(e,...args:Parameters<TerminalClient['nginxCertificate']>)=>host.nginxCertificates(owner(e,args,2),args[0]).status(args[1]));
+  ipcMain.handle('terminal:nginx-certificate-run',(e,...args:Parameters<TerminalClient['nginxCertificateInTerminal']>)=>host.nginxCertificateRun(owner(e,args,5),...args));
   ipcMain.handle('terminal:nginx-apply',(e,...args:Parameters<TerminalClient['nginxApplyInTerminal']>)=>host.nginxApply(owner(e,args,5),...args));
   ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));

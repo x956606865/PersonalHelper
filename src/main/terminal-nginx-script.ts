@@ -11,6 +11,12 @@ port=$3
 upstream=$4
 expected=$5
 elevation=$6
+root=$7
+spa=$8
+certificate=$9
+shift 9
+key=$1
+shift
 
 if ! binary=$(command -v nginx); then
   [ "$mode" = status ] || fail '当前主机未安装 Nginx。'
@@ -141,17 +147,45 @@ case "$upstream" in https://*)
   done
   [ -n "$ca" ] || fail '当前主机缺少系统 CA 证书包，无法校验 HTTPS 上游证书。';;
 esac
-render() {
-  printf '%s\n' "$marker" 'server {' "    listen $port;" "    server_name $domain;" \
-    "    access_log \"$logbase.access.log\";" "    error_log \"$logbase.error.log\";" \
-    '' '    location / {' "        proxy_pass $upstream;" '        proxy_set_header Host $host;' \
+render_challenge() {
+  printf '%s\n' '    location ^~ /.well-known/acme-challenge/ {' '        root /var/lib/reipanel/acme;' '        try_files $uri =404;' '    }'
+}
+render_proxy() {
+  printf '%s\n' '    location / {' "        proxy_pass $upstream;" '        proxy_set_header Host $host;' \
     '        proxy_set_header X-Real-IP $remote_addr;' '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
     '        proxy_set_header X-Forwarded-Proto $scheme;'
   if [ -n "$ca" ]; then
     printf '%s\n' '        proxy_ssl_server_name on;' '        proxy_ssl_verify on;' \
       "        proxy_ssl_trusted_certificate $ca;" '        proxy_ssl_verify_depth 5;'
   fi
-  printf '%s\n' '    }' '}'
+  printf '%s\n' '    }'
+}
+render() {
+  listen=$port
+  [ -z "$certificate" ] || listen="$port ssl"
+  printf '%s\n' "$marker" 'server {' "    listen $listen;" "    server_name $domain;" \
+    "    access_log \"$logbase.access.log\";" "    error_log \"$logbase.error.log\";"
+  if [ -n "$certificate" ]; then
+    printf '%s\n' "    ssl_certificate \"$certificate\";" "    ssl_certificate_key \"$key\";"
+  fi
+  if [ -z "$certificate" ]; then render_challenge; fi
+  if [ -n "$root" ]; then
+    printf '%s\n' "    root \"$root\";" '    index index.html;'
+    if [ "$spa" = true ]; then
+      printf '%s\n' '    location ~* \.(?:js|mjs|cjs|map|css|json|wasm|png|jpe?g|gif|ico|svg|webp|avif|woff2?|ttf|otf|eot|pdf|txt|xml|webmanifest|mp[34]|webm)$ {' \
+        '        try_files $uri =404;' '    }' '    location / {' '        try_files $uri $uri/ /index.html;' '    }'
+    else
+      printf '%s\n' '    location / {' '        try_files $uri $uri/ =404;' '    }'
+    fi
+  else render_proxy; fi
+  printf '%s\n' '}'
+  if [ -n "$certificate" ]; then
+    https_host=$domain
+    [ "$port" = 443 ] || https_host="$domain:$port"
+    printf '%s\n' '' 'server {' '    listen 80;' "    server_name $domain;"
+    render_challenge
+    printf '%s\n' '    location / {' "        return 308 https://$https_host\$request_uri;" '    }' '}'
+  fi
 }
 check_owned
 case "$mode" in
@@ -160,12 +194,18 @@ case "$mode" in
     printf '\0'; render; exit;;
   site)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
-    awk '/^[ \t]*listen [0-9]+;/ {sub(/;/,"",$2); print $2}
-         /^[ \t]*proxy_pass / {sub(/;/,"",$2); print $2}' "$file"
+    awk 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
+         !port && /^[ \t]*listen [0-9]+/ {port=$2; sub(/;/,"",port)}
+         /^[ \t]*proxy_pass / {proxy=$2; sub(/;/,"",proxy)}
+         /^    root "/ {root=quoted($0)}
+         /try_files \$uri \$uri\/ \/index\.html;/ {spa="true"}
+         /^    ssl_certificate "/ {cert=quoted($0)}
+         /^    ssl_certificate_key "/ {key=quoted($0)}
+         END {print port; print proxy; print root; print spa; print cert; print key}' "$file"
     exit;;
   logs)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
-    channel=$3
+    channel=$port
     logfile="$logbase.$channel.log"
     if [ -x "$(dirname "$logfile")" ] && [ ! -e "$logfile" ]; then fail '当前站点尚未生成此日志。'; fi
     if [ -r "$logfile" ]; then
@@ -179,8 +219,11 @@ case "$mode" in
     exit;;
   probe)
     [ -f "$file" ] || fail '请先应用站点配置。'
+    scheme=http
+    if grep -q '^    ssl_certificate ' "$file"; then scheme=https; fi
     if command -v curl >/dev/null; then
-      result=$(curl --noproxy '*' --max-time 8 -isS -H "Host: $domain" "http://127.0.0.1:$port/" | head -c 4096)
+      result=$(curl --noproxy '*' --max-time 8 -isS --resolve "$domain:$port:127.0.0.1" "$scheme://$domain:$port/" | head -c 4096)
+    elif [ "$scheme" = https ]; then fail '测试 HTTPS 站点需要主机安装 curl。'
     elif command -v busybox >/dev/null && busybox nc --help 2>&1 | grep -q -- '-e PROG'; then
       # BusyBox attaches the connected socket to this fixed client's stdin and
       # stdout. The HTTP request is sent once and the bounded reply comes out on
@@ -206,10 +249,14 @@ if [ "$privileged" = true ]; then
   elif ! sudo -n true 2>/dev/null; then printf 'sudoRequired\0'; exit; fi
   # Run validation and rollback under the same elevated process; if the user
   # closes the PTY, restoring the file cannot depend on a surviving sudo ticket.
-  exec sudo -n /bin/sh -c "$7" -- apply "$domain" "$port" "$upstream" "$expected" "$elevation" '' "$binary" "$config"
+  exec sudo -n /bin/sh -c "$1" -- apply "$domain" "$port" "$upstream" "$expected" "$elevation" "$root" "$spa" "$certificate" "$key" '' "$binary" "$config"
 fi
-if [ "$#" -gt 7 ]; then
-  [ "$binary" -ef "$8" ] && [ "$config" = "$9" ] || fail '提权后 Nginx 配置入口已变化，请刷新。'
+if [ "$#" -gt 1 ]; then
+  [ "$binary" -ef "$2" ] && [ "$config" = "$3" ] || fail '提权后 Nginx 配置入口已变化，请刷新。'
+fi
+if [ -n "$root" ]; then
+  [ -d "$root" ] || fail "站点根目录不存在：$root"
+  [ -f "$root/index.html" ] || fail "站点根目录缺少 index.html：$root"
 fi
 # A single transaction owns the sequence of replacing, testing, activating and
 # restoring a snippet. It must exclude writers for other sites in this same config.

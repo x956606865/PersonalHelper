@@ -4,10 +4,17 @@ import {Terminal} from '@xterm/xterm';
 import {FitAddon} from '@xterm/addon-fit';
 import type {AgentToolId} from '../../contracts/terminal';
 import type {NginxRequest} from '../../contracts/terminal-nginx';
+import type {NginxCertificateOperation} from '../../contracts/terminal-nginx-certificate';
 import {api} from '../lib/bridge';
 
-type Operation=AgentToolId|'nginx'|'nginx-apply';
+type Operation=AgentToolId|'nginx'|'nginx-apply'|'nginx-certificate';
 type Spawn=(id:string,cols:number,rows:number)=>Promise<void>;
+
+function consoleTitle(operation:Operation) {
+  if(operation==='nginx-apply')return 'Nginx 配置终端';
+  if(operation==='nginx-certificate')return '证书操作终端';
+  return operation+' 安装终端';
+}
 
 // Password prompts belong to the child process's terminal, including over SSH.
 export function useToolInstaller(pane:string,finished:(tool:Operation,code:number)=>void) {
@@ -35,7 +42,7 @@ export function useToolInstaller(pane:string,finished:(tool:Operation,code:numbe
     term.loadAddon(fit);
     term.open(output.current!);
     fit.fit();
-    term.textarea?.setAttribute('aria-label',operation==='nginx-apply'?'Nginx 配置终端':'工具安装终端');
+    term.textarea?.setAttribute('aria-label',operation==='nginx-certificate' || operation==='nginx-apply' ? consoleTitle(operation) : '工具安装终端');
     term.focus();
     output.current!.scrollIntoView({block:'nearest'});
     const resize=new ResizeObserver(()=>fit.fit());
@@ -63,7 +70,8 @@ export function useToolInstaller(pane:string,finished:(tool:Operation,code:numbe
   return {name,running,error,exitCode,
     start:(tool:AgentToolId|'nginx',command:string)=>run(tool,(id,cols,rows)=>client.installAgentTool(pane,id,tool,command,cols,rows)),
     apply:(request:Extract<NginxRequest,{kind:'apply'}>)=>run('nginx-apply',(id,cols,rows)=>client.nginxApplyInTerminal(pane,id,request,cols,rows)),
-    console:name && <div className="agent-tool-console"><header><strong>{name==='nginx-apply'?'Nginx 配置终端':name+' 安装终端'}</strong>
+    certificate:(request:NginxCertificateOperation)=>run('nginx-certificate',(id,cols,rows)=>client.nginxCertificateInTerminal(pane,id,request,cols,rows)),
+    console:name && <div className="agent-tool-console"><header><strong>{consoleTitle(name)}</strong>
       {running && <button className="btn btn-ghost btn-sm" onClick={()=>{if(active.current)void client.write(active.current,'\x03').catch(()=>{});}}>中断</button>}</header>
       <div ref={output} className="agent-tool-pty"/></div>};
 }

@@ -139,6 +139,8 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   pm2Request:(...args)=>ipcRenderer.invoke('terminal:pm2',...args),
   firewallRequest:(...args)=>ipcRenderer.invoke('terminal:firewall',...args),
   nginxRequest:(...args)=>ipcRenderer.invoke('terminal:nginx',...args),
+  nginxCertificate:(...args)=>ipcRenderer.invoke('terminal:nginx-certificate',...args),
+  nginxCertificateInTerminal:(...args)=>ipcRenderer.invoke('terminal:nginx-certificate-run',...args),
   nginxApplyInTerminal:(...args)=>ipcRenderer.invoke('terminal:nginx-apply',...args),
   openDocker:(pane,cwd,context)=>ipcRenderer.invoke('terminal:docker-open',pane,cwd,context),
   dockerRequest:(...args)=>ipcRenderer.invoke('terminal:docker-request',...args),

@@ -3,12 +3,20 @@ import {z} from 'zod';
 const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const domain = z.string().max(253).regex(new RegExp('^'+label+'(?:\\.'+label+')*$','i'),'请输入有效域名。').toLowerCase();
 const port = z.number().int().min(1).max(65535);
+export {domain as nginxDomainSchema};
 const upstream = z.string().max(512)
   .regex(/^https?:\/\/(?:[a-z\d.-]+|\[[a-f\d:]+\])(?::\d{1,5})?\/?$/i,'请输入 HTTP 或 HTTPS 上游地址，可带端口。')
   .refine(value=>URL.canParse(value),'上游地址或端口无效。')
   .transform(value=>value.replace(/^https?:/i,scheme=>scheme.toLowerCase()));
 
-const site = {domain,port,upstream};
+// Paths are quoted in the host's Nginx configuration. Exclude characters
+// interpreted inside a double-quoted Nginx argument.
+const hostPath = z.string().max(4096).refine(path=>path.startsWith('/') && !/["\\$\x00-\x1f\x7f]/u.test(path),'请输入目标主机上的绝对路径。');
+const site = {
+  domain,port,upstream:z.union([upstream,z.literal('')]),
+  root:hostPath.optional(),spa:z.boolean().optional(),
+  tls:z.object({certificate:hostPath,key:hostPath}).optional(),
+};
 export const nginxRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('status')}),
   z.object({kind:z.literal('site'),domain}),
@@ -16,11 +24,17 @@ export const nginxRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('apply'),...site,expected:z.string().max(65536)}),
   z.object({kind:z.literal('probe'),domain,port}),
   z.object({kind:z.literal('logs'),domain,channel:z.enum(['access','error'])}),
-]);
+]).superRefine((request,ctx)=>{
+  if(request.kind!=='preview' && request.kind!=='apply')return;
+  if(request.root ? request.upstream!=='' : !request.upstream || request.spa){
+    ctx.addIssue({code:'custom',message:'静态站点需要根目录，反向代理需要上游地址。'});
+  }
+  if(request.tls && request.port===80)ctx.addIssue({code:'custom',message:'HTTPS 监听端口不能使用证书验证所需的 HTTP 80 端口。'});
+});
 export type NginxRequest = z.infer<typeof nginxRequestSchema>;
 export type NginxView =
   | {kind:'status';installed:boolean;running:boolean;version:string;config:string;sites:string[];installCommand?:string;managementIssue?:string}
-  | {kind:'site';domain:string;upstream:string;port:number}
+  | ({kind:'site'} & z.infer<z.ZodObject<typeof site>>)
   | {kind:'preview';before:string;after:string}
   | {kind:'sudoRequired'}
   | {kind:'result';output:string};

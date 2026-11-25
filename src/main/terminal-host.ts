@@ -6,6 +6,8 @@ import {PanePm2} from './terminal-pm2';
 import {requestFirewall} from './terminal-firewall';
 import type {FirewallRequest} from '../contracts/terminal-firewall';
 import {PaneNginx} from './terminal-nginx';
+import {PaneNginxCertificates} from './terminal-nginx-certificate';
+import type {NginxCertificateOperation} from '../contracts/terminal-nginx-certificate';
 import type {NginxRequest} from '../contracts/terminal-nginx';
 import {parseSoftware,softwareProbe,softwarePath} from './terminal-software';
 import {promisify} from 'node:util';
@@ -257,14 +259,26 @@ export class TerminalHost {
     if(!source.remote || source.containerShell)throw new Error('请选择已连接的 SSH 窗格。');
     return requestFirewall(source.remote,request,password);
   }
-  nginx(owner:number,pane:string) {
+  private nginxTarget(owner:number,pane:string) {
     const source=this.owned(owner,pane);
     if(source.containerShell)throw new Error('请选择本机或 SSH 窗格。');
-    return new PaneNginx(source.remote);
+    return source;
   }
-  async nginxApply(owner:number,pane:string,id:string,request:Extract<NginxRequest,{kind:'apply'}>,cols:number,rows:number) {
+  nginx(owner:number,pane:string) {
+    return new PaneNginx(this.nginxTarget(owner,pane).remote);
+  }
+  nginxCertificates(owner:number,pane:string) {
+    return new PaneNginxCertificates(this.nginxTarget(owner,pane).remote);
+  }
+  nginxCertificateRun(owner:number,pane:string,id:string,request:NginxCertificateOperation,cols:number,rows:number) {
+    return this.nginxTerminal(owner,pane,id,this.nginxCertificates(owner,pane).operation(request),cols,rows);
+  }
+  nginxApply(owner:number,pane:string,id:string,request:Extract<NginxRequest,{kind:'apply'}>,cols:number,rows:number) {
+    return this.nginxTerminal(owner,pane,id,this.nginx(owner,pane).elevatedApply(request),cols,rows);
+  }
+  private async nginxTerminal(owner:number,pane:string,id:string,launch:ReturnType<PaneNginx['elevatedApply']>,cols:number,rows:number) {
     const source=this.owned(owner,pane);
-    const cmd=await this.nginx(owner,pane).elevatedApply(request);
+    const cmd=await launch;
     if(this.owned(owner,pane)!==source)throw new Error('原终端会话已结束。');
     this.validateNew(id,cols,rows);
     const pty=require('node-pty') as typeof import('node-pty');
