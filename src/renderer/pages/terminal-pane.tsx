@@ -403,9 +403,10 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
     term.input('\x1b[D'.repeat(afterCursor) + key, true);
   };
   const launchedAction=useRef(false);
+  const actionInput=useRef<{marker:NonNullable<typeof prompt>['marker'];replies:Map<string,string>}>(undefined);
   useLayoutEffect(()=>{
-    const command=pane.initialCommand;
-    if(!command || launchedAction.current)return;
+    const action=pane.initialCommand;
+    if(!action || launchedAction.current)return;
     if(nativeShell || pane.state==='failed' || pane.state==='exited'){
       launchedAction.current=true;
       update(id,{initialCommand:undefined});
@@ -420,7 +421,8 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
       launchedAction.current=true;
       update(id,{initialCommand:undefined});
       if(actual!==cwd){toast('error','新窗格工作目录与预览不同，运维命令未运行。');return;}
-      sendDraft(command,0,'\r');
+      if(action.replies.length)actionInput.current={marker:prompt.marker,replies:new Map(action.replies)};
+      sendDraft(action.command,0,'\r');
     },()=>{
       if(cancelled)return;
       launchedAction.current=true;update(id,{initialCommand:undefined});toast('error','无法核对新窗格工作目录，运维命令未运行。');
@@ -536,6 +538,7 @@ export function TerminalPane({ moveHandle, openFiles, agentEntry, openAi, saveCo
     </TerminalBlockSurface>
     {emulator.current && pane.state==='running' && !alternate && !searching && !scoped && (approvalTicket || runningBlock) &&
       <TerminalProgramInput key={approvalTicket ?? runningBlock!.id} term={emulator.current} panel={programPanel}
+        replies={actionInput.current && runningBlock?.prompt===actionInput.current.marker ? actionInput.current.replies : undefined}
         focused={active && focused && focusAllowed} start={()=>{
           if (approvalTicket) return 0;
           if (runningBlock && runningBlock.status===undefined && blocks.current?.items.at(-1)===runningBlock) return Math.max(0,runningBlock.header.line+1);

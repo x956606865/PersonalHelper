@@ -5,7 +5,7 @@ export interface ProgramPrompt {
   title:string; kind:'confirm'|'text'|'choice'|'multiple'; options:ProgramOption[];
   initial?:number; separator?:string; native?:boolean;
 }
-const sensitive=/password|passphrase|passcode|\b(?:pin|otp)\b|secret|token|credential|(?:api|private)[ _-]?key|(?:verification|authentication) code|one.time|密码|口令|密钥|验证码|令牌/i;
+export const sensitiveProgramPrompt=/password|passphrase|passcode|\b(?:pin|otp)\b|secret|token|credential|(?:api|private)[ _-]?key|(?:verification|authentication) code|one.time|密码|口令|密钥|验证码|令牌/i;
 const selector=/select|choose|choice|pick|which|enter.*(?:number|option)|option|选择|请选择|输入.*(?:编号|序号|数字)/i;
 const multiple=/multiple|one or more|all that apply|separat|多选|可选多项|多个|分隔|分隔符/i;
 const end=/[:：?？]\s*$/;
@@ -17,7 +17,7 @@ function numbered(line:string) {
 
 export function parseProgramPrompt(rows:string[],cursor:number):ProgramPrompt|undefined {
   const current=rows[cursor]?.trim();
-  if (current===undefined || sensitive.test(current)) return;
+  if (current===undefined || sensitiveProgramPrompt.test(current)) return;
   const confirm=/^(.*?)\s*[\[（(]\s*(y(?:es)?|n(?:o)?)\s*\/\s*(y(?:es)?|n(?:o)?)\s*[\]）)]\s*[:：?？]?$/i.exec(current);
   if (confirm && confirm[2]![0]!.toLowerCase()!==confirm[3]![0]!.toLowerCase()) {
     const yes=confirm[2]!.length===1 && confirm[3]!.length===1 ? ['y','n'] : ['yes','no'];
@@ -39,7 +39,7 @@ export function parseProgramPrompt(rows:string[],cursor:number):ProgramPrompt|un
     while (first>0 && isOption(first-1)) first--;
     while (last+1<rows.length && isOption(last+1)) last++;
     const title=rows[first-1]?.trim();
-    if (title && !sensitive.test(title) && (selector.test(title) || /^[?❓]/u.test(title)) &&
+    if (title && !sensitiveProgramPrompt.test(title) && (selector.test(title) || /^[?❓]/u.test(title)) &&
         first!==last && cursor>=first-1 && (cursor<=last || (cursor===last+1 && !current))) {
       const options=rows.slice(first,last+1).map((_,i)=>{
         const part=body(first+i), m=checkbox.exec(part);
@@ -72,7 +72,7 @@ export function parseProgramPrompt(rows:string[],cursor:number):ProgramPrompt|un
 }
 
 // Bound parsing to the current command and a small window around the live cursor.
-export function screenPrompt(term:Terminal,firstRow:number) {
+export function screenPrompt(term:Terminal,firstRow:number,replies?:ReadonlyMap<string,string>):(ProgramPrompt & {replyTo?:string})|undefined {
   const buffer=term.buffer.active;
   if (buffer.type!=='normal' || term.modes.mouseTrackingMode!=='none') return;
   const y=buffer.baseY+buffer.cursorY;
@@ -86,7 +86,12 @@ export function screenPrompt(term:Terminal,firstRow:number) {
     else rows.push(line);
     if (i===y) cursor=rows.length-1;
   }
-  return parseProgramPrompt(rows,cursor);
+  const prompt=parseProgramPrompt(rows,cursor);
+  const current=rows[cursor]?.trim();
+  if(current && replies?.has(current) && !sensitiveProgramPrompt.test(current) && !prompt?.native){
+    return {...(prompt ?? {title:current,kind:'text' as const,options:[]}),replyTo:current};
+  }
+  return prompt;
 }
 
 export function promptKey(p:ProgramPrompt) {

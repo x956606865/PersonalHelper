@@ -2,6 +2,19 @@ import {forEachChild,parse,type SyntaxNode,type Word} from 'unbash';
 import type {CommandParameter,SavedCommand} from './terminal-saved-commands';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 
+import {sensitiveProgramPrompt} from './terminal-program-prompt';
+
+function validPromptReply(value:string) {
+  return !/[\x00-\x1f\x7f]/.test(value);
+}
+
+export function validatePromptFields(prompts:string[],values:string[]) {
+  if(prompts.some(p=>!p || !validPromptReply(p)))return '请填写脚本显示的单行提示原文。';
+  if(prompts.some(p=>sensitiveProgramPrompt.test(p)))return '密码和验证码等敏感提示需在终端手动回答。';
+  if(new Set(prompts).size!==prompts.length)return '同一个脚本提示只能绑定一个回答。';
+  if(values.some(v=>!validPromptReply(v)))return '交互回答必须是单行文本。';
+}
+
 export function parameterOptions(parameter:CommandParameter) {
   return [...new Set((parameter.options ?? '').split('\n').map(s=>s.trim()).filter(Boolean))];
 }

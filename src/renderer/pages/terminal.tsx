@@ -580,10 +580,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {action && actionSource && actionPane?.state==='running' && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id}
       remote={!!(actionPane.ssh || actionPane.container)} cwd={actionPane.remoteDirectory}
       host={actionPane.container?containerLabel(actionPane.container.host,actionPane.container.context,actionPane.container.name):actionPane.ssh?sshLabel(actionPane.ssh):'本机 Mac'}
-      close={()=>setAction(undefined)} run={(cwd,command)=>{
+      close={()=>setAction(undefined)} run={(cwd,command,replies)=>{
         setAction(undefined);
         splitPane('row',actionSource,actionPane.id,{...newPane(),ssh:actionPane.ssh,
-          container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:command});
+          container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:{command,replies}});
       }}/>}
     {cronOpen && focusedPane?.ssh && directorySource && <TerminalCron key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setCronOpen(false)}/>}
     {visible && portsOpen && directorySource && <TerminalListeningPorts key={directorySource} pane={directorySource} host={backgroundHost || '本机 Mac'}

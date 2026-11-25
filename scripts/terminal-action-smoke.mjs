@@ -8,12 +8,28 @@ import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-action-');
-const shots=path.resolve('docs/plans/assets/macos-terminal/actions');
+const promptInput=process.argv.includes('--prompt-input');
+const shots=process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',promptInput?'action-prompt-input':'actions');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[];
 const cwd='/srv/services', name='查看服务日志';
 const command='./service-logs api 20 "ready"';
-const script=`#!/bin/sh
+const script=promptInput?`#!/bin/sh
+set -eu
+echo run >> runs
+printf '请输入服务名：'
+IFS= read -r service
+printf '显示多少行？'
+IFS= read -r lines
+printf '%s\\n' "$#" "$1" "$service" "$lines" > received
+printf '是否保存到文件？ [y/N] '
+IFS= read -r save
+printf '%s\\n' "$save" > answered
+printf '请输入服务名：'
+IFS= read -r second_service
+echo "$second_service" > second-service
+printf '已读取 %s 的 %s 行日志\\n' "$service" "$lines"
+`:`#!/bin/sh
 set -eu
 printf 'run\\n' >> runs
 printf '%s\\n' "$#" "$1" "$2" "$3" "$PWD" > received
@@ -55,6 +71,12 @@ try {
   await writeFile(root+'/known_hosts',[a.key,target.key].join('\n')+'\n');
   await writeFile(config,'Host ops-a ops-b\n HostName 127.0.0.1\n IdentityFile '+root+'/key\n IdentitiesOnly yes\n StrictHostKeyChecking yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch(config);
+  if(promptInput)await verifyPromptInput(a,target,config);
+  else await verifyArguments(a,target,config);
+} catch(error){if(page)console.error((await page.locator('body').innerText()).slice(-3600));throw error;}
+finally {try{await closeApp();}finally{for(const id of containers)docker('stop','-t','0',id);await rm(root,{recursive:true,force:true});}}
+
+async function verifyArguments(a,target,config){
   await openTerminalTool(page,'新增运维按钮');
   const creation=page.getByRole('dialog',{name:'新增运维按钮',exact:true});
   await creation.getByLabel('名称',{exact:true}).fill(name);const source=creation.getByLabel('命令原文');await source.fill(command);
@@ -116,5 +138,61 @@ try {
   assert.equal(await originalEditor.inputValue(),'echo ops-b-draft-continued');
   await page.locator('.terminal-workspace').screenshot({path:path.join(shots,'result.png')});
   console.log(JSON.stringify({target:'ops-b',directory:cwd,preview,received:['api worker','50',keyword],runs:{a:0,b:1},answer:'y',restoredPin:true,originalDraft:await originalEditor.inputValue()}));
-} catch(error){if(page)console.error((await page.locator('body').innerText()).slice(-3600));throw error;}
-finally {try{await closeApp();}finally{for(const id of containers)docker('stop','-t','0',id);await rm(root,{recursive:true,force:true});}}
+}
+
+async function verifyPromptInput(a,target,config){
+  await openTerminalTool(page,'新增运维按钮');
+  const form=page.getByRole('dialog',{name:'新增运维按钮'}), title='读取服务日志';
+  await form.getByLabel('名称',{exact:true}).fill(title);
+  const source=form.getByLabel('命令原文');
+  await source.fill('./service-logs api');await source.press('End');
+  for(const _ of 'api')await source.press('Shift+ArrowLeft');
+  await b(form,'将选中文字设为参数').click();
+  await form.getByLabel('参数名称').fill('服务');
+  await b(form,'用于回答脚本提示').click();await form.getByLabel('脚本提示原文').fill('请输入服务名：');
+  await b(form,'添加交互输入').click();await form.getByLabel('默认回答').fill('20');
+  const linePrompt=form.getByLabel('脚本提示原文').last();
+  await linePrompt.fill('请输入服务名：');await b(form,'保存').click();
+  await form.getByRole('alert').getByText('同一个脚本提示只能绑定一个回答。').waitFor();
+  await linePrompt.fill('显示多少行？');await b(form,'保存').click();
+  await closeApp();await launch(config);
+  await page.evaluate(profiles=>localStorage.setItem('reipanel.ssh.hosts',JSON.stringify(profiles)),
+    [a,target].map(h=>({name:h.label,target:'root@'+h.label,port:Number(h.port),config})));
+  await openTerminalTool(page,'SSH 主机');await b(page,'连接 '+target.label).click();
+  const pane=page.locator('.terminal-pane[data-focused=true]:visible'),editor=pane.getByRole('textbox',{name:'命令编辑器'});
+  await editor.fill('cd '+cwd);await editor.press('Enter');
+  await pane.getByRole('group',{name:'cd '+cwd,exact:true}).getByLabel('退出 0').waitFor();
+  const origin=await pane.getAttribute('id');
+  await editor.fill('echo 等会继续');
+  const pin=page.locator('.terminal-action-pin').getByText(title,{exact:true}),dialog=page.getByRole('dialog',{name:title});
+  await pin.click();await b(dialog,'取消').click();
+  target.exec('test','!','-e',cwd+'/runs');
+  await pin.click();await dialog.getByLabel('服务',{exact:false}).fill('checkout-api');
+  await dialog.getByLabel('显示多少行？').fill('80');
+  const command=await dialog.getByLabel('最终命令').innerText();
+  assert.equal(command,'./service-logs checkout-api');
+  await dialog.screenshot({path:shots+'/preview.png'});
+  await b(dialog,'在新窗格运行').click();
+  const manual=pane.getByRole('group',{name:'交互式输入'});
+  await manual.getByText('是否保存到文件？',{exact:true}).waitFor();
+  assert.equal(target.exec('cat',cwd+'/received'),'1\ncheckout-api\ncheckout-api\n80');
+  assert.equal(target.exec('cat',cwd+'/runs'),'run');target.exec('test','!','-e',cwd+'/answered');
+  await pane.screenshot({path:shots+'/manual.png'});
+  await manual.getByRole('listbox').press('n');await manual.getByRole('listbox').press('Enter');
+  const repeated=manual.getByRole('textbox',{name:'请输入服务名：'});
+  await repeated.waitFor();target.exec('test','!','-e',cwd+'/second-service');
+  await repeated.fill('manually-reviewed');await repeated.press('Enter');
+  await pane.getByRole('group',{name:command,exact:true}).getByLabel('退出 0').waitFor();
+  assert.equal(target.exec('cat',cwd+'/second-service'),'manually-reviewed');
+  assert.equal(target.exec('cat',cwd+'/answered'),'n');
+  assert.equal(target.exec('cat',cwd+'/runs'),'run');a.exec('test','!','-e',cwd+'/runs');
+  assert.equal(await page.locator('#'+origin).getByRole('textbox',{name:'命令编辑器'}).inputValue(),'echo 等会继续');
+  const later="printf '请输入服务名：'; read -r next; print -r -- \"$next\" > later-answer";
+  await editor.fill(later);await editor.press('Enter');
+  const input=manual.getByRole('textbox',{name:'请输入服务名：'});
+  await input.waitFor();target.exec('test','!','-e',cwd+'/later-answer');
+  await input.fill('manual-only');await input.press('Enter');
+  await pane.getByRole('group',{name:later,exact:true}).getByLabel('退出 0').waitFor();
+  assert.equal(target.exec('cat',cwd+'/later-answer'),'manual-only');
+  console.log(JSON.stringify({target:target.label,command,received:['checkout-api','80'],manual:'n',launches:1}));
+}

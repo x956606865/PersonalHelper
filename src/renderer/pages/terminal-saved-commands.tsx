@@ -3,20 +3,21 @@ import { Dialog, useToast } from '../components/ui';
 import { Icon } from '../components/icon';
 
 import {isActionPinned,setActionPin} from './terminal-tool-picker';
-import {prepareAction,validActionValue} from './terminal-action-command';
+import {prepareAction,validActionValue,validatePromptFields} from './terminal-action-command';
 
 export const savedCommandsChanged='terminal-saved-commands-changed';
 export const savedCommandPrefix = 'reipanel.terminal.savedCommand.';
-export interface CommandParameter { label: string; start: number; end: number; type?: "text"|"number"|"choice"; options?:string }
-export interface SavedCommand { name: string; command: string; parameters: CommandParameter[] }
+export interface CommandParameter { label: string; start: number; end: number; type?: "text"|"number"|"choice"; options?:string; replyPrompt?:string }
+export interface PromptField {prompt:string; value:string}
+export interface SavedCommand { name: string; command: string; parameters: CommandParameter[]; prompts?: PromptField[] }
 
 // Older entries are literal shell text. A NUL tag distinguishes a parameter record
 // even when a previously saved command itself looks like JSON.
 const parameterTag = '\0parameter:';
 function readEntry(name: string, value: string): SavedCommand {
   if (!value.startsWith(parameterTag)) return { name, command: value, parameters: [] };
-  const { command, parameter, parameters } = JSON.parse(value.slice(parameterTag.length));
-  return { name, command, parameters: parameters ?? (parameter ? [parameter] : []) };
+  const { command, parameter, parameters, prompts } = JSON.parse(value.slice(parameterTag.length));
+  return { name, command, prompts, parameters: parameters ?? (parameter ? [parameter] : []) };
 }
 
 function CommandPreview({ command, parameters }: Pick<SavedCommand, 'command' | 'parameters'>) {
@@ -68,6 +69,7 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
   const [error, setError] = useState('');
   const [selection, setSelection] = useState<[number, number]>([0, 0]);
   const [parameters, setParameters] = useState<CommandParameter[]>(original?.parameters ?? []);
+  const [prompts,setPrompts]=useState<PromptField[]>(original?.prompts ?? []);
   const names = useRef<(HTMLInputElement | null)[]>([]);
   const focusNew = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
@@ -87,9 +89,14 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
       e.preventDefault();
       const label = name.trim();
       if (!canSave) return;
-      if(pinned || parameters.some(p=>p.type && p.type!=='text')){
+      const bindings=parameters.filter(p=>p.replyPrompt!==undefined).map(p=>p.replyPrompt!.trim()).concat(prompts.map(p=>p.prompt.trim()));
+      const invalid=validatePromptFields(bindings,prompts.map(p=>p.value));
+      if(invalid){setError(invalid);return;}
+      if(pinned || parameters.some(p=>p.replyPrompt!==undefined || (p.type && p.type!=='text'))){
         try {
           const {fields}=prepareAction({name:label,command,parameters});
+          const invalidDefault=validatePromptFields([],fields.filter(f=>f.parameter.replyPrompt!==undefined).map(f=>f.value));
+          if(invalidDefault){setError(invalidDefault);return;}
           for(const {parameter,value} of fields){
             if(validActionValue(parameter,value))continue;
             setError('请核对「'+parameter.label+'」的默认值和输入类型。');return;
@@ -103,8 +110,9 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
           setError('这条命令已被移走，请重新打开常用命令'); return;
         }
         if (existing !== null && (original ? label !== original.name : createAction || readEntry(label, existing).command !== command)) { setError('名称已被其他命令使用'); return; }
-        localStorage.setItem(key, parameters.length ? parameterTag + JSON.stringify({
-          command, parameters: parameters.map(p => ({ ...p, label: p.label.trim() })),
+        localStorage.setItem(key, parameters.length || prompts.length ? parameterTag + JSON.stringify({
+          command, parameters: parameters.map(p => ({ ...p, label: p.label.trim(),replyPrompt:p.replyPrompt?.trim() })),
+          prompts: prompts.map(p=>({...p,prompt:p.prompt.trim()})),
         }) : command);
         setActionPin(label,pinned,original?.name);
         if (original && original.name !== label) localStorage.removeItem(savedCommandPrefix + original.name);
@@ -151,7 +159,21 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
           onChange={e=>setParameters(parameters.map((item,j)=>j===i?{...p,type:e.target.value as CommandParameter['type']}:item))}>
           <option value="text">文本</option><option value="number">数字</option><option value="choice">单选</option></select></label>
         {p.type==='choice' && <label className="mark-field">选项（每行一个，含默认值）<textarea className="input" value={p.options ?? ''} onChange={e=>setParameters(parameters.map((item,j)=>j===i?{...p,options:e.target.value}:item))}/></label>}
+        {(pinned || p.replyPrompt!==undefined) && (p.replyPrompt===undefined ?
+          <button type="button" className="btn btn-ghost bind-action-prompt" onClick={()=>setParameters(parameters.map((v,j)=>j===i?{...v,replyPrompt:''}:v))}>用于回答脚本提示</button> :
+          <div className="action-prompt-binding"><label className="mark-field">脚本提示原文<input className="input" value={p.replyPrompt}
+            onChange={e=>setParameters(parameters.map((v,j)=>j===i?{...v,replyPrompt:e.target.value}:v))}/></label>
+            <button type="button" className="btn btn-secondary" onClick={()=>setParameters(parameters.map((v,j)=>j===i?{...v,replyPrompt:undefined}:v))}>解除绑定</button></div>)}
       </div>)}
+      {(pinned || prompts.length>0) && <div className="action-prompt-fields">
+        {prompts.map((field,i)=><div key={i} className="action-prompt-binding">
+          <label className="mark-field">脚本提示原文<input className="input" placeholder="例如：服务名？" value={field.prompt}
+            onChange={e=>setPrompts(prompts.map((v,j)=>j===i?{...v,prompt:e.target.value}:v))}/></label>
+          <label className="mark-field">默认回答<input className="input" value={field.value}
+            onChange={e=>setPrompts(prompts.map((v,j)=>j===i?{...v,value:e.target.value}:v))}/></label>
+          <button type="button" className="btn btn-secondary" aria-label={'移除交互输入 '+(i+1)} onClick={()=>setPrompts(prompts.filter((_,j)=>j!==i))}>移除</button></div>)}
+        <button type="button" className="btn btn-secondary" onClick={()=>setPrompts([...prompts,{prompt:'',value:''}])}>添加交互输入</button>
+      </div>}
       <label><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 固定到终端工具栏</label>
     </form>
   </Dialog>;

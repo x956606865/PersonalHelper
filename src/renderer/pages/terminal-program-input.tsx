@@ -4,17 +4,17 @@ import type {Terminal} from '@xterm/xterm';
 import {promptKey,screenPrompt,type ProgramPrompt} from './terminal-program-prompt';
 
 interface Props {
-  term:Terminal; start:()=>number|undefined; focused:boolean; panel:RefObject<HTMLDivElement|null>;
+  replies?:Map<string,string>;term:Terminal; start:()=>number|undefined; focused:boolean; panel:RefObject<HTMLDivElement|null>;
 }
-export function TerminalProgramInput({term,start,focused,panel}:Props) {
+export function TerminalProgramInput({term,start,focused,panel,replies}:Props) {
   const [prompt,setPrompt]=useState<ProgramPrompt>();
   const [raw,setRaw]=useState(false);
   const startRef=useRef(start);
   startRef.current=start;
   const read=useCallback(()=>{
     const first=startRef.current();
-    return first===undefined || term.options.disableStdin ? undefined : screenPrompt(term,first);
-  },[term]);
+    return first===undefined || term.options.disableStdin ? undefined : screenPrompt(term,first,replies);
+  },[term,replies]);
   const sent=useRef<{key:string;line:number}|undefined>(undefined);
   const cursorLine=()=>term.buffer.active.baseY+term.buffer.active.cursorY;
   useLayoutEffect(()=>{
@@ -22,6 +22,14 @@ export function TerminalProgramInput({term,start,focused,panel}:Props) {
     const sync=()=>{
       const next=read();
       if (next && sent.current?.key===promptKey(next) && sent.current.line===cursorLine()) return;
+      if(next?.replyTo && replies?.has(next.replyTo)){
+        const value=replies.get(next.replyTo)!;
+        replies.delete(next.replyTo);
+        sent.current={key:promptKey(next),line:cursorLine()};
+        setPrompt(undefined);
+        term.input(value+'\r',true);
+        return;
+      }
       if (!next && panel.current?.contains(document.activeElement)) term.focus();
       sent.current=undefined;
       setPrompt(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);
@@ -29,7 +37,7 @@ export function TerminalProgramInput({term,start,focused,panel}:Props) {
     sync();
     const listener=term.onWriteParsed(sync);
     return ()=>listener.dispose();
-  },[term,read,raw,panel]);
+  },[term,read,raw,panel,replies]);
   const leave=()=>{setRaw(true);term.focus();};
   if (raw || !prompt) return null;
   const key=promptKey(prompt);
