@@ -44,6 +44,8 @@ export interface TerminalClient {
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
+  listSystemServices(pane:string):Promise<import('./terminal-system-services').SystemService[]>;
+  readServiceJournal(pane:string,unit:string):Promise<{text:string;notice:string}>;
   firewallRequest(pane:string,request:import('./terminal-firewall').FirewallRequest,password?:string):Promise<import('./terminal-firewall').FirewallSnapshot|'password'|'retryPassword'>;
   nginxRequest(pane:string,request:import('./terminal-nginx').NginxRequest,password?:string):Promise<import('./terminal-nginx').NginxView>;
   nginxCertificate(pane:string,domain:string):Promise<import('./terminal-nginx-certificate').NginxCertificateStatus>;

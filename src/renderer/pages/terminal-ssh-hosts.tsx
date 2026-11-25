@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { sshEndpoint, sshHostSchema, sshLabel, type SshHost,type SshFileKind } from '../../contracts/ssh';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
+import { useLive } from '../lib/live';
+import { listAllProjects } from '../lib/projects';
 import { api } from '../lib/bridge';
 
 const storageKey = 'reipanel.ssh.hosts';
@@ -22,7 +24,7 @@ function initialForm(host?:SshHost) {
   const method:Method = host?.auth?.method ?? (host ? 'config' : 'password');
   const key = host?.auth?.method === 'key' ? host.auth : undefined;
   return {name:host?.name ?? '',address:second ?? first,user:second ? first : '',port:host?.port?.toString() ?? '',
-    method,password:'',
+    method,password:'',projectId:host?.projectId ?? '',environment:host?.environment ?? '',
     identity:key?.identity ?? '',certificate:key?.certificate ?? '',config:host?.config ?? ''};
 }
 function FileField({kind,label,value,change,optional}:{kind:SshFileKind;label:string;value:string;change:(path:string)=>void;optional?:boolean}) {
@@ -36,6 +38,8 @@ function FileField({kind,label,value,change,optional}:{kind:SshFileKind;label:st
   </span>{error && <span role="alert">{error}</span>}</label>;
 }
 export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;close:()=>void}) {
+  const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
+  const [environmentFilter,setEnvironmentFilter]=useState('');
   const [hosts,setHosts]=useState(savedHosts);
   const [edit,setEdit]=useState<number>();
   const [removing,setRemoving]=useState<number>();
@@ -54,7 +58,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
   function persist(next:SshHost[]) {
     if (JSON.stringify(savedHosts())!==JSON.stringify(hosts)) throw new Error('连接列表已在其他窗口更新，请返回列表后重试。');
     localStorage.setItem(storageKey,JSON.stringify(next));
-    setHosts(next); setEdit(undefined); setRemoving(undefined); setForm(initialForm()); setQuery('');
+    setHosts(next); setEdit(undefined); setRemoving(undefined); setForm(initialForm()); setQuery(''); setEnvironmentFilter('');
   }
   async function save(event:FormEvent) {
     event.preventDefault();
@@ -66,6 +70,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
       if (form.method==='password' && !user) throw new Error('请输入登录账号。');
       if (form.method==='key' && !form.identity.trim()) throw new Error('请选择 SSH 私钥。');
       const result=sshHostSchema.safeParse({name:form.name.trim() || undefined,target:user ? user+'@'+address : address,
+        projectId:form.projectId || undefined,environment:form.environment.trim() || undefined,
         port:form.port ? Number(form.port) : undefined,config:form.config.trim() || undefined,
         auth:form.method==='key' ? {method:'key',identity:form.identity.trim(),certificate:form.certificate.trim() || undefined} : undefined});
       if (!result.success) throw new Error('请检查主机地址、端口（1–65535）和文件的绝对路径。');
@@ -101,29 +106,54 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
     finally { setBusy(false); }
   }
   function back() { if (!busy) {setHosts(savedHosts()); setEdit(undefined); setForm(initialForm()); setError('');} }
+  const projectNames=new Map(projects.data?.map(project=>[project.id,project.name]));
+  const environments=[...new Set(hosts.flatMap(host=>host.environment ? [host.environment] : []))].sort();
   const matches=hosts.map((host,index)=>({host,index})).filter(({host})=>
-    [host.name,sshLabel(host),methods[host.auth?.method ?? 'config']].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+    (!environmentFilter || host.environment===environmentFilter) &&
+    [host.name,sshLabel(host),host.environment,projectNames.get(host.projectId ?? ''),methods[host.auth?.method ?? 'config']]
+      .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const groups=new Map<string,typeof matches>();
+  for(const row of matches){
+    const id=row.host.projectId && projectNames.has(row.host.projectId) ? row.host.projectId : '';
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id)!.push(row);
+  }
   return <Dialog title={edit===undefined ? 'SSH 主机' : edit<0 ? '新增 SSH 连接' : '编辑 SSH 连接'} closeLabel="关闭"
     onClose={()=>{if(!busy) close();}} onDismiss={edit===undefined ? close : back} footer={edit!==undefined && <>
       <button className="btn btn-secondary" disabled={busy} onClick={back}>取消</button>
       <button className="btn btn-primary" type="submit" form="ssh-profile" disabled={busy}>保存连接</button></>}>
     {edit===undefined ? <div className="ssh-manager">
       <div className="ssh-list-tools"><label className="ssh-search"><Icon name="search"/>
-        <input autoFocus type="search" aria-label="搜索 SSH 主机" placeholder="搜索名称、主机或账号" value={query} onChange={e=>setQuery(e.target.value)}/>
-      </label><button className="btn btn-primary" onClick={()=>begin(-1)}><Icon name="plus" size={14}/>新增连接</button></div>
-      {matches.length ? <ul className="ssh-host-list">{matches.map(({host,index})=><li key={index}>
+        <input autoFocus type="search" aria-label="搜索 SSH 主机" placeholder="搜索主机、项目或环境" value={query} onChange={e=>setQuery(e.target.value)}/>
+      </label>{environments.length>0 && <select aria-label="筛选环境" className="select ssh-env-filter" value={environmentFilter} onChange={e=>setEnvironmentFilter(e.target.value)}>
+        <option value="">全部环境</option>{environments.map(env=><option key={env}>{env}</option>)}</select>}
+        <button className="btn btn-primary" onClick={()=>begin(-1)}><Icon name="plus" size={14}/>新增连接</button></div>
+      {matches.length ? <div className="ssh-groups">{[...groups].sort(([a],[b])=>Number(!a)-Number(!b)).map(([id,rows])=>{
+        const list=<ul className="ssh-host-list">{rows.map(({host,index})=><li key={index}>
         <button className="ssh-connect" aria-label={'连接 '+(host.name || sshLabel(host))} onClick={()=>connect(host)}>
           <span className="ssh-server"><Icon name="server" size={20}/></span>
           <span className="ssh-details"><strong>{host.name || sshLabel(host)}</strong>
-            <small>{host.name && <>{sshLabel(host)} · </>}{methods[host.auth?.method ?? 'config']}</small></span>
+            <small>{host.name && <>{sshLabel(host)} · </>}{host.environment && <>{host.environment} · </>}{methods[host.auth?.method ?? 'config']}</small></span>
           <Icon name="chevronRight" size={14}/></button>
         {removing===index ? <span className="ssh-row-actions"><button className="btn btn-secondary btn-sm" onClick={()=>setRemoving(undefined)}>取消</button>
           <button className="btn btn-sm danger-text" disabled={busy} onClick={()=>void remove(index)}>确认移除</button></span> :
           <span className="ssh-row-actions"><button className="btn btn-ghost btn-icon btn-sm" aria-label={'编辑 '+(host.name || sshLabel(host))} title="编辑" onClick={()=>begin(index)}><Icon name="pencil" size={14}/></button>
           <button className="btn btn-ghost btn-icon btn-sm" aria-label={'移除 '+(host.name || sshLabel(host))} title="移除" onClick={()=>setRemoving(index)}><Icon name="trash" size={14}/></button></span>}
-      </li>)}</ul> : <p className="ssh-empty">{hosts.length ? '没有匹配的连接' : '还没有保存的 SSH 连接'}</p>}
+      </li>)}</ul>;
+        return id ? <details className="ssh-project-group" key={id+(query.trim() || environmentFilter ? '/search' : '')} open><summary>{projectNames.get(id)} <small>{rows.length}</small></summary>{list}</details>
+          : <div key="">{groups.size>1 && <div className="ssh-group-label">未关联项目</div>}{list}</div>;
+      })}</div> : <p className="ssh-empty">{hosts.length ? '没有匹配的连接' : '还没有保存的 SSH 连接'}</p>}
     </div> : <form className="ssh-host-fields" id="ssh-profile" onSubmit={save}>
       <label className="ssh-field">连接名称<input className="input" autoFocus maxLength={100} placeholder="例如：开发服务器（可选）" value={form.name} onChange={e=>update('name',e.target.value)}/></label>
+      <div className="ssh-classification">
+        <label className="ssh-field">项目（可选）<select aria-label="项目（可选）" className="select" value={form.projectId} onChange={e=>update('projectId',e.target.value)}>
+          <option value="">不关联项目</option>
+          {form.projectId && !projectNames.has(form.projectId) && <option value={form.projectId}>原关联项目</option>}
+          {projects.data?.map(project=><option key={project.id} value={project.id}>{project.name}{project.status==='archived'?'（已归档）':''}</option>)}
+        </select></label>
+        <label className="ssh-field">环境（可选）<input className="input" list="ssh-environments" maxLength={40} placeholder="例如 QA、生产" value={form.environment} onChange={e=>update('environment',e.target.value)}/></label>
+        <datalist id="ssh-environments">{[...new Set(['开发','QA','生产',...environments])].map(env=><option key={env} value={env}/>)}</datalist>
+      </div>
       <div className="ssh-address"><label className="ssh-field">主机地址或 SSH 别名<input className="input" required placeholder="dev.example.com" value={form.address} onChange={e=>update('address',e.target.value)}/></label>
         <label className="ssh-field">端口<input className="input" type="number" min="1" max="65535" placeholder="默认" value={form.port} onChange={e=>update('port',e.target.value)}/></label></div>
       <label className="ssh-field">账号<input className="input" autoComplete="off" required={form.method==='password'} value={form.user} placeholder="登录用户名" onChange={e=>update('user',e.target.value)}/></label>

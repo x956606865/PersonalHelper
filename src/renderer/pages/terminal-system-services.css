@@ -1,0 +1,19 @@
+.dialog.wide:has(.system-services) {max-width:740px}
+.system-services {display:grid;gap:12px;min-width:0;min-height:0;overflow:auto;font-size:13px}
+.system-services header {display:flex;align-items:center;gap:8px}
+.system-services header strong {overflow-wrap:anywhere}
+.system-services header button {margin-left:auto}
+.system-services p,.service-journal h3 {margin:0}
+.system-services [role=alert] {color:var(--destructive)}
+.system-service-list {list-style:none;margin:0;padding:3px;overflow:auto;max-height:44vh}
+.system-services:has(.service-journal) .system-service-list {max-height:24vh}
+.system-service-list button {display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;text-align:left;background:transparent;border:0;color:inherit;border-radius:6px;padding:7px 10px;cursor:pointer}
+.system-service-list button:hover {background:var(--secondary)}
+.system-service-list button[aria-pressed=true] {background:var(--muted)}
+.system-service-list strong,.system-service-list small {display:block;overflow-wrap:anywhere}
+.system-service-list small {color:var(--muted-foreground);margin-top:3px}
+.system-service-state {flex:none;font-size:12px}
+.system-service-state[data-failed=true] {color:var(--destructive)}
+.service-journal {display:grid;gap:8px;min-width:0}
+.service-journal h3 {font-size:13px;overflow-wrap:anywhere}
+.service-journal pre {margin:0;padding:12px;overflow:auto;max-height:27vh;user-select:text;background:var(--muted);border-radius:7px;font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}

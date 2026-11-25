@@ -1,6 +1,5 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import type {Project,ProjectPage} from '../../contracts/organization';
-import type {Result} from '../../contracts/result';
+import {listAllProjects} from '../lib/projects';
 import {defaultHttpProjectId} from '../../contracts/http-project';
 import type {Navigate} from '../app';
 import {LoadError,Skeleton} from '../components/ui';
@@ -12,18 +11,10 @@ import {HttpProjectContext} from './http-project-context';
 
 const preference='reipanel.http.project';
 
-async function listProjects():Promise<Result<Project[]>>{
+async function listProjects(){
   // Opening the original library registers its owner with the Projects module.
   await api.http!.listFolders();
-  let cursor:ProjectPage['nextCursor']=null;
-  const projects:Project[]=[];
-  do{
-    const result=await api.projects.list({status:'all',limit:200,cursor});
-    if(!result.ok)return result;
-    projects.push(...result.value.items);
-    cursor=result.value.nextCursor;
-  }while(cursor);
-  return {ok:true,value:projects};
+  return listAllProjects();
 }
 
 function ProjectWorkspace({id,visible,picker}:{id:string;visible:boolean;picker:ReactNode}){

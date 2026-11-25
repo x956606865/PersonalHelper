@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
+import {listSystemServices,readServiceJournal} from './terminal-system-services';
 import {requestFirewall} from './terminal-firewall';
 import type {FirewallRequest} from '../contracts/terminal-firewall';
 import {PaneNginx} from './terminal-nginx';
@@ -254,10 +255,15 @@ export class TerminalHost {
     const source=this.owned(owner,pane);
     return source.pm2 ??= new PanePm2(source.agentTarget);
   }
-  firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
+  private sshTarget(owner:number,pane:string) {
     const source=this.owned(owner,pane);
     if(!source.remote || source.containerShell)throw new Error('请选择已连接的 SSH 窗格。');
-    return requestFirewall(source.remote,request,password);
+    return source.remote;
+  }
+  systemServices(owner:number,pane:string) {return listSystemServices(this.sshTarget(owner,pane));}
+  serviceJournal(owner:number,pane:string,unit:string) {return readServiceJournal(this.sshTarget(owner,pane),unit);}
+  firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
+    return requestFirewall(this.sshTarget(owner,pane),request,password);
   }
   private nginxTarget(owner:number,pane:string) {
     const source=this.owned(owner,pane);

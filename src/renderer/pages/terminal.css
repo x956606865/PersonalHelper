@@ -581,3 +581,13 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .saved-action-fields textarea {min-height:56px}
 .terminal-icon.terminal-action-pin {display:inline-flex;align-items:center;gap:5px;width:auto;padding-inline:6px}
 .terminal-action-pin span {max-width:9em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.ssh-classification {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ssh-classification select,.ssh-list-tools .ssh-search {min-width:0}
+.ssh-env-filter {max-width:32%;min-width:0}
+.ssh-groups {overflow:auto;max-height:48vh}
+.ssh-groups .ssh-host-list {max-height:none;overflow:visible}
+.ssh-project-group summary,.ssh-group-label {font-weight:600;font-size:12px;padding:8px 5px}
+.ssh-project-group summary {cursor:pointer}
+.ssh-project-group summary small {font-weight:400;color:var(--muted-foreground);margin-left:4px}
+.ssh-tab-environment {background:var(--secondary);border-radius:4px;padding:1px 4px;overflow:hidden;text-overflow:ellipsis;max-width:9em}

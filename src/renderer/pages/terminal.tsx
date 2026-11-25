@@ -5,6 +5,7 @@ import { TerminalDocker } from './terminal-docker';
 import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPm2} from './terminal-pm2';
+import {TerminalSystemServices} from './terminal-system-services';
 import {TerminalFirewall} from './terminal-firewall';
 import {TerminalNginx} from './terminal-nginx';
 import {TerminalPerformance} from './terminal-performance';
@@ -137,6 +138,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
   const [pm2Open,setPm2Open]=useState(false);
+  const [servicesOpen,setServicesOpen]=useState(false);
   const [firewallOpen,setFirewallOpen]=useState(false);
   const [nginxPane,setNginxPane]=useState<{id:string;host:string}>();
   const [performanceOpen,setPerformanceOpen]=useState(false);
@@ -179,9 +181,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const container = focusedPane?.container;
   const backgroundPane = container && focusedPane.state === 'running' && focusedPane.remoteDirectory && !focusedPane.approvalTicket
     ? focusedPane.id : directorySource;
-  useEffect(()=>{if(!directorySource || !focusedPane?.ssh)setFirewallOpen(false);},[directorySource,focusedPane?.ssh]);
+  useEffect(()=>{if(!directorySource || !focusedPane?.ssh){setFirewallOpen(false);setServicesOpen(false);}},[directorySource,focusedPane?.ssh]);
   const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !servicesOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -466,6 +468,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
     {id:'pm2',name:'PM2 进程',icon:'activity',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
+    {id:'system-services',name:'系统服务',icon:'server',disabled:!directorySource || !focusedPane?.ssh,open:()=>setServicesOpen(true)},
     {id:'firewall',name:'防火墙',icon:'lock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setFirewallOpen(true)},
     {id:'nginx',name:'Nginx 管理',icon:'server',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
     {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
@@ -486,7 +489,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           const panes = placeLayout(tab.layout).panes.map(item => item.pane);
           const label = tab.customTitle ?? panes.find(p=>p.id===tab.focused)?.container?.name ?? '终端 ' + tab.number;
           const title = tabTitle(tab);
-          const container=panes.find(p=>p.id===tab.focused)?.container;
+          const currentPane=panes.find(p=>p.id===tab.focused);
+          const container=currentPane?.container;
+          const environment=currentPane?.ssh?.environment;
           return <div key={tab.id} className="terminal-tab-item" data-active={activeTab?.id === tab.id} data-drop={dropTarget===tab.id}
             onDragOver={event=>{if(drag && !drag.pane && drag.tab!==tab.id) allowDrop(event,tab.id);}}
             onDragLeave={event=>{if(!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(undefined);}}
@@ -508,7 +513,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
               onDragStart={event=>startDrag(event,tab.id)} onDragEnd={endDrag}
               aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)}
               onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} title={(container ? container.host+' · '+container.context+' · '+container.name : title) + '（双击改名）'}>
-              <Icon name={container?"box":"terminal"} size={14} /><span>{title}</span>
+              <Icon name={container?"box":"terminal"} size={14} /><span>{title}</span>{environment && <small className="ssh-tab-environment">{environment}</small>}
             </button>}
             <button type="button" className="terminal-icon terminal-tab-close" aria-label={'关闭' + label}
               title="关闭标签" disabled={closing || panes.some(p => p.state === 'starting')} onClick={() => requestClose({ label, panes })}>
@@ -570,6 +575,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         splitPane('row',actionSource,actionPane.id,{...newPane(),ssh:actionPane.ssh,
           container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:command});
       }}/>}
+    {servicesOpen && focusedPane?.ssh && directorySource && <TerminalSystemServices key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setServicesOpen(false)}/>}
     {firewallOpen && focusedPane?.ssh && directorySource && <TerminalFirewall key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setFirewallOpen(false)}/>}
     {nginxPane && <TerminalNginx key={nginxPane.id} pane={nginxPane.id} host={nginxPane.host} close={()=>setNginxPane(undefined)}/>}
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}

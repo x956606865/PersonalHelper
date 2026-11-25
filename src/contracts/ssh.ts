@@ -6,6 +6,8 @@ export const sshHostSchema = z.object({
   port:z.number().int().min(1).max(65535).optional(),
   config:filePath.optional(),
   name:z.string().trim().max(100).optional(),
+  projectId:z.uuid().optional(),
+  environment:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f\x7f]+$/).optional(),
   auth:z.discriminatedUnion('method', [
     z.object({method:z.literal('password'),credential:z.uuid()}),
     z.object({method:z.literal('key'),identity:filePath,certificate:filePath.optional()}),
