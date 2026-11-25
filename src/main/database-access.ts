@@ -106,7 +106,12 @@ export class DatabaseAccess {
             if(grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
             if(grant.extensions?.some(e=>e.status==='pending'))throw new Error('已有待审批的追加申请，请查看 access_status。');
             const tables=[...new Map(requested.map(t=>[tableKey(t),t])).values()];
-            if(tables.some(t=>grant.approved.some(a=>tableKey(a)===tableKey(t))))throw new Error('追加申请只需列出尚未获准的表。');
+            for(const table of tables){
+              const current=grant.approved.find(t=>tableKey(t)===tableKey(table));
+              if(!current)continue;
+              if(current.mode==='propose_update'||table.mode!=='propose_update')throw new Error('此表已拥有所申请的权限。');
+              if(!this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，当前读取权限仍然有效。');
+            }
             const extension:AccessExtension={id:randomUUID(),evidence:purpose,requested:tables,approved:[],created:Date.now(),status:'pending'};
             (grant.extensions??=[]).push(extension);this.store.save(grant);this.changed(ep.owner,extension.id);
             return {id:grant.id,extension,approved:grant.approved};
@@ -150,11 +155,17 @@ export class DatabaseAccess {
     if(op.action==='approveExtension'){
       this.validateApproval(ep,extension.requested,op.tables);
       const relations=(tables:AccessTable[])=>tables.map(t=>ep.tables.get(tableKey(t))!);
-      lease.provision=grantAccessTables(ep.target.config,grant.id,relations(op.tables),relations(grant.approved));
-      try{await lease.provision;}finally{lease.provision=undefined;}
+      const scopes=new Map(grant.approved.map(t=>[tableKey(t),t]));
+      const additions=op.tables.filter(t=>!scopes.has(tableKey(t)));
+      if(op.tables.some(t=>scopes.has(tableKey(t))&&t.mode!=='propose_update'))throw new Error('此表已有读取权限。');
+      if(additions.length){
+        lease.provision=grantAccessTables(ep.target.config,grant.id,relations(additions),relations(grant.approved));
+        try{await lease.provision;}finally{lease.provision=undefined;}
+      }
       if(ep!==this.current||grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
       grant.initialApproved??=[...grant.approved];
-      grant.approved.push(...op.tables);
+      for(const t of op.tables)scopes.set(tableKey(t),t);
+      grant.approved=[...scopes.values()];
       extension.approved=op.tables;extension.status='approved';
     }else extension.status='denied';
     extension.decided=Date.now();this.store.save(grant);this.changed();

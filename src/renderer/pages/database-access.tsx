@@ -7,20 +7,21 @@ import {Dialog,Notice} from '../components/ui';
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
 const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
-function ScopeApproval({requested,writable,busy,extension,approve,deny}:{requested:RequestedTable[];writable:Set<string>;busy:boolean;extension?:boolean;
+function ScopeApproval({requested,writable,busy,extension,existing=[],approve,deny}:{requested:RequestedTable[];writable:Set<string>;busy:boolean;extension?:boolean;existing?:ApprovedTable[];
   approve:(tables:ApprovedTable[],minutes:15|60)=>void;deny:()=>void}){
   const [selected,setSelected]=useState(()=>requested.map(tableKey));
   const [readOnly,setReadOnly]=useState<string[]>([]);
   const permission=(t:AccessGrant['requested'][number])=>t.mode==='propose_update' && writable.has(tableKey(t)) && !readOnly.includes(tableKey(t))?'propose_update':'read';
-  const approved=requested.filter(t=>selected.includes(tableKey(t))).map(t=>({schema:t.schema,name:t.name,...(permission(t)==='propose_update'?{mode:'propose_update' as const}:{})}));
+  const upgrades=new Set(existing.map(tableKey));
+  const approved=requested.filter(t=>selected.includes(tableKey(t))&&(!upgrades.has(tableKey(t))||writable.has(tableKey(t)))).map(t=>({schema:t.schema,name:t.name,...(permission(t)==='propose_update'?{mode:'propose_update' as const}:{})}));
   const [minutes,setMinutes]=useState<15|60>(15);
   return <>
       <fieldset className="db-task-scope"><legend>{extension?'本次追加范围':'本次任务权限'}</legend>{requested.map(t=>{
-        const key=tableKey(t),name=t.schema+'.'+t.name;
+        const key=tableKey(t),name=t.schema+'.'+t.name,upgrade=upgrades.has(key),blocked=upgrade&&!writable.has(key);
         return <div className="db-task-table" key={key}><label>
-          <input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(e.target.checked?[...selected,key]:selected.filter(k=>k!==key))}/>
+          <input type="checkbox" disabled={blocked} checked={!blocked&&selected.includes(key)} onChange={e=>setSelected(e.target.checked?[...selected,key]:selected.filter(k=>k!==key))}/>
           <code>{name}</code></label>
-          {t.mode==='propose_update'&&writable.has(key)?<select className="input" aria-label={name+' 的任务权限'} disabled={!selected.includes(key)} value={permission(t)}
+          {upgrade?<small>{blocked?'表禁止写入':'仅读取 → 可提议更新（逐条审批）'}</small>:t.mode==='propose_update'&&writable.has(key)?<select className="input" aria-label={name+' 的任务权限'} disabled={!selected.includes(key)} value={permission(t)}
             onChange={e=>setReadOnly(e.target.value==='read'?[...readOnly,key]:readOnly.filter(k=>k!==key))}>
             <option value="read">仅读取</option><option value="propose_update">读取、提议更新</option></select>:<small>{t.mode==='propose_update'?'仅读取 · 表禁止写入':'仅读取'}</small>}
           {t.reason&&<small className="db-task-reason">{t.reason}</small>}
@@ -29,7 +30,7 @@ function ScopeApproval({requested,writable,busy,extension,approve,deny}:{request
       <div className="db-access-actions">{!extension&&<select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>}
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={deny}>{extension?'拒绝追加':'拒绝'}</button>
-        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>approve(approved,minutes)}>{extension?'批准追加权限':'批准任务权限'}</button></div>
+        <button className="btn btn-primary btn-sm" disabled={busy||!approved.length} onClick={()=>approve(approved,minutes)}>{extension?'批准追加权限':'批准任务权限'}</button></div>
   </>;
 }
 const scopeText=(tables:ApprovedTable[])=>tables.map(t=>t.schema+'.'+t.name+'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+'）').join('、');
@@ -129,7 +130,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
             <header><strong>追加表权限</strong><span className="db-access-status">待审批</span></header>
             <small>{g.connection} · {g.database} · {g.destination}</small><div>{g.purpose}</div>
             <small>已授权 · {scopeText(g.approved)}</small><div>{e.evidence}</div>
-            <ScopeApproval extension requested={e.requested} writable={writable} busy={busy}
+            <ScopeApproval extension existing={g.approved} requested={e.requested} writable={writable} busy={busy}
               deny={()=>void act({action:'denyExtension',id:g.id,extension:e.id})}
               approve={tables=>void act({action:'approveExtension',id:g.id,extension:e.id,tables})}/>
           </article>))}
