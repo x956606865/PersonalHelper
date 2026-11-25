@@ -157,11 +157,11 @@
 }
 .command-frame {
   position: absolute; left: -8px; right: 14px; border-top: 1px solid var(--hairline);
-  box-sizing: border-box; border-left: 2px solid transparent;
+  box-sizing: border-box;
 }
 .command-frame[data-hover] { background: color-mix(in srgb, var(--foreground) 3%, transparent); }
 .command-frame[data-selected] {
-  border-left-color: var(--primary); background: color-mix(in srgb, var(--primary) 5%, transparent);
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 22%, transparent);
 }
 .command-head { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding-right: 4px; }

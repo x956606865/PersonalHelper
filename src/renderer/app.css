@@ -292,8 +292,7 @@ select.compact-select:not(:where([multiple], [size]:not([size="1"]))) { --arrow-
 .tl-item { display: flex; gap: 12px; padding: 8px 0; }
 .tl-item.past { opacity: .55; }
 .tl-time { width: 44px; flex: 0 0 44px; font-size: 12px; line-height: 20px; color: var(--muted-foreground); }
-.tl-body { flex: 1 1 auto; min-width: 0; border-left: 2px solid var(--foreground); padding-left: 10px; text-align: left; }
-.tl-item.past .tl-body { border-left-color: var(--border); }
+.tl-body { flex: 1 1 auto; min-width: 0; padding-left: 12px; text-align: left; }
 .tl-now { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .tl-now .tl-time { color: var(--primary); font-weight: 500; line-height: 16px; }
 .tl-now .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
@@ -539,10 +538,9 @@ select.compact-select:not(:where([multiple], [size]:not([size="1"]))) { --arrow-
 /* Off-screen rows skip layout and paint, so thousands of lines stay cheap while output streams in. */
 .log-line { white-space: pre-wrap; word-break: break-all; content-visibility: auto; contain-intrinsic-size: auto 20px; }
 .log-line.stderr { color: var(--destructive); }
-.log-line.level-warn, .log-line.level-error { margin-left: -8px; padding-left: 6px; border-left: 2px solid var(--warning); }
-.log-line.level-error { border-left-color: var(--destructive); }
+.log-line.level-warn { background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.log-line.level-error { background: color-mix(in srgb, var(--destructive) 10%, transparent); }
 .log-line.json { padding-left: 16px; text-indent: -16px; }
-.log-line.level-warn.json, .log-line.level-error.json { padding-left: 22px; }
 .log-fold { width: 16px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted-foreground); text-indent: 0;
   display: inline-flex; align-items: center; justify-content: center; vertical-align: top; cursor: pointer; }
 .log-fold:hover { color: var(--foreground); }
