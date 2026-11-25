@@ -11,7 +11,7 @@ export interface AccessTools {
   catalog():unknown;
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
-  request(purpose:string,tables:RequestedTable[]):unknown;
+  request(purpose:string,tables:RequestedTable[],id?:string):unknown;
   status(id:string):unknown;
   read(id:string,table:AccessTable,limit:number,filter?:{column:string;value:string}):Promise<unknown>;
 }
@@ -30,12 +30,12 @@ export async function listenDatabaseMcp(tools:AccessTools){
       server.registerTool('list_tables',{description:'Discover the connection, database and table names. Use this catalog to identify the business record and its directly related transactions for the current question.'},()=>content(tools.catalog()));
       server.registerTool('request_access',{description:[
         'Plan the first request around a specific query that can answer the question. For a stuck lifecycle state, the current record shows the symptom; its immediate upstream business event supplies the cause. When the catalog contains tables for both, request both in the first call so their records can be correlated under the same grant.',
-        'Investigate using approved rows first. Defer supporting diagnostics or other possible causes until evidence points there. A plausible hypothesis alone does not justify including a table.',
-        'Once the approved records explain the requested state, report the finding. For missing evidence, identify the unanswered question and explain what a specific additional table can establish before requesting it.',
+        'For a business-record diagnosis, keep secondary diagnostic sources (logs, traces, health checks) out of the first request. Read the primary records first, even when the user wants a detailed error. If a record points to an event but lacks the needed detail, request that diagnostic source as an extension using its observed identifier.',
+        'Once the approved records explain the requested state, report the finding. For a missing fact in an active task, use request_access again with the SAME id and only the new tables. In purpose cite the evidence you observed (including any record or event ID) and the specific missing fact. A denied extension leaves original access active; report the uncertainty and wait for the user before asking again.',
         'Give a concrete reason for each table. Use read for diagnosis (default); request propose_update only for a table the user asked to change. Check access_status for the approved scope and keep the request ID private.',
       ].join(' '),
-        inputSchema:{purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables})=>content(tools.request(purpose,tables)));
-      server.registerTool('access_status',{description:'Check a previous request and its approved table subset.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
+        inputSchema:{id:z.uuid().optional().describe('Existing active task ID for additional tables. Omit only for a new task.'),purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables,id})=>content(tools.request(purpose,tables,id)));
+      server.registerTool('access_status',{description:'Check the task, its currently approved tables and extension decisions. After requesting extra tables inspect extensions, even if the task itself is active.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
       server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
         inputSchema:{id:z.uuid(),table:accessTable}},async({id,table})=>content(await tools.describe(id,table)));
       server.registerTool('query_sql',{description:'Run one read-only SELECT on approved tables. Inspect columns with describe_table first. Supports JOIN, WHERE, GROUP BY, COUNT/SUM/AVG/MIN/MAX, HAVING, ORDER BY, LIMIT and time intervals. Bind filter values using $1, $2 and params. Aggregates run over all matching rows; limit caps only the returned preview.',

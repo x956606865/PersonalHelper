@@ -16,13 +16,18 @@ async function manage(config:ClientConfig,operation:(client:Client)=>Promise<voi
     await operation(client);await client.query('COMMIT');
   }finally{await client.end().catch(()=>{});}
 }
-export async function createAccessRole(config:ClientConfig,id:string,tables:Relation[]){
+export async function grantAccessTables(config:ClientConfig,id:string,tables:Relation[],existing?:Relation[]){
   const name=roleName(id),role=ident(name);
   await manage(config,async client=>{
     const version=Number((await client.query('SHOW server_version_num')).rows[0].server_version_num);
-    await client.query('CREATE ROLE '+role+' NOLOGIN NOINHERIT');
-    await client.query('COMMENT ON ROLE '+role+' IS '+escapeLiteral('reiPanel MCP '+id));
-    await client.query('GRANT '+role+' TO CURRENT_USER'+(version>=160000?' WITH SET TRUE, INHERIT FALSE':''));
+    if(existing){
+      const {rows}=await client.query("SELECT shobj_description(oid,'pg_authid') AS marker FROM pg_roles WHERE rolname=$1",[name]);
+      if(rows[0]?.marker!=='reiPanel MCP '+id)throw new Error('原任务角色已失效。');
+    }else{
+      await client.query('CREATE ROLE '+role+' NOLOGIN NOINHERIT');
+      await client.query('COMMENT ON ROLE '+role+' IS '+escapeLiteral('reiPanel MCP '+id));
+      await client.query('GRANT '+role+' TO CURRENT_USER'+(version>=160000?' WITH SET TRUE, INHERIT FALSE':''));
+    }
     for(const schema of new Set(tables.map(t=>t.schema))){
       const {rows}=await client.query("SELECT has_schema_privilege($1,$2,'USAGE') AS ok",[name,schema]);
       if(!rows[0].ok)await client.query('GRANT USAGE ON SCHEMA '+ident(schema)+' TO '+role);
@@ -36,7 +41,7 @@ export async function createAccessRole(config:ClientConfig,id:string,tables:Rela
     // GRANT can succeed with a warning and no privileges. PUBLIC privileges
     // also apply to new roles, including grants on individual columns.
     await client.query('SET LOCAL ROLE '+role);
-    const oids=tables.map(t=>t.oid);
+    const oids=[...(existing??[]),...tables].map(t=>t.oid);
     const {rows}=await client.query(`SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE c.relkind IN ('r','p','f','v','m') AND n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND (
         (c.oid=ANY($1::oid[]) AND NOT (has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT')))

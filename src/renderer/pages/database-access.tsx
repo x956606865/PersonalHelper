@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessAction,type AccessAudit,type AccessGrant,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {tableKey,type AccessAction,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {api} from '../lib/bridge';
 import {Dialog,Notice} from '../components/ui';
@@ -7,19 +7,15 @@ import {Dialog,Notice} from '../components/ui';
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
 const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
-function GrantCard({grant,writable,busy,act,history}:{grant:AccessGrant;writable:Set<string>;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
-  const roleState=grant.roleState==='removed'?'已清理':grant.roleState==='cleanupPending'?'待清理':'生效中';
-  const [selected,setSelected]=useState(()=>grant.requested.map(tableKey));
+function ScopeApproval({requested,writable,busy,extension,approve,deny}:{requested:RequestedTable[];writable:Set<string>;busy:boolean;extension?:boolean;
+  approve:(tables:ApprovedTable[],minutes:15|60)=>void;deny:()=>void}){
+  const [selected,setSelected]=useState(()=>requested.map(tableKey));
   const [readOnly,setReadOnly]=useState<string[]>([]);
   const permission=(t:AccessGrant['requested'][number])=>t.mode==='propose_update' && writable.has(tableKey(t)) && !readOnly.includes(tableKey(t))?'propose_update':'read';
-  const hasTaskScopes=grant.requested.some(t=>t.mode!==undefined);
-  const approved=grant.requested.filter(t=>selected.includes(tableKey(t))).map(t=>({schema:t.schema,name:t.name,...(permission(t)==='propose_update'?{mode:'propose_update' as const}:{})}));
+  const approved=requested.filter(t=>selected.includes(tableKey(t))).map(t=>({schema:t.schema,name:t.name,...(permission(t)==='propose_update'?{mode:'propose_update' as const}:{})}));
   const [minutes,setMinutes]=useState<15|60>(15);
-  return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
-    <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
-    <small>{grant.connection} · {grant.database} · {grant.destination}</small>
-    {grant.status==='pending'?<>
-      <fieldset className="db-task-scope"><legend>本次任务权限</legend>{grant.requested.map(t=>{
+  return <>
+      <fieldset className="db-task-scope"><legend>{extension?'本次追加范围':'本次任务权限'}</legend>{requested.map(t=>{
         const key=tableKey(t),name=t.schema+'.'+t.name;
         return <div className="db-task-table" key={key}><label>
           <input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(e.target.checked?[...selected,key]:selected.filter(k=>k!==key))}/>
@@ -30,10 +26,23 @@ function GrantCard({grant,writable,busy,act,history}:{grant:AccessGrant;writable
           {t.reason&&<small className="db-task-reason">{t.reason}</small>}
         </div>;
       })}</fieldset>
-      <div className="db-access-actions"><select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
-        <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
-        <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'deny',id:grant.id})}>拒绝</button>
-        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>act({action:'approve',id:grant.id,minutes,tables:approved})}>批准任务权限</button></div>
+      <div className="db-access-actions">{!extension&&<select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
+        <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>}
+        <button className="btn btn-secondary btn-sm" disabled={busy} onClick={deny}>{extension?'拒绝追加':'拒绝'}</button>
+        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>approve(approved,minutes)}>{extension?'批准追加权限':'批准任务权限'}</button></div>
+  </>;
+}
+const scopeText=(tables:ApprovedTable[])=>tables.map(t=>t.schema+'.'+t.name+'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+'）').join('、');
+const extensionLabels:Record<AccessExtension['status'],string>={approved:'已批准',denied:'已拒绝',closed:'已失效',pending:'待确认'};
+function GrantCard({grant,writable,busy,act,history}:{grant:AccessGrant;writable:Set<string>;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
+  const roleState=grant.roleState==='removed'?'已清理':grant.roleState==='cleanupPending'?'待清理':'生效中';
+  const hasTaskScopes=grant.requested.some(t=>t.mode!==undefined);
+  return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
+    <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
+    <small>{grant.connection} · {grant.database} · {grant.destination}</small>
+    {grant.status==='pending'?<>
+      <ScopeApproval requested={grant.requested} writable={writable} busy={busy} deny={()=>act({action:'deny',id:grant.id})}
+        approve={(tables,minutes)=>act({action:'approve',id:grant.id,tables,minutes})}/>
     </>:<>
       <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+'）':'')).join('、')}</small>
       {grant.role && <small>PostgreSQL 角色 · {roleState} <code>{grant.role}</code></small>}
@@ -99,6 +108,13 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
         <strong>{history.grant.purpose}</strong><small>{history.grant.connection} · {history.grant.database} · {label[history.grant.status]} · {date(history.grant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
       {history?<>
+        {!!history.grant.extensions?.length&&<article className="db-access-card">
+          <header><strong>任务授权记录</strong></header>
+          <div>首次授权 · {date(history.grant.decided??history.grant.created)}</div><small>{scopeText(history.grant.initialApproved??history.grant.approved)}</small>
+          {history.grant.extensions.map(e=><section key={e.id} className="db-extension-history">
+            <strong>追加权限 · {extensionLabels[e.status]}</strong><small>{date(e.decided??e.created)}</small>
+            <div>{e.evidence}</div><small>申请 · {scopeText(e.requested)}</small>{e.approved.length>0&&<small>获准 · {scopeText(e.approved)}</small>}
+          </section>)}</article>}
         {!history.entries.length&&<p>此授权尚无查询记录。</p>}{history.entries.map(e=><article key={e.id} className="db-access-card">
           <header><strong>{e.decision??(e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
           {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
@@ -108,6 +124,15 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
           {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>)}</>:<>
+        {state?.grants.flatMap(g=>(g.extensions??[]).filter(e=>e.status==='pending'&&g.status==='active').map(e=>
+          <article key={e.id} id={'db-approval-'+e.id} tabIndex={-1} className="db-access-card">
+            <header><strong>追加表权限</strong><span className="db-access-status">待审批</span></header>
+            <small>{g.connection} · {g.database} · {g.destination}</small><div>{g.purpose}</div>
+            <small>已授权 · {scopeText(g.approved)}</small><div>{e.evidence}</div>
+            <ScopeApproval extension requested={e.requested} writable={writable} busy={busy}
+              deny={()=>void act({action:'denyExtension',id:g.id,extension:e.id})}
+              approve={tables=>void act({action:'approveExtension',id:g.id,extension:e.id,tables})}/>
+          </article>))}
         {state?.updates.map(u=><UpdateCard key={u.id} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
         <div className="db-access-card"><header><strong>本地 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
           {state?.endpoint?<><small>{state.connection} · {state.database}</small><code>{state.endpoint}</code>

@@ -8,7 +8,13 @@ export const requestedTable=tablePermission.extend({reason:z.string().trim().min
 export type RequestedTable=z.infer<typeof requestedTable>;
 export const tableKey=(t:AccessTable)=>JSON.stringify([t.schema,t.name]);
 export type AccessStatus='pending'|'active'|'denied'|'revoked'|'expired';
+export type ApprovedTable=z.infer<typeof tablePermission>;
+export interface AccessExtension {
+  id:string;evidence:string;requested:RequestedTable[];approved:ApprovedTable[];created:number;decided?:number;
+  status:'pending'|'approved'|'denied'|'closed';
+}
 export interface AccessGrant {
+  extensions?:AccessExtension[];initialApproved?:ApprovedTable[];
   id:string;purpose:string;connection:string;profileId:string;destination:string;database:string;requested:RequestedTable[];approved:z.infer<typeof tablePermission>[];
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
@@ -27,6 +33,8 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
   z.object({action:z.enum(['approveUpdate','denyUpdate']),id:z.uuid(),revision:z.number().int().positive()}),
   z.object({action:z.literal('start'),profile:z.uuid()}),
+  z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
+  z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
   z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.enum(['deny','revoke','history','cleanup']),id:z.uuid()}),
   z.object({action:z.literal('result'),id:z.number().int().positive()}),

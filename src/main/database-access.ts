@@ -1,9 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig} from 'pg';
-import {tableKey,type AccessAction,type AccessGrant,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessAction,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {listenDatabaseMcp} from './database-access-mcp';
-import {createAccessRole,removeAccessRole,roleName,roleApplication} from './database-access-role';
+import {grantAccessTables,removeAccessRole,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {foreignKeyColumns} from './database-schema';
 import {inspectUpdate,updateStatement,qualifiedTable} from './database-access-update';
@@ -39,7 +39,9 @@ export class DatabaseAccess {
     const grants=[...ep.leases.values()].filter(l=>l.grant.status==='pending' && !l.provision)
       .map(l=>({...target,id:l.grant.id,revision:0,title:'数据库任务授权待审批'}));
     const updates=[...ep.updates.values()].filter(u=>u.status==='pending').map(u=>({...target,id:u.id,revision:u.revision,title:'数据库更新待审批'}));
-    return [...grants,...updates];
+    const extensions=[...ep.leases.values()].flatMap(l=>(l.grant.extensions??[]).filter(e=>e.status==='pending')
+      .map(e=>({...target,id:e.id,revision:0,title:'数据库追加权限待审批'})));
+    return [...grants,...extensions,...updates];
   }
   release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
   shutdown(){return this.stop();}
@@ -61,6 +63,7 @@ export class DatabaseAccess {
     if(lease.ending)return lease.ending;
     clearTimeout(lease.timer);
     lease.grant.status=status;lease.grant.ended=Date.now();
+    for(const e of lease.grant.extensions??[])if(e.status==='pending'){e.status='closed';e.decided=lease.grant.ended;}
     if(lease.grant.role)lease.grant.roleState='cleanupPending';
     this.store.save(lease.grant);
     for(const u of ep.updates.values())if(u.grantId===lease.grant.id && u.status==='pending')this.closeUpdate(u,'授权已结束');
@@ -95,9 +98,19 @@ export class DatabaseAccess {
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
       ep.listener=await listenDatabaseMcp({
         catalog:()=>{check();return {connection:target.connection,database:target.database,tables:tables.rows.map(({schema,name})=>({schema,name}))};},
-        request:(purpose,requested)=>{
+        request:(purpose,requested,id)=>{
           check();
           if(requested.some(t=>!ep.tables.has(tableKey(t))))throw new Error('所申请的表不在此连接目录中。');
+          if(id){
+            const {grant}=lookup(id);
+            if(grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
+            if(grant.extensions?.some(e=>e.status==='pending'))throw new Error('已有待审批的追加申请，请查看 access_status。');
+            const tables=[...new Map(requested.map(t=>[tableKey(t),t])).values()];
+            if(tables.some(t=>grant.approved.some(a=>tableKey(a)===tableKey(t))))throw new Error('追加申请只需列出尚未获准的表。');
+            const extension:AccessExtension={id:randomUUID(),evidence:purpose,requested:tables,approved:[],created:Date.now(),status:'pending'};
+            (grant.extensions??=[]).push(extension);this.store.save(grant);this.changed(ep.owner,extension.id);
+            return {id:grant.id,extension,approved:grant.approved};
+          }
           const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
@@ -117,6 +130,34 @@ export class DatabaseAccess {
       });
       check();this.changed();
     }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
+  }
+  private validateApproval(ep:Endpoint|undefined,requested:RequestedTable[],approved:ApprovedTable[]){
+    const allowed=new Map(requested.map(t=>[tableKey(t),t]));
+    for(const table of approved){
+      const wanted=allowed.get(tableKey(table));
+      if(!wanted)throw new Error('只能批准申请中的表。');
+      if(table.mode==='propose_update'){
+        if(wanted.mode!==table.mode)throw new Error('不能扩大任务申请的操作权限。');
+        if(!ep?.target || !this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，只能批准读取。');
+      }
+    }
+  }
+  private async decideExtension(ep:Endpoint|undefined,op:Extract<AccessAction,{action:'approveExtension'|'denyExtension'}>){
+    const lease=ep?.leases.get(op.id),grant=lease?.grant;
+    const extension=grant?.extensions?.find(e=>e.id===op.extension);
+    if(!ep?.target||!lease||!grant||grant.status!=='active'||Date.now()>=(grant.expires??0)||extension?.status!=='pending'||lease.provision)
+      throw new Error('追加申请已失效或正在处理。');
+    if(op.action==='approveExtension'){
+      this.validateApproval(ep,extension.requested,op.tables);
+      const relations=(tables:AccessTable[])=>tables.map(t=>ep.tables.get(tableKey(t))!);
+      lease.provision=grantAccessTables(ep.target.config,grant.id,relations(op.tables),relations(grant.approved));
+      try{await lease.provision;}finally{lease.provision=undefined;}
+      if(ep!==this.current||grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
+      grant.initialApproved??=[...grant.approved];
+      grant.approved.push(...op.tables);
+      extension.approved=op.tables;extension.status='approved';
+    }else extension.status='denied';
+    extension.decided=Date.now();this.store.save(grant);this.changed();
   }
   private policyTarget(ep:Endpoint){return JSON.stringify([ep.target!.profileId,ep.target!.identity,ep.target!.database]);}
   private relation(ep:Endpoint,table:AccessTable){return JSON.stringify([table.schema,table.name,ep.tables.get(tableKey(table))?.oid]);}
@@ -262,6 +303,7 @@ export class DatabaseAccess {
       const u=ep.updates.get(op.id)!;
       if(u.status!=='pending')updateNotice={message:u.status==='committed'?'已提交 1 行更新':u.message!,failed:u.status==='closed' && op.action==='approveUpdate'};
     }
+    if(op.action==='approveExtension'||op.action==='denyExtension')await this.decideExtension(ep,op);
     if(op.action==='copyConfig'){
       if(!ep?.listener)throw new Error('MCP 未启用。');
       clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));
@@ -276,22 +318,14 @@ export class DatabaseAccess {
       const lease=ep?.leases.get(op.id);
       if(!lease || lease.grant.status!==(op.action==='revoke'?'active':'pending'))throw new Error('此申请已失效或已处理。');
       if(op.action==='approve'){
-        const requested=new Map(lease.grant.requested.map(t=>[tableKey(t),t]));
-        for(const table of op.tables){
-          const wanted=requested.get(tableKey(table));
-          if(!wanted)throw new Error('只能批准申请中的表。');
-          if(table.mode==='propose_update'){
-            if(wanted.mode!==table.mode)throw new Error('不能扩大任务申请的操作权限。');
-            if(!ep?.target || !this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，只能批准读取。');
-          }
-        }
+        this.validateApproval(ep,lease.grant.requested,op.tables);
         const decided=Date.now(),expires=decided+op.minutes*60000;
         if(!ep?.target || lease.provision)throw new Error('此申请正在处理。');
         const grant=lease.grant,target=ep.target;
         const tables=op.tables.map(t=>ep.tables.get(tableKey(t))!);
         grant.role=roleName(grant.id);grant.roleTarget=target.identity;grant.roleState='cleanupPending';
         this.store.save(grant);
-        lease.provision=createAccessRole(target.config,grant.id,tables);
+        lease.provision=grantAccessTables(target.config,grant.id,tables);
         try{await lease.provision;}
         catch(e){
           if(grant.status==='pending')await this.clean(target,grant);
