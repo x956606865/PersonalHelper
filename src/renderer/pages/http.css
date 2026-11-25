@@ -13,9 +13,9 @@
 .http-history-result b[data-canceled=true] {color:var(--muted-foreground)}
 .http-card fieldset {border:0;padding:0;margin:0;min-width:0}
 .http-address,.http-pairs>div {display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:8px}
-.http-tabs {display:flex;gap:16px;margin:16px 0 12px;border-bottom:1px solid var(--border)}
-.http-tabs button {border:0;border-bottom:2px solid transparent;padding:7px 0;color:var(--muted-foreground);background:transparent;font:inherit;font-size:13px;cursor:pointer}
-.http-tabs button[aria-pressed=true] {border-color:var(--primary);color:var(--foreground);font-weight:600}
+.http-tabs {display:flex;align-items:center;gap:4px;margin:16px 0 12px;flex-wrap:wrap}
+.http-tabs button {border:0;border-radius:6px;padding:7px 9px;color:var(--muted-foreground);background:transparent;font:inherit;font-size:13px;cursor:pointer}
+.http-tabs button[aria-pressed=true] {background:var(--muted);color:var(--foreground);font-weight:600}
 .http-tabs button:disabled {opacity:.45;cursor:default}
 .http-code,.http-response pre {font:13px/1.6 var(--font-mono);width:100%}
 textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
@@ -101,8 +101,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-json-ellipsis {color:var(--muted-foreground)}
 .http-tabbar {display:flex;align-items:center;gap:5px;min-width:0;border-bottom:1px solid var(--border)}
 .http-request-tabs {display:flex;min-width:0;overflow-x:auto;scrollbar-width:thin}
-.http-request-tab {display:flex;align-items:center;gap:2px;flex:none;padding:2px 4px 2px 2px;border-bottom:2px solid transparent;color:var(--muted-foreground)}
-.http-request-tab[data-active=true] {border-color:var(--primary);color:var(--foreground)}
+.http-request-tab {display:flex;align-items:center;gap:2px;flex:none;padding:2px 4px 2px 2px;color:var(--muted-foreground)}
 .http-request-tab button {border:0;border-radius:5px;background:transparent;color:inherit;cursor:pointer}
 .http-request-tab button:hover {background:var(--accent)}
 .http-request-tab [role=tab] {display:flex;align-items:center;gap:6px;padding:6px 5px;font:inherit;font-size:13px}
@@ -417,7 +416,17 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-library[hidden] {display:none}
 /* Keep the library's dialog above controls in the adjacent request editor. */
 .http-library:has(.dialog-backdrop) {z-index:50}
-.http-library {background:var(--http-surface);padding:14px;position:sticky;top:0;max-height:calc(100vh - 120px);overflow:auto;scrollbar-width:thin}
+.http-library {background:var(--http-surface);padding:14px;position:sticky;top:0;max-height:calc(100vh - 120px);display:flex;flex-direction:column}
+.http-library-scroll {min-height:0;overflow:auto;scrollbar-width:thin;padding:4px;margin:-4px}
+.http-library-row .http-item.http-example-hit {align-items:flex-start;gap:8px}
+.http-page .http-library-scroll .http-item:focus-visible {outline:none;background:var(--accent);color:var(--accent-foreground);font-weight:600}
+.http-page .http-library-scroll .http-item:focus-visible small {font-weight:400}
+@media (forced-colors:active){
+  .http-page .http-library-scroll .http-item:focus-visible {background:Highlight;color:HighlightText;forced-color-adjust:none}
+  .http-page .http-library-scroll .http-item:focus-visible :is(svg,small) {color:inherit}
+}
+.http-example-hit>svg {flex:none;margin-top:2px;color:var(--muted-foreground)}
+.http-example-hit .http-library-title {white-space:normal;overflow-wrap:anywhere}
 .http-library-search {background:var(--card);padding:8px 10px}
 .http-project-picker select {background-color:var(--card)}
 .http-library-row .http-item {align-items:center;min-height:34px;padding-inline:6px}
@@ -433,7 +442,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-tabbar {border-bottom:0;background:var(--http-surface);padding:4px;border:1px solid var(--border);border-radius:10px}
 .http-request-tabs {gap:3px}
 .http-request-tab {border:1px solid transparent;border-radius:6px;padding:1px 3px}
-.http-request-tab[data-active=true] {background:var(--card);border-color:var(--border);box-shadow:0 1px 2px #0001}
+.http-request-tab[data-active=true] {color:var(--foreground);background:var(--card);border-color:var(--border);box-shadow:0 1px 2px #0001}
 .http-request-tab [role=tab] {min-height:30px;padding-inline:8px}
 .http-close-tab {opacity:.55}
 .http-request-tab:hover .http-close-tab,.http-request-tab:focus-within .http-close-tab {opacity:1}

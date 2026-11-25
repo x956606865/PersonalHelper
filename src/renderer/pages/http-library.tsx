@@ -4,7 +4,7 @@ import {inheritedBaseUrl,variableKey} from '../../contracts/http-environment';
 import {useLibraryDrag} from './http-library-drag';
 import {InheritedQueryEditor} from './http-inherited-query';
 import {inheritedQuery,queryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
-import {useMemo,useRef,useState,type ReactNode} from 'react';
+import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {folderHeaderList,insideFolder,type ProjectPolicy,type HttpFolder,type SavedRequest,type RequestExample} from '../../contracts/http-client';
 import {httpAuth,folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
 import {InheritedHeaders} from './http-inherited-headers';
@@ -130,7 +130,26 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     return result;
   },[entries]);
   const needle=query.trim().toLocaleLowerCase();
-  const matches=needle?entries.filter(e=>e.name.toLocaleLowerCase().includes(needle)||e.request.url.toLocaleLowerCase().includes(needle)):[];
+  const searching=!!needle;
+  const listRef=useRef<HTMLDivElement>(null);
+  const beforeSearch=useRef({scrollTop:0,activeId});
+  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
+  const requestMatches=useMemo(()=>needle?entries.filter(entry=>entry.name.toLocaleLowerCase().includes(needle) || entry.request.url.toLocaleLowerCase().includes(needle)):[],[entries,needle]);
+  const [searchExpansion,setSearchExpansion]=useState<Record<string,boolean>>({});
+  const exampleMatches=useMemo(()=>needle && !selection?entries.flatMap(entry=>entry.kind==='websocket'?[]:
+    (entry.examples??[]).filter(example=>example.name.toLocaleLowerCase().includes(needle)).map(example=>({entry,example}))):[],[entries,needle,selection]);
+  function changeSearch(value:string){
+    if(!searching && value.trim())beforeSearch.current={scrollTop:listRef.current?.scrollTop??0,activeId};
+    if(searching && !value.trim() && activeId!==beforeSearch.current.activeId){
+      // Preserve the tree's implicit expansion of the previously active request.
+      const previousId=beforeSearch.current.activeId;
+      setExpansion(old=>({[previousId]:true,[activeId]:false,...old}));
+    }
+    setSearchExpansion({});setQuery(value);
+  }
+  useLayoutEffect(()=>{
+    if(listRef.current)listRef.current.scrollTop=searching?0:beforeSearch.current.scrollTop;
+  },[searching]);
   function reveal(parent:string|null){
     setCollapsed(existing=>{
       const next=new Set(existing);
@@ -242,10 +261,12 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }
-  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
+  const parentsWithExampleHits=new Set(exampleMatches.map(hit=>hit.entry.id));
   function requestRow(entry:SavedRequest){
     const examples=entry.kind==='websocket'?undefined:entry.examples;
-    const expanded=expansion[entry.id]??(activeId===entry.id);
+    const showChildren=!!examples?.length && !(searching && parentsWithExampleHits.has(entry.id));
+    const expanded=(searching?searchExpansion:expansion)[entry.id]??(activeId===entry.id);
+    const toggleExpansion=searching?setSearchExpansion:setExpansion;
     const selectedParent=activeId===entry.id && !exampleId;
     const path=paths.get(entry.folderId??'')??'根目录';
     const content=<><span className="http-method" data-method={methodLabel(entry)}>{methodLabel(entry)}</span>
@@ -255,8 +276,8 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
         checked={selection.has(entry.id)} onChange={()=>toggle(entry.id)}/>{content}</label>
     </li>;
     const row=<>
-      {!!examples?.length && <button type="button" className="http-example-toggle" aria-label={(expanded?'收起':'展开')+'示例 · '+entry.name}
-        aria-expanded={expanded} onClick={()=>setExpansion(old=>({...old,[entry.id]:!expanded}))}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>}
+      {showChildren && <button type="button" className="http-example-toggle" aria-label={(expanded?'收起':'展开')+'示例 · '+entry.name}
+        aria-expanded={expanded} onClick={()=>toggleExpansion(old=>({...old,[entry.id]:!expanded}))}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>}
       <button className="http-item" {...drag.draggable(entry)} aria-pressed={selectedParent} title={entry.name} onClick={()=>open(entry)}>
         {content}{!!examples?.length && <small aria-hidden="true" className="http-example-count">({examples.length})</small>}</button>
       <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
@@ -269,7 +290,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
           onClick={()=>beginDelete({entries:[entry],folderIds:[],single:true})}><Icon name="trash" size={14}/>删除</button>
       </LibraryMenu></>;
     const rowProps={'data-current-request':activeId===entry.id || undefined,className:'http-library-row',...drag.dropTarget(entry),'data-selected':selectedParent};
-    if(!examples?.length)return <li key={entry.id} {...rowProps}>{row}</li>;
+    if(!showChildren)return <li key={entry.id} {...rowProps}>{row}</li>;
     return <li key={entry.id}><div {...rowProps}>{row}</div>
       {expanded && <ul className="http-library-list http-example-list" aria-label={entry.name+'的示例'}>
         {examples.map(example=><li key={example.id} className="http-library-row" data-selected={activeId===entry.id && exampleId===example.id}>
@@ -282,6 +303,15 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
           </LibraryMenu>
         </li>)}
       </ul>}
+    </li>;
+  }
+  function exampleResult(entry:SavedRequest,example:RequestExample){
+    const path=(paths.get(entry.folderId??'')??'根目录')+' / '+entry.name;
+    const selected=activeId===entry.id && exampleId===example.id;
+    return <li key={entry.id+'/'+example.id} className="http-library-row" data-selected={selected}>
+      <button className="http-item http-example-hit" aria-pressed={selected} title={path+' / '+example.name}
+        disabled={running(entry.id)} onClick={()=>open(entry,example)}><Icon name="book" size={14}/>
+        <span className="http-library-title">{example.name}<small>{path}</small></span></button>
     </li>;
   }
   function tree(parent:string|null):ReactNode{
@@ -336,9 +366,12 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
       <button className="btn btn-ghost btn-sm" disabled={!entries.length} onClick={()=>setSelection(new Set())}>多选</button>
       <button className="btn btn-ghost btn-icon btn-sm" aria-label="新建文件夹" title="新建文件夹" onClick={()=>begin({kind:'create'})}><Icon name="plus" size={16}/></button>
     </>}</div></header>
-    <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder="搜索名称或 URL" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-    {needle?<ul className="http-library-list">{matches.map(requestRow)}</ul>:tree(null)}
-    {needle && !matches.length?<p>没有匹配的请求</p>:!needle && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
+    <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder={selection?'搜索名称或 URL':'搜索接口、示例或 URL'} value={query} onChange={e=>changeSearch(e.target.value)}/></label>
+    <div className="http-library-scroll" ref={listRef}>
+      {searching?<ul className="http-library-list" aria-label="搜索结果">{requestMatches.map(requestRow)}
+        {exampleMatches.map(({entry,example})=>exampleResult(entry,example))}</ul>:tree(null)}
+      {searching && !requestMatches.length && !exampleMatches.length?<p>没有匹配结果</p>:!searching && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
+    </div>
     {deletion && <Dialog title={deletion.folder?'删除文件夹「'+deletion.folder.name+'」？':deletion.single?'删除「'+deletion.entries[0]!.name+'」？':'删除 '+deletion.entries.length+' 个请求？'} closeLabel="关闭" onClose={()=>{if(!busy)setDeletion(undefined);}}
       footer={<><button className="btn btn-secondary" autoFocus disabled={busy} onClick={()=>setDeletion(undefined)}>取消</button>
         <button className="btn btn-danger" disabled={busy || !!runningTarget} onClick={()=>void confirmDelete()}>{deletion.folder?'删除文件夹':'删除请求'}</button></>}>

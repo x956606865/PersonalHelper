@@ -64,7 +64,7 @@ try{
   await page.getByRole('textbox',{name:'请求体',exact:true}).fill(draft);
   await arrange('待整理');await screenshot('ordered',library());
   const rootProject=await library().getByLabel('接口所属项目').inputValue();
-  const rootTitles=()=>library().locator(':scope > ul > li > .http-item > .http-library-title');
+  const rootTitles=()=>library().locator('.http-library-scroll > ul > li > .http-item > .http-library-title');
   await library().getByLabel('接口所属项目').selectOption(other);
   await row('查订单').waitFor();const otherBefore=await rootTitles().allTextContents();
   assert.notDeepEqual(otherBefore,names);await row(names[1]).dragTo(row(names[2]),{targetPosition:{x:20,y:3}});
