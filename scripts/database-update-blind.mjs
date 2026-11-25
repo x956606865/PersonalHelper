@@ -51,11 +51,11 @@ export async function exercise(app,page,psql,local,remote){
   async function review(name,args,result){
     if(name==='request_access'){
       assert.ok(args.tables.some(t=>t.name==='orders'&&t.schema==='ops'));
-      await openNotice('数据库读取待审批','read-notice.png',result.id);
+      await openNotice('数据库任务授权待审批','read-notice.png',result.id);
       const card=dialog.locator('#db-approval-'+result.id);
       for(const label of await card.locator('fieldset label').all())
         if((await label.innerText()).trim()!=='ops.orders')await label.locator('input').uncheck();
-      await button(card,'批准并创建只读角色').click();await button(card,'撤销授权').waitFor();
+      await button(card,'批准任务权限').click();await button(card,'撤销授权').waitFor();
       grantIds.add(result.id);events.push({phase,review:'只批准读取 ops.orders'});await background();
     }
     if(name!=='propose_update')return;

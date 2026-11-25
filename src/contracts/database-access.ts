@@ -3,10 +3,13 @@ import {z} from 'zod';
 const identifier=z.string().min(1).max(256).refine(s=>!s.includes('\0'));
 export const accessTable=z.object({schema:identifier,name:identifier}).strict();
 export type AccessTable=z.infer<typeof accessTable>;
+export const tablePermission=accessTable.extend({mode:z.enum(['read','propose_update']).optional()});
+export const requestedTable=tablePermission.extend({reason:z.string().trim().min(1).max(500).optional()});
+export type RequestedTable=z.infer<typeof requestedTable>;
 export const tableKey=(t:AccessTable)=>JSON.stringify([t.schema,t.name]);
 export type AccessStatus='pending'|'active'|'denied'|'revoked'|'expired';
 export interface AccessGrant {
-  id:string;purpose:string;connection:string;profileId:string;destination:string;database:string;requested:AccessTable[];approved:AccessTable[];
+  id:string;purpose:string;connection:string;profileId:string;destination:string;database:string;requested:RequestedTable[];approved:z.infer<typeof tablePermission>[];
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
@@ -24,7 +27,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
   z.object({action:z.enum(['approveUpdate','denyUpdate']),id:z.uuid(),revision:z.number().int().positive()}),
   z.object({action:z.literal('start'),profile:z.uuid()}),
-  z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(accessTable).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
+  z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.enum(['deny','revoke','history','cleanup']),id:z.uuid()}),
   z.object({action:z.literal('result'),id:z.number().int().positive()}),
 ]);

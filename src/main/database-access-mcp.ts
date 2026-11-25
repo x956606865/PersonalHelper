@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
-import {accessTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
+import {accessTable,requestedTable,type RequestedTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
 
 export interface AccessTools {
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
@@ -11,7 +11,7 @@ export interface AccessTools {
   catalog():unknown;
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
-  request(purpose:string,tables:AccessTable[]):unknown;
+  request(purpose:string,tables:RequestedTable[]):unknown;
   status(id:string):unknown;
   read(id:string,table:AccessTable,limit:number,filter?:{column:string;value:string}):Promise<unknown>;
 }
@@ -28,8 +28,8 @@ export async function listenDatabaseMcp(tools:AccessTools){
     res.on('close',()=>void server.close().catch(()=>{}));
     try{
       server.registerTool('list_tables',{description:'List the connection, database and tables available to request.'},()=>content(tools.catalog()));
-      server.registerTool('request_access',{description:'Request read access for one task. Show the user the purpose and tables in Rei 工作台. Keep the returned request ID private.',
-        inputSchema:{purpose:z.string().trim().min(1).max(500),tables:z.array(accessTable).min(1).max(32)}},({purpose,tables})=>content(tools.request(purpose,tables)));
+      server.registerTool('request_access',{description:'Request table permissions for one task. For each table, explain why in reason and choose mode: read (default), or propose_update for reading and proposing single-row changes. Only request propose_update for tables the task needs to modify. The user may narrow the grant. Check access_status before proceeding. Keep the ID private.',
+        inputSchema:{purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables})=>content(tools.request(purpose,tables)));
       server.registerTool('access_status',{description:'Check a previous request and its approved table subset.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
       server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
         inputSchema:{id:z.uuid(),table:accessTable}},async({id,table})=>content(await tools.describe(id,table)));
@@ -37,7 +37,7 @@ export async function listenDatabaseMcp(tools:AccessTools){
         inputSchema:{id:z.uuid(),sql:z.string().trim().min(1).max(16000).refine(s=>!s.includes('\0')),
           params:z.array(z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])).max(64).default([]),
           limit:z.number().int().min(1).max(100).default(50)}},async({id,sql,params,limit})=>content(await tools.query(id,sql,params,limit)));
-      server.registerTool('propose_update',{description:'Propose changing one row by its full primary key. Requires approved table access, an enabled write policy and separate human confirmation for this exact change.',
+      server.registerTool('propose_update',{description:'Propose changing one row by its full primary key. Requires task permission propose_update on this table, an enabled write policy and separate human confirmation for this exact change.',
         inputSchema:{id:z.uuid(),table:accessTable,key:updateFields,changes:updateFields}},async({id,table,key,changes})=>content(await tools.propose(id,table,key,changes)));
       server.registerTool('update_status',{description:'Check a previous single-row update proposal.',inputSchema:{id:z.uuid(),proposal:z.uuid()}},({id,proposal})=>content(tools.updateStatus(id,proposal)));
       server.registerTool('read_rows',{description:'Read up to 50 rows of an approved table, optionally matching a column value as text. All results are archived locally.',

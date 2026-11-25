@@ -56,14 +56,14 @@ export async function exercise(app,page,psql,remote){
     await dialog.screenshot({path:path.join(shots,'approval.png')});
     const role='rei_mcp_'+id.replaceAll('-','');
     const exists=()=>psql(remote,"SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='"+role+"')");
-    await button(dialog,'批准并创建只读角色').click();
+    await button(dialog,'批准任务权限').click();
     await dialog.getByRole('alert').filter({hasText:'CREATEROLE'}).waitFor();
     assert.equal(exists(),'f');assert.equal((await data('access_status',{id})).status,'pending');
     psql(remote,'ALTER ROLE browser CREATEROLE; GRANT USAGE ON SCHEMA ops TO browser WITH GRANT OPTION; GRANT SELECT ON ops.orders TO browser WITH GRANT OPTION; GRANT SELECT(id) ON ops.billing TO PUBLIC');
-    await button(dialog,'批准并创建只读角色').click();await dialog.getByRole('alert').filter({hasText:'PUBLIC'}).waitFor();
+    await button(dialog,'批准任务权限').click();await dialog.getByRole('alert').filter({hasText:'PUBLIC'}).waitFor();
     assert.equal(exists(),'f');
     psql(remote,'REVOKE SELECT(id) ON ops.billing FROM PUBLIC');
-    await button(dialog,'批准并创建只读角色').click();await button(dialog,'撤销授权').waitFor();
+    await button(dialog,'批准任务权限').click();await button(dialog,'撤销授权').waitFor();
     assert.deepEqual((await data('access_status',{id})).approved,[table]);
     assert.equal(psql(remote,"SELECT rolcanlogin OR rolcreaterole OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='"+role+"'"),'f');
     await dialog.screenshot({path:path.join(shots,'postgres-role.png')});
@@ -98,7 +98,7 @@ export async function exercise(app,page,psql,remote){
     psql(remote,`UPDATE ops.orders SET note='changed after revoke' WHERE id=1`);
     const approveAnother=async purpose=>{
       const next=await data('request_access',{purpose,tables:[table]});
-      await button(dialog,'批准并创建只读角色').click();
+      await button(dialog,'批准任务权限').click();
       await dialog.locator('.db-access-card').filter({hasText:purpose}).getByText('已授权',{exact:true}).waitFor();
       return data('access_status',{id:next.id});
     };

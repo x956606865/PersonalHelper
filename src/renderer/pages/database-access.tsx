@@ -7,23 +7,35 @@ import {Dialog,Notice} from '../components/ui';
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
 const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
-function GrantCard({grant,busy,act,history}:{grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
+function GrantCard({grant,writable,busy,act,history}:{grant:AccessGrant;writable:Set<string>;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
   const roleState=grant.roleState==='removed'?'已清理':grant.roleState==='cleanupPending'?'待清理':'生效中';
   const [selected,setSelected]=useState(()=>grant.requested.map(tableKey));
+  const [readOnly,setReadOnly]=useState<string[]>([]);
+  const permission=(t:AccessGrant['requested'][number])=>t.mode==='propose_update' && writable.has(tableKey(t)) && !readOnly.includes(tableKey(t))?'propose_update':'read';
+  const hasTaskScopes=grant.requested.some(t=>t.mode!==undefined);
+  const approved=grant.requested.filter(t=>selected.includes(tableKey(t))).map(t=>({schema:t.schema,name:t.name,...(permission(t)==='propose_update'?{mode:'propose_update' as const}:{})}));
   const [minutes,setMinutes]=useState<15|60>(15);
   return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
     {grant.status==='pending'?<>
-      <fieldset><legend>允许读取的表</legend>{grant.requested.map(t=><label key={tableKey(t)}>
-        <input type="checkbox" checked={selected.includes(tableKey(t))} onChange={e=>setSelected(e.target.checked?[...selected,tableKey(t)]:selected.filter(k=>k!==tableKey(t)))}/>
-        <code>{t.schema}.{t.name}</code></label>)}</fieldset>
+      <fieldset className="db-task-scope"><legend>本次任务权限</legend>{grant.requested.map(t=>{
+        const key=tableKey(t),name=t.schema+'.'+t.name;
+        return <div className="db-task-table" key={key}><label>
+          <input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(e.target.checked?[...selected,key]:selected.filter(k=>k!==key))}/>
+          <code>{name}</code></label>
+          {t.mode==='propose_update'&&writable.has(key)?<select className="input" aria-label={name+' 的任务权限'} disabled={!selected.includes(key)} value={permission(t)}
+            onChange={e=>setReadOnly(e.target.value==='read'?[...readOnly,key]:readOnly.filter(k=>k!==key))}>
+            <option value="read">仅读取</option><option value="propose_update">读取、提议更新</option></select>:<small>{t.mode==='propose_update'?'仅读取 · 表禁止写入':'仅读取'}</small>}
+          {t.reason&&<small className="db-task-reason">{t.reason}</small>}
+        </div>;
+      })}</fieldset>
       <div className="db-access-actions"><select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'deny',id:grant.id})}>拒绝</button>
-        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>act({action:'approve',id:grant.id,minutes,tables:grant.requested.filter(t=>selected.includes(tableKey(t)))})}>批准并创建只读角色</button></div>
+        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>act({action:'approve',id:grant.id,minutes,tables:approved})}>批准任务权限</button></div>
     </>:<>
-      <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name).join('、')}</small>
+      <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+'）':'')).join('、')}</small>
       {grant.role && <small>PostgreSQL 角色 · {roleState} <code>{grant.role}</code></small>}
       {grant.roleError && <small>{grant.roleError}</small>}
       {grant.roleState==='cleanupPending' && grant.roleError && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>重试角色清理</button>}
@@ -55,6 +67,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
   const [policyKey,setPolicyKey]=useState('');
+  const writable=new Set(state?.policies.filter(p=>p.confirm).map(p=>tableKey(p.table)));
   const policy=state?.policies.find(p=>tableKey(p.table)===policyKey)??state?.policies[0];
   const resultView=useRef<HTMLDivElement>(null);
   const revealed=useRef<typeof target>(undefined);
@@ -111,7 +124,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
             <select aria-label="写入策略" className="input" disabled={busy} value={policy.confirm?'confirm':'deny'}
               onChange={e=>void act({action:'writePolicy',target:state.target!,table:policy.table,confirm:e.target.value==='confirm'})}>
               <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
-        <h3>访问申请</h3>{state?.grants.length?state.grants.map(g=><GrantCard key={g.id} grant={g} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
+        <h3>访问申请</h3>{state?.grants.length?state.grants.map(g=><GrantCard key={g.id} grant={g} writable={writable} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
       </>}
     </div>
   </Dialog>;

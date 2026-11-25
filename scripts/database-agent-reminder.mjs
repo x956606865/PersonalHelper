@@ -46,13 +46,13 @@ export async function exercise(app,page,psql,remote){
   try{
     await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
     const table={schema:'ops',name:'orders'},purpose='检查 QA 订单';
-    const {id}=await call('request_access',{purpose,tables:[table]});
-    await button(dialog,'批准并创建只读角色').waitFor();
+    const {id}=await call('request_access',{purpose,tables:[{...table,mode:'propose_update'}]});
+    await button(dialog,'批准任务权限').waitFor();
     assert.deepEqual(await app.evaluate(()=>globalThis.dbNotices),[]);
     await button(dialog,'关闭').click();await background();
-    await openNotice('数据库读取待审批','read-notification.png',id);
+    await openNotice('数据库任务授权待审批','read-notification.png',id);
     assert.equal((await call('access_status',{id})).status,'pending');
-    await button(dialog,'批准并创建只读角色').click();await button(dialog,'撤销授权').waitFor();
+    await button(dialog,'批准任务权限').click();await button(dialog,'撤销授权').waitFor();
     await button(dialog,'关闭').click();await background();
     const {proposal}=await call('propose_update',{id,table,key:[{column:'id',value:42}],changes:[{column:'status',value:'ready'}]});
     for(let i=0;i<3;i++)await call('read_rows',{id,table,limit:1});
@@ -63,7 +63,7 @@ export async function exercise(app,page,psql,remote){
     await button(card,'拒绝修改').click();await card.waitFor({state:'detached'});
     assert.equal(psql(remote,'SELECT status FROM ops.orders'),'pending');
     const notices=await app.evaluate(()=>globalThis.dbNotices);
-    assert.deepEqual(notices.map(n=>[n.title,n.body,n.clicks]),['数据库读取待审批','数据库更新待审批'].map(t=>[t,'远端预发布库 · inventory',1]));
+    assert.deepEqual(notices.map(n=>[n.title,n.body,n.clicks]),['数据库任务授权待审批','数据库更新待审批'].map(t=>[t,'远端预发布库 · inventory',1]));
     await button(dialog,'停止 MCP').click();await button(dialog,'启用 MCP').waitFor();await button(dialog,'关闭').click();
     console.log('PASS: foreground quiet, two native notifications, targeted click, no approval or mutation on click');
   }finally{await client.close();}

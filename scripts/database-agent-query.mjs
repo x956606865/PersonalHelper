@@ -39,11 +39,11 @@ async function blind(page,client){
       console.log('MODEL',turn+1,name,result.isError?'error':'ok');
       if(name==='request_access'&&!result.isError){
         const dialog=page.getByRole('dialog',{name:'AI 数据库访问'});
-        const requestCard=dialog.locator('.db-access-card').filter({has:button(dialog.page(),'批准并创建只读角色')});
+        const requestCard=dialog.locator('.db-access-card').filter({has:button(dialog.page(),'批准任务权限')});
         await requestCard.locator('fieldset input').first().waitFor();
         for(const l of await requestCard.locator('fieldset label').all())
           if(!['ops.orders','ops.payment_methods'].includes((await l.innerText()).trim()))await l.locator('input').uncheck();
-        const approve=button(dialog,'批准并创建只读角色');
+        const approve=button(dialog,'批准任务权限');
         assert.ok(await approve.isEnabled(),'模型没有申请本任务所需的表');await approve.click();
         await button(dialog,'撤销授权').first().waitFor();
         const status=await client.callTool({name:'access_status',arguments:{id:JSON.parse(result.content[0].text).id}});
@@ -86,7 +86,7 @@ export async function exercise(app,page,psql,remote){
     const {id}=await data('request_access',{purpose:'核对支付失败排行',tables:['orders','payment_methods','billing'].map(table)});
     const query=(sql,params=[],limit=50)=>data('query_sql',{id,sql,params,limit});
     assert.equal((await call('query_sql',{id,sql:reportSql,params:['failed','1 hour']})).isError,true);
-    await dialog.getByLabel('ops.billing',{exact:true}).uncheck();await button(dialog,'批准并创建只读角色').click();
+    await dialog.getByLabel('ops.billing',{exact:true}).uncheck();await button(dialog,'批准任务权限').click();
     await button(dialog,'撤销授权').waitFor();
     const shape=await data('describe_table',{id,table:table('orders')});
     assert.deepEqual(shape.rows.map(r=>r[0]),['order_id','payment_method','outcome','attempted_at','billing_id']);

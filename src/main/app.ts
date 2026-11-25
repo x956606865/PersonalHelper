@@ -185,7 +185,7 @@ function syncDatabaseNotices(){
     const key=p.id+'/'+p.revision;
     const window=BrowserWindow.fromId(p.owner);
     if(databaseNotices.has(key) || !window || window.isDestroyed() || window.webContents.getURL()!==trustedURL)continue;
-    const notice=new Notification({title:p.revision?'数据库更新待审批':'数据库读取待审批',
+    const notice=new Notification({title:p.title,
       body:p.connection+' · '+p.database,actions:[{type:'button',text:'查看请求'}]});
     databaseNotices.set(key,notice);
     const reveal=()=>{

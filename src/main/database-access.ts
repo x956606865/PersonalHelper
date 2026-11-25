@@ -37,8 +37,8 @@ export class DatabaseAccess {
     if(!ep?.target)return [];
     const target={owner:ep.owner,connection:ep.target.connection,database:ep.target.database};
     const grants=[...ep.leases.values()].filter(l=>l.grant.status==='pending' && !l.provision)
-      .map(l=>({...target,id:l.grant.id,revision:0}));
-    const updates=[...ep.updates.values()].filter(u=>u.status==='pending').map(u=>({...target,id:u.id,revision:u.revision}));
+      .map(l=>({...target,id:l.grant.id,revision:0,title:'数据库任务授权待审批'}));
+    const updates=[...ep.updates.values()].filter(u=>u.status==='pending').map(u=>({...target,id:u.id,revision:u.revision,title:'数据库更新待审批'}));
     return [...grants,...updates];
   }
   release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
@@ -98,7 +98,7 @@ export class DatabaseAccess {
         request:(purpose,requested)=>{
           check();
           if(requested.some(t=>!ep.tables.has(tableKey(t))))throw new Error('所申请的表不在此连接目录中。');
-          const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),t])).values()],approved:[],
+          const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
           const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
@@ -121,9 +121,10 @@ export class DatabaseAccess {
   private policyTarget(ep:Endpoint){return JSON.stringify([ep.target!.profileId,ep.target!.identity,ep.target!.database]);}
   private relation(ep:Endpoint,table:AccessTable){return JSON.stringify([table.schema,table.name,ep.tables.get(tableKey(table))?.oid]);}
   private allowUpdate(ep:Endpoint,lease:Lease,table:AccessTable){
-    if(this.current!==ep || lease.grant.status!=='active' || Date.now()>=(lease.grant.expires??0) ||
-      !lease.grant.approved.some(t=>tableKey(t)===tableKey(table)))throw new Error('此表没有有效授权。');
+    const permission=lease.grant.approved.find(t=>tableKey(t)===tableKey(table));
+    if(this.current!==ep || lease.grant.status!=='active' || Date.now()>=(lease.grant.expires??0) || !permission)throw new Error('此表没有有效授权。');
     if(!this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入。');
+    if(permission.mode!=='propose_update')throw new Error('本任务对此表仅有读取权限。');
   }
   private logUpdate(u:UpdateProposal,decision:string,outcome:'blocked'|'failed'|'success',result?:AccessResult,started=Date.now()){
     this.store.add(u.grantId,{operation:'update',proposalId:u.id,comparison:u.before.length?u.changes.map((f,i)=>({column:f.column,before:u.before[i]??null,after:f.value})):undefined,decision,outcome,sql:u.sql,params:u.params,role:roleName(u.grantId),
@@ -275,8 +276,15 @@ export class DatabaseAccess {
       const lease=ep?.leases.get(op.id);
       if(!lease || lease.grant.status!==(op.action==='revoke'?'active':'pending'))throw new Error('此申请已失效或已处理。');
       if(op.action==='approve'){
-        const allowed=new Set(lease.grant.requested.map(tableKey));
-        if(op.tables.some(t=>!allowed.has(tableKey(t))))throw new Error('只能批准申请中的表。');
+        const requested=new Map(lease.grant.requested.map(t=>[tableKey(t),t]));
+        for(const table of op.tables){
+          const wanted=requested.get(tableKey(table));
+          if(!wanted)throw new Error('只能批准申请中的表。');
+          if(table.mode==='propose_update'){
+            if(wanted.mode!==table.mode)throw new Error('不能扩大任务申请的操作权限。');
+            if(!ep?.target || !this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，只能批准读取。');
+          }
+        }
         const decided=Date.now(),expires=decided+op.minutes*60000;
         if(!ep?.target || lease.provision)throw new Error('此申请正在处理。');
         const grant=lease.grant,target=ep.target;

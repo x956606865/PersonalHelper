@@ -244,3 +244,6 @@
 .db-update-card code,.db-update-card small {overflow-wrap:anywhere}
 .db-update-card table {width:100%;border-collapse:collapse;text-align:left}
 .db-update-card th,.db-update-card td {padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.db-task-table {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;background:var(--muted);border-radius:8px;padding:9px 12px}
+.db-task-table select {width:auto;max-width:100%}
+.db-task-reason {grid-column:1/-1}
