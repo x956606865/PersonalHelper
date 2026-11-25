@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {closeSync,openSync} from 'node:fs';
 import Database from 'better-sqlite3';
 import {z} from 'zod';
-import {folderChange,insideFolder,type HttpFolder} from '../contracts/http-client';
+import {folderChange,insideFolder,projectPolicyChange,type ProjectPolicy,type HttpFolder} from '../contracts/http-client';
 
 export class HttpFolders {
   private readonly db:Database.Database;
@@ -18,7 +18,21 @@ export class HttpFolders {
       this.db.exec('ALTER TABLE folders ADD COLUMN headers TEXT');
     if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='queryDefaults'").get())
       this.db.exec('ALTER TABLE folders ADD COLUMN queryDefaults TEXT');
+    if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='disabledHeaders'").get())
+      this.db.exec('ALTER TABLE folders ADD COLUMN disabledHeaders TEXT');
+    this.db.exec('CREATE TABLE IF NOT EXISTS project_policy(id INTEGER PRIMARY KEY CHECK(id=1),settings TEXT NOT NULL)');
     this.db.exec('CREATE TABLE IF NOT EXISTS project_query(id INTEGER PRIMARY KEY CHECK(id=1),rows TEXT NOT NULL)');
+  }
+  projectPolicy():ProjectPolicy{
+    const row=this.db.prepare<[],{settings:string}>('SELECT settings FROM project_policy WHERE id=1').get();
+    return row?JSON.parse(row.settings):{};
+  }
+  saveProjectPolicy(input:unknown){
+    const change=projectPolicyChange.parse(input),policy=this.projectPolicy();
+    if('auth' in change)policy.auth=change.auth??undefined;
+    else {policy.headers=change.headers;policy.disabledHeaders=change.disabledHeaders;}
+    this.db.prepare('INSERT OR REPLACE INTO project_policy(id,settings) VALUES(1,?)').run(JSON.stringify(policy));
+    return policy;
   }
   projectQuery():QueryDefault[]{
     const row=this.db.prepare<[],{rows:string}>('SELECT rows FROM project_query WHERE id=1').get();
@@ -30,8 +44,8 @@ export class HttpFolders {
     return rows;
   }
   list():HttpFolder[]{
-    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'|'query'> & {auth:string|null;headers:string|null;queryDefaults:string|null}>('SELECT id,name,parentId,auth,headers,queryDefaults FROM folders').all()
-      .map(({auth,headers,queryDefaults,...folder})=>({...folder,query:queryDefaults?JSON.parse(queryDefaults):undefined,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
+    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'|'query'|'disabledHeaders'> & {auth:string|null;headers:string|null;disabledHeaders:string|null;queryDefaults:string|null}>('SELECT id,name,parentId,auth,headers,disabledHeaders,queryDefaults FROM folders').all()
+      .map(({auth,headers,queryDefaults,disabledHeaders,...folder})=>({...folder,disabledHeaders:disabledHeaders?JSON.parse(disabledHeaders):undefined,query:queryDefaults?JSON.parse(queryDefaults):undefined,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
   }
   destination(input:unknown){
     if(input==null)return undefined;
@@ -53,8 +67,8 @@ export class HttpFolders {
       return {...folder,query:change.query};
     }
     if('headers' in change){
-      this.db.prepare('UPDATE folders SET headers=? WHERE id=?').run(JSON.stringify(change.headers),id);
-      return {...folder,headers:change.headers};
+      this.db.prepare('UPDATE folders SET headers=?,disabledHeaders=? WHERE id=?').run(JSON.stringify(change.headers),JSON.stringify(change.disabledHeaders??[]),id);
+      return {...folder,headers:change.headers,disabledHeaders:change.disabledHeaders};
     }
     if('auth' in change){
       this.db.prepare('UPDATE folders SET auth=? WHERE id=?').run(change.auth?JSON.stringify(change.auth):null,id);

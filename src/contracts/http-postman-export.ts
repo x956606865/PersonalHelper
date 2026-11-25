@@ -1,7 +1,7 @@
 import {inheritedQuery,withQueryDefaults,type QueryDefault} from './http-query-defaults';
 import {archiveValues,credentialVariables} from './http-archive-values';
-import {folderAuthChain,managedQueryNames,type HttpAuth} from './http-auth';
-import type {HttpFolder,HttpRequest,PausedRows,SavedRequest} from './http-client';
+import {folderAuthChain,managedHeaderNames,managedQueryNames,type HttpAuth} from './http-auth';
+import type {HttpFolder,HttpRequest,PausedRows,SavedRequest,ProjectPolicy} from './http-client';
 import {encodeHttpPairs,queryParts,type HttpEnvironment} from './http-environment';
 import {folderHeaders,withFolderHeaders} from './http-folder-headers';
 import {applyExample} from './http-examples';
@@ -33,19 +33,21 @@ function rows(pairs:Pair[],values:Values,paused:PausedRows['query']=[]):Row[]{
   return result;
 }
 
-function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:PausedRows|undefined,values:Values,managed:string[]){
+function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:PausedRows|undefined,values:Values,policies:(HttpAuth|undefined)[]){
   const {base,query,fragment}=queryParts(request.url);
   const parts=/^(?:(https?):\/\/)?([^/]+)(\/.*)?$/i.exec(values.text(base));
   if(!parts)throw new Error('请检查已保存的请求地址。');
   const [,protocol,authority,pathname='']=parts;
   const [,host,port]=/^(.*?)(?::(\d+))?$/.exec(authority!)!;
   const path=pathname.slice(1).replace(/(^|\/)\{([\w.-]+)\}(?=\/|$)/g,'$1:$2').split('/');
+  const managed=managedQueryNames(policies);
   const queryRows=rows([...new URLSearchParams(query)],values,paused?.query).filter(row=>!managed.includes(row.key));
   const encoded=encodeHttpPairs(queryRows.filter(r=>!r.disabled).map(r=>[r.key,r.value]));
   const raw=(protocol?protocol+'://':'')+authority+(pathname?'/'+path.join('/'):'')+(encoded?'?'+encoded:'')+values.text(fragment);
   const url={raw,protocol,host,path:pathname?path:undefined,port,hash:values.text(fragment.slice(1))||undefined,query:queryRows,
     variable:rows(request.pathParams??[],values)};
-  const header=rows(request.headers,values,paused?.headers);
+  const managedHeaders=managedHeaderNames(policies);
+  const header=rows(request.headers,values,paused?.headers).filter(row=>!managedHeaders.has(row.key.toLowerCase()));
   const mime=request.headers.find(([k])=>k.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase();
   let body;
   if(request.binary)body={mode:'file',file:{src:request.binary.hint?.split(/[/\\]/).pop()??''}};
@@ -56,24 +58,24 @@ function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:Pau
   return {method:request.method,url,header,auth:postmanAuth(auth),body};
 }
 
-export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:SavedRequest[],environments:HttpEnvironment[],projectQuery:QueryDefault[]=[]){
+export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:SavedRequest[],environments:HttpEnvironment[],projectQuery:QueryDefault[]=[],project:ProjectPolicy={}){
   const byId=new Map(folders.map(f=>[f.id,f]));
   const folder=byId.get(id);
   if(!folder)throw new Error('找不到要导出的文件夹。');
-  const values=archiveValues(credentialVariables(environments,[...folders.map(f=>f.auth),...entries.map(e=>e.auth)]));
+  const values=archiveValues(credentialVariables(environments,[project.auth,...folders.map(f=>f.auth),...entries.map(e=>e.auth)]));
   let skipped=0,count=0;
   function branch(folder:HttpFolder):Item{
     const item=folders.filter(f=>f.parentId===folder.id).sort((a,b)=>a.name.localeCompare(b.name)).map(branch);
-    const inherited=folderAuthChain(folder.id,byId).map(f=>f.auth);
+    const inherited=[...folderAuthChain(folder.id,byId).map(f=>f.auth),project.auth];
     const query=inheritedQuery(projectQuery,folder.id,byId);
-    const defaults=folderHeaders(folder.id,byId);
+    const defaults=folderHeaders(folder.id,byId,project);
     for(const entry of entries){
       if(entry.folderId!==folder.id)continue;
       if(entry.kind==='websocket'){skipped++;continue;}
-      const request=serializeRequest(withFolderHeaders(withQueryDefaults(entry.request,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,managedQueryNames([...inherited,entry.auth]));
+      const request=serializeRequest(withFolderHeaders(withQueryDefaults(entry.request,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,[...inherited,entry.auth]);
       const response=(entry.examples??[]).map(example=>{
         const draft=applyExample(entry.request,example);
-        const originalRequest=serializeRequest(withFolderHeaders(withQueryDefaults(draft,example.pausedQuery??[],query),example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,managedQueryNames([...inherited,entry.auth,example.source?.auth]));
+        const originalRequest=serializeRequest(withFolderHeaders(withQueryDefaults(draft,example.pausedQuery??[],query),example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,[...inherited,entry.auth,example.source?.auth]);
         const sample=example.response;
         return {name:example.name,originalRequest,code:sample?.status,status:sample?.statusText,
           header:sample?rows(sample.headers,values):undefined,body:sample?values.body(sample.body):undefined};
@@ -88,6 +90,6 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
     root={name:parent.name,auth:postmanAuth(parent.auth),item:[root]};
   }
   return {name:folder.name,count,skipped,collection:{
-    info:{name:folder.name,schema:'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},item:[root],
+    auth:postmanAuth(project.auth),info:{name:folder.name,schema:'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},item:[root],
   }};
 }

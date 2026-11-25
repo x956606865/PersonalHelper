@@ -15,7 +15,7 @@ import type {RequestExample} from '../../contracts/http-client';
 import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent,type KeyboardEvent} from 'react';
 import {importCurl} from '../../contracts/http-curl';
 import {isCurl} from '../../contracts/http-import';
-import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
+import {httpTemplate,httpTimeout,maxTimeoutSeconds,type ProjectPolicy,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
@@ -156,6 +156,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const tabPrefix='http-tab'+suffix+'-';
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
+  const [projectPolicy,setProjectPolicy]=useState<ProjectPolicy>({});
   const [projectQuery,setProjectQuery]=useState<QueryDefault[]>([]);
   const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
   const folderIndex=useMemo(()=>indexFolders(folders),[folders]);
@@ -223,12 +224,12 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
   const currentExample=selectedHttp?.examples?.find(item=>item.id===active.exampleId);
   const chain=folderAuthChain(selected?.folderId,folderIndex.byId);
-  const policy=active.auth??chain[0]?.auth;
-  const ancestorPolicies=chain.map(folder=>folder.auth);
+  const policy=active.auth??chain[0]?.auth??projectPolicy.auth;
+  const ancestorPolicies=[...chain.map(folder=>folder.auth),projectPolicy.auth];
   const validAuth=!active.auth || httpAuth.safeParse(active.auth).success;
   const [libraryReady,setLibraryReady]=useState(false);
   const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
-  const defaults=folderHeaders(selectedHttp?.folderId,folderIndex.byId);
+  const defaults=folderHeaders(selectedHttp?.folderId,folderIndex.byId,projectPolicy);
   const queryDefaults=inheritedQuery(projectQuery,selectedHttp?.folderId,folderIndex.byId);
   function inheritedDraft<T extends HttpRequest>(input:T){
     return withQueryDefaults(withFolderHeaders(input,paused.headers,defaults),paused.query,queryDefaults);
@@ -299,8 +300,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }))),[]);
   useEffect(()=>{
     let active=true;
-    Promise.all([client.listEnvironments(),client.listFolders(),client.list(),client.projectQuery()]).then(([envs,dirs,requests,query])=>{
-      if(active){setEnvironments(envs);setFolders(dirs);setEntries(requests);setProjectQuery(query);setLibraryReady(true);}
+    Promise.all([client.listEnvironments(),client.listFolders(),client.list(),client.projectQuery(),client.projectPolicy()]).then(([envs,dirs,requests,query,policy])=>{
+      if(active){setEnvironments(envs);setFolders(dirs);setEntries(requests);setProjectQuery(query);setProjectPolicy(policy);setLibraryReady(true);}
     },e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
@@ -378,7 +379,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const sentKeys=new Set(new URLSearchParams(queryParts(item.draft.url).query).keys());
     const offset=[...new URLSearchParams(queryParts(item.draft.url).query)].length;
     item.paused.query=projectQuery.filter(row=>!sentKeys.has(row.pair[0])).map(({pair},i)=>({index:offset+i,pair}));
-    item.auth=sent.edit?.auth;
+    const sentHeaders=new Set(item.draft.headers.map(([name])=>name.toLowerCase()));
+    item.paused.headers=(projectPolicy.headers??[]).filter(([name])=>!sentHeaders.has(name.toLowerCase())).map((pair,i)=>({index:item.draft.headers.length+i,pair}));
+    item.auth=sent.edit?.auth??(projectPolicy.auth?{kind:'none'}:undefined);
     setTabs(items=>[...items,item]);setActiveId(item.id);setShowHistory(false);
   }
   function closeTab(item:RequestTab){
@@ -419,8 +422,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function forgetEntry(entry:SavedRequest){
     setEntries(rows=>rows.filter(row=>row.id!==entry.id));
     const newId=crypto.randomUUID();
-    const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth;
-    const defaults=folderHeaders(entry.folderId,folderIndex.byId);
+    const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
+    const defaults=folderHeaders(entry.folderId,folderIndex.byId,projectPolicy);
     const query=inheritedQuery(projectQuery,entry.folderId,folderIndex.byId);
     setTabs(items=>items.map(t=>{
       if(t.id!==entry.id)return t;
@@ -430,7 +433,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const localKeys=new Set([...active.keys(),...t.paused.query.map(r=>r.pair[0])]);
       const suppressed=query.filter(r=>r.folderId && !r.enabled && !localKeys.has(r.pair[0]));
       const offset=active.size+t.paused.query.length;
-      return {...t,id:newId,auth:t.auth??inherited,draft,paused:{...t.paused,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
+      const headerKeys=new Set([...draft.headers,...t.paused.headers.map(row=>row.pair)].map(([key])=>key.toLowerCase()));
+      const blockedHeaders=defaults.filter(row=>row.disabled && row.folderId && !headerKeys.has(row.pair[0].toLowerCase()));
+      const headers=[...t.paused.headers,...blockedHeaders.map(({pair},i)=>({index:headerKeys.size+i,pair}))];
+      return {...t,id:newId,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
     }));
     setActiveId(current=>current===entry.id?newId:current);
     toast('success','请求已删除');
@@ -566,10 +572,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function environmentCredentialKeys(){
     const httpEntries=entries.filter(e=>e.kind!=='websocket');
     const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
-    const keys=credentialVariableNames([...folders,...entries,...tabs,...sources].map(item=>item.auth));
+    const keys=credentialVariableNames([projectPolicy,...folders,...entries,...tabs,...sources].map(item=>item.auth));
     // A request may bind a credential directly in a header or a query parameter.
     const sharedQuery=[...projectQuery,...folders.flatMap(f=>f.query??[])];
-    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
+    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
       const {query}=queryParts(request.url);
       for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
         if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
@@ -610,7 +616,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
   </>;
   const authFields=<AuthFields http={!active.ws} auth={active.auth} change={auth=>update({auth})} variables={variableNames}
-    inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>;
+    inherit="继承上级" source={folderAuthSource(chain[0],folderIndex.paths,projectPolicy.auth)}/>;
   const timeoutInvalid=draft.timeoutSeconds!==undefined && !httpTimeout.safeParse(draft.timeoutSeconds).success;
   const incompleteRequest=timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
   const needsLogin=policy?.kind==='pkce' && !login.ready;
@@ -645,7 +651,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      libraryReady={libraryReady} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
@@ -767,7 +773,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       server={(base,path)=>{const {query,fragment}=queryParts(draft.url);setDraft({...draft,url:base.replace(/\/$/,'')+path+(query?'?'+query:'')+fragment});setModal(undefined);}}/>}
     {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}
       save={saveResponseExample} close={()=>setModal(undefined)}/>}
-    {modal==='import' && <HttpImportDialog folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
+    {modal==='import' && <HttpImportDialog projectAuth={projectPolicy.auth} folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
       saved={importedEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
     {(modal==='save' || modal==='saveAs') && <Dialog title={modal==='saveAs'?'另存为新请求':'保存请求'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={()=>setModal(undefined)}>取消</button>

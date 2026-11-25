@@ -1,6 +1,6 @@
 import {bundleOpenApiFiles} from '../../contracts/http-import/openapi-bundle';
 import {importRow,mergeExamples,prepareReimport,type ReimportPlan,type SourceLocation} from '../../contracts/http-import/reimport';
-import {folderAuthChain} from '../../contracts/http-auth';
+import {folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
 import {useMemo,useRef,useState} from 'react';
 import type {HttpFolder,HttpRequest,SavedRequest} from '../../contracts/http-client';
 import {importCurl} from '../../contracts/http-curl';
@@ -11,8 +11,8 @@ import {Icon} from '../components/icon';
 import {useHttpProject} from './http-project-context';
 import {FolderSelect} from './http-library';
 
-export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,done}:{
-  folders:HttpFolder[];paths:Map<string,string>;folderCreated:(folder:HttpFolder)=>void;saved:(entry:SavedRequest)=>void;
+export function HttpImportDialog({projectAuth,folders,paths,folderCreated,saved,open,close,done}:{
+  projectAuth?:HttpAuth;folders:HttpFolder[];paths:Map<string,string>;folderCreated:(folder:HttpFolder)=>void;saved:(entry:SavedRequest)=>void;
   open:(request:HttpRequest)=>void;close:()=>void;done:(count:number)=>void;
 }){
   const {client}=useHttpProject();
@@ -101,7 +101,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
           await client.save(entry);saved(entry);finished.add(item.id);continue;
         }
         const folderId=previous?previous.folderId:await ensurePath(item.groups);
-        const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth;
+        const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth??projectAuth;
         const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
         const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,reference:item.reference,bodyDefinition:item.bodyDefinition,parameters:item.parameters,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
           examples:match?mergeExamples(previous?.examples,item.examples):item.examples,auth:keepAuth?previous.auth:auth,paused:item.paused};

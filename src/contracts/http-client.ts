@@ -55,11 +55,15 @@ export const requestExample=z.object({
 });
 export type RequestExample=z.infer<typeof requestExample>;
 export const folderHeaderList=fields.shape.headers.refine(rows=>new Set(rows.map(([key])=>key.toLowerCase())).size===rows.length,'公共请求头名称不能重复。');
-export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth;headers?:HttpRequest['headers'];query?:QueryDefault[]}
+export const headerSettings=z.object({headers:folderHeaderList,disabledHeaders:z.array(headerName).max(256).optional()}).strict();
+export const authSetting=z.object({auth:httpAuth.nullable()}).strict();
+export const projectPolicyChange=z.union([headerSettings,authSetting]);
+export type ProjectPolicy=Partial<z.infer<typeof headerSettings>> & {auth?:HttpAuth};
+export type ProjectPolicyChange=z.infer<typeof projectPolicyChange>;
+export interface HttpFolder extends ProjectPolicy {id:string;parentId:string|null;name:string;query?:QueryDefault[]}
 export const folderChange=z.union([
   z.object({query:queryDefaults}).strict(),
-  z.object({auth:httpAuth.nullable()}).strict(),
-  z.object({headers:folderHeaderList}).strict(),
+  authSetting,headerSettings,
   z.object({name:z.string().trim().min(1).max(120)}).strict(),
   z.object({parentId:z.uuid().nullable()}).strict(),
 ]);
@@ -119,6 +123,8 @@ export interface HttpClient {
   exportEnvironment(env:HttpEnvironment,credentialKeys:string[]):Promise<boolean>;
   exportOpenApi(id:string):Promise<number>;
   exportFolder(id:string):Promise<{count:number;skipped:number}|null>;
+  projectPolicy():Promise<ProjectPolicy>;
+  saveProjectPolicy(change:ProjectPolicyChange):Promise<ProjectPolicy>;
   projectQuery():Promise<QueryDefault[]>;
   saveProjectQuery(query:QueryDefault[]):Promise<QueryDefault[]>;
   listFolders():Promise<HttpFolder[]>;

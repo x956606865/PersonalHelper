@@ -33,12 +33,17 @@ export function managedQueryNames(policies:(HttpAuth|undefined)[]){
   return policies.flatMap(policy=>policy?.kind==='queryApiKey'?[policy.param]:[]);
 }
 
+export function managedHeaderNames(policies:(HttpAuth|undefined)[]){
+  if(!policies.some(Boolean))return new Set<string>();
+  return new Set(['authorization',...policies.flatMap(p=>p?.kind==='apiKey'?[p.header.toLowerCase()]:[])]);
+}
+
 // Apply credentials only to the outgoing request, leaving the saved template intact.
 export function applyAuth<T extends HttpRequest>(draft:T,auth:HttpAuth|undefined,ancestors:(HttpAuth|undefined)[]=[]):T & Pick<AuthDraft,'basicAuth'|'queryAuth'|'oauthAuth'|'pkceAuth'>{
   if(!auth)return draft;
   const policies=[...ancestors,auth];
   const url=withoutQueryParameters(draft.url,managedQueryNames(policies));
-  const managed=new Set(['authorization',...policies.flatMap(p=>p?.kind==='apiKey'?[p.header.toLowerCase()]:[])]);
+  const managed=managedHeaderNames(policies);
   const header=auth.kind==='apiKey'?auth.header:'Authorization';
   const headers=draft.headers.filter(([key])=>!managed.has(key.toLowerCase()));
   if(auth.kind==='none')return {...draft,url,headers};

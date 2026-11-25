@@ -36,7 +36,7 @@ async function add(scope,i,key,value){
 }
 async function settings(folder){
   if(folder){await button('管理文件夹 '+folder).click();await option('公共查询参数').click();}
-  else await button('项目公共查询参数').click();
+  else {await button('项目请求设置').click();await option('公共查询参数').click();}
   await dlg().waitFor();
 }
 async function save(){await dlg().getByRole('button',{name:'保存',exact:true}).click();await dlg().waitFor({state:'hidden'});}

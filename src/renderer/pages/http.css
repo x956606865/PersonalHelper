@@ -374,6 +374,8 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-layout {grid-template-columns:clamp(198px,19%,256px) minmax(0,1fr);gap:16px}
 .http-layout[data-library=false],.http-page[data-compact=true] .http-layout {grid-template-columns:minmax(0,1fr)}
 .http-library[hidden] {display:none}
+/* Keep the library's dialog above controls in the adjacent request editor. */
+.http-library:has(.dialog-backdrop) {z-index:50}
 .http-library {background:var(--http-surface);padding:14px;position:sticky;top:0;max-height:calc(100vh - 120px);overflow:auto;scrollbar-width:thin}
 .http-library-search {background:var(--card);padding:8px 10px}
 .http-project-picker select {background-color:var(--card)}

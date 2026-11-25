@@ -1,15 +1,18 @@
-import type {HttpFolder,HttpRequest,PausedRows} from './http-client';
+import type {HttpFolder,HttpRequest,PausedRows,ProjectPolicy} from './http-client';
 
-export interface FolderHeader {pair:[string,string];folderId:string}
+export interface FolderHeader {pair:[string,string];folderId:string|null;disabled?:boolean}
 
-export function folderHeaders(id:string|null|undefined,folders:Map<string,HttpFolder>){
+export function folderHeaders(id:string|null|undefined,folders:Map<string,HttpFolder>,project:ProjectPolicy={}){
   const headers=new Map<string,FolderHeader>();
-  for(let folder=folders.get(id??'');folder;folder=folders.get(folder.parentId??'')){
-    for(const pair of folder.headers??[]){
+  function add(scope:ProjectPolicy,folderId:string|null){
+    const disabled=new Set(scope.disabledHeaders?.map(key=>key.toLowerCase()));
+    for(const pair of scope.headers??[]){
       const key=pair[0].toLowerCase();
-      if(!headers.has(key))headers.set(key,{pair,folderId:folder.id});
+      if(!headers.has(key))headers.set(key,{pair,folderId,...(disabled.has(key)?{disabled:true}:{})});
     }
   }
+  for(let folder=folders.get(id??'');folder;folder=folders.get(folder.parentId??''))add(folder,folder.id);
+  add(project,null);
   return [...headers.values()];
 }
 
@@ -17,5 +20,5 @@ export function folderHeaders(id:string|null|undefined,folders:Map<string,HttpFo
 export function withFolderHeaders<T extends HttpRequest>(draft:T,paused:PausedRows['headers'],defaults:FolderHeader[]):T{
   if(!defaults.length)return draft;
   const local=new Set([...draft.headers,...paused.map(row=>row.pair)].map(([key])=>key.toLowerCase()));
-  return {...draft,headers:[...draft.headers,...defaults.filter(({pair})=>!local.has(pair[0].toLowerCase())).map(row=>row.pair)]};
+  return {...draft,headers:[...draft.headers,...defaults.filter(({pair,disabled})=>!disabled && !local.has(pair[0].toLowerCase())).map(row=>row.pair)]};
 }
