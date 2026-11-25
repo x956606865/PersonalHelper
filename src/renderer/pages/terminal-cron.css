@@ -1,0 +1,23 @@
+.dialog.wide:has(.terminal-cron) {max-width:700px}
+.terminal-cron,.terminal-cron form {display:grid;gap:14px;min-width:0;min-height:0;overflow:auto}
+.terminal-cron {font-size:13px}
+.terminal-cron h3,.terminal-cron p,.cron-job pre {margin:0}
+.terminal-cron h3 {font-size:13px}
+.cron-host,.cron-heading,.cron-job>div,.cron-actions {display:flex;align-items:center;gap:8px}
+.cron-host {flex-wrap:wrap}
+.cron-host strong {overflow-wrap:anywhere}
+.cron-fields-hint,.cron-host small,.cron-preview small,.cron-job span {color:var(--muted-foreground);font-size:12px;font-weight:400}
+.cron-host button,.cron-heading button {margin-left:auto}
+.cron-list {margin:0;padding:0;list-style:none;max-height:52vh;overflow:auto;display:grid;gap:8px}
+.cron-list li,.cron-preview {border:1px solid var(--border);border-radius:8px;padding:12px}
+.cron-list li {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cron-job {min-width:0}
+.cron-job>div {flex-wrap:wrap}
+.cron-job pre {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;margin-top:5px}
+.cron-job pre,.cron-job code,.terminal-cron input,.cron-preview li {font:12px/1.6 var(--font-mono)}
+.cron-actions {flex:none;gap:3px}
+.terminal-cron label {display:grid;gap:6px}
+.terminal-cron form {padding:3px}
+.cron-preview ol {margin:6px 0 0;padding:0;list-style:none;display:grid;gap:4px}
+.cron-preview p {margin-top:8px}
+.terminal-cron [role=alert] {color:var(--destructive)}

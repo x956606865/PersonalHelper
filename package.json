@@ -50,6 +50,7 @@
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",
     "better-sqlite3": "13.0.3",
+    "cron-parser": "5.10.6",
     "html-to-image": "1.11.13",
     "jose": "6.2.18",
     "node-pty": "1.1.0",

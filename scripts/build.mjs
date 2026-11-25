@@ -45,6 +45,8 @@ await Promise.all([
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
   copyFile('src/web/index.html', 'dist/web/index.html'),
+  copyFile('node_modules/cron-parser/LICENSE', 'dist/third-party/cron-parser-LICENSE'),
+  copyFile('node_modules/luxon/LICENSE.md', 'dist/third-party/luxon-LICENSE'),
   copyFile('LICENSE', 'dist/LICENSE'),
   copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),

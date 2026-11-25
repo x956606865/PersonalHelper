@@ -3,6 +3,8 @@ import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
+import {requestCron} from './terminal-cron';
+import type {CronRequest} from '../contracts/terminal-cron';
 import {listSystemServices,readServiceJournal} from './terminal-system-services';
 import {requestFirewall} from './terminal-firewall';
 import type {FirewallRequest} from '../contracts/terminal-firewall';
@@ -260,6 +262,7 @@ export class TerminalHost {
     if(!source.remote || source.containerShell)throw new Error('请选择已连接的 SSH 窗格。');
     return source.remote;
   }
+  cron(owner:number,pane:string,request:CronRequest) {return requestCron(this.sshTarget(owner,pane),request);}
   systemServices(owner:number,pane:string) {return listSystemServices(this.sshTarget(owner,pane));}
   serviceJournal(owner:number,pane:string,unit:string) {return readServiceJournal(this.sshTarget(owner,pane),unit);}
   firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
