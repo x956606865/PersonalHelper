@@ -9,7 +9,8 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const temp=await mkdtemp('/private/tmp/rei-site-pair-');
 const availability=process.argv.includes('--availability');
-const shots=path.resolve(process.env.REI_TEST_SCREENSHOTS || (availability ? path.join(temp,'regression-shots') : 'docs/plans/assets/macos-terminal/nginx-https'));
+const pathProxy=process.argv.includes('--path-proxy');
+const shots=path.resolve(process.env.REI_TEST_SCREENSHOTS || (availability || pathProxy ? path.join(temp,'regression-shots') : 'docs/plans/assets/macos-terminal/nginx-https'));
 const domain='app.test',file='/etc/nginx/http.d/reipanel-app.test.conf';
 const run=(cmd,args,input)=>execFileSync(cmd,args,{encoding:'utf8',input}).trim();
 const docker=(...args)=>run('docker',args);
@@ -34,7 +35,10 @@ async function fixture(label){
   exec(host,'mkdir','-p','/srv/www/frontend','/tmp/server-keys');
   put(host,'/srv/www/frontend/index.html','SPA-'+label);
   put(host,'/srv/www/frontend/bundle.js','ASSET-'+label);
-  put(host,'/tmp/node.cjs',"require('node:http').createServer((req,res)=>res.end('NODE-"+label+" '+req.url)).listen(3000,'127.0.0.1')");
+  put(host,'/tmp/node.cjs',`require('node:http').createServer((req,res)=>{
+    if(req.url.split('?')[0].endsWith('/missing')){res.writeHead(404,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'NOT_FOUND',url:req.url}));}
+    else res.end('NODE-${label} '+req.url);
+  }).listen(3000,'127.0.0.1')`);
   docker('exec','-d',id,'node','/tmp/node.cjs');
   exec(host,'openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+domain+'/O=Fixture-'+label,'-addext','subjectAltName=DNS:'+domain,'-days','2','-keyout','/tmp/server-keys/server.key','-out','/tmp/server-keys/server.crt');
   exec(host,'sh','-ec','cat /tmp/server-keys/server.crt >> /etc/ssl/certs/ca-certificates.crt');
@@ -94,6 +98,10 @@ try{
   if(availability){
     const {verifySiteAvailability}=await import('./terminal-nginx-availability-check.mjs');
     await verifySiteAvailability({panel,page,backend:(...args)=>exec(b,...args),https:route=>https(b,route),domain,file});
+  }
+  if(pathProxy){
+    const {verifyPathProxy}=await import('./terminal-nginx-path-proxy-check.mjs');
+    await verifyPathProxy({panel,page,https:route=>https(b,route),domain});
   }
   await button(panel,'关闭').click();await page.locator('#'+a.tab).click();await openTerminalTool(page,'Nginx 管理');
   await button(panel,domain).click();await panel.getByLabel('站点目录').waitFor();assert.equal(await panel.getByLabel('站点类型').inputValue(),'static');

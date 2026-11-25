@@ -14,7 +14,7 @@ type Apply = Extract<NginxRequest,{kind:'apply'}>;
 type Preview = Extract<NginxView, {kind:'preview'}>;
 type Page = 'config' | 'certificate' | 'probe' | 'access' | 'error';
 const actions: Record<Page,string> = {config:'配置', certificate:'证书', probe:'测试请求', access:'访问日志', error:'错误日志'};
-const blankSite = {domain:'',port:'80',type:'proxy',https:false,upstream:'',root:'',spa:false,certificate:'',key:''};
+const blankSite = {domain:'',port:'80',type:'proxy',https:false,upstream:'',root:'',spa:false,pathProxy:undefined as Site['pathProxy'],certificate:'',key:''};
 
 function displayError(reason:unknown) {
   return String(reason).replace(/^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Error: /,'');
@@ -57,7 +57,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   function showSite(next?:Site,keepDraft=false) {
     setSite(next);if(!keepDraft)setDraft(next ? {
       domain:next.domain,port:String(next.port),type:next.root?'static':'proxy',https:!!next.tls,upstream:next.upstream,
-      root:next.root??'',spa:next.spa??false,certificate:next.tls?.certificate??'',key:next.tls?.key??'',
+      root:next.root??'',spa:next.spa??false,pathProxy:next.pathProxy,certificate:next.tls?.certificate??'',key:next.tls?.key??'',
     } : blankSite);setCertificate(undefined);
     setPreview(undefined);setLogAuth(false);setPage('config');setOutput('');setError('');setMessage('');
   }
@@ -120,11 +120,14 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   function edit(values:Partial<typeof draft>) {
     setDraft({...draft,...values});setPreview(undefined);setMessage('');setError('');
   }
+  function editPathProxy(values:Partial<NonNullable<Site['pathProxy']>>) {
+    if(draft.pathProxy)edit({pathProxy:{...draft.pathProxy,...values}});
+  }
   async function save(mode:'preview'|'apply') {
     if(installer.running)return;
     const config={domain:draft.domain.trim(),port:Number(draft.port),
       upstream:draft.type==='static'?'':draft.upstream.trim(),
-      ...(draft.type==='static' && {root:draft.root.trim(),spa:draft.spa}),
+      ...(draft.type==='static' && {root:draft.root.trim(),spa:draft.spa,pathProxy:draft.pathProxy}),
       ...(draft.https && {tls:{certificate:draft.certificate.trim(),key:draft.key.trim()}})};
     if(mode==='preview'){
       await perform(async()=>{
@@ -151,7 +154,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   async function toggleSite() {
     if(!site || blocked)return;
     const availability:NonNullable<Apply['availability']>=site.enabled?'disable':'enable';
-    const config={domain:site.domain,port:site.port,upstream:site.upstream,root:site.root,spa:site.spa,tls:site.tls,availability} as const;
+    const config={domain:site.domain,port:site.port,upstream:site.upstream,root:site.root,spa:site.spa,pathProxy:site.pathProxy,tls:site.tls,availability} as const;
     const check=await perform(()=>request({kind:'preview',...config}));
     if(check?.kind==='preview' && mounted.current)await applyChange({kind:'apply',...config,expected:check.before});
   }
@@ -175,7 +178,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     edit({https:true,port:(!draft.https && draft.port==='80')?'443':draft.port,certificate:path,key});
     setPage('config');setMessage('证书路径已填入。预览并应用配置后即可启用 HTTPS。');
   }
-  const ready=!!draft.domain.trim() && (draft.type==='static'?!!draft.root.trim():!!draft.upstream.trim()) &&
+  const ready=!!draft.domain.trim() && (draft.type==='static'?!!draft.root.trim() && (!draft.pathProxy || Boolean(draft.pathProxy.prefix.trim() && draft.pathProxy.upstream.trim())):!!draft.upstream.trim()) &&
     (!draft.https || (!!draft.certificate.trim() && !!draft.key.trim()));
   const stateText=!status ? '检测中' : !status.installed ? '未安装' : status.running ? '运行中' : '未运行';
   return <Dialog title="Nginx 管理" wide closeLabel={installer.running?undefined:'关闭'}
@@ -217,7 +220,16 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
                 <label>监听端口<input className="input" required type="number" min={1} max={65535} value={draft.port} disabled={blocked} onChange={e=>edit({port:e.target.value})}/></label>
               </div>
               {draft.type==='static' ? <><label>站点目录<input className="input" required placeholder="/srv/www/site" value={draft.root} disabled={blocked} onChange={e=>edit({root:e.target.value})}/></label>
-                <label className="nginx-checkbox"><input type="checkbox" checked={draft.spa} disabled={blocked} onChange={e=>edit({spa:e.target.checked})}/>单页应用回退 <code>/index.html</code></label></> :
+                <label className="nginx-checkbox"><input type="checkbox" checked={draft.spa} disabled={blocked} onChange={e=>edit({spa:e.target.checked})}/>单页应用回退 <code>/index.html</code></label>
+                {draft.pathProxy ? <fieldset className="nginx-route">
+                  <legend>路径代理</legend>
+                  <div className="nginx-route-match"><label>路径前缀<input className="input" required value={draft.pathProxy.prefix} disabled={blocked} onChange={e=>editPathProxy({prefix:e.target.value})}/></label>
+                    <label>转发方式<select className="input" value={draft.pathProxy.stripPrefix?'strip':'keep'} disabled={blocked} onChange={e=>editPathProxy({stripPrefix:e.target.value==='strip'})}>
+                      <option value="keep">保留前缀</option><option value="strip">去掉前缀</option></select></label></div>
+                  <label>代理上游<input className="input" type="url" required placeholder="http://127.0.0.1:3000" value={draft.pathProxy.upstream} disabled={blocked} onChange={e=>editPathProxy({upstream:e.target.value.trim()})}/></label>
+                  <button className="btn btn-ghost btn-sm" disabled={blocked} type="button" onClick={()=>edit({pathProxy:undefined})}>移除路径代理</button>
+                </fieldset> : <button className="btn btn-secondary btn-sm nginx-add-route" type="button" disabled={blocked} onClick={()=>edit({pathProxy:{prefix:'/api/',upstream:'',stripPrefix:false}})}>
+                  <Icon name="plus" size={14}/>添加路径代理</button>}</> :
                 <label>上游地址<input className="input" required type="url" placeholder="http://127.0.0.1:3000" value={draft.upstream} disabled={blocked} onChange={e=>edit({upstream:e.target.value})}/></label>}
               {draft.https && <div className="nginx-key-paths"><label>证书路径<input className="input" required placeholder="/etc/ssl/site/fullchain.pem" value={draft.certificate} disabled={blocked} onChange={e=>edit({certificate:e.target.value})}/></label>
                 <label>私钥路径<input className="input" required placeholder="/etc/ssl/site/privkey.pem" value={draft.key} disabled={blocked} onChange={e=>edit({key:e.target.value})}/></label>

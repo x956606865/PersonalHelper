@@ -17,7 +17,10 @@ certificate=$9
 shift 9
 key=$1
 availability=$2
-shift 2
+route_prefix=$3
+route_upstream=$4
+route_mode=$5
+shift 5
 
 if ! binary=$(command -v nginx); then
   [ "$mode" = status ] || fail '当前主机未安装 Nginx。'
@@ -145,7 +148,7 @@ check_owned() {
   fi
 }
 ca=''
-case "$availability:$upstream" in :https://*)
+case "$availability:$upstream:$route_upstream" in :https://*|::https://*)
   for candidate in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem /etc/pki/tls/certs/ca-bundle.crt; do
     if [ -r "$candidate" ]; then ca=$candidate; break; fi
   done
@@ -155,9 +158,10 @@ render_challenge() {
   printf '%s\n' '    location ^~ /.well-known/acme-challenge/ {' '        root /var/lib/reipanel/acme;' '        try_files $uri =404;' '    }'
 }
 render_proxy() {
-  printf '%s\n' '    location / {' "        proxy_pass $upstream;" '        proxy_set_header Host $host;' \
+  printf '%s\n' "    location $1 {" "        proxy_pass $2;" '        proxy_set_header Host $host;' \
     '        proxy_set_header X-Real-IP $remote_addr;' '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
     '        proxy_set_header X-Forwarded-Proto $scheme;'
+  if [ "$1" != / ]; then printf '%s\n' '        proxy_intercept_errors off;'; fi
   if [ -n "$ca" ]; then
     printf '%s\n' '        proxy_ssl_server_name on;' '        proxy_ssl_verify on;' \
       "        proxy_ssl_trusted_certificate $ca;" '        proxy_ssl_verify_depth 5;'
@@ -181,7 +185,14 @@ render_active() {
     else
       printf '%s\n' '    location / {' '        try_files $uri $uri/ =404;' '    }'
     fi
-  else render_proxy; fi
+    if [ -n "$route_prefix" ]; then
+      target=$route_upstream
+      if [ "$route_mode" = strip ]; then target="$target/"; fi
+      bare_prefix=$(printf %s "$route_prefix" | sed 's:/$::')
+      render_proxy "= $bare_prefix" "$target"
+      render_proxy "^~ $route_prefix" "$target"
+    fi
+  else render_proxy / "$upstream"; fi
   printf '%s\n' '}'
   if [ -n "$certificate" ]; then
     https_host=$domain
@@ -230,15 +241,21 @@ case "$mode" in
     printf '\0'; render; exit;;
   site)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
-    saved_config | awk 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
+    state=enabled
+    if is_disabled; then state=disabled; fi
+    saved_config | awk -v state="$state" 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
          !port && /^[ \t]*listen [0-9]+/ {port=$2; sub(/;/,"",port)}
-         /^[ \t]*proxy_pass / {proxy=$2; sub(/;/,"",proxy)}
+         $1=="location" { location=$2; path=$3 }
+         $1=="proxy_pass" {
+           target=$2; sub(/;$/,"",target)
+           if(location=="/") proxy=target
+           if(location=="^~") {prefix=path; route=target; strip=sub(/\/$/,"",route)}
+         }
          /^    root "/ {root=quoted($0)}
          /try_files \$uri \$uri\/ \/index\.html;/ {spa="true"}
          /^    ssl_certificate "/ {cert=quoted($0)}
          /^    ssl_certificate_key "/ {key=quoted($0)}
-         END {print port; print proxy; print root; print spa; print cert; print key}'
-    if is_disabled; then echo disabled; else echo enabled; fi
+         END {print port; print proxy; print root; print spa; print cert; print key; print state; print prefix; print route; print (strip?"strip":"keep")}'
     exit;;
   logs)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
@@ -286,7 +303,7 @@ if [ "$privileged" = true ]; then
   elif ! sudo -n true 2>/dev/null; then printf 'sudoRequired\0'; exit; fi
   # Run validation and rollback under the same elevated process; if the user
   # closes the PTY, restoring the file cannot depend on a surviving sudo ticket.
-  exec sudo -n /bin/sh -c "$1" -- apply "$domain" "$port" "$upstream" "$expected" "$elevation" "$root" "$spa" "$certificate" "$key" "$availability" '' "$binary" "$config"
+  exec sudo -n /bin/sh -c "$1" -- apply "$domain" "$port" "$upstream" "$expected" "$elevation" "$root" "$spa" "$certificate" "$key" "$availability" "$route_prefix" "$route_upstream" "$route_mode" '' "$binary" "$config"
 fi
 if [ "$#" -gt 1 ]; then
   [ "$binary" -ef "$2" ] && [ "$config" = "$3" ] || fail '提权后 Nginx 配置入口已变化，请刷新。'

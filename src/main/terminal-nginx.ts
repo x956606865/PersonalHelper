@@ -11,11 +11,13 @@ export class PaneNginx {
   constructor(private readonly remote?:RemoteShell) {}
 
   private async launch(req:NginxRequest,tty:boolean,password=false) {
+    const route='pathProxy' in req?req.pathProxy:undefined;
     const values=[req.kind,'domain' in req?req.domain:'',
       'port' in req?String(req.port):req.kind==='logs'?req.channel:'',
       'upstream' in req?req.upstream:'',req.kind==='apply'?req.expected:'',tty?'tty':password?'password':'batch',
       'root' in req?req.root??'':'','spa' in req && req.spa?'true':'false',
-      'tls' in req?req.tls?.certificate??'':'','tls' in req?req.tls?.key??'':'','availability' in req?req.availability??'':''];
+      'tls' in req?req.tls?.certificate??'':'','tls' in req?req.tls?.key??'':'','availability' in req?req.availability??'':'',
+      route?.prefix??'',route?.upstream??'',route?.stripPrefix?'strip':'keep'];
     if(req.kind==='apply')values.push(nginxShell);
     return {file:this.remote?.binary ?? '/bin/sh',
       args:this.remote?this.remote.transferArgs(nginxShell,values,tty):['-c',nginxShell,'--',...values],
@@ -60,9 +62,9 @@ export class PaneNginx {
       return {kind:'preview',before:tag!,after:first};
     }
     if(request.kind==='site'){
-      const [port,upstream,root,spa,certificate,key,state]=stdout.split('\n');
+      const [port,upstream,root,spa,certificate,key,state,prefix,target,prefixMode]=stdout.split('\n');
       const site=nginxRequestSchema.safeParse({kind:'preview',domain:request.domain,port:Number(port),upstream,
-        ...(root?{root,spa:spa==='true'}:{}),...(certificate||key?{tls:{certificate,key}}:{})});
+        ...(root?{root,spa:spa==='true'}:{}),...(prefix?{pathProxy:{prefix,upstream:target,stripPrefix:prefixMode==='strip'}}:{}),...(certificate||key?{tls:{certificate,key}}:{})});
       if(!site.success || site.data.kind!=='preview')throw new Error('站点配置已在面板外修改，无法识别站点参数。');
       return {...site.data,kind:'site',enabled:state!=='disabled'};
     }

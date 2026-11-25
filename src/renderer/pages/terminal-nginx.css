@@ -41,6 +41,11 @@
 .nginx-form input.input { font:13px/1.45 var(--font-mono); }
 .nginx-form input:disabled { color:var(--muted-foreground); }
 .nginx-address { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(94px,1fr) minmax(78px,.7fr); gap:12px; }
+.nginx-route { display:grid; gap:10px; min-width:0; margin:0; padding:8px 12px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.nginx-route legend { padding:0 4px; font-size:12px; font-weight:600; }
+.nginx-route-match { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; }
+.nginx-add-route { justify-self:start; }
+.nginx-route > button { justify-self:end; }
 .nginx-key-paths { display:grid; gap:12px; }
 .nginx-form .nginx-checkbox { display:inline-flex; align-items:center; justify-self:start; gap:7px; font-weight:400; cursor:pointer; }
 .nginx-checkbox input { accent-color:var(--primary); margin:0; }
