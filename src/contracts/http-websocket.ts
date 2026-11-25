@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {httpProxyUrl} from './http-proxy';
 import {applyAuth,headerName,type HttpAuth} from './http-auth';
 import {hasVariables,isEnvironmentPath,maskHttpText,resolveHttpDraft,type HttpEnvironment} from './http-environment';
 
@@ -25,7 +26,7 @@ export function resolveSocketHandshake(url:string,policy?:HttpAuth,env?:HttpEnvi
   return {address,header,target,error};
 }
 export const socketAction=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('connect'),id:z.uuid(),url:z.string().refine(value=>!!socketAddress(value)),header:handshakeHeader.optional()}),
+  z.object({kind:z.literal('connect'),id:z.uuid(),url:z.string().refine(value=>!!socketAddress(value)),header:handshakeHeader.optional(),proxyUrl:httpProxyUrl.optional()}),
   z.object({kind:z.literal('send'),id:z.uuid(),body:z.string()}),
   z.object({kind:z.literal('disconnect'),id:z.uuid()}),
 ]);

@@ -8,13 +8,13 @@ const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',sec
 
 interface WebSocketPanelProps {
   id:string;draft:SocketDraft;name?:string;libraryReady:boolean;
-  handshake:ReturnType<typeof resolveSocketHandshake>;target?:string;previousSource?:string;environmentReady:boolean;
+  handshake:ReturnType<typeof resolveSocketHandshake>;target?:string;proxyUrl?:string;previousSource?:string;environmentReady:boolean;
   environmentControls:ReactNode;authFields:ReactNode;validAuth:boolean;
   phase?:SocketPhase;messages:SocketMessage[];error?:string;
   save:(mode:'save'|'saveAs')=>void;change:(draft:SocketDraft)=>void;run:(action:SocketAction)=>void;
 }
 
-export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,previousSource,environmentControls,environmentReady,
+export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,environmentControls,environmentReady,
   authFields,validAuth,save,change,phase,messages,error,run}:WebSocketPanelProps){
   const bodyId=useId();
   const active=phase==='connecting' || phase==='open' || phase==='closing';
@@ -30,12 +30,14 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prev
       <span role="status" className="http-ws-phase" data-phase={phase}>{phase?{connecting:'连接中',open:'已连接',closing:'正在断开',closed:'已断开'}[phase]:'未连接'}</span>
       {name && <button className="btn btn-ghost btn-sm" disabled={!canSave} onClick={()=>save('saveAs')}>另存为</button>}
       <button className="btn btn-secondary btn-sm" disabled={!canSave} onClick={()=>save('save')}>保存请求</button></div></header>
-      <div className="http-env-bar">{environmentControls}
-        {target && <span className="http-target">目标 <code aria-label="目标主机">{target}</code></span>}
-      </div>
+      <div className="http-env-bar">{environmentControls}</div>
       <div className="http-ws-address"><VariableField value={draft.url} change={url=>change({...draft,url})}>{props=><input {...props} className="input" aria-label="WebSocket 地址" placeholder="ws:// 或 wss://" disabled={active} spellCheck={false}/>}</VariableField>
         {active?<button className="btn btn-secondary" disabled={phase==='closing'} onClick={()=>run({id,kind:'disconnect'})}>断开</button>:
-          <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',url:address!,header})}>连接</button>}</div>
+          <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',url:address!,header,proxyUrl})}>连接</button>}</div>
+      {target && <div className="http-ws-route">
+        <span>目标 <code aria-label="目标主机">{target}</code></span>
+        <span>{proxyUrl?<>经代理 <code>{proxyUrl}</code></>:'直连'}</span>
+      </div>}
       <details className="http-ws-auth"><summary>鉴权</summary><fieldset disabled={active}>{authFields}</fieldset></details>
       {!active && !validAuth?<p className="http-missing">请填写有效的环境变量名和请求头名称。</p>:
         !active && handshakeError && <p className="http-missing">{handshakeError}</p>}

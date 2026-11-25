@@ -289,6 +289,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 
 .http-ws header span,.http-card.http-stream header span {font-size:12px;color:var(--muted-foreground)}
 .http-ws-address,.http-ws-compose,.http-ws-send {display:flex;align-items:center;gap:8px}
+.http-ws-route {display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;font-size:12px;color:var(--muted-foreground);overflow-wrap:anywhere}
 .http-ws-address {margin-top:12px}.http-ws-address input {flex:1;min-width:0}
 .http-ws-compose {justify-content:space-between;margin:16px 0 6px;font-size:13px}
 .http-ws-compose select {height:28px}

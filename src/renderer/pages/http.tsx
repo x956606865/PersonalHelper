@@ -65,7 +65,7 @@ const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSO
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
-  socketPhase?:SocketPhase;socketTarget?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
+  socketPhase?:SocketPhase;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
   exampleRequest?:ReturnType<typeof sentExampleRequest>;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
@@ -398,7 +398,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(items=>[...items,item]);setActiveId(item.id);
   }
   async function runSocket(action:SocketAction){
-    if(action.kind==='connect')update({socketPhase:'connecting',socketTarget:handshake?.target,socketEnvironment:environment?.name,socketError:undefined,socketMessages:[]});
+    if(action.kind==='connect')update({socketPhase:'connecting',socketTarget:handshake?.target,socketProxyUrl:action.proxyUrl,socketEnvironment:environment?.name,socketError:undefined,socketMessages:[]});
     if(action.kind==='disconnect')update({socketPhase:'closing'});
     try{await client.socket(action);}
     catch(e){update({socketError:errorText(e),...(action.kind==='connect'?{socketPhase:'closed' as const}:{})});}
@@ -764,7 +764,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button>
         <button className="btn btn-ghost btn-sm" disabled={!libraryReady} title="复制当前草稿到新标签" onClick={duplicateDraft}><Icon name="copy" size={14}/>复制草稿</button></div>
       <HttpSplitLayout panelId={panelId} tabId={id} labelledBy={tabPrefix+id} http={!active.ws} scroll={scrollByTab.current.get(id)!} editor={
-      <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
+      <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target} proxyUrl={socketBusy?active.socketProxyUrl:environment?.proxyUrl}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
         environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
