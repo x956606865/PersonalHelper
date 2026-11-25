@@ -134,6 +134,45 @@ function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId}:RequestT
   return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId};
 }
 
+// Compare editable values, including incomplete drafts. Workspace and library schemas can order keys differently.
+function sameValues(a:unknown,b:unknown):boolean{
+  if(a===b)return true;
+  if(!a || !b || typeof a!=='object' || typeof b!=='object')return false;
+  if(Array.isArray(a) || Array.isArray(b))return Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>sameValues(v,b[i]));
+  const left=a as Record<string,unknown>,right=b as Record<string,unknown>;
+  return Object.keys(left).every(key=>sameValues(left[key],right[key])) && Object.keys(right).every(key=>right[key]===undefined || key in left);
+}
+function comparableRequest(request:HttpRequest){
+  return {...request,url:request.url.trim(),followRedirects:!!request.followRedirects,
+    headers:request.headers.filter(([k,v])=>k || v),pathParams:request.pathParams?.filter(([,v])=>v)??[],
+    pausedForm:request.pausedForm??[]};
+}
+function hasUnsavedChanges(item:RequestTab,entry?:SavedRequest){
+  if(item.ws){
+    const saved=entry?.kind==='websocket'?entry:undefined;
+    return !sameValues(item.ws,saved?.request??{url:'',format:'text',body:''}) || !sameValues(item.auth,saved?.auth);
+  }
+  const saved=entry?.kind==='websocket'?undefined:entry;
+  const example=saved?.examples?.find(e=>e.id===item.exampleId);
+  const base=saved?.request??emptyRequest();
+  const expected=example?applyExample(base,example):base;
+  const expectedHeaders=example?.source?[]:saved?.paused?.headers??[];
+  return !sameValues(item.auth,example?.source?example.source.auth:saved?.auth)
+    || !sameValues(item.paused.query,(example?example.pausedQuery:saved?.paused?.query)??[])
+    || !sameValues(item.paused.headers.filter(r=>r.pair[0] || r.pair[1]),expectedHeaders)
+    || !sameValues(comparableRequest(storedTab(item).draft),comparableRequest(expected));
+}
+
+function checkedDraft(draft:Draft,pathFields:Map<string,string>,enabledOnly=false){
+  const canHaveBody=allowsHttpBody(draft.method);
+  const parts=canHaveBody?draft.multipart:undefined;
+  const result=httpTemplate.safeParse({...draft,pathParams:pathFields.size?[...pathFields]:undefined,headers:draft.headers.filter(([k,v])=>k || v),
+    multipart:enabledOnly?parts?.filter(part=>!part.disabled):parts,pausedForm:!enabledOnly && canHaveBody?draft.pausedForm:undefined,
+    binary:canHaveBody?draft.binary:undefined,body:canHaveBody?draft.body:''});
+  if(!result.success)throw new Error('请检查 HTTP 地址、请求头和表单字段。');
+  return result.data;
+}
+
 export function HttpProjectWorkspace({visible}:{visible:boolean}){
   const {client}=useHttpProject();
   const [workspace,setWorkspace]=useState<HttpWorkspace|null>();
@@ -295,6 +334,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   const [loadError,setLoadError]=useState('');
   const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'|'openapi'|'preview'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
+  const [closingId,setClosingId]=useState<string>();
+  const closingTab=tabs.find(item=>item.id===closingId);
+  const closingEntry=entries.find(entry=>entry.id===closingId);
   const [saving,setSaving]=useState(false);
   const busy=saving || !!transfer;
   useEffect(()=>client.onReceiving(({sendId,events})=>setTabs(items=>items.map(item=>{
@@ -388,13 +430,22 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     item.auth=sent.edit?.auth??(projectPolicy.auth?{kind:'none'}:undefined);
     setTabs(items=>[...items,item]);setActiveId(item.id);setShowHistory(false);
   }
+  function requestClose(item:RequestTab,dirty:boolean){
+    if(!dirty){closeTab(item);return;}
+    setClosingId(item.id);setFeedback('');setValue('');setSaveFolder('');
+  }
   function closeTab(item:RequestTab){
     if(item.transfer || (item.socketPhase && item.socketPhase!=='closed'))return;
     scrollByTab.current.delete(item.id);
-    const remaining=tabs.filter(other=>other.id!==item.id);
-    if(!remaining.length)remaining.push(createTab(nextNumber.current++,envId));
-    if(item.id===activeId)setActiveId(remaining[Math.min(tabs.indexOf(item),remaining.length-1)]!.id);
-    setTabs(remaining);
+    if(tabs.length===1){
+      const blank=createTab(nextNumber.current++,envId);
+      setTabs([blank]);setActiveId(blank.id);return;
+    }
+    if(item.id===activeId){
+      const index=tabs.findIndex(tab=>tab.id===item.id);
+      setActiveId((tabs[index+1]??tabs[index-1])!.id);
+    }
+    setTabs(current=>current.filter(t=>t.id!==item.id));
   }
   function copyName(entry:SavedRequest){
     const names=new Set(entries.filter(row=>row.folderId===entry.folderId).map(row=>row.name));
@@ -453,9 +504,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setValue(which==='saveAs' && selected?copyName(selected):selected?.name??'');setFeedback('');setModal(which);
   }
   function checked(enabledOnly=false){
-    const result=httpTemplate.safeParse({...draft,pathParams:resolved.pathFields.size?[...resolved.pathFields]:undefined,headers:draft.headers.filter(([k,v])=>k || v),multipart:enabledOnly?enabledParts:parts,pausedForm:!enabledOnly && allowsHttpBody(draft.method)?draft.pausedForm:undefined,binary,body:allowsHttpBody(draft.method)?draft.body:''});
-    if(!result.success)throw new Error('请检查 HTTP 地址、请求头和表单字段。');
-    return result.data;
+    return checkedDraft(draft,resolved.pathFields,enabledOnly);
   }
   function chooseExample(example?:RequestExample){
     if(!selectedHttp)return;
@@ -466,13 +515,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       paused:{headers:example?.source?[]:currentExample?.source?selectedHttp.paused?.headers??[]:paused.headers,query:example?example.pausedQuery??[]:selectedHttp.paused?.query??[]},
       tab:values.body || values.pausedForm?.length || values.multipart || values.binary?'请求体':'查询参数'});
   }
-  function captureExample(request:HttpRequest,name:string,previous?:RequestExample):RequestExample{
-    return {...exampleValues(request,selectedHttp?.request.headers),name,id:previous?.id??crypto.randomUUID(),
-      pausedQuery:paused.query.length?paused.query:undefined,response:previous?.response};
-  }
   async function createExample(name:string){
     if(!selectedHttp)return;
-    const example=captureExample(checked(),name);
+    const example:RequestExample={...exampleValues(checked(),selectedHttp.request.headers),id:crypto.randomUUID(),name,
+      pausedQuery:paused.query.length?paused.query:undefined};
     const entry={...selectedHttp,examples:[...selectedHttp.examples??[],example]};
     await client.save(entry);rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
   }
@@ -493,32 +539,41 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     await client.save(saved);rememberEntry(saved);toast('success','已保存示例「'+name+'」');
   }
   async function save(){
-    if(!value.trim()){setFeedback('请填写请求名称。');return;}
+    const target=closingTab??active;
+    const saved=closingTab?closingEntry:selected;
+    const http=saved?.kind==='websocket'?undefined:saved;
+    const name=closingTab && saved?saved.name:value.trim();
+    if(!name){setFeedback('请填写请求名称。');return;}
     setSaving(true);
     try{
-      const metadata={id:modal==='saveAs'?crypto.randomUUID():id,folderId:saveFolder||undefined,name:value.trim()};
+      const metadata={id:modal==='saveAs'?crypto.randomUUID():target.id,folderId:closingTab && saved?saved.folderId:saveFolder||undefined,name};
       let entry:SavedRequest;
-      if(active.ws){
-        entry={...metadata,kind:'websocket',auth:active.auth,request:active.ws};
+      if(target.ws){
+        entry={...metadata,kind:'websocket',auth:target.auth,request:target.ws};
       }else{
+        const {draft,paused}=target;
+        const currentExample=http?.examples?.find(e=>e.id===target.exampleId);
         const headers=splitRows(pairRows(draft.headers,paused.headers).filter(row=>row.pair[0] || row.pair[1]));
         const savedPaused={query:paused.query,headers:headers.paused};
-        let request=checked(),examples=selectedHttp?.examples;
-        if(currentExample && selectedHttp){
-          const example=captureExample(request,currentExample.name,currentExample);
+        let request=target===active?checked():checkedDraft(draft,resolveHttpDraft(draft).pathFields),examples=http?.examples;
+        if(currentExample && http){
+          const example={...currentExample,...exampleValues(request,http.request.headers),pausedQuery:paused.query.length?paused.query:undefined};
           if(currentExample.source){
-            Object.assign(example,sentExampleRequest(request,policy,archiveValues(credentialVariables(environment?[environment]:[],[policy]))));
+            const targetPolicy=target.auth??folderAuthChain(http.folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
+            const env=environments.find(e=>e.id===target.envId);
+            Object.assign(example,sentExampleRequest(request,targetPolicy,archiveValues(credentialVariables(env?[env]:[],[targetPolicy]))));
           }
           examples=examples?.map(item=>item.id===example.id?example:item);
-          request=currentExample.source?selectedHttp.request:applyExample(request,exampleValues(selectedHttp.request),example,selectedHttp.request.headers);
-          savedPaused.query=selectedHttp.paused?.query??[];
-          if(currentExample.source)savedPaused.headers=selectedHttp.paused?.headers??[];
+          request=currentExample.source?http.request:applyExample(request,exampleValues(http.request),example,http.request.headers);
+          savedPaused.query=http.paused?.query??[];
+          if(currentExample.source)savedPaused.headers=http.paused?.headers??[];
         }
-        entry={...metadata,reference:selectedHttp?.reference,bodyDefinition:selectedHttp?.bodyDefinition,parameters:selectedHttp?.parameters,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,reference:http?.reference,bodyDefinition:http?.bodyDefinition,parameters:http?.parameters,openApi:modal==='saveAs'?undefined:http?.openApi,auth:currentExample?.source?http?.auth:target.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
-      if(modal==='saveAs'){
+      if(closingTab){closeTab(closingTab);setClosingId(undefined);}
+      else if(modal==='saveAs'){
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);
         else{
           const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab,exampleId:active.exampleId};
@@ -673,20 +728,21 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=tabTitle(item);
+          const dirty=libraryReady && hasUnsavedChanges(item,entries.find(e=>e.id===item.id));
           const socketBusy=!!item.socketPhase && item.socketPhase!=='closed';
           return <div key={item.id} className="http-request-tab" data-active={item.id===id}>
             <button role="tab" id={tabPrefix+item.id} aria-controls={panelId} aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
-              title={title} onClick={()=>setActiveId(item.id)} onKeyDown={e=>{
+              aria-description={dirty?'有未保存的修改':undefined} title={dirty?title+' · 未保存':title} onClick={()=>setActiveId(item.id)} onKeyDown={e=>{
                 const next=e.key==='ArrowRight'?(i+1)%tabs.length:e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:
                   e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;
                 if(next<0)return;
                 e.preventDefault();const target=tabs[next]!.id;setActiveId(target);document.getElementById(tabPrefix+target)?.focus();
               }}>
               {item.transfer?<Icon name="loader" size={12} label="请求中"/>:!item.ws && <span className="http-method" data-method={item.draft.method}>{item.draft.method}</span>}
-              <span className="http-tab-title">{title}</span>
+              <span className="http-tab-title">{title}</span>{dirty && <span className="http-tab-dirty" aria-hidden="true"/>}
             </button>
-            <button className="http-close-tab" aria-label={'关闭 '+title} disabled={!!item.transfer || socketBusy}
-              title={socketBusy?'请先断开连接':item.transfer?'请先取消请求':'关闭标签'} onClick={()=>closeTab(item)}><Icon name="x" size={12}/></button>
+            <button className="http-close-tab" aria-label={'关闭 '+title} disabled={!libraryReady || saving || !!item.transfer || socketBusy}
+              title={socketBusy?'请先断开连接':item.transfer?'请先取消请求':'关闭标签'} onClick={()=>requestClose(item,dirty)}><Icon name="x" size={12}/></button>
           </div>;
         })}
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
@@ -814,6 +870,16 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       save={saveResponseExample} close={()=>setModal(undefined)}/>}
     {modal==='import' && <HttpImportDialog projectAuth={projectPolicy.auth} folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
       saved={importedEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
+    {closingTab && <Dialog title={'关闭「'+tabTitle(closingTab)+'」？'} closeLabel="关闭" description={
+      (closingEntry?(folderIndex.paths.get(closingEntry.folderId??'')??'根目录')+' / '+closingEntry.name+' · ':'')+'有未保存的修改。'}
+      onClose={()=>{if(!saving)setClosingId(undefined);}} footer={<>
+        <button className="btn btn-secondary" disabled={saving} onClick={()=>{setActiveId(closingTab.id);setClosingId(undefined);}}>继续编辑</button>
+        <button className="btn btn-ghost" disabled={saving} onClick={()=>{closeTab(closingTab);setClosingId(undefined);}}>放弃修改</button>
+        <button className="btn btn-primary" disabled={saving || (!closingEntry && !value.trim())} onClick={()=>void save()}>保存并关闭</button></>}>
+      {!closingEntry && <div className="http-folder-fields"><label className="http-label">请求名称<input className="input" maxLength={120} value={value} onChange={e=>setValue(e.target.value)}/></label>
+        <FolderSelect paths={folderIndex.paths} value={saveFolder} onChange={setSaveFolder} label="保存到文件夹"/></div>}
+      {feedback && <Notice tone="error">{feedback}</Notice>}
+    </Dialog>}
     {(modal==='save' || modal==='saveAs') && <Dialog title={modal==='saveAs'?'另存为新请求':'保存请求'} onClose={()=>{if(!saving)setModal(undefined);}} closeLabel="关闭" footer={<>
       <button className="btn btn-secondary" disabled={saving} onClick={()=>setModal(undefined)}>取消</button>
       <button className="btn btn-primary" disabled={saving || !value.trim()} onClick={()=>void save()}>保存</button></>}>

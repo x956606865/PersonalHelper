@@ -86,7 +86,8 @@ try{
   await active(names[2]);assert.deepEqual(await labels(),names);
   assert.equal(await page.getByLabel('字段名称 1').inputValue(),'files');await page.getByText('待选择 · '+name,{exact:true}).waitFor();
   assert.equal(await button('发送').isDisabled(),true);await shot('reselect-file');
-  await button('关闭 '+names[2]).click();await quit();await launch();await button('接口').click();await active('创建订单');
+  await button('关闭 '+names[2]).click();await page.getByRole('dialog').getByRole('button',{name:'放弃修改'}).click();
+  await tab(names[2]).waitFor({state:'detached'});await quit();await launch();await button('接口').click();await active('创建订单');
   assert.deepEqual(await labels(),['查订单','创建订单']);await page.getByRole('region',{name:'响应'}).getByText('发送请求后在这里查看响应。',{exact:true}).waitFor();
   assert.deepEqual(hits,expected);assert.deepEqual(await saved(),original);
   console.log(JSON.stringify({restoredTabs:2,caret,fileReselection:true,closedTabRestored:false,requestsBeforeSend:0,qa:hits.QA.length,local:hits.本机.length}));

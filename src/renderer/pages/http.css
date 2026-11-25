@@ -106,6 +106,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-request-tab button:hover {background:var(--accent)}
 .http-request-tab [role=tab] {display:flex;align-items:center;gap:6px;padding:6px 5px;font:inherit;font-size:13px}
 .http-tab-title {max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.http-tab-dirty {width:6px;height:6px;flex:none;border-radius:50%;background:var(--primary)}
 .http-close-tab {display:grid;place-items:center;width:22px;height:22px}
 .http-close-tab:disabled {opacity:.35;cursor:default}
 .http-tab-panel {display:grid;min-width:0;gap:16px}
