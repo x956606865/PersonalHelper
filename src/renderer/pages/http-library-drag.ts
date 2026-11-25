@@ -1,9 +1,15 @@
 import {useState,type DragEvent} from 'react';
+import {z} from 'zod';
 import {insideFolder,type HttpFolder,type SavedRequest} from '../../contracts/http-client';
 
 export type LibraryItem=HttpFolder|SavedRequest;
 type Position='before'|'after'|'inside';
 type Order=Record<string,string[]>;
+const storedOrder=z.record(z.string(),z.array(z.string()));
+function readOrder(key:string):Order{
+  try{return storedOrder.safeParse(JSON.parse(localStorage.getItem(key)??'{}')).data??{};}
+  catch{return {};}
+}
 const root='root';
 const parentOf=(item:LibraryItem)=>'parentId' in item?item.parentId:item.folderId??null;
 
@@ -24,7 +30,7 @@ export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<stri
   siblings:(parent:string|null)=>LibraryItem[],move:(item:LibraryItem,parent:string|null)=>Promise<void>,
   reveal:(parent:string|null)=>void,onError:(message:string)=>void){
   const key='http-library-order:'+projectId;
-  const [order,setOrder]=useState<Order>(()=>JSON.parse(localStorage.getItem(key)??'{}'));
+  const [order,setOrder]=useState<Order>(()=>readOrder(key));
   const [source,setSource]=useState<LibraryItem>();
   const [marker,setMarker]=useState<{id:string;position:Position}>();
   const [saving,setSaving]=useState(false);
@@ -43,7 +49,7 @@ export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<stri
       if(!groups.has(key))groups.set(key,ordered(parent).map(sibling=>sibling.id));
     }
     return (restored:Set<string>)=>{
-      const latest:Order=JSON.parse(localStorage.getItem(key)??'{}');
+      const latest=readOrder(key);
       let changed=false;
       for(const [parent,original] of groups){
         const ranks=latest[parent];

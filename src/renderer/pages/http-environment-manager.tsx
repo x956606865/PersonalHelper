@@ -32,7 +32,7 @@ export function EnvironmentManager({environments,credentialKeys,tabNames,saved,d
     return <Dialog key="delete" title={'删除环境「'+env.name+'」？'} closeLabel="关闭" onClose={()=>{if(!busy)back();}} footer={<>
       <button className="btn btn-secondary" disabled={busy} onClick={back}>取消</button>
       <button className="btn btn-danger" disabled={busy} onClick={()=>void remove(env)}>删除环境</button></>}>
-      <p>此环境的变量和 Cookie 将被删除。</p>
+      <p>将删除此环境的变量和 Cookie，清除 OAuth 凭据，并取消正在进行的登录。</p>
       {affected.length>0 && <section className="http-env-affected"><h3>需要重新选择环境的标签</h3>
         <ul>{affected.map((name,i)=><li key={i}>{name}</li>)}</ul><p>标签中的草稿会保留。</p></section>}
       {error && <Notice tone="error">{error}</Notice>}

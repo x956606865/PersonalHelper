@@ -93,7 +93,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   const variables=new Map(env?.variables.filter(v=>v.enabled!==false).map(v=>[v.key,v]));
   const missing=new Set<string>();
   const secrets=new Set<string>();
-  function expand(text:string,query=false,credential=false){
+  function expand(text:string,query=false,credential=false,formatEncoded=query){
     return text.replace(placeholder,(token,key:string)=>{
       if(key.startsWith('$')){
         if(!dynamic)return token;
@@ -107,7 +107,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       if(!variable || (!variable.value && required)){missing.add(key);return '';}
       const value=variable.value;
       if(protectedValue || variable.secret || sensitiveKey(key))secrets.add(value);
-      return format?.(protectedValue?{...variable,secret:true}:variable,query) ?? (query?encodeURIComponent(value):value);
+      return format?.(protectedValue?{...variable,secret:true}:variable,formatEncoded) ?? (query?encodeURIComponent(value):value);
     });
   }
   const {base,query,fragment}=queryParts(draft.url);
@@ -124,7 +124,10 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
         pathError ||= '请填写路径参数 '+key+'。';
         return token;
       }
-      const materialized=dynamic?value.replace(placeholder,(token,key:string)=>key.startsWith('$')?dynamic(key as DynamicKey):token):value;
+      // Encode the complete segment after expanding its parts. cURL references
+      // must apply URL encoding at execution time, when their value is available.
+      const materialized=expand(value,false,false,true);
+      if(!materialized && !missing.size)pathError ||= '请填写路径参数 '+key+'。';
       const encoded=encodeURIComponent(materialized);
       const secret=sensitiveKey(key);
       if(secret){secrets.add(materialized);secrets.add(encoded);}

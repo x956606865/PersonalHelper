@@ -130,7 +130,7 @@ export interface HttpClient {
   saveCookie(environment:string|null,cookie:HttpCookie,original:HttpCookieKey|null):Promise<HttpCookie[]>;
   removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
   copyResponseText(text:string):Promise<void>;
-  copyCurl(draft:AuthDraft,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
+  copyCurl(draft:AuthDraft,environment:HttpEnvironment|undefined,files:File[]):Promise<{variables:string[];minimumVersion?:string}>;
   cancel(sendId:string):Promise<void>;
   onReceiving(listener:(update:HttpReceiving)=>void):()=>void;
   deleteEnvironment(id:string):Promise<void>;

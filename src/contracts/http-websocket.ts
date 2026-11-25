@@ -36,7 +36,7 @@ export function resolveSocketHandshake(ws:SocketDraft,defaults:FolderHeader[],po
   const address=isEnvironmentPath(ws.url)?undefined:socketAddress(resolved.request.url);
   const reserved=headers.find(([key])=>managedHeader.test(key));
   const error=(policy?.kind==='pkce'?'浏览器登录目前仅支持 HTTP 请求。':policy?.kind==='oauth2'?'OAuth 2.0 客户端凭据目前仅支持 HTTP 请求。':'')
-    || (isEnvironmentPath(ws.url)?'请填写有效的 ws:// 或 wss:// 地址。':'') || resolved.authError
+    || (isEnvironmentPath(ws.url)?'请填写有效的 ws:// 或 wss:// 地址。':'') || (resolved.pathFields.size?'请在 WebSocket 地址中将 {'+[...resolved.pathFields.keys()][0]+'} 替换为实际值或 {{环境变量}}。':resolved.pathError) || resolved.authError
     || (resolved.missing.length?'缺少环境变量：'+resolved.missing.join('、'):
     !address && ws.url.trim()?'请填写有效的 ws:// 或 wss:// 地址。':
     reserved?(reserved[0].toLowerCase()==='sec-websocket-protocol'?'请在子协议输入框填写协议，并停用 Sec-WebSocket-Protocol 请求头。':'请停用由连接管理的请求头 '+reserved[0]+'。'):
@@ -53,5 +53,5 @@ export const socketAction=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('disconnect'),id:z.uuid()}),
 ]);
 export type SocketAction=z.infer<typeof socketAction>;
-export interface SocketMessage {time:number;direction:'发送'|'接收';body:string}
+export interface SocketMessage {time:number;direction:'发送'|'接收';body:string;displayBytes:number;originalBytes?:number}
 export type SocketUpdate={id:string;kind:'opened';protocol:string}|{id:string;kind:'closed';error?:string}|{id:string;kind:'message';message:SocketMessage};

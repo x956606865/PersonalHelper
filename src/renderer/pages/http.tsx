@@ -25,8 +25,8 @@ import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource,libraryCopyName} from './http-library';
 import {insertRestoredIds} from './http-library-drag';
-import {WebSocketPanel,type SocketPhase} from './http-websocket';
-import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
+import {appendSocketMessage,WebSocketPanel,type SocketLog,type SocketPhase} from './http-websocket';
+import {resolveSocketHandshake,type SocketAction,type SocketDraft} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
 import {bytes} from '../lib/format-bytes';
 import {HttpSizeDetails} from './http-response-size';
@@ -68,7 +68,7 @@ type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
   blankQueryRows?:BlankQueryRow[];
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
-  socketPhase?:SocketPhase;socketProtocol?:string;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
+  socketPhase?:SocketPhase;socketProtocol?:string;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketLog?:SocketLog;socketError?:string;
   exampleRequest?:ReturnType<typeof sentExampleRequest>;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
 }
@@ -228,9 +228,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     observer.observe(layout);return ()=>observer.disconnect();
   },[]);
   const libraryOpen=libraryOverride??!compact;
-  const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.map(tab=>({...tab,responseTab:'正文'}))??[createTab(1,localStorage.getItem(environmentKey)??'')]);
+  const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.length?initial.tabs.map(tab=>({...tab,responseTab:'正文'})):[createTab(1,localStorage.getItem(environmentKey)??'')]);
   const nextNumber=useRef(1+Math.max(...tabs.map(tab=>tab.number)));
-  const [activeId,setActiveId]=useState(initial?.layout.activeId??tabs[0]!.id);
+  const [activeId,setActiveId]=useState(initial?.layout?.activeId??tabs[0]!.id);
+  const [showRecovery,setShowRecovery]=useState(!!(initial?.layoutDamaged || initial?.skipped.length));
   const [draggedTab,setDraggedTab]=useState<string>();
   const [dropTab,setDropTab]=useState<string>();
   function finishTabDrag(){
@@ -247,7 +248,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     });
   }
   type Focus=NonNullable<WorkspaceLayout['focus']>;
-  const [editorFocus,setEditorFocus]=useState<{id:string;field:Focus}|null>(()=>initial?.layout.focus?{id:initial.layout.activeId,field:initial.layout.focus}:null);
+  const [editorFocus,setEditorFocus]=useState<{id:string;field:Focus}|null>(()=>initial?.layout?.focus?{id:initial.layout.activeId,field:initial.layout.focus}:null);
   const focus=editorFocus?.id===activeId?editorFocus.field:null;
   const previous=useRef<{tabs:RequestTab[];activeId:string;focus:WorkspaceLayout['focus']}|null>(null);
   const [draftError,setDraftError]=useState(false);
@@ -273,7 +274,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setEditorFocus(old=>old?.id===activeId && old.field.label===label && old.field.start===start && old.field.end===end?
       old:{id:activeId,field:{label,start,end}});
   }
-  const active=tabs.find(item=>item.id===activeId)!;
+  const active=tabs.find(item=>item.id===activeId)??tabs[0]!;
   const {id,draft,paused,envId,tab,result,transfer}=active;
   const scrollByTab=useRef(new Map<string,RequestScroll>());
   if(!scrollByTab.current.has(id))scrollByTab.current.set(id,{});
@@ -395,7 +396,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
   },[id,draft]);
   const lastFocus=useRef<HTMLElement|null>(null);
-  const restoreFocus=useRef(initial?.layout.focus);
+  const restoreFocus=useRef(initial?.layout?.focus);
   useLayoutEffect(()=>{
     if(!visible)return;
     const saved=restoreFocus.current;
@@ -423,7 +424,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     if(item.id!==event.id)return item;
     if(event.kind==='opened')return {...item,socketPhase:'open',socketProtocol:event.protocol};
     if(event.kind==='closed')return {...item,socketPhase:'closed',socketError:item.socketPhase==='closing'?undefined:event.error};
-    return {...item,socketMessages:[...(item.socketMessages??[]),event.message]};
+    return {...item,socketLog:appendSocketMessage(item.socketLog,event.message)};
   }))),[]);
   function openSocket(ws:SocketDraft={url:'',format:'text',body:''},savedId?:string,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
@@ -431,7 +432,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(items=>[...items,item]);setActiveId(item.id);
   }
   async function runSocket(action:SocketAction){
-    if(action.kind==='connect')update({socketPhase:'connecting',socketProtocol:undefined,socketTarget:handshake?.target,socketProxyUrl:action.proxyUrl,socketEnvironment:environment?.name,socketError:undefined,socketMessages:[]});
+    if(action.kind==='connect')update({socketPhase:'connecting',socketProtocol:undefined,socketTarget:handshake?.target,socketProxyUrl:action.proxyUrl,socketEnvironment:environment?.name,socketError:undefined,socketLog:undefined});
     if(action.kind==='disconnect')update({socketPhase:'closing'});
     try{await client.socket(action);}
     catch(e){update({socketError:errorText(e),...(action.kind==='connect'?{socketPhase:'closed' as const}:{})});}
@@ -694,23 +695,25 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       }
       await client.save(entry);
       rememberEntry(entry);
-      if(target.draftCopy && !closingTab && modal!=='saveAs')update({draftCopy:undefined});
-      if(closingTab){closeTab(closingTab);setClosingId(undefined);}
+      if(closingTab){closeTab({...closingTab,draftCopy:undefined});setClosingId(undefined);}
       else if(modal==='saveAs'){
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);
         else{
           const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab,exampleId:active.exampleId};
           setTabs(items=>[...items,item]);setActiveId(item.id);
         }
-      }
+      }else if(target.draftCopy)update({draftCopy:undefined});
       setModal(undefined);toast('success','请求已保存');
     }catch(e){setFeedback(errorText(e));}finally{setSaving(false);}
   }
   async function copyCurl(){
     try{
       const files=uploadFiles();
-      const variables=await client.copyCurl(applyAuth(inheritedDraft(checked(true)),policy,ancestorPolicies),environment,files);
-      toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
+      const {variables,minimumVersion}=await client.copyCurl(applyAuth(inheritedDraft(checked(true)),policy,ancestorPolicies),environment,files);
+      const details=['已复制 cURL'];
+      if(minimumVersion)details.push('需要 cURL '+minimumVersion+' 或更高版本');
+      if(variables.length)details.push('运行前请设置 '+variables.join('、'));
+      toast('success',details.join('，'));
     }catch(e){toast('error',errorText(e));}
   }
   async function send(download=false){
@@ -847,6 +850,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <div className="http-page-tools"><button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button>
         <div className="http-environment-picker">{environmentControls}</div></div></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
+    {showRecovery && initial && <Notice tone="warning" actions={<button className="btn btn-ghost btn-sm" onClick={()=>setShowRecovery(false)}>知道了</button>}>
+      {initial.layoutDamaged && '未能读取原标签顺序。'}
+      {!!initial.skipped.length && '未能恢复以下草稿：'+initial.skipped.map(({id,position})=>entries.find(entry=>entry.id===id)?.name??'第 '+position+' 个标签').join('、')+'。'}
+    </Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
     <div ref={layoutRef} className="http-layout" data-library={libraryOpen}><HttpLibrary libraryId={panelId+'-library'} hidden={!libraryOpen} entries={entries} index={folderIndex} activeId={id} variables={variableNames} baseVariables={baseVariables} exampleId={active.exampleId}
       open={selectLibraryEntry} exampleAction={(entry,action,example)=>{
@@ -914,7 +921,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         headerFields={<InheritedHeaders label="握手头" defaults={defaults} paths={folderIndex.paths} rows={active.ws.headers??[]}
           update={rows=>update({ws:{...active.ws!,headers:rows.length?rows:undefined}})}/>} protocol={active.socketProtocol}
         authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
-        messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
+        log={active.socketLog} error={active.socketError} run={runSocket}/>:
       <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2 title={selected?.name}>{currentExample? <>{selected?.name}<span className="http-example-context"> / {currentExample.name}</span></>:selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>
         <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>

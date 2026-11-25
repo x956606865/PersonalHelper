@@ -1,6 +1,6 @@
 import {inheritedQuery,withQueryDefaults,type QueryDefault} from './http-query-defaults';
 import {archiveValues,credentialVariables} from './http-archive-values';
-import {folderAuthChain,managedHeaderNames,managedQueryNames,type HttpAuth} from './http-auth';
+import {folderAuthChain,authHeaderName,managedQueryNames,type HttpAuth} from './http-auth';
 import type {HttpFolder,HttpRequest,PausedRows,SavedRequest,ProjectPolicy} from './http-client';
 import {encodeHttpPairs,inheritedBaseUrl,isEnvironmentPath,queryParts,type HttpEnvironment} from './http-environment';
 import {folderHeaders,withFolderHeaders} from './http-folder-headers';
@@ -46,8 +46,8 @@ function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:Pau
   const raw=(protocol?protocol+'://':'')+authority+(pathname?'/'+path.join('/'):'')+(encoded?'?'+encoded:'')+values.text(fragment);
   const url={raw,protocol,host,path:pathname?path:undefined,port,hash:values.text(fragment.slice(1))||undefined,query:queryRows,
     variable:rows(request.pathParams??[],values)};
-  const managedHeaders=managedHeaderNames(policies);
-  const header=rows(request.headers,values,paused?.headers).filter(row=>!managedHeaders.has(row.key.toLowerCase()));
+  const managedHeader=authHeaderName(policies.find(policy=>policy!==undefined))?.toLowerCase();
+  const header=rows(request.headers,values,paused?.headers).filter(row=>row.key.toLowerCase()!==managedHeader);
   const mime=request.headers.find(([k])=>k.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase();
   let body;
   if(request.binary)body={mode:'file',file:{src:request.binary.hint?.split(/[/\\]/).pop()??''}};
@@ -74,10 +74,10 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
       if(entry.folderId!==folder.id)continue;
       if(entry.kind==='websocket'){skipped++;continue;}
       const template={...entry.request,baseUrlVariable:entry.request.baseUrlVariable??baseUrlVariable};
-      const request=serializeRequest(withFolderHeaders(withQueryDefaults(template,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,[...inherited,entry.auth]);
+      const request=serializeRequest(withFolderHeaders(withQueryDefaults(template,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,[entry.auth,...inherited]);
       const response=(entry.examples??[]).map(example=>{
         const draft=applyExample(template,example);
-        const originalRequest=serializeRequest(withFolderHeaders(withQueryDefaults(draft,example.pausedQuery??[],query),example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,[...inherited,entry.auth,example.source?.auth]);
+        const originalRequest=serializeRequest(withFolderHeaders(withQueryDefaults(draft,example.pausedQuery??[],query),example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,[example.source?.auth,entry.auth,...inherited]);
         const sample=example.response;
         return {name:example.name,originalRequest,code:sample?.status,status:sample?.statusText,
           header:sample?rows(sample.headers,values):undefined,body:sample?values.body(sample.body):undefined};

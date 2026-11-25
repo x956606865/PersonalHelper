@@ -163,5 +163,6 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     init.unshift('while [ "${'+name+'%/}" != "$'+name+'" ]; do '+name+'="${'+name+'%/}"; done');
   }
   const command=init.length?'('+[...init,args.join(' ')].join(' && ')+')':args.join(' ');
-  return {command,variables:[...new Set(bindings.values())].filter(name=>!generated.has(name))};
+  const minimumVersion=request.followRedirects && !implicitMethod?'8.16.0':imports.size?'8.3.0':undefined;
+  return {command,variables:[...new Set(bindings.values())].filter(name=>!generated.has(name)),minimumVersion};
 }

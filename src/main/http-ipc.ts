@@ -1,5 +1,6 @@
 import {browserLoginContext} from '../contracts/http-oauth';
-import {browserSession,browserSessionKey,loginInBrowser} from './http-browser-login';
+import {browserSession,browserSessionKey,clearBrowserSessions,loginInBrowser} from './http-browser-login';
+import {clearClientTokens} from './http-oauth';
 import {postmanEnvironment} from '../contracts/http-postman-environment';
 import {exportOpenApi} from '../contracts/http-import/openapi-export';
 import {exportPostmanFolder} from '../contracts/http-postman-export';
@@ -39,7 +40,7 @@ function projectStores(root:string,id:string){
     folders:new HttpFolders(path.join(root,'http-folders.sqlite')),
     cookies,
     history:new HttpHistory(path.join(root,'http-history.sqlite')),
-    logins:new Map<string,AbortController>(),sockets:new HttpWebSockets(id,cookies),transfers:new Map<string,{controller:AbortController;requestId:string}>(),
+    logins:new Map<string,{environment:string;controller:AbortController}>(),sockets:new HttpWebSockets(id,cookies),transfers:new Map<string,{controller:AbortController;requestId:string}>(),
   };
 }
 type Stores=ReturnType<typeof projectStores>;
@@ -69,12 +70,12 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     const context=browserLoginContext.parse(input),key=browserSessionKey(s.id,context);
     const sender=window.webContents,pending=sender.id+':'+key;
     if(action==='status'){const session=browserSession(key);return session?{expiresAt:session.expiresAt}:null;}
-    if(action==='cancel'){s.logins.get(pending)?.abort();return null;}
+    if(action==='cancel'){s.logins.get(pending)?.controller.abort();return null;}
     if(action!=='start' || s.logins.has(pending))throw new Error('无法开始新的登录。');
     const controller=new AbortController(),cancel=()=>controller.abort();
-    s.logins.set(pending,controller);sender.once('destroyed',cancel);
+    s.logins.set(pending,{environment:context.environment,controller});sender.once('destroyed',cancel);
     try{
-      const status=await loginInBrowser(key,context,url=>shell.openExternal(url),AbortSignal.any([controller.signal,AbortSignal.timeout(300000)]));
+      const status=await loginInBrowser(s.id,context,url=>shell.openExternal(url),AbortSignal.any([controller.signal,AbortSignal.timeout(300000)]));
       if(!window.isDestroyed())window.focus();
       return status;
     }catch(e){
@@ -88,6 +89,9 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   handle('delete-environment',1,async(s,_,input)=>{
     const id=httpEnvironment.shape.id.parse(input);
     await deleteHttpEntry(s.environments,id);
+    for(const login of s.logins.values())if(login.environment===id)login.controller.abort();
+    clearBrowserSessions(s.id,id);
+    clearClientTokens(s.id+':'+id);
     s.cookies.clearEnvironment(id);
   });
   handle('list',0,s=>listRequests(s.requests));
@@ -241,9 +245,9 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     const draft=curlDraft.parse(input),env=httpEnvironment.optional().parse(environment);
     const resolved=resolveHttpDraft(draft,env);
     const hasCookie=!!resolved.target && !!s.cookies.header(env?.id??'',resolved.request);
-    const {command,variables}=copyableCurl(draft,env,httpUploads.parse(uploads),hasCookie);
+    const {command,variables,minimumVersion}=copyableCurl(draft,env,httpUploads.parse(uploads),hasCookie);
     await clipboard.writeText(command);
-    return variables;
+    return {variables,minimumVersion};
   });
   handle('socket',1,(s,window,action)=>s.sockets.handle(window.webContents,action));
   handle('cancel',1,(s,window,id)=>{

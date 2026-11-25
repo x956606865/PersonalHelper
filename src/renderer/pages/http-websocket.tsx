@@ -3,6 +3,20 @@ import {useId,useState,type ReactNode} from 'react';
 import {useHttpCookiePreview} from './use-http-cookie-preview';
 import {socketCookieTarget,socketTemplateUrl,type resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {Dialog,Notice} from '../components/ui';
+import {bytes} from '../lib/format-bytes';
+
+export interface SocketLog {messages:SocketMessage[];displayBytes:number;omitted:number}
+const emptyLog:SocketLog={messages:[],displayBytes:0,omitted:0};
+
+export function appendSocketMessage(log:SocketLog=emptyLog,message:SocketMessage):SocketLog {
+  let displayBytes=log.displayBytes+message.displayBytes;
+  let first=0;
+  while(first<log.messages.length && (log.messages.length-first>=1000 || displayBytes>1024*1024)){
+    displayBytes-=log.messages[first++]!.displayBytes;
+  }
+  const retained=first?log.messages.slice(first):log.messages;
+  return {messages:retained.concat(message),displayBytes,omitted:log.omitted+first};
+}
 
 export type SocketPhase='connecting'|'open'|'closing'|'closed';
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'});
@@ -11,12 +25,13 @@ interface WebSocketPanelProps {
   id:string;environmentId:string|null;environmentName?:string;draft:SocketDraft;name?:string;libraryReady:boolean;
   handshake:ReturnType<typeof resolveSocketHandshake>;target?:string;proxyUrl?:string;previousSource?:string;environmentReady:boolean;
   headerFields:ReactNode;protocol?:string;authFields:ReactNode;validAuth:boolean;
-  phase?:SocketPhase;messages:SocketMessage[];error?:string;
+  phase?:SocketPhase;log?:SocketLog;error?:string;
   save:(mode:'save'|'saveAs')=>void;change:(draft:SocketDraft)=>void;run:(action:SocketAction)=>void;
 }
 
 export function WebSocketPanel({id,environmentId,environmentName,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,headerFields,protocol,environmentReady,
-  authFields,validAuth,save,change,phase,messages,error,run}:WebSocketPanelProps){
+  authFields,validAuth,save,change,phase,log=emptyLog,error,run}:WebSocketPanelProps){
+  const {messages,omitted}=log;
   const bodyId=useId();
   const [preview,setPreview]=useState(false);
   const active=phase==='connecting' || phase==='open' || phase==='closing';
@@ -71,11 +86,11 @@ export function WebSocketPanel({id,environmentId,environmentName,draft,name,libr
         <button className="btn btn-primary btn-sm" disabled={phase!=='open' || invalidJson || !draft.body}
           onClick={()=>run({id,kind:'send',body:draft.body})}>发送消息</button></div>
     </section>
-    <section className="http-card http-stream"><header><h2>消息记录</h2><span>{messages.length>0 && previousSource && previousSource+' · '}{messages.length} 条</span></header>
+    <section className="http-card http-stream"><header><h2>消息记录</h2><span>{messages.length>0 && previousSource && previousSource+' · '}{omitted>0 && '已省略 '+omitted+' 条 · 最近 '}{messages.length} 条</span></header>
       {messages.length?<div className="http-stream-scroll"><table aria-label="WebSocket 消息记录"><thead><tr>
         <th scope="col">时间</th><th scope="col">方向</th><th scope="col">正文</th></tr></thead>
-        <tbody>{messages.map((msg,i)=><tr key={i}><td><time dateTime={new Date(msg.time).toISOString()}>{clock.format(msg.time)}</time></td>
-          <td>{msg.direction}</td><td>{msg.body}</td></tr>)}</tbody></table></div>:<p className="http-muted">暂无收发消息。</p>}
+        <tbody>{messages.map((msg,i)=><tr key={omitted+i}><td><time dateTime={new Date(msg.time).toISOString()}>{clock.format(msg.time)}</time></td>
+          <td>{msg.direction}</td><td>{msg.originalBytes!==undefined && <small className="http-ws-preview-size">显示前 {bytes(msg.displayBytes)}，共 {bytes(msg.originalBytes)}</small>}{msg.body}</td></tr>)}</tbody></table></div>:<p className="http-muted">暂无收发消息。</p>}
     </section>
   </>;
 }

@@ -294,6 +294,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-stream th {position:sticky;top:0;background:var(--muted);font:500 12px var(--font-sans,sans-serif);color:var(--muted-foreground)}
 .http-stream th:first-child {width:128px}.http-stream th:nth-child(2) {width:22%}
 .http-stream time {white-space:nowrap}
+.http-ws-preview-size {display:block;color:var(--muted-foreground);font:12px/1.5 var(--font-sans,sans-serif);margin-bottom:4px}
 .http-stream td {border-top:1px solid var(--border)}
 
 .http-ws header span,.http-card.http-stream header span {font-size:12px;color:var(--muted-foreground)}

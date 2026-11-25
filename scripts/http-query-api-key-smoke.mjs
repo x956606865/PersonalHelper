@@ -60,7 +60,9 @@ try{
   assert.ok(await button('发送').isDisabled());
   for(const env of endpoints){
     await selectEnv('new');await field('环境名称').fill(env.name);await field('变量值 1').fill(env.url);
-    await field('变量名 2').fill('orderKey');await field('保密 2').uncheck();await field('变量值 2').fill(env.key);
+    await field('变量名 2').fill('orderKey');
+    assert.ok(await field('保密 2').isChecked());assert.ok(await field('保密 2').isDisabled());
+    await field('变量值 2').fill(env.key);
     await button('保存环境').click();await dialog().waitFor({state:'hidden'});env.id=await field('当前环境').inputValue();
   }
   assert.deepEqual(counts(),[0,0]);

@@ -1,9 +1,14 @@
 import {openHttpRoute} from './http-route';
+import {readOAuthToken} from './http-oauth';
 import {randomBytes,createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {type BrowserLoginContext} from '../contracts/http-oauth';
 
-const sessions=new Map<string,{token:string;expiresAt:number|null}>();
+const sessions=new Map<string,{project:string;environment:string;token:string;expiresAt:number|null}>();
+
+export function clearBrowserSessions(project:string,environment:string){
+  for(const [key,entry] of sessions)if(entry.project===project && entry.environment===environment)sessions.delete(key);
+}
 
 export function browserSessionKey(project:string,context:BrowserLoginContext){
   const {environment,origin,grant}=context;
@@ -15,7 +20,8 @@ export function browserSession(key:string){
   return session;
 }
 
-export async function loginInBrowser(key:string,{grant,proxyUrl}:BrowserLoginContext,open:(url:string)=>Promise<void>,signal:AbortSignal){
+export async function loginInBrowser(project:string,context:BrowserLoginContext,open:(url:string)=>Promise<void>,signal:AbortSignal){
+  const {environment,grant,proxyUrl}=context;
   const state=randomBytes(32).toString('base64url'),verifier=randomBytes(48).toString('base64url');
   const callback=new URL(grant.redirectUri);
   const authorize=new URL(grant.authorizationUrl);
@@ -47,14 +53,12 @@ export async function loginInBrowser(key:string,{grant,proxyUrl}:BrowserLoginCon
     const response=await route.send(grant.tokenUrl,{method:'POST',redirect:'manual',signal,headers:{Accept:'application/json'},
       body:new URLSearchParams({grant_type:'authorization_code',code,code_verifier:verifier,client_id:grant.clientId,redirect_uri:grant.redirectUri})});
     if(!response.ok){await response.body?.cancel();throw new Error('OAuth Token 服务返回 HTTP '+response.status+'。');}
-    const data=await response.json().catch(()=>null);
+    const {token,expiresIn}=await readOAuthToken(response,signal);
     signal.throwIfAborted();
-    if(typeof data?.access_token!=='string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(data.access_token) || String(data.token_type).toLowerCase()!=='bearer')
-      throw new Error('OAuth Token 服务未返回有效的 Bearer Token。');
-    const seconds=Number(data.expires_in);
-    if(data.expires_in!=null && (!Number.isSafeInteger(seconds) || seconds<=0))throw new Error('OAuth Token 有效期无效，请重新登录。');
-    const expiresAt=data.expires_in==null?null:Date.now()+seconds*1000;
-    sessions.set(key,{token:data.access_token,expiresAt});
+    const seconds=Number(expiresIn);
+    if(expiresIn!=null && (!Number.isSafeInteger(seconds) || seconds<=0))throw new Error('OAuth Token 有效期无效，请重新登录。');
+    const expiresAt=expiresIn==null?null:Date.now()+seconds*1000;
+    sessions.set(browserSessionKey(project,context),{project,environment,token,expiresAt});
     return {expiresAt};
   }finally{server.close();server.closeAllConnections();await route.dispose();}
 }

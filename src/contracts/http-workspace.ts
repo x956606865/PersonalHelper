@@ -30,8 +30,14 @@ export const workspaceLayout=z.object({
   ids:z.array(z.uuid()).min(1),activeId:z.uuid(),
   focus:z.object({label:z.string(),start:z.number().int().nonnegative().nullable(),end:z.number().int().nonnegative().nullable()}).nullable(),
 });
-export const workspaceEdit=z.object({layout:workspaceLayout,changed:z.array(workspaceTab),removed:z.array(z.uuid())});
+export const workspaceEdit=z.object({
+  layout:workspaceLayout.refine(({ids,activeId})=>ids.includes(activeId) && new Set(ids).size===ids.length,'标签布局无效。'),
+  changed:z.array(workspaceTab),removed:z.array(z.uuid()),
+});
 export type WorkspaceTab=z.infer<typeof workspaceTab>;
 export type WorkspaceLayout=z.infer<typeof workspaceLayout>;
 export type WorkspaceEdit=z.infer<typeof workspaceEdit>;
-export type HttpWorkspace={layout:WorkspaceLayout;tabs:WorkspaceTab[]};
+export type HttpWorkspace={
+  layout:WorkspaceLayout|null;tabs:WorkspaceTab[];
+  skipped:{id:string;position:number}[];layoutDamaged:boolean;
+};

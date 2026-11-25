@@ -2,7 +2,20 @@ import {WebSocket} from 'undici';
 import {openHttpRoute} from './http-route';
 import type {WebContents} from 'electron';
 import type {HttpCookies} from './http-cookies';
-import {socketAction,socketCookieTarget,type SocketUpdate} from '../contracts/http-websocket';
+import {socketAction,socketCookieTarget,type SocketMessage,type SocketUpdate} from '../contracts/http-websocket';
+
+const previewBytes=64*1024;
+
+function logMessage(direction:SocketMessage['direction'],body:string):SocketMessage {
+  const size=Buffer.byteLength(body);
+  const time=Date.now();
+  if(size<=previewBytes)return {time,direction,body,displayBytes:size};
+  const prefix=Buffer.from(body.slice(0,previewBytes+1));
+  let end=previewBytes;
+  // Preserve the final complete UTF-8 character in the IPC preview.
+  while((prefix[end]! & 0xc0)===0x80)end--;
+  return {time,direction,body:prefix.toString('utf8',0,end),displayBytes:end,originalBytes:size};
+}
 
 export class HttpWebSockets{
   constructor(private readonly projectId:string,private readonly cookies:HttpCookies){}
@@ -23,7 +36,7 @@ export class HttpWebSockets{
     if(action.kind==='send'){
       if(current?.readyState!==WebSocket.OPEN)throw new Error('连接尚未打开。');
       current.send(action.body);
-      publish({id:action.id,kind:'message',message:{direction:'发送',time:Date.now(),body:action.body}});
+      publish({id:action.id,kind:'message',message:logMessage('发送',action.body)});
       return;
     }
     if(current)throw new Error('此标签已有 WebSocket 连接。');
@@ -49,8 +62,8 @@ export class HttpWebSockets{
     owner.once('destroyed',dispose);owner.once('did-navigate',dispose);owner.once('render-process-gone',dispose);
     let opened=false;
     socket.onopen=()=>{opened=true;publish({id:action.id,kind:'opened',protocol:socket.protocol});};
-    socket.onmessage=e=>publish({id:action.id,kind:'message',message:{direction:'接收',time:Date.now(),
-      body:typeof e.data==='string'?e.data:'二进制消息 · '+e.data.byteLength+' 字节'}});
+    socket.onmessage=e=>publish({id:action.id,kind:'message',message:logMessage('接收',
+      typeof e.data==='string'?e.data:'二进制消息 · '+e.data.byteLength+' 字节')});
     socket.onerror=()=>finish(action.proxyUrl && !opened
       ?'无法通过代理 '+action.proxyUrl+' 建立 WebSocket 连接，请检查代理和目标服务。'
       :'WebSocket 连接失败，请检查地址、鉴权、网络和 TLS 证书。');
