@@ -1,3 +1,4 @@
+import {diskMounts,startDiskScan} from './terminal-disk';
 import {listListeningPorts} from './listening-ports';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
@@ -85,6 +86,7 @@ interface Session {
   background?:boolean;
   stopRemoteJob?:()=>Promise<boolean>;
   remoteStopConfirmed?:boolean;
+  diskScan?:ReturnType<typeof startDiskScan>;
   docker?:PaneDocker;
   pm2?:PanePm2;
   containerShell?:{target:PaneDocker;id:string};
@@ -269,6 +271,19 @@ export class TerminalHost {
   firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
     return requestFirewall(this.sshTarget(owner,pane),request,password);
   }
+  diskMounts(owner:number,pane:string) {
+    return diskMounts(this.machinePane(owner,pane).remote);
+  }
+  async scanDisk(owner:number,pane:string,path:string) {
+    const session=this.machinePane(owner,pane);
+    if(session.diskScan)throw new Error('当前窗格已有目录扫描正在运行。');
+    const scan=startDiskScan(path,session.remote);
+    session.diskScan=scan;
+    try {return await scan.result;} finally {session.diskScan=undefined;}
+  }
+  cancelDisk(owner:number,pane:string) {
+    this.machinePane(owner,pane).diskScan?.cancel();
+  }
   listeningPorts(owner:number,pane:string) {
     return listListeningPorts(this.machinePane(owner,pane).remote);
   }
@@ -364,6 +379,7 @@ export class TerminalHost {
     this.sessions.set(id,session);
     const output = terminal.onData(onData ?? (data => this.send(owner, { id, type: 'data', data })));
     const exit = terminal.onExit(({ exitCode, signal }) => {
+      session.diskScan?.cancel();
       onExit?.();
       this.sessions.delete(id);
       output.dispose();

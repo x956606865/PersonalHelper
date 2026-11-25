@@ -8,10 +8,10 @@ const intervalKey = 'reipanel.terminal.performanceSeconds';
 function readSeconds() {
   return refreshSeconds.find(value => value === Number(localStorage.getItem(intervalKey))) ?? defaultRefreshSeconds;
 }
-function Gauge({label,percent,capacity,hint,toggle,expanded}:{label:string;percent:number|null;capacity?:Capacity|null;hint?:string;toggle?:()=>void;expanded?:boolean}) {
+function Gauge({label,percent,capacity,hint,toggle,expanded,actionLabel}:{label:string;percent:number|null;capacity?:Capacity|null;hint?:string;toggle?:()=>void;expanded?:boolean;actionLabel?:string}) {
   const Tag=toggle ? 'button' : 'div';
-  return <Tag className="performance-metric" title={hint} onClick={toggle} aria-expanded={expanded} aria-label={toggle ? label+'进程排行' : undefined}>
-    <div><span>{label}{toggle && <Icon name={expanded?'chevronUp':'chevronDown'} size={12}/>}</span><strong>{percent===null?'—':Math.round(percent)+'%'}</strong></div>
+  return <Tag className="performance-metric" title={hint} onClick={toggle} aria-expanded={expanded} aria-label={toggle ? (actionLabel ?? label+'进程排行') : undefined}>
+    <div><span>{label}{toggle && <Icon name={expanded===undefined?'chevronRight':expanded?'chevronUp':'chevronDown'} size={12}/>}</span><strong>{percent===null?'—':Math.round(percent)+'%'}</strong></div>
     <div className="performance-track" aria-hidden="true"><i style={{width:(percent ?? 0)+'%'}}/></div>
     {capacity && <small>{bytes(capacity.used)} / {bytes(capacity.total)}</small>}
   </Tag>;
@@ -20,8 +20,8 @@ function percent(capacity?:Capacity|null) {
   return capacity?.total ? 100 * capacity.used / capacity.total : null;
 }
 
-export function TerminalPerformance({remotePane,host,available,visible,sort,setSort}:{
-  sort?:'cpu'|'memory';setSort:(sort?:'cpu'|'memory')=>void;
+export function TerminalPerformance({remotePane,host,available,visible,sort,setSort,openDisk}:{
+  openDisk?:()=>void;sort?:'cpu'|'memory';setSort:(sort?:'cpu'|'memory')=>void;
   remotePane?:string;host?:string;available:boolean;visible:boolean;
 }) {
   const [processes,setProcesses]=useState<ProcessSample>();
@@ -89,7 +89,7 @@ export function TerminalPerformance({remotePane,host,available,visible,sort,setS
     </div>
     <Gauge label="CPU" toggle={()=>setSort(sort==='cpu'?undefined:'cpu')} expanded={sort==='cpu'} percent={data?.cpu ?? null} hint="所有核心的平均使用率"/>
     <Gauge label="内存" toggle={()=>setSort(sort==='memory'?undefined:'memory')} expanded={sort==='memory'} percent={percent(data?.memory)} capacity={data?.memory} hint="扣除可用内存的估算值，Mac 扣除空闲内存和文件缓存"/>
-    <Gauge label="磁盘" percent={percent(data?.disk)} capacity={data?.disk} hint="Mac 启动磁盘或 Linux 根文件系统的空间占用"/>
+    <Gauge label="磁盘" toggle={openDisk} actionLabel="查看磁盘空间" percent={percent(data?.disk)} capacity={data?.disk} hint="Mac 启动磁盘或 Linux 根文件系统的空间占用"/>
     <div className="performance-network"><span>网络速率</span><div>
       <span title="下载"><Icon name="download" size={12}/>{data?.network ? bytes(data.network.down)+'/s':'—'}</span>
       <span title="上传"><Icon name="upload" size={12}/>{data?.network ? bytes(data.network.up)+'/s':'—'}</span>

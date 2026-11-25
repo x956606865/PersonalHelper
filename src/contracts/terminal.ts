@@ -47,6 +47,9 @@ export interface TerminalClient {
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
   cronRequest(pane:string,request:import('./terminal-cron').CronRequest):Promise<import('./terminal-cron').CronTable>;
+  diskMounts(pane:string):Promise<import('./terminal-disk').DiskMount[]>;
+  scanDisk(pane:string,path:string):Promise<import('./terminal-disk').DiskScan|null>;
+  cancelDisk(pane:string):Promise<void>;
   listListeningPorts(pane:string):Promise<import('./listening-port').ListeningPort[]>;
   listSystemServices(pane:string):Promise<import('./terminal-system-services').SystemService[]>;
   readServiceJournal(pane:string,unit:string):Promise<{text:string;notice:string}>;

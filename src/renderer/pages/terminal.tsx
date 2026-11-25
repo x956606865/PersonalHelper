@@ -11,6 +11,7 @@ import {TerminalListeningPorts} from './terminal-listening-ports';
 import {TerminalSystemServices} from './terminal-system-services';
 import {TerminalFirewall} from './terminal-firewall';
 import {TerminalNginx} from './terminal-nginx';
+import {TerminalDisk} from './terminal-disk';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
 import {SshHostsDialog} from './terminal-ssh-hosts';
@@ -146,6 +147,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [servicesOpen,setServicesOpen]=useState(false);
   const [firewallOpen,setFirewallOpen]=useState(false);
   const [nginxPane,setNginxPane]=useState<{id:string;host:string}>();
+  const [diskOpen,setDiskOpen]=useState(false);
   const [performanceOpen,setPerformanceOpen]=useState(false);
   const [sshList,setSshList]=useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -183,13 +185,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' && !focusedPane.container ? focusedPane.id : undefined;
-  useEffect(()=>{if(!directorySource)setPortsOpen(false);},[directorySource]);
+  useEffect(()=>{if(!directorySource){setPortsOpen(false);setDiskOpen(false);}},[directorySource]);
   const container = focusedPane?.container;
   const backgroundPane = container && focusedPane.state === 'running' && focusedPane.remoteDirectory && !focusedPane.approvalTicket
     ? focusedPane.id : directorySource;
   useEffect(()=>{if(!directorySource || !focusedPane?.ssh){setFirewallOpen(false);setServicesOpen(false);setCronOpen(false);}},[directorySource,focusedPane?.ssh]);
   const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !portsOpen && !servicesOpen && !cronOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !portsOpen && !diskOpen && !servicesOpen && !cronOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -596,8 +598,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}
       pane={focusedPane.id} cwd={focusedPane.remoteDirectory} home={focusedPane.pm2Home} host={backgroundHost || '本机 Mac'} close={()=>setPm2Open(false)}
       install={directorySource ? ()=>setToolsPane({id:focusedPane.id,environmentOpen:true,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)}) : undefined}/>}
+    {visible && diskOpen && directorySource && <TerminalDisk key={'disk:'+directorySource} pane={directorySource} remote={!!focusedPane?.ssh}
+      host={backgroundHost || '本机 Mac'} cwd={focusedPane?.remoteDirectory} close={()=>{setDiskOpen(false);focusMovedPane(directorySource);}}/>}
     {performanceOpen && !focusedPane?.container && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
-      remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
+      openDisk={directorySource ? ()=>setDiskOpen(true) : undefined} remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
     {activeTab && <div id="terminal-workspace" role="tabpanel" aria-labelledby={'tab-'+activeTab.id}
       data-split={activeTab.layout.kind==='split' && !activeTab.maximized} className="terminal-workspace">
