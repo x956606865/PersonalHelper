@@ -524,12 +524,26 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .performance-processes th { position:sticky; top:0; background:var(--card); color:var(--muted-foreground); }
 .performance-processes tr>:first-child { text-align:left; }
 .performance-processes tbody tr:nth-child(odd) { background:var(--muted); }
-.ssh-file-location { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; }
-.ssh-file-location code { font-size:12px; overflow-wrap:anywhere; }
-.ssh-file-modes,.ssh-upload-files>div { display:flex; align-items:center; gap:6px; }
-.ssh-file-list { width:100%; padding:4px; font:inherit; color:var(--foreground); background:var(--background); border:1px solid var(--border); border-radius:6px; }
-.ssh-file-list option { padding:4px 6px; }
-.ssh-upload-files { display:grid; justify-items:start; gap:9px; }
+.ssh-file-browser {display:grid;gap:12px;min-width:0;font-size:13px}
+.ssh-file-browser header,.ssh-upload-files>div {display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.ssh-file-browser svg {flex:none}
+.ssh-file-browser header button {margin-left:auto}
+.ssh-directory-path {display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:5px;background:var(--muted);border-radius:8px}
+.ssh-directory-path span {display:inline-flex;align-items:center;gap:2px;min-width:0;max-width:100%}
+.ssh-directory-path svg {color:var(--muted-foreground)}
+.ssh-directory-path button,.ssh-directory-path strong {border:0;background:transparent;color:inherit;font:12px/1.5 var(--font-mono);padding:3px 5px;border-radius:4px;overflow-wrap:anywhere}
+.ssh-directory-path strong {font-weight:600}
+.ssh-directory-path button {cursor:pointer}
+.ssh-directory-path button:hover {background:var(--background)}
+.ssh-directory-list {padding:3px;max-height:46vh;min-height:90px;overflow:auto}
+.ssh-directory-list button {display:flex;gap:9px;align-items:center;width:100%;padding:7px 9px;border:0;border-radius:6px;color:inherit;background:transparent;font:inherit;text-align:left;cursor:pointer}
+.ssh-directory-list button:hover {background:var(--secondary)}
+.ssh-directory-list button[aria-pressed=true] {background:var(--muted);font-weight:600}
+.ssh-directory-list button span {flex:1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.ssh-directory-list p {padding:8px;color:var(--muted-foreground);margin:0}
+.ssh-upload-files {display:grid;justify-items:start;gap:9px}
+.ssh-upload-destination {background:var(--muted);border-radius:8px;padding:9px;overflow-wrap:anywhere}
+.ssh-browse-back {margin-right:auto}
 
 .tunnel-panel {display:grid;gap:14px;font-size:13px;}
 .tunnel-host,.tunnel-row {display:flex;align-items:center;gap:8px;}

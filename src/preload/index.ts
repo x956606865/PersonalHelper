@@ -124,6 +124,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   startBackground:(pane,cwd,command)=>ipcRenderer.invoke('terminal:background-start',pane,cwd,command),
   stopBackground:id=>ipcRenderer.invoke('terminal:background-stop',id),
   sshTunnels:(pane,request)=>ipcRenderer.invoke('terminal:ssh-tunnels',pane,request),
+  listRemoteEntries:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-entries',pane,cwd),
   listRemoteFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-files',pane,cwd),
   chooseUploadFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:upload-choose',pane,cwd),
   selectDroppedUploads:(pane,cwd,files)=>ipcRenderer.invoke('terminal:upload-drop',pane,cwd,Array.from(files,file=>webUtils.getPathForFile(file))),

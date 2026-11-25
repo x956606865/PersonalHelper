@@ -70,7 +70,6 @@ export async function checkOperations({page,app,button,pane,editor,run,container
   assert.deepEqual(execFileSync('docker',['exec',container,'cat',cwd+'/'+filename]),payload);
   await dialog.getByRole('button',{name:'取消'}).click();
   await openTerminalTool(page,'SSH 文件传输');
-  await dialog.getByRole('button',{name:'上传到此处'}).click();
   const picked=path.join(root,'选择上传.txt');
   await writeFile(picked,'native picker');
   await app.evaluate(({dialog},file)=>{
@@ -81,13 +80,13 @@ export async function checkOperations({page,app,button,pane,editor,run,container
       return {canceled:false,filePaths:[file]};
     };
   },picked);
-  await dialog.getByRole('button',{name:'选择本机文件…'}).click();
+  await dialog.getByRole('button',{name:'上传到此处'}).click();
   await dialog.getByText('选择上传.txt',{exact:true}).waitFor();
   await dialog.getByRole('button',{name:'上传',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   assert.equal(remoteExec('cat',cwd+'/选择上传.txt'),'native picker');
   await openTerminalTool(page,'SSH 文件传输');
-  await page.getByLabel('远端文件').selectOption(filename);
+  await dialog.getByRole('button',{name:filename,exact:true}).click();
   await page.screenshot({path:path.join(shots,'download.png')});
   await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},saved);
   await dialog.getByRole('button',{name:'下载到…'}).click();await dialog.waitFor({state:'hidden'});

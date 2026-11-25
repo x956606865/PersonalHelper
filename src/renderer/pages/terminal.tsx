@@ -636,7 +636,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         splitPane('row', agentTab, agentPane, {...newPane(), approvalTicket:ticket, ssh:source?.ssh, container:source?.container, remoteDirectory:source?.ssh || source?.container ? cwd : undefined, cwd});
         setCurrent(agentTab.id);
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
-    {visible && transferTarget && <TerminalFiles target={transferTarget} close={()=>setTransferTarget(undefined)}/>}
+    {visible && transferTarget && <TerminalFiles key={transferTarget.pane} target={transferTarget} close={()=>{setTransferTarget(undefined);focusMovedPane(transferTarget.pane);}}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && backgroundOpen && <TerminalBackground pane={backgroundPane} host={backgroundHost}
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}

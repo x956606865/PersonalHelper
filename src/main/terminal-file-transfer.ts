@@ -4,6 +4,7 @@ import {createWriteStream} from 'node:fs';
 import {mkdtemp,open,rename,rm} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
+import type {RemoteFileEntry} from '../contracts/terminal';
 import type {SshConnection} from './terminal-ssh';
 
 function directory(cwd:string) {
@@ -40,12 +41,23 @@ export class UploadSelections {
 }
 
 const listScript=`cd "$1" || exit 1
+[ -r . ] && [ -x . ] || { echo '没有读取此目录的权限。' >&2; exit 1; }
 for file in ./* ./.[!.]* ./..?*; do
-  if [ -f "$file" ]; then printf '%s\\0' "\${file#./}"; fi
+  if [ -d "$file" ]; then kind=d
+  elif [ -f "$file" ]; then kind=f
+  else continue
+  fi
+  printf '%s%s\\0' "$kind" "\${file#./}"
 done`;
-export async function remoteFiles(remote:SshConnection,cwd:string) {
-  const list=await remote.readFileNames(listScript,[directory(cwd)]);
-  return list.split('\0').filter(Boolean).sort((a,b)=>a.localeCompare(b));
+export async function remoteEntries(remote:SshConnection,cwd:string):Promise<RemoteFileEntry[]> {
+  const args=[directory(cwd)];
+  let list:string;
+  try { list=await remote.readFileNames(listScript,args); }
+  catch(reason){throw new Error((reason as {stderr?:string}).stderr?.trim() || '读取远端目录失败。');}
+  const entries=list.split('\0').filter(Boolean).map((item):RemoteFileEntry=>({
+    kind:item[0]==='d'?'directory':'file',name:item.slice(1),
+  }));
+  return entries.sort((a,b)=>Number(b.kind==='directory')-Number(a.kind==='directory') || a.name.localeCompare(b.name));
 }
 
 function channel(remote:SshConnection,script:string,args:string[]) {

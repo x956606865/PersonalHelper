@@ -2,65 +2,123 @@ import {useEffect,useRef,useState} from 'react';
 import {Dialog,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
-
-import type {UploadSelection} from '../../contracts/terminal';
+import type {RemoteFileEntry,UploadSelection} from '../../contracts/terminal';
 
 export interface TransferTarget {pane:string; host:string; cwd:string; paths:UploadSelection[]}
+const message=(error:unknown)=>String(error instanceof Error?error.message:error).replace(/^Error invoking remote method .*?: Error: /,'');
+
+function DirectoryPath({cwd,open,disabled}:{cwd:string;open:(dir:string)=>void;disabled:boolean}) {
+  const parts=['',...cwd.split('/').filter(Boolean)];
+  return <nav className="ssh-directory-path" aria-label="远端路径" title={cwd}>
+    {parts.map((part,index)=>{
+      const dir=parts.slice(0,index+1).join('/') || '/';
+      const current=index===parts.length-1;
+      return <span key={dir}>{index>0 && <Icon name="chevronRight" size={12}/>}
+        {current?<strong aria-current="location">{part || '/'}</strong>:
+          <button type="button" aria-label={'前往 '+dir} disabled={disabled} onClick={()=>open(dir)}>{part || '/'}</button>}
+      </span>;
+    })}
+  </nav>;
+}
+
 export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>void}) {
-  const {pane,host,cwd}=target,client=api.terminal!;
+  const {pane,host}=target,client=api.terminal!;
   const toast=useToast();
+  const [cwd,setCwd]=useState(target.cwd);
   const [paths,setPaths]=useState(target.paths);
-  const [mode,setMode]=useState<'download'|'upload'>(target.paths.length?'upload':'download');
-  const [files,setFiles]=useState<string[]>([]);
-  const selectedMode=useRef<HTMLButtonElement>(null);
-  useEffect(()=>{selectedMode.current?.focus();},[]);
-  const [loading,setLoading]=useState(true);
+  const [review,setReview]=useState(target.paths.length>0);
+  const [entries,setEntries]=useState<RemoteFileEntry[]>();
   const [name,setName]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [revision,setRevision]=useState(0);
+  const list=useRef<HTMLDivElement>(null);
+  const focusListing=useRef(false);
+  const selected=entries?.find(entry=>entry.name===name);
   useEffect(()=>{
-    if (mode!=='download') return;
+    if(review)return;
     let current=true;
-    setLoading(true);setName('');
-    void client.listRemoteFiles(pane,cwd).then(names=>{
-      if(current){setFiles(names);setName(names[0] ?? '');}
-    },e=>{if(current){setFiles([]);setError(String(e));}}).finally(()=>{if(current)setLoading(false);});
+    setEntries(undefined);setName('');setError('');
+    client.listRemoteEntries(pane,cwd).then(items=>{
+      if(current){setEntries(items);setName(items[0]?.name ?? '');}
+    },reason=>{if(current){setError(message(reason));setEntries([]);}});
     return ()=>{current=false;};
-  },[mode,pane,cwd,client]);
-  const choose=async()=>{
-    try {
-      const picked=await client.chooseUploadFiles(pane,cwd);
-      if(picked.length) {setPaths(picked);setError('');}
-    } catch(e){setError(String(e));}
-  };
-  const transfer=async()=>{
+  },[pane,cwd,client,review,revision]);
+  useEffect(()=>{
+    if(entries && focusListing.current){
+      focusListing.current=false;
+      (list.current?.querySelector<HTMLButtonElement>('button') ?? list.current)?.focus();
+    }
+  },[entries]);
+
+  function browse(dir:string){
+    setEntries(undefined);setName('');setError('');
+    focusListing.current=true;setCwd(dir);
+  }
+  function enter(entry:RemoteFileEntry){
+    browse((cwd.endsWith('/')?cwd:cwd+'/')+entry.name);
+  }
+  async function choose(){
     setBusy(true);setError('');
     try {
-      if(mode==='download'){
-        if(!await client.downloadFile(pane,cwd,name)) return;
-        toast('success','已下载 '+name);
-      } else {
+      const picked=await client.chooseUploadFiles(pane,cwd);
+      if(picked.length){setPaths(picked);setReview(true);}
+    }catch(reason){setError(message(reason));}finally{setBusy(false);}
+  }
+  async function transfer(){
+    if(!review && selected?.kind==='directory'){enter(selected);return;}
+    setBusy(true);setError('');
+    try{
+      if(review){
         for(const file of paths){
-          setPaths(rest=>rest.filter(path=>path.id!==file.id));
+          setPaths(rest=>rest.filter(item=>item.id!==file.id));
           await client.uploadFile(pane,cwd,file.id);
         }
         toast('success','已上传到 '+host+' · '+cwd);
+      }else if(selected){
+        if(!await client.downloadFile(pane,cwd,selected.name))return;
+        toast('success','已下载 '+selected.name);
       }
       close();
-    } catch(e){setError(String(e));} finally {setBusy(false);}
-  };
-  return <Dialog title="SSH 文件传输" onClose={()=>{if(!busy)close();}} footer={<>
+    }catch(reason){setError(message(reason));}finally{setBusy(false);}
+  }
+
+  return <Dialog wide title="SSH 文件传输" closeLabel="关闭" onClose={()=>{if(!busy)close();}} footer={<>
+    {review?<button className="btn btn-ghost ssh-browse-back" disabled={busy} onClick={()=>{setReview(false);setPaths([]);}}>返回目录</button>:
+      <button className="btn btn-secondary ssh-browse-back" disabled={busy} onClick={()=>void choose()}>上传到此处</button>}
     <button className="btn btn-ghost" disabled={busy} onClick={close}>取消</button>
-    <button className="btn btn-primary" disabled={busy || (mode==='upload'?!paths.length:loading || !name)} onClick={transfer}>
-      {busy?'传输中…':mode==='upload'?'上传':'下载到…'}</button>
+    <button className="btn btn-primary" disabled={busy || (review?!paths.length:!selected)} onClick={()=>void transfer()}>
+      {busy?'处理中…':review?'上传':selected?.kind==='directory'?'打开文件夹':'下载到…'}</button>
   </>}>
-    <div className="ssh-file-location"><Icon name="server"/><strong>{host}</strong><code>{cwd}</code></div>
-    <div className="ssh-file-modes">{(['download','upload'] as const).map(m=><button key={m} ref={m===mode?selectedMode:undefined} disabled={busy} aria-pressed={mode===m}
-      className={'btn btn-sm '+(mode===m?'btn-secondary':'btn-ghost')} onClick={()=>{setMode(m);setError('');}}>{m==='upload'?'上传到此处':'下载文件'}</button>)}</div>
-    {mode==='download' ? loading ? <p>正在读取文件…</p> : files.length ? <select className="ssh-file-list" aria-label="远端文件" size={Math.min(7,Math.max(2,files.length))}
-      disabled={busy} value={name} onChange={e=>setName(e.target.value)}>{files.map(f=><option key={f}>{f}</option>)}</select> : !error && <p>目录中没有普通文件</p>
-      : <div className="ssh-upload-files">{paths.map(file=><div key={file.id} title={file.name}><Icon name="file"/>{file.name}</div>)}
-        <button className="btn btn-secondary btn-sm" disabled={busy} onClick={choose}>选择本机文件…</button></div>}
-    {error && <div role="alert" className="error">{error}</div>}
+    <div className="ssh-file-browser">
+      <header><Icon name="server"/><strong>{host}</strong>
+        {!review && <button className="btn btn-ghost btn-icon btn-sm" title="刷新目录" aria-label="刷新目录" disabled={busy || !entries}
+          onClick={()=>{setEntries(undefined);setRevision(i=>i+1);}}><Icon name="refresh" size={14}/></button>}
+      </header>
+      {review?<><code className="ssh-upload-destination">{cwd}</code>
+        <div className="ssh-upload-files">{paths.map(file=><div key={file.id}><Icon name="file"/>{file.name}</div>)}
+          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void choose()}>选择本机文件…</button>
+        </div></>:<>
+        <DirectoryPath cwd={cwd} open={browse} disabled={busy}/>
+        <div className="ssh-directory-list" ref={list} role="group" aria-label="远端文件" tabIndex={-1}>
+          {!entries?<p role="status">正在读取目录…</p>:entries.length?entries.map(entry=>
+            <button type="button" key={entry.name} disabled={busy} aria-pressed={name===entry.name} aria-label={entry.name}
+              aria-description={entry.kind==='directory'?'文件夹':'文件'} tabIndex={name===entry.name?0:-1}
+              onFocus={()=>setName(entry.name)} onClick={()=>setName(entry.name)}
+              onDoubleClick={()=>{if(entry.kind==='directory')enter(entry);}}
+              onKeyDown={event=>{
+                if(event.key==='Enter' && entry.kind==='directory'){event.preventDefault();enter(entry);return;}
+                const row=event.currentTarget;
+                const next=event.key==='ArrowDown'?row.nextElementSibling:event.key==='ArrowUp'?row.previousElementSibling:
+                  event.key==='Home'?list.current?.firstElementChild:event.key==='End'?list.current?.lastElementChild:undefined;
+                if(next instanceof HTMLButtonElement){event.preventDefault();next.focus();}
+              }}>
+              <Icon name={entry.kind==='directory'?'folder':'file'} size={16}/><span>{entry.name}</span>
+              {entry.kind==='directory' && <Icon name="chevronRight" size={12}/>}
+            </button>):!error && <p>目录为空</p>}
+        </div>
+      </>}
+      {error && <p role="alert" className="error">{error}</p>}
+    </div>
   </Dialog>;
 }

@@ -24,7 +24,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
-import {UploadSelections,remoteFiles,uploadRemote,downloadRemote} from './terminal-file-transfer';
+import {UploadSelections,remoteEntries,uploadRemote,downloadRemote} from './terminal-file-transfer';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
@@ -201,9 +201,13 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:background-stop',(e,...args:[string])=>host.stopBackground(owner(e,args,1),args[0]));
   ipcMain.handle('terminal:ssh-tunnels',(event,...args:[string,import('../contracts/ssh-tunnel').TunnelRequest])=>
     host.remote(owner(event,args,2),args[0]).tunnelRequest(args[1]));
-  ipcMain.handle('terminal:remote-files',(event,...args:[string,string])=>{
+  ipcMain.handle('terminal:remote-entries',(event,...args:[string,string])=>{
     const remote=host.remote(owner(event,args,2),args[0]);
-    return remoteFiles(remote,args[1]);
+    return remoteEntries(remote,args[1]);
+  });
+  ipcMain.handle('terminal:remote-files',async(event,...args:[string,string])=>{
+    const remote=host.remote(owner(event,args,2),args[0]);
+    return (await remoteEntries(remote,args[1])).filter(entry=>entry.kind==='file').map(entry=>entry.name);
   });
   ipcMain.handle('terminal:upload-choose',async(event,...args:[string,string])=>{
     const id=owner(event,args,2),[pane,cwd]=args,window=BrowserWindow.fromId(id)!;
