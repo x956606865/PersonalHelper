@@ -121,6 +121,10 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     const detail=s.history.detail(id);
     return {...detail,needsCookie:detail.sentRequest && s.cookies.needsCookieForDraft(detail.sentRequest)};
   });
+  handle('copy-response-values',1,async(_,__,json)=>{
+    if(typeof json!=='string' || json.length>2*1024*1024 || !Array.isArray(JSON.parse(json)))throw new Error('无法复制响应字段。');
+    await clipboard.writeText(json);
+  });
   handle('copy-curl',3,async(s,_,input,environment,uploads)=>{
     const draft=curlDraft.parse(input),env=httpEnvironment.optional().parse(environment);
     const resolved=resolveHttpDraft(draft,env);

@@ -175,6 +175,7 @@ function createHttpClient(projectId:string):HttpClient{
     readWorkspace:()=>invoke('http:read-workspace'),writeWorkspace:edit=>invoke('http:write-workspace',edit),
     listCookies:environment=>invoke('http:cookies',environment),
     removeCookie:(environment,key)=>invoke('http:remove-cookie',environment,key),
+    copyResponseValues:json=>invoke('http:copy-response-values',json),
     copyCurl:(draft,environment,files)=>invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
     listEnvironments:()=>invoke('http:environments'),saveEnvironment:entry=>invoke('http:save-environment',entry),
     loadImportDocument:url=>invoke('http:load-import-document',url),

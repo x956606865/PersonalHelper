@@ -107,6 +107,7 @@ export interface HttpClient {
   writeWorkspace(edit:WorkspaceEdit):Promise<void>;
   listCookies(environment:string|null):Promise<HttpCookie[]>;
   removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
+  copyResponseValues(json:string):Promise<void>;
   copyCurl(draft:AuthDraft,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
   cancel(sendId:string):Promise<void>;
   onReceiving(listener:(update:HttpReceiving)=>void):()=>void;

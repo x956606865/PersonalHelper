@@ -8,14 +8,16 @@ interface ViewerProps<T extends TreeLine> {
   body:string;
   lines:T[];
   format:'JSON'|'XML';
+  filterView?:(clear:()=>void)=>ReactNode;
   searchLabel:string;
   find:(lines:T[],query:string)=>TreeHit[];
   foldLabel:(line:T)=>string;
   renderLine:(line:T,index:number,closed:boolean,highlight:Highlight)=>ReactNode;
 }
 const lineHeight=22;
-export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,find,foldLabel,renderLine}:ViewerProps<T>){
-  const [raw,setRaw]=useState(false),[search,setSearch]=useState(false);
+export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,find,foldLabel,renderLine,filterView}:ViewerProps<T>){
+  const [mode,setMode]=useState<'formatted'|'raw'|'filter'>('formatted'),[search,setSearch]=useState(false);
+  const raw=mode==='raw';
   const [query,setQuery]=useState(''),[cursor,setCursor]=useState(0);
   const [folded,setFolded]=useState(()=>new Set<number>());
   const [scroll,setScroll]=useState(0);
@@ -32,7 +34,7 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
   },[lines,folded]);
 
   const openSearch=useCallback(()=>{
-    setRaw(false);setSearch(true);
+    setMode('formatted');setSearch(true);
     input.current?.focus();input.current?.select();
   },[]);
   useEffect(()=>{
@@ -95,8 +97,8 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
   const last=visible.length>300?Math.min(visible.length,first+60):visible.length;
   return <div className="http-json">
     <div className="http-json-tools">
-      <div className="http-json-modes">{['格式化','原文'].map((label,i)=><button key={label} aria-pressed={raw===!!i}
-        onClick={()=>{setRaw(!!i);setScroll(0);if(i)setSearch(false);}}>{label}</button>)}</div>
+      <div className="http-json-modes">{(['formatted','raw',...(filterView?['filter' as const]:[])] as const).map(choice=><button key={choice} aria-pressed={mode===choice}
+        onClick={()=>{setMode(choice);setScroll(0);if(choice!=='formatted')setSearch(false);}}>{{formatted:'格式化',raw:'原文',filter:'筛选'}[choice]}</button>)}</div>
       {search?<div className="http-json-find" role="search">
         <input className="input" ref={input} aria-label={searchLabel} placeholder={searchLabel} value={query}
           onChange={e=>{setQuery(e.target.value);setCursor(0);}} onKeyDown={e=>{
@@ -110,7 +112,7 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="关闭搜索" onClick={closeSearch}><Icon name="x" size={14}/></button>
       </div>:<button className="btn btn-ghost btn-sm" title={searchLabel+' (⌘F)'} onClick={openSearch}><Icon name="search" size={14}/>查找</button>}
     </div>
-    {raw?<pre aria-label="响应原文" className="http-json-raw">{body}</pre>:
+    {mode==='filter' && filterView?filterView(()=>setMode('formatted')):raw?<pre aria-label="响应原文" className="http-json-raw">{body}</pre>:
       <pre className="http-json-code" ref={view} tabIndex={0} aria-label={'格式化 '+format} onScroll={e=>setScroll(e.currentTarget.scrollTop)}>
         {first>0 && <span key={'before-'+first} aria-hidden="true" className="http-json-spacer" style={{height:first*lineHeight}}/>}
         <span className="http-json-lines">
