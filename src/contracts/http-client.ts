@@ -146,6 +146,7 @@ export interface HttpClient {
   saveProjectQuery(query:QueryDefault[]):Promise<QueryDefault[]>;
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
+  copyFolder(id:string,name:string):Promise<{folders:HttpFolder[];entries:SavedRequest[];ids:Record<string,string>}>;
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;
   deleteLibraryItems(target:LibraryDeletion):Promise<{removed:string[];error?:string}>;
   deleteRequest(id:string):Promise<void>;

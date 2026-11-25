@@ -23,7 +23,7 @@ import {inheritedBaseUrl,isEnvironmentPath,variableKey,dynamicKeys,requestDynami
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
-import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource} from './http-library';
+import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource,libraryCopyName} from './http-library';
 import {WebSocketPanel,type SocketPhase} from './http-websocket';
 import {resolveSocketHandshake,type SocketAction,type SocketDraft,type SocketMessage} from '../../contracts/http-websocket';
 import {EventStreamView} from './http-event-stream';
@@ -464,12 +464,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     setTabs(current=>current.filter(t=>t.id!==item.id));
   }
   function copyName(entry:SavedRequest){
-    const names=new Set(entries.filter(row=>row.folderId===entry.folderId).map(row=>row.name));
-    for(let i=1;;i++){
-      const suffix=i===1?' 副本':' 副本 '+i;
-      const name=entry.name.slice(0,120-suffix.length)+suffix;
-      if(!names.has(name))return name;
-    }
+    return libraryCopyName(entry.name,entries.filter(row=>row.folderId===entry.folderId));
   }
   async function duplicate(entry:SavedRequest){
     const copy={...entry,openApi:undefined,id:crypto.randomUUID(),name:copyName(entry)};
@@ -752,7 +747,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} entriesChanged={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} foldersChanged={changed=>{
+        const ids=new Set(changed.map(folder=>folder.id));
+        setFolders(rows=>[...rows.filter(folder=>!ids.has(folder.id)),...changed]);
+      }} entriesChanged={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=tabTitle(item);

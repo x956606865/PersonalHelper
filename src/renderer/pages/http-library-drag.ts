@@ -23,6 +23,18 @@ export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<stri
     return items.sort((a,b)=>(ranks.get(a.id)??ids.length)-(ranks.get(b.id)??ids.length));
   }
   function end(){setSource(undefined);setMarker(undefined);}
+  function copyOrder(folder:HttpFolder,ids:Record<string,string>){
+    const next={...order};
+    for(const parent of parents.keys()){
+      if(ids[parent])next[ids[parent]!]=ordered(parent).map(row=>ids[row.id]).filter((id):id is string=>!!id);
+    }
+    const adjacent=ordered(folder.parentId).map(row=>row.id);
+    adjacent.splice(adjacent.indexOf(folder.id)+1,0,ids[folder.id]!);
+    next[folder.parentId??root]=adjacent;
+    setOrder(next);
+    try{localStorage.setItem(key,JSON.stringify(next));}
+    catch{onError('副本已创建，排列顺序未能保存到此设备。');}
+  }
   function draggable(item:LibraryItem){
     return {draggable:enabled && !saving,onDragStart:(e:DragEvent)=>{
       e.dataTransfer.effectAllowed='move';
@@ -71,5 +83,5 @@ export function useLibraryDrag(projectId:string,enabled:boolean,parents:Map<stri
       e.preventDefault();end();void drop(source,place.parent,place.position,target);
     }};
   }
-  return {ordered,draggable,dropTarget,dragging:!!source};
+  return {ordered,copyOrder,draggable,dropTarget,dragging:!!source};
 }

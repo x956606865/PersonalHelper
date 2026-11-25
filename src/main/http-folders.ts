@@ -98,6 +98,32 @@ export class HttpFolders {
       throw new Error('文件夹结构已变化，请重新确认。');
     this.db.prepare('DELETE FROM folders WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...confirmed]));
   }
+  copyTree(input:unknown,copyName:string){
+    const rootId=z.uuid().parse(input),all=this.list();
+    const root=all.find(folder=>folder.id===rootId);
+    if(!root)throw new Error('找不到这个文件夹。');
+    this.checkName(root.parentId,copyName,'');
+    const children=new Map<string,HttpFolder[]>();
+    for(const folder of all){
+      if(!folder.parentId)continue;
+      const group=children.get(folder.parentId)??[];
+      group.push(folder);children.set(folder.parentId,group);
+    }
+    const ids:Record<string,string>={},folders:HttpFolder[]=[];
+    const insert=this.db.prepare(`INSERT INTO folders(id,name,parentId,auth,headers,disabledHeaders,queryDefaults,baseUrlVariable)
+      SELECT ?,?,?,auth,headers,disabledHeaders,queryDefaults,baseUrlVariable FROM folders WHERE id=?`);
+    this.db.transaction(()=>{
+      const queue=[root];
+      for(const source of queue){
+        const id=randomUUID(),name=source===root?copyName:source.name;
+        const parentId=source===root?root.parentId:ids[source.parentId!]!;
+        insert.run(id,name,parentId,source.id);
+        ids[source.id]=id;folders.push({...source,id,name,parentId});
+        for(const child of children.get(source.id)??[])queue.push(child);
+      }
+    })();
+    return {folders,ids};
+  }
   create(parent:unknown,input:unknown):HttpFolder{
     const parentId=this.destination(parent)??null;
     const name=z.string().trim().min(1).max(120).parse(input);

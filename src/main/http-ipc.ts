@@ -15,6 +15,7 @@ import {HttpFolders} from './http-folders';
 import {httpUploads,listRequests,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
+import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {mkdir} from 'node:fs/promises';
 import {ipcMain,dialog,clipboard,shell,type BrowserWindow,type IpcMainInvokeEvent} from 'electron';
@@ -115,6 +116,29 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   handle('save-project-query',1,(s,_,rows)=>s.folders.saveProjectQuery(rows));
   handle('folders',0,s=>s.folders.list());
   handle('create-folder',2,(s,_,parent,name)=>s.folders.create(parent,name));
+  handle('copy-folder',2,async(s,_,id,input)=>{
+    const name=requestName.parse(input),saved=await listRequests(s.requests);
+    const {folders,ids}=s.folders.copyTree(id,name);
+    const entries:typeof saved=[];
+    try{
+      for(const entry of saved){
+        const folderId=entry.folderId && ids[entry.folderId];
+        if(!folderId)continue;
+        const copy={...entry,id:randomUUID(),folderId};
+        if(copy.kind!=='websocket'){
+          delete copy.openApi;
+          copy.examples=copy.examples?.map(({importKey,...example})=>({...example,id:randomUUID()}));
+        }
+        await saveRequest(s.requests,copy);
+        entries.push(copy);ids[entry.id]=copy.id;
+      }
+    }catch(error){
+      for(const entry of entries)await deleteHttpEntry(s.requests,entry.id);
+      s.folders.deleteConfirmedTree(folders[0]!.id,new Set(folders.map(folder=>folder.id)));
+      throw error;
+    }
+    return {folders,entries,ids};
+  });
   handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));
   handle('delete-library-items',1,async(s,_,input)=>{
     const {requestIds,tree}=libraryDeletion.parse(input),ids=new Set(requestIds);

@@ -14,6 +14,15 @@ import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
 import {useHttpProject} from './http-project-context';
 
+export function libraryCopyName(original:string,siblings:{name:string}[]){
+  const names=new Set(siblings.map(item=>item.name));
+  for(let i=1;;i++){
+    const suffix=i===1?' 副本':' 副本 '+i;
+    const name=original.slice(0,120-suffix.length)+suffix;
+    if(!names.has(name))return name;
+  }
+}
+
 export function indexFolders(folders:HttpFolder[]){
   const children=new Map<string|null,HttpFolder[]>();
   for(const folder of [...folders].sort((a,b)=>a.name.localeCompare(b.name))){
@@ -50,7 +59,7 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
-type Operation={kind:'query'|'headers'|'auth'|'baseUrl';folder?:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder';folder:HttpFolder};
+type Operation={kind:'query'|'headers'|'auth'|'baseUrl';folder?:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder'|'copyFolder';folder:HttpFolder};
 
 interface Deletion {entries:SavedRequest[];folder?:HttpFolder;folderIds:string[];single?:boolean}
 
@@ -74,11 +83,11 @@ function LibraryMenu({id,label,title,children,project=false,disabled=false}:{pro
 }
 function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':entry.request.method;}
 
-export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,folderChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
+export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,foldersChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
   manageEnvironments:()=>void;libraryReady:boolean;projectPolicy:ProjectPolicy;projectPolicyChanged:(value:ProjectPolicy)=>void;projectQuery:QueryDefault[];projectQueryChanged:(rows:QueryDefault[])=>void;
   libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(requestIds:string[],folderIds:string[])=>void;running:(id:string)=>boolean;
-  variables:string[];baseVariables:string[];folderChanged:(folder:HttpFolder)=>void;entriesChanged:(entries:SavedRequest[])=>void;
+  variables:string[];baseVariables:string[];foldersChanged:(folders:HttpFolder[])=>void;entriesChanged:(entries:SavedRequest[])=>void;
 }){
   const {client,id:projectId,picker}=useHttpProject();
   const toast=useToast();
@@ -130,7 +139,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
   const drag=useLibraryDrag(projectId,libraryReady && !selection && !needle,index.parents,
     parent=>[...(children.get(parent)??[]),...(byFolder.get(parent??'')??[])],
     async(item,parent)=>{
-      if('parentId' in item)folderChanged(await client.updateFolder(item.id,{parentId:parent}));
+      if('parentId' in item)foldersChanged([await client.updateFolder(item.id,{parentId:parent})]);
       else entriesChanged([await client.moveRequest(item.id,parent)]);
     },reveal,message=>toast('error',message));
   function begin(action:Operation,folderId=''){
@@ -144,29 +153,39 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     }
     if(action.kind==='baseUrl')setBaseVariable((action.folder??projectPolicy).baseUrlVariable??'');
     if(action.kind==='auth')setAuth((action.folder??projectPolicy).auth);
-    setOperation(action);setName(action.kind==='renameRequest'?action.entry.name:action.kind==='rename'?action.folder.name:'');setDestination(folderId);setError('');
+    let initialName=action.kind==='renameRequest'?action.entry.name:action.kind==='rename'?action.folder.name:'';
+    if(action.kind==='copyFolder'){
+      initialName=libraryCopyName(action.folder.name,children.get(action.folder.parentId)??[]);
+    }
+    setOperation(action);setName(initialName);setDestination(folderId);setError('');
   }
   async function submit(){
     if(!operation || busy)return;
     setBusy(true);setError('');
     try{
       switch(operation.kind){
-        case 'create':folderChanged(await client.createFolder(destination||null,name));break;
+        case 'create':foldersChanged([await client.createFolder(destination||null,name)]);break;
         case 'query':
-          if(operation.folder)folderChanged(await client.updateFolder(operation.folder.id,{query:queryConfig}));
+          if(operation.folder)foldersChanged([await client.updateFolder(operation.folder.id,{query:queryConfig})]);
           else projectQueryChanged(await client.saveProjectQuery(queryConfig));
           break;
         case 'baseUrl':
         case 'headers':
         case 'auth':{
           const change=operation.kind==='baseUrl'?{baseUrlVariable:baseVariable||null}:operation.kind==='headers'?{headers,disabledHeaders}:{auth:auth??null};
-          if(operation.folder)folderChanged(await client.updateFolder(operation.folder.id,change));
+          if(operation.folder)foldersChanged([await client.updateFolder(operation.folder.id,change)]);
           else projectPolicyChanged(await client.saveProjectPolicy(change));
           break;
         }
         case 'renameRequest':entriesChanged([await client.renameRequest(operation.entry.id,name)]);break;
-        case 'rename':folderChanged(await client.updateFolder(operation.folder.id,{name}));break;
-        case 'moveFolder':folderChanged(await client.updateFolder(operation.folder.id,{parentId:destination||null}));break;
+        case 'rename':foldersChanged([await client.updateFolder(operation.folder.id,{name})]);break;
+        case 'copyFolder':{
+          const result=await client.copyFolder(operation.folder.id,name.trim());
+          foldersChanged(result.folders);
+          entriesChanged(result.entries);drag.copyOrder(operation.folder,result.ids);
+          break;
+        }
+        case 'moveFolder':foldersChanged([await client.updateFolder(operation.folder.id,{parentId:destination||null})]);break;
         case 'move':{
           const pending=operation.entries.filter(entry=>(entry.folderId??'')!==destination);
           const completed:SavedRequest[]=[];
@@ -256,6 +275,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
             <button role="menuitem" onClick={()=>begin({kind:'query',folder})}><Icon name="listChecks" size={14}/>公共查询参数</button>
             <button role="menuitem" onClick={()=>begin({kind:'headers',folder})}><Icon name="listChecks" size={14}/>公共请求头</button>
             <button role="menuitem" onClick={()=>begin({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
+            <button role="menuitem" onClick={()=>begin({kind:'copyFolder',folder},folder.parentId??'')}><Icon name="copy" size={14}/>复制文件夹…</button>
             <button role="menuitem" onClick={()=>begin({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
             <button role="menuitem" onClick={()=>void exportFolder(folder)}><Icon name="download" size={14}/>导出 Postman Collection v2.1…</button>
             <button role="menuitem" onClick={()=>deleteFolder(folder)}><Icon name="trash" size={14}/>删除文件夹…</button>
@@ -265,9 +285,9 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     </ul>;
   }
   const originalName=operation?.kind==='renameRequest'?operation.entry.name:operation?.kind==='rename'?operation.folder.name:undefined;
-  const editingName=operation?.kind==='create' || originalName!==undefined;
-  const actionLabel=operation?.kind==='create'?'创建':editingName || operation?.kind==='baseUrl' || operation?.kind==='auth' || operation?.kind==='headers' || operation?.kind==='query'?'保存':'移动';
-  const title=operation?.kind==='baseUrl'?'服务基址 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='query'?'公共查询参数 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='headers'?'公共请求头 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='auth'?(operation.folder?'文件夹鉴权 · '+paths.get(operation.folder.id):'项目鉴权'):operation?.kind==='create'?'新建文件夹':operation?.kind==='renameRequest'?'重命名请求':operation?.kind==='rename'?'重命名文件夹':
+  const editingName=operation?.kind==='create' || operation?.kind==='copyFolder' || originalName!==undefined;
+  const actionLabel=operation?.kind==='copyFolder'?'复制':operation?.kind==='create'?'创建':editingName || operation?.kind==='baseUrl' || operation?.kind==='auth' || operation?.kind==='headers' || operation?.kind==='query'?'保存':'移动';
+  const title=operation?.kind==='copyFolder'?'复制「'+operation.folder.name+'」':operation?.kind==='baseUrl'?'服务基址 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='query'?'公共查询参数 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='headers'?'公共请求头 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='auth'?(operation.folder?'文件夹鉴权 · '+paths.get(operation.folder.id):'项目鉴权'):operation?.kind==='create'?'新建文件夹':operation?.kind==='renameRequest'?'重命名请求':operation?.kind==='rename'?'重命名文件夹':
     operation?.kind==='move'?(selection?'移动 '+operation.entries.length+' 个请求':'移动「'+operation.entries[0]!.name+'」'):operation?.kind==='moveFolder'?'移动「'+operation.folder.name+'」':'';
   const destinations=operation?.kind==='moveFolder'
     ?new Map([...paths].filter(([id])=>!insideFolder(id,operation.folder.id,index.parents))):paths;
@@ -316,9 +336,9 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
         {operation.kind==='move' && selection && <ul className="http-move-items">{operation.entries.map(entry=>
           <li key={entry.id}><strong>{entry.name}</strong><span>{paths.get(entry.folderId??'')??'根目录'}</span></li>)}</ul>}
         {editingName && <label className="http-label">{operation.kind==='renameRequest'?'请求名称':'文件夹名称'}
-          <input className="input" autoFocus onFocus={e=>{if(originalName!==undefined)e.target.select();}} maxLength={120} value={name}
+          <input className="input" autoFocus onFocus={e=>{if(originalName!==undefined || operation.kind==='copyFolder')e.target.select();}} maxLength={120} value={name}
             onChange={e=>setName(e.target.value)} onKeyDown={e=>{
-              if(operation.kind==='renameRequest' && e.key==='Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode!==229 && name.trim() && !unchanged){
+              if((operation.kind==='renameRequest' || operation.kind==='copyFolder') && e.key==='Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode!==229 && name.trim() && !unchanged){
                 e.preventDefault();void submit();
               }
             }}/></label>}
