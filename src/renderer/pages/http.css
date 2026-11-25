@@ -607,3 +607,9 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-ws-settings fieldset {display:grid;gap:12px}
 
 .http-ws-cookie-source {display:block;margin-top:3px;font-family:var(--font-sans)}
+
+.http-library-row[data-drop] {position:relative}
+.http-library-row[data-drop=before]::before,.http-library-row[data-drop=after]::after {content:'';position:absolute;inset-inline:2px;height:2px;background:var(--primary);pointer-events:none}
+.http-library-row[data-drop=before]::before {top:0}
+.http-library-row[data-drop=after]::after {bottom:0}
+.http-library :is(.http-library-row,.http-library-root)[data-drop=inside] {background:var(--accent);outline:1px solid var(--primary);border-radius:6px}

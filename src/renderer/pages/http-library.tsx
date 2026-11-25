@@ -1,3 +1,4 @@
+import {useLibraryDrag} from './http-library-drag';
 import {InheritedQueryEditor} from './http-inherited-query';
 import {inheritedQuery,queryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
 import {useMemo,useRef,useState,type ReactNode} from 'react';
@@ -116,6 +117,19 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
   },[entries]);
   const needle=query.trim().toLocaleLowerCase();
   const matches=needle?entries.filter(e=>e.name.toLocaleLowerCase().includes(needle)||e.request.url.toLocaleLowerCase().includes(needle)):[];
+  function reveal(parent:string|null){
+    setCollapsed(existing=>{
+      const next=new Set(existing);
+      for(let id=parent;id;id=index.parents.get(id)??null)next.delete(id);
+      return next;
+    });
+  }
+  const drag=useLibraryDrag(projectId,libraryReady && !selection && !needle,index.parents,
+    parent=>[...(children.get(parent)??[]),...(byFolder.get(parent??'')??[])],
+    async(item,parent)=>{
+      if('parentId' in item)folderChanged(await client.updateFolder(item.id,{parentId:parent}));
+      else entriesChanged([await client.moveRequest(item.id,parent)]);
+    },reveal,message=>toast('error',message));
   function begin(action:Operation,folderId=''){
     if(action.kind==='query')setQueryRows(action.folder?(action.folder.query??[]):projectQuery);
     if(action.kind==='headers'){
@@ -163,12 +177,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
           break;
         }
       }
-      // Reveal the destination even when an ancestor was collapsed.
-      setCollapsed(existing=>{
-        const next=new Set(existing);
-        for(let id:string|null=destination;id;id=index.parents.get(id)??null)next.delete(id);
-        return next;
-      });
+      reveal(destination||null);
       setOperation(undefined);
     }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
@@ -215,8 +224,8 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
       <label className="http-item" title={entry.name}><input type="checkbox" aria-label={'选择 '+entry.name+'（'+path+'）'}
         checked={selection.has(entry.id)} onChange={()=>toggle(entry.id)}/>{content}</label>
     </li>;
-    return <li key={entry.id} className="http-library-row" data-selected={activeId===entry.id}>
-      <button className="http-item" aria-pressed={activeId===entry.id} title={entry.name} onClick={()=>open(entry)}>{content}</button>
+    return <li key={entry.id} className="http-library-row" {...drag.dropTarget(entry)} data-selected={activeId===entry.id}>
+      <button className="http-item" {...drag.draggable(entry)} aria-pressed={activeId===entry.id} title={entry.name} onClick={()=>open(entry)}>{content}</button>
       <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
         <button role="menuitem" onClick={()=>begin({kind:'renameRequest',entry})}><Icon name="pencil" size={14}/>重命名</button>
         <button role="menuitem" onClick={()=>copy(entry)}><Icon name="copy" size={14}/>复制</button>
@@ -228,10 +237,11 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
   }
   function tree(parent:string|null):ReactNode{
     return <ul className="http-library-list">
-      {(children.get(parent)??[]).map(folder=>{
+      {drag.ordered(parent).map(folder=>{
+        if(!('parentId' in folder))return requestRow(folder);
         const expanded=!collapsed.has(folder.id);
-        return <li key={folder.id}><div className="http-library-row">
-          <button className="http-folder-toggle" aria-expanded={expanded} onClick={()=>setCollapsed(previous=>{
+        return <li key={folder.id}><div className="http-library-row" {...drag.dropTarget(folder)}>
+          <button className="http-folder-toggle" {...drag.draggable(folder)} aria-expanded={expanded} onClick={()=>setCollapsed(previous=>{
             const next=new Set(previous);if(expanded)next.add(folder.id);else next.delete(folder.id);return next;
           })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
           <LibraryMenu id={projectId+'-folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
@@ -246,7 +256,6 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
           </LibraryMenu>
         </div>{expanded && tree(folder.id)}</li>;
       })}
-      {(byFolder.get(parent??'')??[]).map(requestRow)}
     </ul>;
   }
   const originalName=operation?.kind==='renameRequest'?operation.entry.name:operation?.kind==='rename'?operation.folder.name:undefined;
@@ -265,7 +274,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
       <button role="menuitem" onClick={()=>begin({kind:'query'})}><Icon name="listChecks" size={14}/>公共查询参数</button>
       <button role="menuitem" onClick={()=>begin({kind:'headers'})}><Icon name="listChecks" size={14}/>公共请求头</button>
       <button role="menuitem" onClick={()=>begin({kind:'auth'})}><Icon name="key" size={14}/>设置鉴权</button>
-    </LibraryMenu></div><header><h2>{selection?'已选 '+selected.length+' 项':'已保存请求'}</h2>
+    </LibraryMenu></div><header className="http-library-root" {...drag.dropTarget()}><h2>{drag.dragging?'根目录':selection?'已选 '+selected.length+' 项':'已保存请求'}</h2>
     <div className="http-library-actions">{selection?<>
       <button className="btn btn-ghost btn-sm" onClick={()=>setSelection(undefined)}>取消</button>
       <button className="btn btn-ghost btn-icon btn-sm" aria-label="删除所选请求" title="删除所选请求" disabled={!selected.length}
