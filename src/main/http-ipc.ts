@@ -91,6 +91,11 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     s.cookies.clearEnvironment(id);
   });
   handle('list',0,s=>listRequests(s.requests));
+  handle('library-files',0,async s=>{
+    const unreadable:string[]=[];
+    const [requests,environments]=await Promise.all([listRequests(s.requests,unreadable),listEnvironments(s.environments,unreadable)]);
+    return {requests,environments,unreadable:unreadable.sort()};
+  });
   handle('read-workspace',0,s=>s.drafts.read());
   handle('write-workspace',1,(s,_,edit)=>s.drafts.write(edit));
   handle('export-environment',2,(_,window,input,keys)=>{

@@ -2,6 +2,7 @@ import {openSync,closeSync} from 'node:fs';
 import Database from 'better-sqlite3';
 import {isIP} from 'node:net';
 import {Cookie,CookieJar,canonicalDomain} from 'tough-cookie';
+import {collectCookieSecret} from './http-cookie-secrets';
 import type {SentRequest} from '../contracts/http-history';
 import type {HttpCookie,HttpCookieKey,HttpRequest} from '../contracts/http-client';
 
@@ -31,9 +32,11 @@ export class HttpCookies{
     if(snapshot.cookies.length)this.db.prepare('INSERT OR REPLACE INTO jars VALUES (?,?)').run(environment,JSON.stringify(snapshot));
     else this.db.prepare('DELETE FROM jars WHERE environment=?').run(environment);
   }
-  header(environment:string,request:Pick<HttpRequest,'headers'|'url'>){
+  header(environment:string,request:Pick<HttpRequest,'headers'|'url'>,secrets?:Set<string>){
     if(request.headers.some(([key])=>key.toLowerCase()==='cookie'))return '';
-    return this.jar(environment).getCookieStringSync(request.url);
+    const cookies=this.jar(environment).getCookiesSync(request.url);
+    if(secrets)for(const c of cookies)collectCookieSecret(secrets,c.key,c.value,c.httpOnly);
+    return cookies.map(c=>c.cookieString()).join('; ');
   }
   needsCookieForDraft(sent:SentRequest){
     if(!sent.edit || sent.edit.headerNames.includes('cookie'))return false;
@@ -43,13 +46,13 @@ export class HttpCookies{
     const available=new Set(this.jar(sent.environmentId??'').getCookiesSync(sent.url).map(item=>item.key));
     return cookie.split(';').some(pair=>!available.has(pair.split('=',1)[0]!.trim()));
   }
-  receive(environment:string,url:string,lines:string[]){
-    if(!lines.length)return [];
-    const jar=this.jar(environment),secrets:string[]=[];
+  receive(environment:string,url:string,lines:string[],secrets:Set<string>){
+    if(!lines.length)return;
+    const jar=this.jar(environment);
     for(const line of lines){
       const cookie=Cookie.parse(line);
       if(!cookie)continue;
-      if(cookie.value)secrets.push(cookie.value);
+      collectCookieSecret(secrets,cookie.key,cookie.value,cookie.httpOnly);
       // Resolve Max-Age at receipt. Reading a cookie must not extend its lifetime.
       if(typeof cookie.maxAge==='number' || cookie.maxAge==='-Infinity'){
         cookie.expires=new Date(Math.min(8640000000000000,Math.max(0,cookie.expiryTime(new Date())??0)));
@@ -58,7 +61,6 @@ export class HttpCookies{
       jar.setCookieSync(cookie,url,{ignoreError:true});
     }
     this.persist(environment);
-    return secrets;
   }
   list(environment:string):HttpCookie[]{
     return this.jar(environment).serializeSync()!.cookies.flatMap(row=>{

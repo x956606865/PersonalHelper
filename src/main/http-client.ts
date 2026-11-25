@@ -14,31 +14,47 @@ import {httpRequest,savedRequest,type HttpRequest,type HttpHop,type HttpResponse
 import {z} from 'zod';
 import type {SendContext} from '../contracts/http-history';
 import type {HttpCookies} from './http-cookies';
+import {collectCookieSecret} from './http-cookie-secrets';
 import type {HttpHistory} from './http-history';
 import {httpEnvironment,sensitiveKey,maskHttpText,queryCredentialForms,withoutQueryParameters} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
 import {captureInitialRequest,sentRequestSnapshot,type HeaderCapture} from './http-sent-request';
 
-async function listEntries<T extends {name:string}>(directory:string,schema:z.ZodType<T>){
+async function readEntry<T>(file:string,schema:z.ZodType<T>){
+  let text:string;
+  try{ text=await readFile(file,'utf8'); }
+  catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
+  return schema.parse(JSON.parse(text));
+}
+
+function fileProblem(file:string){return '无法读取 '+join(basename(dirname(file)),basename(file))+'，请检查原文件。';}
+
+async function listEntries<T extends {name:string}>(directory:string,schema:z.ZodType<T>,problems?:string[]){
   await mkdir(directory,{recursive:true,mode:0o700});
   const files=(await readdir(directory)).filter(name=>/^[a-f\d-]{36}\.json$/i.test(name));
-  const entries=await Promise.all(files.map(async name=>schema.parse(JSON.parse(await readFile(join(directory,name),'utf8')))));
-  return entries.sort((a,b)=>a.name.localeCompare(b.name));
+  const entries=await Promise.all(files.map(async name=>{
+    const file=join(directory,name);
+    try{return await readEntry(file,schema);}
+    catch{
+      if(!problems)throw new Error(fileProblem(file));
+      problems.push(join(basename(directory),name));
+    }
+  }));
+  return entries.filter(entry=>entry!==undefined).sort((a,b)=>a.name.localeCompare(b.name));
 }
 
-export const listRequests=(directory:string)=>listEntries(directory,savedRequest);
-export const listEnvironments=(directory:string)=>listEntries(directory,httpEnvironment);
-export async function saveEnvironment(directory:string,input:unknown){
-  const entry=httpEnvironment.parse(input);
+export const listRequests=(directory:string,problems?:string[])=>listEntries(directory,savedRequest,problems);
+export const listEnvironments=(directory:string,problems?:string[])=>listEntries(directory,httpEnvironment,problems);
+async function saveEntry<T extends {id:string}>(directory:string,input:unknown,schema:z.ZodType<T>){
+  const entry=schema.parse(input);
   await mkdir(directory,{recursive:true,mode:0o700});
-  await writeJsonFile(join(directory,entry.id+'.json'),entry);
+  const file=join(directory,entry.id+'.json');
+  // A restored tab can still have the ID of a file skipped during library loading.
+  try{await readEntry(file,schema);}catch{throw new Error(fileProblem(file));}
+  await writeJsonFile(file,entry);
 }
-
-export async function saveRequest(directory:string,input:unknown){
-  const entry=savedRequest.parse(input);
-  await mkdir(directory,{recursive:true,mode:0o700});
-  await writeJsonFile(join(directory,entry.id+'.json'),entry);
-}
+export const saveEnvironment=(directory:string,input:unknown)=>saveEntry(directory,input,httpEnvironment);
+export const saveRequest=(directory:string,input:unknown)=>saveEntry(directory,input,savedRequest);
 
 export function deleteHttpEntry(directory:string,id:unknown){
   return rm(join(directory,z.uuid().parse(id)+'.json'),{force:true});
@@ -110,15 +126,12 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
   let headers=request.headers.filter(([key])=>!/^content-length$/i.test(key) && !(request.multipart && /^content-type$/i.test(key)));
   for(;;){
     const outgoing=headers.slice();
-    const cookie=cookies.header(environment,{url:url.href,headers});
-    if(cookie){
-      outgoing.push(['Cookie',cookie]);
-      for(const part of cookie.split(';'))secrets.add(part.slice(part.indexOf('=')+1).trim());
-    }
+    const cookie=cookies.header(environment,{url:url.href,headers},secrets);
+    if(cookie)outgoing.push(['Cookie',cookie]);
     for(const [key,value] of url.searchParams)if(key===request.credentialQuery || sensitiveKey(key))secrets.add(value);
     const send=()=>route.send(url,{method,headers:outgoing,body,redirect:'manual',signal});
     const response=await (hops.length?send():captureInitialRequest(capture,send));
-    for(const value of cookies.receive(environment,url.href,response.headers.getSetCookie()))secrets.add(value);
+    cookies.receive(environment,url.href,response.headers.getSetCookie(),secrets);
     hops.push({method,url:url.href,status:response.status});
     const location=response.headers.get('location');
     if(!request.followRedirects || location===null || !redirectStatuses.has(response.status))return response;
@@ -183,7 +196,7 @@ function sensitiveLiterals(request:HttpRequest,variables:string[]){
     else if(/^cookie$/i.test(key)){
       for(const cookie of value.split(';')){
         const equals=cookie.indexOf('=');
-        if(equals>=0)secrets.add(cookie.slice(equals+1).trim());
+        if(equals>=0)collectCookieSecret(secrets,cookie.slice(0,equals).trim(),cookie.slice(equals+1).trim());
       }
     }
   }

@@ -17,8 +17,18 @@ function argumentsOf(command:string){
       if(c==="'"){quote='';continue;}
       if(c==='\\'){
         const escaped=text[++i];
-        if(escaped==='x' && /^[0-9a-f]{2}$/i.test(text.slice(i+1,i+3))){
-          word+=String.fromCharCode(parseInt(text.slice(i+1,i+3),16));i+=2;continue;
+        if(escaped==='x'){
+          const sequence=/^(?:\\x[0-9a-fA-F]{1,2})+/.exec(text.slice(i-1))?.[0];
+          if(!sequence)throw new Error('请检查 cURL 中的十六进制字节。');
+          const bytes=Uint8Array.from(sequence.slice(2).split('\\x'),hex=>parseInt(hex,16));
+          try{word+=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}
+          catch{throw new Error('cURL 包含非 UTF-8 字节，请使用二进制文件作为请求体。');}
+          i+=sequence.length-2;continue;
+        }
+        if(escaped==='u' || escaped==='U'){
+          const hex=(escaped==='u'?/^[0-9a-f]{1,4}/i:/^[0-9a-f]{1,8}/i).exec(text.slice(i+1))?.[0];
+          if(!hex || parseInt(hex,16)>0x10ffff)throw new Error('请检查 cURL 中的 Unicode 转义。');
+          word+=String.fromCodePoint(parseInt(hex,16));i+=hex.length;continue;
         }
         const decoded:Record<string,string>={n:'\n',r:'\r',t:'\t',"'":"'",'"':'"','\\':'\\'};
         if(!escaped || !(escaped in decoded))throw new Error('请求包含未支持的 shell 转义，请直接填入内容。');
@@ -58,17 +68,21 @@ export function importCurl(command:string):HttpRequest{
     url=value;
   }
   for(let i=0;i<args.length;i++){
-    const arg=args[i]!;
+    let arg=args[i]!;
     if(!arg.startsWith('-')){address(arg);continue;}
-    if(/^-[sSgiIGL]+$/.test(arg)){
-      followRedirects ||= arg.includes('L');
-      head ||= arg.includes('I');queryData ||= arg.includes('G');continue;
+    const switches=/^-([sSgiIGLv]+)(.*)$/s.exec(arg);
+    if(switches){
+      const flags=switches[1]!;
+      followRedirects ||= flags.includes('L');
+      head ||= flags.includes('I');queryData ||= flags.includes('G');
+      if(!switches[2])continue;
+      arg='-'+switches[2];
     }
     if(arg==='--location' || arg==='--follow'){followRedirects=true;continue;}
     if(arg==='--no-location'){followRedirects=false;continue;}
     if(arg==='--head'){head=true;continue;}
     if(arg==='--get'){queryData=true;continue;}
-    if(['--disable','--include','--show-headers','--compressed','--silent','--show-error','--globoff'].includes(arg))continue;
+    if(['--disable','--include','--show-headers','--compressed','--silent','--show-error','--globoff','--verbose'].includes(arg))continue;
     const split=arg.startsWith('--')?arg.indexOf('='):arg.length>2?2:-1;
     const flag=split<0?arg:arg.slice(0,split);
     if(!['-m','--max-time','-X','--request','--url','-H','--header','-b','--cookie','-d','--data','--data-raw','--data-binary','--data-urlencode','--json','-F','--form','--form-string'].includes(flag))

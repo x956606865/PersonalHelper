@@ -135,6 +135,7 @@ export interface HttpClient {
   onReceiving(listener:(update:HttpReceiving)=>void):()=>void;
   deleteEnvironment(id:string):Promise<void>;
   listEnvironments():Promise<HttpEnvironment[]>;
+  readLibraryFiles():Promise<{requests:SavedRequest[];environments:HttpEnvironment[];unreadable:string[]}>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   loadImportDocument(url:string):Promise<{url:string;text:string}>;
   exportEnvironment(env:HttpEnvironment,credentialKeys:string[]):Promise<boolean>;

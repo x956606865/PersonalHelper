@@ -20,7 +20,7 @@ import {httpTemplate,httpTimeout,maxTimeoutSeconds,type ProjectPolicy,type HttpR
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
 import {inheritedBaseUrl,isEnvironmentPath,variableKey,dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
-import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
+import {pairRows,queryRows,splitRows,splitQueryRows,type PairRow,type BlankQueryRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
 import {FolderSelect,HttpLibrary,indexFolders,folderAuthSource,libraryCopyName} from './http-library';
@@ -66,6 +66,7 @@ const emptyRequest=():HttpRequest=>({method:'GET',url:'',headers:[],body:''});
 const bodyTypes:Record<string,string>={'':'原始正文','application/json':'JSON','application/x-www-form-urlencoded':'URL 编码表单','text/plain':'纯文本',[multipartType]:'文件表单 (multipart/form-data)',[binaryFormat]:'二进制文件'};
 type Transfer={id:string;phase:'sending'|'receiving'|'canceling'};
 interface RequestTab extends WorkspaceTab {
+  blankQueryRows?:BlankQueryRow[];
   draft:Draft;responseTab:'正文'|'响应头'|'实际请求';
   socketPhase?:SocketPhase;socketProtocol?:string;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketMessages?:SocketMessage[];socketError?:string;
   exampleRequest?:ReturnType<typeof sentExampleRequest>;
@@ -347,9 +348,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function updateQuery(rows:PairRow[]){
     const {base,fragment}=queryParts(draft.url);
-    const split=splitRows(rows);
+    const split=splitQueryRows(rows);
     const query=split.active.map(row=>row.raw??encodeHttpPairs([row.pair])).join('&');
-    update({draft:{...draft,url:base+(query?'?'+query:'')+fragment},paused:{...paused,query:split.paused}});
+    update({draft:{...draft,url:base+(query?'?'+query:'')+fragment},paused:{...paused,query:split.paused},blankQueryRows:split.blanks});
   }
   function changeType(type:string){
     const rows=pairRows(draft.headers,paused.headers).filter(row=>row.pair[0].toLowerCase()!=='content-type');
@@ -377,8 +378,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }))),[]);
   useEffect(()=>{
     let active=true;
-    Promise.all([client.listEnvironments(),client.listFolders(),client.list(),client.projectQuery(),client.projectPolicy()]).then(([envs,dirs,requests,query,policy])=>{
-      if(active){setEnvironments(envs);setFolders(dirs);setEntries(requests);setProjectQuery(query);setProjectPolicy(policy);setLibraryReady(true);}
+    Promise.all([client.readLibraryFiles(),client.listFolders(),client.projectQuery(),client.projectPolicy()]).then(([files,dirs,query,policy])=>{
+      if(!active)return;
+      setEnvironments(files.environments);setFolders(dirs);setEntries(files.requests);setProjectQuery(query);setProjectPolicy(policy);setLibraryReady(true);
+      if(files.unreadable.length)setLoadError('以下文件无法读取：'+files.unreadable.join('、'));
     },e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
@@ -627,7 +630,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(!keepExample)setTabs(items=>items.map(item=>{
         if(item.id!==entry.id || item.transfer || item.exampleId===example?.id)return item;
         const draft=example?applyExample(entry.request,example):entry.request;
-        return {...item,draft,exampleId:example?.id,auth:example?.source?example.source.auth:entry.auth,
+        return {...item,draft,blankQueryRows:undefined,exampleId:example?.id,auth:example?.source?example.source.auth:entry.auth,
           paused:{headers:example?.source?[]:entry.paused?.headers??[],query:example?example.pausedQuery??[]:entry.paused?.query??[]},
           tab:draft.body || draft.pausedForm?.length || draft.multipart || draft.binary?'请求体':'查询参数'};
       }));
@@ -921,7 +924,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           <div className="http-address" data-method={draft.method}><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
-          <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL、/路径或粘贴 cURL" />}</VariableField>
+          <VariableField value={draft.url} change={url=>update({draft:{...draft,url},blankQueryRows:undefined})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL、/路径或粘贴 cURL" />}</VariableField>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-ghost btn-icon" disabled={incompleteRequest} aria-label="预览请求" title="预览请求" onClick={()=>setModal('preview')}><Icon name="eye" size={16}/></button>
             <button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
@@ -984,7 +987,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               {login.error && <span role="alert" className="http-missing">{login.error}</span>}</div>}
             {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
           {tab==='请求头' && <InheritedHeaders parameters={selectedHttp?.parameters?.filter(p=>p.location==='header')} preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
-          {tab==='查询参数' && (draft.url.trim()?<InheritedQueryEditor rows={queryRows(draft.url,paused.query)} update={updateQuery} paths={folderIndex.paths} defaults={queryDefaults} parameters={selectedHttp?.parameters?.filter(p=>p.location==='query')}/>:<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
+          {tab==='查询参数' && (draft.url.trim()?<InheritedQueryEditor rows={queryRows(draft.url,paused.query,active.blankQueryRows)} update={updateQuery} paths={folderIndex.paths} defaults={queryDefaults} parameters={selectedHttp?.parameters?.filter(p=>p.location==='query')}/>:<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </div></fieldset>
         </div>
       </section>}</VariableOptions.Provider>} responses={tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>

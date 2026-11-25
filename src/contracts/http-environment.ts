@@ -12,6 +12,7 @@ export const httpEnvironment=z.object({
 }).refine(env=>new Set(env.variables.map(v=>v.key)).size===env.variables.length);
 export type HttpEnvironment=z.infer<typeof httpEnvironment>;
 export const sensitiveKey=(key:string)=>/token|password|secret|api[_-]?key/i.test(key);
+export const credentialCookieName=(key:string)=>sensitiveKey(key) || /session|sid$|auth|csrf|xsrf|jwt|ticket/i.test(key);
 export const dynamicKeys=['$guid','$timestamp'] as const;
 export type DynamicKey=typeof dynamicKeys[number];
 
@@ -101,9 +102,10 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
         return value;
       }
       const variable=variables.get(key);
-      if(!variable?.value){missing.add(key);return '';}
-      const value=variable.value;
       const protectedValue=credential || key===queryAuth?.variable || key===oauthAuth?.clientSecretVariable;
+      const required=protectedValue || variable?.secret || sensitiveKey(key) || key===oauthAuth?.clientIdVariable || key===pkceAuth?.clientIdVariable;
+      if(!variable || (!variable.value && required)){missing.add(key);return '';}
+      const value=variable.value;
       if(protectedValue || variable.secret || sensitiveKey(key))secrets.add(value);
       return format?.(protectedValue?{...variable,secret:true}:variable,query) ?? (query?encodeURIComponent(value):value);
     });
@@ -135,6 +137,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   const relative=isEnvironmentPath(draft.url);
   if(relative){
     const raw=variables.get(baseUrlVariable)?.value?.trim();
+    if(!raw)missing.add(baseUrlVariable);
     const baseUrl=raw && URL.parse(raw);
     if(raw && (!baseUrl || !/^https?:\/\//i.test(raw) || baseUrl.username || baseUrl.password || /[?#]/.test(raw))){
       pathError='请将当前环境的 '+baseUrlVariable+' 设为 HTTP 或 HTTPS 基址，可带路径前缀。';
@@ -169,7 +172,16 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       }
     }
   }catch{/* The URL may still be under edit. */}
-  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>[key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase() || sensitiveKey(key) || /^(?:(?:proxy-)?authorization|cookie)$/i.test(key))]);
+  const headers:HttpRequest['headers']=draft.headers.filter(([key,value])=>key || value).map(([key,value])=>{
+    if(key.toLowerCase()==='cookie'){
+      const parts=value.split(';').map(part=>{
+        const equals=part.indexOf('=');
+        return expand(part,false,equals<0 || credentialCookieName(part.slice(0,equals).trim()));
+      });
+      return [key,parts.join(';')];
+    }
+    return [key,expand(value,false,key.toLowerCase()===draft.credentialHeader?.toLowerCase() || sensitiveKey(key) || /^(?:proxy-)?authorization$/i.test(key))];
+  });
   let authError='';
   let oauth:OAuthCredentials|undefined;
   if(oauthAuth){
