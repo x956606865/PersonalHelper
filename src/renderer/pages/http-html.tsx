@@ -1,3 +1,4 @@
+import {RawResponse} from './http-raw-response';
 import {useMemo,useState} from 'react';
 
 const elements=new Set(('head body title style main article section header footer nav aside div span p h1 h2 h3 h4 h5 h6 '+
@@ -45,12 +46,12 @@ function staticDocument(body:string){
 export function HtmlResponseBody({body}:{body:string}){
   const [raw,setRaw]=useState(false);
   const preview=useMemo(()=>staticDocument(body),[body]);
-  return <div>
-    <div className="http-json-tools"><div className="http-json-modes" role="group" aria-label="HTML 正文视图">
+  const modes=<div className="http-json-modes" role="group" aria-label="HTML 正文视图">
       <button aria-pressed={!raw} onClick={()=>setRaw(false)}>预览</button>
       <button aria-pressed={raw} onClick={()=>setRaw(true)}>原文</button>
-    </div></div>
-    {raw?<pre aria-label="响应原文" className="http-html-raw">{body}</pre>:
-      <iframe className="http-html-preview" sandbox="" referrerPolicy="no-referrer" title="HTML 响应预览" srcDoc={preview}/>}
+    </div>;
+  if(raw)return <RawResponse body={body} modes={modes}/>;
+  return <div><div className="http-json-tools">{modes}</div>
+      <iframe className="http-html-preview" sandbox="" referrerPolicy="no-referrer" title="HTML 响应预览" srcDoc={preview}/>
   </div>;
 }

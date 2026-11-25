@@ -86,7 +86,12 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-json-spacer {display:block}
 .http-json-line {display:block;height:22px;line-height:22px}
 .http-json-line[data-active=true] {background:color-mix(in srgb,var(--primary) 8%,transparent)}
-.http-json-line mark {background:light-dark(#ffdc83,#99721b);color:var(--foreground);border-radius:2px}
+.http-raw-tools>:last-child {margin-inline-start:auto}
+.http-raw-tools>.http-json-find {flex:1 1 260px;min-width:0;flex-wrap:nowrap}
+.http-raw-tools .http-json-find .input {flex:1;min-width:60px;width:0}
+.http-raw-tools+pre {scroll-padding:48px}
+.http-response pre.http-text-raw {margin:0}
+.http-response pre mark {background:light-dark(#ffdc83,#99721b);color:var(--foreground);border-radius:2px}
 .http-json-key {color:light-dark(#5d4288,#cbb3f0)}
 .http-json-string {color:light-dark(#25633d,#8fcca8)}
 .http-json-gutter,.http-json-fold {display:inline-flex;width:24px;align-items:center;justify-content:center}

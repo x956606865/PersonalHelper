@@ -1,3 +1,4 @@
+import {RawResponse} from './http-raw-response';
 import {useMemo} from 'react';
 import {ResponseTree,type TreeHit,type TreeLine} from './http-response-tree';
 
@@ -75,7 +76,7 @@ function findXml(lines:XmlLine[],query:string){
 
 export function XmlResponseBody({body}:{body:string}){
   const lines=useMemo(()=>xmlLines(body),[body]);
-  if(!lines)return <pre className="http-html-raw" aria-label="响应原文">{body}</pre>;
+  if(!lines)return <RawResponse body={body}/>;
   return <ResponseTree key={body} body={body} format="XML" lines={lines} searchLabel="搜索标签、属性或文本"
     find={findXml} foldLabel={line=>'元素 '+line.name} renderLine={(line,index,closed,highlight)=><>
       {line.parts.map((part,field)=><span key={field} className={part.color && 'http-xml-'+part.color}>{highlight(part.text,index,field)}</span>)}

@@ -1,4 +1,6 @@
-import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useCallback,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {RawResponse} from './http-raw-response';
+import {ResponseFind} from './http-response-find';
 import {Icon} from '../components/icon';
 
 export interface TreeLine {parent:number;depth:number;end?:number}
@@ -21,8 +23,8 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
   const [query,setQuery]=useState(''),[cursor,setCursor]=useState(0);
   const [folded,setFolded]=useState(()=>new Set<number>());
   const [scroll,setScroll]=useState(0);
-  const view=useRef<HTMLPreElement>(null),input=useRef<HTMLInputElement>(null);
-  const matches=useMemo(()=>find(lines,query),[find,lines,query]);
+  const view=useRef<HTMLPreElement>(null);
+  const matches=useMemo(()=>search?find(lines,query):[],[find,lines,query,search]);
   const hit=search && !raw?matches[cursor]:undefined;
   const visible=useMemo(()=>{
     const indexes:number[]=[];
@@ -35,19 +37,7 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
 
   const openSearch=useCallback(()=>{
     setMode('formatted');setSearch(true);
-    input.current?.focus();input.current?.select();
   },[]);
-  useEffect(()=>{
-    function shortcut(event:KeyboardEvent){
-      if((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='f' && !event.altKey && !event.shiftKey && !document.querySelector('[aria-modal="true"]')){
-        event.preventDefault();openSearch();
-      }
-    }
-    window.addEventListener('keydown',shortcut);
-    return ()=>window.removeEventListener('keydown',shortcut);
-  },[openSearch]);
-  useLayoutEffect(()=>{if(search && !raw)input.current?.focus();},[search,raw]);
-
   useLayoutEffect(()=>{
     if(!hit)return;
     setFolded(previous=>{
@@ -95,24 +85,15 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
   // Render a window for large responses; search still covers every token.
   const first=visible.length>300?Math.min(Math.max(0,Math.floor(scroll/lineHeight)-12),visible.length-1):0;
   const last=visible.length>300?Math.min(visible.length,first+60):visible.length;
+  const modes=<div className="http-json-modes">{(['formatted','raw',...(filterView?['filter' as const]:[])] as const).map(choice=><button key={choice} aria-pressed={mode===choice}
+    onClick={()=>{setMode(choice);setScroll(0);if(choice!=='formatted')setSearch(false);}}>{{formatted:'格式化',raw:'原文',filter:'筛选'}[choice]}</button>)}</div>;
+  if(raw)return <RawResponse body={body} modes={modes}/>;
   return <div className="http-json">
-    <div className="http-json-tools">
-      <div className="http-json-modes">{(['formatted','raw',...(filterView?['filter' as const]:[])] as const).map(choice=><button key={choice} aria-pressed={mode===choice}
-        onClick={()=>{setMode(choice);setScroll(0);if(choice!=='formatted')setSearch(false);}}>{{formatted:'格式化',raw:'原文',filter:'筛选'}[choice]}</button>)}</div>
-      {search?<div className="http-json-find" role="search">
-        <input className="input" ref={input} aria-label={searchLabel} placeholder={searchLabel} value={query}
-          onChange={e=>{setQuery(e.target.value);setCursor(0);}} onKeyDown={e=>{
-            if(e.nativeEvent.isComposing)return;
-            if(e.key==='Enter'){e.preventDefault();move(e.shiftKey?-1:1);}
-            if(e.key==='Escape'){e.stopPropagation();closeSearch();}
-          }}/>
-        <span role="status">{query?(matches.length?(cursor+1)+' / '+matches.length:'无匹配'):''}</span>
-        <button className="btn btn-ghost btn-icon btn-sm" aria-label="上一处" disabled={!matches.length} onClick={()=>move(-1)}><Icon name="chevronUp" size={14}/></button>
-        <button className="btn btn-ghost btn-icon btn-sm" aria-label="下一处" disabled={!matches.length} onClick={()=>move(1)}><Icon name="chevronDown" size={14}/></button>
-        <button className="btn btn-ghost btn-icon btn-sm" aria-label="关闭搜索" onClick={closeSearch}><Icon name="x" size={14}/></button>
-      </div>:<button className="btn btn-ghost btn-sm" title={searchLabel+' (⌘F)'} onClick={openSearch}><Icon name="search" size={14}/>查找</button>}
+    <div className="http-json-tools">{modes}
+      <ResponseFind label={searchLabel} open={search} show={openSearch} close={closeSearch} query={query}
+        index={cursor} total={matches.length} change={value=>{setQuery(value);setCursor(0);}} move={move}/>
     </div>
-    {mode==='filter' && filterView?filterView(()=>setMode('formatted')):raw?<pre aria-label="响应原文" className="http-json-raw">{body}</pre>:
+    {mode==='filter' && filterView?filterView(()=>setMode('formatted')):
       <pre className="http-json-code" ref={view} tabIndex={0} aria-label={'格式化 '+format} onScroll={e=>setScroll(e.currentTarget.scrollTop)}>
         {first>0 && <span key={'before-'+first} aria-hidden="true" className="http-json-spacer" style={{height:first*lineHeight}}/>}
         <span className="http-json-lines">
