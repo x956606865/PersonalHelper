@@ -2,12 +2,21 @@ import { useEffect, useState } from 'react';
 import { Dialog } from '../components/ui';
 import { Icon } from '../components/icon';
 import { api } from '../lib/bridge';
+import type { ListeningPort } from '../../contracts/listening-port';
 import type { SshTunnel, TunnelRequest } from '../../contracts/ssh-tunnel';
 
 const failure=(error:unknown)=>String(error).replace(/^(?:Error: )?Error invoking remote method 'terminal:ssh-tunnels': (?:Error: )?/,'');
-export function TerminalTunnels({pane,host,close}:{pane:string;host:string;close:()=>void}) {
+function tunnelDestination(address?:string) {
+  if(!address || address==='0.0.0.0')return '127.0.0.1';
+  if(address==='::')return '::1';
+  return address==='*' ? 'localhost' : address;
+}
+
+export function TerminalTunnels({pane,host,listener,close}:{pane:string;host:string;listener?:ListeningPort;close:()=>void}) {
   const [items,setItems]=useState<SshTunnel[]>([]);
-  const [local,setLocal]=useState(''),[destination,setDestination]=useState('127.0.0.1'),[remote,setRemote]=useState('');
+  const port=listener?.port.toString() ?? '';
+  const [local,setLocal]=useState(port),[remote,setRemote]=useState(port);
+  const [destination,setDestination]=useState(tunnelDestination(listener?.address));
   const [busy,setBusy]=useState(true),[error,setError]=useState('');
   useEffect(()=>{
     let mounted=true;

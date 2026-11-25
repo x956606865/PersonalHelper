@@ -6,6 +6,7 @@ import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPm2} from './terminal-pm2';
 import {TerminalCron} from './terminal-cron';
+import type {ListeningPort} from '../../contracts/listening-port';
 import {TerminalListeningPorts} from './terminal-listening-ports';
 import {TerminalSystemServices} from './terminal-system-services';
 import {TerminalFirewall} from './terminal-firewall';
@@ -134,7 +135,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   },[]);
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [backgroundOpen,setBackgroundOpen]=useState(false);
-  const [tunnelPane,setTunnelPane]=useState<{id:string;host:string}>();
+  const [tunnelPane,setTunnelPane]=useState<{id:string;host:string;listener?:ListeningPort}>();
   const [dockerPane,setDockerPane]=useState<{id:string;host:string;cwd?:string;context?:string}>();
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string;environmentOpen?:boolean}>();
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
@@ -584,6 +585,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }}/>}
     {cronOpen && focusedPane?.ssh && directorySource && <TerminalCron key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setCronOpen(false)}/>}
     {visible && portsOpen && directorySource && <TerminalListeningPorts key={directorySource} pane={directorySource} host={backgroundHost || '本机 Mac'}
+      forward={focusedPane?.ssh && backgroundHost ? listener=>{
+        setPortsOpen(false);
+        setTunnelPane({id:directorySource,host:backgroundHost,listener});
+      } : undefined}
       close={()=>{setPortsOpen(false);focusMovedPane(directorySource);}}/>}
     {servicesOpen && focusedPane?.ssh && directorySource && <TerminalSystemServices key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setServicesOpen(false)}/>}
     {firewallOpen && focusedPane?.ssh && directorySource && <TerminalFirewall key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setFirewallOpen(false)}/>}
@@ -646,7 +651,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
     {visible && backgroundOpen && <TerminalBackground pane={backgroundPane} host={backgroundHost}
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
-    {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} close={()=>setTunnelPane(undefined)}/>}
+    {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} listener={tunnelPane.listener}
+      close={()=>{setTunnelPane(undefined);focusMovedPane(tunnelPane.id);}}/>}
     {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}
       openShell={(target,id,name)=>{
         addContainerTab({source:dockerPane.id,token:target.token,id,name,host:dockerPane.host,context:target.context});
