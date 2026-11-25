@@ -24,7 +24,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
-import {UploadSelections,remoteEntries,uploadRemote,downloadRemote} from './terminal-file-transfer';
+import {UploadSelections,remoteEntries,uploadRemote,downloadRemote,readRemoteText,saveRemoteText} from './terminal-file-transfer';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
@@ -214,6 +214,10 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     });
   });
   ipcMain.handle('terminal:remote-log-stop',(e,...args:[string,string])=>host.stopRemoteLog(owner(e,args,2),...args));
+  ipcMain.handle('terminal:remote-text',(event,...args:Parameters<TerminalClient['readRemoteText']>)=>
+    readRemoteText(host.remote(owner(event,args,3),args[0]),args[1],args[2]));
+  ipcMain.handle('terminal:remote-text-save',(event,...args:Parameters<TerminalClient['saveRemoteText']>)=>
+    saveRemoteText(host.remote(owner(event,args,5),args[0]),args[1],args[2],args[3],args[4]));
   ipcMain.handle('terminal:remote-entries',(event,...args:[string,string])=>{
     const remote=host.remote(owner(event,args,2),args[0]);
     return remoteEntries(remote,args[1]);

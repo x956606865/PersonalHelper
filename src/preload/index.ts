@@ -130,6 +130,8 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
     const chunk=payload as import('../contracts/terminal').RemoteLogChunk;
     if(chunk.token===token)listener(chunk);
   }),
+  readRemoteText:(pane,cwd,name)=>ipcRenderer.invoke('terminal:remote-text',pane,cwd,name),
+  saveRemoteText:(pane,cwd,name,revision,text)=>ipcRenderer.invoke('terminal:remote-text-save',pane,cwd,name,revision,text),
   listRemoteEntries:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-entries',pane,cwd),
   listRemoteFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-files',pane,cwd),
   chooseUploadFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:upload-choose',pane,cwd),

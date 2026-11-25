@@ -42,6 +42,8 @@ export interface TerminalClient {
   readRemoteLog(pane:string,cwd:string,name:string,token:string,follow:boolean):Promise<void>;
   stopRemoteLog(pane:string,token:string):Promise<void>;
   onRemoteLog(token:string,listener:(chunk:RemoteLogChunk)=>void):()=>void;
+  readRemoteText(pane:string,cwd:string,name:string):Promise<{text:string;revision:string}>;
+  saveRemoteText(pane:string,cwd:string,name:string,revision:string,text:string):Promise<'saved'|'conflict'>;
   listRemoteEntries(pane:string,cwd:string):Promise<RemoteFileEntry[]>;
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
   chooseUploadFiles(pane:string,cwd:string):Promise<UploadSelection[]>;

@@ -617,3 +617,9 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .action-prompt-binding {display:flex;align-items:end;gap:8px;flex-wrap:wrap}
 .action-prompt-binding label {flex:1 1 140px;min-width:0}
 .terminal-action-dialog small {color:var(--muted-foreground);font-weight:normal}
+.ssh-text-editor textarea.input {box-sizing:border-box;width:100%;height:clamp(140px,40vh,480px);padding:12px;resize:vertical;font:12px/1.65 var(--font-mono);tab-size:4}
+.ssh-text-editor .ssh-text-diff {white-space:pre-wrap;overflow-wrap:anywhere}
+.ssh-diff-range {color:var(--muted-foreground)}
+.ssh-text-diff [data-change="+"] {background:color-mix(in srgb,#48936c 18%,transparent)}
+.ssh-text-diff [data-change="-"] {background:color-mix(in srgb,var(--destructive) 13%,transparent)}
+.ssh-text-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}

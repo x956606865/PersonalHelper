@@ -1,5 +1,6 @@
-import {randomUUID} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {createHash,randomUUID} from 'node:crypto';
+import {promisify} from 'node:util';
+import {execFile,spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdtemp,open,rename,rm} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join} from 'node:path';
@@ -141,4 +142,77 @@ export async function downloadRemote(remote:SshConnection,cwd:string,name:string
     await Promise.all([closed,written]).catch(async error=>{child.kill();await Promise.allSettled([closed,written]);throw error;});
     await rename(staged,destination);
   } finally {await rm(tmp,{recursive:true,force:true});}
+}
+
+const execute=promisify(execFile);
+const textLimit=512*1024;
+const textFileScript=String.raw`set -eu
+cd "$1"
+file=./$2
+limit=$3
+fail(){ printf '%s\n' "$1" >&2; exit 1; }
+conflict(){ printf conflict; exit 0; }
+if [ "$#" -eq 3 ]; then
+  [ ! -L "$file" ] || fail '请选择符号链接指向的原文件。'
+  [ -f "$file" ] && [ -r "$file" ] || fail '请选择当前账号可读的普通文件。'
+  exec head -c "$((limit+1))" "$file"
+fi
+[ -f "$file" ] && [ ! -L "$file" ] || conflict
+[ -w "$file" ] || fail '当前 SSH 账号没有文件写入权限。'
+hash(){
+  if command -v sha256sum >/dev/null; then sha256sum < "$1"
+  else shasum -a 256 < "$1"; fi
+}
+expected=$4
+check_revision(){
+  [ -f "$file" ] && [ ! -L "$file" ] || conflict
+  sum=$(hash "$file")
+  [ "${'$'}{sum%% *}" = "$expected" ] || conflict
+}
+check_revision
+umask 077
+tmp=$(mktemp -d ./.rei-edit.XXXXXXXX) || fail '当前 SSH 账号不能在此目录保存文件。'
+trap 'rm -rf "$tmp"' EXIT
+cp -p "$file" "$tmp/new"
+cat > "$tmp/new"
+sum=$(hash "$tmp/new")
+[ "${'$'}{sum%% *}" = "$5" ] || fail '内容传输不完整，请重新保存。'
+# Some cp implementations continue if changing owner or group was denied.
+metadata(){ LC_ALL=C ls -ldn "$1" | awk '{print $1, $3, $4}'; }
+[ "$(metadata "$file")" = "$(metadata "$tmp/new")" ] || fail '无法保留原文件权限或属主，未保存。'
+check_revision
+mv -f "$tmp/new" "$file"
+printf saved`;
+
+async function textChannel(remote:SshConnection,cwd:string,name:string,extra:string[]=[],input?:string) {
+  const args=[directory(cwd),filename(name),String(textLimit),...extra];
+  const task=execute(remote.binary,remote.transferArgs(textFileScript,args),{env:remote.env,timeout:20000,maxBuffer:textLimit+4096,encoding:'buffer'});
+  task.child.stdin?.on('error',()=>{}).end(input);
+  try{return (await task).stdout;}
+  catch(reason){throw new Error((reason as {stderr?:Buffer}).stderr?.toString().trim().slice(-600) || 'SSH 连接中断，请重新核对远端文件。');}
+}
+
+function validateText(text:string) {
+  if(Buffer.byteLength(text)>textLimit)throw new Error('编辑器支持最大 512 KiB 的文本文件。');
+  if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))throw new Error('编辑器仅支持 UTF-8 文本文件。');
+  if(/\r(?!\n)/.test(text) || (text.includes('\r\n') && /(?<!\r)\n/.test(text)))throw new Error('文件使用混合或旧式换行符，请下载后编辑。');
+}
+
+export async function readRemoteText(remote:SshConnection,cwd:string,name:string) {
+  const bytes=await textChannel(remote,cwd,name);
+  if(bytes.length>textLimit)throw new Error('编辑器支持最大 512 KiB 的文本文件。');
+  let text:string;
+  try{text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}
+  catch{throw new Error('编辑器仅支持 UTF-8 文本文件。');}
+  validateText(text);
+  return {text,revision:createHash('sha256').update(bytes).digest('hex')};
+}
+
+export async function saveRemoteText(remote:SshConnection,cwd:string,name:string,revision:string,text:string) {
+  if(typeof text!=='string' || typeof revision!=='string' || !/^[0-9a-f]{64}$/.test(revision))throw new Error('无效的文件版本或草稿。');
+  validateText(text);
+  const digest=createHash('sha256').update(text).digest('hex');
+  const result=(await textChannel(remote,cwd,name,[revision,digest],text)).toString();
+  if(result==='saved' || result==='conflict')return result;
+  throw new Error('未收到保存结果，请重新核对远端文件。');
 }
