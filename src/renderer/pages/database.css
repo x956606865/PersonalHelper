@@ -28,9 +28,9 @@
 .db-objects button {width:100%;text-align:left;padding:6px 8px;border-radius:5px;overflow-wrap:anywhere}
 .db-result {min-width:0}
 .db-result>header {padding:12px 16px 6px}
-.db-tabs {padding:0 12px;flex-wrap:wrap;border-bottom:1px solid var(--border)}
-.db-tabs button {padding:7px 4px;border-bottom:2px solid transparent}
-.db-tabs button[aria-pressed=true] {border-color:var(--primary);color:var(--foreground)}
+.db-tabs {padding:5px 12px;gap:4px;flex-wrap:wrap}
+.db-tabs button {padding:6px 8px;border-radius:6px}
+.db-tabs button[aria-pressed=true] {background:var(--muted);font-weight:600;color:var(--foreground)}
 .db-scroll {overflow:auto;max-height:48vh;min-height:160px}
 .db-scroll table {border-spacing:0;font:12px/1.45 var(--font-mono);width:100%;user-select:text}
 .db-scroll th,.db-scroll td {padding:7px 12px;text-align:left;white-space:pre;border-bottom:1px solid var(--border);max-width:480px;overflow:hidden;text-overflow:ellipsis}
