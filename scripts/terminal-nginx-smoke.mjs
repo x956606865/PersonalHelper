@@ -122,11 +122,37 @@ async function run(){
   const probeMs=Math.round(performance.now()-probeStart);
   assert.match(await panel.getByLabel('测试结果').innerText(),/200/);await save(panel,'request');
   const positive=await http('/log-evidence');assert.deepEqual(positive,originalResponse);
-  await button(panel,'访问日志').click();await panel.getByLabel('访问日志内容').filter({hasText:'/log-evidence'}).waitFor();
+  if(sudoTest)remote('chmod','700','/var/log/nginx');
+  async function logPassword(){
+    const field=panel.getByLabel('sudo 密码',{exact:true});
+    await field.fill(password);await button(panel,'读取日志').click();
+  }
+  await button(panel,'访问日志').click();
+  if(sudoTest){
+    await panel.getByLabel('sudo 密码',{exact:true}).waitFor();
+    await panel.screenshot({path:path.join(shots,'sudo-log-prompt.png')});
+    await logPassword();
+  }
+  await panel.getByLabel('访问日志内容').filter({hasText:'/log-evidence'}).waitFor();
   const failed=await http('/upstream-failure');assert.equal(failed.status,502);
-  await button(panel,'错误日志').click();await panel.getByLabel('错误日志内容').filter({hasText:'/upstream-failure'}).waitFor();
+  await button(panel,'错误日志').click();if(sudoTest)await logPassword();await panel.getByLabel('错误日志内容').filter({hasText:'/upstream-failure'}).waitFor();
   await save(panel,'error-log');
+  if(sudoTest)await panel.screenshot({path:path.join(shots,'sudo-log-read.png')});
   await button(panel,'配置').click();await upstreamField.fill('http://127.0.0.1:9343');
+  if(!sudoTest){
+    // Simulate the recovery files left by a worker terminated during reload.
+    const lock='/etc/nginx/http.d/.reipanel-nginx-lock';
+    remote('mkdir','-m','700',lock);remote('cp',site,lock+'/previous');
+    put(lock+'/owner','999999 payments.test\n');
+    const before=remote('cat',site);
+    await button(panel,'预览配置').click();await button(panel,'检查并应用').click();
+    const problem=await panel.getByRole('alert').innerText();assert.ok(problem.includes(lock));assert.match(problem,/999999 payments.test/);
+    assert.equal(remote('cat',lock+'/previous'),before);assert.equal(remote('cat',site),before);
+    assert.deepEqual(await http(),originalResponse);
+    remote('rm',lock+'/previous',lock+'/owner');remote('rmdir',lock);
+    // Changing the draft enables a new preview following the manual recovery.
+    await upstreamField.fill('http://127.0.0.1:9342');await upstreamField.fill('http://127.0.0.1:9343');
+  }
   await button(panel,'预览配置').click();await button(panel,'检查并应用').click();
   if(sudoTest)await sudoPassword(panel,'Nginx 配置终端');
   await retry(async()=>assert.deepEqual(await http(),updatedResponse));

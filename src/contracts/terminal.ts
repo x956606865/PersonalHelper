@@ -44,8 +44,8 @@ export interface TerminalClient {
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
-  firewallRequest(pane:string,request:import('./terminal-firewall').FirewallRequest,password?:string):Promise<import('./terminal-firewall').FirewallSnapshot|'password'>;
-  nginxRequest(pane:string,request:import('./terminal-nginx').NginxRequest):Promise<import('./terminal-nginx').NginxView>;
+  firewallRequest(pane:string,request:import('./terminal-firewall').FirewallRequest,password?:string):Promise<import('./terminal-firewall').FirewallSnapshot|'password'|'retryPassword'>;
+  nginxRequest(pane:string,request:import('./terminal-nginx').NginxRequest,password?:string):Promise<import('./terminal-nginx').NginxView>;
   nginxApplyInTerminal(pane:string,session:string,request:Extract<import('./terminal-nginx').NginxRequest,{kind:'apply'}>,cols:number,rows:number):Promise<void>;
   openDocker(pane:string,cwd?:string,context?:string):Promise<import('./terminal-docker').DockerTarget>;
   dockerRequest(pane:string,token:string,request:import('./terminal-docker').DockerRequest):Promise<import('./terminal-docker').DockerView|null>;

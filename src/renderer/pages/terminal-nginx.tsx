@@ -36,9 +36,10 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   const [draft,setDraft]=useState(blankSite);
   const [preview,setPreview]=useState<Preview>();
   const [page,setPage]=useState<Page>('config');
+  const [logAuth,setLogAuth]=useState(false),password=useRef<HTMLInputElement>(null);
   const [output,setOutput]=useState(''), [message,setMessage]=useState(''), [error,setError]=useState('');
   const [busy,setBusy]=useState(false), lock=useRef(false), mounted=useRef(false);
-  const request=(input:NginxRequest)=>api.terminal!.nginxRequest(pane,input);
+  const request=(input:NginxRequest,secret?:string)=>api.terminal!.nginxRequest(pane,input,secret);
 
   async function perform<T>(action:()=>Promise<T>) {
     if(lock.current)return;
@@ -49,7 +50,7 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
   }
   function showSite(next?:Site) {
     setSite(next);setDraft(next ? {domain:next.domain,port:String(next.port),upstream:next.upstream} : blankSite);
-    setPreview(undefined);setPage('config');setOutput('');setError('');setMessage('');
+    setPreview(undefined);setLogAuth(false);setPage('config');setOutput('');setError('');setMessage('');
   }
   async function readSite(domain:string) {
     const next=await request({kind:'site',domain});
@@ -110,13 +111,16 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     });
     if(elevate && mounted.current)await installer.apply(applyRequest);
   }
-  function openPage(value:Page) {
+  function openPage(value:Page,secret?:string) {
     if(!site)return;
     setPage(value);setError('');setMessage('');setOutput('');
+    if(secret===undefined)setLogAuth(false);
     if(value==='config')return;
     void perform(async()=>{
-      const reply=await request(value==='probe' ? {kind:'probe',domain:site.domain,port:site.port} : {kind:'logs',domain:site.domain,channel:value});
-      if(mounted.current && reply.kind==='result')setOutput(reply.output || (value==='probe'?'响应正文为空':'暂无日志'));
+      const reply=await request(value==='probe' ? {kind:'probe',domain:site.domain,port:site.port} : {kind:'logs',domain:site.domain,channel:value},secret);
+      if(!mounted.current)return;
+      if(reply.kind==='sudoRequired')setLogAuth(true);
+      if(reply.kind==='result'){setLogAuth(false);setOutput(reply.output || (value==='probe'?'响应正文为空':'暂无日志'));}
     });
   }
   const stateText=!status ? '检测中' : !status.installed ? '未安装' : status.running ? '运行中' : '未运行';
@@ -153,6 +157,13 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
               {preview && <ConfigDiff {...preview}/>}
               <div className="nginx-form-actions"><button type="submit" className={'btn '+(preview?'btn-secondary':'btn-primary')} disabled={blocked || !draft.domain.trim() || !draft.upstream.trim()}>{preview?'重新预览':'预览配置'}</button>
                 {preview && <button type="button" className="btn btn-primary" disabled={blocked || preview.before===preview.after} onClick={()=>void save('apply')}>检查并应用</button>}</div>
+            </form> : logAuth ? <form className="nginx-form" onSubmit={e=>{
+              e.preventDefault();const field=password.current;
+              if(field){const secret=field.value;field.value='';openPage(page,secret);}
+            }}>
+              <label>sudo 密码<input type="password" autoFocus autoComplete="off" required ref={password} disabled={blocked} className="input"/></label>
+              <div className="nginx-form-actions"><button type="button" className="btn btn-secondary" disabled={blocked} onClick={()=>openPage('config')}>取消</button>
+                <button type="submit" className="btn btn-primary" disabled={blocked}>读取日志</button></div>
             </form> : <pre className="nginx-output" aria-label={page==='probe'?'测试结果':actions[page]+'内容'}>{busy?'正在读取…':output}</pre>}
             {message && <div className="nginx-feedback" role="status"><Icon name="circleCheck" size={14}/><span>{message}</span></div>}
           </section>

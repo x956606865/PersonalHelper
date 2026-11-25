@@ -6,7 +6,7 @@ import {isIP} from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {BrowserWindow,safeStorage} from 'electron';
-import {Client,escapeIdentifier} from 'pg';
+import {Client,escapeIdentifier,type ClientConfig} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint,type SshHost} from '../contracts/ssh';
@@ -24,6 +24,15 @@ import {integrationHook} from './terminal-host';
 const stored=databaseProfile.extend({secret:z.string().optional()});
 type Stored=z.infer<typeof stored>;
 const endpoint=(p:DatabaseProfile)=>JSON.stringify([p.host,p.port,p.database,p.user,p.tls,p.ssh && sshEndpoint(p.ssh)]);
+
+function sslOptions(profile:DatabaseProfile):ClientConfig['ssl'][] {
+  const mode=profile.tls;
+  const tls={host:profile.host,...(!isIP(profile.host)?{servername:profile.host}:{}),rejectUnauthorized:mode===true || mode==='verify-ca',
+    ...(mode==='verify-ca'?{checkServerIdentity:()=>undefined}:{})};
+  if(mode==='prefer')return [tls,false];
+  if(mode==='allow')return [false,tls];
+  return [mode===false?false:tls];
+}
 interface Session {
   owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
 }
@@ -91,16 +100,33 @@ export class DatabaseHost {
         }
         check();host=forward.directory;
       }
-      const config={host,port:profile.port,user:profile.user,database:profile.database,password:()=>password,
-        ssl:profile.tls ? {rejectUnauthorized:true,host:profile.host,...(!isIP(profile.host)?{servername:profile.host}:{})} : false,
+      const config:ClientConfig={host,port:profile.port,user:profile.user,database:profile.database,password:()=>password,
         application_name:'reiPanel database browser',connectionTimeoutMillis:8000,
         options:'-c default_transaction_read_only=on'};
-      const client=s.client=new Client({...config,statement_timeout:10000,options:config.options+' -c search_path=pg_catalog'});
-      client.on('error',lost);client.on('end',lost);await client.connect();check();
+      const transports=sslOptions(profile);
+      for(const [index,ssl] of transports.entries()){
+        config.ssl=ssl;
+        const attempt=s.client=new Client({...config,statement_timeout:10000,options:config.options+' -c search_path=pg_catalog'});
+        try{await attempt.connect();}
+        catch(error){
+          await attempt.end().catch(()=>{});
+          check();
+          const refused=error instanceof Error && (error.message==='The server does not support SSL connections' ||
+            (error as NodeJS.ErrnoException).code==='28000');
+          if(!refused || index+1===transports.length)throw error;
+          continue;
+        }
+        attempt.on('error',lost);attempt.on('end',lost);break;
+      }
+      check();const client=s.client!;
       const current=await client.query<{database:string;readonly:string}>("select current_database() as database,current_setting('transaction_read_only') as readonly");
       if(current.rows[0]?.database!==profile.database || current.rows[0]?.readonly!=='on')throw new Error('数据库名称或只读状态不符合连接设置。');
       const schemas=await client.query<{name:string}>(`select nspname as name from pg_namespace
         where nspname !~ '^pg_' and nspname <> 'information_schema' and has_schema_privilege(oid,'USAGE') order by 1`);
+      if(profile.schema){
+        const checkSchema=await client.query("select 1 from pg_namespace where nspname=$1 and has_schema_privilege(oid,'USAGE')",[profile.schema]);
+        if(!checkSchema.rowCount)throw new Error('默认 Schema「'+profile.schema+'」不存在或当前账号没有访问权限。');
+      }
       const tables=await client.query<{schema:string;name:string}>(`select n.nspname as schema,c.relname as name from pg_class c
         join pg_namespace n on c.relnamespace=n.oid where c.relkind in ('r','p') and n.nspname=any($1::text[])
         and has_table_privilege(c.oid,'SELECT') order by 1,2`,[schemas.rows.map(r=>r.name)]);

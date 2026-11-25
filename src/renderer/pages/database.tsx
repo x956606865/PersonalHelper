@@ -29,9 +29,15 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
   function importUrl(value:string){
     setUrl(value);setImportNote('');reset();
     try{
-      const {password,note,...fields}=parseDatabaseUrl(value);
-      setForm(current=>({...current,...fields,name:current.name || fields.database}));
-      setPassword(password);setUrl('');setImportNote(note);
+      const fields=parseDatabaseUrl(value);
+      const defaultDatabase=!existing && form.database===initial.database ? fields.user : undefined;
+      const database=fields.database??defaultDatabase??form.database;
+      const next={...form,host:fields.host,port:fields.port,user:fields.user??form.user,database,
+        name:form.name||database,tls:fields.tls??form.tls,schema:fields.schema??form.schema};
+      const sameTarget=next.host===form.host && next.port===form.port && next.user===form.user && next.database===form.database && next.tls===form.tls;
+      setForm(next);
+      if(fields.password!==undefined || !sameTarget)setPassword(fields.password);
+      setUrl('');setImportNote(fields.note);
     }catch(e){setError(message(e));}
   }
   const [hosts]=useState(()=>{const options=savedHosts();if(initial.ssh && !options.some(h=>JSON.stringify(h)===JSON.stringify(initial.ssh)))options.push(initial.ssh);return options;});
@@ -72,8 +78,13 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
       {field('库名','database')}{field('用户名','user')}
       <label>默认 Schema<input className="input" placeholder="数据库默认值" value={form.schema??''} onChange={e=>{setForm({...form,schema:e.target.value || undefined});reset();}}/></label>
       <label>数据库密码<input className="input" type="password" autoComplete="new-password" value={password??''}
-        placeholder={existing?'沿用已保存的密码':'可选'} onChange={e=>{setPassword(e.target.value);reset();}}/></label>
-      <label className="db-check"><input type="checkbox" checked={form.tls} onChange={e=>{setForm({...form,tls:e.target.checked});reset();}}/>使用 TLS 验证数据库证书</label>
+        placeholder={password===''?'保存时清除密码':existing?'同一连接沿用原密码':'可选'} onChange={e=>{setPassword(e.target.value);reset();}}/></label>
+      <label>TLS 模式<select className="input" value={form.tls===true?'verify-full':form.tls===false?'disable':form.tls}
+        onChange={e=>{const tls=databaseProfile.shape.tls.parse(e.target.value==='disable'?false:e.target.value==='verify-full'?true:e.target.value);setForm({...form,tls});reset();}}>
+        <option value="disable">禁用 · disable</option><option value="allow">优先明文 · allow</option>
+        <option value="prefer">优先 TLS · prefer</option><option value="require">仅加密 · require</option>
+        <option value="verify-ca">验证 CA · verify-ca</option><option value="verify-full">验证 CA 与主机名 · verify-full</option>
+      </select></label>
     </fieldset>
     {busy && <span role="status">正在处理…</span>}{tested && <span role="status">只读连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
   </Dialog>;

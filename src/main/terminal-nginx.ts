@@ -10,10 +10,10 @@ const run=promisify(execFile);
 export class PaneNginx {
   constructor(private readonly remote?:RemoteShell) {}
 
-  private async launch(req:NginxRequest,tty:boolean) {
+  private async launch(req:NginxRequest,tty:boolean,password=false) {
     const values=[req.kind,'domain' in req?req.domain:'',
       'port' in req?String(req.port):req.kind==='logs'?req.channel:'',
-      'upstream' in req?req.upstream:'',req.kind==='apply'?req.expected:'',tty?'tty':'batch'];
+      'upstream' in req?req.upstream:'',req.kind==='apply'?req.expected:'',tty?'tty':password?'password':'batch'];
     if(req.kind==='apply')values.push(nginxShell);
     return {file:this.remote?.binary ?? '/bin/sh',
       args:this.remote?this.remote.transferArgs(nginxShell,values,tty):['-c',nginxShell,'--',...values],
@@ -26,17 +26,22 @@ export class PaneNginx {
     return this.launch(request,true);
   }
 
-  async request(input:NginxRequest):Promise<NginxView> {
+  async request(input:NginxRequest,password?:string):Promise<NginxView> {
     const parsed=nginxRequestSchema.safeParse(input);
     if(!parsed.success)throw new Error(parsed.error.issues[0]?.message || 'Nginx 参数无效。');
     const request=parsed.data;
-    const {file,args,env}=await this.launch(request,false);
+    if(password!==undefined && (request.kind!=='logs' || typeof password!=='string' || /[\r\n\0]/.test(password)))throw new Error('日志读取密码无效。');
+    const {file,args,env}=await this.launch(request,false,password!==undefined);
     let stdout:string;
     try{
-      ({stdout}=await run(file,args,{env,timeout:45000,maxBuffer:256*1024}));
+      const task=run(file,args,{env,timeout:45000,maxBuffer:256*1024});
+      task.child.stdin?.on('error',()=>{}).end(password===undefined?undefined:password+'\n');
+      ({stdout}=await task);
     }catch(error){
       const e=error as {stderr?:string;signal?:string;code?:number};
       const message=e.stderr?.trim().slice(-2400);
+      if(request.kind==='logs' && password===undefined && /sudo: .*password is required/i.test(message??''))return {kind:'sudoRequired'};
+      if(request.kind==='logs' && /tail: .*No such file or directory/i.test(message??''))throw new Error('当前站点尚未生成此日志。');
       if(e.signal && request.kind==='apply')throw new Error('与主机的操作连接已中断，请刷新并核对站点。');
       throw new Error(message || 'Nginx 操作失败，请核对主机连接和权限。');
     }

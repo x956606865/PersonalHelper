@@ -165,11 +165,16 @@ case "$mode" in
     exit;;
   logs)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
-    logfile="$logbase.$port.log"
-    if [ ! -e "$logfile" ]; then fail '当前站点尚未生成此日志。'; fi
-    if [ -r "$logfile" ]; then lines=$(tail -c 65536 "$logfile")
-    elif command -v sudo >/dev/null; then lines=$(sudo -n tail -c 65536 "$logfile")
-    else fail '当前账号没有日志读取权限。'; fi
+    channel=$3
+    logfile="$logbase.$channel.log"
+    if [ -x "$(dirname "$logfile")" ] && [ ! -e "$logfile" ]; then fail '当前站点尚未生成此日志。'; fi
+    if [ -r "$logfile" ]; then
+      lines=$(tail -c 65536 "$logfile")
+    else
+      command -v sudo >/dev/null || fail '当前账号没有日志读取权限，主机未安装 sudo。'
+      if [ "$elevation" = password ]; then lines=$(sudo -S -p '' -- tail -c 65536 "$logfile")
+      else lines=$(sudo -n -- tail -c 65536 "$logfile"); fi
+    fi
     printf '%s' "$lines" | tail -n 100
     exit;;
   probe)
@@ -209,7 +214,11 @@ fi
 # A single transaction owns the sequence of replacing, testing, activating and
 # restoring a snippet. It must exclude writers for other sites in this same config.
 lock="$sites/.reipanel-nginx-lock"
-mkdir -m 700 "$lock" || fail '无法锁定站点目录，请检查写权限或等待另一个站点修改完成。'
+if ! mkdir -m 700 "$lock"; then
+  [ -d "$lock" ] || fail "无法创建配置锁，请检查目录权限：$sites"
+  owner=$(cat "$lock/owner" 2>/dev/null || true)
+  fail "站点配置已锁定：$lock（操作进程与站点：$owner）。请先确认进程是否已结束，并检查 previous 备份后再处理残留锁。"
+fi
 restore=false
 reloading=false
 existed=false
@@ -218,18 +227,19 @@ cleanup() {
   trap - EXIT
   trap '' HUP INT TERM
   if [ "$restore" = true ]; then
-    if [ "$existed" = true ]; then mv -f "$lock/previous" "$file" || exit 1
-    else rm -f "$file" || exit 1; fi
+    if [ "$existed" = true ]; then mv -f "$lock/previous" "$file" || fail "恢复配置失败，原文件备份保留在 $lock/previous，请先恢复 $file 再处理锁目录。"
+    else rm -f "$file" || fail "撤销新站点失败，请核对 $file 后再处理锁目录 $lock。"; fi
     if [ "$reloading" = true ] && nginx_processes | awk -v pid="$master" '$1==pid && $4=="nginx:" && $5=="master" {found=1} END{exit !found}'; then
-      kill -HUP "$master" || fail '已恢复原文件，但未能通知 Nginx 重载。'
+      kill -HUP "$master" || { echo '已恢复原文件，但未能通知 Nginx 重载。' >&2; code=1; }
     fi
   fi
-  rm -f "$lock/previous" "$lock/candidate" "$lock/expected"
+  rm -f "$lock/previous" "$lock/candidate" "$lock/expected" "$lock/owner"
   rmdir "$lock"
   exit "$code"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+printf '%s %s\n' "$$" "$domain" > "$lock/owner"
 check_owned
 printf '%s' "$expected" | tee "$lock/expected" >/dev/null
 if [ -f "$file" ]; then

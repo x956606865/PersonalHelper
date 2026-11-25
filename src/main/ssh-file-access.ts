@@ -16,7 +16,9 @@ export class SshFileAccess {
   async storeKeys(host:SshHost) {
     if(host.auth?.method!=='key')return host;
     const copy=async(kind:'identity'|'certificate',source:string)=>{
-      if(!(await stat(source)).isFile())throw new Error('请选择 SSH 私钥或证书文件。');
+      const info=await stat(source);
+      if(!info.isFile())throw new Error('请选择 SSH 私钥或证书文件。');
+      if(info.size>256*1024)throw new Error('SSH 私钥或证书文件不能超过 256 KiB。');
       const data=await readFile(source);
       if(!data.length)throw new Error('SSH 凭据文件为空，请重新选择。');
       const digest=createHash('sha256').update(data).digest('hex');

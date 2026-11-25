@@ -9,7 +9,7 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const image=process.env.REI_FIREWALL_IMAGE || 'reipanel-firewall-smoke:local';
 const root=await mkdtemp('/private/tmp/rei-fw-');
-const shots=path.resolve('docs/plans/assets/macos-terminal/firewall');
+const shots=process.env.REI_TEST_SCREENSHOTS || path.resolve('docs/plans/assets/macos-terminal/firewall');
 const containers=[];
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const run=(id,...args)=>docker('exec',id,...args);
@@ -86,6 +86,10 @@ try {
   await row(8087).waitFor();assert.equal(await a.probe(),'firewall-a');await blocked(b.probe);
   await panel.screenshot({path:path.join(shots,'rules.png')});await button(panel,'关闭').click();
   await page.locator('#'+tabB).click();await openTerminalTool(page,'防火墙');
+  await panel.getByLabel('远端 sudo 密码').fill('wrong-'+secret);await button(panel,'读取规则').click();
+  await panel.getByRole('alert').filter({hasText:'sudo 密码错误'}).waitFor();
+  assert.equal(await panel.getByLabel('远端 sudo 密码').inputValue(),'');
+  await panel.screenshot({path:path.join(shots,'password-retry.png')});
   await panel.getByLabel('远端 sudo 密码').fill(secret);await button(panel,'读取规则').click();
   await row(22).waitFor();assert.equal(await row(8087).count(),0);assert.match(await panel.innerText(),/tester@firewall-b/);
   await panel.screenshot({path:path.join(shots,'host-b.png')});await button(panel,'关闭').click();
@@ -109,6 +113,20 @@ try {
   await panel.getByRole('status').filter({hasText:'已执行撤销'}).waitFor();
   assert.doesNotMatch(run(a.id,'ufw','show','added'),/4040/);
   await button(panel,'关闭').click();
+  for(const [canonical,alias,port] of [['192.0.2.0/24','192.0.2.91/24','4050'],['2001:db8::1','2001:0db8::1','4051']]){
+    run(a.id,'ufw','deny','from',canonical,'to','any','port',port,'proto','tcp');
+    const before=run(a.id,'ufw','show','added');
+    await openTerminalTool(page,'防火墙');
+    await button(panel,'放行端口').click();await panel.getByLabel('端口',{exact:true}).fill(port);
+    await panel.getByLabel('来源地址').fill(alias);await button(panel,'核对规则').click();
+    await button(panel,'确认放行').click();await panel.getByRole('alert').filter({hasText:'已存在相同目标'}).waitFor();
+    const existing=panel.getByRole('row').filter({hasText:port+'/tcp'});
+    await existing.waitFor();assert.match(await existing.innerText(),/DENY/);
+    assert.equal(await panel.getByLabel('来源地址').inputValue(),alias);
+    assert.equal(run(a.id,'ufw','show','added'),before);
+    if(port==='4050')await panel.screenshot({path:path.join(shots,'rule-conflict.png')});
+    await button(panel,'关闭').click();
+  }
   run(a.id,'ufw','disable');
   run(a.id,'nft','add','table','inet','fixture');
   run(a.id,'nft','add','chain','inet','fixture','input','{ type filter hook input priority 0; policy accept; }');

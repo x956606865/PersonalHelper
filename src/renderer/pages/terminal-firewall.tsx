@@ -21,7 +21,11 @@ export function TerminalFirewall({pane,host,close}:{pane:string;host:string;clos
     lock.current=true;setBusy(true);setError('');setMessage('');
     try {
       const next=await api.terminal!.firewallRequest(pane,operation,secret);
-      if(next==='password'){setAuth(operation);return;}
+      if(next==='password' || next==='retryPassword'){
+        setAuth(operation);
+        if(next==='retryPassword'){setError('sudo 密码错误，请重新输入。');password.current?.focus();}
+        return;
+      }
       setView(next);setAuth(undefined);setPending(undefined);
       if(operation.action!=='status'){
         setEditing(false);setPort('');setSource('');
@@ -29,7 +33,7 @@ export function TerminalFirewall({pane,host,close}:{pane:string;host:string;clos
       }
     } catch(reason) {
       setError(String(reason).replace(/^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/,''));
-      setView(undefined);setPending(undefined);setAuth(undefined);setEditing(false);
+      setPending(undefined);setAuth(undefined);
     } finally {lock.current=false;setBusy(false);}
   }
   useEffect(()=>{void request({action:'status'});},[pane]);

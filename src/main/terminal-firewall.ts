@@ -53,6 +53,14 @@ case "$ufw_status" in 'Status: active'*) active=yes;; esac
 if [ "$action" != status ]; then
   [ "$active" = yes ] && [ -z "$zones" ] || fail 'UFW 状态已改变，请刷新规则。'
   if [ "$action" = remove ] && [ "$protocol" = tcp ] && { [ -z "$sshport" ] || [ "$port" = "$sshport" ]; }; then fail '此端口承载当前 SSH 连接。'; fi
+  # UFW stores network addresses and compresses IPv6 before matching rules.
+  if [ "$source" != any ]; then
+    source=$(python3 -c '
+import ipaddress, sys
+network = ipaddress.ip_network(sys.argv[1], strict=False)
+print(network.network_address if network.prefixlen == network.max_prefixlen else network)
+' "$source") || fail '无法解析来源网络地址。'
+  fi
   if [ "$source" = any ]; then set -- "$port/$protocol"; else set -- from "$source" to any port "$port" proto "$protocol"; fi
   configured=$(ufw show added)
   if [ "$action" = remove ]; then
@@ -60,7 +68,9 @@ if [ "$action" != status ]; then
     ufw delete allow "$@" >&2
   else
     # UFW can silently replace a matching deny rule or erase its comment.
-    if printf '%s\n' "$configured" | sed -E 's/ comment .*//;s/^ufw (allow|deny|reject|limit) //' | grep -Fx "$*" >/dev/null; then
+    spec="$*"
+    case "$source" in 0.0.0.0/0|::/0) spec="$port/$protocol";; esac
+    if printf '%s\n' "$configured" | sed -E 's/ comment .*//;s/^ufw (allow|deny|reject|limit) //' | grep -Fx "$spec" >/dev/null; then
       fail '已存在相同目标和来源的规则，请核对原规则。'
     fi
     ufw allow "$@" >&2
@@ -122,7 +132,7 @@ export function parseFirewall(output:string):FirewallSnapshot {
   return snapshot;
 }
 
-export async function requestFirewall(remote:RemoteShell,input:FirewallRequest,password?:string):Promise<FirewallSnapshot|'password'> {
+export async function requestFirewall(remote:RemoteShell,input:FirewallRequest,password?:string):Promise<FirewallSnapshot|'password'|'retryPassword'> {
   const req = firewallRequestSchema.parse(input);
   if (password!==undefined && (typeof password!=='string' || /[\r\n\0]/.test(password))) throw new Error('sudo 密码格式无效。');
   const values = req.action==='status' ? ['status','','',''] : [req.action,String(req.port),req.protocol,req.source];
@@ -134,7 +144,8 @@ export async function requestFirewall(remote:RemoteShell,input:FirewallRequest,p
   catch (reason) {
     const error = reason as {stderr?:string};
     const diagnostic=error.stderr?.trim();
-    if (password===undefined && /sudo: .*password is required/i.test(diagnostic ?? '')) return 'password';
+    if (/sudo: .*password is required/i.test(diagnostic ?? '') && password===undefined) return 'password';
+    if (password!==undefined && /incorrect password|sorry, try again/i.test(diagnostic ?? '')) return 'retryPassword';
     throw new Error(diagnostic?.slice(-1600) || 'SSH 请求未完成，请刷新并核对主机规则。');
   }
   return parseFirewall(stdout);

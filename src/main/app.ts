@@ -153,8 +153,15 @@ async function storeSshKeys(owner:number,host:SshHost){
   if(!host.auth.certificate){
     const companion=host.auth.identity+'-cert.pub';
     if(existsSync(companion)){
-      host={...host,auth:{...host.auth,certificate:companion}};
-      await authorizeSshFiles(owner,host);
+      const window=BrowserWindow.fromId(owner);
+      if(!window || window.isDestroyed())throw new Error('窗口已关闭。');
+      const choice=await dialog.showMessageBox(window,{type:'question',message:'一并保存同名的 OpenSSH 证书？',
+        detail:sshLabel(host)+'\n\n'+companion,buttons:['仅保存私钥','保存私钥和证书'],defaultId:0,cancelId:0});
+      if(window.isDestroyed())throw new Error('窗口已关闭。');
+      if(choice.response===1){
+        host={...host,auth:{...host.auth,certificate:companion}};
+        await sshFiles.remember({kind:'certificate',path:companion});
+      }
     }
   }
   return sshFiles.storeKeys(host);
@@ -173,7 +180,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('database:request',(event,...args:[import('../contracts/database').DbRequest])=>database.request(owner(event,args,1),args[0]));
   ipcMain.handle('terminal:pm2',(e,...args:[string,import('../contracts/terminal-pm2').Pm2Request])=>host.pm2(owner(e,args,2),args[0]).request(args[1]));
   ipcMain.handle('terminal:firewall',(e,...args:Parameters<TerminalClient['firewallRequest']>)=>host.firewall(owner(e,args,args.length===3?3:2),...args));
-  ipcMain.handle('terminal:nginx',(e,...args:Parameters<TerminalClient['nginxRequest']>)=>host.nginx(owner(e,args,2),args[0]).request(args[1]));
+  ipcMain.handle('terminal:nginx',(e,...args:Parameters<TerminalClient['nginxRequest']>)=>host.nginx(owner(e,args,args.length===3?3:2),args[0]).request(args[1],args[2]));
   ipcMain.handle('terminal:nginx-apply',(e,...args:Parameters<TerminalClient['nginxApplyInTerminal']>)=>host.nginxApply(owner(e,args,5),...args));
   ipcMain.handle('terminal:docker-open',(e,...args:[string,string|undefined,string|undefined])=>host.openDocker(owner(e,args,3),...args));
   ipcMain.handle('terminal:docker-request',(e,...args:[string,string,import('../contracts/terminal-docker').DockerRequest])=>host.dockerRequest(owner(e,args,3),...args));

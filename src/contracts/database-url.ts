@@ -1,6 +1,6 @@
 import {databaseProfile} from './database';
 
-const fields=databaseProfile.pick({host:true,port:true,database:true,user:true,tls:true,schema:true}).partial({database:true,user:true});
+const fields=databaseProfile.pick({host:true,port:true,database:true,user:true,tls:true,schema:true}).partial({database:true,user:true,tls:true});
 
 export function parseDatabaseUrl(input:string) {
   let value=input.trim().replace(/^(?:export\s+)?[A-Za-z_]\w*\s*=\s*/, '');
@@ -21,15 +21,14 @@ export function parseDatabaseUrl(input:string) {
     throw new Error('无法识别 sslmode，请手动设置 TLS。');
   const decode=(s:string)=>{try{return decodeURIComponent(s);}catch{throw new Error('地址含有无效的百分号编码。');}};
   const user=params.get('user') ?? decode(url.username);
-  const password=params.get('password') ?? decode(url.password);
-  const database=params.get('dbname') ?? (decode(url.pathname.slice(1)) || user);
+  const hasPassword=/^postgres(?:ql)?:\/\/[^/?#@]*:[^/?#@]*@/i.test(value);
+  const password=params.get('password') ?? (hasPassword?decode(url.password):undefined);
+  const database=params.get('dbname') ?? decode(url.pathname.slice(1));
   const parsed=fields.safeParse({host:(params.get('host') ?? url.hostname).replace(/^\[|\]$/g,''),port:Number(params.get('port') ?? (url.port || 5432)),
     database:database || undefined,user:user || undefined,
-    tls:ssl!==null && ssl!=='disable',schema:params.get('schema') ?? undefined});
-  if(!parsed.success || password.includes('\0') || password.length>8192)throw new Error('请检查用户名、主机、端口、库名和 Schema。');
+    tls:ssl==='verify-full'?true:ssl==='disable'?false:ssl??undefined,schema:params.get('schema') ?? undefined});
+  if(!parsed.success || (password!==undefined && (password.includes('\0') || password.length>8192)))throw new Error('请检查用户名、主机、端口、库名和 Schema。');
   const notes=['已填入连接信息'];
-  if(!user || !database)notes.push('请补全用户名和库名');
-  if(ssl && !['verify-full','disable'].includes(ssl))notes.push('TLS 将验证数据库证书');
   if(tuning.some(key=>params.has(key)))notes.push('客户端连接池和超时参数未导入');
-  return {...parsed.data,user,database,password,note:notes.join('，')+'。'};
+  return {...parsed.data,password,note:notes.join('，')+'。'};
 }
