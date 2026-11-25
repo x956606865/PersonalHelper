@@ -8,8 +8,9 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-file-browser-');
-const logTest=process.argv.includes('--logs');
-const shots=process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',logTest?'ssh-file-log':'ssh-file-browser');
+const rotationTest=process.argv.includes('--log-rotation');
+const logTest=rotationTest || process.argv.includes('--logs');
+const shots=process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser');
 const config=root+'/ssh_config',cwd='/srv/checkout',log=logTest?'app.log':"订单 John's.log",upload='巡检 记录.bin',archive="归档 John's";
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[],payload=randomBytes(65536);
@@ -46,6 +47,29 @@ try{
   }
   const openFiles=()=>openTerminalTool(page,'SSH 文件传输');
   const logs=async()=>{await openFiles();await button(panel,'logs').dblclick();await button(panel,log).waitFor();};
+  async function verifyLogRotation(){
+    const file=cwd+'/logs/'+log,rotated=file+'.1';
+    const append=(path,line)=>qa.run('sh','-ec','printf "%s\\n" "$2" >> "$1"','--',path,line);
+    qa.put(file,'开始记录\n');await connect('qa');await editor.fill('echo QA');
+    await logs();await button(panel,log).click();await button(panel,'查看日志').click();
+    const viewer=page.getByRole('dialog',{name:'查看日志'}),output=viewer.getByLabel('日志原文');
+    await viewer.getByText('最近 200 行',{exact:true}).waitFor();await button(viewer,'跟随').click();
+    await output.filter({hasText:'开始记录'}).waitFor();
+    const pid=qa.run('pidof','tail');
+    append(file,'轮转前 001');await output.filter({hasText:'轮转前 001'}).waitFor();
+    qa.run('mv',file,rotated);await new Promise(resolve=>setTimeout(resolve,2000));
+    assert.equal(await output.textContent(),'开始记录\n轮转前 001\n');
+    qa.put(file,'轮转后 002\n');await output.filter({hasText:'轮转后 002'}).waitFor();
+    append(rotated,'旧文件专属');append(file,'当前文件 003');
+    await output.filter({hasText:'当前文件 003'}).waitFor();
+    assert.equal(await output.textContent(),'开始记录\n轮转前 001\n轮转后 002\n当前文件 003\n');
+    assert.equal(qa.run('pidof','tail'),pid);
+    await viewer.screenshot({path:shots+'/continued.png',animations:'disabled'});
+    await button(viewer,'关闭').click();
+    qa.run('sh','-ec','for i in $(seq 1 60); do [ ! -d /proc/$1 ] && exit 0; sleep .05; done; exit 1','--',pid);
+    assert.equal(await editor.inputValue(),'echo QA');
+    console.log(JSON.stringify({gapSeconds:2,lines:['开始记录','轮转前 001','轮转后 002','当前文件 003'],pid,tailExited:true}));
+  }
   async function verifyLogViewer(){
     const file=cwd+'/logs/'+log;
     const seed=alias=>Array.from({length:240},(_,i)=>alias+' '+String(i+1).padStart(3,'0')).join('\n')+'\n';
@@ -96,7 +120,9 @@ try{
     await run('echo $$ > /tmp/final.pid');assert.equal(qa.run('cat','/tmp/final.pid'),qa.run('cat','/tmp/start.pid'));
     console.log(JSON.stringify({preview:200,first:'qa 041',last:'qa 240',tailPid:pid,tailExited:true,copy:marker,sshPid:qa.run('cat','/tmp/final.pid')}));
   }
-  if(logTest){
+  if(rotationTest){
+    await verifyLogRotation();
+  }else if(logTest){
     await verifyLogViewer();
   }else{
     await connect('prod');await logs();await button(panel,log).click();

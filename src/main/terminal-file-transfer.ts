@@ -75,7 +75,7 @@ function channel(remote:SshConnection,script:string,args:string[]) {
 const logScript=`cd "$1" || exit 1
 file="./$2"
 [ -f "$file" ] && [ -r "$file" ] || { echo '请选择当前账号可读的普通文件。' >&2; exit 1; }
-if [ "$3" = follow ]; then set -- -f; else set --; fi
+if [ "$3" = follow ]; then set -- -F; else set --; fi
 tail -n 200 "$@" "$file" </dev/null &
 worker=$!
 exec 3<&0
