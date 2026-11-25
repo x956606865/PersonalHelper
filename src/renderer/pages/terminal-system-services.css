@@ -17,3 +17,12 @@
 .service-journal {display:grid;gap:8px;min-width:0}
 .service-journal h3 {font-size:13px;overflow-wrap:anywhere}
 .service-journal pre {margin:0;padding:12px;overflow:auto;max-height:27vh;user-select:text;background:var(--muted);border-radius:7px;font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.system-service-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.system-service-actions h3 {flex:1}
+.system-service-actions [role=status] {color:var(--muted-foreground);font-size:12px}
+.system-service-confirm {display:grid;gap:14px;min-width:0}
+.system-service-confirm dl {margin:0;display:grid;grid-template-columns:auto 1fr;gap:10px 16px;align-items:baseline}
+.system-service-confirm dt {color:var(--muted-foreground);font-size:13px}
+.system-service-confirm dd {margin:0;overflow-wrap:anywhere;font:13px/1.5 var(--font-mono)}
+.system-service-confirm label {display:grid;gap:6px;font-size:13px}
+.system-service-confirm [role=alert] {color:var(--destructive);margin:0}

@@ -149,6 +149,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   scanDisk:(pane,path)=>ipcRenderer.invoke('terminal:disk-scan',pane,path),
   cancelDisk:pane=>ipcRenderer.invoke('terminal:disk-cancel',pane),
   listListeningPorts:pane=>ipcRenderer.invoke('terminal:listening-ports',pane),
+  changeSystemService:(...args)=>ipcRenderer.invoke('terminal:service-action',...args),
   listSystemServices:pane=>ipcRenderer.invoke('terminal:system-services',pane),
   readServiceJournal:(pane,unit)=>ipcRenderer.invoke('terminal:service-journal',pane,unit),
   firewallRequest:(...args)=>ipcRenderer.invoke('terminal:firewall',...args),

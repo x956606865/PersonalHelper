@@ -9,7 +9,7 @@ import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
 import {requestCron} from './terminal-cron';
 import type {CronRequest} from '../contracts/terminal-cron';
-import {listSystemServices,readServiceJournal} from './terminal-system-services';
+import {changeSystemService,listSystemServices,readServiceJournal} from './terminal-system-services';
 import {requestFirewall} from './terminal-firewall';
 import type {FirewallRequest} from '../contracts/terminal-firewall';
 import {PaneNginx} from './terminal-nginx';
@@ -270,6 +270,9 @@ export class TerminalHost {
   }
   cron(owner:number,pane:string,request:CronRequest) {return requestCron(this.sshTarget(owner,pane),request);}
   systemServices(owner:number,pane:string) {return listSystemServices(this.sshTarget(owner,pane));}
+  changeService(owner:number,pane:string,unit:string,action:import('../contracts/terminal-system-services').ServiceAction,password?:string) {
+    return changeSystemService(this.sshTarget(owner,pane),unit,action,password);
+  }
   serviceJournal(owner:number,pane:string,unit:string) {return readServiceJournal(this.sshTarget(owner,pane),unit);}
   firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
     return requestFirewall(this.sshTarget(owner,pane),request,password);

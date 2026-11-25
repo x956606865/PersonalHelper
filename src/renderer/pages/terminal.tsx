@@ -592,7 +592,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         setTunnelPane({id:directorySource,host:backgroundHost,listener});
       } : undefined}
       close={()=>{setPortsOpen(false);focusMovedPane(directorySource);}}/>}
-    {servicesOpen && focusedPane?.ssh && directorySource && <TerminalSystemServices key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setServicesOpen(false)}/>}
+    {servicesOpen && focusedPane?.ssh && directorySource && <TerminalSystemServices key={'services:'+directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setServicesOpen(false)}/>}
     {firewallOpen && focusedPane?.ssh && directorySource && <TerminalFirewall key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setFirewallOpen(false)}/>}
     {nginxPane && <TerminalNginx key={nginxPane.id} pane={nginxPane.id} host={nginxPane.host} close={()=>setNginxPane(undefined)}/>}
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}

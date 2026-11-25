@@ -185,6 +185,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:disk-cancel',(e,...args:[string])=>host.cancelDisk(owner(e,args,1),...args));
   ipcMain.handle('terminal:listening-ports',(e,...args:[string])=>host.listeningPorts(owner(e,args,1),...args));
   ipcMain.handle('terminal:system-services',(e,...args:[string])=>host.systemServices(owner(e,args,1),...args));
+  ipcMain.handle('terminal:service-action',(e,...args:Parameters<TerminalClient['changeSystemService']>)=>host.changeService(owner(e,args,args.length===4?4:3),...args));
   ipcMain.handle('terminal:service-journal',(e,...args:[string,string])=>host.serviceJournal(owner(e,args,2),...args));
   ipcMain.handle('terminal:firewall',(e,...args:Parameters<TerminalClient['firewallRequest']>)=>host.firewall(owner(e,args,args.length===3?3:2),...args));
   ipcMain.handle('terminal:nginx',(e,...args:Parameters<TerminalClient['nginxRequest']>)=>host.nginx(owner(e,args,args.length===3?3:2),args[0]).request(args[1],args[2]));

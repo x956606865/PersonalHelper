@@ -56,6 +56,7 @@ export interface TerminalClient {
   scanDisk(pane:string,path:string):Promise<import('./terminal-disk').DiskScan|null>;
   cancelDisk(pane:string):Promise<void>;
   listListeningPorts(pane:string):Promise<import('./listening-port').ListeningPort[]>;
+  changeSystemService(pane:string,unit:string,action:import('./terminal-system-services').ServiceAction,password?:string):Promise<import('./terminal-system-services').ServiceActionResult>;
   listSystemServices(pane:string):Promise<import('./terminal-system-services').SystemService[]>;
   readServiceJournal(pane:string,unit:string):Promise<{text:string;notice:string}>;
   firewallRequest(pane:string,request:import('./terminal-firewall').FirewallRequest,password?:string):Promise<import('./terminal-firewall').FirewallSnapshot|'password'|'retryPassword'>;
