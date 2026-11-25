@@ -30,10 +30,10 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     const marker=prefix+'x'+markers.size+'z';
     markers.set(marker,{name,encoding});return marker;
   }
-  const {basicAuth,oauthAuth,...template}=draft;
+  const {basicAuth,oauthAuth,pkceAuth,...template}=draft;
   const {request}=resolveHttpDraft(template,env,(v,encoded)=>
     v.secret || sensitiveKey(v.key) || v.key===basicAuth?.passwordVariable || v.key===oauthAuth?.clientSecretVariable?reference(v.key,encoded?'url':''):undefined);
-  if(draft.oauthAuth)request.headers.push(['Authorization','Bearer '+reference('ACCESS_TOKEN')]);
+  if(oauthAuth || pkceAuth)request.headers.push(['Authorization','Bearer '+reference('ACCESS_TOKEN')]);
   function credential(value:string,key:string){
     return !value || value.includes(prefix)?value:reference(key,'',key+'='+value);
   }

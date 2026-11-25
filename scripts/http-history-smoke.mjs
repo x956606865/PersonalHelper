@@ -63,7 +63,8 @@ try{
   for(const env of ends){
     await page.getByLabel('当前环境').selectOption({label:env.name});await button('发送').click();
     await page.locator('.http-summary strong').filter({hasText:String(env.status)}).waitFor();
-    env.elapsed=Number((await page.locator('.http-summary span').innerText()).replace(' ms',''));
+    const timing=await page.getByRole('button',{name:/^耗时明细，/}).getAttribute('aria-label');
+    env.elapsed=Number(/^耗时明细，(\d+) ms$/.exec(timing)?.[1]);
     assert.ok(env.elapsed>=env.wait-2);
     assert.deepEqual(env.hits,[{path:'/health',host:env.host,auth:'Bearer '+env.token}]);
   }

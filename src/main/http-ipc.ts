@@ -1,3 +1,5 @@
+import {browserLoginContext} from '../contracts/http-oauth';
+import {browserSession,browserSessionKey,loginInBrowser} from './http-browser-login';
 import {postmanEnvironment} from '../contracts/http-postman-environment';
 import {exportOpenApi} from '../contracts/http-import/openapi-export';
 import {exportPostmanFolder} from '../contracts/http-postman-export';
@@ -15,7 +17,7 @@ import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import path from 'node:path';
 import {mkdir} from 'node:fs/promises';
-import {ipcMain,dialog,clipboard,type BrowserWindow,type IpcMainInvokeEvent} from 'electron';
+import {ipcMain,dialog,clipboard,shell,type BrowserWindow,type IpcMainInvokeEvent} from 'electron';
 import {defaultHttpProjectId} from '../contracts/http-project';
 import {taskIdSchema} from '../contracts/result';
 
@@ -35,7 +37,7 @@ function projectStores(root:string,id:string){
     folders:new HttpFolders(path.join(root,'http-folders.sqlite')),
     cookies:new HttpCookies(path.join(root,'http-cookies.sqlite')),
     history:new HttpHistory(path.join(root,'http-history.sqlite')),
-    sockets:new HttpWebSockets(id),transfers:new Map<string,AbortController>(),
+    logins:new Map<string,AbortController>(),sockets:new HttpWebSockets(id),transfers:new Map<string,AbortController>(),
   };
 }
 type Stores=ReturnType<typeof projectStores>;
@@ -60,6 +62,24 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
       return run(await store,window,...args);
     });
   }
+  handle('browser-login',2,async(s,window,action,input)=>{
+    const context=browserLoginContext.parse(input),key=browserSessionKey(s.id,context);
+    const sender=window.webContents,pending=sender.id+':'+key;
+    if(action==='status'){const session=browserSession(key);return session?{expiresAt:session.expiresAt}:null;}
+    if(action==='cancel'){s.logins.get(pending)?.abort();return null;}
+    if(action!=='start' || s.logins.has(pending))throw new Error('无法开始新的登录。');
+    const controller=new AbortController(),cancel=()=>controller.abort();
+    s.logins.set(pending,controller);sender.once('destroyed',cancel);
+    try{
+      const status=await loginInBrowser(key,context,url=>shell.openExternal(url),AbortSignal.any([controller.signal,AbortSignal.timeout(300000)]));
+      if(!window.isDestroyed())window.focus();
+      return status;
+    }catch(e){
+      if(controller.signal.aborted)return null;
+      if(e instanceof Error && e.name==='TimeoutError')throw new Error('登录等待超时，请重试。');
+      throw e;
+    }finally{sender.off('destroyed',cancel);s.logins.delete(pending);}
+  });
   handle('environments',0,s=>listEnvironments(s.environments));
   handle('save-environment',1,(s,_,entry)=>saveEnvironment(s.environments,entry));
   handle('list',0,s=>listRequests(s.requests));

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {oauthEndpoint,type OAuthCredentials} from './http-oauth';
+import {browserGrant,oauthEndpoint,type OAuthCredentials} from './http-oauth';
 import {allowsHttpBody} from './http-method';
 import type {AuthDraft} from './http-auth';
 import type {HttpRequest} from './http-client';
@@ -71,7 +71,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   }
   const {base,query,fragment}=queryParts(draft.url);
   // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
-  const {pausedForm:_pausedForm,pathParams,basicAuth,queryAuth,oauthAuth,...template}=draft;
+  const {pausedForm:_pausedForm,pathParams,basicAuth,queryAuth,oauthAuth,pkceAuth,...template}=draft;
   const values=new Map(pathParams),pathFields=new Map<string,string>();
   const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
   let pathError='';
@@ -126,6 +126,9 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       clientId:expand('{{'+oauthAuth.clientIdVariable+'}}'),clientSecret:expand('{{'+oauthAuth.clientSecretVariable+'}}',false,true)};
     if(!missing.size && !oauthEndpoint(oauth.tokenUrl))authError='Token URL 需要 HTTPS 地址，本机调试也可使用回环 HTTP 地址。';
   }
+  const browser=pkceAuth?browserGrant.safeParse({authorizationUrl:expand(pkceAuth.authorizationUrl),tokenUrl:expand(pkceAuth.tokenUrl),
+    clientId:expand('{{'+pkceAuth.clientIdVariable+'}}'),scope:expand(pkceAuth.scope).trim(),redirectUri:pkceAuth.redirectUri}):undefined;
+  if(browser && !browser.success && !missing.size)authError='请检查授权地址、Token URL 和本机回调地址。';
   if(basicAuth){
     const user=variables.get(basicAuth.usernameVariable),password=variables.get(basicAuth.passwordVariable);
     if(!user?.value)missing.add(basicAuth.usernameVariable);
@@ -148,7 +151,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
     ?{kind:part.kind,name:part.name,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
   const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;
-  return {request:{...template,url,headers,body,multipart,binary,credentialQuery:queryAuth?.param},oauth,pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
+  return {request:{...template,url,headers,body,multipart,binary,credentialQuery:queryAuth?.param},oauth,browserGrant:browser?.data,pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};
 }
 
 export function maskHttpText(text:string,secrets:string[]){

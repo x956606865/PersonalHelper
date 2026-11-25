@@ -17,7 +17,7 @@ export function resolveSocketHandshake(url:string,policy?:HttpAuth,env?:HttpEnvi
   const resolved=resolveHttpDraft(draft,env);
   const address=socketAddress(resolved.request.url);
   const header=resolved.request.headers[0];
-  const error=(policy?.kind==='oauth2'?'OAuth 2.0 客户端凭据目前仅支持 HTTP 请求。':'') || resolved.authError || (resolved.missing.length?'缺少环境变量：'+resolved.missing.join('、'):
+  const error=(policy?.kind==='pkce'?'浏览器登录目前仅支持 HTTP 请求。':policy?.kind==='oauth2'?'OAuth 2.0 客户端凭据目前仅支持 HTTP 请求。':'') || resolved.authError || (resolved.missing.length?'缺少环境变量：'+resolved.missing.join('、'):
     !address && url.trim()?'请填写有效的 ws:// 或 wss:// 地址。':
     header && !handshakeHeader.safeParse(header).success?'请检查鉴权请求头名称和值。':'');
   const target=address && !resolved.missing.length?maskHttpText(new URL(address).host,resolved.secrets):'';

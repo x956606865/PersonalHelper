@@ -1,3 +1,4 @@
+import {defaultOAuthCallback} from '../http-oauth';
 import {httpAuth,type HttpAuth} from '../http-auth';
 import {obj,rows,str,type Fields} from './common';
 
@@ -82,7 +83,7 @@ export function authOptions(doc:Fields,op:Fields,resolve:Resolve,base:string){
   type Option={label:string;auth?:HttpAuth};
   if(!Array.isArray(security))return [] as Option[];
   if(!security.length)return [{label:'无需鉴权',auth:{kind:'none'}}] as Option[];
-  return rows(security).map((rule):Option=>{
+  return rows(security).flatMap((rule):Option|Option[]=>{
     const names=Object.keys(rule);
     if(!names.length)return {label:'无需鉴权',auth:{kind:'none'}};
     if(names.length!==1)return {label:names.join(' + ')};
@@ -94,13 +95,19 @@ export function authOptions(doc:Fields,op:Fields,resolve:Resolve,base:string){
     if(s.type==='http' && kind==='bearer')auth={kind:'bearer',variable};
     if(s.type==='apiKey' && s.in==='query')auth={kind:'queryApiKey',param:str(s.name),variable};
     if(s.type==='apiKey' && s.in==='header')auth={kind:'apiKey',header:str(s.name),variable};
-    const flow=s.flow==='application'?s:obj(obj(s.flows).clientCredentials);
-    if(s.type==='oauth2' && flow.tokenUrl){
-      let tokenUrl=str(flow.tokenUrl);
-      if(!tokenUrl.includes('://')){
-        tokenUrl=URL.canParse(tokenUrl,base)?new URL(tokenUrl,base).href:base.replace(/\/$/,'')+'/'+tokenUrl.replace(/^\//,'');
+    if(s.type==='oauth2'){
+      const flows=obj(s.flows),cc=s.flow==='application'?s:obj(flows.clientCredentials),code=s.flow==='accessCode'?s:obj(flows.authorizationCode);
+      const scope=Array.isArray(rule[label])?rule[label].join(' '):'';
+      function endpoint(raw:unknown){
+        const value=str(raw);
+        if(value.includes('{{') || value.includes('://'))return value;
+        return URL.canParse(value,base)?new URL(value,base).href:base.replace(/\/$/,'')+'/'+value.replace(/^\//,'');
       }
-      auth={kind:'oauth2',tokenUrl,clientIdVariable:'clientId',clientSecretVariable:'clientSecret',scope:Array.isArray(rule[label])?rule[label].join(' '):''};
+      const options:Option[]=[];
+      if(cc.tokenUrl)options.push({label,auth:httpAuth.safeParse({kind:'oauth2',tokenUrl:endpoint(cc.tokenUrl),clientIdVariable:'clientId',clientSecretVariable:'clientSecret',scope}).data});
+      if(code.authorizationUrl && code.tokenUrl)options.push({label:options.length?label+' · 浏览器登录':label,
+        auth:httpAuth.safeParse({kind:'pkce',authorizationUrl:endpoint(code.authorizationUrl),tokenUrl:endpoint(code.tokenUrl),clientIdVariable:'clientId',redirectUri:defaultOAuthCallback,scope}).data});
+      if(options.length)return options;
     }
     const parsed=httpAuth.safeParse(auth);
     return {label,auth:parsed.success?parsed.data:undefined};

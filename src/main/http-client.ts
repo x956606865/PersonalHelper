@@ -1,3 +1,4 @@
+import {browserSession,browserSessionKey} from './http-browser-login';
 import {clientCredentialsToken} from './http-oauth';
 import {archiveValues} from '../contracts/http-archive-values';
 import {eventStreamParser} from './http-event-stream';
@@ -227,6 +228,14 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const signal=deadline?AbortSignal.any([cancel,deadline]):cancel;
   try{
     signal.throwIfAborted();
+    if(context.auth?.kind==='pkce'){
+      if(!context.browserGrant || !environment)throw new Error('请先在当前环境完成浏览器登录。');
+      const session=browserSession(browserSessionKey(projectId,{environment,origin:new URL(request.url).origin,grant:context.browserGrant}));
+      if(!session)throw new Error('请在鉴权页登录当前环境后再发送。');
+      secrets.add(session.token);
+      request.headers=request.headers.filter(([key])=>key.toLowerCase()!=='authorization');
+      request.headers.push(['Authorization','Bearer '+session.token]);
+    }
     if(context.auth?.kind==='oauth2'){
       if(!context.oauth || !environment)throw new Error('请选择包含 OAuth 客户端凭据的环境。');
       secrets.add(context.oauth.clientSecret);
@@ -269,7 +278,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   }
   response.headers=headers.map(([key,value])=>[key,/^(?:set-cookie|(?:proxy-)?authorization)$/i.test(key) || sensitiveKey(key)?'••••':mask(value)]);
   const archived={...snapshot,statusText:mask(snapshot.statusText),body:mask(download?`已保存 ${download.name}（${download.bytes} 字节）`:snapshot.body)};
-  if(context.auth?.kind==='oauth2'){
+  if(context.auth?.kind==='oauth2' || context.auth?.kind==='pkce'){
     const hidden=sensitiveLiterals(request,[...secrets]);
     response.body=maskHttpText(response.body,hidden);
     response.statusText=maskHttpText(response.statusText,hidden);

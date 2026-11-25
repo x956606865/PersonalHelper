@@ -1,3 +1,4 @@
+import {useBrowserLogin} from './http-browser-login';
 import {HttpSplitLayout,type RequestScroll} from './http-split-layout';
 import {readBodyDefinition} from '../../contracts/http-body-definition';
 import {resolver} from '../../contracts/http-import/openapi-operation';
@@ -228,6 +229,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const effectiveDraft=withFolderHeaders(draft,paused.headers,defaults);
   const withAuth=applyAuth(effectiveDraft,policy,ancestorPolicies);
   const resolved=resolveHttpDraft(withAuth,environment);
+  const login=useBrowserLogin(client,environment?.id,resolved.request.url,active.ws?undefined:resolved.browserGrant);
   function headerPreview([key,value]:[string,string]){
     if(resolved.missing.length || !hasVariables(value))return;
     if(!withAuth.headers.some(([name,template])=>name===key && template===value))return;
@@ -504,7 +506,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const bindings: [string,number][]=credentials.flatMap(({key,value})=>{
         const index=resolved.secrets.indexOf(value);return index<0?[]:[[key,index]];
       });
-      const reply=await client.send(resolved.request,{sendId,download,oauth:resolved.oauth,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
+      const reply=await client.send(resolved.request,{sendId,download,oauth:resolved.oauth,browserGrant:resolved.browserGrant,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
         environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
       if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
@@ -586,7 +588,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     inherit="继承文件夹" source={folderAuthSource(chain[0],folderIndex.paths)}/>;
   const timeoutInvalid=draft.timeoutSeconds!==undefined && !httpTimeout.safeParse(draft.timeoutSeconds).success;
   const incompleteRequest=timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
-  const sendDisabled=saving || incompleteRequest;
+  const needsLogin=policy?.kind==='pkce' && !login.ready;
+  const sendDisabled=saving || incompleteRequest || needsLogin;
   const jsonBody=contentType==='application/json' || contentType.endsWith('+json');
   const jsonDefinition=useMemo(()=>{
     if(!jsonBody || !selectedHttp)return undefined;
@@ -680,6 +683,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             {resolved.pathError && <p className="http-muted" role="status">{resolved.pathError}</p>}
           </fieldset>}
           {refills.length>0 && <p role="status" className="http-missing">请补填历史中已遮罩的值（{refills.join('、')}）。</p>}
+          {needsLogin && tab!=='鉴权' && !active.ws && <button className="btn btn-ghost btn-sm" onClick={()=>update({tab:'鉴权'})}>前往鉴权页登录</button>}
           {resolved.authError && <p role="status" className="http-missing">{resolved.authError}</p>}
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
@@ -712,6 +716,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               onChange={e=>update({auth:selectedHttp!.reference!.security.find(o=>o.label===e.target.value)?.auth})}>
               <option value="" disabled>自定义</option>{selectedHttp!.reference!.security.map(o=><option key={o.label} disabled={!o.auth}>{o.label}</option>)}
             </select></label>}{authFields}
+            {policy?.kind==='pkce' && <div className="http-browser-session"><span role="status">{!environment?'请先选择环境':environment.name+' · '+(login.pending?'等待浏览器授权':login.ready?'已登录':'未登录')}</span>
+              {login.pending?<button className="btn btn-secondary btn-sm" onClick={()=>void login.cancel()}>取消登录</button>:
+                <button className="btn btn-secondary btn-sm" disabled={!login.valid} onClick={()=>void login.start()}>{login.ready?'重新登录':'浏览器登录'}</button>}
+              {login.error && <span role="alert" className="http-missing">{login.error}</span>}</div>}
             {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
           {tab==='请求头' && <InheritedHeaders parameters={selectedHttp?.parameters?.filter(p=>p.location==='header')} preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true,{parameters:selectedHttp?.parameters?.filter(p=>p.location==='query')}):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}

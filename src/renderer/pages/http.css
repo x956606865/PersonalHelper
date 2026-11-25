@@ -191,8 +191,8 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-import-modes {margin:0}
 .http-import-preview details summary {cursor:pointer}
 .http-auth-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;align-items:end}
-.http-auth-fields:is([data-kind=basic],[data-kind=queryApiKey],[data-kind=oauth2]) {grid-template-columns:repeat(2,minmax(0,1fr))}
-.http-auth-fields:is([data-kind=basic],[data-kind=queryApiKey],[data-kind=oauth2])>.http-label:first-child {grid-column:1/-1}
+.http-auth-fields:is([data-kind=basic],[data-kind=queryApiKey],[data-kind=oauth2],[data-kind=pkce]) {grid-template-columns:repeat(2,minmax(0,1fr))}
+.http-auth-fields:is([data-kind=basic],[data-kind=queryApiKey],[data-kind=oauth2],[data-kind=pkce])>.http-label:first-child {grid-column:1/-1}
 .http-auth-url,.http-auth-scope {grid-column:1/-1}
 .http-auth-fields .http-label {min-width:0}
 .http-auth-source {align-self:center;margin:0;padding-top:18px;color:var(--muted-foreground);font-size:12px;overflow-wrap:anywhere}
@@ -515,3 +515,5 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-pane-divider:focus-visible::after {outline:2px solid var(--ring);outline-offset:2px}
 .http-pane-divider:is(:hover,:active,:focus-visible)::after {background:var(--primary)}
 @media(prefers-reduced-motion:no-preference){.http-pane-divider::after{transition:background-color 120ms ease}}
+
+.http-browser-session {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:12px;margin-top:12px;border-top:1px solid var(--border);font-size:13px}

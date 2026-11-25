@@ -1,3 +1,4 @@
+import type {BrowserLoginContext,BrowserLoginStatus} from './http-oauth';
 import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
 import {bodyDefinition} from './http-body-definition';
 import {z} from 'zod';
@@ -6,7 +7,7 @@ import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,HttpResponseSize,Ht
 import {hasVariables,type HttpEnvironment} from './http-environment';
 
 import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
-import {httpAuth,headerName,basicAuth,oauthAuth,queryApiKey,queryName,type AuthDraft,type HttpAuth} from './http-auth';
+import {httpAuth,headerName,basicAuth,oauthAuth,pkceAuth,queryApiKey,queryName,type AuthDraft,type HttpAuth} from './http-auth';
 import {multipartPart} from './http-multipart';
 
 function validUrl(value:string){
@@ -39,7 +40,7 @@ function requestBody(r:{method:HttpMethod;body:string;multipart?:unknown[];binar
   return allowsHttpBody(r.method) || !r.body;
 }
 export const httpTemplate=fields.extend({pausedForm:z.array(pausedPair).optional()}).refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
-export const curlDraft=httpTemplate.safeExtend({oauthAuth:oauthAuth.optional(),basicAuth:basicAuth.optional(),queryAuth:queryApiKey.optional()});
+export const curlDraft=httpTemplate.safeExtend({pkceAuth:pkceAuth.optional(),oauthAuth:oauthAuth.optional(),basicAuth:basicAuth.optional(),queryAuth:queryApiKey.optional()});
 export const httpRequest=fields.extend({multipart:fields.shape.multipart.transform(parts=>parts?.filter(part=>!part.disabled))}).refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'请检查当前方法和请求体格式。');
 export type HttpRequest=z.infer<typeof httpTemplate>;
 const pausedRows=z.object({query:z.array(pausedPair),headers:z.array(pausedPair).max(256)});
@@ -98,6 +99,7 @@ export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string
 export type HttpCookieKey=z.infer<typeof cookieKey>;
 export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
 export interface HttpClient {
+  browserLogin(action:'status'|'start'|'cancel',context:BrowserLoginContext):Promise<BrowserLoginStatus|null>;
   importFilePath(file:File):string;
   socket(action:SocketAction):Promise<void>;
   onSocket(listener:(event:SocketUpdate)=>void):()=>void;

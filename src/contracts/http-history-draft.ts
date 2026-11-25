@@ -26,7 +26,7 @@ export function historyHeaderBindings(headers:HttpRequest['headers']){
 
 export function historyDraft(sent:SentRequest,needsCookie=false):HttpRequest{
   const edit=sent.edit,auth=edit?.auth;
-  const managed=(auth?.kind==='bearer' || auth?.kind==='basic' || auth?.kind==='oauth2')?'authorization':auth?.kind==='apiKey'?auth.header.toLowerCase():undefined;
+  const managed=(auth?.kind==='bearer' || auth?.kind==='basic' || auth?.kind==='oauth2' || auth?.kind==='pkce')?'authorization':auth?.kind==='apiKey'?auth.header.toLowerCase():undefined;
   const bindings=new Map(edit?.headerBindings);
   const headers:HttpRequest['headers']=[];
   for(const [key,value] of sent.headers){
