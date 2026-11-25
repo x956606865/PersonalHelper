@@ -5,7 +5,7 @@ import {bodyDefinition} from './http-body-definition';
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,HttpResponseSize,HttpTiming,SendContext,SentRequest} from './http-history';
-import {hasVariables,type HttpEnvironment} from './http-environment';
+import {hasVariables,isEnvironmentPath,type HttpEnvironment} from './http-environment';
 
 import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
 import {httpAuth,headerName,basicAuth,oauthAuth,pkceAuth,queryApiKey,queryName,type AuthDraft,type HttpAuth} from './http-auth';
@@ -40,7 +40,7 @@ function requestBody(r:{method:HttpMethod;body:string;multipart?:unknown[];binar
   if(r.binary || r.multipart)return allowsHttpBody(r.method) && !r.body && !(r.binary && r.multipart);
   return allowsHttpBody(r.method) || !r.body;
 }
-export const httpTemplate=fields.extend({pausedForm:z.array(pausedPair).optional()}).refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
+export const httpTemplate=fields.extend({pausedForm:z.array(pausedPair).optional()}).refine(requestBody,'请检查当前方法和请求体格式。').refine(r=>isEnvironmentPath(r.url) || hasVariables(r.url) || validUrl(r.url),'请填写请求 URL。');
 export const curlDraft=httpTemplate.safeExtend({pkceAuth:pkceAuth.optional(),oauthAuth:oauthAuth.optional(),basicAuth:basicAuth.optional(),queryAuth:queryApiKey.optional()});
 export const httpRequest=fields.extend({multipart:fields.shape.multipart.transform(parts=>parts?.filter(part=>!part.disabled))}).refine(r=>validUrl(r.url),'请填写有效的 HTTP 或 HTTPS 地址。').refine(requestBody,'请检查当前方法和请求体格式。');
 export type HttpRequest=z.infer<typeof httpTemplate>;

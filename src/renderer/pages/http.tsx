@@ -689,7 +689,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           <div className="http-address" data-method={draft.method}><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
-          <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL 或粘贴 cURL 命令" />}</VariableField>
+          <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL、/路径或粘贴 cURL" />}</VariableField>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-ghost btn-icon" disabled={incompleteRequest} aria-label="预览请求" title="预览请求" onClick={()=>setModal('preview')}><Icon name="eye" size={16}/></button>
             <button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
@@ -699,7 +699,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
           {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
             choose={chooseExample} create={createExample}/>}
-            {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
+            {resolved.preview && !resolved.pathFields.size?<span className="http-target">实际地址 <code aria-label="实际请求地址">{resolved.preview}</code></span>:resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
           </div>
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
             <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=>{
@@ -713,13 +713,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               </div>;
             })}</div>
             {resolved.preview && <div className="http-path-preview"><span>实际地址</span><code aria-label="实际请求地址">{resolved.preview}</code></div>}
-            {resolved.pathError && <p className="http-muted" role="status">{resolved.pathError}</p>}
           </fieldset>}
+          {resolved.pathError && <p className="http-missing" role="status">{resolved.pathError}</p>}
           {refills.length>0 && <p role="status" className="http-missing">请补填历史中已遮罩的值（{refills.join('、')}）。</p>}
           {needsLogin && tab!=='鉴权' && !active.ws && <button className="btn btn-ghost btn-sm" onClick={()=>update({tab:'鉴权'})}>前往鉴权页登录</button>}
           {resolved.authError && <p role="status" className="http-missing">{resolved.authError}</p>}
           {resolved.missing.length>0 && <p role="status" className="http-missing">缺少变量：{resolved.missing.join('、')}</p>}
-          {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
+          {draft.url && !resolved.missing.length && !resolved.pathError && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs http-request-options">{(['查询参数','请求头','请求体','鉴权'] as const).map(name=><button key={name} aria-pressed={tab===name}
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
             <button type="button" className="http-config-trigger" aria-label="请求设置" title="请求设置" popoverTarget={panelId+'-settings'}><Icon name="settings" size={14}/>设置</button>

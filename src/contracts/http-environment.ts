@@ -30,6 +30,10 @@ const placeholder=/\{\{\s*([A-Za-z_][A-Za-z0-9_]*|\$guid|\$timestamp)\s*\}\}/g;
 // Environment references can stand in for an address or a saved credential.
 export function hasVariables(value:string){return /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/.test(value);}
 
+export function isEnvironmentPath(url:string){
+  return url.startsWith('/') && !url.startsWith('//');
+}
+
 export function queryParts(value:string){
   const hash=value.indexOf('#');
   const fragment=hash<0?'':value.slice(hash);
@@ -119,7 +123,18 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
     if(filled!==segment && (filled==='.' || filled==='..'))pathError='路径参数不能形成单独的 . 或 .. 路径段。';
     return filled;
   }).join('/');
-  const address=expand(prefix+pathname);
+  let address=expand(prefix+pathname);
+  const relative=isEnvironmentPath(draft.url);
+  if(relative){
+    const raw=variables.get('baseUrl')?.value?.trim();
+    const baseUrl=raw && URL.parse(raw);
+    if(raw && (!baseUrl || !/^https?:\/\//i.test(raw) || baseUrl.username || baseUrl.password || /[?#]/.test(raw))){
+      pathError='请将当前环境的 baseUrl 设为 HTTP 或 HTTPS 基址，可带路径前缀。';
+    }
+    const basePrefix=expand('{{baseUrl}}').trim().replace(/\/+$/,'');
+    if(variables.get('baseUrl')?.secret && basePrefix)secrets.add(basePrefix);
+    address=basePrefix+address;
+  }
   const incompleteAddress=missing.size>0;
   const queryText=expand(query,true);
   let url=address+(query?'?'+queryText:'')+expand(fragment);
@@ -133,7 +148,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
     const parsed=new URL(url);
     if(!incompleteAddress && !parsed.username && !parsed.password && ['http:','https:'].includes(parsed.protocol)){
       target=parsed.host;
-      if(pathFields.size && !pathError && !missing.size){
+      if((pathFields.size || relative) && !pathError && !missing.size){
         parsed.hash='';
         preview=parsed.href;
         // Preserve query order and escaping while masking credential values in the preview.

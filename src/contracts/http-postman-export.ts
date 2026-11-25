@@ -2,7 +2,7 @@ import {inheritedQuery,withQueryDefaults,type QueryDefault} from './http-query-d
 import {archiveValues,credentialVariables} from './http-archive-values';
 import {folderAuthChain,managedHeaderNames,managedQueryNames,type HttpAuth} from './http-auth';
 import type {HttpFolder,HttpRequest,PausedRows,SavedRequest,ProjectPolicy} from './http-client';
-import {encodeHttpPairs,queryParts,type HttpEnvironment} from './http-environment';
+import {encodeHttpPairs,isEnvironmentPath,queryParts,type HttpEnvironment} from './http-environment';
 import {folderHeaders,withFolderHeaders} from './http-folder-headers';
 import {applyExample} from './http-examples';
 
@@ -35,7 +35,7 @@ function rows(pairs:Pair[],values:Values,paused:PausedRows['query']=[]):Row[]{
 
 function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:PausedRows|undefined,values:Values,policies:(HttpAuth|undefined)[]){
   const {base,query,fragment}=queryParts(request.url);
-  const parts=/^(?:(https?):\/\/)?([^/]+)(\/.*)?$/i.exec(values.text(base));
+  const parts=/^(?:(https?):\/\/)?([^/]+)(\/.*)?$/i.exec(values.text(isEnvironmentPath(base)?'{{baseUrl}}'+base:base));
   if(!parts)throw new Error('请检查已保存的请求地址。');
   const [,protocol,authority,pathname='']=parts;
   const [,host,port]=/^(.*?)(?::(\d+))?$/.exec(authority!)!;

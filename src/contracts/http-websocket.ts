@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {applyAuth,headerName,type HttpAuth} from './http-auth';
-import {hasVariables,maskHttpText,resolveHttpDraft,type HttpEnvironment} from './http-environment';
+import {hasVariables,isEnvironmentPath,maskHttpText,resolveHttpDraft,type HttpEnvironment} from './http-environment';
 
 export const socketDraft=z.object({url:z.string(),format:z.enum(['text','json']),body:z.string()});
 export type SocketDraft=z.infer<typeof socketDraft>;
@@ -13,6 +13,7 @@ export function socketTemplateUrl(url:string){return !!socketAddress(url) || has
 
 const handshakeHeader=z.tuple([headerName,z.string().max(65536).regex(/^[\t\x20-\x7e\x80-\xff]*$/)]);
 export function resolveSocketHandshake(url:string,policy?:HttpAuth,env?:HttpEnvironment,ancestors:(HttpAuth|undefined)[]=[]){
+  if(isEnvironmentPath(url))return {address:undefined,header:undefined,target:'',error:'请填写有效的 ws:// 或 wss:// 地址。'};
   const draft=applyAuth({method:'GET',url,headers:[],body:''},policy,ancestors);
   const resolved=resolveHttpDraft(draft,env);
   const address=socketAddress(resolved.request.url);

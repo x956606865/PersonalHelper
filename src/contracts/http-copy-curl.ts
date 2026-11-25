@@ -1,6 +1,6 @@
 import type {AuthDraft} from './http-auth';
 import {httpRequest} from './http-client';
-import {queryParts,resolveHttpDraft,sensitiveKey,type DynamicKey,type HttpEnvironment} from './http-environment';
+import {isEnvironmentPath,queryParts,resolveHttpDraft,sensitiveKey,type DynamicKey,type HttpEnvironment} from './http-environment';
 import {quoteShellArgument as quote} from './terminal-shell-argument';
 
 type Upload={path:string;type:string};
@@ -40,8 +40,10 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     return marker;
   }
   const {basicAuth,oauthAuth,pkceAuth,...template}=draft;
-  const {request}=resolveHttpDraft(template,env,(v,encoded)=>
-    v.secret || sensitiveKey(v.key) || v.key===basicAuth?.passwordVariable || v.key===oauthAuth?.clientSecretVariable?reference(v.key,encoded?'url':''):undefined,dynamicMarker);
+  const {request}=resolveHttpDraft(template,env,(v,encoded)=>{
+    if(!v.secret && !sensitiveKey(v.key) && v.key!==basicAuth?.passwordVariable && v.key!==oauthAuth?.clientSecretVariable)return;
+    return reference(v.key,encoded?'url':'');
+  },dynamicMarker);
   if(oauthAuth || pkceAuth)request.headers.push(['Authorization','Bearer '+reference('ACCESS_TOKEN')]);
   function credential(value:string,key:string){
     return !value || value.includes(prefix)?value:reference(key,'',key+'='+value);
@@ -95,7 +97,13 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
   if(request.method==='HEAD')args.push('--head');
   else if(!request.followRedirects || !implicitMethod)args.push('--request',request.method);
   const {base,query,fragment}=queryParts(request.url);
-  argument('url',new URL(base+(query?'?'+protectPairs(query):'')+fragment).href);
+  const address=base+(query?'?'+protectPairs(query):'')+fragment;
+  const baseMarker=isEnvironmentPath(template.url)?[...markers.keys()].find(marker=>base.startsWith(marker+'/')):undefined;
+  if(baseMarker){
+    // Serialize the path without embedding the protected environment base in the command.
+    const origin='https://example.invalid';
+    argument('url',baseMarker+new URL(origin+address.slice(baseMarker.length)).href.slice(origin.length));
+  }else argument('url',new URL(address).href);
   let formEncoded=false,hasType=false;
   for(const [key,raw] of request.headers){
     if(/^content-length$/i.test(key) || (request.multipart && /^content-type$/i.test(key)))continue;
@@ -142,6 +150,10 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
   }
   args.splice(2,0,...[...imports].flatMap(name=>['--variable',quote('%'+name)]));
   const init=[...generated].map(([name,key])=>name+'="'+(key==='$guid'?'$(uuidgen)':'$(date +%s)')+'" && export '+name);
+  if(baseMarker){
+    const name=markers.get(baseMarker)!.name;
+    init.unshift('while [ "${'+name+'%/}" != "$'+name+'" ]; do '+name+'="${'+name+'%/}"; done');
+  }
   const command=init.length?'('+[...init,args.join(' ')].join(' && ')+')':args.join(' ');
   return {command,variables:[...new Set(bindings.values())].filter(name=>!generated.has(name))};
 }
