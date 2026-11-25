@@ -12,7 +12,7 @@ import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,deleteRequest,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {httpUploads,listRequests,deleteHttpEntry,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import path from 'node:path';
@@ -82,6 +82,11 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   });
   handle('environments',0,s=>listEnvironments(s.environments));
   handle('save-environment',1,(s,_,entry)=>saveEnvironment(s.environments,entry));
+  handle('delete-environment',1,async(s,_,input)=>{
+    const id=httpEnvironment.shape.id.parse(input);
+    await deleteHttpEntry(s.environments,id);
+    s.cookies.clearEnvironment(id);
+  });
   handle('list',0,s=>listRequests(s.requests));
   handle('read-workspace',0,s=>s.drafts.read());
   handle('write-workspace',1,(s,_,edit)=>s.drafts.write(edit));
@@ -110,7 +115,7 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   handle('folders',0,s=>s.folders.list());
   handle('create-folder',2,(s,_,parent,name)=>s.folders.create(parent,name));
   handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));
-  handle('delete-request',1,(s,_,id)=>deleteRequest(s.requests,id));
+  handle('delete-request',1,(s,_,id)=>deleteHttpEntry(s.requests,id));
   handle('move-request',2,(s,_,id,folder)=>moveRequest(s.requests,id,s.folders.destination(folder)));
   handle('save',1,(s,_,input)=>{
     const entry=savedRequest.parse(input);

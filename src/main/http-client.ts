@@ -38,7 +38,7 @@ export async function saveRequest(directory:string,input:unknown){
   await writeJsonFile(join(directory,entry.id+'.json'),entry);
 }
 
-export function deleteRequest(directory:string,id:unknown){
+export function deleteHttpEntry(directory:string,id:unknown){
   return rm(join(directory,z.uuid().parse(id)+'.json'),{force:true});
 }
 

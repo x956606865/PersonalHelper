@@ -40,6 +40,7 @@ import {SentRequestView} from './http-sent-request';
 import {HttpHistoryDialog} from './http-history';
 import {ResponseVariableDialog} from './http-response-variable';
 import type {ResponseField} from './http-json-lines';
+import {EnvironmentManager} from './http-environment-manager';
 import {EnvironmentDialog} from './http-environment';
 import {HttpImportDialog} from './http-import';
 import {Icon} from '../components/icon';
@@ -219,7 +220,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [field,setField]=useState<ResponseField>();
-  const [envDialog,setEnvDialog]=useState<'new'|'edit'|'import'>();
+  const [envDialog,setEnvDialog]=useState<'new'|'edit'|'import'|'manage'>();
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
@@ -599,16 +600,20 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(await client.exportEnvironment(env,env.variables.filter(v=>keys.has(v.key)).map(v=>v.key)))toast('success','已导出环境「'+env.name+'」，凭据值已留空');
     }catch(e){toast('error',errorText(e));}
   }
+  function tabTitle(item:RequestTab){
+    return entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
+  }
   const environmentControls=<>
     <label>环境<select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
       const value=e.target.value;
-      if(value==='new' || value==='import')setEnvDialog(value);
+      if(value==='new' || value==='import' || value==='manage')setEnvDialog(value);
       else if(value==='export' && environment)void exportEnvironment(environment);
       else selectEnvironment(value);
     }}>
       <option value="">无环境</option>
-      {envId && !environment && <option value={envId} disabled>{libraryReady?'原环境不可用':'读取环境中…'}</option>}
+      {envId && !environment && <option value={envId} disabled>{libraryReady?'请选择环境':'读取环境中…'}</option>}
       {environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}
+      <option value="manage" disabled={!libraryReady}>管理环境…</option>
       <option value="new">＋ 新建环境…</option>
       <option value="import" disabled={!libraryReady}>导入 Postman 环境…</option>
       {environment && <option value="export" disabled={!libraryReady}>导出当前环境…</option>}
@@ -652,10 +657,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
-          const title=entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
+          const title=tabTitle(item);
           const socketBusy=!!item.socketPhase && item.socketPhase!=='closed';
           return <div key={item.id} className="http-request-tab" data-active={item.id===id}>
             <button role="tab" id={tabPrefix+item.id} aria-controls={panelId} aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
@@ -696,7 +701,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             <button className="btn btn-secondary" disabled={sendDisabled} aria-label="发送并下载" title="发送并下载" onClick={()=>void send(true)}><Icon name="download" size={16}/></button></div>}</div>
           <div className="http-env-bar">
             {environmentControls}
-            <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
+            <button className="btn btn-ghost btn-sm" disabled={!!envId && !environment} onClick={()=>setShowCookies(true)}>Cookie</button>
           {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
             choose={chooseExample} create={createExample}/>}
             {resolved.preview && !resolved.pathFields.size?<span className="http-target">实际地址 <code aria-label="实际请求地址">{resolved.preview}</code></span>:resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
@@ -767,7 +772,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
-    {envDialog && <EnvironmentDialog mode={envDialog} initial={envDialog==='edit'?environment:undefined} existingNames={environments.map(e=>e.name)} credentialKeys={environmentCredentialKeys()} close={()=>setEnvDialog(undefined)} saved={env=>{
+    {envDialog==='manage' && <EnvironmentManager environments={environments} credentialKeys={environmentCredentialKeys()}
+      tabNames={env=>tabs.filter(t=>t.envId===env).map(tabTitle)} saved={rememberEnvironment}
+      deleted={removed=>{
+        setEnvironments(rows=>rows.filter(env=>env.id!==removed));
+        if(localStorage.getItem(environmentKey)===removed)localStorage.removeItem(environmentKey);
+      }} close={()=>setEnvDialog(undefined)}/>}
+    {envDialog && envDialog!=='manage' && <EnvironmentDialog mode={envDialog} initial={envDialog==='edit'?environment:undefined} existingNames={environments.map(e=>e.name)} credentialKeys={environmentCredentialKeys()} close={()=>setEnvDialog(undefined)} saved={env=>{
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}

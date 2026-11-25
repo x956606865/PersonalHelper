@@ -565,3 +565,12 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-request-preview pre {margin:0;background:var(--http-surface);border-radius:8px;padding:10px 12px;max-height:260px;overflow:auto;overflow-wrap:anywhere}
 .http-request-preview dl {margin:0}.http-request-preview dl div {display:grid;grid-template-columns:30% 1fr;padding:6px 0;gap:8px}
 .http-request-preview dd {margin:0}
+
+.http-env-manager,.http-env-affected ul {list-style:none;padding:0;margin:0}
+.http-env-manager li {display:flex;align-items:center;gap:4px;padding:8px 0;border-bottom:1px solid var(--border)}
+.http-env-manager li:last-child {border:0}
+.http-env-manager strong {flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:500}
+.http-env-affected {padding:12px 14px;border-radius:8px;background:var(--http-surface)}
+.http-env-affected h3 {font-size:13px;margin:0 0 6px}
+.http-env-affected li {padding:3px 0;overflow-wrap:anywhere}
+.http-env-affected p {margin:8px 0 0;color:var(--muted-foreground);font-size:12px}

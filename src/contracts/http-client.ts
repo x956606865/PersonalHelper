@@ -118,6 +118,7 @@ export interface HttpClient {
   copyCurl(draft:AuthDraft,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;
   cancel(sendId:string):Promise<void>;
   onReceiving(listener:(update:HttpReceiving)=>void):()=>void;
+  deleteEnvironment(id:string):Promise<void>;
   listEnvironments():Promise<HttpEnvironment[]>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   loadImportDocument(url:string):Promise<{url:string;text:string}>;

@@ -68,6 +68,10 @@ export class HttpCookies{
       return [{name:c.key,value:c.value,domain:c.domain,path:c.path,secure:c.secure,httpOnly:c.httpOnly,expires:Number.isFinite(expires)?expires:null}];
     }).sort((a,b)=>a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path) || a.name.localeCompare(b.name));
   }
+  clearEnvironment(environment:string){
+    this.db.prepare('DELETE FROM jars WHERE environment=?').run(environment);
+    this.jars.delete(environment);
+  }
   async remove(environment:string,key:HttpCookieKey){
     await this.jar(environment).store.removeCookie(key.domain,key.path,key.name);
     this.persist(environment);
