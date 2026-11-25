@@ -23,7 +23,7 @@ export const workspaceTab=z.object({
   id:z.uuid(),number:z.number().int().positive(),envId:z.string(),auth:auth.optional(),
   draftCopy:z.object({name:z.string().max(120),folderId:z.uuid().optional()}).optional(),
   exampleId:z.uuid().optional(),ws:socketDraft.optional(),tab:z.enum(['查询参数','请求头','请求体','鉴权']),paused:z.object({query:paused,headers:paused}),
-  draft:z.object({method:z.enum(httpMethods),url:z.string(),headers:z.array(pair),body:z.string(),pausedForm:paused.optional(),timeoutSeconds:z.number().optional(),followRedirects:z.boolean().optional(),
+  draft:z.object({baseUrlVariable:z.string().optional(),method:z.enum(httpMethods),url:z.string(),headers:z.array(pair),body:z.string(),pausedForm:paused.optional(),timeoutSeconds:z.number().optional(),followRedirects:z.boolean().optional(),
     pathParams:z.array(pair).optional(),multipart:z.array(upload).optional(),binary:binaryBody.optional()}),
 });
 export const workspaceLayout=z.object({

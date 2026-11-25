@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {browserGrant,oauthEndpoint,type OAuthCredentials} from './http-oauth';
 import {allowsHttpBody} from './http-method';
 import type {AuthDraft} from './http-auth';
-import type {HttpRequest} from './http-client';
+import type {HttpFolder,HttpRequest} from './http-client';
 
 export const variableKey=z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 export const httpEnvironment=z.object({
@@ -33,6 +33,13 @@ export function hasVariables(value:string){return /\{\{\s*[A-Za-z_][A-Za-z0-9_]*
 
 export function isEnvironmentPath(url:string){
   return url.startsWith('/') && !url.startsWith('//');
+}
+
+export function inheritedBaseUrl(folderId:string|null|undefined,folders:Map<string,HttpFolder>,projectVariable?:string){
+  for(let folder=folders.get(folderId??'');folder;folder=folders.get(folder.parentId??'')){
+    if(folder.baseUrlVariable)return {variable:folder.baseUrlVariable,folder};
+  }
+  return {variable:projectVariable??'baseUrl',folder:undefined};
 }
 
 export function queryParts(value:string){
@@ -103,7 +110,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   }
   const {base,query,fragment}=queryParts(draft.url);
   // Match single braces only in the draft's path. The authority and {{environment}} have their own syntax.
-  const {pausedForm:_pausedForm,pathParams,basicAuth,queryAuth,oauthAuth,pkceAuth,...template}=draft;
+  const {pausedForm:_pausedForm,pathParams,basicAuth,queryAuth,oauthAuth,pkceAuth,baseUrlVariable='baseUrl',...template}=draft;
   const values=new Map(pathParams),pathFields=new Map<string,string>();
   const prefix=base.match(/^(?:[^/]*:\/\/)?[^/]*/)?.[0]??'';
   let pathError='';
@@ -127,13 +134,13 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   let address=expand(prefix+pathname);
   const relative=isEnvironmentPath(draft.url);
   if(relative){
-    const raw=variables.get('baseUrl')?.value?.trim();
+    const raw=variables.get(baseUrlVariable)?.value?.trim();
     const baseUrl=raw && URL.parse(raw);
     if(raw && (!baseUrl || !/^https?:\/\//i.test(raw) || baseUrl.username || baseUrl.password || /[?#]/.test(raw))){
-      pathError='请将当前环境的 baseUrl 设为 HTTP 或 HTTPS 基址，可带路径前缀。';
+      pathError='请将当前环境的 '+baseUrlVariable+' 设为 HTTP 或 HTTPS 基址，可带路径前缀。';
     }
-    const basePrefix=expand('{{baseUrl}}').trim().replace(/\/+$/,'');
-    if(variables.get('baseUrl')?.secret && basePrefix)secrets.add(basePrefix);
+    const basePrefix=expand('{{'+baseUrlVariable+'}}').trim().replace(/\/+$/,'');
+    if(variables.get(baseUrlVariable)?.secret && basePrefix)secrets.add(basePrefix);
     address=basePrefix+address;
   }
   const incompleteAddress=missing.size>0;

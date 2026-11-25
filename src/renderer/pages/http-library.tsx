@@ -1,3 +1,5 @@
+import {BaseUrlField} from './http-base-url-field';
+import {inheritedBaseUrl,variableKey} from '../../contracts/http-environment';
 import {useLibraryDrag} from './http-library-drag';
 import {InheritedQueryEditor} from './http-inherited-query';
 import {inheritedQuery,queryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
@@ -48,7 +50,7 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
-type Operation={kind:'query'|'headers'|'auth';folder?:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder';folder:HttpFolder};
+type Operation={kind:'query'|'headers'|'auth'|'baseUrl';folder?:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder';folder:HttpFolder};
 
 interface Deletion {entries:SavedRequest[];folder?:HttpFolder;folderIds:string[];single?:boolean}
 
@@ -72,11 +74,11 @@ function LibraryMenu({id,label,title,children,project=false,disabled=false}:{pro
 }
 function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':entry.request.method;}
 
-export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,folderChanged,entriesChanged,variables,copy,deleted,running}:{
+export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,folderChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
   manageEnvironments:()=>void;libraryReady:boolean;projectPolicy:ProjectPolicy;projectPolicyChanged:(value:ProjectPolicy)=>void;projectQuery:QueryDefault[];projectQueryChanged:(rows:QueryDefault[])=>void;
   libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(requestIds:string[],folderIds:string[])=>void;running:(id:string)=>boolean;
-  variables:string[];folderChanged:(folder:HttpFolder)=>void;entriesChanged:(entries:SavedRequest[])=>void;
+  variables:string[];baseVariables:string[];folderChanged:(folder:HttpFolder)=>void;entriesChanged:(entries:SavedRequest[])=>void;
 }){
   const {client,id:projectId,picker}=useHttpProject();
   const toast=useToast();
@@ -103,6 +105,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
   const filledHeaders=headerRows.filter(row=>row.pair[0] || row.pair[1]);
   const headers=filledHeaders.map(row=>row.pair);
   const disabledHeaders=filledHeaders.filter(row=>!row.enabled).map(row=>row.pair[0]);
+  const [baseVariable,setBaseVariable]=useState('');
   const [auth,setAuth]=useState<HttpAuth>();
   const [operation,setOperation]=useState<Operation>(),[destination,setDestination]=useState(''),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -139,6 +142,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
       const inherited=action.folder && folderHeaders(action.folder.parentId,index.byId,projectPolicy);
       setHeaderRows(rows.length || inherited?.length?rows:[{pair:['',''],enabled:true}]);
     }
+    if(action.kind==='baseUrl')setBaseVariable((action.folder??projectPolicy).baseUrlVariable??'');
     if(action.kind==='auth')setAuth((action.folder??projectPolicy).auth);
     setOperation(action);setName(action.kind==='renameRequest'?action.entry.name:action.kind==='rename'?action.folder.name:'');setDestination(folderId);setError('');
   }
@@ -152,9 +156,10 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
           if(operation.folder)folderChanged(await client.updateFolder(operation.folder.id,{query:queryConfig}));
           else projectQueryChanged(await client.saveProjectQuery(queryConfig));
           break;
+        case 'baseUrl':
         case 'headers':
         case 'auth':{
-          const change=operation.kind==='headers'?{headers,disabledHeaders}:{auth:auth??null};
+          const change=operation.kind==='baseUrl'?{baseUrlVariable:baseVariable||null}:operation.kind==='headers'?{headers,disabledHeaders}:{auth:auth??null};
           if(operation.folder)folderChanged(await client.updateFolder(operation.folder.id,change));
           else projectPolicyChanged(await client.saveProjectPolicy(change));
           break;
@@ -246,6 +251,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
           })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
           <LibraryMenu id={projectId+'-folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
             <button role="menuitem" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
+            <button role="menuitem" onClick={()=>begin({kind:'baseUrl',folder})}><Icon name="link" size={14}/>服务基址</button>
             <button role="menuitem" onClick={()=>begin({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
             <button role="menuitem" onClick={()=>begin({kind:'query',folder})}><Icon name="listChecks" size={14}/>公共查询参数</button>
             <button role="menuitem" onClick={()=>begin({kind:'headers',folder})}><Icon name="listChecks" size={14}/>公共请求头</button>
@@ -260,8 +266,8 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
   }
   const originalName=operation?.kind==='renameRequest'?operation.entry.name:operation?.kind==='rename'?operation.folder.name:undefined;
   const editingName=operation?.kind==='create' || originalName!==undefined;
-  const actionLabel=operation?.kind==='create'?'创建':editingName || operation?.kind==='auth' || operation?.kind==='headers' || operation?.kind==='query'?'保存':'移动';
-  const title=operation?.kind==='query'?'公共查询参数 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='headers'?'公共请求头 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='auth'?(operation.folder?'文件夹鉴权 · '+paths.get(operation.folder.id):'项目鉴权'):operation?.kind==='create'?'新建文件夹':operation?.kind==='renameRequest'?'重命名请求':operation?.kind==='rename'?'重命名文件夹':
+  const actionLabel=operation?.kind==='create'?'创建':editingName || operation?.kind==='baseUrl' || operation?.kind==='auth' || operation?.kind==='headers' || operation?.kind==='query'?'保存':'移动';
+  const title=operation?.kind==='baseUrl'?'服务基址 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='query'?'公共查询参数 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='headers'?'公共请求头 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='auth'?(operation.folder?'文件夹鉴权 · '+paths.get(operation.folder.id):'项目鉴权'):operation?.kind==='create'?'新建文件夹':operation?.kind==='renameRequest'?'重命名请求':operation?.kind==='rename'?'重命名文件夹':
     operation?.kind==='move'?(selection?'移动 '+operation.entries.length+' 个请求':'移动「'+operation.entries[0]!.name+'」'):operation?.kind==='moveFolder'?'移动「'+operation.folder.name+'」':'';
   const destinations=operation?.kind==='moveFolder'
     ?new Map([...paths].filter(([id])=>!insideFolder(id,operation.folder.id,index.parents))):paths;
@@ -273,6 +279,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
       <button role="menuitem" onClick={manageEnvironments}><Icon name="settings" size={14}/>管理环境</button>
       <button role="menuitem" onClick={()=>begin({kind:'query'})}><Icon name="listChecks" size={14}/>公共查询参数</button>
       <button role="menuitem" onClick={()=>begin({kind:'headers'})}><Icon name="listChecks" size={14}/>公共请求头</button>
+      <button role="menuitem" onClick={()=>begin({kind:'baseUrl'})}><Icon name="link" size={14}/>服务基址</button>
       <button role="menuitem" onClick={()=>begin({kind:'auth'})}><Icon name="key" size={14}/>设置鉴权</button>
     </LibraryMenu></div><header className="http-library-root" {...drag.dropTarget()}><h2>{drag.dragging?'根目录':selection?'已选 '+selected.length+' 项':'已保存请求'}</h2>
     <div className="http-library-actions">{selection?<>
@@ -304,7 +311,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     </Dialog>}
     {operation && <Dialog wide={operation.kind==='headers' || operation.kind==='query'} title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
       footer={<><button className="btn btn-secondary" disabled={busy} onClick={()=>setOperation(undefined)}>取消</button>
-      <button className="btn btn-primary" disabled={busy || (operation.kind==='query' && !queryDefaults.safeParse(queryConfig).success) || (operation.kind==='headers' && !folderHeaderList.safeParse(headers).success) || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
+      <button className="btn btn-primary" disabled={busy || (operation.kind==='baseUrl' && !!baseVariable && !variableKey.safeParse(baseVariable).success) || (operation.kind==='query' && !queryDefaults.safeParse(queryConfig).success) || (operation.kind==='headers' && !folderHeaderList.safeParse(headers).success) || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
       <div className="http-folder-fields">
         {operation.kind==='move' && selection && <ul className="http-move-items">{operation.entries.map(entry=>
           <li key={entry.id}><strong>{entry.name}</strong><span>{paths.get(entry.folderId??'')??'根目录'}</span></li>)}</ul>}
@@ -315,6 +322,8 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
                 e.preventDefault();void submit();
               }
             }}/></label>}
+        {operation.kind==='baseUrl' && <BaseUrlField value={baseVariable} variables={baseVariables} change={setBaseVariable}
+          inherited={operation.folder?inheritedBaseUrl(operation.folder.parentId,index.byId,projectPolicy.baseUrlVariable).variable:'baseUrl'}/>}
         {operation.kind==='auth' && <AuthFields auth={auth} change={setAuth} variables={variables} inherit={operation.folder?'继承上级':'未设置'} source={operation.folder?folderAuthSource(folderAuthChain(operation.folder.parentId,index.byId)[0],paths,projectPolicy.auth):undefined}/>}
         {operation.kind==='query' && <InheritedQueryEditor defaults={operation.folder?inheritedQuery(projectQuery,operation.folder.parentId,index.byId):[]} paths={paths} rows={queryRows} update={setQueryRows}/>}
         {operation.kind==='headers' && <>

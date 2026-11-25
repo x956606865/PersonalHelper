@@ -20,6 +20,8 @@ export class HttpFolders {
       this.db.exec('ALTER TABLE folders ADD COLUMN queryDefaults TEXT');
     if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='disabledHeaders'").get())
       this.db.exec('ALTER TABLE folders ADD COLUMN disabledHeaders TEXT');
+    if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='baseUrlVariable'").get())
+      this.db.exec('ALTER TABLE folders ADD COLUMN baseUrlVariable TEXT');
     this.db.exec('CREATE TABLE IF NOT EXISTS project_policy(id INTEGER PRIMARY KEY CHECK(id=1),settings TEXT NOT NULL)');
     this.db.exec('CREATE TABLE IF NOT EXISTS project_query(id INTEGER PRIMARY KEY CHECK(id=1),rows TEXT NOT NULL)');
   }
@@ -30,6 +32,7 @@ export class HttpFolders {
   saveProjectPolicy(input:unknown){
     const change=projectPolicyChange.parse(input),policy=this.projectPolicy();
     if('auth' in change)policy.auth=change.auth??undefined;
+    else if('baseUrlVariable' in change)policy.baseUrlVariable=change.baseUrlVariable??undefined;
     else {policy.headers=change.headers;policy.disabledHeaders=change.disabledHeaders;}
     this.db.prepare('INSERT OR REPLACE INTO project_policy(id,settings) VALUES(1,?)').run(JSON.stringify(policy));
     return policy;
@@ -44,8 +47,8 @@ export class HttpFolders {
     return rows;
   }
   list():HttpFolder[]{
-    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'|'query'|'disabledHeaders'> & {auth:string|null;headers:string|null;disabledHeaders:string|null;queryDefaults:string|null}>('SELECT id,name,parentId,auth,headers,disabledHeaders,queryDefaults FROM folders').all()
-      .map(({auth,headers,queryDefaults,disabledHeaders,...folder})=>({...folder,disabledHeaders:disabledHeaders?JSON.parse(disabledHeaders):undefined,query:queryDefaults?JSON.parse(queryDefaults):undefined,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
+    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'|'query'|'disabledHeaders'|'baseUrlVariable'> & {baseUrlVariable:string|null;auth:string|null;headers:string|null;disabledHeaders:string|null;queryDefaults:string|null}>('SELECT id,name,parentId,auth,headers,disabledHeaders,queryDefaults,baseUrlVariable FROM folders').all()
+      .map(({auth,headers,queryDefaults,disabledHeaders,baseUrlVariable,...folder})=>({...folder,baseUrlVariable:baseUrlVariable??undefined,disabledHeaders:disabledHeaders?JSON.parse(disabledHeaders):undefined,query:queryDefaults?JSON.parse(queryDefaults):undefined,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
   }
   destination(input:unknown){
     if(input==null)return undefined;
@@ -62,6 +65,10 @@ export class HttpFolders {
     const folders=this.list();
     const folder=folders.find(row=>row.id===id);
     if(!folder)throw new Error('找不到这个文件夹。');
+    if('baseUrlVariable' in change){
+      this.db.prepare('UPDATE folders SET baseUrlVariable=? WHERE id=?').run(change.baseUrlVariable,id);
+      return {...folder,baseUrlVariable:change.baseUrlVariable??undefined};
+    }
     if('query' in change){
       this.db.prepare('UPDATE folders SET queryDefaults=? WHERE id=?').run(JSON.stringify(change.query),id);
       return {...folder,query:change.query};

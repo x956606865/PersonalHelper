@@ -5,7 +5,7 @@ import {bodyDefinition} from './http-body-definition';
 import {z} from 'zod';
 import {httpMethods,allowsHttpBody,type HttpMethod} from './http-method';
 import type {HistoryFilter,HttpHistoryDetail,HttpHistoryPage,HttpResponseSize,HttpTiming,SendContext,SentRequest} from './http-history';
-import {hasVariables,isEnvironmentPath,type HttpEnvironment} from './http-environment';
+import {hasVariables,isEnvironmentPath,variableKey,type HttpEnvironment} from './http-environment';
 
 import type {HttpWorkspace,WorkspaceEdit} from './http-workspace';
 import {httpAuth,headerName,basicAuth,oauthAuth,pkceAuth,queryApiKey,queryName,type AuthDraft,type HttpAuth} from './http-auth';
@@ -25,7 +25,7 @@ const pausedPair=z.object({
   raw:z.string().max(32768).optional(),
 });
 const fields=z.object({
-  binary:binaryBody.optional(),
+  binary:binaryBody.optional(),baseUrlVariable:variableKey.optional(),
   method:z.enum(httpMethods),
   credentialHeader:headerName.optional(),credentialQuery:queryName.optional(),
   followRedirects:z.boolean().optional(),
@@ -57,13 +57,14 @@ export type RequestExample=z.infer<typeof requestExample>;
 export const folderHeaderList=fields.shape.headers.refine(rows=>new Set(rows.map(([key])=>key.toLowerCase())).size===rows.length,'公共请求头名称不能重复。');
 export const headerSettings=z.object({headers:folderHeaderList,disabledHeaders:z.array(headerName).max(256).optional()}).strict();
 export const authSetting=z.object({auth:httpAuth.nullable()}).strict();
-export const projectPolicyChange=z.union([headerSettings,authSetting]);
-export type ProjectPolicy=Partial<z.infer<typeof headerSettings>> & {auth?:HttpAuth};
+const baseUrlSetting=z.object({baseUrlVariable:variableKey.nullable()}).strict();
+export const projectPolicyChange=z.union([headerSettings,authSetting,baseUrlSetting]);
+export type ProjectPolicy=Partial<z.infer<typeof headerSettings>> & {auth?:HttpAuth;baseUrlVariable?:string};
 export type ProjectPolicyChange=z.infer<typeof projectPolicyChange>;
 export interface HttpFolder extends ProjectPolicy {id:string;parentId:string|null;name:string;query?:QueryDefault[]}
 export const folderChange=z.union([
   z.object({query:queryDefaults}).strict(),
-  authSetting,headerSettings,
+  authSetting,headerSettings,baseUrlSetting,
   z.object({name:z.string().trim().min(1).max(120)}).strict(),
   z.object({parentId:z.uuid().nullable()}).strict(),
 ]);

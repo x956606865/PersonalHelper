@@ -2,7 +2,7 @@ import {inheritedQuery,withQueryDefaults,type QueryDefault} from './http-query-d
 import {archiveValues,credentialVariables} from './http-archive-values';
 import {folderAuthChain,managedHeaderNames,managedQueryNames,type HttpAuth} from './http-auth';
 import type {HttpFolder,HttpRequest,PausedRows,SavedRequest,ProjectPolicy} from './http-client';
-import {encodeHttpPairs,isEnvironmentPath,queryParts,type HttpEnvironment} from './http-environment';
+import {encodeHttpPairs,inheritedBaseUrl,isEnvironmentPath,queryParts,type HttpEnvironment} from './http-environment';
 import {folderHeaders,withFolderHeaders} from './http-folder-headers';
 import {applyExample} from './http-examples';
 
@@ -35,7 +35,7 @@ function rows(pairs:Pair[],values:Values,paused:PausedRows['query']=[]):Row[]{
 
 function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:PausedRows|undefined,values:Values,policies:(HttpAuth|undefined)[]){
   const {base,query,fragment}=queryParts(request.url);
-  const parts=/^(?:(https?):\/\/)?([^/]+)(\/.*)?$/i.exec(values.text(isEnvironmentPath(base)?'{{baseUrl}}'+base:base));
+  const parts=/^(?:(https?):\/\/)?([^/]+)(\/.*)?$/i.exec(values.text(isEnvironmentPath(base)?ref(request.baseUrlVariable??'baseUrl')+base:base));
   if(!parts)throw new Error('请检查已保存的请求地址。');
   const [,protocol,authority,pathname='']=parts;
   const [,host,port]=/^(.*?)(?::(\d+))?$/.exec(authority!)!;
@@ -68,13 +68,15 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
     const item=folders.filter(f=>f.parentId===folder.id).sort((a,b)=>a.name.localeCompare(b.name)).map(branch);
     const inherited=[...folderAuthChain(folder.id,byId).map(f=>f.auth),project.auth];
     const query=inheritedQuery(projectQuery,folder.id,byId);
+    const baseUrlVariable=inheritedBaseUrl(folder.id,byId,project.baseUrlVariable).variable;
     const defaults=folderHeaders(folder.id,byId,project);
     for(const entry of entries){
       if(entry.folderId!==folder.id)continue;
       if(entry.kind==='websocket'){skipped++;continue;}
-      const request=serializeRequest(withFolderHeaders(withQueryDefaults(entry.request,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,[...inherited,entry.auth]);
+      const template={...entry.request,baseUrlVariable:entry.request.baseUrlVariable??baseUrlVariable};
+      const request=serializeRequest(withFolderHeaders(withQueryDefaults(template,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,[...inherited,entry.auth]);
       const response=(entry.examples??[]).map(example=>{
-        const draft=applyExample(entry.request,example);
+        const draft=applyExample(template,example);
         const originalRequest=serializeRequest(withFolderHeaders(withQueryDefaults(draft,example.pausedQuery??[],query),example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,[...inherited,entry.auth,example.source?.auth]);
         const sample=example.response;
         return {name:example.name,originalRequest,code:sample?.status,status:sample?.statusText,

@@ -1,3 +1,4 @@
+import {BaseUrlField} from './http-base-url-field';
 import {InheritedQueryEditor} from './http-inherited-query';
 import {inheritedQuery,withQueryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
 import {useBrowserLogin} from './http-browser-login';
@@ -18,7 +19,7 @@ import {isCurl} from '../../contracts/http-import';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type ProjectPolicy,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
-import {dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
+import {inheritedBaseUrl,isEnvironmentPath,variableKey,dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
@@ -76,7 +77,7 @@ function isBlankRequest(tab:RequestTab){
   const {draft,paused}=tab;
   return !tab.ws && !tab.auth && !tab.result && !tab.transfer && !tab.error && !tab.exampleId
     && draft.method==='GET' && !draft.url && !draft.headers.length && !draft.body && !draft.multipart && !draft.binary
-    && draft.timeoutSeconds===undefined && !draft.followRedirects && !draft.pathParams?.length
+    && !draft.baseUrlVariable && draft.timeoutSeconds===undefined && !draft.followRedirects && !draft.pathParams?.length
     && !draft.pausedForm?.length && !paused.headers.length && !paused.query.length;
 }
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
@@ -275,8 +276,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const folderReady=!contextFolder || folderIndex.byId.has(contextFolder);
   const defaults=folderHeaders(contextFolder,folderIndex.byId,projectPolicy);
   const queryDefaults=inheritedQuery(projectQuery,contextFolder,folderIndex.byId);
+  const baseDefault=inheritedBaseUrl(contextFolder,folderIndex.byId,projectPolicy.baseUrlVariable);
+  const baseSource=draft.baseUrlVariable?'接口':baseDefault.folder?folderIndex.paths.get(baseDefault.folder.id):projectPolicy.baseUrlVariable?'项目':'环境默认';
+  const baseVariables=useMemo(()=>[...new Set(environments.flatMap(env=>env.variables.map(v=>v.key)))].sort(),[environments]);
   function inheritedDraft<T extends HttpRequest>(input:T){
-    return withQueryDefaults(withFolderHeaders(input,paused.headers,defaults),paused.query,queryDefaults);
+    return withQueryDefaults(withFolderHeaders({...input,baseUrlVariable:input.baseUrlVariable??baseDefault.variable},paused.headers,defaults),paused.query,queryDefaults);
   }
   const effectiveDraft=inheritedDraft(draft);
   const withAuth=applyAuth(effectiveDraft,policy,ancestorPolicies);
@@ -506,7 +510,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         return {...t,id:newId,draftCopy,auth:t.auth??inherited,ws:inheritedRows.length?{...t.ws,headers:[...rows,...inheritedRows]}:t.ws};
       }
       const query=inheritedQuery(projectQuery,folderId,folderIndex.byId);
-      const draft=withQueryDefaults(withFolderHeaders(t.draft,t.paused.headers,defaults),t.paused.query,query);
+      const folderBase=inheritedBaseUrl(folderId,folderIndex.byId,projectPolicy.baseUrlVariable).folder?.baseUrlVariable;
+      const detached=folderBase && !t.draft.baseUrlVariable?{...t.draft,baseUrlVariable:folderBase}:t.draft;
+      const draft=withQueryDefaults(withFolderHeaders(detached,t.paused.headers,defaults),t.paused.query,query);
       const active=new URLSearchParams(queryParts(draft.url).query);
       const localKeys=new Set([...active.keys(),...t.paused.query.map(r=>r.pair[0])]);
       const suppressed=query.filter(r=>r.folderId && !r.enabled && !localKeys.has(r.pair[0]));
@@ -712,7 +718,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const authFields=<AuthFields http={!active.ws} auth={active.auth} change={auth=>update({auth})} variables={variableNames}
     inherit="继承上级" source={folderAuthSource(chain[0],folderIndex.paths,projectPolicy.auth)}/>;
   const timeoutInvalid=draft.timeoutSeconds!==undefined && !httpTimeout.safeParse(draft.timeoutSeconds).success;
-  const incompleteRequest=timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
+  const invalidBase=!!draft.baseUrlVariable && !variableKey.safeParse(draft.baseUrlVariable).success;
+  const incompleteRequest=invalidBase || timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
   const needsLogin=policy?.kind==='pkce' && !login.ready;
   const sendDisabled=saving || incompleteRequest || needsLogin;
   const jsonBody=contentType==='application/json' || contentType.endsWith('+json');
@@ -741,7 +748,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div ref={layoutRef} className="http-layout" data-library={libraryOpen}><HttpLibrary libraryId={panelId+'-library'} hidden={!libraryOpen} entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>{
+    <div ref={layoutRef} className="http-layout" data-library={libraryOpen}><HttpLibrary libraryId={panelId+'-library'} hidden={!libraryOpen} entries={entries} index={folderIndex} activeId={id} variables={variableNames} baseVariables={baseVariables} open={entry=>{
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
@@ -780,8 +787,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2>{selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>
         <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>
-        {selected && <button className="btn btn-ghost btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
-        <button className="btn btn-secondary btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
+        {selected && <button className="btn btn-ghost btn-sm" disabled={busy || invalidBase || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
+        <button className="btn btn-secondary btn-sm" disabled={busy || invalidBase || timeoutInvalid || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
           <div className="http-address" data-method={draft.method}><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
@@ -821,6 +828,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
             <button type="button" className="http-config-trigger" aria-label="请求设置" title="请求设置" popoverTarget={panelId+'-settings'}><Icon name="settings" size={14}/>设置</button>
             <div id={panelId+'-settings'} popover="auto" className="http-transport-options http-config-panel" role="group" aria-label="请求设置">
+              {(isEnvironmentPath(draft.url) || !!draft.baseUrlVariable) && <BaseUrlField value={draft.baseUrlVariable} inherited={baseDefault.variable} variables={baseVariables}
+                change={value=>setDraft({...draft,baseUrlVariable:value||undefined})}/>}
               <label className="http-timeout-option" title="留空使用默认值：普通请求 60 秒，下载不限时">超时
                 <input className="input" aria-label="请求超时秒数" inputMode="numeric" placeholder="默认" maxLength={7}
                   aria-invalid={timeoutInvalid} value={draft.timeoutSeconds??''} onChange={e=>{
@@ -874,7 +883,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
-    {modal==='preview' && resolved.target && <RequestPreview proxyUrl={environment?.proxyUrl} request={resolved.request} templateUrl={withAuth.url}
+    {modal==='preview' && resolved.target && <RequestPreview baseSource={isEnvironmentPath(draft.url)?(effectiveDraft.baseUrlVariable+' · '+baseSource):undefined} proxyUrl={environment?.proxyUrl} request={resolved.request} templateUrl={withAuth.url}
       envName={environment?.name??'无环境'} envId={environment?.id??null} auth={policy}
       authSource={active.auth?'接口':chain[0]?folderIndex.paths.get(chain[0].id)??chain[0].name:projectPolicy.auth?'项目':'—'}
       secrets={[...new Set([...resolved.secrets,...credentialVariables(environment?[environment]:[],[...ancestorPolicies,policy]).map(v=>v.value)])]}
