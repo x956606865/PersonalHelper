@@ -471,6 +471,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const entry={...selectedHttp,examples:[...selectedHttp.examples??[],example]};
     await client.save(entry);rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
   }
+  async function persistExamples(examples:RequestExample[]){
+    if(!selectedHttp)return;
+    const entry={...selectedHttp,examples};
+    await client.save(entry);
+    rememberEntry(entry);
+    if(active.exampleId && !examples.some(example=>example.id===active.exampleId))update({exampleId:undefined});
+  }
   async function saveResponseExample(name:string,requestName?:string){
     const captured=active.exampleRequest;
     if(!captured || !result || !('exampleResponse' in result) || !result.exampleResponse)throw new Error('未找到这次响应。');
@@ -703,7 +710,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             {environmentControls}
             <button className="btn btn-ghost btn-sm" disabled={!!envId && !environment} onClick={()=>setShowCookies(true)}>Cookie</button>
           {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
-            choose={chooseExample} create={createExample}/>}
+            choose={chooseExample} create={createExample} persist={persistExamples}/>}
             {resolved.preview && !resolved.pathFields.size?<span className="http-target">实际地址 <code aria-label="实际请求地址">{resolved.preview}</code></span>:resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
           </div>
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>

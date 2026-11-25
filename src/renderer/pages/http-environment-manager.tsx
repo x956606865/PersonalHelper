@@ -42,7 +42,7 @@ export function EnvironmentManager({environments,credentialKeys,tabNames,saved,d
     existingNames={names} credentialKeys={credentialKeys} close={back} saved={env=>{saved(env);back();}}/>;
   return <Dialog key="list" title="管理环境" closeLabel="关闭" onClose={close} footer={
     <button className="btn btn-secondary" onClick={()=>setOperation({kind:'new'})}><Icon name="plus" size={14}/>新建环境</button>}>
-    {environments.length?<ul className="http-env-manager">{environments.map(env=><li key={env.id}>
+    {environments.length?<ul className="http-manager-list">{environments.map(env=><li key={env.id}>
       <strong>{env.name}</strong>
       <button className="btn btn-ghost btn-sm" aria-label={'编辑或重命名 '+env.name} title="编辑或重命名"  onClick={()=>setOperation({kind:'edit',env})}>编辑</button>
       <button className="btn btn-ghost btn-sm" aria-label={'复制 '+env.name} onClick={()=>copy(env)}>复制</button>
