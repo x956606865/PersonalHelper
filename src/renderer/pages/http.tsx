@@ -1,3 +1,4 @@
+import {HttpSplitLayout,type RequestScroll} from './http-split-layout';
 import {readBodyDefinition} from '../../contracts/http-body-definition';
 import {resolver} from '../../contracts/http-import/openapi-operation';
 import {obj} from '../../contracts/http-import/common';
@@ -201,6 +202,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   const active=tabs.find(item=>item.id===activeId)!;
   const {id,draft,paused,envId,tab,result,transfer}=active;
+  const scrollByTab=useRef(new Map<string,RequestScroll>());
+  if(!scrollByTab.current.has(id))scrollByTab.current.set(id,{});
   // Async callbacks retain the tab that initiated the operation.
   function update(change:Partial<RequestTab>){
     setTabs(items=>items.map(item=>item.id===id?{...item,...change}:item));
@@ -320,7 +323,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     else strip.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({preventScroll:true});
   },[visible]);
   useEffect(()=>{
-    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    const bar=strip.current,tab=bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if(!bar || !tab)return;
+    const item=tab.getBoundingClientRect(),area=bar.getBoundingClientRect();
+    if(item.left<area.left)bar.scrollLeft+=item.left-area.left;
+    else if(item.right>area.right)bar.scrollLeft+=item.right-area.right;
   },[id]);
   useEffect(()=>client.onSocket(event=>setTabs(items=>items.map(item=>{
     if(item.id!==event.id)return item;
@@ -363,6 +370,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function closeTab(item:RequestTab){
     if(item.transfer || (item.socketPhase && item.socketPhase!=='closed'))return;
+    scrollByTab.current.delete(item.id);
     const remaining=tabs.filter(other=>other.id!==item.id);
     if(!remaining.length)remaining.push(createTab(nextNumber.current++,envId));
     if(item.id===activeId)setActiveId(remaining[Math.min(tabs.indexOf(item),remaining.length-1)]!.id);
@@ -631,13 +639,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         })}
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button></div>
-      <div className="http-tab-panel" role="tabpanel" id={panelId} aria-labelledby={tabPrefix+id}>
+      <HttpSplitLayout panelId={panelId} tabId={id} labelledBy={tabPrefix+id} http={!active.ws} scroll={scrollByTab.current.get(id)!} editor={
       <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
         environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
-      <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
+      <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2>{selected?.name??'新请求'}</h2>
         <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>
         {selected && <button className="btn btn-ghost btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
@@ -709,11 +717,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true,{parameters:selectedHttp?.parameters?.filter(p=>p.location==='query')}):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </div></fieldset>
         </div>
-      </section>}</VariableOptions.Provider>
-      {tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
+      </section>}</VariableOptions.Provider>} responses={tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
         <ResponseCard item={item} onSaveExample={()=>setModal('responseExample')} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
-      </Activity>)}
-      </div>
+      </Activity>)}/>
     </div></div>
     {field && environment && <ResponseVariableDialog field={field} environment={environment} close={()=>setField(undefined)} saved={env=>{
       rememberEnvironment(env);setField(undefined);toast('success','变量已保存到 '+env.name);

@@ -488,3 +488,30 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-import-list h3 {border-radius:0;padding:9px 12px}
 .http-import-list section>div+div {border-top:1px solid var(--border)}
 .http-import-list label:hover {background:var(--http-surface)}
+
+/* Measure the editor after the request library takes its share of the window. */
+.http-page>.page-inner:has(.http-tab-panel[data-split]) {height:100%}
+.http-layout:has(.http-tab-panel[data-split]) {flex:1;min-height:0}
+.http-work:has(.http-tab-panel[data-split]) {align-self:stretch;min-height:0;grid-template-rows:auto minmax(0,1fr)}
+.http-tab-panel[data-split] {min-height:0;gap:0;grid-template-columns:minmax(0,var(--http-request-track)) 12px minmax(0,var(--http-response-track));grid-template-rows:minmax(0,1fr)}
+.http-tab-panel[data-split]>.http-card {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:clamp(12px,1.1vw,18px)}
+.http-tab-panel[data-split] .http-card-actions {margin-inline-start:auto}
+.http-tab-panel[data-split] .http-address {grid-template-columns:72px minmax(0,1fr) auto}
+.http-tab-panel[data-split] .http-summary {justify-content:flex-start}
+.http-tab-panel[data-split] .http-env-bar {gap:6px 8px}
+.http-tab-panel[data-split] .http-controls>.http-env-bar {margin-block:10px}
+/* Give long documents the space left below their toolbars. Keep just the document scrollable. */
+.http-tab-panel[data-split] :is(.http-request-pane,.http-controls,fieldset,.http-option-content,.http-variable-field):has(.http-json-body-editor),
+.http-tab-panel[data-split] :is(.http-json-body-editor,.http-response:has(>.http-json),.http-response>.http-json) {display:flex;flex-direction:column}
+.http-tab-panel[data-split] :is(.http-controls,fieldset,.http-option-content,.http-variable-field):has(.http-json-body-editor),
+.http-tab-panel[data-split] .http-json-body-editor {flex:1 0 auto}
+.http-tab-panel[data-split] .http-json-body-input {flex:1 0 180px}
+.http-tab-panel[data-split] .http-response>.http-json {flex:1;min-height:140px}
+.http-tab-panel[data-split] .http-response>.http-json>pre {flex:1;min-height:0;max-height:none;margin:0}
+.http-tab-panel:not([data-split])>.http-request-pane,.http-tab-panel:not([data-split])>.http-response {max-height:max(440px,calc(100dvh - 160px));overflow:auto;scrollbar-width:thin}
+.http-pane-divider {display:grid;place-items:center;min-height:0;cursor:col-resize;touch-action:none;user-select:none;border-radius:5px}
+.http-pane-divider::after {content:"";height:38px;width:3px;border-radius:3px;background:var(--input)}
+.http-pane-divider:focus-visible {outline:none}
+.http-pane-divider:focus-visible::after {outline:2px solid var(--ring);outline-offset:2px}
+.http-pane-divider:is(:hover,:active,:focus-visible)::after {background:var(--primary)}
+@media(prefers-reduced-motion:no-preference){.http-pane-divider::after{transition:background-color 120ms ease}}
