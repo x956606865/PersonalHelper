@@ -32,6 +32,6 @@ export function InheritedHeaders({defaults,paths,rows,update,preview,parameters,
         <small><Icon name="folder" size={12}/>{folderId?paths.get(folderId):'项目'}</small></div><div className="http-header-value"><code>{disabled?'已停用':shown(pair)}</code><small>{!disabled && preview?.(pair)}</small></div>
         <div className="http-header-actions"><button className="btn btn-secondary btn-sm" aria-label={'覆盖 '+pair[0]} onClick={()=>local(pair,true)}>覆盖</button>
           {!disabled && <button className="btn btn-ghost btn-sm" aria-label={'停用 '+pair[0]} onClick={()=>local(pair,false)}>停用</button>}</div></div>)}
-    {pairsEditor(rows,update,label,true,{source,parameters})}
+    {pairsEditor(rows,update,label,true,{source,parameters,focusHeaderValue:index=>{edit.current=index+1;}})}
   </div>;
 }

@@ -358,6 +358,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-variable-list [aria-selected=true] {background:var(--accent)}
 .http-variable-list code,.http-variable-list span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .http-variable-list span {color:var(--muted-foreground)}
+.http-header-name-list {position:fixed;inset:auto;position-area:bottom span-right;position-try-fallbacks:flip-block,flip-inline;justify-self:start;margin:4px 0;width:max(anchor-size(width),170px);max-width:90vw;color:var(--foreground)}
 .http-import-action {margin-inline-start:auto;flex:none;color:var(--muted-foreground);font-size:12px}
 .http-import-preview>.http-label {margin-block:10px}
 .http-import-link {margin:0 8px 8px 32px;max-width:calc(100% - 40px)}
