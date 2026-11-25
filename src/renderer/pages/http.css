@@ -443,6 +443,8 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-request-tabs {gap:3px}
 .http-request-tab {border:1px solid transparent;border-radius:6px;padding:1px 3px}
 .http-request-tab[data-active=true] {color:var(--foreground);background:var(--card);border-color:var(--border);box-shadow:0 1px 2px #0001}
+.http-request-tab[data-drop-target] {background:var(--accent);color:var(--accent-foreground)}
+.http-request-tab [role=tab][draggable=true] {cursor:grab}
 .http-request-tab [role=tab] {min-height:30px;padding-inline:8px}
 .http-close-tab {opacity:.55}
 .http-request-tab:hover .http-close-tab,.http-request-tab:focus-within .http-close-tab {opacity:1}

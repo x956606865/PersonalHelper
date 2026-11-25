@@ -222,6 +222,21 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.map(tab=>({...tab,responseTab:'正文'}))??[createTab(1,localStorage.getItem(environmentKey)??'')]);
   const nextNumber=useRef(1+Math.max(...tabs.map(tab=>tab.number)));
   const [activeId,setActiveId]=useState(initial?.layout.activeId??tabs[0]!.id);
+  const [draggedTab,setDraggedTab]=useState<string>();
+  const [dropTab,setDropTab]=useState<string>();
+  function finishTabDrag(){
+    setDraggedTab(undefined);setDropTab(undefined);
+  }
+  function dropOnTab(targetId:string){
+    finishTabDrag();
+    setTabs(current=>{
+      const from=current.findIndex(t=>t.id===draggedTab),to=current.findIndex(t=>t.id===targetId);
+      if(from<0 || to<0 || from===to)return current;
+      const next=[...current];
+      next.splice(from,1);next.splice(to,0,current[from]!);
+      return next;
+    });
+  }
   type Focus=NonNullable<WorkspaceLayout['focus']>;
   const [editorFocus,setEditorFocus]=useState<{id:string;field:Focus}|null>(()=>initial?.layout.focus?{id:initial.layout.activeId,field:initial.layout.focus}:null);
   const focus=editorFocus?.id===activeId?editorFocus.field:null;
@@ -776,8 +791,21 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           const title=tabTitle(item);
           const dirty=libraryReady && hasUnsavedChanges(item,entries.find(e=>e.id===item.id));
           const socketBusy=!!item.socketPhase && item.socketPhase!=='closed';
-          return <div key={item.id} className="http-request-tab" data-active={item.id===id}>
+          return <div key={item.id} className="http-request-tab" data-active={item.id===id} data-drop-target={dropTab===item.id || undefined}
+            onDragOver={e=>{
+              if(!draggedTab || draggedTab===item.id)return;
+              e.preventDefault();e.dataTransfer.dropEffect='move';setDropTab(item.id);
+            }}
+            onDragLeave={e=>{
+              if(dropTab===item.id && !(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDropTab(undefined);
+            }}
+            onDrop={e=>{if(draggedTab){e.preventDefault();dropOnTab(item.id);}}}>
             <button role="tab" id={tabPrefix+item.id} aria-controls={panelId} aria-label={title} aria-selected={item.id===id} tabIndex={item.id===id?0:-1}
+              draggable={tabs.length>1}
+              onDragStart={e=>{
+                e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-reipanel-request-tab',item.id);
+                setDraggedTab(item.id);
+              }} onDragEnd={finishTabDrag}
               aria-description={dirty?'有未保存的修改':undefined} title={dirty?title+' · 未保存':title} onClick={()=>setActiveId(item.id)} onKeyDown={e=>{
                 const next=e.key==='ArrowRight'?(i+1)%tabs.length:e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:
                   e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;
