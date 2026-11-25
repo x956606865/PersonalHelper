@@ -281,7 +281,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const effectiveDraft=inheritedDraft(draft);
   const withAuth=applyAuth(effectiveDraft,policy,ancestorPolicies);
   const resolved=resolveHttpDraft(withAuth,environment);
-  const login=useBrowserLogin(client,environment?.id,resolved.request.url,active.ws?undefined:resolved.browserGrant);
+  const login=useBrowserLogin(client,environment?.id,resolved.request.url,active.ws?undefined:resolved.browserGrant,environment?.proxyUrl);
   function headerPreview([key,value]:[string,string]){
     if(resolved.missing.length || !hasVariables(value))return;
     if(!withAuth.headers.some(([name,template])=>name===key && template===value))return;
@@ -620,7 +620,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         const index=outgoing.secrets.indexOf(value);return index<0?[]:[[key,index]];
       });
       const reply=await client.send(outgoing.request,{sendId,download,oauth:outgoing.oauth,browserGrant:outgoing.browserGrant,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??(active.draftCopy?tabTitle(active).slice(0,120):''),
-        environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:outgoing.secrets},files);
+        environment:environment?{id:environment.id,name:environment.name,proxyUrl:environment.proxyUrl}:undefined,secrets:outgoing.secrets},files);
       if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
       if('error' in reply){update({error:reply.error,result:reply,responseTab:'正文'});return;}
@@ -866,7 +866,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
-    {modal==='preview' && resolved.target && <RequestPreview request={resolved.request} templateUrl={withAuth.url}
+    {modal==='preview' && resolved.target && <RequestPreview proxyUrl={environment?.proxyUrl} request={resolved.request} templateUrl={withAuth.url}
       envName={environment?.name??'无环境'} envId={environment?.id??null} auth={policy}
       authSource={active.auth?'接口':chain[0]?folderIndex.paths.get(chain[0].id)??chain[0].name:projectPolicy.auth?'项目':'—'}
       secrets={[...new Set([...resolved.secrets,...credentialVariables(environment?[environment]:[],[...ancestorPolicies,policy]).map(v=>v.value)])]}

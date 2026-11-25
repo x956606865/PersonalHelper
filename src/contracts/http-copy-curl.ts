@@ -57,6 +57,7 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     }).join('&');
   }
   const args=['curl','--disable','--globoff'];
+  if(env?.proxyUrl)args.push('--proxy',quote(env.proxyUrl),'--noproxy',quote(''));
   const imports=new Set<string>();
   function argument(option:string,value:string){
     if(value.includes('\0'))throw new Error('命令行参数无法包含 NUL 字符。');

@@ -1,3 +1,4 @@
+import {openHttpRoute} from './http-route';
 import {randomBytes,createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {type BrowserLoginContext} from '../contracts/http-oauth';
@@ -6,7 +7,7 @@ const sessions=new Map<string,{token:string;expiresAt:number|null}>();
 
 export function browserSessionKey(project:string,context:BrowserLoginContext){
   const {environment,origin,grant}=context;
-  return JSON.stringify([project,environment,new URL(origin).origin,grant.authorizationUrl,grant.tokenUrl,grant.clientId,grant.scope,grant.redirectUri]);
+  return JSON.stringify([project,environment,context.proxyUrl,new URL(origin).origin,grant.authorizationUrl,grant.tokenUrl,grant.clientId,grant.scope,grant.redirectUri]);
 }
 export function browserSession(key:string){
   const session=sessions.get(key);
@@ -14,7 +15,7 @@ export function browserSession(key:string){
   return session;
 }
 
-export async function loginInBrowser(key:string,{grant}:BrowserLoginContext,open:(url:string)=>Promise<void>,signal:AbortSignal){
+export async function loginInBrowser(key:string,{grant,proxyUrl}:BrowserLoginContext,open:(url:string)=>Promise<void>,signal:AbortSignal){
   const state=randomBytes(32).toString('base64url'),verifier=randomBytes(48).toString('base64url');
   const callback=new URL(grant.redirectUri);
   const authorize=new URL(grant.authorizationUrl);
@@ -23,6 +24,7 @@ export async function loginInBrowser(key:string,{grant}:BrowserLoginContext,open
     authorize.searchParams.set(name,value);
   }
   const server=createServer();
+  const route=openHttpRoute(proxyUrl);
   try{
     const code=await new Promise<string>((resolve,reject)=>{
       if(signal.aborted){reject(signal.reason);return;}
@@ -42,7 +44,7 @@ export async function loginInBrowser(key:string,{grant}:BrowserLoginContext,open
       });
     });
     signal.throwIfAborted();
-    const response=await fetch(grant.tokenUrl,{method:'POST',redirect:'manual',signal,headers:{Accept:'application/json'},
+    const response=await route.send(grant.tokenUrl,{method:'POST',redirect:'manual',signal,headers:{Accept:'application/json'},
       body:new URLSearchParams({grant_type:'authorization_code',code,code_verifier:verifier,client_id:grant.clientId,redirect_uri:grant.redirectUri})});
     if(!response.ok){await response.body?.cancel();throw new Error('OAuth Token 服务返回 HTTP '+response.status+'。');}
     const data=await response.json().catch(()=>null);
@@ -54,5 +56,5 @@ export async function loginInBrowser(key:string,{grant}:BrowserLoginContext,open
     const expiresAt=data.expires_in==null?null:Date.now()+seconds*1000;
     sessions.set(key,{token:data.access_token,expiresAt});
     return {expiresAt};
-  }finally{server.close();server.closeAllConnections();}
+  }finally{server.close();server.closeAllConnections();await route.dispose();}
 }

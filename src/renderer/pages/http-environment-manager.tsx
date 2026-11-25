@@ -19,7 +19,7 @@ export function EnvironmentManager({environments,credentialKeys,tabNames,saved,d
   function back(){setError('');setOperation(undefined);}
   function copy(env:HttpEnvironment){
     const name=availableEnvironmentName(env.name.slice(0,117)+' 副本',names);
-    setOperation({kind:'copy',env:{id:crypto.randomUUID(),name,variables:portableVariables(env.variables,credentialKeys)}});
+    setOperation({kind:'copy',env:{id:crypto.randomUUID(),name,proxyUrl:env.proxyUrl,variables:portableVariables(env.variables,credentialKeys)}});
   }
   async function remove(env:HttpEnvironment){
     setBusy(true);setError('');

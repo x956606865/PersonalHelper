@@ -1,10 +1,11 @@
+import {HttpProxyError} from './http-route';
 import {createHash} from 'node:crypto';
 import type {OAuthCredentials} from '../contracts/http-oauth';
 
 const tokens=new Map<string,{value:string;expires:number}>();
 const encoded=(value:string)=>new URLSearchParams([['',value]]).toString().slice(1);
 
-export async function clientCredentialsToken(environment:string,credentials:OAuthCredentials,signal:AbortSignal){
+export async function clientCredentialsToken(environment:string,credentials:OAuthCredentials,signal:AbortSignal,send:(url:string,init:RequestInit)=>Promise<Response>){
   const {tokenUrl,clientId,clientSecret,scope}=credentials;
   const key=createHash('sha256').update(JSON.stringify([environment,tokenUrl,clientId,clientSecret,scope])).digest('hex');
   const started=Date.now();
@@ -17,9 +18,10 @@ export async function clientCredentialsToken(environment:string,credentials:OAut
   const basic=Buffer.from(encoded(clientId)+':'+encoded(clientSecret)).toString('base64');
   let response:Response;
   try{
-    response=await fetch(tokenUrl,{method:'POST',headers:{Authorization:'Basic '+basic,Accept:'application/json'},body,redirect:'manual',signal});
-  }catch{
+    response=await send(tokenUrl,{method:'POST',headers:{Authorization:'Basic '+basic,Accept:'application/json'},body,redirect:'manual',signal});
+  }catch(error){
     signal.throwIfAborted();
+    if(error instanceof HttpProxyError)throw error;
     throw new Error('无法连接 OAuth Token 服务，请检查 Token URL。');
   }
   if(!response.ok){

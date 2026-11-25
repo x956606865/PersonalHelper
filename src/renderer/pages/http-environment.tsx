@@ -26,7 +26,10 @@ export function EnvironmentDialog({mode,initial,existingNames,credentialKeys,clo
   }
   async function save(){
     const parsed=httpEnvironment.safeParse(env);
-    if(!parsed.success){setError('请填写环境名。变量名以字母或下划线开头，可含数字，且不能重复。');return;}
+    if(!parsed.success){
+      const proxyError=parsed.error.issues.find(issue=>issue.path[0]==='proxyUrl');
+      setError(proxyError?.message??'请填写环境名。变量名以字母或下划线开头，可含数字，且不能重复。');return;
+    }
     setBusy(true);
     try{await client.saveEnvironment(parsed.data);saved(parsed.data);}
     catch{setError('环境保存失败，请重试。');}finally{setBusy(false);}
@@ -42,6 +45,8 @@ export function EnvironmentDialog({mode,initial,existingNames,credentialKeys,clo
       }}/></div>}
     {showForm && <fieldset className="http-env-form" disabled={busy}>
       <label className="http-label">环境名称<input className="input" placeholder="例如 QA" maxLength={120} value={env.name} onChange={e=>setEnv({...env,name:e.target.value})}/></label>
+      <label className="http-label">HTTP 代理<input className="input" placeholder="留空直连，或输入 http://host:port" spellCheck={false}
+        value={env.proxyUrl??''} onChange={e=>setEnv({...env,proxyUrl:e.target.value||undefined})}/></label>
       <div className="http-env-vars"><div className="http-env-row http-env-labels"><span>启用</span><span>变量名</span><span>值</span><span>保密</span></div>
         {env.variables.map((v,i)=><div className="http-env-row" key={i}>
           <input type="checkbox" aria-label={'启用变量 '+(i+1)} checked={v.enabled!==false} onChange={e=>update(i,{enabled:e.target.checked})}/>

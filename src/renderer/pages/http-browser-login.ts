@@ -2,11 +2,11 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {BrowserGrant,BrowserLoginContext,BrowserLoginStatus} from '../../contracts/http-oauth';
 import type {HttpClient} from '../../contracts/http-client';
 
-export function useBrowserLogin(client:HttpClient,environment:string|undefined,address:string,grant:BrowserGrant|undefined){
+export function useBrowserLogin(client:HttpClient,environment:string|undefined,address:string,grant:BrowserGrant|undefined,proxyUrl?:string){
   const url=grant?URL.parse(address):null;
   const origin=url && ['http:','https:'].includes(url.protocol)?url.origin:undefined;
-  const context=useMemo<BrowserLoginContext|undefined>(()=>environment && origin && grant?{environment,origin,grant}:undefined,
-    [environment,origin,grant?.authorizationUrl,grant?.tokenUrl,grant?.clientId,grant?.scope,grant?.redirectUri]);
+  const context=useMemo<BrowserLoginContext|undefined>(()=>environment && origin && grant?{environment,origin,grant,proxyUrl}:undefined,
+    [environment,origin,proxyUrl,grant?.authorizationUrl,grant?.tokenUrl,grant?.clientId,grant?.scope,grant?.redirectUri]);
   const [state,setState]=useState<{context:BrowserLoginContext;session?:BrowserLoginStatus|null;pending?:boolean;error?:string}>();
   const current=useRef<BrowserLoginContext|undefined>(undefined);
   const pending=useRef<BrowserLoginContext|undefined>(undefined);

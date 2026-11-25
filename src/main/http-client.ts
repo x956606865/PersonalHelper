@@ -1,7 +1,9 @@
+import {openHttpRoute} from './http-route';
 import {browserSession,browserSessionKey} from './http-browser-login';
 import {clientCredentialsToken} from './http-oauth';
 import {archiveValues} from '../contracts/http-archive-values';
 import {eventStreamParser} from './http-event-stream';
+import {STATUS_CODES} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {mkdir,open,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
@@ -95,7 +97,7 @@ async function writeResponseFile(response:Response,destination:string,signal:Abo
 const redirectStatuses=new Set([301,302,303,307,308]);
 
 // Use manual redirects so the response view and cookie jar see the same requests.
-async function followRequest(request:HttpRequest,upload:FormData|File|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[],capture:HeaderCapture){
+async function followRequest(request:HttpRequest,upload:FormData|File|undefined,signal:AbortSignal,cookies:HttpCookies,environment:string,secrets:Set<string>,hops:HttpHop[],capture:HeaderCapture,route:ReturnType<typeof openHttpRoute>){
   let url=new URL(request.url),method=request.method;
   let body=upload??(allowsHttpBody(method) && (request.body || method==='POST')?request.body:undefined);
   let headers=request.headers.filter(([key])=>!/^content-length$/i.test(key) && !(request.multipart && /^content-type$/i.test(key)));
@@ -107,7 +109,7 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
       for(const part of cookie.split(';'))secrets.add(part.slice(part.indexOf('=')+1).trim());
     }
     for(const [key,value] of url.searchParams)if(key===request.credentialQuery || sensitiveKey(key))secrets.add(value);
-    const send=()=>fetch(url,{method,headers:outgoing,body,redirect:'manual',signal});
+    const send=()=>route.send(url,{method,headers:outgoing,body,redirect:'manual',signal});
     const response=await (hops.length?send():captureInitialRequest(capture,send));
     for(const value of cookies.receive(environment,url.href,response.headers.getSetCookie()))secrets.add(value);
     hops.push({method,url:url.href,status:response.status});
@@ -130,7 +132,7 @@ async function followRequest(request:HttpRequest,upload:FormData|File|undefined,
 }
 
 async function readResponse(response:Response,signal:AbortSignal,onReceiving:(events?:HttpStreamEvent[])=>void,mask:(text:string)=>string,destination?:string):Promise<Omit<HttpResponse,keyof HttpDuration>>{
-  const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText};
+  const summary={headers:Array.from(response.headers.entries()),status:response.status,statusText:response.statusText??STATUS_CODES[response.status]??''};
   const length=response.headers.get('content-length');
   const declaredBytes=length!==null && /^\d+$/.test(length) && Number.isSafeInteger(Number(length))?Number(length):undefined;
   if(destination){
@@ -227,11 +229,12 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
   const timeoutSeconds=request.timeoutSeconds??(destination?undefined:60);
   const deadline=timeoutSeconds===undefined?undefined:AbortSignal.timeout(timeoutSeconds*1000);
   const signal=deadline?AbortSignal.any([cancel,deadline]):cancel;
+  const route=openHttpRoute(context.environment?.proxyUrl);
   try{
     signal.throwIfAborted();
     if(context.auth?.kind==='pkce'){
       if(!context.browserGrant || !environment)throw new Error('请先在当前环境完成浏览器登录。');
-      const session=browserSession(browserSessionKey(projectId,{environment,origin:new URL(request.url).origin,grant:context.browserGrant}));
+      const session=browserSession(browserSessionKey(projectId,{environment,proxyUrl:context.environment?.proxyUrl,origin:new URL(request.url).origin,grant:context.browserGrant}));
       if(!session)throw new Error('请在鉴权页登录当前环境后再发送。');
       secrets.add(session.token);
       request.headers=request.headers.filter(([key])=>key.toLowerCase()!=='authorization');
@@ -240,7 +243,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
     if(context.auth?.kind==='oauth2'){
       if(!context.oauth || !environment)throw new Error('请选择包含 OAuth 客户端凭据的环境。');
       secrets.add(context.oauth.clientSecret);
-      const {token,reused}=await clientCredentialsToken(projectId+':'+environment,context.oauth,signal);
+      const {token,reused}=await clientCredentialsToken(projectId+':'+environment,context.oauth,signal,route.send);
       oauthReused=reused;
       signal.throwIfAborted();
       secrets.add(token);
@@ -248,7 +251,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
       request.headers.push(['Authorization','Bearer '+token]);
     }
     businessStart=context.auth?.kind==='oauth2'?elapsed():0;
-    const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture);
+    const transfer=await followRequest(request,upload,signal,cookies,environment,secrets,hops,capture,route);
     headersAt=elapsed();
     mask=redactor(request,[...secrets]);
     response={...await readResponse(transfer,signal,onReceiving,mask,destination),...duration()};
@@ -269,6 +272,7 @@ export async function sendRequest(input:unknown,context:SendContext,history:Http
     history.add({...record,sentRequest,status:null,statusText:timedOut?'已超时':'请求失败',body:reason,truncated:false,...measured});
     return {...measured,error:reason,sentRequest,hops:request.followRedirects && hops.length && redirectStatuses.has(hops[0]!.status)?maskedHops():[]};
   }
+  finally{await route.dispose();}
   response.sentRequest=snapshotRequest();
   const {headers,download,hops:_hops,...snapshot}=response;
   if(context.exampleBindings && !download && !response.truncated){

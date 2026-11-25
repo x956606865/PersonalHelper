@@ -1,3 +1,4 @@
+import {httpProxyUrl} from './http-proxy';
 import {z} from 'zod';
 
 export function oauthEndpoint(value:string){
@@ -24,7 +25,7 @@ export const browserGrant=z.object({
   clientId:z.string().min(1).max(32768),scope:z.string().max(32768),redirectUri:loopbackCallback,
 });
 export type BrowserGrant=z.infer<typeof browserGrant>;
-export const browserLoginContext=z.object({environment:z.uuid(),origin:z.string().max(32768).refine(value=>{
+export const browserLoginContext=z.object({environment:z.uuid(),proxyUrl:httpProxyUrl.optional(),origin:z.string().max(32768).refine(value=>{
   const url=URL.parse(value);
   return url?.origin===value && (url.protocol==='http:' || url.protocol==='https:');
 }),grant:browserGrant});

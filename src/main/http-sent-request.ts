@@ -13,7 +13,8 @@ const pending=new WeakMap<object,HeaderCapture>();
 // undici diagnostics events by request identity, even for identical URLs.
 channel('undici:request:create').subscribe(message=>{
   const capture=current.getStore();
-  if(capture)pending.set((message as {request:object}).request,capture);
+  const {request}=message as {request:{method:string}};
+  if(capture && request.method!=='CONNECT')pending.set(request,capture);
 });
 channel('undici:client:sendHeaders').subscribe(message=>{
   const {request,headers}=message as {request:{contentLength?:number|null};headers:string};

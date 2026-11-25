@@ -53,12 +53,12 @@ function Rows({title,rows}:{title:string;rows:Row[]}){
 }
 
 interface Props {
-  request:HttpRequest;templateUrl:string;envName:string;envId:string|null;auth?:HttpAuth;authSource:string;
+  request:HttpRequest;proxyUrl?:string;templateUrl:string;envName:string;envId:string|null;auth?:HttpAuth;authSource:string;
   secrets:string[];querySource:(name:string)=>string;headerSource:(name:string)=>string;
   binaryType?:string;close:()=>void;
 }
 
-export function RequestPreview({request,templateUrl,envName,envId,auth,authSource,secrets,querySource,headerSource,binaryType,close}:Props){
+export function RequestPreview({request,proxyUrl,templateUrl,envName,envId,auth,authSource,secrets,querySource,headerSource,binaryType,close}:Props){
   const {client}=useHttpProject();
   const address=new URL(request.url);
   const cookieTarget=address.origin+address.pathname;
@@ -107,7 +107,7 @@ export function RequestPreview({request,templateUrl,envName,envId,auth,authSourc
   const dynamic=[target,body,...headers.map(row=>row.value),...form.map(pair=>pair[1])].some(value=>/\{\{\s*\$(guid|timestamp)\s*\}\}/.test(value));
   return <Dialog wide title="请求预览" closeLabel="关闭" onClose={close} footer={<button className="btn btn-secondary" onClick={close}>返回编辑</button>}>
     <div className="http-request-preview">
-      <div className="http-preview-target"><div><strong>{request.method}</strong><span>{envName}</span></div><code>{target}</code></div>
+      <div className="http-preview-target"><div><strong>{request.method}</strong><span>{envName}</span></div><code>{target}</code><small>{proxyUrl?'经代理 '+proxyUrl:'直连'}</small></div>
       <div className="http-preview-auth"><h3>鉴权</h3><span>{info.name}</span><small>{authSource}</small></div>
       <Rows title="查询参数" rows={query}/><Rows title="请求头" rows={headers}/>
       {!explicitCookie && (cookie==='error' || cookie==='loading') && <small role="status">{cookie==='error'?'无法读取当前环境的 Cookie':'正在检查环境 Cookie…'}</small>}
