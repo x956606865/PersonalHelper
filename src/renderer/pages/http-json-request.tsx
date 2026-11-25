@@ -1,6 +1,8 @@
 import type {BodyDefinition} from '../../contracts/http-body-definition';
 import {BodyGenerator} from './http-body-generator';
 import {coloredDraft} from './http-json-colors';
+import {JsonBodyFind} from './http-json-body-find';
+import {Icon} from '../components/icon';
 import {VariableField} from './http-variable-field';
 import {useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {format,ParseErrorCode,visit} from 'jsonc-parser';
@@ -55,6 +57,14 @@ export function JsonRequestBody({value,change,children,definition,label='请求�
   const issueId=useId();
   const field=useRef<HTMLTextAreaElement>(null);
   const overlay=useRef<HTMLDivElement>(null);
+  const searchInput=useRef<HTMLInputElement>(null);
+  const [find,setFind]=useState<string|null>(null);
+  function openFind(){
+    if(find!==null){searchInput.current?.focus();searchInput.current?.select();return;}
+    const selected=field.current?.value.slice(field.current.selectionStart,field.current.selectionEnd)??'';
+    setFind(selected.includes('\n')?'':selected);
+  }
+  function closeFind(){setFind(null);field.current?.focus({preventScroll:true});}
   const [composing,setComposing]=useState(false);
   const colors=useMemo(()=>coloredDraft(value),[value]);
   function syncScroll(){
@@ -81,13 +91,22 @@ export function JsonRequestBody({value,change,children,definition,label='请求�
       {replacement?.after===value && <button type="button" className="btn btn-ghost btn-sm"
         onClick={()=>{change(replacement.before);setReplacement(undefined);setIssue(undefined);}}>撤销填入</button>}
       {definition && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setGenerating(true)}>生成草稿</button>}
+      <button type="button" className="btn btn-ghost btn-icon btn-sm" title="查找与替换 (⌘F)" aria-label="查找与替换" aria-expanded={find!==null} onClick={openFind}><Icon name="search" size={14}/></button>
       <button type="button" className="btn btn-secondary btn-sm" onClick={reformat} disabled={!value}>格式化</button></div>
     </div>
     {generating && definition && <BodyGenerator definition={definition} hasDraft={!!value} fill={apply} close={()=>setGenerating(false)}/>}
+    {find!==null && <JsonBodyFind value={value} initialQuery={find} editor={field} overlay={overlay} input={searchInput} close={closeFind}/>}
     <VariableField value={value} change={text=>{setIssue(undefined);change(text);}}>{props=><div className="http-json-body-editor" data-composing={composing || undefined}>
       <div className="http-code http-json-body-highlight" aria-hidden="true" ref={overlay}>{colors}</div>
       <textarea {...props} ref={field} className="input http-code http-json-body-input" aria-label={label} placeholder="输入 JSON"
       rows={rows} spellCheck={false} aria-invalid={!!issue} aria-describedby={issue?issueId:undefined}
+        onKeyDown={e=>{
+          if(!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase()==='f'){
+            e.preventDefault();openFind();return;
+          }
+          props.onKeyDown(e);
+          if(!e.defaultPrevented && !e.nativeEvent.isComposing && e.key==='Escape' && find!==null){e.preventDefault();closeFind();}
+        }}
         onScroll={syncScroll} onCompositionStart={()=>{props.onCompositionStart();setComposing(true);}} onCompositionEnd={()=>setComposing(false)}
         />
     </div>}</VariableField>

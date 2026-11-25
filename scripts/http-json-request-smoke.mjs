@@ -63,14 +63,20 @@ try{
     return [css.fontFamily,css.fontSize,css.fontWeight,css.lineHeight,css.letterSpacing,css.paddingLeft,el.clientWidth];
   };
   assert.deepEqual(await editor.evaluate(metrics),await layer.evaluate(metrics));
+  await app.evaluate(({app,BrowserWindow})=>{app.focus({steal:true});BrowserWindow.getAllWindows()[0].focus();});
   await editor.focus();await editor.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.hasFocus());
   const rect=await note.evaluate(el=>{
     const text=el.firstChild,start=text.textContent.indexOf('空格'),range=document.createRange();
     range.setStart(text,start);range.setEnd(text,start+2);
     const box=range.getBoundingClientRect();return {x:box.left,y:box.top+box.height/2,width:box.width};
   });
   await page.mouse.move(rect.x+1,rect.y);await page.mouse.down();
-  await page.mouse.move(rect.x+rect.width-1,rect.y,{steps:8});await page.mouse.up();
+  // Give Chromium a frame to start and update its native textarea selection during the drag.
+  await page.evaluate(()=>new Promise(requestAnimationFrame));
+  await page.mouse.move(rect.x+rect.width-1,rect.y,{steps:8});
+  await page.evaluate(()=>new Promise(requestAnimationFrame));
+  await page.mouse.up();
   const selection=await editor.evaluate((el,pt)=>({
     selected:el.value.slice(el.selectionStart,el.selectionEnd),start:el.selectionStart,
     target:document.elementFromPoint(pt.x,pt.y)?.className,active:document.activeElement.className,rect:pt
