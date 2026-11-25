@@ -8,7 +8,7 @@ export function ParameterName({definition,value,change,children}:{
   const id=useId(),panel=useRef<HTMLDivElement>(null);
   if(!definition)return children;
   const {name,location,type,required,description,choices}=definition;
-  const label=(location==='path'?'路径参数 ':'查询参数 ')+name+' 的定义';
+  const label=({path:'路径参数 ',query:'查询参数 ',header:'请求头 ',cookie:'Cookie ',form:'表单字段 '}[location])+name+' 的定义';
   return <div className="http-parameter-name">{children}
     <button type="button" className="http-parameter-trigger" aria-label={label} title={label} popoverTarget={id}>
       {required && <span>必填</span>}<Icon name="info" size={14}/>

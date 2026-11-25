@@ -179,6 +179,7 @@ function createHttpClient(projectId:string):HttpClient{
     listEnvironments:()=>invoke('http:environments'),saveEnvironment:entry=>invoke('http:save-environment',entry),
     loadImportDocument:url=>invoke('http:load-import-document',url),
     exportEnvironment:(env,keys)=>invoke('http:export-environment',env,keys),
+    exportOpenApi:id=>invoke('http:export-openapi',id),
     exportFolder:id=>invoke('http:export-folder',id),
     listFolders:()=>invoke('http:folders'),createFolder:(parent,name)=>invoke('http:create-folder',parent,name),
     updateFolder:(id,change)=>invoke('http:update-folder',id,change),

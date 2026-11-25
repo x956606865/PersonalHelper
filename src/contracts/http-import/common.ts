@@ -1,7 +1,7 @@
 import type {BodyDefinition} from '../http-body-definition';
 import type {HttpAuth} from '../http-auth';
 import {exampleValues} from '../http-examples';
-import {httpTemplate,requestExample,type RequestExample,type HttpRequest,type OpenApiParameter,type PausedRows} from '../http-client';
+import {httpTemplate,requestExample,type RequestExample,type HttpRequest,type ApiReference,type OpenApiParameter,type PausedRows} from '../http-client';
 import {allowsHttpBody,httpMethods} from '../http-method';
 import {encodeHttpPairs,hasVariables,queryParts,sensitiveKey} from '../http-environment';
 
@@ -49,7 +49,7 @@ export function setForm(request:HttpRequest,params:unknown,mime:string){
     request.body=encodeHttpPairs(pairs(params));setHeader(request,'Content-Type','application/x-www-form-urlencoded');
   }
 }
-export interface Candidate {bodyDefinition?:BodyDefinition;openApiPath?:string;parameters?:OpenApiParameter[];id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[];auth?:HttpAuth;inheritedAuth?:HttpAuth;paused?:PausedRows}
+export interface Candidate {reference?:ApiReference;bodyDefinition?:BodyDefinition;openApiPath?:string;parameters?:OpenApiParameter[];id:string;name:string;groups:string[];request:HttpRequest;examples?:RequestExample[];auth?:HttpAuth;inheritedAuth?:HttpAuth;paused?:PausedRows}
 export class ImportPreview {
   openApiTitle?:string;
   items:Candidate[]=[];

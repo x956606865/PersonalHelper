@@ -62,14 +62,14 @@ with zipfile.ZipFile(sys.argv[1],"w") as archive:
   await button('导入请求').click();
   await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/export' -H 'Authorization: Bearer {{token}}'");
   await button('填入请求').click();
-  assert.equal(await follow.isChecked(),false);
+  await button('请求设置').click();assert.equal(await follow.isChecked(),false);await page.keyboard.press('Escape');
   await button('发送').click();
   await response.getByText('302 Found',{exact:true}).waitFor();
   await response.getByText(filesUrl+'/report.zip',{exact:true}).waitFor();
   assert.equal(qaHits.length,1);assert.equal(fileHits.length,0);
   await page.screenshot({path:path.join(shots,'manual.png')});
 
-  await follow.check();
+  await button('请求设置').click();await follow.check();await page.keyboard.press('Escape');
   await button('保存请求').click();await dialog.getByLabel('请求名称').fill('QA 报表');await dialog.getByRole('button',{name:'保存',exact:true}).click();
   const saved=await page.evaluate(()=>window.reiPanel.http.list());
   assert.equal(saved.find(r=>r.name==='QA 报表').request.followRedirects,true);
@@ -88,7 +88,7 @@ with zipfile.ZipFile(sys.argv[1],"w") as archive:
 
   await button('导入请求').click();
   await dialog.getByLabel('导入内容').fill("curl -L '{{baseUrl}}/submit' -d 'kind=weekly' -H 'Authorization: Bearer {{token}}'");
-  await button('填入请求').click();assert.equal(await follow.isChecked(),true);
+  await button('填入请求').click();await button('请求设置').click();assert.equal(await follow.isChecked(),true);await page.keyboard.press('Escape');
   await button('发送').click();await trace.getByText('303',{exact:true}).waitFor();
   assert.deepEqual(await rows.locator('b').allTextContents(),['307','303','200']);
   assert.deepEqual(qaHits.slice(2).map(({url,method,body})=>[url,method,body]),[

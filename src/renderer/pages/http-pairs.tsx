@@ -19,7 +19,7 @@ export function pairsEditor(rows:PairRow[],update:(rows:PairRow[])=>void,label:s
     {rows.map(({pair:[key,value],enabled},i)=><div key={i} data-enabled={enabled}>
       {toggles && <input className="http-pair-check" type="checkbox" aria-label={'启用'+label+' '+(i+1)}
         checked={enabled} onChange={e=>update(rows.map((row,n)=>n===i?{...row,enabled:e.target.checked}:row))}/>}
-      <ParameterName definition={options.parameters?.find(p=>p.location==='query' && p.name===key)} value={value} change={next=>edit(i,[key,next])}>
+      <ParameterName definition={options.parameters?.find(p=>(p.location==='header'?p.name.toLowerCase()===key.toLowerCase():p.name===key))} value={value} change={next=>edit(i,[key,next])}>
         <input className="input" aria-label={label+'名称 '+(i+1)} placeholder="名称" value={key}
         onChange={e=>edit(i,[e.target.value,value])}/>
       </ParameterName>

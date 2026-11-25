@@ -70,7 +70,7 @@ try{
   assert.deepEqual([sent.method,sent.url,sent.headers['content-type'],sent.headers['x-trace'],sent.body],
     ['POST','/orders?tag=first&tag=second','application/json','order-73',edited]);
   await page.locator('main.http-page:visible').screenshot({path:path.join(shots,'sent.png')});
-  await button('新建请求').click();await page.getByLabel('请求超时秒数').fill('14');
+  await button('新建请求').click();await button('请求设置').click();await page.getByLabel('请求超时秒数').fill('14');await page.keyboard.press('Escape');
   await paste("curl '"+base+"/timeout-draft'");assert.equal(await tabs.count(),4);
   await tabs.nth(2).click();assert.equal(await url.inputValue(),'');assert.equal(await page.getByLabel('请求超时秒数').inputValue(),'14');
   assert.equal(requests.length,1);

@@ -95,7 +95,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     return http.historyDetail((await http.history({page:0})).items[0].id);
   });
   assert.ok(detail.body.includes('••••') && !detail.body.includes('fixture-client'));
-  await page.getByLabel('请求 URL').fill('{{baseUrl}}/redirect');await page.getByLabel('跟随重定向').check();
+  await page.getByLabel('请求 URL').fill('{{baseUrl}}/redirect');await button('请求设置').click();await page.getByLabel('跟随重定向').check();await page.keyboard.press('Escape');
   await send([call('QA','/redirect',null,'fixture-client-1'),call('本机','/landing')]);
   await kind().selectOption('bearer');await page.getByLabel('环境变量名').fill('missing');
   assert.ok(await button('发送').isDisabled());

@@ -42,6 +42,15 @@ function operation(id:string,method:HttpRequest['method'],path:string){return JS
 
 function legacyOperation(request:HttpRequest){return operation('',request.method,request.url.split(/[?#]/,1)[0]!);}
 
+// The document version can change without changing this operation.
+function sameReference(previous:HttpEntry['reference'],incoming:Candidate['reference']){
+  if(!previous || !incoming)return previous===incoming;
+  function comparable(ref:NonNullable<Candidate['reference']>){
+    const {info,...definition}=JSON.parse(ref.document);
+    return JSON.stringify([definition,ref.servers,ref.security]);
+  }
+  return comparable(previous)===comparable(incoming);
+}
 export function importRow(plan:ReimportPlan,documentId:string,item:Candidate,link?:string){
   const path=item.openApiPath!;
   const tracked=plan.existing.get(operation(documentId,item.request.method,path));
@@ -51,6 +60,7 @@ export function importRow(plan:ReimportPlan,documentId:string,item:Candidate,lin
     fingerprint:plan.fingerprints.get(item.id)!};
   const sameRequest=previous?.openApi?.fingerprint===source.fingerprint;
   const unchanged=sameRequest && JSON.stringify(previous?.parameters)===JSON.stringify(item.parameters)
+    && sameReference(previous?.reference,item.reference)
     && JSON.stringify(previous?.bodyDefinition)===JSON.stringify(item.bodyDefinition);
   const action:ImportAction=!previous?'新增':unchanged?'跳过':'更新';
   return {action,previous,source,candidates,sameRequest};

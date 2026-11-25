@@ -62,8 +62,8 @@ function LibraryMenu({id,label,title,children}:{id:string;label:string;title:str
 }
 function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':entry.request.method;}
 
-export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,variables,copy,deleted,running}:{
-  entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
+export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,folderChanged,moved,variables,copy,deleted,running}:{
+  libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(entry:SavedRequest)=>void;running:(id:string)=>boolean;
   variables:string[];folderChanged:(folder:HttpFolder)=>void;moved:(entry:SavedRequest)=>void;
 }){
@@ -129,8 +129,8 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   function requestRow(entry:SavedRequest){
     const path=paths.get(entry.folderId??'')??'根目录';
     return <li key={entry.id} className="http-library-row" data-selected={activeId===entry.id}>
-      <button className="http-item" aria-pressed={activeId===entry.id} onClick={()=>open(entry)}>
-        <span className="http-method">{methodLabel(entry)}</span>
+      <button className="http-item" aria-pressed={activeId===entry.id} title={entry.name} onClick={()=>open(entry)}>
+        <span className="http-method" data-method={methodLabel(entry)}>{methodLabel(entry)}</span>
         <span className="http-library-title">{entry.name}{needle && <small>{path}</small>}</span>
       </button>
       <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
@@ -171,7 +171,7 @@ export function HttpLibrary({entries,index,activeId,open,folderChanged,moved,var
   const unchanged=operation?.kind==='rename'?name.trim()===operation.folder.name:
     operation?.kind==='moveFolder'?destination===(operation.folder.parentId??''):
     operation?.kind==='move' && destination===(operation.entry.folderId??'');
-  return <aside className="http-library" aria-label="已保存请求">{picker}<header><h2>已保存请求</h2>
+  return <aside id={libraryId} hidden={hidden} className="http-library" aria-label="已保存请求">{picker}<header><h2>已保存请求</h2>
     <button className="btn btn-ghost btn-icon btn-sm" aria-label="新建文件夹" title="新建文件夹" onClick={()=>begin({kind:'create'})}><Icon name="plus" size={16}/></button></header>
     <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder="搜索名称或 URL" value={query} onChange={e=>setQuery(e.target.value)}/></label>
     {needle?<ul className="http-library-list">{matches.map(requestRow)}</ul>:tree(null)}

@@ -75,7 +75,7 @@ try{
   await app.close();app=undefined;await launch();await button('接口').click();await button('GET 查订单').click();await button('历史').click();
   const dialog=page.getByRole('dialog'),rows=dialog.locator('.http-history-row');await rows.nth(2).waitFor();assert.equal(await rows.count(),3);
   for(const [index,expected] of [...live].reverse().entries()){
-    await rows.nth(index).click();await phases(dialog).waitFor();assert.deepEqual(await values(dialog),expected.stages);
+    await rows.nth(index).click();await dialog.getByText('传输详情',{exact:true}).click();await phases(dialog).waitFor();assert.deepEqual(await values(dialog),expected.stages);
     assert.ok((await rows.nth(index).innerText()).includes(expected.elapsed+' ms'));
     if(!index)await shot(dialog,'history');
   }

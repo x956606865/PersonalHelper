@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import type {RequestExample} from '../../contracts/http-client';
+import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 
 interface Props {
@@ -13,7 +14,7 @@ export function ExampleControls({examples,current,disabled,choose,create}:Props)
     {examples.length>0 && <label>请求示例<select aria-label="请求示例" className="input" disabled={disabled} value={current?.id??''}
       onChange={e=>choose(examples.find(item=>item.id===e.target.value))}>
       <option value="">接口默认值</option>{examples.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    <button className="btn btn-ghost btn-sm" disabled={disabled} onClick={()=>show('name')}>保存为新示例</button>
+    <button className="btn btn-ghost btn-sm" title="保存为新示例" aria-label="保存为新示例" disabled={disabled} onClick={()=>show('name')}><Icon name="book" size={14}/><span>存为示例</span></button>
     {response && <button className="btn btn-ghost btn-sm" onClick={()=>show('response')}>查看示例响应</button>}
     {dialog==='name' && <ExampleNameDialog examples={examples} close={()=>show(undefined)} save={create}/>}
     {dialog==='response' && response && <Dialog closeLabel="关闭" title={'示例响应 · '+current!.name} onClose={()=>show(undefined)}>

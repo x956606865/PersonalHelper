@@ -121,7 +121,7 @@ paths:
   assert.deepEqual(await list(),beforeClose);assert.equal(calls.length,0);
   const library=page.getByRole('complementary',{name:'已保存请求'});
   await library.getByRole('searchbox').fill('查询订单详情');await library.locator('button.http-item').click();
-  assert.equal(await page.getByLabel('路径参数 orderId').inputValue(),'42');
+  assert.equal(await page.getByRole('textbox',{name:'路径参数 orderId',exact:true}).inputValue(),'42');
   await button('发送').click();await page.getByText('200 OK',{exact:true}).waitFor();
   assert.deepEqual(calls,[{url:'/orders/42?view=full',team:'qa',method:'GET'}]);assert.equal(documentReads,1);
   await shot('sent');

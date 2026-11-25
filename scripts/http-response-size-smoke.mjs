@@ -73,7 +73,7 @@ try{
   await app.close();app=undefined;await launch();await button('接口').click();
   for(const f of fixtures){
     await button((f.method??'GET')+' '+f.name).click();await button('历史').click();
-    const dialog=page.getByRole('dialog');await dialog.locator('.http-history-row').click();await checkDetails(dialog,f);
+    const dialog=page.getByRole('dialog');await dialog.locator('.http-history-row').click();await dialog.getByText('传输详情',{exact:true}).click();await checkDetails(dialog,f);
     if(f.url==='/gzip')await shot(dialog,'history');
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   }

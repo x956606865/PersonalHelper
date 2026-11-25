@@ -27,7 +27,7 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prev
   }
   return <>
     <section className="http-card http-ws"><header><h2>{name??'WebSocket'}</h2><div className="http-card-actions">
-      <span role="status">{phase?{connecting:'连接中',open:'已连接',closing:'正在断开',closed:'已断开'}[phase]:'未连接'}</span>
+      <span role="status" className="http-ws-phase" data-phase={phase}>{phase?{connecting:'连接中',open:'已连接',closing:'正在断开',closed:'已断开'}[phase]:'未连接'}</span>
       {name && <button className="btn btn-ghost btn-sm" disabled={!canSave} onClick={()=>save('saveAs')}>另存为</button>}
       <button className="btn btn-secondary btn-sm" disabled={!canSave} onClick={()=>save('save')}>保存请求</button></div></header>
       <div className="http-env-bar">{environmentControls}
@@ -45,7 +45,7 @@ export function WebSocketPanel({id,draft,name,libraryReady,handshake,target,prev
           onChange={e=>change({...draft,format:e.target.value==='json'?'json':'text'})}><option value="text">文本</option><option value="json">JSON</option></select></div>
       <textarea id={bodyId} aria-label="消息正文" className="input http-code" rows={5} spellCheck={false} value={draft.body}
         placeholder={draft.format==='json'?'输入 JSON 消息':'输入文本消息'} onChange={e=>change({...draft,body:e.target.value})}/>
-      <div className="http-ws-send">{invalidJson && <span role="status">JSON 格式有误</span>}
+      <div className="http-ws-send">{invalidJson && <span role="status" className="http-ws-phase" data-phase={phase}>JSON 格式有误</span>}
         <button className="btn btn-primary btn-sm" disabled={phase!=='open' || invalidJson || !draft.body}
           onClick={()=>run({id,kind:'send',body:draft.body})}>发送消息</button></div>
     </section>

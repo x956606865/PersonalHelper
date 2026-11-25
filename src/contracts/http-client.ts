@@ -70,14 +70,19 @@ export function insideFolder(candidate:string|null,ancestor:string,parents:Map<s
 }
 
 const openApiParameter=z.object({
-  location:z.enum(['path','query']),name:z.string(),required:z.boolean(),type:z.string().optional(),
-  description:z.string().optional(),choices:z.array(z.string()).optional(),
+  location:z.enum(['path','query','header','cookie','form']),name:z.string(),required:z.boolean(),type:z.string().optional(),
+  mime:z.string().optional(),description:z.string().optional(),choices:z.array(z.string()).optional(),
 });
 export type OpenApiParameter=z.infer<typeof openApiParameter>;
 
+const apiReference=z.object({
+  document:z.string(),servers:z.array(z.string()),security:z.array(z.object({label:z.string(),auth:httpAuth.optional()})),
+});
+export type ApiReference=z.infer<typeof apiReference>;
+
 const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120)});
 export const savedRequest=z.discriminatedUnion('kind',[
-  libraryEntry.extend({kind:z.literal('http').optional(),bodyDefinition:bodyDefinition.optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
+  libraryEntry.extend({kind:z.literal('http').optional(),reference:apiReference.optional(),bodyDefinition:bodyDefinition.optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
     documentId:z.string(),label:z.string(),destinationId:z.uuid().optional(),method:z.enum(httpMethods),path:z.string(),fingerprint:z.string(),
   }).optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional(),examples:z.array(requestExample).optional()}),
   libraryEntry.extend({kind:z.literal('websocket'),auth:httpAuth.optional(),request:socketDraft.refine(draft=>socketTemplateUrl(draft.url),'请填写有效的 WebSocket 地址。')}),
@@ -107,6 +112,7 @@ export interface HttpClient {
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
   loadImportDocument(url:string):Promise<{url:string;text:string}>;
   exportEnvironment(env:HttpEnvironment,credentialKeys:string[]):Promise<boolean>;
+  exportOpenApi(id:string):Promise<number>;
   exportFolder(id:string):Promise<{count:number;skipped:number}|null>;
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;

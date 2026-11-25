@@ -1,4 +1,5 @@
 import {postmanEnvironment} from '../contracts/http-postman-environment';
+import {exportOpenApi} from '../contracts/http-import/openapi-export';
 import {exportPostmanFolder} from '../contracts/http-postman-export';
 import {writeJsonFile} from './json-file';
 import {copyableCurl} from '../contracts/http-copy-curl';
@@ -18,10 +19,10 @@ import {ipcMain,dialog,clipboard,type BrowserWindow,type IpcMainInvokeEvent} fro
 import {defaultHttpProjectId} from '../contracts/http-project';
 import {taskIdSchema} from '../contracts/result';
 
-async function exportPostmanFile(window:BrowserWindow,name:string,kind:'环境'|'Collection',suffix:string,content:unknown){
+async function exportJsonFile(window:BrowserWindow,name:string,kind:'环境'|'Collection'|'OpenAPI',suffix:string,content:unknown){
   const filename=name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'')||kind;
-  const picked=await dialog.showSaveDialog(window,{title:kind==='Collection'?'导出 Postman Collection v2.1':'导出 Postman 环境',defaultPath:filename+suffix,
-    filters:[{name:'Postman '+kind,extensions:['json']}],properties:['showOverwriteConfirmation','createDirectory']});
+  const picked=await dialog.showSaveDialog(window,{title:kind==='OpenAPI'?'导出 OpenAPI 文档':kind==='Collection'?'导出 Postman Collection v2.1':'导出 Postman 环境',defaultPath:filename+suffix,
+    filters:[{name:kind==='OpenAPI'?'OpenAPI':'Postman '+kind,extensions:['json']}],properties:['showOverwriteConfirmation','createDirectory']});
   if(picked.canceled || !picked.filePath)return false;
   await writeJsonFile(picked.filePath,content);
   return true;
@@ -66,14 +67,19 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   handle('write-workspace',1,(s,_,edit)=>s.drafts.write(edit));
   handle('export-environment',2,(_,window,input,keys)=>{
     const env=httpEnvironment.parse(input);
-    return exportPostmanFile(window,env.name,'环境','.postman_environment.json',postmanEnvironment(env,new Set(variableKey.array().max(128).parse(keys))));
+    return exportJsonFile(window,env.name,'环境','.postman_environment.json',postmanEnvironment(env,new Set(variableKey.array().max(128).parse(keys))));
+  });
+  handle('export-openapi',1,async(s,window,input)=>{
+    const result=exportOpenApi(await listRequests(s.requests),taskIdSchema.parse(input));
+    const written=await exportJsonFile(window,result.name,'OpenAPI','.openapi.json',result.content);
+    return written?result.count:0;
   });
   handle('export-folder',1,async(s,window,input)=>{
     const id=s.folders.destination(input);
     if(!id)throw new Error('请选择要导出的文件夹。');
     const [entries,envs]=await Promise.all([listRequests(s.requests),listEnvironments(s.environments)]);
     const result=exportPostmanFolder(id,s.folders.list(),entries,envs);
-    const written=await exportPostmanFile(window,result.name,'Collection','.postman_collection.json',result.collection);
+    const written=await exportJsonFile(window,result.name,'Collection','.postman_collection.json',result.collection);
     return written?{count:result.count,skipped:result.skipped}:null;
   });
   handle('load-import-document',1,(_,__,url)=>loadImportDocument(url));

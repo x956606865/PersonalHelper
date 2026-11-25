@@ -14,6 +14,17 @@ export function BodyGenerator({definition,hasDraft,fill,close}:{
 
   function visit(node:BodyDefinition,path:string,label:string,depth:number,required:boolean,showRow=true):unknown {
     const included=required || enabled.has(path);
+    const variants=node.variants;
+    if(variants?.length && included){
+      const variant=choices[path+'#variant']??0;
+      rows.push(<label className="http-schema-variant" key={path+'#variant'}>{label} · 方案
+        <select className="input" value={variant} onChange={e=>setChoices({...choices,[path+'#variant']:Number(e.target.value)})}>
+          {variants.map((v,i)=><option key={i} value={i}>{v.name}</option>)}</select></label>);
+      // Keep optional inclusion on the original row. Each branch has its own field choices.
+      if(showRow && !required)rows.push(<label className="http-schema-row" key={path}><input type="checkbox" checked
+        onChange={()=>{const next=new Set(enabled);next.delete(path);setEnabled(next);}}/>{label}</label>);
+      return visit(variants[variant]!.schema,path+'/variant/'+variant,label,depth,true,showRow && variants[variant]!.schema.type!=='object');
+    }
     const options=node.choices;
     const choice=choices[path]??Math.max(0,options?.indexOf(node.initial??null)??0);
     if(showRow){

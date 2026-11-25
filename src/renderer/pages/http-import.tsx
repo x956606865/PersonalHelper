@@ -1,3 +1,4 @@
+import {bundleOpenApiFiles} from '../../contracts/http-import/openapi-bundle';
 import {importRow,mergeExamples,prepareReimport,type ReimportPlan,type SourceLocation} from '../../contracts/http-import/reimport';
 import {folderAuthChain} from '../../contracts/http-auth';
 import {useMemo,useRef,useState} from 'react';
@@ -41,13 +42,17 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
     }catch(e){fail(e instanceof Error?e.message:'读取接口文件失败。');}
     finally{setBusy(false);}
   }
-  async function load(input:File){
+  async function load(files:File[]){
+    if(!files.length)return;
     setBusy(true);fail('');
     try{
-      const text=await input.text(),path=client.importFilePath(input);
-      const origin:SourceLocation|undefined=path?{kind:'file',value:path,label:input.name}:undefined;
-      setLocation(origin);setSource(text);await inspect(text,origin);
-    }catch{fail('无法读取所选文件。');}finally{setBusy(false);}
+      const inputs=await Promise.all(files.map(async file=>({text:await file.text(),path:client.importFilePath(file)||file.name})));
+      const main=inputs.length===1?inputs[0]!:bundleOpenApiFiles(inputs);
+      const file=files[inputs.findIndex(input=>input.path===main.path)]!;
+      const path=client.importFilePath(file);
+      const origin:SourceLocation|undefined=path?{kind:'file',value:path,label:file.name}:undefined;
+      setLocation(origin);setSource(main.text);await inspect(main.text,origin);
+    }catch(e){fail(e instanceof Error?e.message:'无法读取所选文件。');}finally{setBusy(false);}
   }
   async function loadUrl(){
     setBusy(true);fail('');
@@ -89,15 +94,17 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
         const match=matches.get(item.id);
         if(match?.action==='跳过')continue;
         const previous=match?.previous;
+        const importedAuth=previous?.reference?.security.find(option=>option.auth)?.auth;
+        const keepAuth=previous && JSON.stringify(previous.auth)!==JSON.stringify(importedAuth);
         if(previous && match?.sameRequest){
-          const entry={...previous,bodyDefinition:item.bodyDefinition,parameters:item.parameters};
+          const entry={...previous,reference:item.reference,auth:keepAuth?previous.auth:item.auth,bodyDefinition:item.bodyDefinition,parameters:item.parameters};
           await client.save(entry);saved(entry);finished.add(item.id);continue;
         }
         const folderId=previous?previous.folderId:await ensurePath(item.groups);
         const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth;
         const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
-        const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,bodyDefinition:item.bodyDefinition,parameters:item.parameters,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
-          examples:match?mergeExamples(previous?.examples,item.examples):item.examples,auth:previous?.auth??auth,paused:item.paused};
+        const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,reference:item.reference,bodyDefinition:item.bodyDefinition,parameters:item.parameters,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
+          examples:match?mergeExamples(previous?.examples,item.examples):item.examples,auth:keepAuth?previous.auth:auth,paused:item.paused};
         await client.save(entry);saved(entry);finished.add(item.id);
       }
       done(finished.size);
@@ -121,18 +128,18 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
     {!preview?<div className="http-import-source">
       <div className="http-tabs http-import-modes">{[false,true].map(remote=><button key={String(remote)} disabled={busy} aria-pressed={urlMode===remote} onClick={()=>{setUrlMode(remote);fail('');}}>{remote?'文档 URL':'文件或文本'}</button>)}</div>
       {urlMode?<label className="http-label">文档地址<input className="input" type="url" value={url} disabled={busy} placeholder="https://example.com/openapi.json" onChange={e=>setUrl(e.target.value)}/></label>:<>
-      <button className="btn btn-secondary" disabled={busy} onClick={()=>file.current?.click()}><Icon name="folder" size={14}/>选择文件</button>
-      <input ref={file} hidden aria-label="接口文件" type="file" onChange={e=>{const item=e.target.files?.[0];e.target.value='';if(item)void load(item);}}/>
+      <button className="btn btn-secondary" title="可同时选择 OpenAPI 主文档和引用文件" disabled={busy} onClick={()=>file.current?.click()}><Icon name="folder" size={14}/>选择文件</button>
+      <input ref={file} hidden aria-label="接口文件" type="file" multiple onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value='';void load(files);}}/>
       <label className="http-label">或粘贴内容<textarea aria-label="导入内容" className="input http-code" spellCheck={false}
         placeholder="OpenAPI / Swagger、Postman、Apifox、Insomnia、HAR、YApi、.http 或 cURL" disabled={busy} value={source} onChange={e=>{setLocation(undefined);setSource(e.target.value);fail('');}}/></label></>}
     </div>:<div className="http-import-preview">
       <div className="http-import-summary"><strong>{preview.format}</strong><span>{preview.items.length} 条可导入请求{preview.emptyFolders.length>0 && ' · '+preview.emptyFolders.length+' 个空文件夹'}</span></div>
-      {plan && <label className="http-label">来源文档<select className="input" value={sourceId} disabled={busy || written.size>0}
+      <div className="http-import-destination">{plan && <label className="http-label">来源文档<select className="input" value={sourceId} disabled={busy || written.size>0}
         onChange={e=>chooseDocument(preview,plan,e.target.value)}>
         {!plan.documents.has(plan.documentId) && <option value={plan.documentId}>新文档 · {plan.label}</option>}
         {[...plan.documents].map(([id,doc])=><option key={id} value={id}>{doc.label}{[...plan.documents.values()].filter(other=>other.label===doc.label).length>1?' · '+id.slice(0,8):''}</option>)}
       </select></label>}
-      <fieldset disabled={busy}><FolderSelect paths={paths} value={destination} onChange={target} label="导入到文件夹"/></fieldset>
+      <fieldset disabled={busy}><FolderSelect paths={paths} value={destination} onChange={target} label="导入到文件夹"/></fieldset></div>
       {preview.warnings.size>0 && <details><summary>{preview.warnings.size} 项导入提示</summary><ul>{[...preview.warnings].map(w=><li key={w}>{w}</li>)}</ul></details>}
       {preview.items.length>0 && <label className="http-import-all"><input type="checkbox" disabled={busy || !eligible.length || written.size===eligible.length} checked={selection.size>0 && selection.size+written.size===eligible.length}
         ref={input=>{if(input)input.indeterminate=selection.size>0 && selection.size+written.size<eligible.length;}}
@@ -141,7 +148,7 @@ export function HttpImportDialog({folders,paths,folderCreated,saved,open,close,d
         {items[0]!.groups.length>0 && <h3>{items[0]!.groups.join(' / ')}</h3>}
         {items.map(item=><div key={item.id}><label><input type="checkbox" aria-label={item.name} disabled={busy || written.has(item.id) || matches.get(item.id)?.action==='跳过'} checked={selection.has(item.id) || written.has(item.id)}
           onChange={e=>{const next=new Set(selection);if(e.target.checked)next.add(item.id);else next.delete(item.id);select(next);}}/>
-          <b className="http-method">{item.request.method}</b><span>{item.name}{!!item.examples?.length && <small> · {item.examples.length} 个示例</small>}<code>{item.openApiPath??item.request.url.split(/[?#]/,1)[0]}</code></span>
+          <b className="http-method" data-method={item.request.method}>{item.request.method}</b><span>{item.name}{!!item.examples?.length && <small> · {item.examples.length} 个示例</small>}<code>{item.openApiPath??item.request.url.split(/[?#]/,1)[0]}</code></span>
           {plan && <small className="http-import-action">{selection.has(item.id) || written.has(item.id)?matches.get(item.id)?.action:'跳过'}</small>}</label>
           {!!matches.get(item.id)?.candidates.length && <select className="input http-import-link" aria-label={'关联已有请求 · '+item.name}
             disabled={busy || written.has(item.id)} value={links.get(item.id)??''}

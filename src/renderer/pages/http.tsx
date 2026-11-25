@@ -1,10 +1,14 @@
+import {readBodyDefinition} from '../../contracts/http-body-definition';
+import {resolver} from '../../contracts/http-import/openapi-operation';
+import {obj} from '../../contracts/http-import/common';
+import {OperationDocs} from './http-operation-docs';
 import {ParameterName} from './http-parameter-definition';
 import {VariableField,VariableOptions} from './http-variable-field';
 import {archiveValues,credentialVariableNames,credentialVariables} from '../../contracts/http-archive-values';
 import {ExampleControls,ExampleNameDialog} from './http-examples';
 import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
 import type {RequestExample} from '../../contracts/http-client';
-import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent} from 'react';
+import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent,type KeyboardEvent} from 'react';
 import {importCurl} from '../../contracts/http-curl';
 import {isCurl} from '../../contracts/http-import';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
@@ -70,6 +74,16 @@ function isBlankRequest(tab:RequestTab){
     && !draft.pausedForm?.length && !paused.headers.length && !paused.query.length;
 }
 const errorText=(e:unknown)=>String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,'');
+function keepDialogFocus(event:KeyboardEvent<HTMLElement>){
+  if(event.key!=='Tab' || !(event.target instanceof HTMLElement))return;
+  const modal=event.target.closest('[role=dialog]');
+  if(!modal)return;
+  const controls=Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[href],[tabindex="0"]'))
+    .filter(el=>el.tabIndex>=0 && el.checkVisibility());
+  const first=controls[0],last=controls.at(-1);
+  if(event.shiftKey && event.target===first){event.preventDefault();last?.focus();}
+  else if(!event.shiftKey && event.target===last){event.preventDefault();first?.focus();}
+}
 function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>void;item:RequestTab;select:(name:RequestTab['responseTab'])=>void;saveField?:(field:ResponseField)=>void}){
   const {responseTab,result,transfer,error}=item;
   const [detail,setDetail]=useState<'timing'|'size'|null>(null);
@@ -81,7 +95,7 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
   const views:RequestTab['responseTab'][]=['正文'];
   if(response)views.push('响应头');
   if(sent)views.push('实际请求');
-  return <section className="http-card http-response" aria-label="响应"><header><h2>响应</h2>
+  return <section className="http-card http-response" aria-label="响应" data-phase={transfer?.phase}><header><h2>响应</h2>
         {result && <div className="http-summary">{sent && sent.environmentId!==(item.envId || null) && <span>{sent.environmentName}</span>}{response && <strong data-ok={response.status>=200 && response.status<300}>{response.status} {response.statusText}</strong>}
           <button className="http-timing-toggle" aria-expanded={detail==='timing'} aria-label={'耗时明细，'+result.elapsed+' ms'} onClick={()=>setDetail(detail==='timing'?null:'timing')}>
             {result.elapsed} ms<Icon name={detail==='timing'?'chevronUp':'chevronDown'} size={12}/></button>
@@ -103,7 +117,7 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
             <Icon name="download" size={16}/><strong>已保存 {response.download.name}</strong><span>{response.download.bytes.toLocaleString()} 字节</span>
           </div>:mediaType==='text/html' && response.body && !response.truncated?<HtmlResponseBody body={response.body}/>:xml && response.body && !response.truncated?<XmlResponseBody body={response.body}/>:<HttpResponseBody body={response.body} truncated={response.truncated} saveField={saveField}/>):
             <table className="http-header-table" aria-label="响应头"><tbody>{response.headers.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}</tbody></table>}</>:
-          <p className="http-muted" role="status">{transfer?{sending:'正在发送请求…',receiving:'正在接收响应…',canceling:'正在取消…'}[transfer.phase]:'发送请求后在这里查看响应。'}</p>}
+          <p className="http-muted http-response-empty" role="status"><Icon name={transfer?'loader':'inbox'} size={16}/>{transfer?{sending:'正在发送请求…',receiving:'正在接收响应…',canceling:'正在取消…'}[transfer.phase]:'发送请求后在这里查看响应。'}</p>}
       </section>;
 }
 
@@ -143,6 +157,18 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function rememberEntry(entry:SavedRequest){
     setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
   }
+  const layoutRef=useRef<HTMLDivElement>(null);
+  const [compact,setCompact]=useState(false);
+  const [libraryOverride,setLibraryOverride]=useState<boolean>();
+  useLayoutEffect(()=>{
+    const layout=layoutRef.current;
+    if(!layout)return;
+    const resize=()=>{if(layout.clientWidth)setCompact(layout.clientWidth<900);};
+    resize();
+    const observer=new ResizeObserver(resize);
+    observer.observe(layout);return ()=>observer.disconnect();
+  },[]);
+  const libraryOpen=libraryOverride??!compact;
   const [tabs,setTabs]=useState<RequestTab[]>(()=>initial?.tabs.map(tab=>({...tab,responseTab:'正文'}))??[createTab(1,localStorage.getItem(environmentKey)??'')]);
   const nextNumber=useRef(1+Math.max(...tabs.map(tab=>tab.number)));
   const [activeId,setActiveId]=useState(initial?.layout.activeId??tabs[0]!.id);
@@ -251,7 +277,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     updateHeaders(rows);
   }
   const [loadError,setLoadError]=useState('');
-  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
+  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'|'openapi'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [saving,setSaving]=useState(false);
   const busy=saving || !!transfer;
   useEffect(()=>client.onReceiving(({sendId,events})=>setTabs(items=>items.map(item=>{
@@ -437,7 +463,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           savedPaused.query=selectedHttp.paused?.query??[];
           if(currentExample.source)savedPaused.headers=selectedHttp.paused?.headers??[];
         }
-        entry={...metadata,bodyDefinition:selectedHttp?.bodyDefinition,parameters:selectedHttp?.parameters,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,reference:selectedHttp?.reference,bodyDefinition:selectedHttp?.bodyDefinition,parameters:selectedHttp?.parameters,openApi:modal==='saveAs'?undefined:selectedHttp?.openApi,auth:currentExample?.source?selectedHttp?.auth:active.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
       await client.save(entry);
       rememberEntry(entry);
@@ -554,17 +580,35 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const incompleteRequest=timeoutInvalid || refills.length>0 || !libraryReady || (!!envId && !environment) || !folderReady || !validAuth || !resolved.target || !!resolved.missing.length || !!resolved.pathError || !!resolved.authError || incompleteForm || (!!binary && !binary.file);
   const sendDisabled=saving || incompleteRequest;
   const jsonBody=contentType==='application/json' || contentType.endsWith('+json');
+  const jsonDefinition=useMemo(()=>{
+    if(!jsonBody || !selectedHttp)return undefined;
+    const source=selectedHttp.reference?.document;
+    if(!source || contentType===selectedHttp.request.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1])return selectedHttp.bodyDefinition;
+    try{
+      const doc=JSON.parse(source),resolve=resolver(doc);
+      const path=obj(Object.values(obj(doc.paths))[0]);
+      const operation=obj(path[selectedHttp.request.method.toLowerCase()]);
+      const media=obj(obj(resolve(operation.requestBody).content)[contentType]);
+      return media.schema?readBodyDefinition(media.schema,resolve):undefined;
+    }catch{return undefined;}
+  },[jsonBody,selectedHttp,contentType]);
+  const formParameters=selectedHttp?.parameters?.filter(p=>p.location==='form' && p.mime===contentType);
   const bodySelector=<label className="http-body-type">正文格式<select className="input" value={contentType} onChange={e=>changeType(e.target.value)}>
       {Object.entries(bodyTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       {!(contentType in bodyTypes) && <option value={contentType}>{contentType==='raw-multipart'?'原始 multipart 正文':contentType}</option>}
     </select></label>;
   // Keep request state and its IPC subscription live; suspend inactive UI shortcuts and dialogs.
-  return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" onInput={e=>rememberFocus(e.target)} onSelect={e=>rememberFocus(e.target)} onFocusCapture={e=>{lastFocus.current=e.target;rememberFocus(e.target);}}><div className="page-inner">
-    <header className="page-head"><h1 className="page-title">接口管理</h1>
+  return <Activity mode={visible?'visible':'hidden'}><main className="page http-page" data-compact={compact} onKeyDown={keepDialogFocus} onInput={e=>rememberFocus(e.target)} onSelect={e=>rememberFocus(e.target)} onFocusCapture={e=>{lastFocus.current=e.target;rememberFocus(e.target);}}><div className="page-inner">
+    <header className="page-head"><div className="http-page-heading"><h1 className="page-title">接口管理</h1>
+      <button className="btn btn-ghost btn-sm http-library-switch" aria-expanded={libraryOpen} aria-controls={panelId+'-library'}
+        onClick={()=>setLibraryOverride(!libraryOpen)}><Icon name="folder" size={14}/>请求库</button></div>
       <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div className="http-layout"><HttpLibrary entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>entry.kind==='websocket'?openSocket(entry.request,entry.id,entry.auth):open(entry.request,entry.id,entry.paused,entry.auth)}
+    <div ref={layoutRef} className="http-layout" data-library={libraryOpen}><HttpLibrary libraryId={panelId+'-library'} hidden={!libraryOpen} entries={entries} index={folderIndex} activeId={id} variables={variableNames} open={entry=>{
+        if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
+        if(compact)setLibraryOverride(false);
+      }}
       folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
@@ -578,7 +622,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
                 if(next<0)return;
                 e.preventDefault();const target=tabs[next]!.id;setActiveId(target);document.getElementById(tabPrefix+target)?.focus();
               }}>
-              {item.transfer?<Icon name="loader" size={12} label="请求中"/>:!item.ws && <span className="http-method">{item.draft.method}</span>}
+              {item.transfer?<Icon name="loader" size={12} label="请求中"/>:!item.ws && <span className="http-method" data-method={item.draft.method}>{item.draft.method}</span>}
               <span className="http-tab-title">{title}</span>
             </button>
             <button className="http-close-tab" aria-label={'关闭 '+title} disabled={!!item.transfer || socketBusy}
@@ -594,25 +638,25 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
       <section key={id} className="http-card"><header><h2>{selected?.name??'新请求'}</h2>
-        <div className="http-card-actions"><button className="btn btn-ghost btn-sm" onClick={()=>setShowHistory(true)}>历史</button>
-        <button className="btn btn-ghost btn-sm" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/>复制为 cURL</button>
-        {selected && <button className="btn btn-ghost btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} onClick={()=>dialog('saveAs')}>另存为</button>}
+        <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
+        <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>
+        {selected && <button className="btn btn-ghost btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
         <button className="btn btn-secondary btn-sm" disabled={busy || timeoutInvalid || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
         <div className="http-controls">
-          <div className="http-env-bar">
-            {environmentControls}
-            <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
-            {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
-          </div>
-          <div className="http-address"><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
+          <div className="http-address" data-method={draft.method}><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
           }}>{httpMethods.map(method=><option key={method}>{method}</option>)}</select>
           <VariableField value={draft.url} change={url=>setDraft({...draft,url})}>{props=><input {...props} ref={addressInput} onPaste={pasteAddress} disabled={busy} aria-label="请求 URL" inputMode="url" spellCheck={false} className="input" placeholder="输入 URL 或粘贴 cURL 命令" />}</VariableField>
           {transfer?<button className="btn btn-secondary" disabled={transfer.phase==='canceling'} onClick={()=>void cancel()}><Icon name="square" size={14}/>{transfer.phase==='canceling'?'正在取消…':active.events?'停止':'取消请求'}</button>:
           <div className="http-send-actions"><button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
-            <button className="btn btn-secondary" disabled={sendDisabled} onClick={()=>void send(true)}><Icon name="download" size={14}/>发送并下载</button></div>}</div>
+            <button className="btn btn-secondary" disabled={sendDisabled} aria-label="发送并下载" title="发送并下载" onClick={()=>void send(true)}><Icon name="download" size={16}/></button></div>}</div>
+          <div className="http-env-bar">
+            {environmentControls}
+            <button className="btn btn-ghost btn-sm" onClick={()=>setShowCookies(true)}>Cookie</button>
           {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
             choose={chooseExample} create={createExample}/>}
+            {resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
+          </div>
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
             <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=>{
               const change=(next:string)=>setDraft({...draft,pathParams:[...new Map(resolved.pathFields).set(key,next)]});
@@ -633,7 +677,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           {draft.url && !resolved.missing.length && !resolved.target && <p role="status" className="http-missing">请填写有效的 HTTP 或 HTTPS 地址。</p>}
           <fieldset disabled={busy}><div className="http-tabs http-request-options">{(['查询参数','请求头','请求体','鉴权'] as const).map(name=><button key={name} aria-pressed={tab===name}
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
-            <div className="http-transport-options">
+            <button type="button" className="http-config-trigger" aria-label="请求设置" title="请求设置" popoverTarget={panelId+'-settings'}><Icon name="settings" size={14}/>设置</button>
+            <div id={panelId+'-settings'} popover="auto" className="http-transport-options http-config-panel" role="group" aria-label="请求设置">
               <label className="http-timeout-option" title="留空使用默认值：普通请求 60 秒，下载不限时">超时
                 <input className="input" aria-label="请求超时秒数" inputMode="numeric" placeholder="默认" maxLength={7}
                   aria-invalid={timeoutInvalid} value={draft.timeoutSeconds??''} onChange={e=>{
@@ -643,7 +688,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               <label className="http-redirect-option"><input type="checkbox" checked={!!draft.followRedirects}
               onChange={e=>setDraft({...draft,followRedirects:e.target.checked})}/>跟随重定向</label></div></div>
           {timeoutInvalid && <p className="http-missing" role="alert">超时需填写 1 至 {maxTimeoutSeconds} 之间的整数秒数。</p>}
-          {tab==='请求体' && (jsonBody?<JsonRequestBody key={JSON.stringify([id,active.exampleId])} definition={selectedHttp?.bodyDefinition} value={draft.body} change={body=>setDraft({...draft,body})}>{bodySelector}</JsonRequestBody>:<>{bodySelector}
+          <div key={tab} className="http-option-content">{tab==='请求体' && (jsonBody?<JsonRequestBody key={JSON.stringify([id,active.exampleId])} definition={jsonDefinition} value={draft.body} change={body=>setDraft({...draft,body})}>{bodySelector}</JsonRequestBody>:<>{bodySelector}
           {binary?<div className="http-binary-editor">
             <div className="http-file-field"><label className="btn btn-secondary btn-sm">{binary.file?'更换文件':'选择文件'}
               <input type="file" aria-label="选择请求体文件" onChange={e=>{
@@ -652,13 +697,17 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               {binary.file && <small>{binary.file.size.toLocaleString()} 字节</small>}</div>
             <label className="http-binary-type">Content-Type<input className="input" value={typeHeader} spellCheck={false}
               placeholder={binary.file?.type || 'application/octet-stream'} onChange={e=>setBinaryType(e.target.value)}/></label>
-          </div>:draft.multipart?<MultipartEditor parts={draft.multipart} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)],draft.pausedForm),updateForm,'表单字段',true):
+          </div>:draft.multipart?<MultipartEditor parts={draft.multipart} parameters={formParameters} update={multipart=>setDraft({...draft,multipart})}/>:contentType==='application/x-www-form-urlencoded'?pairsEditor(pairRows([...new URLSearchParams(draft.body)],draft.pausedForm),updateForm,'表单字段',true,{parameters:formParameters}):
             <VariableField value={draft.body} change={body=>setDraft({...draft,body})}>{props=><textarea {...props} className="input http-code" aria-label="请求体" placeholder="输入 JSON 或文本" spellCheck={false} />}</VariableField>}</>)}
-          {tab==='鉴权' && <>{authFields}
+          {tab==='鉴权' && <>{(selectedHttp?.reference?.security.length??0)>1 && <label className="http-label">文档鉴权方案
+            <select className="input" value={selectedHttp!.reference!.security.find(o=>o.auth && JSON.stringify(o.auth)===JSON.stringify(active.auth))?.label??''}
+              onChange={e=>update({auth:selectedHttp!.reference!.security.find(o=>o.label===e.target.value)?.auth})}>
+              <option value="" disabled>自定义</option>{selectedHttp!.reference!.security.map(o=><option key={o.label} disabled={!o.auth}>{o.label}</option>)}
+            </select></label>}{authFields}
             {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
-          {tab==='请求头' && <InheritedHeaders preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
-          {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true,{parameters:selectedHttp?.parameters}):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
-          </fieldset>
+          {tab==='请求头' && <InheritedHeaders parameters={selectedHttp?.parameters?.filter(p=>p.location==='header')} preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
+          {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true,{parameters:selectedHttp?.parameters?.filter(p=>p.location==='query')}):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
+          </div></fieldset>
         </div>
       </section>}</VariableOptions.Provider>
       {tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>
@@ -675,6 +724,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       rememberEnvironment(env);
       selectEnvironment(env.id);setEnvDialog(undefined);
     }}/>}
+    {modal==='openapi' && selectedHttp?.reference && <OperationDocs entry={selectedHttp} busy={busy} close={()=>setModal(undefined)}
+      server={(base,path)=>{const {query,fragment}=queryParts(draft.url);setDraft({...draft,url:base.replace(/\/$/,'')+path+(query?'?'+query:'')+fragment});setModal(undefined);}}/>}
     {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}
       save={saveResponseExample} close={()=>setModal(undefined)}/>}
     {modal==='import' && <HttpImportDialog folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}

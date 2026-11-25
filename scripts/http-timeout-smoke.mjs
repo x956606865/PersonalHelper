@@ -40,7 +40,7 @@ try{
   const base='http://127.0.0.1:'+server.address().port;
   await launch();
   await page.getByLabel('请求 URL').fill(base+'/slow');
-  assert.equal(await seconds().inputValue(),'');await seconds().fill('0');assert.ok(await button('发送').isDisabled());
+  await button('请求设置').click();assert.equal(await seconds().inputValue(),'');await seconds().fill('0');assert.ok(await button('发送').isDisabled());
   await seconds().fill('1');await button('保存请求').click();
   await dialog().getByLabel('请求名称').fill('报表查询');await dialog().getByRole('button',{name:'保存',exact:true}).click();
   await dialog().waitFor({state:'hidden'});assert.equal(hits.length,0);
@@ -48,7 +48,7 @@ try{
   await closed(0);assert.equal(hits.length,1);assert.ok(hits[0].ms<3000);
   await page.locator('#http-request-panel').screenshot({path:path.join(shots,'timeout.png')});
 
-  await seconds().fill('5');await app.close();app=undefined;await launch();
+  await button('请求设置').click();await seconds().fill('5');await app.close();app=undefined;await launch();
   assert.equal(await seconds().inputValue(),'5');
   assert.equal(await page.evaluate(async()=>(await window.reiPanel.http.list()).find(r=>r.name==='报表查询').request.timeoutSeconds),1);
   assert.equal(hits.length,1);

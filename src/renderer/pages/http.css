@@ -25,7 +25,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-response pre {margin:14px 0 0;padding:12px;max-height:400px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:7px;background:var(--muted)}
 .http-response .notice {margin-top:12px}
 .http-label {display:grid;gap:6px}
-@media(max-width:850px){.http-layout {grid-template-columns:minmax(0,1fr)}.http-item{width:auto;display:inline-flex}}
+
 .http-env-bar,.http-env-bar label,.http-target {display:flex;align-items:center;gap:8px}
 .http-env-bar {flex-wrap:wrap;margin-bottom:10px;font-size:13px}
 .http-env-bar select {max-width:185px}
@@ -126,10 +126,10 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-download-result {gap:10px;flex-wrap:wrap;padding:8px 0;font-size:13px}
 .http-download-result strong {overflow-wrap:anywhere}
 .http-download-result span {color:var(--muted-foreground);font-variant-numeric:tabular-nums}
-@media(max-width:650px){.http-address {grid-template-columns:88px minmax(0,1fr)}.http-send-actions {grid-column:1/-1;justify-content:flex-end}}
+
 
 .http-request-options {flex-wrap:wrap;align-items:center;row-gap:5px}
-.http-transport-options {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-left:auto;padding:3px 0}
+
 .http-timeout-option {display:flex;align-items:center;gap:5px;font-size:13px}
 .http-timeout-option .input {width:8ch;height:26px;padding:0 6px;text-align:center;font-variant-numeric:tabular-nums}
 .http-redirect-option {display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
@@ -354,3 +354,137 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-schema-row span {margin-inline-start:auto;color:var(--muted-foreground);font-size:11px}
 .http-schema-row select.input {width:auto;max-width:100%}
 @media(max-width:640px){.http-schema-grid{grid-template-columns:1fr}}
+.http-operation-docs {display:grid;gap:10px;min-width:0}
+.http-doc-route,.http-doc-server {display:flex;align-items:center;gap:12px}
+.http-doc-route b {font:600 12px var(--font-mono);color:var(--muted-foreground)}
+.http-doc-route code,.http-doc-server code {overflow-wrap:anywhere;font:13px var(--font-mono)}
+.http-doc-server {justify-content:space-between;padding:6px 0}
+.http-doc-server button {flex:none}
+.http-doc-scroll {overflow:auto;max-height:54vh;padding:0 6px 2px 0}
+.http-doc-scroll h3 {font-size:13px;margin:12px 0 6px}
+.http-doc-scroll p {white-space:pre-wrap;margin:8px 0}
+.http-doc-code {margin:8px 0;padding:12px 14px;max-height:40vh;overflow:auto;background:var(--muted);border-radius:8px;font:12px/1.6 var(--font-mono)}
+
+/* Keep the library, draft and response readable at the width left by the app sidebar. */
+.page.http-page {padding:clamp(18px,2.4vw,32px);--http-surface:color-mix(in srgb,var(--muted) 40%,var(--card))}
+.http-page>.page-inner {max-width:1440px;gap:18px}
+.http-page .page-head,.http-page-heading {display:flex;align-items:center;gap:14px}
+.http-page .page-title {font-size:23px}
+.http-library-switch {color:var(--muted-foreground)}
+.http-layout {grid-template-columns:clamp(198px,19%,256px) minmax(0,1fr);gap:16px}
+.http-layout[data-library=false],.http-page[data-compact=true] .http-layout {grid-template-columns:minmax(0,1fr)}
+.http-library[hidden] {display:none}
+.http-library {background:var(--http-surface);padding:14px;position:sticky;top:0;max-height:calc(100vh - 120px);overflow:auto;scrollbar-width:thin}
+.http-library-search {background:var(--card);padding:8px 10px}
+.http-project-picker select {background-color:var(--card)}
+.http-library-row .http-item {align-items:center;min-height:34px;padding-inline:6px}
+.http-library-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.http-library-row[data-selected=true] {background:color-mix(in srgb,var(--primary) 9%,var(--card));box-shadow:inset 2px 0 var(--primary)}
+.http-method {color:var(--muted-foreground);letter-spacing:.015em}
+.http-method[data-method=GET],.http-address[data-method=GET]>select {color:light-dark(#176850,#83d8bb)}
+.http-method[data-method=POST],.http-address[data-method=POST]>select {color:light-dark(#815517,#edbf75)}
+.http-method:is([data-method=PUT],[data-method=PATCH]),.http-address:is([data-method=PUT],[data-method=PATCH])>select {color:light-dark(#425e91,#a7c4fc)}
+.http-method[data-method=DELETE],.http-address[data-method=DELETE]>select {color:var(--destructive)}
+.http-library .http-method {min-width:3ch}
+.http-work,.http-tab-panel {gap:12px}
+.http-tabbar {border-bottom:0;background:var(--http-surface);padding:4px;border:1px solid var(--border);border-radius:10px}
+.http-request-tabs {gap:3px}
+.http-request-tab {border:1px solid transparent;border-radius:6px;padding:1px 3px}
+.http-request-tab[data-active=true] {background:var(--card);border-color:var(--border);box-shadow:0 1px 2px #0001}
+.http-request-tab [role=tab] {min-height:30px;padding-inline:8px}
+.http-close-tab {opacity:.55}
+.http-request-tab:hover .http-close-tab,.http-request-tab:focus-within .http-close-tab {opacity:1}
+.http-card {padding:clamp(14px,1.6vw,22px);border-radius:12px}
+.http-card>header {align-items:center;flex-wrap:wrap;row-gap:8px}
+.http-card>header h2 {font-size:16px;letter-spacing:-.015em}
+.http-card-actions {flex-wrap:wrap;gap:3px}
+.http-card-actions .btn-ghost {color:var(--muted-foreground)}
+.http-controls {margin-top:14px}
+.http-address,.http-ws-address {padding:4px;align-items:center;border:1px solid var(--input);border-radius:10px;background:var(--card)}
+.http-address {grid-template-columns:94px minmax(0,1fr) auto;gap:5px}
+.http-address:focus-within,.http-ws-address:focus-within {border-color:var(--ring)}
+.http-address>select.input,.http-address .http-variable-field>.input,.http-ws-address .http-variable-field>.input {border:0;border-radius:6px;box-shadow:none}
+.http-address>select.input {font:600 12px var(--font-mono);background-color:var(--http-surface)}
+.http-address .http-variable-field>.input,.http-ws-address .http-variable-field>.input {font:13px var(--font-mono)}
+.http-address :is(input,select):focus-visible,.http-ws-address input:focus-visible {outline:2px solid var(--ring);outline-offset:-2px}
+.http-send-actions {gap:1px;border-radius:7px;overflow:hidden}
+.http-send-actions>.btn {border-radius:0}
+.http-send-actions>.btn:last-child {background:var(--accent);color:var(--accent-foreground);width:32px;padding-inline:0}
+.http-controls>.http-env-bar {margin:10px 0 14px;gap:10px}
+.http-env-bar .http-examples {margin:0}
+.http-env-bar .http-target {font-size:12px}
+.http-env-bar label {min-width:0}
+.http-env-bar select {max-width:min(180px,100%)}
+.http-request-options {margin:12px 0;padding:0 0 1px;gap:clamp(8px,1.6vw,22px)}
+.http-tabs>.http-config-trigger {display:inline-flex;align-items:center;gap:5px;margin-inline-start:auto;padding-inline:5px}
+.http-config-panel {position:fixed;inset:auto;position-area:bottom span-left;position-try-fallbacks:flip-block,flip-inline;justify-self:end;margin:4px 0;
+  padding:14px 16px;border:1px solid var(--border);border-radius:9px;box-shadow:var(--shadow-soft);background:var(--popover);color:var(--foreground)}
+.http-config-panel:popover-open {display:grid;gap:12px}
+.http-option-content {min-width:0}
+.http-card fieldset.http-path-fields {background:var(--http-surface);border-radius:8px;padding:8px 12px 12px;margin:10px 0}
+.http-path-fields legend {padding:0 5px}
+.http-pair-actions,.http-form-actions {padding-top:3px;flex-wrap:wrap}
+.http-page .http-summary {gap:6px}
+.http-response>header {padding-bottom:5px}
+.http-response .http-summary strong[data-ok=false] {background:color-mix(in srgb,var(--destructive) 9%,var(--card));color:var(--destructive)}
+.http-response-empty {display:flex;align-items:center;gap:10px;background:var(--http-surface);border-radius:8px;padding:14px;margin:10px 0 0}
+.http-ws-phase {display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.http-ws-phase::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.http-ws-phase[data-phase=open] {color:light-dark(#176850,#83d8bb)}
+.http-stream-scroll table thead {background:var(--http-surface)}
+.http-page .dialog.wide {max-width:min(740px,100%)}
+.http-page .dialog {scrollbar-gutter:stable;overscroll-behavior:contain}
+.http-import-list,.http-history-list,.http-stream-scroll,.http-doc-scroll {scrollbar-gutter:stable;overscroll-behavior:contain}
+.http-page .http-import-list label,.http-page .http-history-row {padding-block:11px}
+.http-page .http-config-panel:focus-visible,.http-page :is(button,summary):focus-visible {outline:2px solid var(--ring);outline-offset:1px}
+.http-page[data-compact=true] .http-library {position:static;max-height:min(40vh,360px)}
+.http-page[data-compact=true] .http-card {padding:14px}
+.http-page[data-compact=true] .http-env-bar {gap:6px}
+.http-page[data-compact=true] .http-target {max-width:100%;flex-wrap:wrap}
+.http-page[data-compact=true] .http-address {grid-template-columns:78px minmax(0,1fr) auto}
+.http-page[data-compact=true] .http-history-row {column-gap:6px}
+@media(max-width:680px){
+  .page.http-page {padding:14px}
+  .http-page .page-head {gap:8px}
+  .http-schema-grid {grid-template-columns:1fr}
+  .http-env-row {grid-template-columns:22px minmax(0,1fr) minmax(0,1fr) 28px 24px;gap:4px}
+  .http-env-bar .http-examples {flex-wrap:wrap}
+  .http-page .dialog-backdrop {padding:12px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .http-request-tab,.http-library-row,.http-tabs>button,.http-address {transition:background-color 130ms ease,color 130ms ease,border-color 130ms ease}
+  .http-option-content,.http-doc-scroll>section,.http-config-panel:popover-open,.http-folder-menu:popover-open,.http-parameter-definition:popover-open {animation:http-reveal 140ms ease-out}
+  .http-response[data-phase] .http-response-empty svg {animation:spin .9s linear infinite}
+  @keyframes http-reveal {from{opacity:.4;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+}
+.http-schema-variant {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;font-size:13px}
+.http-schema-variant select {max-width:60%}
+.http-env-bar .http-examples:has(select) .btn[aria-label="保存为新示例"] span {display:none}
+.http-env-bar .http-examples:has(select) .btn[aria-label="保存为新示例"] {padding-inline:7px}
+.http-doc-scroll {display:grid;gap:12px;align-content:start;padding:2px 8px 2px 0}
+.http-doc-scroll .http-label {grid-template-columns:auto minmax(90px,140px);align-items:center;justify-content:start;gap:12px}
+.http-operation-docs .http-tabs,.http-page .http-doc-scroll :is(p,h3) {margin:0}
+.http-doc-scroll section,.http-doc-schema {display:grid;gap:10px}
+.http-doc-schema>.btn {justify-self:start}
+.http-doc-schema .http-header-table {font-family:inherit;background:var(--http-surface);border:1px solid var(--border)}
+.http-doc-schema .http-header-table th:first-child {width:38%}
+.http-doc-schema .http-header-table thead {background:var(--muted)}
+.http-doc-schema .http-header-table :is(th,td) {padding:10px 12px}
+.http-doc-schema th small {margin-inline-start:7px;font-size:11px;color:var(--muted-foreground)}
+.http-doc-scroll details>summary,.http-history-transfer>summary {width:fit-content;cursor:pointer;color:var(--muted-foreground);font-size:13px;padding-block:4px}
+.http-history-transfer {margin-top:14px;padding-top:8px;border-top:1px solid var(--border)}
+.http-page .http-import-preview {gap:10px}
+.http-page .http-import-preview>.http-label {margin:0}
+.http-auth-fields,.http-page .http-option-content>.http-label {margin-block:8px}
+.http-page .http-auth-fields .input {width:100%}
+.http-request-options .http-config-trigger {border-radius:5px}
+.http-config-trigger:focus-visible {outline:2px solid var(--primary)}
+@media(prefers-reduced-motion:no-preference){
+  .http-page .http-library:not([hidden]),.http-ws,.http-card.http-response>header .http-summary,.http-history-body {animation:http-reveal 150ms ease-out}
+}
+.http-import-destination {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px}
+.http-import-destination :is(.input,.http-label) {width:100%;min-width:0}
+.http-import-list {border:1px solid var(--border);border-radius:8px}
+.http-import-list h3 {border-radius:0;padding:9px 12px}
+.http-import-list section>div+div {border-top:1px solid var(--border)}
+.http-import-list label:hover {background:var(--http-surface)}
