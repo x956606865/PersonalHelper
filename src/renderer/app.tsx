@@ -71,7 +71,8 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
   const route: Route = requested.page === 'settings' || enabled.includes(requested.page) ? requested : { page: enabled[0]! };
   if (route !== requested) setRoute(route);
   const [accessProfile,setAccessProfile]=useState<string>();
-  useEffect(()=>api.database?.onAccessChanged(isNew=>{if(isNew)setAccessProfile(old=>old??'');}),[]);
+  const [accessTarget,setAccessTarget]=useState<{id:string}>();
+  useEffect(()=>api.database?.onAccessChanged(id=>{if(id){setAccessTarget({id});setAccessProfile(old=>old??'');}}),[]);
   const [zone, setZone] = useState(currentZone);
   const [terminalOpened, setTerminalOpened] = useState(false);
   const httpVisible = route.page === 'http';
@@ -127,7 +128,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'settings' && <SettingsPage initialSection={route.section} nav={nav} theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
         zone={zone} />}
     </div>
-    {accessProfile!==undefined && <DatabaseAccessDialog initial={accessProfile} close={()=>setAccessProfile(undefined)}/>}
+    {accessProfile!==undefined && <DatabaseAccessDialog initial={accessProfile} target={accessTarget} close={()=>{setAccessProfile(undefined);setAccessTarget(undefined);}}/>}
     {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}
   </ToastHost>;
 }

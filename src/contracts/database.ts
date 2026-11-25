@@ -89,6 +89,6 @@ export type DbReply = AccessReply
   | {kind:'ok'};
 export interface DatabaseClient {
   request(request:DbRequest):Promise<DbReply>;
-  onAccessChanged(handler:(newRequest:boolean)=>void):()=>void;
+  onAccessChanged(handler:(requestId?:string)=>void):()=>void;
   onDisconnect(handler:(session:string)=>void):()=>void;
 }

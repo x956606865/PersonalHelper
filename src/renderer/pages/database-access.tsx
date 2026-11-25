@@ -11,7 +11,7 @@ function GrantCard({grant,busy,act,history}:{grant:AccessGrant;busy:boolean;act:
   const roleState=grant.roleState==='removed'?'已清理':grant.roleState==='cleanupPending'?'待清理':'生效中';
   const [selected,setSelected]=useState(()=>grant.requested.map(tableKey));
   const [minutes,setMinutes]=useState<15|60>(15);
-  return <article className="db-access-card">
+  return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
     {grant.status==='pending'?<>
@@ -36,7 +36,7 @@ function GrantCard({grant,busy,act,history}:{grant:AccessGrant;busy:boolean;act:
 const valueText=(value:unknown)=>value===null?'NULL':JSON.stringify(value);
 function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
   const disabled=busy||u.status!=='pending';
-  return <article className="db-access-card db-update-card">
+  return <article id={'db-approval-'+u.id} tabIndex={-1} className="db-access-card db-update-card">
     <header><strong>审批单行更新</strong><span className="db-access-status">{u.status==='pending'?'待确认':'提交中'}</span></header>
     <div>{grant.purpose}</div><small>{grant.connection} · {grant.destination} · {grant.database}</small>
     <div><code>{u.table.schema}.{u.table.name}</code> · {u.key.map(k=>k.column+' = '+valueText(k.value)).join('，')}</div>
@@ -48,7 +48,7 @@ function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:
       <button className="btn btn-primary btn-sm" disabled={disabled} onClick={()=>act({action:'approveUpdate',id:u.id,revision:u.revision})}>批准此次更新</button></div>
   </article>;
 }
-export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>void}){
+export function DatabaseAccessDialog({initial,target,close}:{initial:string;target?:{id:string};close:()=>void}){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
@@ -57,6 +57,12 @@ export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>v
   const [policyKey,setPolicyKey]=useState('');
   const policy=state?.policies.find(p=>tableKey(p.table)===policyKey)??state?.policies[0];
   const resultView=useRef<HTMLDivElement>(null);
+  const revealed=useRef<typeof target>(undefined);
+  useLayoutEffect(()=>{
+    if(!target || target===revealed.current || history)return;
+    const card=document.getElementById('db-approval-'+target.id);
+    if(card){card.focus({preventScroll:true});card.scrollIntoView({block:'nearest'});revealed.current=target;}
+  },[target,state,history]);
   useLayoutEffect(()=>{if(result)resultView.current?.scrollIntoView({block:'nearest'});},[result]);
   useEffect(()=>{
     let live=true;

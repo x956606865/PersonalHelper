@@ -231,7 +231,7 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
       ipcRenderer.on('ai:sample-text', handler);
       return () => ipcRenderer.removeListener('ai:sample-text', handler);
     },
-  }, ...(terminal && { terminal, database:{onAccessChanged:handler=>onChanged('database:access-changed',flag=>handler(flag===true)),request:request=>ipcRenderer.invoke('database:request',request),onDisconnect:handler=>onChanged('database:disconnect',session=>handler(session as string))} }),
+  }, ...(terminal && { terminal, database:{onAccessChanged:handler=>onChanged('database:access-changed',id=>handler(typeof id==='string'?id:undefined)),request:request=>ipcRenderer.invoke('database:request',request),onDisconnect:handler=>onChanged('database:disconnect',session=>handler(session as string))} }),
   http:createHttpClient(defaultHttpProjectId),httpForProject:createHttpClient,
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),

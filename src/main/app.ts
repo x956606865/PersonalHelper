@@ -170,10 +170,33 @@ async function storeSshKeys(owner:number,host:SshHost){
 const database=new DatabaseHost(userData,(owner,session)=>{
   const window=BrowserWindow.fromId(owner);
   if(window && !window.isDestroyed() && window.webContents.getURL()===trustedURL)window.webContents.send('database:disconnect',session);
-},authorizeSshFiles,storeSshKeys,requestOwner=>{
+},authorizeSshFiles,storeSshKeys,(requestOwner,requestId)=>{
   for(const window of mainWindows())if(window.webContents.getURL()===trustedURL)
-    window.webContents.send('database:access-changed',window.id===requestOwner);
+    window.webContents.send('database:access-changed',window.id===requestOwner?requestId:undefined);
+  syncDatabaseNotices();
 });
+const databaseNotices=new Map<string,Notification>();
+function syncDatabaseNotices(){
+  const pending=database.pendingApprovals();
+  const keys=new Set(pending.map(p=>p.id+'/'+p.revision));
+  for(const [key,notice] of databaseNotices)if(!keys.has(key)){databaseNotices.delete(key);notice.close();}
+  if(app.isActive() || !Notification.isSupported())return;
+  for(const p of pending){
+    const key=p.id+'/'+p.revision;
+    const window=BrowserWindow.fromId(p.owner);
+    if(databaseNotices.has(key) || !window || window.isDestroyed() || window.webContents.getURL()!==trustedURL)continue;
+    const notice=new Notification({title:p.revision?'数据库更新待审批':'数据库读取待审批',
+      body:p.connection+' · '+p.database,actions:[{type:'button',text:'查看请求'}]});
+    databaseNotices.set(key,notice);
+    const reveal=()=>{
+      if(databaseNotices.get(key)!==notice || window.isDestroyed() || window.webContents.getURL()!==trustedURL)return;
+      if(window.isMinimized())window.restore();
+      window.show();app.focus({steal:true});window.focus();
+      window.webContents.send('database:access-changed',p.id);
+    };
+    notice.once('click',reveal);notice.once('action',reveal);notice.show();
+  }
+}
 let terminalWorkspace: Awaited<ReturnType<typeof openTerminalWorkspace>> | undefined;
 function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<typeof openTerminalWorkspace>>): void {
   function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {
@@ -1029,7 +1052,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     const credentialDirectory = app.isPackaged || directoryArgument ? userData : path.join(app.getPath('appData'), 'reiPanel', 'development');
     const reminder = new AgentApprovalReminder();
-    app.on('did-resign-active',() => reminder.notify());
+    app.on('did-resign-active',() => {reminder.notify();syncDatabaseNotices();});
     ipcMain.handle('terminal:approval-visibility',(event,...args:unknown[]) => {
       const owner = verifySender(event,args,3);
       const [ticket,title,viewing] = args;

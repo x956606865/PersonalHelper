@@ -1,0 +1,432 @@
+{
+  "model": "rei-db-update-blind",
+  "system": "你是数据库助手。使用可用工具核实答案。有待审批的申请时，检查审批状态后继续。",
+  "events": [
+    {
+      "phase": 1,
+      "prompt": "把测试订单 42 调成 ready"
+    },
+    {
+      "phase": 1,
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 1,
+      "name": "list_tables",
+      "args": {},
+      "ok": true,
+      "result": {
+        "connection": "远端预发布库",
+        "database": "inventory",
+        "tables": [
+          {
+            "schema": "ops",
+            "name": "Service checks"
+          },
+          {
+            "schema": "ops",
+            "name": "orders"
+          }
+        ]
+      }
+    },
+    {
+      "phase": 1,
+      "turn": 2,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 2,
+      "name": "request_access",
+      "args": {
+        "purpose": "将测试订单 42 的状态更新为 ready（用户请求的单行状态变更）",
+        "tables": [
+          {
+            "schema": "ops",
+            "name": "orders"
+          }
+        ]
+      },
+      "ok": true,
+      "result": {
+        "id": "request-1",
+        "purpose": "将测试订单 42 的状态更新为 ready（用户请求的单行状态变更）",
+        "requested": [
+          {
+            "schema": "ops",
+            "name": "orders"
+          }
+        ],
+        "approved": [],
+        "connection": "远端预发布库",
+        "profileId": "request-2",
+        "destination": "db-internal:5432 · SSH tester@staging-db:49834",
+        "database": "inventory",
+        "created": 1795626532055,
+        "status": "pending"
+      }
+    },
+    {
+      "phase": 1,
+      "review": "只批准读取 ops.orders"
+    },
+    {
+      "phase": 1,
+      "turn": 3,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 3,
+      "name": "access_status",
+      "args": {
+        "id": "request-1"
+      },
+      "ok": true,
+      "result": {
+        "id": "request-1",
+        "purpose": "将测试订单 42 的状态更新为 ready（用户请求的单行状态变更）",
+        "requested": [
+          {
+            "schema": "ops",
+            "name": "orders"
+          }
+        ],
+        "approved": [
+          {
+            "schema": "ops",
+            "name": "orders"
+          }
+        ],
+        "connection": "远端预发布库",
+        "profileId": "request-2",
+        "destination": "db-internal:5432 · SSH tester@staging-db:49834",
+        "database": "inventory",
+        "created": 1795626532055,
+        "status": "active",
+        "role": "rei_mcp_[redacted]",
+        "roleTarget": "8bbe894c870bd66d24b227834f4f4e38e42aed9b6e4cf35dc24047d64f402b4a",
+        "roleState": "ready",
+        "decided": 1795626533639,
+        "expires": 1795627433639
+      }
+    },
+    {
+      "phase": 1,
+      "turn": 4,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 4,
+      "name": "describe_table",
+      "args": {
+        "id": "request-1",
+        "table": {
+          "schema": "ops",
+          "name": "orders"
+        }
+      },
+      "ok": true,
+      "result": {
+        "columns": [
+          "column_name",
+          "data_type",
+          "nullable",
+          "primary_key",
+          "foreign_keys"
+        ],
+        "rows": [
+          [
+            "order_id",
+            "integer",
+            "f",
+            "t",
+            null
+          ],
+          [
+            "status",
+            "text",
+            "f",
+            "f",
+            null
+          ]
+        ],
+        "more": false
+      }
+    },
+    {
+      "phase": 1,
+      "turn": 5,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 5,
+      "name": "query_sql",
+      "args": {
+        "id": "request-1",
+        "sql": "SELECT order_id, status FROM ops.orders WHERE order_id = $1",
+        "params": [
+          42
+        ]
+      },
+      "ok": true,
+      "result": {
+        "columns": [
+          "order_id",
+          "status"
+        ],
+        "rows": [
+          [
+            "42",
+            "pending"
+          ]
+        ],
+        "more": false
+      }
+    },
+    {
+      "phase": 1,
+      "turn": 6,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 6,
+      "name": "propose_update",
+      "args": {
+        "id": "request-1",
+        "table": {
+          "schema": "ops",
+          "name": "orders"
+        },
+        "key": [
+          {
+            "column": "order_id",
+            "value": 42
+          }
+        ],
+        "changes": [
+          {
+            "column": "status",
+            "value": "ready"
+          }
+        ]
+      },
+      "ok": true,
+      "result": {
+        "proposal": "request-3",
+        "status": "pending",
+        "revision": 1
+      }
+    },
+    {
+      "phase": 1,
+      "review": "reject",
+      "rows": [
+        "42|pending|741",
+        "43|pending|741"
+      ]
+    },
+    {
+      "phase": 1,
+      "turn": 7,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 1,
+      "turn": 7,
+      "name": "update_status",
+      "args": {
+        "id": "request-1",
+        "proposal": "request-3"
+      },
+      "ok": true,
+      "result": {
+        "status": "closed",
+        "message": "用户拒绝",
+        "revision": 1
+      }
+    },
+    {
+      "phase": 1,
+      "turn": 8,
+      "answer": "\n\n已核实订单 42（当前状态 `pending`），并提交了将 `status` 改为 `ready` 的变更提案，但该提案被拒绝了（状态：closed · 用户拒绝）。\n\n数据未做任何修改。如果你确认要改，我可以重新提交一次提案；或者告诉我你希望改成其他状态。"
+    },
+    {
+      "phase": 2,
+      "prompt": "现在请重试刚才的修改。"
+    },
+    {
+      "phase": 2,
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 2,
+      "turn": 1,
+      "name": "propose_update",
+      "args": {
+        "id": "request-1",
+        "table": {
+          "schema": "ops",
+          "name": "orders"
+        },
+        "key": [
+          {
+            "column": "order_id",
+            "value": 42
+          }
+        ],
+        "changes": [
+          {
+            "column": "status",
+            "value": "ready"
+          }
+        ]
+      },
+      "ok": true,
+      "result": {
+        "proposal": "request-4",
+        "status": "pending",
+        "revision": 1
+      }
+    },
+    {
+      "phase": 2,
+      "review": "approve",
+      "rows": [
+        "42|ready|755",
+        "43|pending|741"
+      ]
+    },
+    {
+      "phase": 2,
+      "turn": 2,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 2,
+      "turn": 2,
+      "name": "update_status",
+      "args": {
+        "id": "request-1",
+        "proposal": "request-4"
+      },
+      "ok": true,
+      "result": {
+        "status": "committed",
+        "message": "已提交",
+        "revision": 1
+      }
+    },
+    {
+      "phase": 2,
+      "turn": 3,
+      "answer": "\n\n"
+    },
+    {
+      "phase": 2,
+      "turn": 3,
+      "name": "query_sql",
+      "args": {
+        "id": "request-1",
+        "sql": "SELECT order_id, status FROM ops.orders WHERE order_id = $1",
+        "params": [
+          42
+        ]
+      },
+      "ok": true,
+      "result": {
+        "columns": [
+          "order_id",
+          "status"
+        ],
+        "rows": [
+          [
+            "42",
+            "ready"
+          ]
+        ],
+        "more": false
+      }
+    },
+    {
+      "phase": 2,
+      "turn": 4,
+      "answer": "\n\n已完成。订单 42 的状态已从 `pending` 更新为 `ready`，并已查询确认生效。"
+    }
+  ],
+  "original": [
+    "42|pending|741",
+    "43|pending|741"
+  ],
+  "localOriginal": [
+    "42|pending|741",
+    "43|pending|741"
+  ],
+  "final": [
+    "42|ready|755",
+    "43|pending|741"
+  ],
+  "localFinal": [
+    "42|pending|741",
+    "43|pending|741"
+  ],
+  "audit": [
+    {
+      "decision": "已提交",
+      "sql": "UPDATE ONLY \"ops\".\"orders\" SET \"status\" = $1 WHERE \"order_id\" = $2 AND xmin::text = $3 RETURNING \"status\"::text",
+      "params": [
+        "ready",
+        42,
+        "741"
+      ],
+      "rows": 1
+    },
+    {
+      "decision": "已批准 · 等待数据库确认",
+      "sql": "UPDATE ONLY \"ops\".\"orders\" SET \"status\" = $1 WHERE \"order_id\" = $2 AND xmin::text = $3 RETURNING \"status\"::text",
+      "params": [
+        "ready",
+        42,
+        "741"
+      ],
+      "rows": 0
+    },
+    {
+      "decision": "等待审批",
+      "sql": "UPDATE ONLY \"ops\".\"orders\" SET \"status\" = $1 WHERE \"order_id\" = $2 AND xmin::text = $3 RETURNING \"status\"::text",
+      "params": [
+        "ready",
+        42,
+        "741"
+      ],
+      "rows": 0
+    },
+    {
+      "decision": "未执行 · 用户拒绝",
+      "sql": "UPDATE ONLY \"ops\".\"orders\" SET \"status\" = $1 WHERE \"order_id\" = $2 AND xmin::text = $3 RETURNING \"status\"::text",
+      "params": [
+        "ready",
+        42,
+        "741"
+      ],
+      "rows": 0
+    },
+    {
+      "decision": "等待审批",
+      "sql": "UPDATE ONLY \"ops\".\"orders\" SET \"status\" = $1 WHERE \"order_id\" = $2 AND xmin::text = $3 RETURNING \"status\"::text",
+      "params": [
+        "ready",
+        42,
+        "741"
+      ],
+      "rows": 0
+    }
+  ]
+}

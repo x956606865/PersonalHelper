@@ -46,7 +46,7 @@ export class DatabaseHost {
   private access:DatabaseAccess;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void,
     private authorizeSshFiles:(owner:number,host:SshHost)=>Promise<void>,
-    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number)=>void) {
+    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number,requestId?:string)=>void) {
     this.access=new DatabaseAccess(join(root,'database-agent-access.sqlite'),async(owner,id,session)=>{
       const profile=await this.load(id);if(!profile)throw new Error('连接已删除。');
       await this.open(owner,session,async()=>({profile,password:await this.password(profile)}));
@@ -59,6 +59,7 @@ export class DatabaseHost {
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
   }
+  pendingApprovals(){return this.access.pendingApprovals();}
   private async password(profile:Stored){
     return profile.secret?(await safeStorage.decryptStringAsync(Buffer.from(profile.secret,'base64'))).result:'';
   }

@@ -29,8 +29,17 @@ export class DatabaseAccess {
   private current?:Endpoint;
   private store:AccessStore;
   private stopping?:Promise<void>;
-  constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number)=>void){
+  constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void){
     this.store=new AccessStore(file);
+  }
+  pendingApprovals(){
+    const ep=this.current;
+    if(!ep?.target)return [];
+    const target={owner:ep.owner,connection:ep.target.connection,database:ep.target.database};
+    const grants=[...ep.leases.values()].filter(l=>l.grant.status==='pending' && !l.provision)
+      .map(l=>({...target,id:l.grant.id,revision:0}));
+    const updates=[...ep.updates.values()].filter(u=>u.status==='pending').map(u=>({...target,id:u.id,revision:u.revision}));
+    return [...grants,...updates];
   }
   release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
   shutdown(){return this.stop();}
@@ -93,7 +102,7 @@ export class DatabaseAccess {
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
           const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
-          ep.leases.set(grant.id,lease);this.changed(ep.owner);return grant;
+          ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
         },
         status:id=>lookup(id).grant,
         propose:(id,table,key,changes)=>this.propose(ep,lookup(id),table,key,changes),
@@ -139,7 +148,7 @@ export class DatabaseAccess {
       });
       this.allowUpdate(ep,lease,table);
       Object.assign(u,row);u.params.push(row.version);
-      ep.updates.set(u.id,u);this.logUpdate(u,'等待审批','blocked');this.changed(ep.owner);
+      ep.updates.set(u.id,u);this.logUpdate(u,'等待审批','blocked');this.changed(ep.owner,u.id);
       return {proposal:u.id,status:u.status,revision:u.revision};
     }catch(e){this.closeUpdate(u,e instanceof Error?e.message:String(e));throw e;}
   }
@@ -166,7 +175,7 @@ export class DatabaseAccess {
             await c.query('ROLLBACK');this.allowUpdate(ep,lease,u.table);
             this.logUpdate(u,'未执行 · 原值已变化','blocked');
             Object.assign(u,row,{status:'pending',revision:u.revision+1,message:'原值已变化，请核对后重新批准。'});
-            u.params=[...u.changes,...u.key].map(f=>f.value).concat(row.version);return;
+            u.params=[...u.changes,...u.key].map(f=>f.value).concat(row.version);this.changed(ep.owner,u.id);return;
           }
           const data=await c.query({text:u.sql,values:u.params,rowMode:'array'});
           if(data.rowCount!==1)throw new Error('目标记录已改变，更新未提交。');
