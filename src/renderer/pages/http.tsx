@@ -669,7 +669,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} entriesChanged={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=tabTitle(item);

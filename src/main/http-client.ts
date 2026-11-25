@@ -42,10 +42,10 @@ export function deleteHttpEntry(directory:string,id:unknown){
   return rm(join(directory,z.uuid().parse(id)+'.json'),{force:true});
 }
 
-export async function moveRequest(directory:string,id:unknown,folderId:string|undefined){
+export async function updateRequestMetadata(directory:string,id:unknown,change:{folderId:string|undefined}|{name:string}){
   const filename=join(directory,z.uuid().parse(id)+'.json');
-  const entry=savedRequest.parse(JSON.parse(await readFile(filename,'utf8')));
-  entry.folderId=folderId;
+  const stored=JSON.parse(await readFile(filename,'utf8'));
+  const entry=savedRequest.parse({...stored,...change});
   await writeJsonFile(filename,entry);
   return entry;
 }

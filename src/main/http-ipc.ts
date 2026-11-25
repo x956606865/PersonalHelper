@@ -6,13 +6,13 @@ import {exportPostmanFolder} from '../contracts/http-postman-export';
 import {writeJsonFile} from './json-file';
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
-import {insideFolder,libraryDeletion,cookieKey,editableCookie,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
+import {insideFolder,libraryDeletion,requestName,cookieKey,editableCookie,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment,variableKey} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,deleteHttpEntry,moveRequest,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {httpUploads,listRequests,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
 import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import path from 'node:path';
@@ -143,7 +143,8 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     }
   });
   handle('delete-request',1,(s,_,id)=>deleteHttpEntry(s.requests,id));
-  handle('move-request',2,(s,_,id,folder)=>moveRequest(s.requests,id,s.folders.destination(folder)));
+  handle('rename-request',2,(s,_,id,name)=>updateRequestMetadata(s.requests,id,{name:requestName.parse(name)}));
+  handle('move-request',2,(s,_,id,folder)=>updateRequestMetadata(s.requests,id,{folderId:s.folders.destination(folder)}));
   handle('save',1,(s,_,input)=>{
     const entry=savedRequest.parse(input);
     s.folders.destination(entry.folderId);

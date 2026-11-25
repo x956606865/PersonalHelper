@@ -87,7 +87,8 @@ const apiReference=z.object({
 });
 export type ApiReference=z.infer<typeof apiReference>;
 
-const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:z.string().trim().min(1).max(120)});
+export const requestName=z.string().trim().min(1).max(120);
+const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:requestName});
 export const savedRequest=z.discriminatedUnion('kind',[
   libraryEntry.extend({kind:z.literal('http').optional(),reference:apiReference.optional(),bodyDefinition:bodyDefinition.optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
     documentId:z.string(),label:z.string(),destinationId:z.uuid().optional(),method:z.enum(httpMethods),path:z.string(),fingerprint:z.string(),
@@ -147,6 +148,7 @@ export interface HttpClient {
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;
   deleteLibraryItems(target:LibraryDeletion):Promise<{removed:string[];error?:string}>;
   deleteRequest(id:string):Promise<void>;
+  renameRequest(id:string,name:string):Promise<SavedRequest>;
   moveRequest(id:string,folderId:string|null):Promise<SavedRequest>;
   list():Promise<SavedRequest[]>;
   save(entry:SavedRequest):Promise<void>;
