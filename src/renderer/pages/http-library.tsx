@@ -1,10 +1,11 @@
+import type {ExampleAction} from './http-examples';
 import {BaseUrlField} from './http-base-url-field';
 import {inheritedBaseUrl,variableKey} from '../../contracts/http-environment';
 import {useLibraryDrag} from './http-library-drag';
 import {InheritedQueryEditor} from './http-inherited-query';
 import {inheritedQuery,queryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
 import {useMemo,useRef,useState,type ReactNode} from 'react';
-import {folderHeaderList,insideFolder,type ProjectPolicy,type HttpFolder,type SavedRequest} from '../../contracts/http-client';
+import {folderHeaderList,insideFolder,type ProjectPolicy,type HttpFolder,type SavedRequest,type RequestExample} from '../../contracts/http-client';
 import {httpAuth,folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
 import {InheritedHeaders} from './http-inherited-headers';
 import {folderHeaders} from '../../contracts/http-folder-headers';
@@ -83,9 +84,10 @@ function LibraryMenu({id,label,title,children,project=false,disabled=false}:{pro
 }
 function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':entry.request.method;}
 
-export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,foldersChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
+export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,open,exampleAction,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,foldersChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
   manageEnvironments:()=>void;libraryReady:boolean;projectPolicy:ProjectPolicy;projectPolicyChanged:(value:ProjectPolicy)=>void;projectQuery:QueryDefault[];projectQueryChanged:(rows:QueryDefault[])=>void;
-  libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
+  libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;exampleId?:string;open:(entry:SavedRequest,example?:RequestExample)=>void;
+  exampleAction:(entry:SavedRequest,action:ExampleAction,example?:RequestExample)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(requestIds:string[],folderIds:string[])=>void;running:(id:string)=>boolean;
   variables:string[];baseVariables:string[];foldersChanged:(folders:HttpFolder[])=>void;entriesChanged:(entries:SavedRequest[])=>void;
 }){
@@ -240,7 +242,11 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }
+  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
   function requestRow(entry:SavedRequest){
+    const examples=entry.kind==='websocket'?undefined:entry.examples;
+    const expanded=expansion[entry.id]??(activeId===entry.id);
+    const selectedParent=activeId===entry.id && !exampleId;
     const path=paths.get(entry.folderId??'')??'根目录';
     const content=<><span className="http-method" data-method={methodLabel(entry)}>{methodLabel(entry)}</span>
       <span className="http-library-title">{entry.name}{needle && <small>{path}</small>}</span></>;
@@ -248,15 +254,34 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
       <label className="http-item" title={entry.name}><input type="checkbox" aria-label={'选择 '+entry.name+'（'+path+'）'}
         checked={selection.has(entry.id)} onChange={()=>toggle(entry.id)}/>{content}</label>
     </li>;
-    return <li key={entry.id} className="http-library-row" {...drag.dropTarget(entry)} data-selected={activeId===entry.id}>
-      <button className="http-item" {...drag.draggable(entry)} aria-pressed={activeId===entry.id} title={entry.name} onClick={()=>open(entry)}>{content}</button>
+    const row=<>
+      {!!examples?.length && <button type="button" className="http-example-toggle" aria-label={(expanded?'收起':'展开')+'示例 · '+entry.name}
+        aria-expanded={expanded} onClick={()=>setExpansion(old=>({...old,[entry.id]:!expanded}))}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>}
+      <button className="http-item" {...drag.draggable(entry)} aria-pressed={selectedParent} title={entry.name} onClick={()=>open(entry)}>
+        {content}{!!examples?.length && <small aria-hidden="true" className="http-example-count">({examples.length})</small>}</button>
       <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
+        {entry.kind!=='websocket' && <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'create')}><Icon name="book" size={14}/>保存为新示例</button>}
+        {!!examples?.length && <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'manage')}><Icon name="listChecks" size={14}/>管理示例</button>}
         <button role="menuitem" onClick={()=>begin({kind:'renameRequest',entry})}><Icon name="pencil" size={14}/>重命名</button>
         <button role="menuitem" onClick={()=>copy(entry)}><Icon name="copy" size={14}/>复制</button>
         <button role="menuitem" onClick={()=>begin({kind:'move',entries:[entry]},entry.folderId)}><Icon name="folderInput" size={14}/>移动到…</button>
         <button role="menuitem" disabled={running(entry.id)} title={running(entry.id)?(entry.kind==='websocket'?'请先断开连接':'请先取消正在发送的请求'):undefined}
           onClick={()=>beginDelete({entries:[entry],folderIds:[],single:true})}><Icon name="trash" size={14}/>删除</button>
-      </LibraryMenu>
+      </LibraryMenu></>;
+    const rowProps={'data-current-request':activeId===entry.id || undefined,className:'http-library-row',...drag.dropTarget(entry),'data-selected':selectedParent};
+    if(!examples?.length)return <li key={entry.id} {...rowProps}>{row}</li>;
+    return <li key={entry.id}><div {...rowProps}>{row}</div>
+      {expanded && <ul className="http-library-list http-example-list" aria-label={entry.name+'的示例'}>
+        {examples.map(example=><li key={example.id} className="http-library-row" data-selected={activeId===entry.id && exampleId===example.id}>
+          <button className="http-item" title={example.name} aria-pressed={activeId===entry.id && exampleId===example.id}
+            disabled={running(entry.id)} onClick={()=>open(entry,example)}><Icon name="book" size={14}/><span className="http-library-title">{example.name}</span></button>
+          <LibraryMenu id={projectId+'-example-'+entry.id+'-'+example.id} label={'示例操作 '+example.name} title="示例操作">
+            {example.response && <button role="menuitem" onClick={()=>exampleAction(entry,'response',example)}>查看示例响应</button>}
+            <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'rename',example)}>重命名示例</button>
+            <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'delete',example)}>删除示例</button>
+          </LibraryMenu>
+        </li>)}
+      </ul>}
     </li>;
   }
   function tree(parent:string|null):ReactNode{

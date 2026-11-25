@@ -1,3 +1,4 @@
+import {selectExample,viewExampleResponse} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -77,7 +78,7 @@ with sqlite3.connect(sys.argv[1]) as db:
   await button('POST 查订单').click();assert.equal(await page.getByLabel('请求体',{exact:true}).inputValue(),draft);
   await button('历史').click();await dialog().locator('.http-history-row').click();
   await dialog().getByText('历史 '+before.find(e=>e.name==='查订单').id,{exact:true}).waitFor();await button('关闭').click();
-  await page.getByLabel('请求示例').selectOption({label:'归档'});await button('查看示例响应').click();await dialog().getByText('archived-detail',{exact:true}).waitFor();
+  await selectExample(page,'归档');await viewExampleResponse(page);await dialog().getByText('archived-detail',{exact:true}).waitFor();
   await button('关闭').click();
   // Make the second selected fixture unavailable for one move, then retry only that item.
   const pair=expected.filter(e=>e.folderId===target.id);

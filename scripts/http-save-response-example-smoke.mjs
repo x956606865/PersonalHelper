@@ -1,3 +1,4 @@
+import {selectExample,selectedExample,viewExampleResponse} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -60,10 +61,10 @@ try{
   await response().getByRole('button',{name:'保存为示例'}).click();await field('示例名称').fill('数量无效');
   await button('保存示例').click();await dialog().waitFor({state:'hidden'});
   assert.equal(await field('请求体').inputValue(),body(1));assert.equal(await field('请求 URL').inputValue(),editedUrl);
-  assert.equal(await field('请求示例').locator('option:checked').textContent(),'接口默认值');
+  assert.equal(await selectedExample(page),'接口默认值');
   await app.close();app=undefined;await launch();await button('接口').click();
   assert.equal(await field('请求体').inputValue(),body(1));assert.equal(await field('请求 URL').inputValue(),editedUrl);
-  assert.equal(await field('请求示例').locator('option:checked').textContent(),'接口默认值');
+  assert.equal(await selectedExample(page),'接口默认值');
   const [entry]=await page.evaluate(()=>window.reiPanel.http.list());
   assert.equal(entry.request.body,savedBody);assert.equal(entry.examples.length,1);
   const [example]=entry.examples;
@@ -72,10 +73,10 @@ try{
   assert.deepEqual(JSON.parse(example.response.body),{error:'数量必须大于零',quantity:0,token:'{{orderToken}}',sessionEcho:'••••'});
   const storage=path.join(profile,'http-requests'),file=(await readdir(storage)).find(f=>f.endsWith('.json'));
   const disk=await readFile(path.join(storage,file),'utf8');assert.ok(!disk.includes(token) && !disk.includes(session));
-  await field('请求示例').selectOption({label:'数量无效'});
+  await selectExample(page,'数量无效');
   assert.equal(await field('请求体').inputValue(),body(0));assert.equal(await field('请求 URL').inputValue(),sentUrl);
   await button('请求头').click();assert.equal(await field('请求头值 2').inputValue(),'checkout');
-  await button('查看示例响应').click();await dialog().getByText('422 Unprocessable Entity',{exact:true}).waitFor();
+  await viewExampleResponse(page);await dialog().getByText('422 Unprocessable Entity',{exact:true}).waitFor();
   assert.equal(await dialog().locator('pre').textContent(),example.response.body);
   await shot('archived-response',dialog());await dialog().getByText('响应头',{exact:true}).click();
   await dialog().getByText('x-order-error',{exact:true}).waitFor();await dialog().getByText('quantity',{exact:true}).waitFor();

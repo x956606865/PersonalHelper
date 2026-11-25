@@ -10,12 +10,12 @@ const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',sec
 interface WebSocketPanelProps {
   id:string;environmentId:string|null;environmentName?:string;draft:SocketDraft;name?:string;libraryReady:boolean;
   handshake:ReturnType<typeof resolveSocketHandshake>;target?:string;proxyUrl?:string;previousSource?:string;environmentReady:boolean;
-  headerFields:ReactNode;protocol?:string;environmentControls:ReactNode;authFields:ReactNode;validAuth:boolean;
+  headerFields:ReactNode;protocol?:string;authFields:ReactNode;validAuth:boolean;
   phase?:SocketPhase;messages:SocketMessage[];error?:string;
   save:(mode:'save'|'saveAs')=>void;change:(draft:SocketDraft)=>void;run:(action:SocketAction)=>void;
 }
 
-export function WebSocketPanel({id,environmentId,environmentName,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,headerFields,protocol,environmentControls,environmentReady,
+export function WebSocketPanel({id,environmentId,environmentName,draft,name,libraryReady,handshake,target,proxyUrl,previousSource,headerFields,protocol,environmentReady,
   authFields,validAuth,save,change,phase,messages,error,run}:WebSocketPanelProps){
   const bodyId=useId();
   const [preview,setPreview]=useState(false);
@@ -35,7 +35,6 @@ export function WebSocketPanel({id,environmentId,environmentName,draft,name,libr
       <span role="status" className="http-ws-phase" data-phase={phase}>{phase?{connecting:'连接中',open:'已连接',closing:'正在断开',closed:'已断开'}[phase]:'未连接'}</span>
       {name && <button className="btn btn-ghost btn-sm" disabled={!canSave} onClick={()=>save('saveAs')}>另存为</button>}
       <button className="btn btn-secondary btn-sm" disabled={!canSave} onClick={()=>save('save')}>保存请求</button></div></header>
-      <div className="http-env-bar">{environmentControls}</div>
       <div className="http-ws-address"><VariableField value={draft.url} change={url=>change({...draft,url})}>{props=><input {...props} className="input" aria-label="WebSocket 地址" placeholder="ws:// 或 wss://" disabled={active} spellCheck={false}/>}</VariableField>
         {active?<button className="btn btn-secondary" disabled={phase==='closing'} onClick={()=>run({id,kind:'disconnect'})}>断开</button>:
           <button className="btn btn-primary" disabled={!canConnect} onClick={()=>run({id,kind:'connect',environmentId,url:address!,headers,protocols,proxyUrl})}>连接</button>}</div>

@@ -1,3 +1,4 @@
+import {selectExample,viewExampleResponse} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -105,10 +106,10 @@ try{
   assert.deepEqual(entry.examples[1].response,{status:202,statusText:'Accepted',headers:[['X-Source','archive']],body:archived});
   await button('POST 订单列表').click();
   for(const [name,account,body] of [['待付款','17',pendingBody],['已完成','42',completedBody]]){
-    await field('请求示例').selectOption({label:name});assert.equal(await field('路径参数 account').inputValue(),account);
+    await selectExample(page,name);assert.equal(await field('路径参数 account').inputValue(),account);
     assert.equal(await field('请求体').inputValue(),body);
   }
-  await button('查看示例响应').click();await dialog().getByText(archived,{exact:true}).waitFor();
+  await viewExampleResponse(page);await dialog().getByText(archived,{exact:true}).waitFor();
   await dialog().getByText('响应头',{exact:true}).click();
   await dialog().getByText('archive',{exact:true}).waitFor();await shot('static-response',dialog());await dialog().getByRole('button',{name:'关闭'}).click();
   assert.equal((await page.evaluate(()=>window.reiPanel.http.history({page:0}))).items.length,0);

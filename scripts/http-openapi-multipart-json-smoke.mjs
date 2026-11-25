@@ -1,3 +1,4 @@
+import {selectExample} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
@@ -62,9 +63,9 @@ try{
   assert.deepEqual(await json(2),metadata);assert.deepEqual(await json(3),lines);
   assert.equal(await page.getByLabel('启用表单字段 6').isChecked(),false);assert.deepEqual(await json(6),{});
   assert.equal(await button('发送').isEnabled(),false);
-  await page.getByLabel('请求示例').selectOption({label:'空明细'});
+  await selectExample(page,'空明细');
   assert.deepEqual(await json(2),{warehouse:'默认仓',batch:1});assert.deepEqual(await json(3),[]);
-  await page.getByLabel('请求示例').selectOption({label:'北仓入库'});
+  await selectExample(page,'北仓入库');
   assert.deepEqual(await json(2),metadata);assert.deepEqual(await json(3),lines);
   const session=await page.context().newCDPSession(page);
   try{

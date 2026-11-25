@@ -1,3 +1,4 @@
+import {selectExample,requestMenu,viewExampleResponse} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -18,14 +19,14 @@ let app,page;
 const button=name=>page.getByRole('button',{name,exact:true});
 const dialog=()=>page.getByRole('dialog');
 const field=name=>page.getByLabel(name,{exact:true});
-const pick=name=>field('请求示例').selectOption({label:name});
+const pick=name=>selectExample(page,name);
 async function launch(){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain']});
   page=await app.firstWindow();page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:'reduce'});await button('接口').click();
 }
 async function saveExample(name){
-  await button('保存为新示例').click();await field('示例名称').fill(name);await button('保存示例').click();await dialog().waitFor({state:'hidden'});
+  await requestMenu(page,'保存为新示例');await field('示例名称').fill(name);await button('保存示例').click();await dialog().waitFor({state:'hidden'});
 }
 async function importFile(name,content,count){
   await button('导入请求').click();await field('接口文件').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(content))});
@@ -77,7 +78,7 @@ try{
   await pick('已完成');assert.equal(await field('请求 URL').inputValue(),base+'/v2/orders?status=completed&page=3');
   await pick('待付款');assert.equal(await field('请求 URL').inputValue(),base+'/v2/orders?status=pending&page=1');
   await button('POST '+invoice).click();await pick('已开票');assert.equal(await field('路径参数 id').inputValue(),'21');
-  assert.equal(await field('请求体').inputValue(),'{"stage":"issued"}');await button('查看示例响应').click();
+  assert.equal(await field('请求体').inputValue(),'{"stage":"issued"}');await viewExampleResponse(page);
   await dialog().getByText('{"archived":"issued"}',{exact:true}).waitFor();await dialog().getByText('响应头',{exact:true}).click();
   await dialog().getByText('archive',{exact:true}).waitFor();await shot('imported-response',dialog());await dialog().getByRole('button',{name:'关闭'}).click();
   assert.equal(hits.length,1);await button('发送').click();await page.getByRole('region',{name:'响应',exact:true}).getByText('200 OK',{exact:true}).waitFor();

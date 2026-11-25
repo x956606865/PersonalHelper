@@ -1,39 +1,25 @@
 import {useState} from 'react';
 import type {RequestExample} from '../../contracts/http-client';
-import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 
-interface Props {
-  examples:RequestExample[];current?:RequestExample;disabled:boolean;
-  persist:(examples:RequestExample[])=>Promise<void>;
-  choose:(example?:RequestExample)=>void;create:(name:string)=>Promise<void>;
-}
-export function ExampleControls({examples,current,disabled,choose,create,persist}:Props){
-  const [dialog,show]=useState<'name'|'response'|'manage'>();
-  const response=current?.response;
-  return <div className="http-examples">
-    {examples.length>0 && <label>请求示例<select aria-label="请求示例" className="input" disabled={disabled} value={current?.id??''}
-      onChange={e=>choose(examples.find(item=>item.id===e.target.value))}>
-      <option value="">接口默认值</option>{examples.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    {examples.length>0 && <button className="btn btn-ghost btn-sm" aria-label="管理示例" disabled={disabled} onClick={()=>show('manage')}>管理</button>}
-    <button className="btn btn-ghost btn-sm" title="保存为新示例" aria-label="保存为新示例" disabled={disabled} onClick={()=>show('name')}><Icon name="book" size={14}/><span>存为示例</span></button>
-    {response && <button className="btn btn-ghost btn-sm" onClick={()=>show('response')}>查看示例响应</button>}
-    {dialog==='manage' && <ExampleManager examples={examples} persist={persist} close={()=>show(undefined)}/>}
-    {dialog==='name' && <ExampleNameDialog examples={examples} close={()=>show(undefined)} save={create}/>}
-    {dialog==='response' && response && <Dialog closeLabel="关闭" title={'示例响应 · '+current!.name} onClose={()=>show(undefined)}>
+export type ExampleAction='create'|'manage'|'response'|'rename'|'delete';
+
+export function ExampleResponseDialog({example,close}:{example:RequestExample;close:()=>void}){
+  const response=example.response!;
+  return <Dialog closeLabel="关闭" title={'示例响应 · '+example.name} onClose={close}>
       <div className="http-example-response">
         {response.status!==undefined && <strong>{response.status} {response.statusText}</strong>}
         {response.headers.length>0 && <details><summary>响应头</summary><table className="http-header-table"><tbody>
           {response.headers.map(([key,value],i)=><tr key={i}><th scope="row">{key}</th><td>{value}</td></tr>)}</tbody></table></details>}
         <pre>{response.body}</pre>
-      </div></Dialog>}
-  </div>;
+      </div></Dialog>;
 }
 
-function ExampleManager({examples,persist,close}:Pick<Props,'examples'|'persist'>&{close:()=>void}){
-  const [edit,setEdit]=useState<{kind:'rename'|'delete';example:RequestExample}>();
+export function ExampleManager({examples,persist,close,initial}:{examples:RequestExample[];persist:(examples:RequestExample[])=>Promise<void>;
+  close:()=>void;initial?:{kind:'rename'|'delete';example:RequestExample}}){
+  const [edit,setEdit]=useState(initial);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  function back(){setEdit(undefined);setError('');}
+  function back(){if(initial)close();else {setEdit(undefined);setError('');}}
   if(edit?.kind==='rename')return <ExampleNameDialog examples={examples} original={edit.example} close={back}
     save={name=>persist(examples.map(item=>item.id===edit.example.id?{...item,name}:item))}/>;
   if(edit){

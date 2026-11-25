@@ -10,7 +10,7 @@ import {OperationDocs} from './http-operation-docs';
 import {ParameterName} from './http-parameter-definition';
 import {VariableField,VariableOptions} from './http-variable-field';
 import {archiveValues,credentialVariableNames,credentialVariables} from '../../contracts/http-archive-values';
-import {ExampleControls,ExampleNameDialog} from './http-examples';
+import {ExampleManager,ExampleNameDialog,ExampleResponseDialog,type ExampleAction} from './http-examples';
 import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
 import type {RequestExample} from '../../contracts/http-client';
 import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent,type KeyboardEvent} from 'react';
@@ -266,6 +266,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
+  const [exampleDialog,setExampleDialog]=useState<{entryId:string;action:ExampleAction;example?:RequestExample}>();
+  const dialogEntry=entries.find(e=>e.id===exampleDialog?.entryId && e.kind!=='websocket');
+  const dialogExamples=dialogEntry && dialogEntry.kind!=='websocket'?dialogEntry.examples??[]:[];
   const currentExample=selectedHttp?.examples?.find(item=>item.id===active.exampleId);
   const contextFolder=selected?selected.folderId:active.draftCopy?.folderId;
   const chain=folderAuthChain(contextFolder,folderIndex.byId);
@@ -526,14 +529,27 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function checked(enabledOnly=false){
     return checkedDraft(draft,resolved.pathFields,enabledOnly);
   }
-  function chooseExample(example?:RequestExample){
-    if(!selectedHttp)return;
-    const values=example??exampleValues(selectedHttp.request);
-    const base=currentExample?.source?selectedHttp.request:draft;
-    update({draft:applyExample(base,values,currentExample,selectedHttp.request.headers),exampleId:example?.id,
-      auth:example?.source?example.source.auth:currentExample?.source?selectedHttp.auth:active.auth,
-      paused:{headers:example?.source?[]:currentExample?.source?selectedHttp.paused?.headers??[]:paused.headers,query:example?example.pausedQuery??[]:selectedHttp.paused?.query??[]},
-      tab:values.body || values.pausedForm?.length || values.multipart || values.binary?'请求体':'查询参数'});
+  const [pendingExample,setPendingExample]=useState<{entry:SavedRequest;example?:RequestExample}>();
+  function selectLibraryEntry(entry:SavedRequest,example?:RequestExample){
+    const target=tabs.find(item=>item.id===entry.id);
+    if(target && !target.transfer && entry.kind!=='websocket' && target.exampleId!==example?.id && hasUnsavedChanges(target,entry)){
+      setPendingExample({entry,example});return;
+    }
+    openLibraryEntry(entry,example);
+  }
+  function openLibraryEntry(entry:SavedRequest,example?:RequestExample,keepExample=false){
+    if(entry.kind==='websocket'){openSocket(entry.request,entry.id,entry.auth);}
+    else{
+      open(entry.request,entry.id,entry.paused,entry.auth);
+      if(!keepExample)setTabs(items=>items.map(item=>{
+        if(item.id!==entry.id || item.transfer || item.exampleId===example?.id)return item;
+        const draft=example?applyExample(entry.request,example):entry.request;
+        return {...item,draft,exampleId:example?.id,auth:example?.source?example.source.auth:entry.auth,
+          paused:{headers:example?.source?[]:entry.paused?.headers??[],query:example?example.pausedQuery??[]:entry.paused?.query??[]},
+          tab:draft.body || draft.pausedForm?.length || draft.multipart || draft.binary?'请求体':'查询参数'};
+      }));
+    }
+    if(compact)setLibraryOverride(false);
   }
   async function createExample(name:string){
     if(!selectedHttp)return;
@@ -543,11 +559,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     await client.save(entry);rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
   }
   async function persistExamples(examples:RequestExample[]){
-    if(!selectedHttp)return;
-    const entry={...selectedHttp,examples};
+    if(!dialogEntry || dialogEntry.kind==='websocket')return;
+    const entry={...dialogEntry,examples};
     await client.save(entry);
     rememberEntry(entry);
-    if(active.exampleId && !examples.some(example=>example.id===active.exampleId))update({exampleId:undefined});
+    setTabs(items=>items.map(item=>item.id===entry.id && item.exampleId && !examples.some(e=>e.id===item.exampleId)?{...item,exampleId:undefined}:item));
   }
   async function saveResponseExample(name:string,requestName?:string){
     const captured=active.exampleRequest;
@@ -696,12 +712,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     <label>环境<select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
       const value=e.target.value;
       if(value==='new' || value==='import' || value==='manage')setEnvDialog(value);
+      else if(value==='cookies')setShowCookies(true);
       else if(value==='export' && environment)void exportEnvironment(environment);
       else selectEnvironment(value);
     }}>
       <option value="">无环境</option>
       {envId && !environment && <option value={envId} disabled>{libraryReady?'请选择环境':'读取环境中…'}</option>}
       {environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}
+      {!active.ws && <option value="cookies" disabled={!!envId && !environment}>管理 Cookie…</option>}
       <option value="manage" disabled={!libraryReady}>管理环境…</option>
       <option value="new">＋ 新建环境…</option>
       <option value="import" disabled={!libraryReady}>导入 Postman 环境…</option>
@@ -740,12 +758,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     <header className="page-head"><div className="http-page-heading"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-ghost btn-sm http-library-switch" aria-expanded={libraryOpen} aria-controls={panelId+'-library'}
         onClick={()=>setLibraryOverride(!libraryOpen)}><Icon name="folder" size={14}/>请求库</button></div>
-      <button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button></header>
+      <div className="http-page-tools"><button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button>
+        <div className="http-environment-picker">{environmentControls}</div></div></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {loadError && <Notice tone="error">{loadError}</Notice>}
-    <div ref={layoutRef} className="http-layout" data-library={libraryOpen}><HttpLibrary libraryId={panelId+'-library'} hidden={!libraryOpen} entries={entries} index={folderIndex} activeId={id} variables={variableNames} baseVariables={baseVariables} open={entry=>{
-        if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
-        if(compact)setLibraryOverride(false);
+    <div ref={layoutRef} className="http-layout" data-library={libraryOpen}><HttpLibrary libraryId={panelId+'-library'} hidden={!libraryOpen} entries={entries} index={folderIndex} activeId={id} variables={variableNames} baseVariables={baseVariables} exampleId={active.exampleId}
+      open={selectLibraryEntry} exampleAction={(entry,action,example)=>{
+        if(action==='create')openLibraryEntry(entry,undefined,true);
+        setExampleDialog({entryId:entry.id,action,example});
       }}
       manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} foldersChanged={changed=>{
         const ids=new Set(changed.map(folder=>folder.id));
@@ -780,9 +800,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           ?[active.socketEnvironment,active.socketTarget].filter(Boolean).join(' · '):undefined}
         headerFields={<InheritedHeaders label="握手头" defaults={defaults} paths={folderIndex.paths} rows={active.ws.headers??[]}
           update={rows=>update({ws:{...active.ws!,headers:rows.length?rows:undefined}})}/>} protocol={active.socketProtocol}
-        environmentControls={environmentControls} authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
+        authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         messages={active.socketMessages??[]} error={active.socketError} run={runSocket}/>:
-      <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2>{selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>
+      <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2 title={selected?.name}>{currentExample? <>{selected?.name}<span className="http-example-context"> / {currentExample.name}</span></>:selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>
         <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>
         {selected && <button className="btn btn-ghost btn-sm" disabled={busy || invalidBase || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
@@ -796,13 +816,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           <div className="http-send-actions"><button className="btn btn-ghost btn-icon" disabled={incompleteRequest} aria-label="预览请求" title="预览请求" onClick={()=>setModal('preview')}><Icon name="eye" size={16}/></button>
             <button className="btn btn-primary" disabled={sendDisabled} onClick={()=>void send()}><Icon name="play" size={14}/>发送</button>
             <button className="btn btn-secondary" disabled={sendDisabled} aria-label="发送并下载" title="发送并下载" onClick={()=>void send(true)}><Icon name="download" size={16}/></button></div>}</div>
-          <div className="http-env-bar">
-            {environmentControls}
-            <button className="btn btn-ghost btn-sm" disabled={!!envId && !environment} onClick={()=>setShowCookies(true)}>Cookie</button>
-          {selectedHttp && <ExampleControls key={id} examples={selectedHttp.examples??[]} current={currentExample} disabled={busy}
-            choose={chooseExample} create={createExample} persist={persistExamples}/>}
-            {resolved.preview && !resolved.pathFields.size?<span className="http-target">实际地址 <code aria-label="实际请求地址">{resolved.preview}</code></span>:resolved.target && <span className="http-target">目标 <code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></span>}
-          </div>
+          {!resolved.pathFields.size && resolved.preview?<div className="http-address-preview">
+            <span>实际地址</span><code aria-label="实际请求地址" title={resolved.preview}>{resolved.preview}</code></div>:resolved.target && !resolved.pathFields.size && <div className="http-address-preview"><span>目标</span><code aria-label="目标主机">{maskHttpText(resolved.target,resolved.secrets)}</code></div>}
           {resolved.pathFields.size>0 && <fieldset disabled={busy} className="http-path-fields"><legend>路径参数</legend>
             <div className="http-path-values">{[...resolved.pathFields].map(([key,value])=>{
               const change=(next:string)=>setDraft({...draft,pathParams:[...new Map(resolved.pathFields).set(key,next)]});
@@ -897,6 +912,16 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       }} binaryType={binary?.file?.type} close={()=>setModal(undefined)}/>}
     {modal==='openapi' && selectedHttp?.reference && <OperationDocs entry={selectedHttp} busy={busy} close={()=>setModal(undefined)}
       server={(base,path)=>{const {query,fragment}=queryParts(draft.url);setDraft({...draft,url:base.replace(/\/$/,'')+path+(query?'?'+query:'')+fragment});setModal(undefined);}}/>}
+    {pendingExample && <Dialog title="切换前放弃当前草稿？" closeLabel="关闭" onClose={()=>setPendingExample(undefined)}
+      footer={<><button className="btn btn-secondary" autoFocus onClick={()=>setPendingExample(undefined)}>保留草稿</button>
+        <button className="btn btn-primary" onClick={()=>{openLibraryEntry(pendingExample.entry,pendingExample.example);setPendingExample(undefined);}}>放弃并切换</button></>}>
+      <p>「{pendingExample.entry.name}」有未保存的修改。</p></Dialog>}
+    {exampleDialog?.action==='create' && selectedHttp?.id===exampleDialog.entryId && <ExampleNameDialog examples={dialogExamples}
+      close={()=>setExampleDialog(undefined)} save={createExample}/>}
+    {exampleDialog?.action==='response' && exampleDialog.example?.response && <ExampleResponseDialog example={exampleDialog.example} close={()=>setExampleDialog(undefined)}/>}
+    {exampleDialog && ['manage','rename','delete'].includes(exampleDialog.action) && <ExampleManager examples={dialogExamples} persist={persistExamples}
+      initial={(exampleDialog.action==='rename' || exampleDialog.action==='delete') && exampleDialog.example?{kind:exampleDialog.action,example:exampleDialog.example}:undefined}
+      close={()=>setExampleDialog(undefined)}/>}
     {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}
       save={saveResponseExample} close={()=>setModal(undefined)}/>}
     {modal==='import' && <HttpImportDialog projectAuth={projectPolicy.auth} folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}

@@ -1,3 +1,4 @@
+import {selectExample} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -114,7 +115,7 @@ try{
   const data=await readFile(exported,'utf8');assert.ok(!data.includes(token));
   const result=JSON.parse(data);assert.deepEqual(Object.keys(result.paths).sort(),Object.keys(specification.paths).sort());
   assert.deepEqual(result.components.schemas.Receipt,specification.components.schemas.Receipt);
-  await page.getByLabel('请求示例',{exact:true}).selectOption({label:'application/octet-stream'});await pick('input[aria-label="选择请求体文件"]',[path.join(root,files[1][0])]);
+  await selectExample(page,'application/octet-stream');await pick('input[aria-label="选择请求体文件"]',[path.join(root,files[1][0])]);
   await button('鉴权').click();await page.getByLabel('文档鉴权方案').selectOption('sessionToken');
   await button('发送').click();await page.waitForFunction(()=>document.querySelector('.http-response .http-summary strong')?.textContent==='200 OK');
   assert.equal(hits.length,2);assert.equal(hits[1].headers.authorization,'Bearer '+token);assert.deepEqual(hits[1].bytes,files[1][1]);
@@ -129,6 +130,7 @@ try{
   await main().locator('[data-library=false]').waitFor();
   assert.equal(await main().getAttribute('data-compact'),'true');
   await button('请求库').press('Enter');await button('POST 上传附件').click();
+  await dlg().getByRole('button',{name:'放弃并切换'}).click();
   await page.getByRole('tab',{name:'创建订单'}).press('Enter');
   await button('请求体').click();assert.deepEqual(JSON.parse(await page.getByRole('textbox',{name:'请求体',exact:true}).inputValue()),generated);
   const layout=await main().evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,motion:getComputedStyle(el.querySelector('.http-option-content')).animationName}));

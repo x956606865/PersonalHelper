@@ -26,11 +26,6 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-response .notice {margin-top:12px}
 .http-label {display:grid;gap:6px}
 
-.http-env-bar,.http-env-bar label,.http-target {display:flex;align-items:center;gap:8px}
-.http-env-bar {flex-wrap:wrap;margin-bottom:10px;font-size:13px}
-.http-env-bar select {max-width:185px}
-.http-target {margin-left:auto;min-width:0;color:var(--muted-foreground)}
-.http-target code {overflow-wrap:anywhere;color:var(--foreground)}
 .http-missing {margin:8px 0 0;color:var(--destructive);font-size:13px}
 .http-env-form {margin:0;padding:0;border:0;min-width:0;display:grid;gap:16px}
 .http-env-import {display:flex;align-items:center;gap:10px;min-width:0}
@@ -303,14 +298,10 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-ws-send {justify-content:flex-end;margin-top:8px}.http-ws-send span {font-size:12px;color:var(--destructive)}
 .http-card.http-stream>.http-stream-scroll {margin-top:12px}
 
-.http-ws>.http-env-bar {margin:14px 0 8px}
 .http-ws-settings,.http-ws-auth {margin-top:12px}
 .http-ws-settings summary,.http-ws-auth summary {cursor:pointer;font-size:13px;width:fit-content}
 .http-ws-settings fieldset,.http-ws-auth fieldset {border:0;padding:10px 0 0;margin:0;min-width:0}
 
-.http-examples,.http-examples>label {display:flex;align-items:center;gap:8px}
-.http-examples {margin-top:10px;flex-wrap:wrap;font-size:13px}
-.http-examples select {max-width:240px}
 .http-example-response {display:grid;gap:12px;min-width:0}
 .http-example-response pre {margin:0;padding:12px;max-height:50vh;overflow:auto;background:var(--muted);border-radius:8px}
 
@@ -404,6 +395,21 @@ textarea.http-paste-input {min-height:94px;display:block}
 .page.http-page {padding:clamp(18px,2.4vw,32px);--http-surface:color-mix(in srgb,var(--muted) 40%,var(--card))}
 .http-page>.page-inner {max-width:1440px;gap:18px}
 .http-page .page-head,.http-page-heading {display:flex;align-items:center;gap:14px}
+.http-page .page-head {flex-wrap:wrap}
+.http-page-tools,.http-environment-picker,.http-environment-picker label {display:flex;align-items:center;gap:8px}
+.http-page-tools {margin-inline-start:auto;flex-wrap:wrap;justify-content:flex-end}
+.http-environment-picker {border-inline-start:1px solid var(--border);padding-inline-start:12px}
+.http-environment-picker label {font-size:12px;color:var(--muted-foreground)}
+.http-environment-picker select {width:clamp(100px,12vw,160px);color:var(--foreground)}
+.http-example-toggle {display:grid;place-items:center;flex:none;width:18px;height:28px;border:0;border-radius:4px;background:transparent;color:var(--muted-foreground);cursor:pointer}
+.http-example-toggle:hover {background:var(--muted);color:var(--foreground)}
+.http-example-count,.http-example-context,.http-example-list .http-item>svg {color:var(--muted-foreground)}
+.http-example-count {font-size:11px;flex:none}
+.http-example-context {font-weight:400}
+.http-library .http-example-list {margin-bottom:3px}
+.http-address-preview {display:flex;align-items:baseline;gap:8px;min-width:0;margin:7px 0 12px;color:var(--muted-foreground);font-size:12px}
+.http-address-preview span {flex:none}
+.http-address-preview code {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .http-page .page-title {font-size:23px}
 .http-library-switch {color:var(--muted-foreground)}
 .http-layout {grid-template-columns:clamp(198px,19%,256px) minmax(0,1fr);gap:16px}
@@ -416,7 +422,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-project-picker select {background-color:var(--card)}
 .http-library-row .http-item {align-items:center;min-height:34px;padding-inline:6px}
 .http-library-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.http-library-row[data-selected=true] {background:color-mix(in srgb,var(--primary) 9%,var(--card));box-shadow:inset 2px 0 var(--primary)}
+.http-library-row[data-selected=true] {background:color-mix(in srgb,var(--primary) 9%,var(--card))}
 .http-method {color:var(--muted-foreground);letter-spacing:.015em}
 .http-method[data-method=GET],.http-address[data-method=GET]>select {color:light-dark(#176850,#83d8bb)}
 .http-method[data-method=POST],.http-address[data-method=POST]>select {color:light-dark(#815517,#edbf75)}
@@ -447,11 +453,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-send-actions {gap:1px;border-radius:7px;overflow:hidden}
 .http-send-actions>.btn {border-radius:0}
 .http-send-actions>.btn:last-child {background:var(--accent);color:var(--accent-foreground);width:32px;padding-inline:0}
-.http-controls>.http-env-bar {margin:10px 0 14px;gap:10px}
-.http-env-bar .http-examples {margin:0}
-.http-env-bar .http-target {font-size:12px}
-.http-env-bar label {min-width:0}
-.http-env-bar select {max-width:min(180px,100%)}
 .http-request-options {margin:12px 0;padding:0 0 1px;gap:clamp(8px,1.6vw,22px)}
 .http-tabs>.http-config-trigger {display:inline-flex;align-items:center;gap:5px;margin-inline-start:auto;padding-inline:5px}
 .http-config-panel {position:fixed;inset:auto;position-area:bottom span-left;position-try-fallbacks:flip-block,flip-inline;justify-self:end;margin:4px 0;
@@ -476,8 +477,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-page .http-config-panel:focus-visible,.http-page :is(button,summary):focus-visible {outline:2px solid var(--ring);outline-offset:1px}
 .http-page[data-compact=true] .http-library {position:static;max-height:min(40vh,360px)}
 .http-page[data-compact=true] .http-card {padding:14px}
-.http-page[data-compact=true] .http-env-bar {gap:6px}
-.http-page[data-compact=true] .http-target {max-width:100%;flex-wrap:wrap}
 .http-page[data-compact=true] .http-address {grid-template-columns:78px minmax(0,1fr) auto}
 .http-page[data-compact=true] .http-history-row {column-gap:6px}
 @media(max-width:680px){
@@ -485,7 +484,6 @@ textarea.http-paste-input {min-height:94px;display:block}
   .http-page .page-head {gap:8px}
   .http-schema-grid {grid-template-columns:1fr}
   .http-env-row {grid-template-columns:22px minmax(0,1fr) minmax(0,1fr) 28px 24px;gap:4px}
-  .http-env-bar .http-examples {flex-wrap:wrap}
   .http-page .dialog-backdrop {padding:12px}
 }
 @media(prefers-reduced-motion:no-preference){
@@ -496,8 +494,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 }
 .http-schema-variant {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;font-size:13px}
 .http-schema-variant select {max-width:60%}
-.http-env-bar .http-examples:has(select) .btn[aria-label="保存为新示例"] span {display:none}
-.http-env-bar .http-examples:has(select) .btn[aria-label="保存为新示例"] {padding-inline:7px}
 .http-doc-scroll {display:grid;gap:12px;align-content:start;padding:2px 8px 2px 0}
 .http-doc-scroll .http-label {grid-template-columns:auto minmax(90px,140px);align-items:center;justify-content:start;gap:12px}
 .http-operation-docs .http-tabs,.http-page .http-doc-scroll :is(p,h3) {margin:0}
@@ -535,8 +531,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-tab-panel[data-split] .http-card-actions {margin-inline-start:auto}
 .http-tab-panel[data-split] .http-address {grid-template-columns:72px minmax(0,1fr) auto}
 .http-tab-panel[data-split] .http-summary {justify-content:flex-start}
-.http-tab-panel[data-split] .http-env-bar {gap:6px 8px}
-.http-tab-panel[data-split] .http-controls>.http-env-bar {margin-block:10px}
 /* Give long documents the space left below their toolbars. Keep just the document scrollable. */
 .http-tab-panel[data-split] :is(.http-request-pane,.http-controls,fieldset,.http-option-content,.http-variable-field):has(.http-json-body-editor),
 .http-tab-panel[data-split] :is(.http-json-body-editor,.http-response:has(>.http-json),.http-response>.http-json) {display:flex;flex-direction:column}

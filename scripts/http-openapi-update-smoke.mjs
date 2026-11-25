@@ -1,3 +1,4 @@
+import {selectExample,viewExampleResponse} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -87,7 +88,7 @@ try{
   await button('GET 查详情').click();assert.equal(await page.getByLabel('参数名称 1').inputValue(),'region');
   await button('历史').click();const rows=dialog().locator('.http-history-row');await rows.first().waitFor();assert.equal(await rows.count(),1);
   await rows.first().click();await dialog().getByText(/"source":"本机"/).waitFor();await button('关闭').first().click();
-  await page.getByLabel('请求示例',{exact:true}).selectOption(manual.id);await button('查看示例响应').click();
+  await selectExample(page,manual.name);await viewExampleResponse(page);
   await dialog().getByText(/"source":"本机"/).waitFor();await dialog().screenshot({path:path.join(shots,'manual-example.png')});
   await button('关闭').first().click();await preview();assert.equal(await button('导入 0 条请求').isDisabled(),true);
   assert.equal(await status('查详情'),'跳过');await button('取消').click();

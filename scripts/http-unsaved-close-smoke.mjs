@@ -1,3 +1,4 @@
+import {selectExample} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -57,7 +58,7 @@ try{
   await tab(order).waitFor({state:'detached'});assert.equal(await tab(stock).getAttribute('aria-selected'),'true');
   assert.equal(await body().inputValue(),'{"id":42}');await open('订单');assert.equal(await body().inputValue(),'{"id":75}');
   assert.equal(await marker(order).count(),0);assert.deepEqual((await saved()).find(r=>r.id===stock),before.find(r=>r.id===stock));
-  await page.getByLabel('请求示例').selectOption({label:'样例'});assert.equal(await body().inputValue(),'{"id":50}');assert.equal(await marker(order).count(),0);
+  await selectExample(page,'样例');assert.equal(await body().inputValue(),'{"id":50}');assert.equal(await marker(order).count(),0);
   await body().fill('{"id":51}');await marker(order).waitFor();
   await app.close();app=undefined;await launch();await button('接口').click();await marker(order).waitFor();assert.equal(await body().inputValue(),'{"id":51}');
   await close(order);await button('保存并关闭').click();await tab(order).waitFor({state:'detached'});

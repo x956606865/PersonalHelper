@@ -1,3 +1,4 @@
+import {selectExample} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -15,7 +16,7 @@ const menu=name=>page.getByRole('menuitem',{name,exact:true}).click();
 const root=name=>button(name).locator('xpath=ancestor::li[1]');
 const child=name=>root(name).getByRole('button',{name:'结算',exact:true}).locator('xpath=ancestor::li[1]');
 const post=name=>child(name).getByRole('button',{name:'POST 提交订单',exact:true});
-const visibleOrder=name=>child(name).locator(':scope > ul > li > button.http-item').allTextContents();
+const visibleOrder=name=>child(name).locator(':scope > ul > li > button.http-item, :scope > ul > li > div.http-library-row > button.http-item:not(.http-folder-toggle)').allTextContents();
 async function launch(){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain']});
@@ -58,7 +59,7 @@ try{
   },{v1,v2});
   await button('接口').click();await post('订单 v1').waitFor();
   const before=await state();
-  const rows=child('订单 v1').locator(':scope > ul > li > button.http-item');
+  const rows=child('订单 v1').locator(':scope > ul > li > button.http-item, :scope > ul > li > div.http-library-row > button.http-item:not(.http-folder-toggle)');
   const oldOrder=await visibleOrder('订单 v1');
   await rows.nth(1).dragTo(rows.nth(0),{targetPosition:{x:15,y:2}});
   const order=await visibleOrder('订单 v1');assert.deepEqual(order,[...oldOrder].reverse());
@@ -92,7 +93,7 @@ try{
   await button('管理文件夹 订单 v2').click();await menu('服务基址');
   await dialog().getByLabel('服务基址变量').fill('v2Url');await dialog().getByRole('button',{name:'保存',exact:true}).click();
   await post('订单 v2').click();await page.getByLabel('当前环境').selectOption({label:'验收'});
-  await page.getByLabel('请求示例').selectOption({label:'测试订单'});await button('请求体').click();
+  await selectExample(page,'测试订单');await button('请求体').click();
   await page.getByRole('textbox',{name:'请求体',exact:true}).fill('{"version":2}');
   await button('保存请求').click();await dialog().getByRole('button',{name:'保存',exact:true}).click();await dialog().waitFor({state:'hidden'});
   await app.close();app=undefined;await launch();await button('接口').click();
@@ -102,7 +103,7 @@ try{
   for(const version of ['v1','v2']){
     const group='订单 '+version;assert.deepEqual(await visibleOrder(group),order);
     await post(group).click();await page.getByLabel('当前环境').selectOption({label:'验收'});
-    await page.getByLabel('请求示例').selectOption({label:'测试订单'});await button('请求体').click();
+    await selectExample(page,'测试订单');await button('请求体').click();
     assert.deepEqual(JSON.parse(await page.getByRole('textbox',{name:'请求体',exact:true}).inputValue()),{version:version==='v1'?1:2});
     await preview(version,version==='v1'?v1:v2);
   }

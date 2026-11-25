@@ -58,8 +58,8 @@ try{
   assert.equal(hits[1].header,'sid='+sid);await shot('qa-session');
   await env().selectOption(localId);await send('401 Unauthorized','需要登录');
   assert.equal(hits[2].name,'本机');assert.equal(hits[2].header,'');await shot('local-isolated');
-  await button('Cookie').click();await dialog().getByText('当前环境没有 Cookie。').waitFor();await button('关闭').click();
-  await env().selectOption(qaId);await button('Cookie').click();await dialog().getByText('sid',{exact:true}).waitFor();
+  await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await dialog().getByText('当前环境没有 Cookie。').waitFor();await button('关闭').click();
+  await env().selectOption(qaId);await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await dialog().getByText('sid',{exact:true}).waitFor();
   assert.equal(await dialog().getByRole('listitem').count(),3);
   assert.ok(!(await dialog().innerText()).includes(sid));await shot('qa-cookies');
   const sidRow=dialog().getByRole('listitem').filter({has:page.getByText('sid',{exact:true})});
