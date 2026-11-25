@@ -11,10 +11,10 @@ type FieldProps=AriaAttributes & {
 function placeholderAt(field:Field){
   const caret=field.selectionStart;
   if(caret===null || caret!==field.selectionEnd)return;
-  const left=field.value.slice(0,caret).match(/(?<!\{)\{\{[ \t]*([a-z_][a-z_0-9]*|)$/i);
+  const left=field.value.slice(0,caret).match(/(?<!\{)\{\{[ \t]*(\$[a-z_0-9]*|[a-z_][a-z_0-9]*|)$/i);
   if(!left)return;
   // Editing in the middle of an existing placeholder also replaces its closing braces.
-  const right=field.value.slice(caret).match(/^[a-z_0-9]*[ \t]*\}{1,2}/i);
+  const right=field.value.slice(caret).match(/^\$?[a-z_0-9]*[ \t]*\}{1,2}/i);
   const box=field.getBoundingClientRect();
   return {prefix:left[1]!,start:caret-left[0].length,end:caret+(right?.[0].length??0),
     above:window.innerHeight-box.bottom<190 && box.top>window.innerHeight-box.bottom};

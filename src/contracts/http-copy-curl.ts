@@ -1,6 +1,6 @@
 import type {AuthDraft} from './http-auth';
 import {httpRequest} from './http-client';
-import {queryParts,resolveHttpDraft,sensitiveKey,type HttpEnvironment} from './http-environment';
+import {queryParts,resolveHttpDraft,sensitiveKey,type DynamicKey,type HttpEnvironment} from './http-environment';
 import {quoteShellArgument as quote} from './terminal-shell-argument';
 
 type Upload={path:string;type:string};
@@ -30,9 +30,18 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     const marker=prefix+'x'+markers.size+'z';
     markers.set(marker,{name,encoding});return marker;
   }
+  // Use opaque text until credential redaction is finished. Only non-secret arguments
+  // become shell references, so a mixed literal credential is still redacted in full.
+  const dynamicMarkers=new Map<string,DynamicKey>();
+  const generated=new Map<string,DynamicKey>();
+  function dynamicMarker(key:DynamicKey){
+    const marker='reidynamic'+prefix.slice('reicurl'.length)+key.slice(1);
+    dynamicMarkers.set(marker,key);
+    return marker;
+  }
   const {basicAuth,oauthAuth,pkceAuth,...template}=draft;
   const {request}=resolveHttpDraft(template,env,(v,encoded)=>
-    v.secret || sensitiveKey(v.key) || v.key===basicAuth?.passwordVariable || v.key===oauthAuth?.clientSecretVariable?reference(v.key,encoded?'url':''):undefined);
+    v.secret || sensitiveKey(v.key) || v.key===basicAuth?.passwordVariable || v.key===oauthAuth?.clientSecretVariable?reference(v.key,encoded?'url':''):undefined,dynamicMarker);
   if(oauthAuth || pkceAuth)request.headers.push(['Authorization','Bearer '+reference('ACCESS_TOKEN')]);
   function credential(value:string,key:string){
     return !value || value.includes(prefix)?value:reference(key,'',key+'='+value);
@@ -49,6 +58,12 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
   const imports=new Set<string>();
   function argument(option:string,value:string){
     if(value.includes('\0'))throw new Error('命令行参数无法包含 NUL 字符。');
+    for(const [marker,key] of dynamicMarkers){
+      if(!value.includes(marker))continue;
+      const variable='REI_'+key.slice(1).toUpperCase();
+      generated.set(bindingName(variable,key),key);
+      value=value.replaceAll(marker,reference(variable,'',key));
+    }
     const pieces=value.split(new RegExp('('+prefix+'x[0-9]+z)','g'));
     const encoded=pieces.some(piece=>markers.get(piece)?.encoding);
     if(encoded){
@@ -126,5 +141,7 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     argument('data-raw',body);
   }
   args.splice(2,0,...[...imports].flatMap(name=>['--variable',quote('%'+name)]));
-  return {command:args.join(' '),variables:[...new Set(bindings.values())]};
+  const init=[...generated].map(([name,key])=>name+'="'+(key==='$guid'?'$(uuidgen)':'$(date +%s)')+'" && export '+name);
+  const command=init.length?'('+[...init,args.join(' ')].join(' && ')+')':args.join(' ');
+  return {command,variables:[...new Set(bindings.values())].filter(name=>!generated.has(name))};
 }

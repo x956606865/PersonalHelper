@@ -16,7 +16,7 @@ import {isCurl} from '../../contracts/http-import';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
-import {encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
+import {dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,type PairRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
@@ -497,36 +497,38 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   async function send(download=false){
     const sendId=crypto.randomUUID();
     update({transfer:{id:sendId,phase:'sending'},responseTab:'正文',events:undefined,error:undefined,result:undefined});
+    let outgoing=resolved;
     try{
-      if(resolved.authError)throw new Error(resolved.authError);
-      if(resolved.pathError)throw new Error(resolved.pathError);
-      if(resolved.missing.length)throw new Error('缺少变量：'+resolved.missing.join('、'));
+      outgoing=resolveHttpDraft(withAuth,environment,undefined,requestDynamicValues());
+      if(outgoing.authError)throw new Error(outgoing.authError);
+      if(outgoing.pathError)throw new Error(outgoing.pathError);
+      if(outgoing.missing.length)throw new Error('缺少变量：'+outgoing.missing.join('、'));
       const files=uploadFiles();
       const credentials=credentialVariables(environment?[environment]:[],[policy]);
       const bindings: [string,number][]=credentials.flatMap(({key,value})=>{
-        const index=resolved.secrets.indexOf(value);return index<0?[]:[[key,index]];
+        const index=outgoing.secrets.indexOf(value);return index<0?[]:[[key,index]];
       });
-      const reply=await client.send(resolved.request,{sendId,download,oauth:resolved.oauth,browserGrant:resolved.browserGrant,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
-        environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:resolved.secrets},files);
+      const reply=await client.send(outgoing.request,{sendId,download,oauth:outgoing.oauth,browserGrant:outgoing.browserGrant,auth:policy,exampleBindings:bindings,headerBindings:historyHeaderBindings(withAuth.headers),requestId:id,name:selected?.name??'',
+        environment:environment?{id:environment.id,name:environment.name}:undefined,secrets:outgoing.secrets},files);
       if(reply===null){update({result,events:active.events,responseTab:active.responseTab,error:active.error});return;}
       if(reply.historyWarning)toast('error',reply.historyWarning);
       if('error' in reply){update({error:reply.error,result:reply,responseTab:'正文'});return;}
       if('canceled' in reply){update({result:reply,responseTab:'正文'});return;}
-      const displayedSecrets=[...resolved.secrets,...queryCredentialForms(resolved.request.url,resolved.request.credentialQuery)];
+      const displayedSecrets=[...outgoing.secrets,...queryCredentialForms(outgoing.request.url,outgoing.request.credentialQuery)];
       if(policy?.kind==='basic'){
-        const header=resolved.request.headers.find(([key])=>key.toLowerCase()==='authorization');
+        const header=outgoing.request.headers.find(([key])=>key.toLowerCase()==='authorization');
         if(header)displayedSecrets.push(header[1].slice('Basic '.length));
       }
       // Pair the reply with the values this send closed over. Keep the portable endpoint
       // and auth policy, while freezing resolved business parameters and the request body.
       const {base,fragment}=queryParts(draft.url);
-      const {query}=queryParts(policy?.kind==='queryApiKey'?withoutQueryParameters(resolved.request.url,[policy.param]):resolved.request.url);
-      const headers=policy?applyAuth(resolved.request,{kind:'none'},[...ancestorPolicies,policy]).headers:resolved.request.headers;
-      const exampleRequest=reply.exampleResponse?sentExampleRequest({...resolved.request,headers,
-        url:base+(query?'?'+query:'')+fragment,pathParams:[...resolved.pathFields]},policy,archiveValues(credentials)):undefined;
+      const {query}=queryParts(policy?.kind==='queryApiKey'?withoutQueryParameters(outgoing.request.url,[policy.param]):outgoing.request.url);
+      const headers=policy?applyAuth(outgoing.request,{kind:'none'},[...ancestorPolicies,policy]).headers:outgoing.request.headers;
+      const exampleRequest=reply.exampleResponse?sentExampleRequest({...outgoing.request,headers,
+        url:base+(query?'?'+query:'')+fragment,pathParams:[...outgoing.pathFields]},policy,archiveValues(credentials)):undefined;
       update({exampleRequest,responseTab:!reply.body && !reply.download && !reply.headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';',1)[0]?.trim().toLowerCase()==='text/event-stream')?'响应头':'正文',result:{...reply,body:maskHttpText(reply.body,displayedSecrets),statusText:maskHttpText(reply.statusText,displayedSecrets)}});
     }
-    catch(e){update({error:maskHttpText(errorText(e),resolved.secrets)});}finally{update({transfer:undefined});}
+    catch(e){update({error:maskHttpText(errorText(e),outgoing.secrets)});}finally{update({transfer:undefined});}
   }
   async function cancel(){
     if(!transfer || transfer.phase==='canceling')return;
@@ -555,11 +557,12 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     return keys;
   }
   function completionOptions(){
-    if(!environment)return [];
-    const credentials=environmentCredentialKeys();
-    return environment.variables.filter(v=>v.enabled!==false).map(v=>({
+    const credentials=environment?environmentCredentialKeys():new Set<string>();
+    const options=(environment?.variables??[]).filter(v=>v.enabled!==false).map(v=>({
       key:v.key,preview:v.secret || sensitiveKey(v.key) || credentials.has(v.key)?undefined:v.value.slice(0,160),
     }));
+    if(!active.ws)options.push(...dynamicKeys.map(key=>({key,preview:key==='$guid'?'发送时生成 UUID':'发送时取 Unix 时间戳（秒）'})));
+    return options;
   }
   async function exportEnvironment(env:HttpEnvironment){
     try{

@@ -1,6 +1,6 @@
 import {httpTemplate,httpTimeout,type HttpRequest} from './http-client';
 
-import {queryParts} from './http-environment';
+import {queryParts,restoreHttpPlaceholders} from './http-environment';
 import {httpMethods,allowsHttpBody} from './http-method';
 
 import {curlFormParts,type MultipartPart} from './http-multipart';
@@ -93,8 +93,7 @@ export function importCurl(command:string):HttpRequest{
     if(flag==='--data-urlencode'){
       const equals=value.indexOf('=');
       if(equals<0 && value.includes('@'))throw new Error('请将文件内容直接填入参数。');
-      const encoded=encodeURIComponent(value.slice(equals+1)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())
-        .replace(/%7B%7B([A-Za-z_][A-Za-z0-9_]*)%7D%7D/gi,'{{$1}}');
+      const encoded=restoreHttpPlaceholders(encodeURIComponent(value.slice(equals+1)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase()));
       data.push((equals>0?value.slice(0,equals+1):'')+encoded);continue;
     }
     if(flag==='--json')json=true;

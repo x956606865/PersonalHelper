@@ -73,11 +73,11 @@ try{
   assert.equal(await url.evaluate(el=>document.activeElement===el && el.selectionStart===el.value.length),true);
   await input('当前环境').selectOption(dev);
   await url.fill('{{');await list().waitFor();
-  assert.deepEqual(await list().getByRole('option').allTextContents(),['devOnlylocal']);
+  assert.deepEqual(await list().getByRole('option').allTextContents(),['devOnlylocal','$guid发送时生成 UUID','$timestamp发送时取 Unix 时间戳（秒）']);
   await input('当前环境').selectOption(qa);
   await openProject(projects[1]);
   await url.fill('{{');await list().waitFor();
-  assert.deepEqual(await list().locator('code').allTextContents(),['baseUrl','warehouseId','orderKey','marked','accessToken']);
+  assert.deepEqual(await list().locator('code').allTextContents(),['baseUrl','warehouseId','orderKey','marked','accessToken','$guid','$timestamp']);
   assert.doesNotMatch(await list().innerHTML(),/fixture|SO-73|orderId/);
   await list().getByRole('option',{name:/baseUrl/}).click();await url.press('End');await url.pressSequentially('/orders');
   await button('请求头').click();await button('添加请求头').click();

@@ -11,9 +11,24 @@ export const httpEnvironment=z.object({
 }).refine(env=>new Set(env.variables.map(v=>v.key)).size===env.variables.length);
 export type HttpEnvironment=z.infer<typeof httpEnvironment>;
 export const sensitiveKey=(key:string)=>/token|password|secret|api[_-]?key/i.test(key);
-const placeholder=/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+export const dynamicKeys=['$guid','$timestamp'] as const;
+export type DynamicKey=typeof dynamicKeys[number];
 
-export function hasVariables(value:string){return value.search(placeholder)!==-1;}
+export function requestDynamicValues(){
+  const values=new Map<DynamicKey,string>();
+  return (key:DynamicKey)=>{
+    let value=values.get(key);
+    if(value===undefined){
+      value=key==='$guid'?crypto.randomUUID():String(Math.floor(Date.now()/1000));
+      values.set(key,value);
+    }
+    return value;
+  };
+}
+const placeholder=/\{\{\s*([A-Za-z_][A-Za-z0-9_]*|\$guid|\$timestamp)\s*\}\}/g;
+
+// Environment references can stand in for an address or a saved credential.
+export function hasVariables(value:string){return /\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/.test(value);}
 
 export function queryParts(value:string){
   const hash=value.indexOf('#');
@@ -45,7 +60,12 @@ export function queryCredentialForms(url:string,name?:string){
 }
 
 export function encodeHttpPairs(pairs:[string,string][]){
-  return new URLSearchParams(pairs).toString().replace(/%7B%7B(?:\+)*([A-Za-z_][A-Za-z0-9_]*)(?:\+)*%7D%7D/gi,'{{$1}}');
+  return restoreHttpPlaceholders(new URLSearchParams(pairs).toString());
+}
+
+export function restoreHttpPlaceholders(encoded:string){
+  return encoded.replace(/%7B%7B(?:\+|%20)*([A-Za-z_][A-Za-z0-9_]*|%24(?:guid|timestamp))(?:\+|%20)*%7D%7D/gi,
+    (_,key:string)=>'{{'+decodeURIComponent(key)+'}}');
 }
 
 export function withQuery(value:string,pairs:[string,string][]){
@@ -55,12 +75,19 @@ export function withQuery(value:string,pairs:[string,string][]){
 }
 
 export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
-  format?:(variable:HttpEnvironment['variables'][number],encoded:boolean)=>string|undefined){
+  format?:(variable:HttpEnvironment['variables'][number],encoded:boolean)=>string|undefined,
+  dynamic?:(key:DynamicKey)=>string){
   const variables=new Map(env?.variables.filter(v=>v.enabled!==false).map(v=>[v.key,v]));
   const missing=new Set<string>();
   const secrets=new Set<string>();
   function expand(text:string,query=false,credential=false){
-    return text.replace(placeholder,(_,key:string)=>{
+    return text.replace(placeholder,(token,key:string)=>{
+      if(key.startsWith('$')){
+        if(!dynamic)return token;
+        const value=dynamic(key as DynamicKey);
+        if(credential)secrets.add(value);
+        return value;
+      }
       const variable=variables.get(key);
       if(!variable?.value){missing.add(key);return '';}
       const value=variable.value;
@@ -83,10 +110,11 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
         pathError ||= '请填写路径参数 '+key+'。';
         return token;
       }
-      const encoded=encodeURIComponent(value);
+      const materialized=dynamic?value.replace(placeholder,(token,key:string)=>key.startsWith('$')?dynamic(key as DynamicKey):token):value;
+      const encoded=encodeURIComponent(materialized);
       const secret=sensitiveKey(key);
-      if(secret){secrets.add(value);secrets.add(encoded);}
-      return format?.({key,value,secret},true)??encoded;
+      if(secret){secrets.add(materialized);secrets.add(encoded);}
+      return format?.({key,value:materialized,secret},true)??encoded;
     });
     if(filled!==segment && (filled==='.' || filled==='..'))pathError='路径参数不能形成单独的 . 或 .. 路径段。';
     return filled;

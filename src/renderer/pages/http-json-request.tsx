@@ -26,7 +26,7 @@ const messages:Partial<Record<ParseErrorCode,string>>={
 export function formatJsonDraft(source:string):{text:string}|{issue:JsonIssue}{
   // Standalone environment references represent values. Equal-length stand-ins keep
   // parser offsets usable on the draft, including when an environment is unavailable.
-  const tokens=/"(?:\\[\s\S]|[^"\\])*(?:"|$)|\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}/g;
+  const tokens=/"(?:\\[\s\S]|[^"\\])*(?:"|$)|\{\{\s*(?:[A-Za-z_][A-Za-z0-9_]*|\$guid|\$timestamp)\s*\}\}/g;
   const syntax=source.replace(tokens,token=>token.startsWith('"')?token:'"'+'x'.repeat(token.length-2)+'"');
   let issue:JsonIssue|undefined;
   visit(syntax,{onError:(code,offset)=>{
