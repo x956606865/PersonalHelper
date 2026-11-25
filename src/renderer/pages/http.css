@@ -531,3 +531,13 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-record-grid th {position:sticky;top:0;background:var(--muted);font-weight:600}
 .http-record-grid tbody tr+tr td {border-top:1px solid var(--border)}
 .http-record-pages {justify-content:flex-end}
+
+.http-history-scope {font-size:13px}
+.http-history-scope select {max-width:100%;width:auto}
+.http-history-tools {justify-content:flex-start}
+.http-history-tools>.input {width:auto;max-width:min(200px,100%)}
+.http-history-search {position:relative;flex:1 1 210px;min-width:0}
+.http-history-search svg {position:absolute;left:10px;pointer-events:none}
+.http-history-search .input {width:100%;padding-left:32px}
+.http-history-empty {display:grid;justify-items:center;gap:8px;padding:24px 12px;color:var(--muted-foreground)}
+.http-history-empty p {margin:0}

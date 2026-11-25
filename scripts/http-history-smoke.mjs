@@ -76,7 +76,7 @@ try{
   for(const env of ends){
     await dialog().getByLabel('历史环境').selectOption({label:env.name});
     const row=rows.filter({hasText:env.name});await row.waitFor();assert.equal(await rows.count(),1);
-    assert.equal(await row.locator('code').innerText(),'GET '+env.host);
+    assert.equal(await row.locator('code').innerText(),'GET '+env.host+'/health');
     assert.equal(await row.locator('b').innerText(),String(env.status));assert.match(await row.innerText(),new RegExp(env.elapsed+' ms'));
     assert.ok(!Number.isNaN(Date.parse(await row.locator('time').getAttribute('datetime'))));
     await row.click();

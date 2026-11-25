@@ -39,27 +39,46 @@ function HistoryBody({id,edit}:{id:number;edit:EditHistory}){
 
 export function HttpHistoryDialog({requestId,name,close,edit}:{requestId?:string;name?:string;close:()=>void;edit:EditHistory}){
   const {client}=useHttpProject();
+  const [allRequests,setAllRequests]=useState(false),[search,setSearch]=useState(''),[status,setStatus]=useState('all');
   const [env,setEnv]=useState('all'),[page,setPage]=useState(0),[selected,setSelected]=useState<number>();
-  const [data,setData]=useState<HttpHistoryPage>(),[error,setError]=useState('');
+  const [data,setData]=useState<HttpHistoryPage>(),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+  const scopedId=allRequests?undefined:requestId;
+  const filtered=!!search.trim() || env!=='all' || status!=='all';
   useEffect(()=>{
     let active=true;
-    setData(undefined);setError('');setSelected(undefined);
-    client.history({requestId,environmentId:env==='all'?undefined:env==='none'?null:env,page}).then(
-      rows=>{if(active)setData(rows);},()=>{if(active)setError('读取请求历史失败。');});
+    setLoading(true);setError('');setSelected(undefined);
+    client.history({requestId:scopedId,environmentId:env==='all'?undefined:env==='none'?null:env,
+      status:status==='all'?undefined:status==='none'?null:Number(status),search:search.trim(),page}).then(
+      rows=>{if(active){setData(rows);setLoading(false);}},()=>{if(active){setError('读取请求历史失败。');setLoading(false);}});
     return ()=>{active=false;};
-  },[env,page,requestId]);
+  },[client,env,status,search,page,scopedId]);
+  function clearFilters(){setSearch('');setEnv('all');setStatus('all');setPage(0);}
   return <Dialog wide title="请求历史" closeLabel="关闭" onClose={close}>
-    <div className="http-history-tools"><strong>{name || '全部请求'}</strong>
-      <label>环境<select className="input" aria-label="历史环境" value={env} onChange={e=>{setEnv(e.target.value);setPage(0);}}>
+    <div className="http-history-scope">{requestId?<select className="input" aria-label="历史范围" value={allRequests?'all':'current'}
+      onChange={e=>{setAllRequests(e.target.value==='all');clearFilters();}}>
+      <option value="current">{name || '当前请求'}</option><option value="all">全部请求</option>
+    </select>:<strong>全部请求</strong>}</div>
+    <div className="http-history-tools">
+      <label className="http-history-search"><Icon name="search" size={14}/><input className="input" type="search"
+        aria-label="搜索请求名称或路径" placeholder="搜索请求名称或路径" maxLength={512} value={search}
+        onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
+      <select className="input" aria-label="历史环境" value={env} onChange={e=>{setEnv(e.target.value);setPage(0);}}>
         <option value="all">全部环境</option>
         {data?.environments.map(item=><option key={item.id??'none'} value={item.id??'none'}>{item.name}</option>)}
-      </select></label></div>
-    {error?<Notice tone="error">{error}</Notice>:!data?<p role="status">正在读取…</p>:!data.items.length?<p>暂无请求历史。</p>:
+      </select>
+      <select className="input" aria-label="历史状态码" value={status} onChange={e=>{setStatus(e.target.value);setPage(0);}}>
+        <option value="all">全部状态码</option>
+        {data?.statuses.map(code=><option key={code??'none'} value={code??'none'}>{code??'未收到状态码'}</option>)}
+      </select>
+    </div>
+    {error?<Notice tone="error">{error}</Notice>:loading || !data?<p role="status">正在读取…</p>:!data.items.length?
+      <div className="http-history-empty"><p>{filtered?'没有匹配的请求历史。':'暂无请求历史。'}</p>
+        {filtered && <button className="btn btn-secondary btn-sm" onClick={clearFilters}>清除筛选</button>}</div>:
       <div className="http-history-list">{data.items.map(item=><article key={item.id}>
         <button className="http-history-row" aria-expanded={selected===item.id} onClick={()=>setSelected(selected===item.id?undefined:item.id)}>
           <Icon name={selected===item.id?'chevronDown':'chevronRight'} size={14}/>
-          <span className="http-history-destination"><strong>{item.environmentName}{!requestId && ' · '+(item.name || '未命名请求')}</strong>
-            <code>{item.method} {item.host}</code></span>
+          <span className="http-history-destination"><strong>{item.environmentName}{!scopedId && ' · '+(item.name || '未命名请求')}</strong>
+            <code>{item.method} {item.host}{item.path}</code></span>
           <span className="http-history-result"><b data-canceled={item.status===null && item.statusText==='已取消'} data-ok={item.status!==null && item.status>=200 && item.status<300}>{item.status??item.statusText}</b><span>{item.elapsed} ms</span></span>
           <time dateTime={new Date(item.started).toISOString()}>{new Date(item.started).toLocaleString()}</time>
         </button>
