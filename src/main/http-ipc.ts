@@ -6,7 +6,7 @@ import {exportPostmanFolder} from '../contracts/http-postman-export';
 import {writeJsonFile} from './json-file';
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
-import {cookieKey,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
+import {cookieKey,editableCookie,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment,variableKey} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
@@ -130,6 +130,11 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     return !!s.cookies.header(cookieEnvironment.parse(env)??'',{url:url.href,headers:[]});
   });
   handle('cookies',1,(s,_,env)=>s.cookies.list(cookieEnvironment.parse(env)??''));
+  handle('save-cookie',3,(s,_,env,input,original)=>{
+    const cookie=editableCookie.safeParse(input);
+    if(!cookie.success)throw new Error(cookie.error.issues[0]?.message??'请检查 Cookie 字段。');
+    return s.cookies.save(cookieEnvironment.parse(env)??'',cookie.data,cookieKey.nullable().parse(original));
+  });
   handle('remove-cookie',2,(s,_,env,key)=>s.cookies.remove(cookieEnvironment.parse(env)??'',cookieKey.parse(key)));
   handle('history',1,(s,_,filter)=>s.history.list(filter));
   handle('history-detail',1,(s,_,id)=>{

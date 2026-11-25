@@ -103,7 +103,14 @@ export interface HttpResponse extends HttpDuration {size:HttpResponseSize;exampl
 export type HttpSendResult=HttpResponse | (HttpDuration & ({canceled:true;sentRequest?:SentRequest;historyWarning?:string} | {error:string;hops:HttpHop[];sentRequest?:SentRequest;historyWarning?:string}));
 export const cookieKey=z.object({domain:z.string(),path:z.string(),name:z.string()});
 export type HttpCookieKey=z.infer<typeof cookieKey>;
-export interface HttpCookie extends HttpCookieKey {value:string;secure:boolean;httpOnly:boolean;expires:number|null}
+export const editableCookie=cookieKey.extend({
+  name:z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/,'Cookie 名称需要使用有效的 HTTP 标记字符。'),
+  value:z.string().regex(/^[\x20-\x3a\x3c-\x7e]*$/,'Cookie 值需要使用可打印的 ASCII 字符，且不能包含分号。'),
+  domain:z.string().trim().min(1,'请填写域名。'),
+  path:z.string().regex(/^\/[^;\x00-\x1f\x7f]*$/,'路径必须以 / 开头，且不能包含分号或控制字符。'),
+  secure:z.boolean(),httpOnly:z.boolean(),hostOnly:z.boolean(),expires:z.number().int().nullable(),
+});
+export type HttpCookie=z.infer<typeof editableCookie>;
 export interface HttpClient {
   browserLogin(action:'status'|'start'|'cancel',context:BrowserLoginContext):Promise<BrowserLoginStatus|null>;
   importFilePath(file:File):string;
@@ -113,6 +120,7 @@ export interface HttpClient {
   writeWorkspace(edit:WorkspaceEdit):Promise<void>;
   previewCookies(environment:string|null,url:string):Promise<boolean>;
   listCookies(environment:string|null):Promise<HttpCookie[]>;
+  saveCookie(environment:string|null,cookie:HttpCookie,original:HttpCookieKey|null):Promise<HttpCookie[]>;
   removeCookie(environment:string|null,key:HttpCookieKey):Promise<HttpCookie[]>;
   copyResponseValues(json:string):Promise<void>;
   copyCurl(draft:AuthDraft,environment:HttpEnvironment|undefined,files:File[]):Promise<string[]>;

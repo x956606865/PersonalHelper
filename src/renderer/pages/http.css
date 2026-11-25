@@ -118,6 +118,12 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-cookie-info summary {cursor:pointer;width:fit-content}
 .http-cookie-info details code {display:block;margin-top:5px;user-select:text}
 .http-cookie-empty {margin:4px 0}
+.http-cookie-actions,.http-cookie-flags,.http-cookie-flags label {display:flex;align-items:center;gap:4px}
+.http-cookie-form {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px 12px}
+.http-cookie-form .input {width:100%;min-width:0}
+.http-cookie-flags {grid-column:1/-1;flex-wrap:wrap;gap:16px;font-size:13px}
+.http-cookie-flags input {margin:0}
+.http-cookie-flags label {gap:6px}
 .http-json-save {margin-left:12px;padding:0 6px;border:0;border-radius:4px;height:20px;vertical-align:baseline;background:var(--card);color:var(--primary);font:12px var(--font-sans, sans-serif);cursor:pointer;user-select:none;opacity:0}
 .http-json-line:hover .http-json-save,.http-json-line:focus-within .http-json-save {opacity:1}
 .http-field-form {display:grid;gap:14px}

@@ -777,7 +777,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     {field && environment && <ResponseVariableDialog field={field} environment={environment} close={()=>setField(undefined)} saved={env=>{
       rememberEnvironment(env);setField(undefined);toast('success','变量已保存到 '+env.name);
     }}/>}
-    {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} close={()=>setShowCookies(false)}/>}
+    {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} url={resolved.request.url} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
     {envDialog==='manage' && <EnvironmentManager environments={environments} credentialKeys={environmentCredentialKeys()}
       tabNames={env=>tabs.filter(t=>t.envId===env).map(tabTitle)} saved={rememberEnvironment}
