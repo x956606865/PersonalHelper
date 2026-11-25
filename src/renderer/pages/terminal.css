@@ -605,3 +605,10 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .ssh-project-group summary {cursor:pointer}
 .ssh-project-group summary small {font-weight:400;color:var(--muted-foreground);margin-left:4px}
 .ssh-tab-environment {background:var(--secondary);border-radius:4px;padding:1px 4px;overflow:hidden;text-overflow:ellipsis;max-width:9em}
+
+.ssh-file-log {display:grid;gap:10px;min-width:0;font-size:13px}
+.ssh-file-log header {display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.ssh-log-path {font:12px/1.5 var(--font-mono);overflow-wrap:anywhere;color:var(--muted-foreground)}
+.ssh-file-log pre {margin:0;height:clamp(120px,38vh,420px);overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--muted);padding:12px;user-select:text;cursor:text;font:12px/1.65 var(--font-mono)}
+.ssh-file-log small {color:var(--muted-foreground)}
+.ssh-file-log [role=alert] {margin:0;color:var(--destructive);overflow-wrap:anywhere}

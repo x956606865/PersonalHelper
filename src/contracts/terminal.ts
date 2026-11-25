@@ -27,6 +27,8 @@ export const environmentToolIds = ['pm2','nvm','uv'] as const;
 export type AgentToolId = typeof agentToolIds[number] | typeof environmentToolIds[number];
 export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?:boolean; location?:string; version?:string; command?:string; reason?:string }
 
+export const remoteLogLimit=256 * 1024;
+export interface RemoteLogChunk {token:string;text:string;truncated:boolean}
 export interface RemoteFileEntry {name:string;kind:'directory'|'file'}
 export interface UploadSelection {id:string;name:string}
 
@@ -37,6 +39,9 @@ export interface TerminalClient {
   startBackground(pane:string,cwd:string,command:string):Promise<string>;
   stopBackground(id:string):Promise<void>;
   sshTunnels(pane:string,request:import('./ssh-tunnel').TunnelRequest):Promise<import('./ssh-tunnel').SshTunnel[]>;
+  readRemoteLog(pane:string,cwd:string,name:string,token:string,follow:boolean):Promise<void>;
+  stopRemoteLog(pane:string,token:string):Promise<void>;
+  onRemoteLog(token:string,listener:(chunk:RemoteLogChunk)=>void):()=>void;
   listRemoteEntries(pane:string,cwd:string):Promise<RemoteFileEntry[]>;
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
   chooseUploadFiles(pane:string,cwd:string):Promise<UploadSelection[]>;

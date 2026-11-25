@@ -4,6 +4,7 @@ import {createWriteStream} from 'node:fs';
 import {mkdtemp,open,rename,rm} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
+import {remoteLogLimit,type RemoteLogChunk} from '../contracts/terminal';
 import type {RemoteFileEntry} from '../contracts/terminal';
 import type {SshConnection} from './terminal-ssh';
 
@@ -70,6 +71,42 @@ function channel(remote:SshConnection,script:string,args:string[]) {
   });
   return {child,closed};
 }
+// Follow owns a separate SSH channel. EOF on its stdin stops the remote tail even for an idle file.
+const logScript=`cd "$1" || exit 1
+file="./$2"
+[ -f "$file" ] && [ -r "$file" ] || { echo '请选择当前账号可读的普通文件。' >&2; exit 1; }
+if [ "$3" = follow ]; then set -- -f; else set --; fi
+tail -n 200 "$@" "$file" </dev/null &
+worker=$!
+exec 3<&0
+(read -r stop <&3; kill "$worker" 2>/dev/null) &
+watcher=$!
+wait "$worker"
+status=$?
+kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
+exit "$status"`;
+
+export function openRemoteLog(remote:SshConnection,cwd:string,name:string,token:string,follow:boolean,send:(chunk:RemoteLogChunk)=>void) {
+  const {child,closed}=channel(remote,logScript,[directory(cwd),filename(name),follow?'follow':'preview']);
+  let stopped=false,pending='',truncated=false,timer:ReturnType<typeof setTimeout>|undefined;
+  function flush(){
+    clearTimeout(timer);timer=undefined;
+    if(!stopped && pending)send({token,text:pending,truncated});
+    pending='';truncated=false;
+  }
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data',(text:string)=>{
+    if(stopped)return;
+    pending+=text;
+    if(pending.length>remoteLogLimit){pending=pending.slice(-remoteLogLimit);truncated=true;}
+    timer??=setTimeout(flush,100);
+  });
+  child.stdin.on('error',()=>{});
+  return {token,closed:closed.catch(error=>{if(!stopped)throw error;}).finally(flush),
+    stop:()=>{stopped=true;child.stdin.end();}};
+}
+
 const uploadScript=`set -eu
 cd "$1"
 dest=./$2

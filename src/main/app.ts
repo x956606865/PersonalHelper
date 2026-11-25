@@ -205,6 +205,13 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:background-stop',(e,...args:[string])=>host.stopBackground(owner(e,args,1),args[0]));
   ipcMain.handle('terminal:ssh-tunnels',(event,...args:[string,import('../contracts/ssh-tunnel').TunnelRequest])=>
     host.remote(owner(event,args,2),args[0]).tunnelRequest(args[1]));
+  ipcMain.handle('terminal:remote-log',(e,...args:Parameters<TerminalClient['readRemoteLog']>)=>{
+    const id=owner(e,args,5);
+    return host.readRemoteLog(id,...args,chunk=>{
+      if(!e.sender.isDestroyed() && e.sender.getURL()===trustedURL)e.sender.send('terminal:remote-log-data',chunk);
+    });
+  });
+  ipcMain.handle('terminal:remote-log-stop',(e,...args:[string,string])=>host.stopRemoteLog(owner(e,args,2),...args));
   ipcMain.handle('terminal:remote-entries',(event,...args:[string,string])=>{
     const remote=host.remote(owner(event,args,2),args[0]);
     return remoteEntries(remote,args[1]);

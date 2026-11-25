@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {TerminalFileLog} from './terminal-file-log';
 import {Dialog,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
@@ -29,6 +30,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   const [review,setReview]=useState(target.paths.length>0);
   const [entries,setEntries]=useState<RemoteFileEntry[]>();
   const [name,setName]=useState('');
+  const [log,setLog]=useState<string>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [revision,setRevision]=useState(0);
@@ -83,9 +85,13 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     }catch(reason){setError(message(reason));}finally{setBusy(false);}
   }
 
+  if(log)return <TerminalFileLog pane={pane} cwd={cwd} name={log} host={host} close={close}
+    back={()=>{setLog(undefined);requestAnimationFrame(()=>list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus());}}/>;
+
   return <Dialog wide title="SSH 文件传输" closeLabel="关闭" onClose={()=>{if(!busy)close();}} footer={<>
     {review?<button className="btn btn-ghost ssh-browse-back" disabled={busy} onClick={()=>{setReview(false);setPaths([]);}}>返回目录</button>:
       <button className="btn btn-secondary ssh-browse-back" disabled={busy} onClick={()=>void choose()}>上传到此处</button>}
+    {!review && selected?.kind==='file' && <button className="btn btn-secondary" disabled={busy} onClick={()=>setLog(selected.name)}>查看日志</button>}
     <button className="btn btn-ghost" disabled={busy} onClick={close}>取消</button>
     <button className="btn btn-primary" disabled={busy || (review?!paths.length:!selected)} onClick={()=>void transfer()}>
       {busy?'处理中…':review?'上传':selected?.kind==='directory'?'打开文件夹':'下载到…'}</button>

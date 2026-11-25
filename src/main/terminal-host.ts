@@ -1,3 +1,5 @@
+import {openRemoteLog} from './terminal-file-transfer';
+import type {RemoteLogChunk} from '../contracts/terminal';
 import {diskMounts,startDiskScan} from './terminal-disk';
 import {listListeningPorts} from './listening-ports';
 import { randomUUID } from 'node:crypto';
@@ -86,6 +88,7 @@ interface Session {
   background?:boolean;
   stopRemoteJob?:()=>Promise<boolean>;
   remoteStopConfirmed?:boolean;
+  fileLog?:ReturnType<typeof openRemoteLog>;
   diskScan?:ReturnType<typeof startDiskScan>;
   docker?:PaneDocker;
   pm2?:PanePm2;
@@ -271,6 +274,18 @@ export class TerminalHost {
   firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
     return requestFirewall(this.sshTarget(owner,pane),request,password);
   }
+  async readRemoteLog(owner:number,pane:string,cwd:string,name:string,token:string,follow:boolean,send:(chunk:RemoteLogChunk)=>void) {
+    const session=this.owned(owner,pane);
+    if(typeof token!=='string' || typeof follow!=='boolean')throw new Error('日志请求无效。');
+    session.fileLog?.stop();
+    const log=openRemoteLog(this.sshTarget(owner,pane),cwd,name,token,follow,send);
+    session.fileLog=log;
+    try {await log.closed;} finally {if(session.fileLog===log)session.fileLog=undefined;}
+  }
+  stopRemoteLog(owner:number,pane:string,token:string) {
+    const log=this.owned(owner,pane).fileLog;
+    if(log?.token===token)log?.stop();
+  }
   diskMounts(owner:number,pane:string) {
     return diskMounts(this.machinePane(owner,pane).remote);
   }
@@ -379,6 +394,7 @@ export class TerminalHost {
     this.sessions.set(id,session);
     const output = terminal.onData(onData ?? (data => this.send(owner, { id, type: 'data', data })));
     const exit = terminal.onExit(({ exitCode, signal }) => {
+      session.fileLog?.stop();
       session.diskScan?.cancel();
       onExit?.();
       this.sessions.delete(id);

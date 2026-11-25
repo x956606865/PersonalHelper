@@ -124,6 +124,12 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   startBackground:(pane,cwd,command)=>ipcRenderer.invoke('terminal:background-start',pane,cwd,command),
   stopBackground:id=>ipcRenderer.invoke('terminal:background-stop',id),
   sshTunnels:(pane,request)=>ipcRenderer.invoke('terminal:ssh-tunnels',pane,request),
+  readRemoteLog:(pane,cwd,name,token,follow)=>ipcRenderer.invoke('terminal:remote-log',pane,cwd,name,token,follow),
+  stopRemoteLog:(pane,token)=>ipcRenderer.invoke('terminal:remote-log-stop',pane,token),
+  onRemoteLog:(token,listener)=>onChanged('terminal:remote-log-data',payload=>{
+    const chunk=payload as import('../contracts/terminal').RemoteLogChunk;
+    if(chunk.token===token)listener(chunk);
+  }),
   listRemoteEntries:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-entries',pane,cwd),
   listRemoteFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:remote-files',pane,cwd),
   chooseUploadFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:upload-choose',pane,cwd),
