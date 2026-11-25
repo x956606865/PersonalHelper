@@ -48,7 +48,8 @@ try{
       await client.save(entry);records.push(entry);
     }
     await client.history({page:0});
-    return {stock,archive,target,business,orders,records};
+    const folders=await client.listFolders();
+    return {stock:folders.find(f=>f.id===stock.id),archive:folders.find(f=>f.id===archive.id),target,business,orders,records};
   },'http://127.0.0.1:'+server.address().port);
   // Pre-existing rows, written offline to keep the service counter at zero throughout.
   execFileSync('python3',['-c',`import sqlite3,sys

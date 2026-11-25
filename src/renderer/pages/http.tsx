@@ -162,9 +162,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [projectQuery,setProjectQuery]=useState<QueryDefault[]>([]);
   const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
   const folderIndex=useMemo(()=>indexFolders(folders),[folders]);
-  function rememberEntry(entry:SavedRequest){
-    setEntries(rows=>[...rows.filter(e=>e.id!==entry.id),entry].sort((a,b)=>a.name.localeCompare(b.name)));
+  function rememberEntries(changed:SavedRequest[]){
+    const ids=new Set(changed.map(entry=>entry.id));
+    setEntries(rows=>[...rows.filter(entry=>!ids.has(entry.id)),...changed].sort((a,b)=>a.name.localeCompare(b.name)));
   }
+  function rememberEntry(entry:SavedRequest){rememberEntries([entry]);}
   const layoutRef=useRef<HTMLDivElement>(null);
   const [compact,setCompact]=useState(false);
   const [libraryOverride,setLibraryOverride]=useState<boolean>();
@@ -664,7 +666,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntries} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=tabTitle(item);
