@@ -541,3 +541,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-history-search .input {width:100%;padding-left:32px}
 .http-history-empty {display:grid;justify-items:center;gap:8px;padding:24px 12px;color:var(--muted-foreground)}
 .http-history-empty p {margin:0}
+
+.http-project-config {display:flex;align-items:flex-end;gap:4px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.http-project-config .http-project-picker {margin:0;padding:0;border:0;flex:1;min-width:0}
+.http-project-config>button {flex:none}

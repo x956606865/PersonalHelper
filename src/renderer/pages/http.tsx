@@ -1,3 +1,5 @@
+import {InheritedQueryEditor} from './http-inherited-query';
+import {inheritedQuery,withQueryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
 import {useBrowserLogin} from './http-browser-login';
 import {HttpSplitLayout,type RequestScroll} from './http-split-layout';
 import {readBodyDefinition} from '../../contracts/http-body-definition';
@@ -154,6 +156,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const tabPrefix='http-tab'+suffix+'-';
   const toast=useToast();
   const [entries,setEntries]=useState<SavedRequest[]>([]);
+  const [projectQuery,setProjectQuery]=useState<QueryDefault[]>([]);
   const [folders,setFolders]=useState<HttpFolder[]>([]),[saveFolder,setSaveFolder]=useState('');
   const folderIndex=useMemo(()=>indexFolders(folders),[folders]);
   function rememberEntry(entry:SavedRequest){
@@ -226,7 +229,11 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [libraryReady,setLibraryReady]=useState(false);
   const folderReady=!selected?.folderId || folderIndex.byId.has(selected.folderId);
   const defaults=folderHeaders(selectedHttp?.folderId,folderIndex.byId);
-  const effectiveDraft=withFolderHeaders(draft,paused.headers,defaults);
+  const queryDefaults=inheritedQuery(projectQuery,selectedHttp?.folderId,folderIndex.byId);
+  function inheritedDraft<T extends HttpRequest>(input:T){
+    return withQueryDefaults(withFolderHeaders(input,paused.headers,defaults),paused.query,queryDefaults);
+  }
+  const effectiveDraft=inheritedDraft(draft);
   const withAuth=applyAuth(effectiveDraft,policy,ancestorPolicies);
   const resolved=resolveHttpDraft(withAuth,environment);
   const login=useBrowserLogin(client,environment?.id,resolved.request.url,active.ws?undefined:resolved.browserGrant);
@@ -292,8 +299,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }))),[]);
   useEffect(()=>{
     let active=true;
-    Promise.all([client.listEnvironments(),client.listFolders(),client.list()]).then(([envs,dirs,requests])=>{
-      if(active){setEnvironments(envs);setFolders(dirs);setEntries(requests);setLibraryReady(true);}
+    Promise.all([client.listEnvironments(),client.listFolders(),client.list(),client.projectQuery()]).then(([envs,dirs,requests,query])=>{
+      if(active){setEnvironments(envs);setFolders(dirs);setEntries(requests);setProjectQuery(query);setLibraryReady(true);}
     },e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
@@ -367,6 +374,10 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function openHistory(sent:SentRequest,needsCookie?:boolean){
     const item=createTab(nextNumber.current++,sent.environmentId??'',historyDraft(sent,needsCookie));
+    // A history replay starts with the captured URL, even if project defaults have changed.
+    const sentKeys=new Set(new URLSearchParams(queryParts(item.draft.url).query).keys());
+    const offset=[...new URLSearchParams(queryParts(item.draft.url).query)].length;
+    item.paused.query=projectQuery.filter(row=>!sentKeys.has(row.pair[0])).map(({pair},i)=>({index:offset+i,pair}));
     item.auth=sent.edit?.auth;
     setTabs(items=>[...items,item]);setActiveId(item.id);setShowHistory(false);
   }
@@ -410,7 +421,17 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const newId=crypto.randomUUID();
     const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth;
     const defaults=folderHeaders(entry.folderId,folderIndex.byId);
-    setTabs(items=>items.map(t=>t.id===entry.id?{...t,id:newId,auth:t.auth??inherited,draft:t.ws?t.draft:withFolderHeaders(t.draft,t.paused.headers,defaults)}:t));
+    const query=inheritedQuery(projectQuery,entry.folderId,folderIndex.byId);
+    setTabs(items=>items.map(t=>{
+      if(t.id!==entry.id)return t;
+      if(t.ws)return {...t,id:newId,auth:t.auth??inherited};
+      const draft=withQueryDefaults(withFolderHeaders(t.draft,t.paused.headers,defaults),t.paused.query,query);
+      const active=new URLSearchParams(queryParts(draft.url).query);
+      const localKeys=new Set([...active.keys(),...t.paused.query.map(r=>r.pair[0])]);
+      const suppressed=query.filter(r=>r.folderId && !r.enabled && !localKeys.has(r.pair[0]));
+      const offset=active.size+t.paused.query.length;
+      return {...t,id:newId,auth:t.auth??inherited,draft,paused:{...t.paused,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
+    }));
     setActiveId(current=>current===entry.id?newId:current);
     toast('success','请求已删除');
   }
@@ -490,7 +511,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   async function copyCurl(){
     try{
       const files=uploadFiles();
-      const variables=await client.copyCurl(applyAuth(withFolderHeaders(checked(true),paused.headers,defaults),policy,ancestorPolicies),environment,files);
+      const variables=await client.copyCurl(applyAuth(inheritedDraft(checked(true)),policy,ancestorPolicies),environment,files);
       toast('success',variables.length?'已复制 cURL，运行前请设置 '+variables.join('、'):'已复制 cURL');
     }catch(e){toast('error',errorText(e));}
   }
@@ -547,7 +568,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
     const keys=credentialVariableNames([...folders,...entries,...tabs,...sources].map(item=>item.auth));
     // A request may bind a credential directly in a header or a query parameter.
-    for(const request of [...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
+    const sharedQuery=[...projectQuery,...folders.flatMap(f=>f.query??[])];
+    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
       const {query}=queryParts(request.url);
       for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
         if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
@@ -623,7 +645,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      libraryReady={libraryReady} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntry} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=entries.find(e=>e.id===item.id)?.name??((item.ws?'WebSocket ':'新请求 ')+item.number);
@@ -725,7 +747,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
               {login.error && <span role="alert" className="http-missing">{login.error}</span>}</div>}
             {!validAuth && <p className="http-missing">请检查鉴权设置和环境变量名。</p>}</>}
           {tab==='请求头' && <InheritedHeaders parameters={selectedHttp?.parameters?.filter(p=>p.location==='header')} preview={headerPreview} defaults={defaults} paths={folderIndex.paths} rows={pairRows(draft.headers,paused.headers)} update={updateHeaders}/>}
-          {tab==='查询参数' && (draft.url.trim()?pairsEditor(queryRows(draft.url,paused.query),updateQuery,'参数',true,{parameters:selectedHttp?.parameters?.filter(p=>p.location==='query')}):<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
+          {tab==='查询参数' && (draft.url.trim()?<InheritedQueryEditor rows={queryRows(draft.url,paused.query)} update={updateQuery} paths={folderIndex.paths} defaults={queryDefaults} parameters={selectedHttp?.parameters?.filter(p=>p.location==='query')}/>:<p className="http-muted">填写 URL 后可编辑查询参数。</p>)}
           </div></fieldset>
         </div>
       </section>}</VariableOptions.Provider>} responses={tabs.filter(item=>!item.ws).map(item=><Activity key={item.id} mode={item.id===id?'visible':'hidden'}>

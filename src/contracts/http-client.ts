@@ -1,3 +1,4 @@
+import {queryDefaults,type QueryDefault} from './http-query-defaults';
 import type {BrowserLoginContext,BrowserLoginStatus} from './http-oauth';
 import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
 import {bodyDefinition} from './http-body-definition';
@@ -54,8 +55,9 @@ export const requestExample=z.object({
 });
 export type RequestExample=z.infer<typeof requestExample>;
 export const folderHeaderList=fields.shape.headers.refine(rows=>new Set(rows.map(([key])=>key.toLowerCase())).size===rows.length,'公共请求头名称不能重复。');
-export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth;headers?:HttpRequest['headers']}
+export interface HttpFolder {id:string;parentId:string|null;name:string;auth?:HttpAuth;headers?:HttpRequest['headers'];query?:QueryDefault[]}
 export const folderChange=z.union([
+  z.object({query:queryDefaults}).strict(),
   z.object({auth:httpAuth.nullable()}).strict(),
   z.object({headers:folderHeaderList}).strict(),
   z.object({name:z.string().trim().min(1).max(120)}).strict(),
@@ -117,6 +119,8 @@ export interface HttpClient {
   exportEnvironment(env:HttpEnvironment,credentialKeys:string[]):Promise<boolean>;
   exportOpenApi(id:string):Promise<number>;
   exportFolder(id:string):Promise<{count:number;skipped:number}|null>;
+  projectQuery():Promise<QueryDefault[]>;
+  saveProjectQuery(query:QueryDefault[]):Promise<QueryDefault[]>;
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;

@@ -98,11 +98,13 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     const id=s.folders.destination(input);
     if(!id)throw new Error('请选择要导出的文件夹。');
     const [entries,envs]=await Promise.all([listRequests(s.requests),listEnvironments(s.environments)]);
-    const result=exportPostmanFolder(id,s.folders.list(),entries,envs);
+    const result=exportPostmanFolder(id,s.folders.list(),entries,envs,s.folders.projectQuery());
     const written=await exportJsonFile(window,result.name,'Collection','.postman_collection.json',result.collection);
     return written?{count:result.count,skipped:result.skipped}:null;
   });
   handle('load-import-document',1,(_,__,url)=>loadImportDocument(url));
+  handle('project-query',0,s=>s.folders.projectQuery());
+  handle('save-project-query',1,(s,_,rows)=>s.folders.saveProjectQuery(rows));
   handle('folders',0,s=>s.folders.list());
   handle('create-folder',2,(s,_,parent,name)=>s.folders.create(parent,name));
   handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));

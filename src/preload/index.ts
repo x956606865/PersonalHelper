@@ -182,6 +182,7 @@ function createHttpClient(projectId:string):HttpClient{
     exportEnvironment:(env,keys)=>invoke('http:export-environment',env,keys),
     exportOpenApi:id=>invoke('http:export-openapi',id),
     exportFolder:id=>invoke('http:export-folder',id),
+    projectQuery:()=>invoke('http:project-query'),saveProjectQuery:rows=>invoke('http:save-project-query',rows),
     listFolders:()=>invoke('http:folders'),createFolder:(parent,name)=>invoke('http:create-folder',parent,name),
     updateFolder:(id,change)=>invoke('http:update-folder',id,change),
     deleteRequest:id=>invoke('http:delete-request',id),

@@ -1,3 +1,4 @@
+import {queryDefaults,type QueryDefault} from '../contracts/http-query-defaults';
 import {randomUUID} from 'node:crypto';
 import {closeSync,openSync} from 'node:fs';
 import Database from 'better-sqlite3';
@@ -15,10 +16,22 @@ export class HttpFolders {
       this.db.exec('ALTER TABLE folders ADD COLUMN auth TEXT');
     if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='headers'").get())
       this.db.exec('ALTER TABLE folders ADD COLUMN headers TEXT');
+    if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='queryDefaults'").get())
+      this.db.exec('ALTER TABLE folders ADD COLUMN queryDefaults TEXT');
+    this.db.exec('CREATE TABLE IF NOT EXISTS project_query(id INTEGER PRIMARY KEY CHECK(id=1),rows TEXT NOT NULL)');
+  }
+  projectQuery():QueryDefault[]{
+    const row=this.db.prepare<[],{rows:string}>('SELECT rows FROM project_query WHERE id=1').get();
+    return row?JSON.parse(row.rows):[];
+  }
+  saveProjectQuery(input:unknown){
+    const rows=queryDefaults.parse(input);
+    this.db.prepare('INSERT OR REPLACE INTO project_query(id,rows) VALUES(1,?)').run(JSON.stringify(rows));
+    return rows;
   }
   list():HttpFolder[]{
-    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'> & {auth:string|null;headers:string|null}>('SELECT id,name,parentId,auth,headers FROM folders').all()
-      .map(({auth,headers,...folder})=>({...folder,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
+    return this.db.prepare<[],Omit<HttpFolder,'auth'|'headers'|'query'> & {auth:string|null;headers:string|null;queryDefaults:string|null}>('SELECT id,name,parentId,auth,headers,queryDefaults FROM folders').all()
+      .map(({auth,headers,queryDefaults,...folder})=>({...folder,query:queryDefaults?JSON.parse(queryDefaults):undefined,auth:auth?JSON.parse(auth):undefined,headers:headers?JSON.parse(headers):undefined}));
   }
   destination(input:unknown){
     if(input==null)return undefined;
@@ -35,6 +48,10 @@ export class HttpFolders {
     const folders=this.list();
     const folder=folders.find(row=>row.id===id);
     if(!folder)throw new Error('找不到这个文件夹。');
+    if('query' in change){
+      this.db.prepare('UPDATE folders SET queryDefaults=? WHERE id=?').run(JSON.stringify(change.query),id);
+      return {...folder,query:change.query};
+    }
     if('headers' in change){
       this.db.prepare('UPDATE folders SET headers=? WHERE id=?').run(JSON.stringify(change.headers),id);
       return {...folder,headers:change.headers};

@@ -1,3 +1,4 @@
+import {inheritedQuery,withQueryDefaults,type QueryDefault} from './http-query-defaults';
 import {archiveValues,credentialVariables} from './http-archive-values';
 import {folderAuthChain,managedQueryNames,type HttpAuth} from './http-auth';
 import type {HttpFolder,HttpRequest,PausedRows,SavedRequest} from './http-client';
@@ -55,7 +56,7 @@ function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:Pau
   return {method:request.method,url,header,auth:postmanAuth(auth),body};
 }
 
-export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:SavedRequest[],environments:HttpEnvironment[]){
+export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:SavedRequest[],environments:HttpEnvironment[],projectQuery:QueryDefault[]=[]){
   const byId=new Map(folders.map(f=>[f.id,f]));
   const folder=byId.get(id);
   if(!folder)throw new Error('找不到要导出的文件夹。');
@@ -64,14 +65,15 @@ export function exportPostmanFolder(id:string,folders:HttpFolder[],entries:Saved
   function branch(folder:HttpFolder):Item{
     const item=folders.filter(f=>f.parentId===folder.id).sort((a,b)=>a.name.localeCompare(b.name)).map(branch);
     const inherited=folderAuthChain(folder.id,byId).map(f=>f.auth);
+    const query=inheritedQuery(projectQuery,folder.id,byId);
     const defaults=folderHeaders(folder.id,byId);
     for(const entry of entries){
       if(entry.folderId!==folder.id)continue;
       if(entry.kind==='websocket'){skipped++;continue;}
-      const request=serializeRequest(withFolderHeaders(entry.request,entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,managedQueryNames([...inherited,entry.auth]));
+      const request=serializeRequest(withFolderHeaders(withQueryDefaults(entry.request,entry.paused?.query??[],query),entry.paused?.headers??[],defaults),entry.auth,entry.paused,values,managedQueryNames([...inherited,entry.auth]));
       const response=(entry.examples??[]).map(example=>{
         const draft=applyExample(entry.request,example);
-        const originalRequest=serializeRequest(withFolderHeaders(draft,example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,managedQueryNames([...inherited,entry.auth,example.source?.auth]));
+        const originalRequest=serializeRequest(withFolderHeaders(withQueryDefaults(draft,example.pausedQuery??[],query),example.source?[]:entry.paused?.headers??[],defaults),example.source?example.source.auth:entry.auth,{query:example.pausedQuery??[],headers:example.source?[]:entry.paused?.headers??[]},values,managedQueryNames([...inherited,entry.auth,example.source?.auth]));
         const sample=example.response;
         return {name:example.name,originalRequest,code:sample?.status,status:sample?.statusText,
           header:sample?rows(sample.headers,values):undefined,body:sample?values.body(sample.body):undefined};
