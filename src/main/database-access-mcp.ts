@@ -3,9 +3,11 @@ import {randomBytes} from 'node:crypto';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
-import {accessTable,type AccessTable,type AccessParam} from '../contracts/database-access';
+import {accessTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
 
 export interface AccessTools {
+  propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
+  updateStatus(id:string,proposal:string):unknown;
   catalog():unknown;
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
@@ -35,6 +37,9 @@ export async function listenDatabaseMcp(tools:AccessTools){
         inputSchema:{id:z.uuid(),sql:z.string().trim().min(1).max(16000).refine(s=>!s.includes('\0')),
           params:z.array(z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])).max(64).default([]),
           limit:z.number().int().min(1).max(100).default(50)}},async({id,sql,params,limit})=>content(await tools.query(id,sql,params,limit)));
+      server.registerTool('propose_update',{description:'Propose changing one row by its full primary key. Requires approved table access, an enabled write policy and separate human confirmation for this exact change.',
+        inputSchema:{id:z.uuid(),table:accessTable,key:updateFields,changes:updateFields}},async({id,table,key,changes})=>content(await tools.propose(id,table,key,changes)));
+      server.registerTool('update_status',{description:'Check a previous single-row update proposal.',inputSchema:{id:z.uuid(),proposal:z.uuid()}},({id,proposal})=>content(tools.updateStatus(id,proposal)));
       server.registerTool('read_rows',{description:'Read up to 50 rows of an approved table, optionally matching a column value as text. All results are archived locally.',
         inputSchema:{id:z.uuid(),table:accessTable,limit:z.number().int().min(1).max(50).default(25),
           filter:z.object({column:accessTable.shape.name,value:z.string().max(4096)}).strict().optional()}},async({id,table,limit,filter})=>content(await tools.read(id,table,limit,filter)));

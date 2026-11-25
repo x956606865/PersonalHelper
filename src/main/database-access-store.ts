@@ -10,6 +10,7 @@ export class AccessStore {
       closeSync(openSync(this.file,'a',0o600));chmodSync(this.file,0o600);
       const db=new Database(this.file);
       db.exec(`CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, record TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
         CREATE INDEX IF NOT EXISTS reads_by_grant ON reads(grant_id,id)`);
       this.connection=db;
@@ -18,6 +19,15 @@ export class AccessStore {
         this.save({...grant,status:'revoked',ended:Date.now(),roleState:grant.role?'cleanupPending':undefined});
     }
     return this.connection;
+  }
+  allows(target:string,relation:string){
+    return !!this.db.prepare('SELECT 1 FROM write_policies WHERE target=? AND relation=?').get(target,relation);
+  }
+  policies(target:string){
+    return new Set(this.db.prepare<[string],{relation:string}>('SELECT relation FROM write_policies WHERE target=?').all(target).map(r=>r.relation));
+  }
+  policy(target:string,relation:string,confirm:boolean){
+    this.db.prepare(confirm?'INSERT OR IGNORE INTO write_policies VALUES (?,?)':'DELETE FROM write_policies WHERE target=? AND relation=?').run(target,relation);
   }
   save(grant:AccessGrant){
     this.db.prepare('INSERT OR REPLACE INTO grants VALUES (?,?)').run(grant.id,JSON.stringify(grant));

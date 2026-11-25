@@ -239,3 +239,8 @@
 .db-access-card .db-scroll {min-height:0;max-height:26vh}
 
 .db-access-body input[type=checkbox] {accent-color:var(--primary)}
+.db-write-policy {margin-top:10px}
+.db-write-policy .input {width:auto;max-width:100%}
+.db-update-card code,.db-update-card small {overflow-wrap:anywhere}
+.db-update-card table {width:100%;border-collapse:collapse;text-align:left}
+.db-update-card th,.db-update-card td {padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere}

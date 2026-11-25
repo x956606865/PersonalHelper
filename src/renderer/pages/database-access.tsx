@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessAction,type AccessAudit,type AccessGrant,type AccessReply,type AccessResult} from '../../contracts/database-access';
+import {tableKey,type AccessAction,type AccessAudit,type AccessGrant,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {api} from '../lib/bridge';
 import {Dialog,Notice} from '../components/ui';
@@ -33,11 +33,29 @@ function GrantCard({grant,busy,act,history}:{grant:AccessGrant;busy:boolean;act:
     </>}
   </article>;
 }
+const valueText=(value:unknown)=>value===null?'NULL':JSON.stringify(value);
+function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
+  const disabled=busy||u.status!=='pending';
+  return <article className="db-access-card db-update-card">
+    <header><strong>审批单行更新</strong><span className="db-access-status">{u.status==='pending'?'待确认':'提交中'}</span></header>
+    <div>{grant.purpose}</div><small>{grant.connection} · {grant.destination} · {grant.database}</small>
+    <div><code>{u.table.schema}.{u.table.name}</code> · {u.key.map(k=>k.column+' = '+valueText(k.value)).join('，')}</div>
+    {u.message&&<strong>{u.message}</strong>}
+    <div className="db-scroll"><table aria-label="字段变更"><thead><tr><th>字段</th><th>原值</th><th>新值</th></tr></thead>
+      <tbody>{u.changes.map((f,i)=><tr key={f.column}><td>{f.column}</td><td>{valueText(u.before[i])}</td><td>{valueText(f.value)}</td></tr>)}</tbody></table></div>
+    <code>{u.sql}</code><small>绑定参数 {JSON.stringify(u.params)}</small>
+    <div className="db-access-actions"><button className="btn btn-secondary btn-sm" disabled={disabled} onClick={()=>act({action:'denyUpdate',id:u.id,revision:u.revision})}>拒绝修改</button>
+      <button className="btn btn-primary btn-sm" disabled={disabled} onClick={()=>act({action:'approveUpdate',id:u.id,revision:u.revision})}>批准此次更新</button></div>
+  </article>;
+}
 export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>void}){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
+  const [notice,setNotice]=useState('');
+  const [policyKey,setPolicyKey]=useState('');
+  const policy=state?.policies.find(p=>tableKey(p.table)===policyKey)??state?.policies[0];
   const resultView=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{if(result)resultView.current?.scrollIntoView({block:'nearest'});},[result]);
   useEffect(()=>{
@@ -48,10 +66,10 @@ export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>v
     return ()=>{live=false;off();};
   },[]);
   async function act(op:AccessAction,grant?:AccessGrant){
-    setBusy(true);setError('');
+    setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);setCopied(op.action==='copyConfig');}
+      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries});setResult(undefined);}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
@@ -60,17 +78,18 @@ export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>v
   return <Dialog wide title={history?'查询记录':'AI 数据库访问'} closeLabel="关闭" onClose={close}>
     {history&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
         <strong>{history.grant.purpose}</strong><small>{history.grant.connection} · {history.grant.database} · {label[history.grant.status]} · {date(history.grant.created)}</small></div>}
-    <div className="db-access-body">{error&&<Notice tone="error">{error}</Notice>}
+    <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
       {history?<>
         {!history.entries.length&&<p>此授权尚无查询记录。</p>}{history.entries.map(e=><article key={e.id} className="db-access-card">
-          <header><strong>{e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行'}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
+          <header><strong>{e.decision??(e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
           {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
-          {e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>执行角色 <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?<small>{e.error}</small>:
+          {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?(e.error!==e.decision&&<small>{e.error}</small>):
             <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
           {result?.id===e.id&&result.data.more&&<small>本次仅返回部分行</small>}
           {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>)}</>:<>
+        {state?.updates.map(u=><UpdateCard key={u.id} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
         <div className="db-access-card"><header><strong>本地 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
           {state?.endpoint?<><small>{state.connection} · {state.database}</small><code>{state.endpoint}</code>
             <div className="db-access-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig'})}>{copied?'已复制配置':'复制客户端配置'}</button>
@@ -80,6 +99,12 @@ export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>v
               <button className="btn btn-primary btn-sm" disabled={!state||busy||!profile} onClick={()=>void act({action:'start',profile})}>启用 MCP</button></div>
               <small>启用后，客户端可查看此连接的表名。读取数据须经审批，返回结果保存在本机。</small></>}
         </div>
+        {state?.target&&policy&&<details className="db-access-card"><summary>表写入策略</summary>
+          <div className="db-access-actions db-write-policy"><select aria-label="策略目标表" className="input" value={tableKey(policy.table)} onChange={e=>setPolicyKey(e.target.value)}>
+            {state.policies.map(p=><option key={tableKey(p.table)} value={tableKey(p.table)}>{p.table.schema}.{p.table.name}</option>)}</select>
+            <select aria-label="写入策略" className="input" disabled={busy} value={policy.confirm?'confirm':'deny'}
+              onChange={e=>void act({action:'writePolicy',target:state.target!,table:policy.table,confirm:e.target.value==='confirm'})}>
+              <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
         <h3>访问申请</h3>{state?.grants.length?state.grants.map(g=><GrantCard key={g.id} grant={g} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
       </>}
     </div>

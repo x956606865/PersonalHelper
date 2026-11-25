@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig} from 'pg';
-import {tableKey,type AccessAction,type AccessGrant,type AccessReply,type AccessResult,type AccessTable,type AccessParam} from '../contracts/database-access';
+import {tableKey,type AccessAction,type AccessGrant,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {listenDatabaseMcp} from './database-access-mcp';
 import {createAccessRole,removeAccessRole,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {foreignKeyColumns} from './database-schema';
+import {inspectUpdate,updateStatement,qualifiedTable} from './database-access-update';
 import {AccessStore} from './database-access-store';
 import {readSqlPreview} from './database-sql';
 
@@ -15,7 +16,7 @@ export interface AccessTarget {
 interface Lease {provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
-  leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+  updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
 const describeColumns=`WITH rel AS (SELECT $1::oid AS oid), fk AS (${foreignKeyColumns})
   SELECT a.attname AS column_name,format_type(a.atttypid,a.atttypmod) AS data_type,NOT a.attnotnull AS nullable,
@@ -53,6 +54,7 @@ export class DatabaseAccess {
     lease.grant.status=status;lease.grant.ended=Date.now();
     if(lease.grant.role)lease.grant.roleState='cleanupPending';
     this.store.save(lease.grant);
+    for(const u of ep.updates.values())if(u.grantId===lease.grant.id && u.status==='pending')this.closeUpdate(u,'授权已结束');
     for(const client of lease.clients)void client.end().catch(()=>{});
     this.changed();
     lease.ending=(async()=>{
@@ -65,7 +67,7 @@ export class DatabaseAccess {
     if(this.current || this.stopping)throw new Error('请先停止当前 MCP 连接。');
     // Recover interrupted grants before creating any new ones.
     this.store.list();
-    const ep:Endpoint={owner,session:randomUUID(),tables:new Map(),leases:new Map()};this.current=ep;
+    const ep:Endpoint={owner,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map()};this.current=ep;
     const check=()=>{if(this.current!==ep)throw new Error('MCP 已停止。');};
     try{
       const target=await this.open(owner,profile,ep.session);
@@ -94,6 +96,8 @@ export class DatabaseAccess {
           ep.leases.set(grant.id,lease);this.changed(ep.owner);return grant;
         },
         status:id=>lookup(id).grant,
+        propose:(id,table,key,changes)=>this.propose(ep,lookup(id),table,key,changes),
+        updateStatus:(id,proposal)=>{lookup(id);const u=ep.updates.get(proposal);if(u?.grantId!==id)throw new Error('未知的修改申请。');return {status:u.status,message:u.message,revision:u.revision};},
         describe:(id,table)=>{
           const lease=lookup(id);
           const refs=lease.grant.approved.map(t=>ep.tables.get(tableKey(t))!.oid);
@@ -104,6 +108,81 @@ export class DatabaseAccess {
       });
       check();this.changed();
     }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
+  }
+  private policyTarget(ep:Endpoint){return JSON.stringify([ep.target!.profileId,ep.target!.identity,ep.target!.database]);}
+  private relation(ep:Endpoint,table:AccessTable){return JSON.stringify([table.schema,table.name,ep.tables.get(tableKey(table))?.oid]);}
+  private allowUpdate(ep:Endpoint,lease:Lease,table:AccessTable){
+    if(this.current!==ep || lease.grant.status!=='active' || Date.now()>=(lease.grant.expires??0) ||
+      !lease.grant.approved.some(t=>tableKey(t)===tableKey(table)))throw new Error('此表没有有效授权。');
+    if(!this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入。');
+  }
+  private logUpdate(u:UpdateProposal,decision:string,outcome:'blocked'|'failed'|'success',result?:AccessResult,started=Date.now()){
+    this.store.add(u.grantId,{operation:'update',proposalId:u.id,comparison:u.before.length?u.changes.map((f,i)=>({column:f.column,before:u.before[i]??null,after:f.value})):undefined,decision,outcome,sql:u.sql,params:u.params,role:roleName(u.grantId),
+      started,elapsed:Date.now()-started,rows:result?.rows.length??0,error:result?undefined:decision},result);
+  }
+  private closeUpdate(u:UpdateProposal,message:string){
+    u.status='closed';u.message=message;this.logUpdate(u,'未执行 · '+message,'blocked');
+  }
+  private async updateClient<T>(ep:Endpoint,lease:Lease,fn:(c:Client)=>Promise<T>){
+    const c=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c search_path=pg_catalog'});
+    lease.clients.add(c);c.on('error',()=>{});
+    try{await c.connect();return await fn(c);}finally{lease.clients.delete(c);await c.end().catch(()=>{});}
+  }
+  private async propose(ep:Endpoint,lease:Lease,table:AccessTable,key:UpdateFields,changes:UpdateFields){
+    const u:UpdateProposal={id:randomUUID(),grantId:lease.grant.id,table,key,changes,revision:1,status:'pending',
+      before:[],version:'',sql:updateStatement(table,key,changes),params:[...changes,...key].map(f=>f.value)};
+    try{
+      this.allowUpdate(ep,lease,table);
+      const row=await this.updateClient(ep,lease,async c=>{
+        await c.query('BEGIN READ ONLY');await c.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
+        return inspectUpdate(c,table,ep.tables.get(tableKey(table))!.oid,key,changes);
+      });
+      this.allowUpdate(ep,lease,table);
+      Object.assign(u,row);u.params.push(row.version);
+      ep.updates.set(u.id,u);this.logUpdate(u,'等待审批','blocked');this.changed(ep.owner);
+      return {proposal:u.id,status:u.status,revision:u.revision};
+    }catch(e){this.closeUpdate(u,e instanceof Error?e.message:String(e));throw e;}
+  }
+  private async decideUpdate(ep:Endpoint,id:string,revision:number,approve:boolean){
+    const u=ep.updates.get(id);
+    if(!u || u.status!=='pending' || u.revision!==revision)throw new Error('这版修改已处理或已过期。');
+    if(!approve){this.closeUpdate(u,'用户拒绝');this.changed();return;}
+    const lease=ep.leases.get(u.grantId)!;
+    this.allowUpdate(ep,lease,u.table);
+    u.status='executing';this.logUpdate(u,'已批准 · 等待数据库确认','blocked');this.changed();
+    const started=Date.now();
+    let committing=false,rolledBack=false;
+    try{
+      await this.updateClient(ep,lease,async c=>{
+        const role=escapeIdentifier(roleName(u.grantId)),name=qualifiedTable(u.table),cols=u.changes.map(f=>escapeIdentifier(f.column)).join(', ');
+        await c.query('BEGIN READ WRITE');
+        try{
+          await c.query('LOCK TABLE ONLY '+name+' IN ROW EXCLUSIVE MODE');
+          await c.query('GRANT UPDATE ('+cols+') ON '+name+' TO '+role);
+          await c.query('SET LOCAL ROLE '+role);
+          const row=await inspectUpdate(c,u.table,ep.tables.get(tableKey(u.table))!.oid,u.key,u.changes,true);
+          this.allowUpdate(ep,lease,u.table);
+          if(row.version!==u.version || JSON.stringify(row.before)!==JSON.stringify(u.before)){
+            await c.query('ROLLBACK');this.allowUpdate(ep,lease,u.table);
+            this.logUpdate(u,'未执行 · 原值已变化','blocked');
+            Object.assign(u,row,{status:'pending',revision:u.revision+1,message:'原值已变化，请核对后重新批准。'});
+            u.params=[...u.changes,...u.key].map(f=>f.value).concat(row.version);return;
+          }
+          const data=await c.query({text:u.sql,values:u.params,rowMode:'array'});
+          if(data.rowCount!==1)throw new Error('目标记录已改变，更新未提交。');
+          await c.query('RESET ROLE');await c.query('REVOKE UPDATE ('+cols+') ON '+name+' FROM '+role);
+          this.allowUpdate(ep,lease,u.table);committing=true;await c.query('COMMIT');
+          u.status='committed';u.message='已提交';
+          this.logUpdate(u,'已提交','success',{columns:u.changes.map(f=>f.column),rows:data.rows,more:false},started);
+        }catch(e){
+          if(!committing)rolledBack=await c.query('ROLLBACK').then(()=>true,()=>false);
+          throw e;
+        }
+      });
+    }catch(e){
+      u.status='closed';u.message=(committing?'提交结果待核实':rolledBack?'已回滚':'未提交')+' · '+(e instanceof Error?e.message:String(e));
+      this.logUpdate(u,u.message,'failed',undefined,started);
+    }finally{this.changed();}
   }
   private async read(ep:Endpoint,lease:Lease,table:AccessTable,limit:number,filter?:{column:string;value:string}){
     const qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
@@ -161,6 +240,18 @@ export class DatabaseAccess {
     if(op.action==='start')await this.start(owner,op.profile);
     if(op.action==='stop')await this.stop();
     const ep=this.current;
+    let updateNotice:{message:string;failed:boolean}|undefined;
+    if(op.action==='writePolicy'){
+      if(!ep?.target || op.target!==this.policyTarget(ep) || !ep.tables.has(tableKey(op.table)))throw new Error('当前数据库或目标表已改变。');
+      this.store.policy(op.target,this.relation(ep,op.table),op.confirm);
+      if(!op.confirm)for(const u of ep.updates.values())if(u.status==='pending' && tableKey(u.table)===tableKey(op.table))this.closeUpdate(u,'表已禁止写入');
+      this.changed();
+    }
+    if(op.action==='approveUpdate' || op.action==='denyUpdate'){
+      if(!ep)throw new Error('MCP 已停止。');await this.decideUpdate(ep,op.id,op.revision,op.action==='approveUpdate');
+      const u=ep.updates.get(op.id)!;
+      if(u.status!=='pending')updateNotice={message:u.status==='committed'?'已提交 1 行更新':u.message!,failed:u.status==='closed' && op.action==='approveUpdate'};
+    }
     if(op.action==='copyConfig'){
       if(!ep?.listener)throw new Error('MCP 未启用。');
       clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));
@@ -195,7 +286,9 @@ export class DatabaseAccess {
         this.store.save(grant);clearTimeout(lease.timer);lease.timer=setTimeout(()=>void this.end(ep,lease,'expired'),Math.max(0,expires-Date.now()));this.changed();
       }else await this.end(ep!,lease,op.action==='deny'?'denied':'revoked');
     }
-    return {kind:'accessState',endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
-      grants:this.store.list().sort((a,b)=>b.created-a.created)};
+    const target=ep?.target?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
+    return {kind:'accessState',updateNotice,endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
+      target,policies:ep?.target?[...ep.tables.values()].map(({schema,name})=>({table:{schema,name},confirm:policies.has(this.relation(ep,{schema,name}))})):[],
+      updates:ep?[...ep.updates.values()].filter(u=>['pending','executing'].includes(u.status)):[],grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }
 }

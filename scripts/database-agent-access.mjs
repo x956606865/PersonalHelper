@@ -7,7 +7,7 @@ import {mkdir} from 'node:fs/promises';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const shots=path.resolve('docs/plans/assets/database-agent-access');
+const shots=path.resolve(process.env.REI_DB_ACCESS_SHOTS??'docs/plans/assets/database-agent-access');
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const purpose='核对预发布订单的来源';
 export async function startMcp(app,page){
@@ -38,7 +38,7 @@ export async function exercise(app,page,psql,remote){
   const client=new Client({name:'external-db-acceptance',version:'1'});
   try{
     await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
-    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['access_status','describe_table','list_tables','query_sql','read_rows','request_access']);
+    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['access_status','describe_table','list_tables','propose_update','query_sql','read_rows','request_access','update_status']);
     const call=(name,args={})=>client.callTool({name,arguments:args});
     const data=async(name,args)=>{const r=await call(name,args);assert.ok(!r.isError,r.content[0]?.text);return JSON.parse(r.content[0].text);};
     const catalog=await data('list_tables');
