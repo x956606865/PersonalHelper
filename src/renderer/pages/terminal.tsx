@@ -6,6 +6,7 @@ import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPm2} from './terminal-pm2';
 import {TerminalCron} from './terminal-cron';
+import {TerminalListeningPorts} from './terminal-listening-ports';
 import {TerminalSystemServices} from './terminal-system-services';
 import {TerminalFirewall} from './terminal-firewall';
 import {TerminalNginx} from './terminal-nginx';
@@ -140,6 +141,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
   const [pm2Open,setPm2Open]=useState(false);
   const [cronOpen,setCronOpen]=useState(false);
+  const [portsOpen,setPortsOpen]=useState(false);
   const [servicesOpen,setServicesOpen]=useState(false);
   const [firewallOpen,setFirewallOpen]=useState(false);
   const [nginxPane,setNginxPane]=useState<{id:string;host:string}>();
@@ -180,12 +182,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const directorySource = focusedPane?.state === 'running' && !focusedPane.container ? focusedPane.id : undefined;
+  useEffect(()=>{if(!directorySource)setPortsOpen(false);},[directorySource]);
   const container = focusedPane?.container;
   const backgroundPane = container && focusedPane.state === 'running' && focusedPane.remoteDirectory && !focusedPane.approvalTicket
     ? focusedPane.id : directorySource;
   useEffect(()=>{if(!directorySource || !focusedPane?.ssh){setFirewallOpen(false);setServicesOpen(false);setCronOpen(false);}},[directorySource,focusedPane?.ssh]);
   const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !servicesOpen && !cronOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !portsOpen && !servicesOpen && !cronOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -471,6 +474,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
     {id:'pm2',name:'PM2 进程',icon:'activity',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
     {id:'cron',name:'定时任务',icon:'clock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setCronOpen(true)},
+    {id:'listening-ports',name:'监听端口',icon:'link',disabled:!directorySource,open:()=>setPortsOpen(true)},
     {id:'system-services',name:'系统服务',icon:'server',disabled:!directorySource || !focusedPane?.ssh,open:()=>setServicesOpen(true)},
     {id:'firewall',name:'防火墙',icon:'lock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setFirewallOpen(true)},
     {id:'nginx',name:'Nginx 管理',icon:'server',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
@@ -579,6 +583,8 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:command});
       }}/>}
     {cronOpen && focusedPane?.ssh && directorySource && <TerminalCron key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setCronOpen(false)}/>}
+    {visible && portsOpen && directorySource && <TerminalListeningPorts key={directorySource} pane={directorySource} host={backgroundHost || '本机 Mac'}
+      close={()=>{setPortsOpen(false);focusMovedPane(directorySource);}}/>}
     {servicesOpen && focusedPane?.ssh && directorySource && <TerminalSystemServices key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setServicesOpen(false)}/>}
     {firewallOpen && focusedPane?.ssh && directorySource && <TerminalFirewall key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setFirewallOpen(false)}/>}
     {nginxPane && <TerminalNginx key={nginxPane.id} pane={nginxPane.id} host={nginxPane.host} close={()=>setNginxPane(undefined)}/>}

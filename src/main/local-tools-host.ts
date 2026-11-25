@@ -1,3 +1,4 @@
+import {parseLsofSockets} from './listening-ports';
 import { execFile } from 'node:child_process';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
@@ -25,20 +26,10 @@ const run: LocalExec = (file, args, { env, cwd, timeoutMs }) => new Promise(reso
  */
 export function parseListeners(stdout: string): Map<number, PortUsage['listeners']> {
   const byPort = new Map<number, PortUsage['listeners']>();
-  let pid = 0, command = '', user = '';
-  for (const line of stdout.split('\n')) {
-    const value = line.slice(1);
-    if (line[0] === 'p') { pid = Number(value); command = ''; user = ''; }
-    else if (line[0] === 'c') command = value;
-    else if (line[0] === 'L') user = value;
-    else if (line[0] === 'n') {
-      const port = Number(value.slice(value.lastIndexOf(':') + 1));
-      if (!Number.isInteger(port) || port < 1 || !Number.isInteger(pid) || pid < 1) continue;
-      const listeners = byPort.get(port) ?? [];
-      // A process listening on IPv4 and IPv6 shows up once per socket.
-      if (!listeners.some(item => item.pid === pid)) listeners.push({ pid, command, user });
-      byPort.set(port, listeners);
-    }
+  for (const {port,pid,process:command,user} of parseLsofSockets(stdout)) {
+    const listeners = byPort.get(port) ?? [];
+    if (!listeners.some(item => item.pid === pid)) listeners.push({pid,command,user});
+    byPort.set(port,listeners);
   }
   return byPort;
 }

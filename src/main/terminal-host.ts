@@ -1,3 +1,4 @@
+import {listListeningPorts} from './listening-ports';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
@@ -268,16 +269,19 @@ export class TerminalHost {
   firewall(owner:number,pane:string,request:FirewallRequest,password?:string) {
     return requestFirewall(this.sshTarget(owner,pane),request,password);
   }
-  private nginxTarget(owner:number,pane:string) {
+  listeningPorts(owner:number,pane:string) {
+    return listListeningPorts(this.machinePane(owner,pane).remote);
+  }
+  private machinePane(owner:number,pane:string) {
     const source=this.owned(owner,pane);
     if(source.containerShell)throw new Error('请选择本机或 SSH 窗格。');
     return source;
   }
   nginx(owner:number,pane:string) {
-    return new PaneNginx(this.nginxTarget(owner,pane).remote);
+    return new PaneNginx(this.machinePane(owner,pane).remote);
   }
   nginxCertificates(owner:number,pane:string) {
-    return new PaneNginxCertificates(this.nginxTarget(owner,pane).remote);
+    return new PaneNginxCertificates(this.machinePane(owner,pane).remote);
   }
   nginxCertificateRun(owner:number,pane:string,id:string,request:NginxCertificateOperation,cols:number,rows:number) {
     return this.nginxTerminal(owner,pane,id,this.nginxCertificates(owner,pane).operation(request),cols,rows);

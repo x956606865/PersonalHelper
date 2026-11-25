@@ -180,6 +180,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('database:request',(event,...args:[import('../contracts/database').DbRequest])=>database.request(owner(event,args,1),args[0]));
   ipcMain.handle('terminal:pm2',(e,...args:[string,import('../contracts/terminal-pm2').Pm2Request])=>host.pm2(owner(e,args,2),args[0]).request(args[1]));
   ipcMain.handle('terminal:cron',(e,...args:Parameters<TerminalClient['cronRequest']>)=>host.cron(owner(e,args,2),...args));
+  ipcMain.handle('terminal:listening-ports',(e,...args:[string])=>host.listeningPorts(owner(e,args,1),...args));
   ipcMain.handle('terminal:system-services',(e,...args:[string])=>host.systemServices(owner(e,args,1),...args));
   ipcMain.handle('terminal:service-journal',(e,...args:[string,string])=>host.serviceJournal(owner(e,args,2),...args));
   ipcMain.handle('terminal:firewall',(e,...args:Parameters<TerminalClient['firewallRequest']>)=>host.firewall(owner(e,args,args.length===3?3:2),...args));

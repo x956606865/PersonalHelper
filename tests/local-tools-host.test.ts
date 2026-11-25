@@ -1,3 +1,4 @@
+import {listListeningPorts} from '../src/main/listening-ports';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { LocalToolsHost } from '../src/main/local-tools-host';
@@ -51,4 +52,18 @@ test('reads port listeners and brew services, ends only a process that still hol
   await host.request('localTools.runCommand', { command: 'pwd', projectId: null });
   assert.equal(calls.at(-1)!.cwd, '/Users/me');
   assert.equal((await host.request('localTools.runCommand', { command: 'pwd', projectId: id(2) })).ok, false);
+});
+
+
+test('keeps IPv6 listeners, shared sockets and sockets whose process is hidden by the SSH account', async () => {
+  const rows = await listListeningPorts({readFileNames: async () => [
+    'ss',
+    'LISTEN 0 128 [::1]:5432 [::]:*',
+    'LISTEN 0 128 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=42,fd=4),("nginx",pid=41,fd=4))',
+  ].join('\n')});
+  assert.deepEqual(rows, [
+    {port:80,address:'0.0.0.0',pid:41,process:'nginx'},
+    {port:80,address:'0.0.0.0',pid:42,process:'nginx'},
+    {port:5432,address:'::1',pid:null,process:null},
+  ]);
 });

@@ -139,6 +139,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   createSsh:(id,cols,rows,host,cwd) => ipcRenderer.invoke('terminal:ssh',id,cols,rows,host,cwd),
   pm2Request:(...args)=>ipcRenderer.invoke('terminal:pm2',...args),
   cronRequest:(pane,request)=>ipcRenderer.invoke('terminal:cron',pane,request),
+  listListeningPorts:pane=>ipcRenderer.invoke('terminal:listening-ports',pane),
   listSystemServices:pane=>ipcRenderer.invoke('terminal:system-services',pane),
   readServiceJournal:(pane,unit)=>ipcRenderer.invoke('terminal:service-journal',pane,unit),
   firewallRequest:(...args)=>ipcRenderer.invoke('terminal:firewall',...args),
