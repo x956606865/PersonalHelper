@@ -19,6 +19,7 @@ import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
 import {HttpPage} from './pages/http-projects';
+import {DatabaseAccessDialog} from './pages/database-access';
 import {DatabasePage} from './pages/database';
 import { TerminalPage } from './pages/terminal';
 
@@ -69,6 +70,8 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
   const [requested, setRoute] = useState<Route>(() => ({ page: initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]! }));
   const route: Route = requested.page === 'settings' || enabled.includes(requested.page) ? requested : { page: enabled[0]! };
   if (route !== requested) setRoute(route);
+  const [accessProfile,setAccessProfile]=useState<string>();
+  useEffect(()=>api.database?.onAccessChanged(isNew=>{if(isNew)setAccessProfile(old=>old??'');}),[]);
   const [zone, setZone] = useState(currentZone);
   const [terminalOpened, setTerminalOpened] = useState(false);
   const httpVisible = route.page === 'http';
@@ -118,12 +121,13 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible} requestedId={route.page==='http'?route.projectId:undefined} navigate={navigate}/>}
-      {route.page === 'database' && <DatabasePage/>}
+      {route.page === 'database' && <DatabasePage openAccess={setAccessProfile}/>}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}
       {route.page === 'settings' && <SettingsPage initialSection={route.section} nav={nav} theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
         zone={zone} />}
     </div>
+    {accessProfile!==undefined && <DatabaseAccessDialog initial={accessProfile} close={()=>setAccessProfile(undefined)}/>}
     {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}
   </ToastHost>;
 }

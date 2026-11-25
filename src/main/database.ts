@@ -9,10 +9,11 @@ import {BrowserWindow,safeStorage} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig} from 'pg';
 import {z} from 'zod';
 import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
-import {sshEndpoint,type SshHost} from '../contracts/ssh';
+import {sshEndpoint,sshLabel,type SshHost} from '../contracts/ssh';
 import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
+import {DatabaseAccess} from './database-access';
 import {DatabaseHistory} from './database-history';
 import {DatabaseSql} from './database-sql';
 import {chooseCsvPath,exportResultCsv} from './database-csv';
@@ -34,7 +35,7 @@ function sslOptions(profile:DatabaseProfile):ClientConfig['ssl'][] {
   return [mode===false?false:tls];
 }
 interface Session {
-  owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
+  config?:ClientConfig;owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
 }
 export class DatabaseHost {
   private sessions=new Map<string,Session>();
@@ -42,12 +43,24 @@ export class DatabaseHost {
   private directory:string;
   private passwords:SshPasswords;
   private history:DatabaseHistory;
+  private access:DatabaseAccess;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void,
     private authorizeSshFiles:(owner:number,host:SshHost)=>Promise<void>,
-    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>) {
+    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number)=>void) {
+    this.access=new DatabaseAccess(join(root,'database-agent-access.sqlite'),async(owner,id,session)=>{
+      const profile=await this.load(id);if(!profile)throw new Error('连接已删除。');
+      await this.open(owner,session,async()=>({profile,password:await this.password(profile)}));
+      const s=this.sessions.get(session);
+      if(!s?.client || !s.config)throw new Error('数据库已断连。');
+      const destination=profile.host+':'+profile.port+(profile.ssh?' · SSH '+sshLabel(profile.ssh):'');
+      return {connection:profile.name,profileId:profile.id,destination,database:profile.database,client:s.client,config:s.config,close:()=>this.close(session)};
+    },accessChanged);
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
+  }
+  private async password(profile:Stored){
+    return profile.secret?(await safeStorage.decryptStringAsync(Buffer.from(profile.secret,'base64'))).result:'';
   }
   private cache(p:DatabaseProfile){return new DatabaseSchemaCache(this.root,JSON.stringify([p.id,endpoint(p)]));}
   private file(id:string){return join(this.directory,id+'.json');}
@@ -70,13 +83,13 @@ export class DatabaseHost {
     const shutdown=()=>{void s.client?.end().catch(()=>{});s.child?.kill();s.ssh?.close();};
     if(s.sql)void s.sql.cancel().then(shutdown,shutdown);else shutdown();
   }
-  release(owner:number){this.observations.delete(owner);for(const [id,s] of this.sessions)if(s.owner===owner)this.close(id);}
+  release(owner:number){this.access.release(owner);this.observations.delete(owner);for(const [id,s] of this.sessions)if(s.owner===owner)this.close(id);}
   private async open(owner:number,id:string,credentials:()=>Promise<{profile:DatabaseProfile;password:string}>):Promise<Extract<DbReply,{kind:'catalog'}>> {
     if(this.sessions.has(id))throw new Error('连接正在使用。');
     const s:Session={owner};this.sessions.set(id,s);
     const active=()=>this.sessions.get(id)===s;
     const check=()=>{if(!active())throw new Error('连接已关闭。');};
-    const lost=()=>{if(active()){const ready=!!s.catalog;this.close(id);if(ready)this.disconnected(owner,id);}};
+    const lost=()=>{if(active()){const ready=!!s.catalog;this.close(id);this.access.disconnected(id);if(ready)this.disconnected(owner,id);}};
     try {
       const {profile,password}=await credentials();check();
       let host=profile.host;
@@ -134,13 +147,14 @@ export class DatabaseHost {
         and has_table_privilege(c.oid,'SELECT') order by 1,2`,[schemas.rows.map(r=>r.name)]);
       check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
       s.schemaCache=this.cache(profile);s.target=JSON.stringify([profile.id,endpoint(profile)]);
-      const target=s.target;
+      s.config=config;const target=s.target;
       s.sql=new DatabaseSql(config,client,entry=>this.history.add(target,entry),profile.schema);
       return s.catalog;
     } catch(e){if(active())this.close(id);throw e;}
   }
   async request(owner:number,input:DbRequest):Promise<DbReply>{
     const req=dbRequest.parse(input);
+    if(req.kind==='agentAccess')return this.access.request(owner,req.operation);
     if(req.kind==='list')return this.list();
     if(req.kind==='exportCsv')return {kind:'csvExport',saved:await exportResultCsv(BrowserWindow.fromId(owner)!,req)};
     if(req.kind==='save'||req.kind==='test'){
@@ -160,7 +174,7 @@ export class DatabaseHost {
     if(req.kind==='open'){
       return this.open(owner,req.session,async()=>{
         const profile=await this.load(req.id);if(!profile)throw new Error('连接已删除。');
-        const password=profile.secret?(await safeStorage.decryptStringAsync(Buffer.from(profile.secret,'base64'))).result:'';
+        const password=await this.password(profile);
         return {profile,password};
       });
     }

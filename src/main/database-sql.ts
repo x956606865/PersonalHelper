@@ -29,7 +29,7 @@ function readBatch(cursor:Cursor<Row>,size:number){
   });
 }
 
-async function preview(client:Client,sql:string,limit:number,run:Run):Promise<DbReply>{
+export async function readSqlPreview(client:Client,sql:string,limit:number,run:Run,params:(number|string)[]=[]):Promise<DbReply>{
   let bytes=0,complete=0,sizeLimited=false;
   // Keep complete rows only. pg-cursor calls this parser before retaining each field.
   const parse=(value:string)=>{
@@ -42,7 +42,7 @@ async function preview(client:Client,sql:string,limit:number,run:Run):Promise<Db
     }
     return complete===limit?'':value;
   };
-  const cursor=client.query(new Cursor<Row>(sql,[],{rowMode:'array',types:{getTypeParser:()=>parse}}));
+  const cursor=client.query(new Cursor<Row>(sql,params,{rowMode:'array',types:{getTypeParser:()=>parse}}));
   cursor.on('row',()=>{if(!sizeLimited)complete++;});
   const rows:Row[]=[];
   while(!run.cancelled){
@@ -50,6 +50,7 @@ async function preview(client:Client,sql:string,limit:number,run:Run):Promise<Db
     const batch=await readBatch(cursor,size);
     rows.push(...batch.rows.slice(0,Math.min(complete,limit)-rows.length));
     if(sizeLimited || complete>limit || batch.rows.length<size){
+      await cursor.close();
       return run.cancelled?{kind:'cancelled'}:{kind:'sql',columns:batch.columns,rows,more:sizeLimited || complete>limit,sizeLimited};
     }
   }
@@ -123,7 +124,7 @@ export class DatabaseSql {
         if(!root)throw new Error('PostgreSQL 未返回预计执行计划。');
         return run.cancelled?{kind:'cancelled'}:{kind:'plan',steps:planSteps(root)};
       }
-      if(request.kind==='sql')return await preview(client,sql,request.limit,run);
+      if(request.kind==='sql')return await readSqlPreview(client,sql,request.limit,run);
       const batchSize=1000;
       const cursor=client.query(new Cursor<(string|null)[]>(sql,[],{rowMode:'array',types:{getTypeParser:()=>(value:string)=>value}}));
       const first=await readBatch(cursor,batchSize);

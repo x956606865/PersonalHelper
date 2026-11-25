@@ -22,7 +22,7 @@ await Promise.all([
     },
     outdir: 'dist', outExtension: { '.js': '.cjs' },
     bundle: true, platform: 'node', format: 'cjs', target: 'node24',
-    external: ['electron', 'better-sqlite3', 'better-sqlite3/package.json', 'node-pty'],
+    external: ['@modelcontextprotocol/sdk/*', 'electron', 'better-sqlite3', 'better-sqlite3/package.json', 'node-pty'],
     sourcemap: true, loader: { '.sql': 'text' },
   }),
   build({

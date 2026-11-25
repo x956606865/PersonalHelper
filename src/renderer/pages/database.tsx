@@ -254,7 +254,7 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
   </section>;
 }
 
-export function DatabasePage(){
+export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
   const lastSqlConnection='reipanel.database.lastSqlConnection';
   const [view,setView]=useState<DatabaseView>('tables');
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
@@ -273,7 +273,8 @@ export function DatabasePage(){
     else localStorage.removeItem(lastSqlConnection);
   },[loaded,profile,view]);
   return <main className="page db-page"><div className="page-inner"><header className="page-head"><h1 className="page-title">数据库</h1>
-    <button className="btn btn-primary" onClick={()=>setEditing(newProfile())}><Icon name="plus" size={16}/>新建连接</button></header>
+    <div className="db-access-actions"><button className="btn btn-secondary" onClick={()=>openAccess(selected)}>AI 访问</button>
+    <button className="btn btn-primary" onClick={()=>setEditing(newProfile())}><Icon name="plus" size={16}/>新建连接</button></div></header>
     {error && <Notice tone="error">{error}</Notice>}
     {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
       onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}</button>)}</nav>}

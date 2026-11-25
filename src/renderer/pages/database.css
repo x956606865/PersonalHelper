@@ -217,3 +217,25 @@
 .db-query-add {width:30px;height:30px;flex:none;color:var(--muted-foreground)}
 .db-query-add:hover,.db-query-tab button:enabled:hover {background:var(--accent);color:var(--accent-foreground)}
 .db-query-running {display:inline-block;width:7px;height:7px;margin-inline-start:6px;vertical-align:middle;border-radius:50%;background:var(--primary)}
+
+.db-access-actions,.db-access-card header {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.db-access-body,.db-access-card {display:grid;gap:10px;min-width:0}
+.db-access-body {max-height:65vh;overflow:auto;padding:2px 4px 4px 2px}
+.db-access-card {border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.db-access-card header {justify-content:space-between}
+.db-access-body h3,.db-access-body p {margin:4px 0}
+.db-access-body small,.db-access-body p {color:var(--muted-foreground)}
+.db-access-body strong,.db-access-body code,.db-access-body small {overflow-wrap:anywhere}
+.db-access-card code {font-family:var(--font-mono);font-size:12px}
+.db-access-status {font-size:12px;background:var(--muted);border-radius:6px;padding:3px 8px}
+.db-access-body fieldset {border:0;padding:0;display:grid;gap:5px;margin:0}
+.db-access-body legend {font-size:12px;color:var(--muted-foreground);padding:0 0 5px}
+.db-access-body fieldset label {display:flex;gap:8px;align-items:center}
+.db-access-actions select {width:auto;max-width:100%}
+.db-access-back {justify-self:start}
+.db-access-heading {display:grid;gap:6px;overflow-wrap:anywhere}
+.db-access-heading small {color:var(--muted-foreground)}
+.db-access-heading + .db-access-body {max-height:52vh}
+.db-access-card .db-scroll {min-height:0;max-height:26vh}
+
+.db-access-body input[type=checkbox] {accent-color:var(--primary)}

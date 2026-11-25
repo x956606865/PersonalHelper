@@ -1,3 +1,4 @@
+import {accessActions,type AccessReply} from './database-access';
 import {z} from 'zod';
 import {sshHostSchema} from './ssh';
 
@@ -19,6 +20,7 @@ export type TableSort=z.infer<typeof tableSort>;
 const sqlRun={session:z.uuid(),run:z.uuid(),sql:z.string().max(262144).refine(value=>!!value.trim() && !value.includes('\0'))};
 export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('list')}),
+  z.object({kind:z.literal('agentAccess'),operation:accessActions}),
   z.object({kind:z.literal('exportCsv'),name:z.string().max(80),columns:z.array(z.string()),rows:z.array(z.array(z.string().nullable())).max(500)}),
   z.object({kind:z.literal('exportFullCsv'),...sqlRun,name:z.string().max(80)}),
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
@@ -66,7 +68,7 @@ export type StatementOrder='total'|'mean'|'calls';
 export interface StatementStat {role:string;sql:string|null;calls:string;total:number;mean:number}
 export interface PlanStep {depth:number;type:string;relation?:string;schema?:string;index?:string;rows?:number}
 export interface SqlHistoryEntry {id:number;sql:string;started:number;elapsed:number;status:'success'|'failed'|'cancelled'}
-export type DbReply =
+export type DbReply = AccessReply
   | {kind:'csvExport';saved:boolean}
   | {kind:'fullCsv';rows:number;historyWarning?:string}
   | {kind:'sqlHistory';entries:SqlHistoryEntry[];more:boolean}
@@ -87,5 +89,6 @@ export type DbReply =
   | {kind:'ok'};
 export interface DatabaseClient {
   request(request:DbRequest):Promise<DbReply>;
+  onAccessChanged(handler:(newRequest:boolean)=>void):()=>void;
   onDisconnect(handler:(session:string)=>void):()=>void;
 }

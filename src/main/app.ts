@@ -170,7 +170,10 @@ async function storeSshKeys(owner:number,host:SshHost){
 const database=new DatabaseHost(userData,(owner,session)=>{
   const window=BrowserWindow.fromId(owner);
   if(window && !window.isDestroyed() && window.webContents.getURL()===trustedURL)window.webContents.send('database:disconnect',session);
-},authorizeSshFiles,storeSshKeys);
+},authorizeSshFiles,storeSshKeys,requestOwner=>{
+  for(const window of mainWindows())if(window.webContents.getURL()===trustedURL)
+    window.webContents.send('database:access-changed',window.id===requestOwner);
+});
 let terminalWorkspace: Awaited<ReturnType<typeof openTerminalWorkspace>> | undefined;
 function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<typeof openTerminalWorkspace>>): void {
   function owner(event: IpcMainInvokeEvent, args: unknown[], arity: number): number {

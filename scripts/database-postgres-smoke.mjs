@@ -30,7 +30,8 @@ const csvExport=process.argv.includes('--csv-export');
 const restoreTabs=process.argv.includes('--restore-tabs');
 const fullCsv=process.argv.includes('--full-csv');
 const statementScope=process.argv.includes('--statement-scope');
-const shots=connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const agentAccess=process.argv.includes('--agent-access');
+const shots=agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -159,6 +160,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(agentAccess)await (await import('./database-agent-access.mjs')).exercise(app,page,psql,remote);
   if(statementScope)await (await import('./database-statement-scope.mjs')).verifyStatementScope(app,page,psql,local,remote,root);
   if(fullCsv)await (await import('./database-full-csv.mjs')).verifyFullCsv(app,page,psql,local,remote,root);
   if(csvExport)await (await import('./database-csv-export.mjs')).verifyCsvExport(app,page,psql,local,remote,root);
@@ -190,6 +192,11 @@ try{
     await rename(path.join(root,'key'),path.join(root,'removed.pem'));
   }
   await app.close();app=undefined;await launch();
+  if(agentAccess){
+    await (await import('./database-agent-access.mjs')).afterRestart(page);
+    assert.equal((await stat(path.join(profile,'database-agent-access.sqlite'))).mode & 0o777,0o600);
+    psql(remote,'UPDATE ops."Service checks" SET note=NULL WHERE id=1');
+  }
   if(restoreTabs)await (await import('./database-restore-tabs.mjs')).verifyRestoredTabs(page,psql,local,remote);
   if(history)await (await import('./database-history.mjs')).verifyHistory(page,psql,local,remote);
   if(savedSql)await (await import('./database-saved-sql.mjs')).verifyRanking(page,psql,local,remote);
