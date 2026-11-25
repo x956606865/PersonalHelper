@@ -15,7 +15,7 @@ export class AccessStore {
       this.connection=db;
       // An MCP endpoint and its capabilities belong to one workbench run.
       for(const grant of this.list())if(grant.status==='pending'||grant.status==='active')
-        this.save({...grant,status:'revoked',ended:Date.now()});
+        this.save({...grant,status:'revoked',ended:Date.now(),roleState:grant.role?'cleanupPending':undefined});
     }
     return this.connection;
   }

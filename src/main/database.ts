@@ -1,5 +1,5 @@
 import {spawn,type ChildProcess} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {mkdir,readdir,readFile} from 'node:fs/promises';
 import {isIP} from 'node:net';
@@ -53,7 +53,7 @@ export class DatabaseHost {
       const s=this.sessions.get(session);
       if(!s?.client || !s.config)throw new Error('数据库已断连。');
       const destination=profile.host+':'+profile.port+(profile.ssh?' · SSH '+sshLabel(profile.ssh):'');
-      return {connection:profile.name,profileId:profile.id,destination,database:profile.database,client:s.client,config:s.config,close:()=>this.close(session)};
+      return {connection:profile.name,profileId:profile.id,identity:createHash('sha256').update(endpoint(profile)).digest('hex'),destination,database:profile.database,client:s.client,config:s.config,close:()=>this.close(session)};
     },accessChanged);
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
@@ -83,7 +83,12 @@ export class DatabaseHost {
     const shutdown=()=>{void s.client?.end().catch(()=>{});s.child?.kill();s.ssh?.close();};
     if(s.sql)void s.sql.cancel().then(shutdown,shutdown);else shutdown();
   }
-  release(owner:number){this.access.release(owner);this.observations.delete(owner);for(const [id,s] of this.sessions)if(s.owner===owner)this.close(id);}
+  shutdownAccess(){return this.access.shutdown();}
+  async release(owner:number){
+    const sessions=[...this.sessions].filter(([,s])=>s.owner===owner);
+    this.observations.delete(owner);await this.access.release(owner);
+    for(const [id] of sessions)this.close(id);
+  }
   private async open(owner:number,id:string,credentials:()=>Promise<{profile:DatabaseProfile;password:string}>):Promise<Extract<DbReply,{kind:'catalog'}>> {
     if(this.sessions.has(id))throw new Error('连接正在使用。');
     const s:Session={owner};this.sessions.set(id,s);

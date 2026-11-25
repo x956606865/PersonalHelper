@@ -160,7 +160,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
-  if(agentAccess)await (await import('./database-agent-access.mjs')).exercise(app,page,psql,remote);
+  const quitRole=agentAccess?await (await import('./database-agent-access.mjs')).exercise(app,page,psql,remote):undefined;
   if(statementScope)await (await import('./database-statement-scope.mjs')).verifyStatementScope(app,page,psql,local,remote,root);
   if(fullCsv)await (await import('./database-full-csv.mjs')).verifyFullCsv(app,page,psql,local,remote,root);
   if(csvExport)await (await import('./database-csv-export.mjs')).verifyCsvExport(app,page,psql,local,remote,root);
@@ -191,11 +191,12 @@ try{
     assert.equal((await stat(copy)).mode & 0o777,0o600);
     await rename(path.join(root,'key'),path.join(root,'removed.pem'));
   }
-  await app.close();app=undefined;await launch();
+  await app.close();app=undefined;
+  if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'0');
+  await launch();
   if(agentAccess){
     await (await import('./database-agent-access.mjs')).afterRestart(page);
     assert.equal((await stat(path.join(profile,'database-agent-access.sqlite'))).mode & 0o777,0o600);
-    psql(remote,'UPDATE ops."Service checks" SET note=NULL WHERE id=1');
   }
   if(restoreTabs)await (await import('./database-restore-tabs.mjs')).verifyRestoredTabs(page,psql,local,remote);
   if(history)await (await import('./database-history.mjs')).verifyHistory(page,psql,local,remote);

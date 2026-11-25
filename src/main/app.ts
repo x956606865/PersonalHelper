@@ -407,7 +407,8 @@ const quit = new QuitCoordinator({
   },
   close: async () => {
     closing = true;
-    for(const window of mainWindows())database.release(window.id);
+    await database.shutdownAccess();
+    await Promise.all(mainWindows().map(window=>database.release(window.id)));
     shelf?.close();
     web?.close();
     pinboard.close();

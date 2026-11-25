@@ -3,13 +3,14 @@ import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig} from 'pg';
 import {tableKey,type AccessAction,type AccessGrant,type AccessReply,type AccessResult,type AccessTable} from '../contracts/database-access';
 import {listenDatabaseMcp} from './database-access-mcp';
+import {createAccessRole,removeAccessRole,roleName,roleApplication} from './database-access-role';
 import {AccessStore} from './database-access-store';
 import {readSqlPreview} from './database-sql';
 
 export interface AccessTarget {
-  connection:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
+  connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
-interface Lease {grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface Lease {provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
   leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
@@ -17,27 +18,42 @@ interface Endpoint {
 export class DatabaseAccess {
   private current?:Endpoint;
   private store:AccessStore;
+  private stopping?:Promise<void>;
   constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number)=>void){
     this.store=new AccessStore(file);
   }
-  release(owner:number){if(this.current?.owner===owner)this.stop();}
-  disconnected(session:string){if(this.current?.session===session)this.stop();}
+  release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
+  shutdown(){return this.stop();}
+  disconnected(session:string){if(this.current?.session===session)void this.stop();}
   private stop(){
-    const ep=this.current;if(!ep)return;
+    const ep=this.current;if(!ep)return this.stopping;
     this.current=undefined;ep.listener?.close();
-    for(const lease of ep.leases.values())if(['active','pending'].includes(lease.grant.status))this.end(lease,'revoked');
-    ep.target?.close();this.changed();
+    const endings=[...ep.leases.values()].map(lease=>['active','pending'].includes(lease.grant.status)
+      ? this.end(ep,lease,'revoked') : lease.ending);
+    this.stopping=Promise.all(endings).then(()=>{}).finally(()=>{ep.target?.close();this.stopping=undefined;this.changed();});
+    return this.stopping;
   }
-  private end(lease:Lease,status:'revoked'|'denied'|'expired'){
+  private async clean(target:AccessTarget,grant:AccessGrant){
+    try{await removeAccessRole(target.config,grant);grant.roleState='removed';delete grant.roleError;}
+    catch(e){grant.roleState='cleanupPending';grant.roleError=e instanceof Error?e.message:String(e);}
+    this.store.save(grant);this.changed();
+  }
+  private end(ep:Endpoint,lease:Lease,status:'revoked'|'denied'|'expired'){
+    if(lease.ending)return lease.ending;
     clearTimeout(lease.timer);
-    lease.grant={...lease.grant,status,ended:Date.now()};
+    lease.grant.status=status;lease.grant.ended=Date.now();
+    if(lease.grant.role)lease.grant.roleState='cleanupPending';
     this.store.save(lease.grant);
     for(const client of lease.clients)void client.end().catch(()=>{});
     this.changed();
+    lease.ending=(async()=>{
+      await lease.provision?.catch(()=>{});
+      if(ep.target && lease.grant.role)await this.clean(ep.target,lease.grant);
+    })();
+    return lease.ending;
   }
-  private timer(lease:Lease,until:number){return setTimeout(()=>this.end(lease,'expired'),Math.max(0,until-Date.now()));}
   private async start(owner:number,profile:string){
-    if(this.current)throw new Error('请先停止当前 MCP 连接。');
+    if(this.current || this.stopping)throw new Error('请先停止当前 MCP 连接。');
     // Recover interrupted grants before creating any new ones.
     this.store.list();
     const ep:Endpoint={owner,session:randomUUID(),tables:new Map(),leases:new Map()};this.current=ep;
@@ -45,6 +61,11 @@ export class DatabaseAccess {
     try{
       const target=await this.open(owner,profile,ep.session);
       ep.target=target;check();
+      for(const grant of this.store.list()){
+        if(grant.roleState==='cleanupPending' && grant.profileId===profile && grant.roleTarget===target.identity)
+          await this.clean(target,grant);
+      }
+      check();
       const tables=await target.client.query<{schema:string;name:string;oid:string}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE c.relkind IN ('r','p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
@@ -60,14 +81,14 @@ export class DatabaseAccess {
           const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),t])).values()],approved:[],
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
-          const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>this.end(lease,'expired'),15*60000)};
+          const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
           ep.leases.set(grant.id,lease);this.changed(ep.owner);return grant;
         },
         status:id=>lookup(id).grant,
         read:(id,table,limit,filter)=>this.read(ep,lookup(id),table,limit,filter),
       });
       check();this.changed();
-    }catch(e){if(this.current===ep)this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
+    }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
   }
   private async read(ep:Endpoint,lease:Lease,table:AccessTable,limit:number,filter?:{column:string;value:string}){
     const key=tableKey(table),qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
@@ -77,18 +98,21 @@ export class DatabaseAccess {
     const sql='SELECT r.* FROM '+qualified+' AS r'+where+' LIMIT $1';
     const started=Date.now();
     const authorize=()=>{
-      if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))this.end(lease,'expired');
+      if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))void this.end(ep,lease,'expired');
       if(ep!==this.current || lease.grant.status!=='active' || !lease.grant.approved.some(t=>tableKey(t)===key))
         throw new Error('没有此表的有效只读授权。');
     };
     let client:Client|undefined;
-    let submitted=false;
+    let submitted=false,actualRole:string|undefined;
     try{
       authorize();
-      client=new Client({...ep.target!.config,application_name:'reiPanel MCP',statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
+      client=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
       lease.clients.add(client);client.on('error',()=>{});
       await client.connect();authorize();
       await client.query('BEGIN READ ONLY');
+      await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
+      actualRole=(await client.query('SELECT current_user AS role')).rows[0].role;
+      if(actualRole!==lease.grant.role)throw new Error('数据库角色与授权不符。');
       await client.query('LOCK TABLE '+qualified+' IN ACCESS SHARE MODE');
       const identity=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified]);
       if(identity.rows[0]?.oid!==ep.tables.get(key)?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
@@ -97,23 +121,29 @@ export class DatabaseAccess {
       if(data.kind!=='sql')throw new Error('查询已取消。');
       await client.query('COMMIT');authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      this.store.add(lease.grant.id,{outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      this.store.add(lease.grant.id,{role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return result;
     }catch(e){
       const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
         ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);
-      this.store.add(lease.grant.id,{outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
+      this.store.add(lease.grant.id,{role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
     }finally{if(client){lease.clients.delete(client);void client.end().catch(()=>{});}}
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id)};
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id)};
     if(op.action==='start')await this.start(owner,op.profile);
-    if(op.action==='stop')this.stop();
+    if(op.action==='stop')await this.stop();
     const ep=this.current;
     if(op.action==='copyConfig'){
       if(!ep?.listener)throw new Error('MCP 未启用。');
       clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));
+    }
+    if(op.action==='cleanup'){
+      const grant=this.store.list().find(g=>g.id===op.id);
+      if(!ep?.target || !grant || grant.roleState!=='cleanupPending' || !['expired','revoked','denied'].includes(grant.status)
+        || grant.roleTarget!==ep.target.identity || grant.profileId!==ep.target.profileId)throw new Error('请在原数据库连接启用 MCP 后重试。');
+      await this.clean(ep.target,grant);
     }
     if(op.action==='approve' || op.action==='deny' || op.action==='revoke'){
       const lease=ep?.leases.get(op.id);
@@ -122,9 +152,22 @@ export class DatabaseAccess {
         const allowed=new Set(lease.grant.requested.map(tableKey));
         if(op.tables.some(t=>!allowed.has(tableKey(t))))throw new Error('只能批准申请中的表。');
         const decided=Date.now(),expires=decided+op.minutes*60000;
-        const grant={...lease.grant,approved:op.tables,status:'active' as const,decided,expires};
-        this.store.save(grant);lease.grant=grant;clearTimeout(lease.timer);lease.timer=this.timer(lease,expires);this.changed();
-      }else this.end(lease,op.action==='deny'?'denied':'revoked');
+        if(!ep?.target || lease.provision)throw new Error('此申请正在处理。');
+        const grant=lease.grant,target=ep.target;
+        const tables=op.tables.map(t=>ep.tables.get(tableKey(t))!);
+        grant.role=roleName(grant.id);grant.roleTarget=target.identity;grant.roleState='cleanupPending';
+        this.store.save(grant);
+        lease.provision=createAccessRole(target.config,grant.id,tables);
+        try{await lease.provision;}
+        catch(e){
+          if(grant.status==='pending')await this.clean(target,grant);
+          throw new Error('无法签发只读角色。连接账号需要 CREATEROLE、Schema USAGE 和所选表 SELECT 的转授权能力。'
+            +(e instanceof Error?e.message:String(e)));
+        }finally{lease.provision=undefined;}
+        if(this.current!==ep || grant.status!=='pending')throw new Error('申请已结束。');
+        delete grant.roleError;Object.assign(grant,{approved:op.tables,status:'active',decided,expires,roleState:'ready'});
+        this.store.save(grant);clearTimeout(lease.timer);lease.timer=setTimeout(()=>void this.end(ep,lease,'expired'),Math.max(0,expires-Date.now()));this.changed();
+      }else await this.end(ep!,lease,op.action==='deny'?'denied':'revoked');
     }
     return {kind:'accessState',endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
       grants:this.store.list().sort((a,b)=>b.created-a.created)};

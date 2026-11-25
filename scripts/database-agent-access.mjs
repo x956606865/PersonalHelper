@@ -9,10 +9,16 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 
 const shots=path.resolve('docs/plans/assets/database-agent-access');
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
-const purpose='定位预发布环境中服务检查的来源';
+const purpose='核对预发布订单的来源';
 export async function exercise(app,page,psql,remote){
   await mkdir(shots,{recursive:true});
-  psql(remote,'CREATE TABLE ops.billing (id int); GRANT SELECT ON ops.billing TO browser');
+  psql(remote,`CREATE TABLE ops.orders AS SELECT * FROM ops."Service checks";
+    GRANT SELECT ON ops.orders TO browser;
+    ALTER TABLE ops.orders ENABLE ROW LEVEL SECURITY;
+    CREATE FUNCTION ops.order_visible() RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock_shared(42731); RETURN left(current_user,8)='rei_mcp_'; END $$;
+    CREATE POLICY mcp_orders ON ops.orders FOR SELECT USING (ops.order_visible());
+    CREATE TABLE ops.billing (id int); GRANT SELECT ON ops.billing TO browser`);
   await button(page,'AI 访问').click();await button(page,'启用 MCP').click();
   await button(page,'复制客户端配置').waitFor();
   const config=await app.evaluate(async({clipboard,BrowserWindow})=>{
@@ -34,7 +40,7 @@ export async function exercise(app,page,psql,remote){
     const data=async(name,args)=>{const r=await call(name,args);assert.ok(!r.isError,r.content[0]?.text);return JSON.parse(r.content[0].text);};
     const catalog=await data('list_tables');
     assert.equal(catalog.connection,'远端预发布库');assert.equal(catalog.database,'inventory');
-    const table={schema:'ops',name:'Service checks'},other={schema:'ops',name:'billing'};
+    const table={schema:'ops',name:'orders'},other={schema:'ops',name:'billing'};
     assert.ok(catalog.tables.some(t=>t.name===other.name));
     await button(page,'关闭').click();
     const denied=await data('request_access',{purpose:'检查费用表',tables:[other]});
@@ -45,26 +51,68 @@ export async function exercise(app,page,psql,remote){
     const dialog=page.getByRole('dialog',{name:'AI 数据库访问'});
     await dialog.getByLabel('ops.billing',{exact:true}).uncheck();
     await dialog.screenshot({path:path.join(shots,'approval.png')});
-    await button(dialog,'批准只读访问').click();assert.deepEqual((await data('access_status',{id})).approved,[table]);
+    const role='rei_mcp_'+id.replaceAll('-','');
+    const exists=()=>psql(remote,"SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='"+role+"')");
+    await button(dialog,'批准并创建只读角色').click();
+    await dialog.getByRole('alert').filter({hasText:'CREATEROLE'}).waitFor();
+    assert.equal(exists(),'f');assert.equal((await data('access_status',{id})).status,'pending');
+    psql(remote,'ALTER ROLE browser CREATEROLE; GRANT USAGE ON SCHEMA ops TO browser WITH GRANT OPTION; GRANT SELECT ON ops.orders TO browser WITH GRANT OPTION; GRANT SELECT(id) ON ops.billing TO PUBLIC');
+    await button(dialog,'批准并创建只读角色').click();await dialog.getByRole('alert').filter({hasText:'PUBLIC'}).waitFor();
+    assert.equal(exists(),'f');
+    psql(remote,'REVOKE SELECT(id) ON ops.billing FROM PUBLIC');
+    await button(dialog,'批准并创建只读角色').click();await button(dialog,'撤销授权').waitFor();
+    assert.deepEqual((await data('access_status',{id})).approved,[table]);
+    assert.equal(psql(remote,"SELECT rolcanlogin OR rolcreaterole OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='"+role+"'"),'f');
+    await dialog.screenshot({path:path.join(shots,'postgres-role.png')});
+    const deniedSql=async sql=>assert.rejects(promisify(execFile)('docker',['exec',remote,'psql','-X','-U','postgres','-d','inventory',
+      '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c','BEGIN READ WRITE; SET LOCAL ROLE '+role+'; '+sql+'; ROLLBACK']),
+      e=>e.stderr.includes('42501') && e.stderr.includes('permission denied for table'));
+    assert.ok(psql(remote,'BEGIN; SET LOCAL ROLE '+role+'; SELECT origin FROM ops.orders WHERE id=1; ROLLBACK').includes('REMOTE'));
+    await deniedSql('SELECT * FROM ops.billing');
+    await deniedSql("UPDATE ops.orders SET note='changed' WHERE id=1");
+    assert.equal(psql(remote,'SELECT note IS NULL FROM ops.orders WHERE id=1'),'t');
+    console.log('PASS: PostgreSQL NOLOGIN role reads orders; unapproved SELECT and approved-table UPDATE both rejected with 42501');
+
     assert.equal((await call('read_rows',{id,table:other})).isError,true);
     assert.equal((await data('read_rows',{id,table,limit:2})).more,true);
     assert.deepEqual(await data('read_rows',read),{columns:['id','origin','note'],rows:[['1','REMOTE',null]],more:false});
     // Hold a fixture lock so revocation overlaps a real in-flight PostgreSQL read.
     const locked=promisify(execFile)('docker',['exec',remote,'psql','-U','postgres','-d','inventory','-v','ON_ERROR_STOP=1',
-      '-c',`BEGIN; LOCK TABLE ops."Service checks" IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(6); COMMIT`]);
+      '-c',`BEGIN; SELECT pg_advisory_xact_lock(42731); SELECT pg_sleep(6); COMMIT`]);
     const waitFor=async(sql)=>{
       for(let i=0;i<30;i++){if(psql(remote,sql)==='t')return;await delay(50);}
       assert.fail('Expected fixture wait state');
     };
-    await waitFor("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'BEGIN; LOCK TABLE%')");
+    await waitFor("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'BEGIN; SELECT pg_advisory_xact_lock(%')");
     const interrupted=call('read_rows',read);
-    await waitFor("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='reiPanel MCP' AND wait_event_type='Lock')");
+    await waitFor("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='reiPanel MCP "+id+"' AND wait_event='advisory' AND query LIKE 'SELECT r.*%')");
     await button(dialog,'撤销授权').click();
-    assert.equal((await interrupted).isError,true);await locked;
+    assert.equal((await interrupted).isError,true);
+    await waitFor("SELECT NOT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='reiPanel MCP "+id+"')");
+    await locked;await dialog.getByText(/PostgreSQL 角色 · 已清理/).waitFor();assert.equal(exists(),'f');
     assert.equal((await data('access_status',{id})).status,'revoked');
     assert.equal((await call('read_rows',read)).isError,true);
-    psql(remote,`UPDATE ops."Service checks" SET note='changed after revoke' WHERE id=1`);
+    psql(remote,`UPDATE ops.orders SET note='changed after revoke' WHERE id=1`);
+    const approveAnother=async purpose=>{
+      const next=await data('request_access',{purpose,tables:[table]});
+      await button(dialog,'批准并创建只读角色').click();
+      await dialog.locator('.db-access-card').filter({hasText:purpose}).getByText('已授权',{exact:true}).waitFor();
+      return data('access_status',{id:next.id});
+    };
+    const expiring=await approveAnother('验证授权到期');
+    assert.equal(expiring.expires-expiring.decided,15*60000);
+    // Advance only the isolated Electron main-process wall clock for one MCP request.
+    await app.evaluate((_,expires)=>{globalThis.restoreAccessClock=Date.now;Date.now=()=>expires+1;},expiring.expires);
+    try{assert.equal((await call('read_rows',{...read,id:expiring.id})).isError,true);}
+    finally{await app.evaluate(()=>{Date.now=globalThis.restoreAccessClock;delete globalThis.restoreAccessClock;});}
+    const expired=dialog.locator('.db-access-card').filter({hasText:'验证授权到期'});
+    await expired.getByText('已过期',{exact:true}).waitFor();
+    await expired.getByText(/PostgreSQL 角色 · 已清理/).waitFor();
+    assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+expiring.role+"'"),'0');
+    const {role:remaining}=await approveAnother('验证工作台退出后回收角色');
+    assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+remaining+"'"),'1');
     await button(dialog,'关闭').click();
+    return remaining;
   }finally{await client.close();}
 }
 export async function afterRestart(page){
@@ -75,6 +123,7 @@ export async function afterRestart(page){
   const dialog=page.getByRole('dialog',{name:'查询记录'});
   const success=dialog.locator('.db-access-card').filter({hasText:'参数 [3,"1"]'}).filter({hasText:'查看留档结果'});
   await button(success,'查看留档结果').click();
+  await success.getByText(/执行角色 rei_mcp_/).waitFor();
   assert.deepEqual(await success.locator('tbody td').allTextContents(),['1','REMOTE','NULL']);
   assert.ok(await success.locator('tbody').evaluate(el=>{
     const visible=el.closest('.db-access-body').getBoundingClientRect(),row=el.getBoundingClientRect();

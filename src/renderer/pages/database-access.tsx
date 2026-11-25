@@ -8,6 +8,7 @@ const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',o
 const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
 function GrantCard({grant,busy,act,history}:{grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
+  const roleState=grant.roleState==='removed'?'已清理':grant.roleState==='cleanupPending'?'待清理':'生效中';
   const [selected,setSelected]=useState(()=>grant.requested.map(tableKey));
   const [minutes,setMinutes]=useState<15|60>(15);
   return <article className="db-access-card">
@@ -20,9 +21,12 @@ function GrantCard({grant,busy,act,history}:{grant:AccessGrant;busy:boolean;act:
       <div className="db-access-actions"><select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'deny',id:grant.id})}>拒绝</button>
-        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>act({action:'approve',id:grant.id,minutes,tables:grant.requested.filter(t=>selected.includes(tableKey(t)))})}>批准只读访问</button></div>
+        <button className="btn btn-primary btn-sm" disabled={busy||!selected.length} onClick={()=>act({action:'approve',id:grant.id,minutes,tables:grant.requested.filter(t=>selected.includes(tableKey(t)))})}>批准并创建只读角色</button></div>
     </>:<>
       <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name).join('、')}</small>
+      {grant.role && <small>PostgreSQL 角色 · {roleState} <code>{grant.role}</code></small>}
+      {grant.roleError && <small>{grant.roleError}</small>}
+      {grant.roleState==='cleanupPending' && grant.roleError && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>重试角色清理</button>}
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
         {grant.status==='active'&&<button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'revoke',id:grant.id})}>撤销授权</button>}</div>
@@ -60,7 +64,7 @@ export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>v
       {history?<>
         {!history.entries.length&&<p>此授权尚无查询记录。</p>}{history.entries.map(e=><article key={e.id} className="db-access-card">
           <header><strong>{e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行'}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
-          <code>{e.sql}</code><small>参数 {JSON.stringify(e.params)}</small>{e.error?<small>{e.error}</small>:
+          <code>{e.sql}</code>{e.role&&<small>执行角色 <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?<small>{e.error}</small>:
             <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
           {result?.id===e.id&&result.data.more&&<small>本次仅返回部分行</small>}
           {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
