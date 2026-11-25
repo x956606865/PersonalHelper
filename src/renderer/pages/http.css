@@ -215,6 +215,14 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-auth-url,.http-auth-scope {grid-column:1/-1}
 .http-auth-fields .http-label {min-width:0}
 .http-auth-source {align-self:center;margin:0;padding-top:18px;color:var(--muted-foreground);font-size:12px;overflow-wrap:anywhere}
+.http-delete-groups {max-height:36vh;overflow:auto;list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px}
+.http-delete-groups li {padding:9px 12px}
+.http-delete-groups li+li {border-top:1px solid var(--border)}
+.http-delete-groups strong,.http-delete-groups li>div {display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;font-size:13px}
+.http-delete-groups strong {font-weight:500}
+.http-delete-groups svg {flex:none}
+.http-delete-groups li>div {padding:5px 0 0 22px}
+.http-library .http-delete-summary {margin:0}
 .http-delete-target {display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
 .http-delete-target span {font:600 12px var(--font-mono);color:var(--muted-foreground)}
 .http-delete-target+p {font-size:13px;color:var(--muted-foreground)}

@@ -6,7 +6,7 @@ import {exportPostmanFolder} from '../contracts/http-postman-export';
 import {writeJsonFile} from './json-file';
 import {copyableCurl} from '../contracts/http-copy-curl';
 import {HttpCookies} from './http-cookies';
-import {cookieKey,editableCookie,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
+import {insideFolder,libraryDeletion,cookieKey,editableCookie,httpRequest,curlDraft,savedRequest} from '../contracts/http-client';
 import {resolveHttpDraft,httpEnvironment,variableKey} from '../contracts/http-environment';
 import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
@@ -37,7 +37,7 @@ function projectStores(root:string,id:string){
     folders:new HttpFolders(path.join(root,'http-folders.sqlite')),
     cookies:new HttpCookies(path.join(root,'http-cookies.sqlite')),
     history:new HttpHistory(path.join(root,'http-history.sqlite')),
-    logins:new Map<string,AbortController>(),sockets:new HttpWebSockets(id),transfers:new Map<string,AbortController>(),
+    logins:new Map<string,AbortController>(),sockets:new HttpWebSockets(id),transfers:new Map<string,{controller:AbortController;requestId:string}>(),
   };
 }
 type Stores=ReturnType<typeof projectStores>;
@@ -115,6 +115,33 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   handle('folders',0,s=>s.folders.list());
   handle('create-folder',2,(s,_,parent,name)=>s.folders.create(parent,name));
   handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));
+  handle('delete-library-items',1,async(s,_,input)=>{
+    const {requestIds,tree}=libraryDeletion.parse(input),ids=new Set(requestIds);
+    const confirmed=new Set(tree?.folderIds);
+    if(tree){
+      const requests=await listRequests(s.requests);
+      const folders=s.folders.list(),parents=new Map(folders.map(f=>[f.id,f.parentId]));
+      const subtree=folders.filter(f=>insideFolder(f.id,tree.root,parents));
+      const members=requests.filter(r=>r.folderId && confirmed.has(r.folderId));
+      if(!subtree.length || subtree.length!==confirmed.size || subtree.some(f=>!confirmed.has(f.id))
+          || members.length!==ids.size || members.some(r=>!ids.has(r.id)))
+        throw new Error('文件夹内容已变化，请重新核对后删除。');
+    }
+    if([...s.transfers.values()].some(t=>ids.has(t.requestId)) || s.sockets.usesRequests(ids))
+      throw new Error('请先结束选中的请求或 WebSocket 连接。');
+    const removed:string[]=[];
+    try{
+      for(const id of ids){await deleteHttpEntry(s.requests,id);removed.push(id);}
+      if(tree){
+        if((await listRequests(s.requests)).some(r=>r.folderId && confirmed.has(r.folderId)))
+          throw new Error('文件夹中仍有请求，请重新核对。');
+        s.folders.deleteConfirmedTree(tree.root,confirmed);
+      }
+      return {removed};
+    }catch{
+      return {removed,error:'删除未完成，请核对剩余项目后重试。'};
+    }
+  });
   handle('delete-request',1,(s,_,id)=>deleteHttpEntry(s.requests,id));
   handle('move-request',2,(s,_,id,folder)=>moveRequest(s.requests,id,s.folders.destination(folder)));
   handle('save',1,(s,_,input)=>{
@@ -155,7 +182,7 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   });
   handle('socket',1,(s,window,action)=>s.sockets.handle(window.webContents,action));
   handle('cancel',1,(s,window,id)=>{
-    if(typeof id==='string')s.transfers.get(window.webContents.id+':'+id)?.abort();
+    if(typeof id==='string')s.transfers.get(window.webContents.id+':'+id)?.controller.abort();
   });
   handle('send',3,async(s,window,input,settings,uploads)=>{
     const context=sendContext.parse(settings);
@@ -163,7 +190,7 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     if(s.transfers.has(key))throw new Error('请求已在发送。');
     const controller=new AbortController();
     const cancel=()=>controller.abort();
-    s.transfers.set(key,controller);
+    s.transfers.set(key,{controller,requestId:context.requestId});
     sender.once('destroyed',cancel);
     try{
       let destination:string|undefined;

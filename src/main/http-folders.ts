@@ -84,6 +84,13 @@ export class HttpFolders {
     this.db.prepare('UPDATE folders SET name=@name,parentId=@parentId WHERE id=@id').run({name:folder.name,parentId:folder.parentId,id});
     return folder;
   }
+  deleteConfirmedTree(root:string,confirmed:Set<string>){
+    const folders=this.list(),parents=new Map(folders.map(f=>[f.id,f.parentId]));
+    const actual=folders.filter(f=>insideFolder(f.id,root,parents));
+    if(!actual.length || actual.length!==confirmed.size || actual.some(f=>!confirmed.has(f.id)))
+      throw new Error('文件夹结构已变化，请重新确认。');
+    this.db.prepare('DELETE FROM folders WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...confirmed]));
+  }
   create(parent:unknown,input:unknown):HttpFolder{
     const parentId=this.destination(parent)??null;
     const name=z.string().trim().min(1).max(120).parse(input);

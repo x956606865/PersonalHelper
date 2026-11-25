@@ -49,6 +49,8 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
 
 type Operation={kind:'query'|'headers'|'auth';folder?:HttpFolder}|{kind:'create'}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder';folder:HttpFolder};
 
+interface Deletion {entries:SavedRequest[];folder?:HttpFolder;folderIds:string[];single?:boolean}
+
 function LibraryMenu({id,label,title,children,project=false,disabled=false}:{project?:boolean;disabled?:boolean;id:string;label:string;title:string;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
   return <>
@@ -72,7 +74,7 @@ function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':en
 export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,folderChanged,moved,variables,copy,deleted,running}:{
   manageEnvironments:()=>void;libraryReady:boolean;projectPolicy:ProjectPolicy;projectPolicyChanged:(value:ProjectPolicy)=>void;projectQuery:QueryDefault[];projectQueryChanged:(rows:QueryDefault[])=>void;
   libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;open:(entry:SavedRequest)=>void;
-  copy:(entry:SavedRequest)=>void;deleted:(entry:SavedRequest)=>void;running:(id:string)=>boolean;
+  copy:(entry:SavedRequest)=>void;deleted:(requestIds:string[],folderIds:string[])=>void;running:(id:string)=>boolean;
   variables:string[];folderChanged:(folder:HttpFolder)=>void;moved:(entries:SavedRequest[])=>void;
 }){
   const {client,id:projectId,picker}=useHttpProject();
@@ -93,7 +95,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
       return next;
     });
   }
-  const [deletion,setDeletion]=useState<SavedRequest>();
+  const [deletion,setDeletion]=useState<Deletion>();
   const [headerRows,setHeaderRows]=useState<PairRow[]>([]);
   const [queryRows,setQueryRows]=useState<PairRow[]>([]);
   const queryConfig=queryRows.filter(r=>r.pair[0] || r.pair[1]).map(({pair,enabled})=>({pair,enabled}));
@@ -170,11 +172,39 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
     finally{setBusy(false);}
   }
+  function beginDelete(target:Deletion){setError('');setDeletion(target);}
+  function deleteFolder(folder:HttpFolder){
+    const folderIds=[...paths.keys()].filter(id=>insideFolder(id,folder.id,index.parents));
+    const dirs=new Set(folderIds);
+    beginDelete({folder,folderIds,entries:entries.filter(e=>e.folderId && dirs.has(e.folderId))});
+  }
+  const deleteGroups=useMemo(()=>{
+    const groups=new Map<string,SavedRequest[]>();
+    for(const id of deletion?.folderIds??[])groups.set(id,[]);
+    for(const entry of deletion?.entries??[]){
+      const id=entry.folderId??'',group=groups.get(id);
+      if(group)group.push(entry);
+      else groups.set(id,[entry]);
+    }
+    return groups;
+  },[deletion]);
+  const runningTarget=deletion?.entries.find(entry=>running(entry.id));
   async function confirmDelete(){
-    if(!deletion || busy)return;
+    if(!deletion || busy || runningTarget)return;
     setBusy(true);setError('');
-    try{await client.deleteRequest(deletion.id);deleted(deletion);setDeletion(undefined);}
-    catch(e){setError(String(e));}finally{setBusy(false);}
+    try{
+      const result=await client.deleteLibraryItems({requestIds:deletion.entries.map(r=>r.id),
+        tree:deletion.folder?{root:deletion.folder.id,folderIds:deletion.folderIds}:undefined});
+      if(result.removed.length || !result.error)deleted(result.removed,result.error?[]:deletion.folderIds);
+      if(result.error){
+        const done=new Set(result.removed),remaining=deletion.entries.filter(r=>!done.has(r.id));
+        setDeletion({...deletion,entries:remaining});setError(result.error);
+        if(selection)setSelection(new Set(remaining.map(e=>e.id)));
+        return;
+      }
+      setDeletion(undefined);setSelection(undefined);toast('success',deletion.folder?'文件夹已删除':'请求已删除');
+    }catch(e){setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
+    finally{setBusy(false);}
   }
   function requestRow(entry:SavedRequest){
     const path=paths.get(entry.folderId??'')??'根目录';
@@ -190,7 +220,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
         <button role="menuitem" onClick={()=>copy(entry)}><Icon name="copy" size={14}/>复制</button>
         <button role="menuitem" onClick={()=>begin({kind:'move',entries:[entry]},entry.folderId)}><Icon name="folderInput" size={14}/>移动到…</button>
         <button role="menuitem" disabled={running(entry.id)} title={running(entry.id)?(entry.kind==='websocket'?'请先断开连接':'请先取消正在发送的请求'):undefined}
-          onClick={()=>{setDeletion(entry);setError('');}}><Icon name="trash" size={14}/>删除</button>
+          onClick={()=>beginDelete({entries:[entry],folderIds:[],single:true})}><Icon name="trash" size={14}/>删除</button>
       </LibraryMenu>
     </li>;
   }
@@ -210,6 +240,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
             <button role="menuitem" onClick={()=>begin({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
             <button role="menuitem" onClick={()=>begin({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
             <button role="menuitem" onClick={()=>void exportFolder(folder)}><Icon name="download" size={14}/>导出 Postman Collection v2.1…</button>
+            <button role="menuitem" onClick={()=>deleteFolder(folder)}><Icon name="trash" size={14}/>删除文件夹…</button>
           </LibraryMenu>
         </div>{expanded && tree(folder.id)}</li>;
       })}
@@ -234,6 +265,8 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     </LibraryMenu></div><header><h2>{selection?'已选 '+selected.length+' 项':'已保存请求'}</h2>
     <div className="http-library-actions">{selection?<>
       <button className="btn btn-ghost btn-sm" onClick={()=>setSelection(undefined)}>取消</button>
+      <button className="btn btn-ghost btn-icon btn-sm" aria-label="删除所选请求" title="删除所选请求" disabled={!selected.length}
+        onClick={()=>beginDelete({entries:selected,folderIds:[]})}><Icon name="trash" size={14}/></button>
       <button className="btn btn-secondary btn-sm" disabled={!selected.length} onClick={()=>begin({kind:'move',entries:selected},'choose-folder')}>移动到…</button>
     </>:<>
       <button className="btn btn-ghost btn-sm" disabled={!entries.length} onClick={()=>setSelection(new Set())}>多选</button>
@@ -242,12 +275,19 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,open,manage
     <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder="搜索名称或 URL" value={query} onChange={e=>setQuery(e.target.value)}/></label>
     {needle?<ul className="http-library-list">{matches.map(requestRow)}</ul>:tree(null)}
     {needle && !matches.length?<p>没有匹配的请求</p>:!needle && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
-    {deletion && <Dialog title={'删除「'+deletion.name+'」？'} closeLabel="关闭" onClose={()=>{if(!busy)setDeletion(undefined);}}
+    {deletion && <Dialog title={deletion.folder?'删除文件夹「'+deletion.folder.name+'」？':deletion.single?'删除「'+deletion.entries[0]!.name+'」？':'删除 '+deletion.entries.length+' 个请求？'} closeLabel="关闭" onClose={()=>{if(!busy)setDeletion(undefined);}}
       footer={<><button className="btn btn-secondary" autoFocus disabled={busy} onClick={()=>setDeletion(undefined)}>取消</button>
-        <button className="btn btn-danger" disabled={busy} onClick={()=>void confirmDelete()}>删除请求</button></>}>
-      <div className="http-delete-target"><strong>{paths.get(deletion.folderId??'')??'根目录'} / {deletion.name}</strong>
-        <span>{methodLabel(deletion)}</span></div>
-      <p>{deletion.kind!=='websocket' && '历史记录会保留。'}已打开的标签会转为独立草稿。</p>
+        <button className="btn btn-danger" disabled={busy || !!runningTarget} onClick={()=>void confirmDelete()}>{deletion.folder?'删除文件夹':'删除请求'}</button></>}>
+      {deletion.single?<div className="http-delete-target"><strong>{paths.get(deletion.entries[0]!.folderId??'')??'根目录'} / {deletion.entries[0]!.name}</strong>
+        <span>{methodLabel(deletion.entries[0]!)}</span></div>:<>
+        <p className="http-delete-summary">{deletion.folder?'将删除 '+deletion.folderIds.length+' 个文件夹和 '+deletion.entries.length+' 个请求。':'涉及 '+deleteGroups.size+' 个目录。'}</p>
+        <ul className="http-delete-groups">{[...deleteGroups].map(([folderId,items])=><li key={folderId}>
+          <strong><Icon name="folder" size={14}/>{paths.get(folderId)??'根目录'}</strong>
+          {items.map(e=><div key={e.id}><span className="http-method">{methodLabel(e)}</span>{e.name}</div>)}
+        </li>)}</ul>
+      </>}
+      {deletion.entries.length>0 && <p>历史记录会保留。已打开的标签会转为独立草稿。</p>}
+      {runningTarget && <Notice tone="error">请先结束「{runningTarget.name}」的{runningTarget.kind==='websocket'?'连接':'请求'}。</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
     {operation && <Dialog wide={operation.kind==='headers' || operation.kind==='query'} title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}

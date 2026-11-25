@@ -111,6 +111,11 @@ export const editableCookie=cookieKey.extend({
   secure:z.boolean(),httpOnly:z.boolean(),hostOnly:z.boolean(),expires:z.number().int().nullable(),
 });
 export type HttpCookie=z.infer<typeof editableCookie>;
+export const libraryDeletion=z.object({
+  requestIds:z.array(z.uuid()),
+  tree:z.object({root:z.uuid(),folderIds:z.array(z.uuid())}).optional(),
+});
+export type LibraryDeletion=z.infer<typeof libraryDeletion>;
 export interface HttpClient {
   browserLogin(action:'status'|'start'|'cancel',context:BrowserLoginContext):Promise<BrowserLoginStatus|null>;
   importFilePath(file:File):string;
@@ -140,6 +145,7 @@ export interface HttpClient {
   listFolders():Promise<HttpFolder[]>;
   createFolder(parentId:string|null,name:string):Promise<HttpFolder>;
   updateFolder(id:string,change:FolderChange):Promise<HttpFolder>;
+  deleteLibraryItems(target:LibraryDeletion):Promise<{removed:string[];error?:string}>;
   deleteRequest(id:string):Promise<void>;
   moveRequest(id:string,folderId:string|null):Promise<SavedRequest>;
   list():Promise<SavedRequest[]>;

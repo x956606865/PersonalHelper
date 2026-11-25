@@ -5,6 +5,10 @@ export class HttpWebSockets{
   constructor(private readonly projectId:string){}
   private sockets=new Map<string,WebSocket>();
 
+  usesRequests(ids:Set<string>){
+    return [...this.sockets.keys()].some(key=>ids.has(key.slice(key.indexOf(':')+1)));
+  }
+
   handle(owner:WebContents,input:unknown){
     const action=socketAction.parse(input);
     const key=owner.id+':'+action.id;

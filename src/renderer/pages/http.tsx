@@ -423,15 +423,19 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }
     rememberEntry(entry);
   }
-  function forgetEntry(entry:SavedRequest){
-    setEntries(rows=>rows.filter(row=>row.id!==entry.id));
-    const newId=crypto.randomUUID();
-    const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
-    const defaults=folderHeaders(entry.folderId,folderIndex.byId,projectPolicy);
-    const query=inheritedQuery(projectQuery,entry.folderId,folderIndex.byId);
+  function forgetEntries(removed:string[],removedFolders:string[]){
+    const ids=new Set(removed),dirs=new Set(removedFolders);
+    const originals=new Map(entries.filter(e=>ids.has(e.id)).map(e=>[e.id,e]));
+    const replacements=new Map(tabs.filter(t=>ids.has(t.id)).map(t=>[t.id,crypto.randomUUID()]));
+    setEntries(rows=>rows.filter(row=>!ids.has(row.id)));
+    if(dirs.size)setFolders(rows=>rows.filter(row=>!dirs.has(row.id)));
     setTabs(items=>items.map(t=>{
-      if(t.id!==entry.id)return t;
+      const newId=replacements.get(t.id),entry=originals.get(t.id);
+      if(!newId || !entry)return t;
+      const inherited=folderAuthChain(entry.folderId,folderIndex.byId)[0]?.auth??projectPolicy.auth;
       if(t.ws)return {...t,id:newId,auth:t.auth??inherited};
+      const defaults=folderHeaders(entry.folderId,folderIndex.byId,projectPolicy);
+      const query=inheritedQuery(projectQuery,entry.folderId,folderIndex.byId);
       const draft=withQueryDefaults(withFolderHeaders(t.draft,t.paused.headers,defaults),t.paused.query,query);
       const active=new URLSearchParams(queryParts(draft.url).query);
       const localKeys=new Set([...active.keys(),...t.paused.query.map(r=>r.pair[0])]);
@@ -440,10 +444,9 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const headerKeys=new Set([...draft.headers,...t.paused.headers.map(row=>row.pair)].map(([key])=>key.toLowerCase()));
       const blockedHeaders=defaults.filter(row=>row.disabled && row.folderId && !headerKeys.has(row.pair[0].toLowerCase()));
       const headers=[...t.paused.headers,...blockedHeaders.map(({pair},i)=>({index:headerKeys.size+i,pair}))];
-      return {...t,id:newId,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
+      return {...t,id:newId,exampleId:undefined,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
     }));
-    setActiveId(current=>current===entry.id?newId:current);
-    toast('success','请求已删除');
+    setActiveId(current=>replacements.get(current)??current);
   }
   function dialog(which:'import'|'save'|'saveAs'){
     setSaveFolder(selected?.folderId??'');
@@ -666,7 +669,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);else open(entry.request,entry.id,entry.paused,entry.auth);
         if(compact)setLibraryOverride(false);
       }}
-      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntries} copy={duplicate} deleted={forgetEntry} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
+      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} folderChanged={folder=>setFolders(rows=>[...rows.filter(row=>row.id!==folder.id),folder])} moved={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
       <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=tabTitle(item);

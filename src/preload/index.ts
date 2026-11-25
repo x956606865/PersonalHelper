@@ -189,6 +189,7 @@ function createHttpClient(projectId:string):HttpClient{
     projectQuery:()=>invoke('http:project-query'),saveProjectQuery:rows=>invoke('http:save-project-query',rows),
     listFolders:()=>invoke('http:folders'),createFolder:(parent,name)=>invoke('http:create-folder',parent,name),
     updateFolder:(id,change)=>invoke('http:update-folder',id,change),
+    deleteLibraryItems:target=>invoke('http:delete-library-items',target),
     deleteRequest:id=>invoke('http:delete-request',id),
     moveRequest:(id,folder)=>invoke('http:move-request',id,folder),
     list:()=>invoke('http:list'),save:entry=>invoke('http:save',entry),
