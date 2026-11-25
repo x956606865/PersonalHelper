@@ -10,18 +10,10 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 const shots=path.resolve('docs/plans/assets/database-agent-access');
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const purpose='核对预发布订单的来源';
-export async function exercise(app,page,psql,remote){
-  await mkdir(shots,{recursive:true});
-  psql(remote,`CREATE TABLE ops.orders AS SELECT * FROM ops."Service checks";
-    GRANT SELECT ON ops.orders TO browser;
-    ALTER TABLE ops.orders ENABLE ROW LEVEL SECURITY;
-    CREATE FUNCTION ops.order_visible() RETURNS boolean LANGUAGE plpgsql AS $$
-      BEGIN PERFORM pg_advisory_xact_lock_shared(42731); RETURN left(current_user,8)='rei_mcp_'; END $$;
-    CREATE POLICY mcp_orders ON ops.orders FOR SELECT USING (ops.order_visible());
-    CREATE TABLE ops.billing (id int); GRANT SELECT ON ops.billing TO browser`);
+export async function startMcp(app,page){
   await button(page,'AI 访问').click();await button(page,'启用 MCP').click();
   await button(page,'复制客户端配置').waitFor();
-  const config=await app.evaluate(async({clipboard,BrowserWindow})=>{
+  return app.evaluate(async({clipboard,BrowserWindow})=>{
     // Keep the test configuration off the operator’s system clipboard.
     let copied;const original=clipboard.writeText;
     clipboard.writeText=s=>{copied=s;};
@@ -31,11 +23,22 @@ export async function exercise(app,page,psql,remote){
       return JSON.parse(copied).mcpServers['rei-database'];
     }finally{clipboard.writeText=original;}
   });
+}
+export async function exercise(app,page,psql,remote){
+  await mkdir(shots,{recursive:true});
+  psql(remote,`CREATE TABLE ops.orders AS SELECT * FROM ops."Service checks";
+    GRANT SELECT ON ops.orders TO browser;
+    ALTER TABLE ops.orders ENABLE ROW LEVEL SECURITY;
+    CREATE FUNCTION ops.order_visible() RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock_shared(42731); RETURN left(current_user,8)='rei_mcp_'; END $$;
+    CREATE POLICY mcp_orders ON ops.orders FOR SELECT USING (ops.order_visible());
+    CREATE TABLE ops.billing (id int); GRANT SELECT ON ops.billing TO browser`);
+  const config=await startMcp(app,page);
   assert.equal((await fetch(config.url,{method:'POST'})).status,403);
   const client=new Client({name:'external-db-acceptance',version:'1'});
   try{
     await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
-    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['access_status','list_tables','read_rows','request_access']);
+    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['access_status','describe_table','list_tables','query_sql','read_rows','request_access']);
     const call=(name,args={})=>client.callTool({name,arguments:args});
     const data=async(name,args)=>{const r=await call(name,args);assert.ok(!r.isError,r.content[0]?.text);return JSON.parse(r.content[0].text);};
     const catalog=await data('list_tables');

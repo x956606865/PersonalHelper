@@ -3,10 +3,12 @@ import {randomBytes} from 'node:crypto';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
-import {accessTable,type AccessTable} from '../contracts/database-access';
+import {accessTable,type AccessTable,type AccessParam} from '../contracts/database-access';
 
 export interface AccessTools {
   catalog():unknown;
+  describe(id:string,table:AccessTable):Promise<unknown>;
+  query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
   request(purpose:string,tables:AccessTable[]):unknown;
   status(id:string):unknown;
   read(id:string,table:AccessTable,limit:number,filter?:{column:string;value:string}):Promise<unknown>;
@@ -27,6 +29,12 @@ export async function listenDatabaseMcp(tools:AccessTools){
       server.registerTool('request_access',{description:'Request read access for one task. Show the user the purpose and tables in Rei 工作台. Keep the returned request ID private.',
         inputSchema:{purpose:z.string().trim().min(1).max(500),tables:z.array(accessTable).min(1).max(32)}},({purpose,tables})=>content(tools.request(purpose,tables)));
       server.registerTool('access_status',{description:'Check a previous request and its approved table subset.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
+      server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
+        inputSchema:{id:z.uuid(),table:accessTable}},async({id,table})=>content(await tools.describe(id,table)));
+      server.registerTool('query_sql',{description:'Run one read-only SELECT on approved tables. Inspect columns with describe_table first. Supports JOIN, WHERE, GROUP BY, COUNT/SUM/AVG/MIN/MAX, HAVING, ORDER BY, LIMIT and time intervals. Bind filter values using $1, $2 and params. Aggregates run over all matching rows; limit caps only the returned preview.',
+        inputSchema:{id:z.uuid(),sql:z.string().trim().min(1).max(16000).refine(s=>!s.includes('\0')),
+          params:z.array(z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])).max(64).default([]),
+          limit:z.number().int().min(1).max(100).default(50)}},async({id,sql,params,limit})=>content(await tools.query(id,sql,params,limit)));
       server.registerTool('read_rows',{description:'Read up to 50 rows of an approved table, optionally matching a column value as text. All results are archived locally.',
         inputSchema:{id:z.uuid(),table:accessTable,limit:z.number().int().min(1).max(50).default(25),
           filter:z.object({column:accessTable.shape.name,value:z.string().max(4096)}).strict().optional()}},async({id,table,limit,filter})=>content(await tools.read(id,table,limit,filter)));

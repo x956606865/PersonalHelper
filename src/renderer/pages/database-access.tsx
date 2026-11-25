@@ -64,7 +64,8 @@ export function DatabaseAccessDialog({initial,close}:{initial:string;close:()=>v
       {history?<>
         {!history.entries.length&&<p>此授权尚无查询记录。</p>}{history.entries.map(e=><article key={e.id} className="db-access-card">
           <header><strong>{e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行'}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
-          <code>{e.sql}</code>{e.role&&<small>执行角色 <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?<small>{e.error}</small>:
+          {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
+          {e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>执行角色 <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?<small>{e.error}</small>:
             <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
           {result?.id===e.id&&result.data.more&&<small>本次仅返回部分行</small>}
           {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>

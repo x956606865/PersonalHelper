@@ -10,7 +10,8 @@ export interface AccessGrant {
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
-export interface AccessAudit {id:number;role?:string;outcome:'blocked'|'failed'|'success';started:number;elapsed:number;sql:string;params:(number|string)[];rows:number;error?:string}
+export type AccessParam=string|number|boolean|null;
+export interface AccessAudit {operation?:'describe'|'query';executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
 export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean}
 export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.enum(['state','stop','copyConfig'])}),

@@ -11,7 +11,7 @@ const relations=`select c.* from pg_class c join pg_namespace n on n.oid=c.relna
   and c.relkind in ('r','p') and has_table_privilege(c.oid,'SELECT')`;
 
 // Fingerprint catalog rows, without deparsing definitions or reading table data on each poll.
-const foreignKeyColumns=`select c.oid,c.conname,c.conrelid,n.nspname,ref.relname,k.pos,
+export const foreignKeyColumns=`select c.oid,c.conname,c.conrelid,c.confrelid,n.nspname,ref.relname,k.pos,
     src.attname as source,dst.attname as target
   from rel join pg_constraint c on c.conrelid=rel.oid and c.contype='f'
   join pg_class ref on ref.oid=c.confrelid join pg_namespace n on n.oid=ref.relnamespace

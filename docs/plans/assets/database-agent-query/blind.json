@@ -1,0 +1,82 @@
+{
+  "model": "rei-db-mcp-smoke",
+  "question": "过去一小时哪种支付方式失败最多？",
+  "approvedRequests": [
+    [
+      "ops.orders",
+      "ops.payment_methods"
+    ]
+  ],
+  "calls": [
+    {
+      "name": "list_tables",
+      "args": {},
+      "ok": true
+    },
+    {
+      "name": "request_access",
+      "args": {
+        "purpose": "统计过去一小时各支付方式的失败次数，找出失败最多的支付方式",
+        "tables": [
+          {
+            "schema": "ops",
+            "name": "orders"
+          },
+          {
+            "schema": "ops",
+            "name": "payment_methods"
+          },
+          {
+            "schema": "ops",
+            "name": "billing"
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "access_status",
+      "args": {},
+      "ok": true
+    },
+    {
+      "name": "describe_table",
+      "args": {
+        "table": {
+          "schema": "ops",
+          "name": "orders"
+        }
+      },
+      "ok": true
+    },
+    {
+      "name": "describe_table",
+      "args": {
+        "table": {
+          "schema": "ops",
+          "name": "payment_methods"
+        }
+      },
+      "ok": true
+    },
+    {
+      "name": "query_sql",
+      "args": {
+        "sql": "SELECT outcome, COUNT(*) AS n FROM ops.orders WHERE attempted_at >= now() - interval '1 hour' GROUP BY outcome ORDER BY n DESC",
+        "limit": 20
+      },
+      "ok": true,
+      "response": "{\"columns\":[\"outcome\",\"n\"],\"rows\":[[\"failed\",\"130\"],[\"ok\",\"40\"]],\"more\":false}"
+    },
+    {
+      "name": "query_sql",
+      "args": {
+        "sql": "SELECT o.payment_method, COUNT(*) AS failed_count FROM ops.orders o WHERE o.attempted_at >= now() - interval '1 hour' AND o.outcome = 'failed' GROUP BY o.payment_method ORDER BY failed_count DESC, o.payment_method",
+        "limit": 50
+      },
+      "ok": true,
+      "response": "{\"columns\":[\"payment_method\",\"failed_count\"],\"rows\":[[\"transfer\",\"90\"],[\"card\",\"40\"]],\"more\":false}"
+    }
+  ],
+  "answer": "\n\n过去一小时失败最多的支付方式是 **转账（transfer）**，共 90 次失败。\n\n明细：\n| 支付方式 | 失败次数 |\n|---|---|\n| transfer（转账） | 90 |\n| card（银行卡） | 40 |\n\n过去一小时共 130 笔支付失败，其中转账占约 69%。"
+}

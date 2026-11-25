@@ -29,7 +29,7 @@ function readBatch(cursor:Cursor<Row>,size:number){
   });
 }
 
-export async function readSqlPreview(client:Client,sql:string,limit:number,run:Run,params:(number|string)[]=[]):Promise<DbReply>{
+export async function readSqlPreview(client:Client,sql:string,limit:number,run:Run,params:(number|string|boolean|null)[]=[]):Promise<DbReply>{
   let bytes=0,complete=0,sizeLimited=false;
   // Keep complete rows only. pg-cursor calls this parser before retaining each field.
   const parse=(value:string)=>{

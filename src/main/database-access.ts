@@ -1,9 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig} from 'pg';
-import {tableKey,type AccessAction,type AccessGrant,type AccessReply,type AccessResult,type AccessTable} from '../contracts/database-access';
+import {tableKey,type AccessAction,type AccessGrant,type AccessReply,type AccessResult,type AccessTable,type AccessParam} from '../contracts/database-access';
 import {listenDatabaseMcp} from './database-access-mcp';
 import {createAccessRole,removeAccessRole,roleName,roleApplication} from './database-access-role';
+import {compileAccessSelect} from './database-access-select';
+import {foreignKeyColumns} from './database-schema';
 import {AccessStore} from './database-access-store';
 import {readSqlPreview} from './database-sql';
 
@@ -15,6 +17,13 @@ interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
   leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
+const describeColumns=`WITH rel AS (SELECT $1::oid AS oid), fk AS (${foreignKeyColumns})
+  SELECT a.attname AS column_name,format_type(a.atttypid,a.atttypmod) AS data_type,NOT a.attnotnull AS nullable,
+    EXISTS(SELECT FROM pg_index i WHERE i.indrelid=a.attrelid AND i.indisprimary
+      AND a.attnum=ANY((i.indkey::smallint[])[0:i.indnkeyatts-1])) AS primary_key,
+    (SELECT json_agg(json_build_object('key',conname,'schema',nspname,'table',relname,'column',target,'position',pos)
+      ORDER BY conname,pos) FROM fk WHERE source=a.attname AND confrelid=ANY($2::oid[])) AS foreign_keys
+  FROM pg_attribute a WHERE a.attrelid=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`;
 export class DatabaseAccess {
   private current?:Endpoint;
   private store:AccessStore;
@@ -85,27 +94,41 @@ export class DatabaseAccess {
           ep.leases.set(grant.id,lease);this.changed(ep.owner);return grant;
         },
         status:id=>lookup(id).grant,
+        describe:(id,table)=>{
+          const lease=lookup(id);
+          const refs=lease.grant.approved.map(t=>ep.tables.get(tableKey(t))!.oid);
+          return this.execute(ep,lease,describeColumns,[ep.tables.get(tableKey(table))?.oid??'0','{'+refs.join(',')+'}'],1600,[table],'describe');
+        },
+        query:(id,sql,params,limit)=>this.execute(ep,lookup(id),sql,params,limit,[],'query'),
         read:(id,table,limit,filter)=>this.read(ep,lookup(id),table,limit,filter),
       });
       check();this.changed();
     }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
   }
   private async read(ep:Endpoint,lease:Lease,table:AccessTable,limit:number,filter?:{column:string;value:string}){
-    const key=tableKey(table),qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
+    const qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
     const values:(string|number)[]=[limit+1];
     let where='';
     if(filter){where=' WHERE r.'+escapeIdentifier(filter.column)+'::text = $2';values.push(filter.value);}
     const sql='SELECT r.* FROM '+qualified+' AS r'+where+' LIMIT $1';
+    return this.execute(ep,lease,sql,values,limit,[table]);
+  }
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query'){
+    let statement=sql;
     const started=Date.now();
     const authorize=()=>{
       if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))void this.end(ep,lease,'expired');
-      if(ep!==this.current || lease.grant.status!=='active' || !lease.grant.approved.some(t=>tableKey(t)===key))
+      if(ep!==this.current || lease.grant.status!=='active' || tables.some(table=>!lease.grant.approved.some(t=>tableKey(t)===tableKey(table))))
         throw new Error('没有此表的有效只读授权。');
     };
     let client:Client|undefined;
     let submitted=false,actualRole:string|undefined;
     try{
       authorize();
+      if(operation==='query'){
+        const compiled=compileAccessSelect(sql,lease.grant.approved);
+        statement=compiled.sql;tables=compiled.tables;
+      }
       client=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
       lease.clients.add(client);client.on('error',()=>{});
       await client.connect();authorize();
@@ -113,20 +136,23 @@ export class DatabaseAccess {
       await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
       actualRole=(await client.query('SELECT current_user AS role')).rows[0].role;
       if(actualRole!==lease.grant.role)throw new Error('数据库角色与授权不符。');
-      await client.query('LOCK TABLE '+qualified+' IN ACCESS SHARE MODE');
-      const identity=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified]);
-      if(identity.rows[0]?.oid!==ep.tables.get(key)?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
+      for(const table of tables){
+        const qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
+        await client.query('LOCK TABLE '+qualified+' IN ACCESS SHARE MODE');
+        const identity=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified]);
+        if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
+      }
       submitted=true;
-      const data=await readSqlPreview(client,sql,limit,{cancelled:false},values);
+      const data=await readSqlPreview(client,statement,limit,{cancelled:false},values);
       if(data.kind!=='sql')throw new Error('查询已取消。');
       await client.query('COMMIT');authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      this.store.add(lease.grant.id,{role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      this.store.add(lease.grant.id,{operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return result;
     }catch(e){
       const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
         ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);
-      this.store.add(lease.grant.id,{role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
+      this.store.add(lease.grant.id,{operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
     }finally{if(client){lease.clients.delete(client);void client.end().catch(()=>{});}}
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
