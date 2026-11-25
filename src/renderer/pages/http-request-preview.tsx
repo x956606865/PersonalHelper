@@ -94,7 +94,7 @@ export function RequestPreview({request,baseSource,proxyUrl,templateUrl,envName,
   let body=request.body;
   if(mime==='application/x-www-form-urlencoded')body=displayPairs(body,field);
   else if(mime?.endsWith('json') || /^\s*[[{]/.test(body))body=maskJson(body);
-  const form:Pair[]=(request.multipart??[]).map(part=>[part.name,part.kind==='file'?'文件 · '+field(part.name,part.hint??''):field(part.name,part.value)]);
+  const form:Pair[]=(request.multipart??[]).map(part=>[part.name,part.kind==='file'?'文件 · '+field(part.name,part.hint??''):part.mediaType?'JSON · '+field(part.name,maskJson(part.value)):field(part.name,part.value)]);
   const dynamic=[target,body,...headers.map(row=>row.value),...form.map(pair=>pair[1])].some(value=>/\{\{\s*\$(guid|timestamp)\s*\}\}/.test(value));
   return <Dialog wide title="请求预览" closeLabel="关闭" onClose={close} footer={<button className="btn btn-secondary" onClick={close}>返回编辑</button>}>
     <div className="http-request-preview">

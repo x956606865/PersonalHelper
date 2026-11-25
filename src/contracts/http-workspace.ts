@@ -7,7 +7,7 @@ import {httpMethods} from './http-method';
 const pair=z.tuple([z.string(),z.string()]);
 const paused=z.array(z.object({index:z.number().int().nonnegative(),pair,raw:z.string().optional()}));
 const upload=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('text'),disabled:z.literal(true).optional(),name:z.string(),value:z.string()}),
+  z.object({kind:z.literal('text'),mediaType:z.literal('application/json').optional(),disabled:z.literal(true).optional(),name:z.string(),value:z.string()}),
   z.object({kind:z.literal('file'),disabled:z.literal(true).optional(),name:z.string(),hint:z.string().optional(),mediaType:z.string().optional()}),
 ]);
 const auth=z.discriminatedUnion('kind',[

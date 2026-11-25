@@ -39,7 +39,7 @@ export function setForm(request:HttpRequest,params:unknown,mime:string){
       const name=str(row.name??row.key);
       const disabled=row.disabled===true || row.enabled===false || row.enable===false?true:undefined;
       if(disabled && !name)return [];
-      if(row.type!=='file' && !row.fileName)return [{kind:'text' as const,disabled,name,value:literal(row.value)}];
+      if(row.type!=='file' && !row.fileName)return [{kind:'text',disabled,name,value:literal(row.value),mediaType:row.contentType==='application/json'?'application/json':undefined}];
       const sources=Array.isArray(row.src)?row.src:[row.src??row.fileName??row.value];
       return (sources.length?sources:['']).map(file=>({kind:'file' as const,disabled,name,hint:str(file).split(/[/\\]/).pop(),mediaType:str(row.contentType)||undefined}));
     });

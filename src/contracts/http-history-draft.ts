@@ -39,7 +39,7 @@ export function historyDraft(sent:SentRequest,needsCookie=false):HttpRequest{
   return {method:sent.method,url:refill(auth?.kind==='queryApiKey'?withoutQueryParameters(sent.url,[auth.param]):sent.url),body:refill(sent.body),headers,followRedirects:edit?.followRedirects,timeoutSeconds:edit?.timeoutSeconds,
     binary:sent.binary?{hint:sent.binary.name}:undefined,
     multipart:sent.multipart?.map(part=>part.file?{kind:'file',name:refill(part.name),hint:part.value,mediaType:part.mediaType}:
-      {kind:'text',name:refill(part.name),value:refill(part.value)})};
+      {kind:'text',name:refill(part.name),value:refill(part.value),mediaType:part.mediaType==='application/json'?part.mediaType:undefined})};
 }
 
 export function historyRefills(draft:HttpRequest){

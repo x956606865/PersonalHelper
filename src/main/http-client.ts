@@ -73,7 +73,14 @@ async function prepareUpload(request:HttpRequest,input:unknown){
   const form=new FormData();
   let index=0;
   for(const part of request.multipart){
-    if(part.kind==='text')form.append(part.name,part.value);
+    if(part.kind==='text'){
+      // An empty filename lets fetch send a typed field without marking it as a file.
+      if(part.mediaType){
+        try{JSON.parse(part.value);}catch{throw new Error('表单字段 '+part.name+' 的 JSON 格式无效。');}
+        form.append(part.name,new Blob([part.value],{type:part.mediaType}),'');
+      }
+      else form.append(part.name,part.value);
+    }
     else form.append(part.name,await selectedFile(index++,part.mediaType));
   }
   return form;

@@ -52,7 +52,7 @@ function serializeRequest(request:HttpRequest,auth:HttpAuth|undefined,paused:Pau
   let body;
   if(request.binary)body={mode:'file',file:{src:request.binary.hint?.split(/[/\\]/).pop()??''}};
   else if(request.multipart)body={mode:'formdata',formdata:request.multipart.map(p=>p.kind==='file'?
-    {disabled:p.disabled,key:p.name,type:'file',src:p.hint?.split(/[/\\]/).pop()??'',contentType:p.mediaType}:{disabled:p.disabled,key:p.name,type:'text',value:values.field(p.name,p.value)})};
+    {disabled:p.disabled,key:p.name,type:'file',src:p.hint?.split(/[/\\]/).pop()??'',contentType:p.mediaType}:{disabled:p.disabled,key:p.name,type:'text',contentType:p.mediaType,value:values.field(p.name,p.mediaType?values.body(p.value):p.value)})};
   else if(mime==='application/x-www-form-urlencoded')body={mode:'urlencoded',urlencoded:rows([...new URLSearchParams(request.body)],values,request.pausedForm)};
   else if(request.body || mime)body={mode:'raw',raw:values.body(request.body),options:mime?.includes('json')?{raw:{language:'json'}}:undefined};
   return {method:request.method,url,header,auth:postmanAuth(auth),body};

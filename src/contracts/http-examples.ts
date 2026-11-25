@@ -54,6 +54,6 @@ export function sentExampleRequest(request:HttpRequest,auth:HttpAuth|undefined,v
     source:{method:request.method,url:values.text(base+fragment),headers:pairs(request.headers),auth},
     query:queryText(query),pathParams:pairs(request.pathParams??[]),contentType,
     body:form?queryText(request.body):values.body(request.body),
-    binary:request.binary,multipart:request.multipart?.map(part=>part.kind==='file'?part:{...part,value:values.field(part.name,part.value)}),
+    binary:request.binary,multipart:request.multipart?.map(part=>part.kind==='file'?part:{...part,value:values.field(part.name,part.mediaType?values.body(part.value):part.value)}),
   };
 }

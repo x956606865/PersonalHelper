@@ -129,7 +129,7 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
 }
 
 function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId,draftCopy}:RequestTab):WorkspaceTab{
-  const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,disabled:part.disabled,name:part.name,value:part.value}:
+  const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,disabled:part.disabled,name:part.name,mediaType:part.mediaType,value:part.value}:
     {kind:part.kind,disabled:part.disabled,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
   const binary=draft.binary?{hint:draft.binary.hint}:undefined;
   return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId,draftCopy};

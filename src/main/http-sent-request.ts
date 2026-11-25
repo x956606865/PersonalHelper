@@ -46,6 +46,19 @@ function maskPairs(encoded:string,credentialQuery?:string){
   }).join('&');
 }
 
+function maskJsonFields(body:string){
+  try{
+    let changed=false;
+    const json=JSON.parse(body,(key,value)=>{
+      if(!sensitiveKey(key))return value;
+      changed=true;
+      return hidden;
+    });
+    if(changed)return JSON.stringify(json,null,2);
+  }catch{/* Raw or incomplete JSON is still a sendable body. */}
+  return body;
+}
+
 export function sentRequestSnapshot(request:HttpRequest,upload:FormData|File|undefined,capture:HeaderCapture,
   environment:Pick<SentRequest,'environmentId'|'environmentName'>,mask:(text:string)=>string,context:SendContext):SentRequest|undefined{
   if(!capture.headers)return;
@@ -63,20 +76,14 @@ export function sentRequestSnapshot(request:HttpRequest,upload:FormData|File|und
   const type=capture.headers.find(([key])=>key.toLowerCase()==='content-type')?.[1].split(';')[0]?.trim().toLowerCase();
   let body=request.body;
   if(type==='application/x-www-form-urlencoded')body=maskPairs(body);
-  if(type?.endsWith('json') && body){
-    try{
-      let changed=false;
-      const json=JSON.parse(body,(key,value)=>{
-        if(!sensitiveKey(key))return value;
-        changed=true;
-        return hidden;
-      });
-      if(changed)body=JSON.stringify(json,null,2);
-    }catch{/* Raw or incomplete JSON is still a sendable body. */}
-  }
-  const multipart=upload instanceof FormData?Array.from(upload.entries(),([name,value])=>({name:mask(name),file:typeof value!=='string',
-    value:sensitiveKey(name)?hidden:mask(typeof value==='string'?value:value.name),
-    mediaType:typeof value!=='string' && /^[\w.+-]+\/[\w.+-]+$/.test(value.type)?value.type:undefined})):undefined;
+  if(type?.endsWith('json') && body)body=maskJsonFields(body);
+  const multipart=upload instanceof FormData?Array.from(upload.entries(),([name,value],i)=>{
+    const part=request.multipart?.[i];
+    if(part?.kind==='text')return {name:mask(name),file:false,mediaType:part.mediaType,
+      value:sensitiveKey(name)?hidden:mask(part.mediaType?maskJsonFields(part.value):part.value)};
+    return {name:mask(name),file:typeof value!=='string',value:sensitiveKey(name)?hidden:mask(typeof value==='string'?value:value.name),
+      mediaType:typeof value!=='string' && /^[\w.+-]+\/[\w.+-]+$/.test(value.type)?value.type:undefined};
+  }):undefined;
   return {environmentId:environment.environmentId,environmentName:environment.environmentName,method:request.method,
     url:mask(address),headers,body:mask(body),multipart,
     binary:upload instanceof File?{name:mask(upload.name),bytes:upload.size}:undefined,

@@ -56,10 +56,19 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
       return pair.slice(0,index+1)+reference(entry[0],'url',entry[0]+'='+entry[1]);
     }).join('&');
   }
+  function protectJson(body:string){
+    // Replace only the string value so all surrounding JSON whitespace stays verbatim.
+    return body.replace(/("(?:[^"\\]|\\.)*")(\s*:\s*)("(?:[^"\\]|\\.)*")/g,(pair,keyText:string,separator:string,valueText:string)=>{
+      const key:string=JSON.parse(keyText);
+      if(!sensitiveKey(key) || valueText==='""' || valueText.includes(prefix))return pair;
+      const marker=reference(key,'json',key+'='+JSON.parse(valueText));
+      return keyText+separator+'"'+marker+'"';
+    });
+  }
   const args=['curl','--disable','--globoff'];
   if(env?.proxyUrl)args.push('--proxy',quote(env.proxyUrl),'--noproxy',quote(''));
   const imports=new Set<string>();
-  function argument(option:string,value:string){
+  function argument(option:string,value:string,quotedFormValue=false){
     if(value.includes('\0'))throw new Error('命令行参数无法包含 NUL 字符。');
     for(const [marker,key] of dynamicMarkers){
       if(!value.includes(marker))continue;
@@ -68,13 +77,13 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
       value=value.replaceAll(marker,reference(variable,'',key));
     }
     const pieces=value.split(new RegExp('('+prefix+'x[0-9]+z)','g'));
-    const encoded=pieces.some(piece=>markers.get(piece)?.encoding);
+    const encoded=pieces.some(piece=>markers.has(piece) && (quotedFormValue || markers.get(piece)?.encoding));
     if(encoded){
       // curl imports the variable from the executing shell and applies the requested encoding there.
       args.push('--expand-'+option,quote(pieces.map(piece=>{
         const ref=markers.get(piece);
         if(!ref)return piece.replaceAll('{{','\\{{');
-        imports.add(ref.name);return '{{'+ref.name+(ref.encoding?':'+ref.encoding:'')+'}}';
+        imports.add(ref.name);return '{{'+ref.name+(ref.encoding?':'+ref.encoding:'')+(quotedFormValue?':json':'')+'}}';
       }).join('')));
     }else{
       args.push('--'+option,pieces.filter(Boolean).map(piece=>{
@@ -127,7 +136,11 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     for(const part of request.multipart){
       if(part.name.includes('='))throw new Error('cURL 表单字段名无法包含等号。');
       if(part.kind==='text'){
-        argument('form-string',part.name+'='+(sensitiveKey(part.name)?credential(part.value,part.name):part.value));continue;
+        if(part.mediaType){
+          const json=sensitiveKey(part.name)?credential(part.value,part.name):protectJson(part.value);
+          argument('form',part.name+'="'+json.replace(/["\\]/g,'\\$&')+'";type='+part.mediaType,true);
+        }else argument('form-string',part.name+'='+(sensitiveKey(part.name)?credential(part.value,part.name):part.value));
+        continue;
       }
       const file=uploads[fileIndex++];
       if(!file?.path)throw new Error('请先选择要上传的文件。');
@@ -139,13 +152,7 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     let body=request.body;
     if(formEncoded)body=protectPairs(body);
     else if(request.headers.some(([key,type])=>/^content-type$/i.test(key) && /[/+]json(?:\s*;|$)/i.test(type))){
-      // Replace only the string value so all surrounding JSON whitespace stays verbatim.
-      body=body.replace(/("(?:[^"\\]|\\.)*")(\s*:\s*)("(?:[^"\\]|\\.)*")/g,(pair,keyText:string,separator:string,valueText:string)=>{
-        const key:string=JSON.parse(keyText);
-        if(!sensitiveKey(key) || valueText==='""' || valueText.includes(prefix))return pair;
-        const marker=reference(key,'json',key+'='+JSON.parse(valueText));
-        return keyText+separator+'"'+marker+'"';
-      });
+      body=protectJson(body);
     }
     argument('data-raw',body);
   }

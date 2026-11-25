@@ -17,6 +17,9 @@ function argumentsOf(command:string){
       if(c==="'"){quote='';continue;}
       if(c==='\\'){
         const escaped=text[++i];
+        if(escaped==='x' && /^[0-9a-f]{2}$/i.test(text.slice(i+1,i+3))){
+          word+=String.fromCharCode(parseInt(text.slice(i+1,i+3),16));i+=2;continue;
+        }
         const decoded:Record<string,string>={n:'\n',r:'\r',t:'\t',"'":"'",'"':'"','\\':'\\'};
         if(!escaped || !(escaped in decoded))throw new Error('请求包含未支持的 shell 转义，请直接填入内容。');
         word+=decoded[escaped];continue;

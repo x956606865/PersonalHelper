@@ -20,7 +20,7 @@ export function SentRequestView({request}:{request:SentRequest}){
     </div>
     <div><h3>请求体</h3>
       {request.binary?<div className="http-sent-file"><strong>{request.binary.name}</strong><span>{request.binary.bytes.toLocaleString()} 字节</span></div>:request.multipart?<table className="http-header-table" aria-label="已发送表单"><tbody>{request.multipart.map((part,i)=>
-        <tr key={i}><th scope="row">{part.name}</th><td>{part.file?'文件 · ':''}{part.value}</td></tr>)}</tbody></table>:
+        <tr key={i}><th scope="row">{part.name}</th><td>{part.file?'文件 · ':part.mediaType==='application/json'?'JSON · ':''}{part.value}</td></tr>)}</tbody></table>:
         request.body?<pre>{request.body}</pre>:<span className="http-muted">无正文</span>}
     </div>
   </section>;

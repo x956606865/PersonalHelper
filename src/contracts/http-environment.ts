@@ -199,7 +199,7 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
   const form=headers.some(([key,value])=>key.toLowerCase()==='content-type' && value.split(';')[0]?.trim().toLowerCase()==='application/x-www-form-urlencoded');
   const body=allowsHttpBody(draft.method)?expand(draft.body,form):'';
   const multipart=allowsHttpBody(draft.method)?draft.multipart?.filter(part=>!part.disabled).map(part=>part.kind==='text'
-    ?{kind:part.kind,name:part.name,value:expand(part.value)}
+    ?{kind:part.kind,name:part.name,mediaType:part.mediaType,value:expand(part.value)}
     :{kind:part.kind,name:part.name,hint:part.hint,mediaType:part.mediaType}):undefined;
   const binary=allowsHttpBody(draft.method) && draft.binary?{hint:draft.binary.hint}:undefined;
   return {request:{...template,url,headers,body,multipart,binary,credentialQuery:queryAuth?.param},oauth,browserGrant:browser?.data,pathFields,pathError,authError,preview,target,missing:[...missing],secrets:[...secrets]};

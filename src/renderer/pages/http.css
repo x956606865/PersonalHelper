@@ -64,7 +64,13 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-multipart {display:grid;gap:8px}
 .http-multipart-row {display:grid;grid-template-columns:20px minmax(80px,1fr) minmax(0,2fr) auto;gap:8px;align-items:center}
 .http-multipart-row .input {width:100%;min-width:0}
-.http-multipart-row textarea {field-sizing:content;min-height:32px;max-height:140px;resize:none;line-height:20px;padding:5px 10px}
+.http-multipart-row:has(.http-multipart-json) {grid-template-columns:20px minmax(0,1fr) auto auto}
+.http-multipart-json {display:contents}
+.http-multipart-json>.http-json-body-toolbar {grid-area:1/3;margin:0;font-size:12px}
+.http-multipart-json>.http-variable-field,.http-multipart-json>.http-json-body-issue {grid-column:2/-1}
+.http-multipart-json+.btn {grid-area:1/4}
+.http-multipart-json textarea.http-json-body-input {resize:vertical}
+.http-multipart-row textarea:not(.http-json-body-input) {field-sizing:content;min-height:32px;max-height:140px;resize:none;line-height:20px;padding:5px 10px}
 .http-file-field,.http-form-actions {display:flex;gap:8px;align-items:center}
 .http-file-field {min-width:0;min-height:32px}
 .http-file-field label {position:relative;flex:none;cursor:pointer}

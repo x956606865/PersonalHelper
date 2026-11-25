@@ -45,7 +45,7 @@ export function formatJsonDraft(source:string):{text:string}|{issue:JsonIssue}{
   return {text:pieces.join('')};
 }
 
-export function JsonRequestBody({value,change,children,definition}:{definition?:BodyDefinition;value:string;change:(text:string)=>void;children:ReactNode}){
+export function JsonRequestBody({value,change,children,definition,label='请求体',rows=8}:{label?:string;rows?:number;definition?:BodyDefinition;value:string;change:(text:string)=>void;children:ReactNode}){
   const [generating,setGenerating]=useState(false);
   const [replacement,setReplacement]=useState<{before:string;after:string}>();
   function apply(text:string){
@@ -86,8 +86,8 @@ export function JsonRequestBody({value,change,children,definition}:{definition?:
     {generating && definition && <BodyGenerator definition={definition} hasDraft={!!value} fill={apply} close={()=>setGenerating(false)}/>}
     <VariableField value={value} change={text=>{setIssue(undefined);change(text);}}>{props=><div className="http-json-body-editor" data-composing={composing || undefined}>
       <div className="http-code http-json-body-highlight" aria-hidden="true" ref={overlay}>{colors}</div>
-      <textarea {...props} ref={field} className="input http-code http-json-body-input" aria-label="请求体" placeholder="输入 JSON"
-      rows={8} spellCheck={false} aria-invalid={!!issue} aria-describedby={issue?issueId:undefined}
+      <textarea {...props} ref={field} className="input http-code http-json-body-input" aria-label={label} placeholder="输入 JSON"
+      rows={rows} spellCheck={false} aria-invalid={!!issue} aria-describedby={issue?issueId:undefined}
         onScroll={syncScroll} onCompositionStart={()=>{props.onCompositionStart();setComposing(true);}} onCompositionEnd={()=>setComposing(false)}
         />
     </div>}</VariableField>
