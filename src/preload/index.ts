@@ -177,7 +177,7 @@ function createHttpClient(projectId:string):HttpClient{
     listCookies:environment=>invoke('http:cookies',environment),
     saveCookie:(environment,cookie,original)=>invoke('http:save-cookie',environment,cookie,original),
     removeCookie:(environment,key)=>invoke('http:remove-cookie',environment,key),
-    copyResponseValues:json=>invoke('http:copy-response-values',json),
+    copyResponseText:text=>invoke('http:copy-response-text',text),
     copyCurl:(draft,environment,files)=>invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
     deleteEnvironment:id=>invoke('http:delete-environment',id),
     listEnvironments:()=>invoke('http:environments'),saveEnvironment:entry=>invoke('http:save-environment',entry),

@@ -6,6 +6,8 @@ export interface JsonLine {
   parent:number;
   depth:number;
   end?:number;
+  opening?:number;
+  emptyEnd?:number;
   comma?:boolean;
 }
 
@@ -18,13 +20,15 @@ export function jsonLines(source:string):JsonLine[]|undefined {
     if(match[2]){key=match[1];continue;}
     const token=match[0];
     if(token===','){lines[lines.length-1]!.comma=true;continue;}
+    let start:number|undefined;
     if(token==='}' || token===']'){
-      const start=stack.pop()!;
+      start=stack.pop()!;
       const opening=lines[start]!;
-      if(start===lines.length-1){opening.token+=token;continue;}
+      if(start===lines.length-1){opening.token+=token;opening.emptyEnd=match.index!+1;continue;}
       opening.end=lines.length;
     }
     lines.push({key,token,offset:match.index!,parent:stack.at(-1)??-1,depth:stack.length});
+    if(start!==undefined)lines[lines.length-1]!.opening=start;
     if(token==='[' || token==='{')stack.push(lines.length-1);
     key=undefined;
   }
@@ -48,8 +52,8 @@ export function responseField(source:string,lines:JsonLine[],index:number):Respo
     }
   }
   const key=line.key===undefined?'':JSON.parse(line.key) as string;
-  const value=line.end!==undefined?source.slice(line.offset,lines[line.end]!.offset+1)
-    :line.token.startsWith('"')?JSON.parse(line.token) as string:line.token;
+  const value=line.token.startsWith('"')?JSON.parse(line.token) as string
+    :source.slice(line.offset,line.end!==undefined?lines[line.end]!.offset+1:line.emptyEnd??line.offset+line.token.length);
   return {key,path:segments.reverse().join('').replace(/^\./,''),value};
 }
 

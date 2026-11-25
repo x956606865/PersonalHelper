@@ -1,4 +1,4 @@
-import {useCallback,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useCallback,useLayoutEffect,useMemo,useRef,useState,type MouseEvent,type ReactNode} from 'react';
 import {RawResponse} from './http-raw-response';
 import {ResponseFind} from './http-response-find';
 import {Icon} from '../components/icon';
@@ -14,10 +14,11 @@ interface ViewerProps<T extends TreeLine> {
   searchLabel:string;
   find:(lines:T[],query:string)=>TreeHit[];
   foldLabel:(line:T)=>string;
+  onLineMenu?:(index:number,event:MouseEvent<HTMLSpanElement>)=>void;
   renderLine:(line:T,index:number,closed:boolean,highlight:Highlight)=>ReactNode;
 }
 const lineHeight=22;
-export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,find,foldLabel,renderLine,filterView}:ViewerProps<T>){
+export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,find,foldLabel,renderLine,filterView,onLineMenu}:ViewerProps<T>){
   const [mode,setMode]=useState<'formatted'|'raw'|'filter'>('formatted'),[search,setSearch]=useState(false);
   const raw=mode==='raw';
   const [query,setQuery]=useState(''),[cursor,setCursor]=useState(0);
@@ -99,7 +100,8 @@ export function ResponseTree<T extends TreeLine>({body,lines,format,searchLabel,
         <span className="http-json-lines">
           {visible.slice(first,last).map(i=>{
             const line=lines[i]!,closed=folded.has(i);
-            return <span className="http-json-line" key={i} data-active={hit?.line===i} style={{paddingLeft:line.depth*2+'ch'}}>
+            return <span className="http-json-line" key={i} data-active={hit?.line===i} style={{paddingLeft:line.depth*2+'ch'}}
+              onContextMenu={onLineMenu?event=>onLineMenu(i,event):undefined}>
               {line.end!==undefined?<button className="http-json-fold" aria-expanded={!closed} aria-label={(closed?'展开':'折叠')+foldLabel(line)}
                 onClick={()=>toggle(i)}><Icon name={closed?'chevronRight':'chevronDown'} size={12}/></button>:<span className="http-json-gutter"/>}
               {renderLine(line,i,closed,highlight)}

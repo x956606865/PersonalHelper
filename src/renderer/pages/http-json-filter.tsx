@@ -79,7 +79,7 @@ function RecordList({array,body,lines,clear}:{array:number;body:string;lines:Jso
   const copyCount=column?matches.reduce((count,row)=>count+Number(row.has(column)),0):0;
   async function copy(){
     const values=matches.flatMap(row=>row.has(column)?[row.get(column)!]:[]);
-    try{await client.copyResponseValues('['+values.join(', ')+']');toast('success','已复制 '+values.length+' 个值');}
+    try{await client.copyResponseText('['+values.join(', ')+']');toast('success','已复制 '+values.length+' 个值');}
     catch{toast('error','未能写入剪贴板');}
   }
   return <>

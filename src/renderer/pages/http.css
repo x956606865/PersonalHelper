@@ -181,7 +181,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-folder-menu {position:fixed;inset:auto;position-area:bottom span-right;position-try-fallbacks:flip-block,flip-inline;justify-self:start;margin:3px 0;padding:4px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 20px #0002}
 .http-folder-menu button {display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;background:transparent;color:inherit;border:0;border-radius:5px;font:inherit;font-size:13px;cursor:pointer}
 .http-folder-menu button:hover,.http-folder-menu button:focus-visible {outline:0;background:var(--accent)}
-.http-tab-menu {margin:0;position-area:none}
+.http-tab-menu,.http-json-copy-menu {margin:0;position-area:none}
 .http-tab-menu kbd {margin-inline-start:12px;color:var(--muted-foreground);font:inherit}
 .http-tab-menu button:disabled {opacity:.5;cursor:default}
 .http-library-row:has(.http-folder-menu:popover-open) .http-row-action {opacity:1}
