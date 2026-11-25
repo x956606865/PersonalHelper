@@ -58,7 +58,8 @@ export interface TerminalClient {
   listListeningPorts(pane:string):Promise<import('./listening-port').ListeningPort[]>;
   changeSystemService(pane:string,unit:string,action:import('./terminal-system-services').ServiceAction,password?:string):Promise<import('./terminal-system-services').ServiceActionResult>;
   listSystemServices(pane:string):Promise<import('./terminal-system-services').SystemService[]>;
-  readServiceJournal(pane:string,unit:string):Promise<{text:string;notice:string}>;
+  readServiceJournal(pane:string,unit:string):Promise<{text:string;notice:string;revision:string;label:string;status:string;trusted:boolean}>;
+  trustServiceJournal(pane:string,revision:string):Promise<void>;
   firewallRequest(pane:string,request:import('./terminal-firewall').FirewallRequest,password?:string):Promise<import('./terminal-firewall').FirewallSnapshot|'password'|'retryPassword'>;
   nginxRequest(pane:string,request:import('./terminal-nginx').NginxRequest,password?:string):Promise<import('./terminal-nginx').NginxView>;
   nginxCertificate(pane:string,domain:string):Promise<import('./terminal-nginx-certificate').NginxCertificateStatus>;

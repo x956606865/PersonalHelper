@@ -186,7 +186,8 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:listening-ports',(e,...args:[string])=>host.listeningPorts(owner(e,args,1),...args));
   ipcMain.handle('terminal:system-services',(e,...args:[string])=>host.systemServices(owner(e,args,1),...args));
   ipcMain.handle('terminal:service-action',(e,...args:Parameters<TerminalClient['changeSystemService']>)=>host.changeService(owner(e,args,args.length===4?4:3),...args));
-  ipcMain.handle('terminal:service-journal',(e,...args:[string,string])=>host.serviceJournal(owner(e,args,2),...args));
+  ipcMain.handle('terminal:service-journal',(e,...args:[string,string])=>host.serviceJournal(owner(e,args,2),args[0]).read(args[1]));
+  ipcMain.handle('terminal:service-journal-trust',(e,...args:[string,string])=>host.serviceJournal(owner(e,args,2),args[0]).trust(args[1]));
   ipcMain.handle('terminal:firewall',(e,...args:Parameters<TerminalClient['firewallRequest']>)=>host.firewall(owner(e,args,args.length===3?3:2),...args));
   ipcMain.handle('terminal:nginx',(e,...args:Parameters<TerminalClient['nginxRequest']>)=>host.nginx(owner(e,args,args.length===3?3:2),args[0]).request(args[1],args[2]));
   ipcMain.handle('terminal:nginx-certificate',(e,...args:Parameters<TerminalClient['nginxCertificate']>)=>host.nginxCertificates(owner(e,args,2),args[0]).status(args[1]));
@@ -1049,9 +1050,10 @@ if (!app.requestSingleInstanceLock()) {
         if ('approval' in delta) reminder.begin(owner,delta.approval);
         sender.send('ai:sample-text', delta);
       };
-      if (request.kind === 'askDockerLog' || request.kind==='askPm2Log') {
+      if (request.kind === 'askDockerLog' || request.kind==='askPm2Log' || request.kind==='askServiceJournal') {
         if(!terminals) throw new Error('终端不可用。');
-        const snapshot=request.kind==='askPm2Log' ? terminals.pm2(owner.id,request.pane).logEvidence(request.revision) : terminals.dockerLogEvidence(owner.id,request.pane,request.token,request.revision);
+        const snapshot=request.kind==='askServiceJournal' ? terminals.serviceJournal(owner.id,request.pane).evidence(request.revision)
+          : request.kind==='askPm2Log' ? terminals.pm2(owner.id,request.pane).logEvidence(request.revision) : terminals.dockerLogEvidence(owner.id,request.pane,request.token,request.revision);
         return aiSettings.request(request,deliver,undefined,undefined,snapshot);
       }
       if (request.kind !== 'askBlock' && request.kind !== 'repairBlock' && request.kind !== 'draftCommand' && request.kind !== 'generateSticker') return aiSettings.request(request, deliver,remote);

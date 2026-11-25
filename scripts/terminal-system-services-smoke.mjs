@@ -10,8 +10,9 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-ssh-services-');
 const config=root+'/ssh_config';
+const assistant=process.argv.includes('--ask');
 const actions=process.argv.includes('--actions');
-const shots=process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',actions?'system-service-actions':'ssh-system-services');
+const shots=process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',assistant?'system-service-assistant':actions?'system-service-actions':'ssh-system-services');
 const testPassword=randomUUID();
 const containers=[];
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
@@ -54,8 +55,15 @@ print('started ' + marker, flush=True)
 server.serve_forever()
 `);
     put('/run/systemd/system/checkout-api.service','[Unit]\nDescription=Checkout API\n[Service]\nExecStart=/usr/bin/python3 /run/service.py\n');
+  }else if(assistant){
+    run('mkdir','-p','/etc/checkout-api');
+    const file='/etc/checkout-api/'+alias+'.conf';
+    if(!failed)put(file,'ready');
+    put('/run/checkout.sh','echo start >>/run/service-starts\ncat '+file+' >/dev/null || exit 78\necho prod-journal-marker\nexec sleep infinity\n');
+    put('/run/systemd/system/checkout-api.service','[Unit]\nDescription=Checkout API\n[Service]\nExecStart=/bin/sh /run/checkout.sh\n');
   }else put('/run/systemd/system/checkout-api.service','[Unit]\nDescription=Checkout API\n[Service]\nExecStart=/bin/sh -c "echo '+alias+'-journal; '+(failed?'exit 7':'exec sleep infinity')+'"\n');
   run('systemctl','daemon-reload');run('sh','-c','systemctl start checkout-api.service || :');
+  if(assistant && failed)for(let i=0;i<30 && run('systemctl','show','-p','ActiveState','--value','checkout-api.service')!=='failed';i++)await delay(100);
   assert.equal(run('systemctl','show','-p','ActiveState','--value','checkout-api.service'),failed?'failed':'active');
   const port=docker('port',id,'22/tcp').split(':').at(-1);
   return {alias,port,url:actions?'http://127.0.0.1:'+docker('port',id,'8080/tcp').split(':').at(-1):undefined,key:'[127.0.0.1]:'+port+' '+run('cat','/etc/ssh/ssh_host_ed25519_key.pub'),run};
@@ -76,7 +84,8 @@ try {
   await writeFile(root+'/known_hosts',a.key+'\n'+b.key+'\n');
   await writeFile(config,'Host qa-node prod-node\n HostName 127.0.0.1\n IdentityFile '+root+'/key\n IdentitiesOnly yes\n StrictHostKeyChecking yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch();
-  if(actions)await verifyActions(a,b);
+  if(assistant)await (await import('./terminal-system-service-chat-scenario.mjs')).verifyServiceChat({page,qa:a,prod:b,config,shots});
+  else if(actions)await verifyActions(a,b);
   else await verifyHostGroups(a,b);
 } catch(error){
   if(page)console.error('Dialogs:',await page.getByRole('dialog').allTextContents().catch(()=>[]));

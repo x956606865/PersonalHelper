@@ -151,6 +151,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   listListeningPorts:pane=>ipcRenderer.invoke('terminal:listening-ports',pane),
   changeSystemService:(...args)=>ipcRenderer.invoke('terminal:service-action',...args),
   listSystemServices:pane=>ipcRenderer.invoke('terminal:system-services',pane),
+  trustServiceJournal:(pane,revision)=>ipcRenderer.invoke('terminal:service-journal-trust',pane,revision),
   readServiceJournal:(pane,unit)=>ipcRenderer.invoke('terminal:service-journal',pane,unit),
   firewallRequest:(...args)=>ipcRenderer.invoke('terminal:firewall',...args),
   nginxRequest:(...args)=>ipcRenderer.invoke('terminal:nginx',...args),

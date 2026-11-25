@@ -11,8 +11,8 @@ export interface LogSelection {
   revision:string;label:string;id:string;line:number;text:string;trusted:boolean;
 }
 
-export function TerminalLogChat({pane,source,selection,conversation,close}:{pane:string;source:{kind:'docker';token:string}|{kind:'pm2'};selection:LogSelection;conversation:ChatConversation;close:()=>void}) {
-  const label=source.kind==='pm2' ? 'PM2 日志' : '容器日志';
+export function TerminalLogChat({pane,source,selection,conversation,close}:{pane:string;source:{kind:'docker';token:string}|{kind:'pm2'}|{kind:'systemd'};selection:LogSelection;conversation:ChatConversation;close:()=>void}) {
+  const label=source.kind==='pm2' ? 'PM2 日志' : source.kind==='systemd' ? '系统服务日志' : '容器日志';
   const {respond,streamingTurn}=useChatConversation(conversation);
   const [question,setQuestion]=useState(conversation.turns.length ? '' : '为什么失败？');
   const [error,setError]=useState(''),[trusted,setTrusted]=useState(selection.trusted || conversation.turns.length>0);
@@ -27,12 +27,13 @@ export function TerminalLogChat({pane,source,selection,conversation,close}:{pane
     try {
       if(grant) {
         const request={kind:'trustLog' as const,revision:selection.revision};
-        if(source.kind==='pm2') await api.terminal!.pm2Request(pane,request);
+        if(source.kind==='systemd') await api.terminal!.trustServiceJournal(pane,selection.revision);
+        else if(source.kind==='pm2') await api.terminal!.pm2Request(pane,request);
         else await api.terminal!.dockerRequest(pane,source.token,request);
         setTrusted(true);setConfirm(false);
       }
       setError('');
-      const sent=await respond(question.trim(),history=>({...(source.kind==='pm2' ? {kind:'askPm2Log' as const} : {kind:'askDockerLog' as const,token:source.token}),pane,revision:selection.revision,history,
+      const sent=await respond(question.trim(),history=>({...(source.kind==='systemd' ? {kind:'askServiceJournal' as const} : source.kind==='pm2' ? {kind:'askPm2Log' as const} : {kind:'askDockerLog' as const,token:source.token}),pane,revision:selection.revision,history,
         question:question.trim(),clientId:catalog.service || undefined,model:catalog.model,effort:catalog.effort || undefined}));
       if(sent) setQuestion('');
     } catch(e){setError(chatErrorText(e));setConfirm(false);}

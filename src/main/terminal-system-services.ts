@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {serviceActions,type ServiceAction,type ServiceActionResult,type SystemService} from '../contracts/terminal-system-services';
@@ -14,6 +15,8 @@ if [ "$#" -eq 0 ]; then
   exec systemctl list-unit-files --type=service --no-pager --no-legend
 fi
 command -v journalctl >/dev/null || { echo '当前主机缺少 journalctl。' >&2; exit 1; }
+systemctl show --property=ActiveState,SubState,Result -- "$1" || exit 1
+printf '\0'
 exec journalctl -b -n 80 --no-pager --output=short-iso --unit="$1"
 `;
 
@@ -48,11 +51,42 @@ function validateUnit(unit:string) {
   if(typeof unit!=='string' || unit.length>255 || !/^(?:[A-Za-z0-9:_.@-]|\\x[0-9a-fA-F]{2})+\.service$/.test(unit))throw new Error('服务名称无效。');
 }
 
-export async function readServiceJournal(remote:RemoteShell,unit:string) {
-  validateUnit(unit);
-  const {stdout,stderr}=await read(remote,[unit]);
-  const messages=stdout.trimEnd();
-  return {text:messages==='-- No entries --'?'':messages,notice:stderr.trim()};
+export class PaneServiceJournal {
+  private currentRevision?:string;
+  private snapshot?:{revision:string;label:string;id:string;line:number;lines:string[]};
+  private trustedUnits=new Set<string>();
+
+  constructor(private remote:RemoteShell) {}
+
+  async read(unit:string) {
+    validateUnit(unit);
+    const revision=randomUUID();
+    this.currentRevision=revision;
+    const {stdout,stderr}=await read(this.remote,[unit]);
+    const split=stdout.indexOf('\0');
+    if(split<0)throw new Error('无法读取服务状态。');
+    const status=stdout.slice(0,split).trim().split('\n').join(' · ');
+    const messages=stdout.slice(split+1).trimEnd();
+    const text=messages==='-- No entries --'?'':messages;
+    const lines=text?text.split('\n'):[];
+    const label=this.remote.label+' · '+unit;
+    if(this.currentRevision===revision)this.snapshot={revision,label:label+' · '+status,id:unit,line:lines.length,lines};
+    return {text,notice:stderr.trim(),revision,label,status,trusted:this.trustedUnits.has(unit)};
+  }
+
+  private selected(revision:string) {
+    const frame=this.snapshot;
+    if(!frame || !frame.line || frame.revision!==revision || revision!==this.currentRevision)throw new Error('日志已更新，请重新选择服务。');
+    return frame;
+  }
+
+  trust(revision:string) {this.trustedUnits.add(this.selected(revision).id);}
+
+  evidence(revision:string) {
+    const frame=this.selected(revision);
+    if(!this.trustedUnits.has(frame.id))throw new Error('请先信任此系统服务日志。');
+    return frame;
+  }
 }
 
 const change=String.raw`

@@ -1,5 +1,8 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {ServiceAction,SystemService} from '../../contracts/terminal-system-services';
+import {TerminalLogChat,type LogSelection} from './terminal-log-chat';
+import type {ChatConversation} from '../chat/conversation';
+import type {TerminalClient} from '../../contracts/terminal';
 import {Dialog} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
@@ -15,9 +18,9 @@ function serviceState(row:SystemService) {
 }
 const diagnostic=(reason:unknown)=>String(reason instanceof Error?reason.message:reason).replace(/^Error invoking remote method .*?: Error: /,'');
 
-function Journal({pane,unit,revision,children}:{pane:string;unit:string;revision:number;children:ReactNode}) {
+function Journal({pane,unit,revision,ask,children}:{pane:string;unit:string;revision:number;ask:(selection:LogSelection)=>void;children:ReactNode}) {
   const log=useRef<HTMLPreElement>(null);
-  const [result,setResult]=useState<{text:string;notice:string}>();
+  const [result,setResult]=useState<Awaited<ReturnType<TerminalClient['readServiceJournal']>>>();
   const [error,setError]=useState('');
   useEffect(()=>{
     let current=true;
@@ -27,7 +30,12 @@ function Journal({pane,unit,revision,children}:{pane:string;unit:string;revision
   },[pane,unit,revision]);
   useLayoutEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight;},[result]);
   return <section className="service-journal" aria-label="服务日志">
-    <div className="system-service-actions"><h3>最近日志</h3>{children}</div>
+    <div className="system-service-actions"><h3>最近日志</h3>
+      <button className="btn btn-secondary btn-sm" disabled={!result?.text} onClick={()=>{
+        if(!result?.text)return;
+        const lines=result.text.split('\n');
+        ask({label:result.label,id:result.status,revision:result.revision,trusted:result.trusted,line:lines.length,text:lines.at(-1)!});
+      }}>问助手</button>{children}</div>
     {error?<p role="alert">{error}</p>:result?<>{result.notice && <p>{result.notice}</p>}
       {result.text?<pre ref={log}>{result.text}</pre>:<p>本次启动没有当前账号可见的日志。</p>}</>:<p role="status">读取日志中…</p>}
   </section>;
@@ -39,6 +47,7 @@ export function TerminalSystemServices({pane,host,close}:{pane:string;host:strin
   const [revision,setRevision]=useState(0),[query,setQuery]=useState(''),[selected,setSelected]=useState('');
   const [review,setReview]=useState<ServiceAction>(),[auth,setAuth]=useState(false),[running,setRunning]=useState(false);
   const [outcome,setOutcome]=useState(''),[actionError,setActionError]=useState('');
+  const [chat,setChat]=useState<{selection:LogSelection;conversation:ChatConversation}>();
   const password=useRef<HTMLInputElement>(null);
   useEffect(()=>{
     let current=true;
@@ -70,6 +79,7 @@ export function TerminalSystemServices({pane,host,close}:{pane:string;host:strin
       setBusy(true);setActionError(diagnostic(reason));setReview(undefined);setAuth(false);setRevision(i=>i+1);
     }finally{setRunning(false);}
   }
+  if(chat)return <TerminalLogChat pane={pane} source={{kind:'systemd'}} {...chat} close={()=>setChat(undefined)}/>;
   if(review)return <Dialog key="review" title={'确认'+actionLabels[review]+'系统服务'} closeLabel="关闭" onClose={dismiss} footer={<>
     <button className="btn btn-secondary" disabled={running} onClick={dismiss}>取消</button>
     <button className={'btn '+(review==='start'?'btn-primary':'btn-danger')} disabled={running} type="submit" form="service-action-confirm">
@@ -95,7 +105,7 @@ export function TerminalSystemServices({pane,host,close}:{pane:string;host:strin
             <span><strong>{row.unit}</strong><small>{row.description || row.load}</small></span>
             <span className="system-service-state" data-failed={row.active==='failed'}>{serviceState(row)}</span>
           </button></li>)}</ul>:<p role="status">{busy?'读取服务中…':query?'没有匹配的服务':'没有可显示的系统服务'}</p>}
-        {currentRow && !busy && <Journal key={selected} pane={pane} unit={selected} revision={revision}>
+        {currentRow && !busy && <Journal key={selected} pane={pane} unit={selected} revision={revision} ask={selection=>setChat({selection,conversation:{turns:[]}})}>
           {outcome && <span role="status">{outcome}</span>}
           {(active?(['restart','stop'] as const):(['start'] as const)).map(action=>
             <button key={action} className="btn btn-secondary btn-sm" disabled={busy || ['activating','deactivating','reloading'].includes(currentRow.active)}

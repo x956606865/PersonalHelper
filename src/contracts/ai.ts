@@ -58,6 +58,7 @@ const bindingSource = {capability:z.enum(['image','decision']), provider:z.enum(
 export const aiActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['status', 'cancel', 'usage', 'removeProvider', 'testProvider']) }),
   z.object({ kind: z.enum(['inspectBlockDirectory', 'trustBlockDirectory']), remotePane:z.uuid().optional(), sshRuleSource:sshRuleSourceSchema.optional(), cwd: z.string().min(1) }),
+  z.object({kind:z.literal('askServiceJournal'), ...generation, pane:z.uuid(), revision:z.uuid()}),
   z.object({kind:z.literal('askPm2Log'), ...generation, pane:z.uuid(), revision:z.uuid()}),
   z.object({kind:z.literal('askDockerLog'), ...generation, pane:z.uuid(), token:z.uuid(), revision:z.uuid()}),
   z.object({ kind: z.literal('repairBlock'), ...generation, sshRuleSource:sshRuleSourceSchema.optional(), block: blockSchema.extend({status:z.number().int().refine(code => code !== 0)}) }),
