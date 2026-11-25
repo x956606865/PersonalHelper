@@ -18,6 +18,15 @@ interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
   updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
+function proposalStatus(u:UpdateProposal){
+  const summaries:Record<UpdateProposal['status'],string>={
+    pending:'本次修改提议等待逐条确认，尚未执行。',
+    executing:'本次修改已获确认，正在等待数据库返回提交结果。',
+    committed:'PostgreSQL 已提交本次更新。回读目标行后再报告核实的当前值。',
+    closed:u.message==='用户拒绝'?'用户已取消本次修改，提议未执行。若需报告当前值可回读目标行。':u.message??'修改提议已关闭。',
+  };
+  return {status:u.status,revision:u.revision,message:u.message,summary:summaries[u.status]};
+}
 const describeColumns=`WITH rel AS (SELECT $1::oid AS oid), fk AS (${foreignKeyColumns})
   SELECT a.attname AS column_name,format_type(a.atttypid,a.atttypmod) AS data_type,NOT a.attnotnull AS nullable,
     EXISTS(SELECT FROM pg_index i WHERE i.indrelid=a.attrelid AND i.indisprimary
@@ -122,9 +131,15 @@ export class DatabaseAccess {
           const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
           ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
         },
-        status:id=>lookup(id).grant,
+        status:id=>{
+          const {grant}=lookup(id);
+          if(grant.status==='active' && grant.approved.some(t=>t.mode==='propose_update')){
+            return {...grant,scopeSummary:'仅获得提议资格。向用户说明：现在可以提交修改建议供你确认。此次授权本身没有改动数据，每条修改仍须单独确认。'};
+          }
+          return grant;
+        },
         propose:(id,table,key,changes)=>this.propose(ep,lookup(id),table,key,changes),
-        updateStatus:(id,proposal)=>{lookup(id);const u=ep.updates.get(proposal);if(u?.grantId!==id)throw new Error('未知的修改申请。');return {status:u.status,message:u.message,revision:u.revision};},
+        updateStatus:(id,proposal)=>{lookup(id);const u=ep.updates.get(proposal);if(u?.grantId!==id)throw new Error('未知的修改申请。');return proposalStatus(u);},
         describe:(id,table)=>{
           const lease=lookup(id);
           const refs=lease.grant.approved.map(t=>ep.tables.get(tableKey(t))!.oid);
@@ -202,7 +217,7 @@ export class DatabaseAccess {
       this.allowUpdate(ep,lease,table);
       Object.assign(u,row);u.params.push(row.version);
       ep.updates.set(u.id,u);this.logUpdate(u,'等待审批','blocked');this.changed(ep.owner,u.id);
-      return {proposal:u.id,status:u.status,revision:u.revision};
+      return {proposal:u.id,...proposalStatus(u)};
     }catch(e){this.closeUpdate(u,e instanceof Error?e.message:String(e));throw e;}
   }
   private async decideUpdate(ep:Endpoint,id:string,revision:number,approve:boolean){
