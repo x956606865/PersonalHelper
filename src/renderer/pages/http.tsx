@@ -13,7 +13,7 @@ import {archiveValues,credentialVariableNames,credentialVariables} from '../../c
 import {ExampleManager,ExampleNameDialog,ExampleResponseDialog,type ExampleAction} from './http-examples';
 import {applyExample,exampleValues,sentExampleRequest} from '../../contracts/http-examples';
 import type {RequestExample} from '../../contracts/http-client';
-import {Activity,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent,type KeyboardEvent} from 'react';
+import {Activity,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent,type KeyboardEvent} from 'react';
 import {importCurl} from '../../contracts/http-curl';
 import {isCurl} from '../../contracts/http-import';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type ProjectPolicy,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
@@ -464,16 +464,75 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     item.auth=sent.edit?.auth??(projectPolicy.auth?{kind:'none'}:undefined);
     setTabs(items=>[...items,item]);setActiveId(item.id);setShowHistory(false);
   }
+  const [closedTabs,setClosedTabs]=useState<{item:RequestTab;index:number;scroll?:RequestScroll}[]>([]);
+  const replacementTab=useRef<RequestTab|null>(null);
+  const tabMenu=useRef<HTMLDivElement>(null);
+  const focusReopened=useRef(false);
+  const latestClosed=closedTabs.find(snapshot=>!tabs.some(t=>t.id===snapshot.item.id));
+  function reopenTab(){
+    if(!latestClosed || saving)return;
+    const {item,index,scroll}=latestClosed;
+    tabMenu.current?.hidePopover();
+    setClosedTabs(current=>current.filter(snapshot=>snapshot!==latestClosed));
+    if(scroll)scrollByTab.current.set(item.id,scroll);
+    const placeholder=replacementTab.current;
+    setTabs(current=>{
+      const next=current.length===1 && current[0]===placeholder?[]:[...current];
+      next.splice(index,0,item);
+      return next;
+    });
+    replacementTab.current=null;
+    focusReopened.current=true;
+    setActiveId(item.id);
+  }
+  useLayoutEffect(()=>{
+    if(focusReopened.current){
+      focusReopened.current=false;
+      document.getElementById(tabPrefix+activeId)?.focus({preventScroll:true});
+    }
+  },[activeId,tabPrefix]);
+  const reopenShortcut=useEffectEvent((event:globalThis.KeyboardEvent)=>{
+    if(!event.metaKey || !event.shiftKey || event.ctrlKey || event.altKey || event.key.toLowerCase()!=='t')return;
+    if(event.defaultPrevented || event.isComposing || document.querySelector('[aria-modal="true"]'))return;
+    event.preventDefault();
+    if(!event.repeat)reopenTab();
+  });
+  useEffect(()=>{
+    if(!visible)return;
+    const menu=tabMenu.current;
+    const dismiss=(event:PointerEvent | FocusEvent)=>{
+      if(menu?.matches(':popover-open') && !menu.contains(event.target as Node))menu.hidePopover();
+    };
+    const listener=(event:globalThis.KeyboardEvent)=>reopenShortcut(event);
+    window.addEventListener('keydown',listener);
+    document.addEventListener('pointerdown',dismiss,true);
+    document.addEventListener('focusin',dismiss);
+    return ()=>{
+      window.removeEventListener('keydown',listener);
+      document.removeEventListener('pointerdown',dismiss,true);
+      document.removeEventListener('focusin',dismiss);
+      if(menu?.matches(':popover-open'))menu.hidePopover();
+    };
+  },[visible]);
+  function showTabMenu(x:number,y:number){
+    const menu=tabMenu.current!;
+    menu.showPopover();
+    menu.style.left=Math.max(0,Math.min(x,window.innerWidth-menu.offsetWidth-4))+'px';
+    menu.style.top=Math.max(0,Math.min(y,window.innerHeight-menu.offsetHeight-4))+'px';
+    (menu.querySelector<HTMLButtonElement>('button:enabled')??menu).focus({preventScroll:true});
+  }
   function requestClose(item:RequestTab,dirty:boolean){
     if(!dirty){closeTab(item);return;}
     setClosingId(item.id);setFeedback('');setValue(item.draftCopy?tabTitle(item).slice(0,120):'');setSaveFolder(item.draftCopy?.folderId??'');
   }
   function closeTab(item:RequestTab){
     if(item.transfer || (item.socketPhase && item.socketPhase!=='closed'))return;
+    const snapshot={item,index:tabs.findIndex(t=>t.id===item.id),scroll:scrollByTab.current.get(item.id)};
+    setClosedTabs(current=>[snapshot,...current.filter(s=>s.item.id!==item.id)].slice(0,10));
     scrollByTab.current.delete(item.id);
     if(tabs.length===1){
       const blank=createTab(nextNumber.current++,envId);
-      setTabs([blank]);setActiveId(blank.id);return;
+      replacementTab.current=blank;setTabs([blank]);setActiveId(blank.id);return;
     }
     if(item.id===activeId){
       const index=tabs.findIndex(tab=>tab.id===item.id);
@@ -505,6 +564,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   }
   function forgetEntries(removed:string[],removedFolders:string[]){
     const ids=new Set(removed),dirs=new Set(removedFolders);
+    setClosedTabs(current=>current.filter(s=>!ids.has(s.item.id)));
     const originals=new Map(entries.filter(e=>ids.has(e.id)).map(e=>[e.id,e]));
     const replacements=new Map(tabs.filter(t=>ids.has(t.id)).map(t=>[t.id,crypto.randomUUID()]));
     setEntries(rows=>rows.filter(row=>!ids.has(row.id)));
@@ -786,7 +846,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         const ids=new Set(changed.map(folder=>folder.id));
         setFolders(rows=>[...rows.filter(folder=>!ids.has(folder.id)),...changed]);
       }} entriesChanged={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
-      <div className="http-tabbar"><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
+      <div className="http-tabbar" onContextMenu={e=>{
+        e.preventDefault();showTabMenu(e.clientX,e.clientY);
+      }} onKeyDown={e=>{
+        if(e.key==='ContextMenu' || (e.shiftKey && e.key==='F10')){
+          e.preventDefault();const rect=(e.target as HTMLElement).getBoundingClientRect();showTabMenu(rect.left,rect.bottom);
+        }
+      }}><div role="tablist" ref={strip} aria-label="请求标签" className="http-request-tabs">
         {tabs.map((item,i)=>{
           const title=tabTitle(item);
           const dirty=libraryReady && hasUnsavedChanges(item,entries.find(e=>e.id===item.id));
@@ -822,6 +888,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       </div><button className="btn btn-ghost btn-sm" aria-label="新建请求" title="新建 HTTP 请求" onClick={()=>open()}><Icon name="plus" size={14}/>HTTP</button>
         <button className="btn btn-ghost btn-sm" aria-label="新建 WebSocket" onClick={()=>openSocket()}><Icon name="plus" size={14}/>WebSocket</button>
         <button className="btn btn-ghost btn-sm" disabled={!libraryReady} title="复制当前草稿到新标签" onClick={duplicateDraft}><Icon name="copy" size={14}/>复制草稿</button></div>
+      <div ref={tabMenu} popover="manual" role="menu" tabIndex={-1} aria-label="请求标签菜单" className="http-folder-menu http-tab-menu"
+        onKeyDown={e=>{
+          if(e.key!=='Escape')return;
+          e.preventDefault();e.currentTarget.hidePopover();document.getElementById(tabPrefix+activeId)?.focus();
+        }}>
+        <button role="menuitem" disabled={!latestClosed || saving} aria-keyshortcuts="Meta+Shift+T" onClick={reopenTab}>
+          重新打开刚关闭的标签<kbd>⌘⇧T</kbd></button>
+      </div>
       <HttpSplitLayout panelId={panelId} tabId={id} labelledBy={tabPrefix+id} http={!active.ws} scroll={scrollByTab.current.get(id)!} editor={
       <VariableOptions.Provider value={completionOptions}>{active.ws && handshake?<WebSocketPanel key={id} id={id} environmentId={envId||null} environmentName={environment?.name} handshake={handshake} target={socketBusy?active.socketTarget:handshake.target} proxyUrl={socketBusy?active.socketProxyUrl:environment?.proxyUrl}
         previousSource={!socketBusy && (active.socketTarget!==handshake.target || active.socketEnvironment!==environment?.name)
