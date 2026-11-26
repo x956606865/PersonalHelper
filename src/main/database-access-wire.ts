@@ -5,6 +5,28 @@ import {BackendError,createScramSha256Data} from 'pg-gateway';
 import {fromNodeSocket} from 'pg-gateway/node';
 
 type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
+interface WireSession {
+  query:Query;
+  control:(command:string,statement:string)=>Promise<void>;
+  rejectAborted:(sql:string,params:(string|null)[],fieldsOnly:boolean)=>never;
+  close:()=>void;
+}
+
+// Only normalized transaction commands reach the backend. All data statements
+// still pass through the grant-scoped SELECT compiler and result limits.
+function transactionControl(source:string){
+  if(!/^\s*(?:BEGIN|START|COMMIT|END|ROLLBACK|ABORT)\b/i.test(source))return;
+  const sql=source.trim().replace(/;$/, '').trim().replace(/\s+/g,' ').toUpperCase();
+  if(/^(?:COMMIT|END)(?: WORK| TRANSACTION)?$/.test(sql))return 'COMMIT';
+  if(/^(?:ROLLBACK|ABORT)(?: WORK| TRANSACTION)?$/.test(sql))return 'ROLLBACK';
+  const begin=/^(?:BEGIN(?: WORK| TRANSACTION)?|START TRANSACTION)(?: (.*))?$/.exec(sql);
+  if(!begin)return;
+  const modes=(begin[1]??'').replace(/ *, */g,' ');
+  const isolation=/\bISOLATION LEVEL (READ COMMITTED|REPEATABLE READ|SERIALIZABLE|READ UNCOMMITTED)\b/.exec(modes);
+  const remaining=isolation?modes.replace(isolation[0],'').trim():modes;
+  if(remaining && remaining!=='READ ONLY')return;
+  return 'BEGIN'+(isolation?' '+isolation[0]:'')+' READ ONLY';
+}
 const unsupported=()=>new Error('临时连接支持已授权表上的单条 SELECT 和文本格式参数。');
 const cstring=(value:string)=>Buffer.from(value+'\0');
 function int32(value:number){const b=Buffer.alloc(4);b.writeUInt32BE(value>>>0);return b;}
@@ -42,22 +64,40 @@ class Payload {
   textFormats(){const count=this.short();for(let i=0;i<count;i++)if(this.short()!==0)throw unsupported();}
 }
 
-function messages(query:Query){
+function messages(session:WireSession){
   const statements=new Map<string,string>();
   const portals=new Map<string,{sql:string;params:(string|null)[]}>();
-  const ready=packet('Z',Buffer.from('I'));
+  let transaction:'I'|'T'|'E'='I';
+  const ready=()=>packet('Z',Buffer.from(transaction));
+  async function execute(sql:string,params:(string|null)[],simple:boolean){
+    const control=transactionControl(sql);
+    if(control && params.length)throw unsupported();
+    if(control==='ROLLBACK'||control==='COMMIT'){
+      const command=transaction==='E'?'ROLLBACK':control;
+      if(transaction!=='I'){
+        try{await session.control(command,sql);}finally{transaction='I';}
+      }
+      return packet('C',cstring(command));
+    }
+    if(transaction==='E')session.rejectAborted(sql,params,false);
+    if(control){
+      if(transaction==='I'){await session.control(control,sql);transaction='T';}
+      return packet('C',cstring('BEGIN'));
+    }
+    const {fields,rows}=await session.query(sql,params,false);
+    return Buffer.concat([...(simple?[description(fields)]:[]),...dataRows(rows),packet('C',cstring('SELECT '+rows.length))]);
+  }
   let failed=false;
   return async(data:Uint8Array)=>{
     const code=String.fromCharCode(data[0]!);
     if(code==='X')return undefined; // Gateway handles disconnect.
-    if(code==='S'){failed=false;portals.clear();return ready;}
+    if(code==='S'){failed=false;portals.clear();return ready();}
     if(failed||code==='H')return Buffer.alloc(0);
     const body=new Payload(Buffer.from(data.buffer,data.byteOffset,data.byteLength));
     try{
       switch(code){
         case 'Q':{
-          const result=await query(body.text(),[],false);
-          return Buffer.concat([description(result.fields),...dataRows(result.rows),packet('C',cstring('SELECT '+result.rows.length)),ready]);
+          return Buffer.concat([await execute(body.text(),[],true),ready()]);
         }
         case 'P':{
           const name=body.text(),sql=body.text();
@@ -74,12 +114,13 @@ function messages(query:Query){
         case 'D':{
           if(body.byte()!==80)throw unsupported(); // Describe a bound portal.
           const portal=portals.get(body.text());if(!portal)throw unsupported();
-          return description((await query(portal.sql,portal.params,true)).fields);
+          if(transactionControl(portal.sql))return packet('n');
+          if(transaction==='E')session.rejectAborted(portal.sql,portal.params,true);
+          return description((await session.query(portal.sql,portal.params,true)).fields);
         }
         case 'E':{
           const portal=portals.get(body.text());if(!portal||body.long()!==0)throw unsupported();
-          const {rows}=await query(portal.sql,portal.params,false);
-          return Buffer.concat([...dataRows(rows),packet('C',cstring('SELECT '+rows.length))]);
+          return await execute(portal.sql,portal.params,false);
         }
         case 'C':{
           const target=body.byte(),name=body.text();
@@ -89,20 +130,27 @@ function messages(query:Query){
         default:throw unsupported();
       }
     }catch(e){
+      if(transaction==='T'){
+        // A local policy rejection does not abort PostgreSQL's transaction.
+        // Disconnect its backend to roll back and release locks immediately.
+        session.close();
+        transaction='E';
+      }
       failed=code!=='Q';
-      const error=BackendError.create({severity:'ERROR',code:'42000',message:e instanceof Error?e.message:'查询失败。'}).flush();
-      return failed?error:Buffer.concat([error,ready]);
+      const error=BackendError.create({severity:'ERROR',code:e instanceof Error && 'code' in e && e.code==='25P02'?'25P02':'42000',message:e instanceof Error?e.message:'查询失败。'}).flush();
+      return failed?error:Buffer.concat([error,ready()]);
     }
   };
 }
 
-export async function listenReadonlyPostgres(database:string,active:()=>boolean,query:Query){
+export async function listenReadonlyPostgres(database:string,active:()=>boolean,openSession:()=>WireSession){
   const user='rei_task',password=randomBytes(32).toString('base64url');
   const verifier=await createScramSha256Data(password);
   const sockets=new Set<Socket>();
   const server=createServer(socket=>{
-    sockets.add(socket);socket.once('close',()=>sockets.delete(socket));socket.on('error',()=>{});
-    const handle=messages(query);
+    const session=openSession();
+    sockets.add(socket);socket.once('close',()=>{sockets.delete(socket);session.close();});socket.on('error',()=>{});
+    const handle=messages(session);
     void fromNodeSocket(socket,{
       auth:{method:'scram-sha-256',getScramSha256Data:({username},state)=>{
         if(!active()||username!==user||state.clientParams?.database!==database)

@@ -16,7 +16,6 @@ const join='SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s 
 const secretColumn='SELECT phone FROM ops.orders WHERE id=42';
 const write="UPDATE ops.orders SET status='overwritten' WHERE id=42";
 const slow='SELECT status FROM ops.orders WHERE id=42';
-const dir=path.resolve(process.env.REI_PG_CLIENT_REPORT_DIR??'docs/plans/assets/database-external-clients');
 async function until(check,label){
   for(let n=0;n<40;n++){const value=await check();if(value)return value;await delay(50);}
   throw Error('等待超时：'+label);
@@ -28,7 +27,8 @@ async function denied(operation,expected){
   }
   throw Error('预期操作被拒绝，实际成功');
 }
-export async function exercise(app,page,psql,remote){
+export async function exercise(app,page,psql,remote,{transactions=false}={}){
+  const dir=path.resolve(process.env.REI_PG_CLIENT_REPORT_DIR??(transactions?'docs/plans/assets/database-pg-transactions':'docs/plans/assets/database-external-clients'));
   await mkdir(dir,{recursive:true});
   const bin=process.env.REI_PSQL??'psql';
   const version=(await run(bin,['--version'])).stdout.trim();
@@ -45,7 +45,7 @@ export async function exercise(app,page,psql,remote){
       BEGIN PERFORM pg_advisory_xact_lock_shared(42732); RETURN true; END $$;
     CREATE POLICY test_read_wait ON ops.orders FOR SELECT USING (ops.wait_for_reader())`);
   const snapshot=()=>psql(remote,'SELECT id,service_id,status,phone,xmin FROM ops.orders ORDER BY id');
-  const before=snapshot();
+  let before=snapshot();
   const config=await startMcp(app,page),dialog=page.getByRole('dialog',{name:'AI 数据库访问'});
   const mcp=new Client({name:'external-client-acceptance',version:'1'});
   const tool=async(name,args)=>{const r=await mcp.callTool({name,arguments:args});assert.ok(!r.isError,r.content[0].text);return JSON.parse(r.content[0].text);};
@@ -85,11 +85,19 @@ export async function exercise(app,page,psql,remote){
     assert.equal((await idle.query(prepared(42))).rows[0].status,'等待复核');
     assert.equal(snapshot(),before);report.unchangedAfterDenials=true;
 
+    if(transactions){
+      const {checkTransactions}=await import('./database-pg-transactions.mjs');
+      report.transactions=await checkTransactions({idle,pool,cli,psql,remote,id,snapshot,until});
+      before=snapshot();
+      await idle.query('BEGIN READ ONLY');
+      await idle.query('SELECT name FROM ops.services WHERE id=1');
+    }
     busy=await pool.connect();busy.on('error',()=>{});
     assert.ok(busy!==idle && connects===2);
     lock=spawn('docker',['exec','-i','-e','PGAPPNAME=external-pg-test-lock',remote,'psql','-XqAtw','-v','ON_ERROR_STOP=1','-U','postgres','-d','inventory'],{stdio:['pipe','ignore','inherit']});
     lock.stdin.on('error',()=>{});lock.stdin.write('BEGIN; SELECT pg_advisory_xact_lock(42732);\n');
     const blocker=Number(await until(()=>psql(remote,"SELECT pid FROM pg_stat_activity WHERE application_name='external-pg-test-lock' AND state='idle in transaction'"),'测试锁'));
+    if(transactions)await busy.query('BEGIN');
     const finish=busy.query(slow).then(()=>({ok:true}),e=>({ok:false,message:e.message}));
     const pid=Number(await until(()=>psql(remote,`SELECT pid FROM pg_stat_activity WHERE application_name='reiPanel MCP ${id}'
       AND state='active' AND wait_event='advisory' AND ${blocker}=ANY(pg_blocking_pids(pid))`),'已提交的慢查询'));
@@ -126,6 +134,12 @@ export async function exercise(app,page,psql,remote){
       report.archivedJoins.push({id:e.id,params:e.params,rows:result.rows});
     }
     const saved=joins.at(-1);
+    if(transactions){
+      assert.ok(entries.some(e=>e.operation==='transaction' && e.decision==='COMMIT'));
+      assert.ok(entries.some(e=>e.operation==='transaction' && e.decision==='ROLLBACK'));
+      assert.ok(entries.some(e=>e.sql.includes('SELECT status') && e.outcome==='blocked' && e.error?.includes('ROLLBACK')));
+      assert.equal(psql(remote,`SELECT count(*) FROM pg_stat_activity WHERE application_name='reiPanel MCP ${id}'`),'0');
+    }
     assert.ok(entries.some(e=>e.sql===slow && e.outcome==='failed' && /中断/.test(e.error)));
     const historyButton=button(card,'查询记录');await historyButton.click();
     const log=page.getByRole('dialog',{name:'查询记录'});
@@ -135,6 +149,12 @@ export async function exercise(app,page,psql,remote){
     await table.getByRole('cell',{name:'运单服务',exact:true}).waitFor();
     report.archive={id:saved.id,columns:await table.locator('thead th').allTextContents(),row:await table.locator('tbody td').allTextContents()};
     assert.deepEqual(report.archive.columns,['id','status','name']);assert.deepEqual(report.archive.row,['42','等待复核','运单服务']);
+    if(transactions){
+      // Use the start of the history to expose consecutive transaction and data commands.
+      const rollback=log.locator('article').filter({has:page.locator('header strong',{hasText:/^ROLLBACK$/})}).first();
+      await rollback.scrollIntoViewIfNeeded();
+      await log.screenshot({path:path.join(dir,'transactions.png')});
+    }
     await table.scrollIntoViewIfNeeded();await log.screenshot({path:path.join(dir,'archived-join.png')});
     await button(log,'← 返回授权列表').click();
     await button(dialog,'停止 MCP').click();await button(dialog,'关闭').click();

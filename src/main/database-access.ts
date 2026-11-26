@@ -348,12 +348,62 @@ export class DatabaseAccess {
     if(ep!==this.current||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
       throw new Error('需要有效的任务授权。');
   }
+  private readClient(ep:Endpoint,lease:Lease){
+    const client=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
+    lease.clients.add(client);client.on('error',()=>{});
+    return client;
+  }
+  private releaseReadClient(lease:Lease,client:Client){
+    lease.clients.delete(client);
+    void client.end().catch(()=>{});
+  }
+  private async beginRead(client:Client,lease:Lease,statement:string){
+    await client.connect();
+    await client.query(statement);
+    await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
+  }
   private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
     const active=()=>!script?.controller.signal.aborted && ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
-    return listenReadonlyPostgres(lease.grant.database,active,async(sql,params,fieldsOnly)=>{
-      let fields:FieldDef[]=[];
-      const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,script,onFields:value=>{fields=value;}});
-      return {fields,rows:result.rows};
+    return listenReadonlyPostgres(lease.grant.database,active,()=>{
+      let transaction:Client|undefined;
+      const release=()=>{
+        if(transaction)this.releaseReadClient(lease,transaction);
+        transaction=undefined;
+      };
+      return {
+        close:release,
+        rejectAborted:(sql,params,fieldsOnly)=>{
+          const error='事务已失败，请先 ROLLBACK。';
+          this.store.add(lease.grant.id,{scriptRunId:script?.run.id,operation:fieldsOnly?'describe':'query',
+            sql,params,started:Date.now(),elapsed:0,rows:0,outcome:'blocked',error});
+          this.changed();
+          throw Object.assign(new Error(error),{code:'25P02'});
+        },
+        control:async(command,sql)=>{
+          const started=Date.now();
+          const sentToDatabase=command.startsWith('BEGIN') || transaction!==undefined;
+          try{
+            if(!active())throw new Error('需要有效的任务授权。');
+            if(command.startsWith('BEGIN')){
+              transaction=this.readClient(ep,lease);
+              await this.beginRead(transaction,lease,command);
+            }else if(transaction){
+              await transaction.query(command);
+              release();
+            }
+            this.store.add(lease.grant.id,{operation:'transaction',scriptRunId:script?.run.id,sql,executedSql:sentToDatabase?command:undefined,params:[],started,elapsed:Date.now()-started,rows:0,outcome:'success',decision:command});
+          }catch(e){
+            release();
+            this.store.add(lease.grant.id,{operation:'transaction',scriptRunId:script?.run.id,sql,params:[],started,elapsed:Date.now()-started,rows:0,outcome:'failed',error:e instanceof Error?e.message:String(e)});
+            throw e;
+          }finally{this.changed();}
+        },
+        query:async(sql,params,fieldsOnly)=>{
+          let fields:FieldDef[]=[];
+          const result=await this.execute(ep,lease,sql,params,100,[],'query',{transaction,fieldsOnly,script,onFields:value=>{fields=value;}});
+          return {fields,rows:result.rows};
+        },
+      };
     });
   }
   private async decideScript(owner:number,ep:Endpoint|undefined,op:Extract<AccessAction,{action:'approveScript'|'denyScript'}>){
@@ -405,7 +455,7 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{script?:ScriptExecution;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{transaction?:Client;script?:ScriptExecution;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
@@ -423,11 +473,9 @@ export class DatabaseAccess {
         statement=wire?.fieldsOnly?'SELECT * FROM ('+compiled.sql+') AS description LIMIT 0':compiled.sql;
         tables=compiled.tables;
       }
-      client=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
-      lease.clients.add(client);client.on('error',()=>{});
-      await client.connect();authorize();
-      await client.query('BEGIN READ ONLY');
-      await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
+      client=wire?.transaction??this.readClient(ep,lease);
+      if(!wire?.transaction)await this.beginRead(client,lease,'BEGIN READ ONLY');
+      authorize();
       const identity=(await client.query<{role:string;pid:number}>('SELECT current_user AS role, pg_backend_pid() AS pid')).rows[0]!;
       actualRole=identity.role;backend=identity.pid;wire?.script?.backends.add(backend);
       authorize();
@@ -447,7 +495,8 @@ export class DatabaseAccess {
       const data=await readSqlPreview(client,statement,limit,{cancelled:false},values,wire?.onFields);
       if(data.kind!=='sql')throw new Error('查询已取消。');
       if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
-      await client.query('COMMIT');authorize();
+      if(!wire?.transaction)await client.query('COMMIT');
+      authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
       const queryRef=this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return wire || operation==='describe'?result:{...result,queryRef};
@@ -457,7 +506,7 @@ export class DatabaseAccess {
       this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
     }finally{
       if(backend!==undefined)wire?.script?.backends.delete(backend);
-      if(client){lease.clients.delete(client);void client.end().catch(()=>{});}
+      if(client && !wire?.transaction)this.releaseReadClient(lease,client);
     }
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
