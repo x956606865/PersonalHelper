@@ -1,0 +1,35 @@
+{
+  "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+  "denial": {
+    "update": {
+      "code": "42501",
+      "message": "用户拒绝"
+    },
+    "rows": [
+      {
+        "id": 42,
+        "status": "待重试"
+      }
+    ]
+  },
+  "success": {
+    "update": {
+      "command": "UPDATE",
+      "rowCount": 1
+    },
+    "rows": [
+      {
+        "id": 42,
+        "status": "已取消"
+      }
+    ]
+  },
+  "updatedRows": 1,
+  "neighborAndLocalUnchanged": true,
+  "readonlyUriRejected": true,
+  "disconnectedProposalClosed": true,
+  "explicitTransactionRejected": true,
+  "missingKeyRejected": true,
+  "committedEntries": 1,
+  "application": "QA 订单修正"
+}

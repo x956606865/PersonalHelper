@@ -10,6 +10,7 @@ import type {AccessClientSession} from '../contracts/database-access';
 
 type Query=(sql:string,params:WireParameters,fieldsOnly:boolean,stream?:WireStream)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
 interface WireSession {
+  update?:(sql:string,params:WireParameters)=>Promise<void>;
   query:Query;
   cancel:(source?:'workbench')=>Promise<void>;
   control:(command:string,statement:string)=>Promise<void>;
@@ -109,6 +110,10 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
       return packet('C',cstring('BEGIN'));
     }
     if(activePortal && activePortal.key!==key)throw new Error('请先关闭当前客户端游标。');
+    if(session.update && /^\s*UPDATE\b/i.test(sql)){
+      await running(sql,()=>session.update!(sql,params));
+      return packet('C',cstring('UPDATE 1'));
+    }
     if(!activePortal){
       let describe=simple;
       const stream=new WireStream(async(fields,rows)=>{
@@ -154,7 +159,7 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
         case 'D':{
           if(body.byte()!==80)throw unsupported(); // Describe a bound portal.
           const portal=portals.get(body.text());if(!portal)throw unsupported();
-          if(transactionControl(portal.sql))return packet('n');
+          if(transactionControl(portal.sql) || (session.update && /^\s*UPDATE\b/i.test(portal.sql)))return packet('n');
           if(transaction==='E')session.rejectAborted(portal.sql,portal.params.auditValues(),true);
           if(activePortal)throw new Error('请先关闭当前客户端游标。');
           return description((await running(portal.sql,()=>session.query(portal.sql,portal.params,true))).fields);

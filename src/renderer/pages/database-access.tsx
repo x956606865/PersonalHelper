@@ -14,7 +14,7 @@ type ColumnCatalog=Map<string,string[]>;
 function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,valid=true,existing=[],approve,deny}:{requested:RequestedTable[];writable:Set<string>;catalog:ColumnCatalog;busy:boolean;extension?:boolean;issuing?:boolean;valid?:boolean;existing?:ApprovedTable[];
   approve:(tables:ApprovedTable[],minutes:15|60)=>void;deny:()=>void}){
   const [selected,setSelected]=useState<string[]>(()=>issuing?[]:requested.map(tableKey));
-  const [readOnly,setReadOnly]=useState<string[]>([]);
+  const [readOnly,setReadOnly]=useState<string[]>(()=>issuing?requested.map(tableKey):[]);
   const [choices,setChoices]=useState<Record<string,string[]|undefined>>(()=>Object.fromEntries(requested.map(t=>[tableKey(t),t.columns])));
   const current=new Map(existing.map(t=>[tableKey(t),t]));
   const approved:ApprovedTable[]=[];
@@ -52,7 +52,7 @@ function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,
       <div className="db-access-actions">{!extension&&<select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>}
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={deny}>{issuing?'取消':extension?'拒绝追加':'拒绝'}</button>
-        <button className="btn btn-primary btn-sm" disabled={busy||!valid||emptySelection||!approved.length||approved.length>32} onClick={()=>approve(approved,minutes)}>{issuing?'签发只读连接':extension?'批准追加权限':'批准任务权限'}</button></div>
+        <button className="btn btn-primary btn-sm" disabled={busy||!valid||emptySelection||!approved.length||approved.length>32} onClick={()=>approve(approved,minutes)}>{issuing?(approved.some(t=>t.mode==='propose_update')?'签发审批更新连接':'签发只读连接'):extension?'批准追加权限':'批准任务权限'}</button></div>
   </>;
 }
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
@@ -136,6 +136,8 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
         {grant.status==='active'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}
+        {grant.status==='active'&&grant.approved.some(t=>t.mode==='propose_update')&&<button className="btn btn-secondary btn-sm" disabled={busy}
+          onClick={()=>act({action:'copyReviewedUri',id:grant.id})}>复制审批更新连接串</button>}
         {grant.status==='active'&&<button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'revoke',id:grant.id})}>撤销授权</button>}</div>
     </>}
   </article>;
@@ -145,12 +147,12 @@ function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:
   const disabled=busy||u.status!=='pending';
   return <article id={'db-approval-'+u.id} tabIndex={-1} className="db-access-card db-update-card">
     <header><strong>审批单行更新</strong><span className="db-access-status">{u.status==='pending'?'待确认':'提交中'}</span></header>
-    <div>{grant.purpose}</div><small>{grant.connection} · {grant.destination} · {grant.database}</small>
+    <div>{grant.purpose}{u.client?.application && " · "+u.client.application}</div><small>{grant.connection} · {grant.destination} · {grant.database}</small>
     <div><code>{u.table.schema}.{u.table.name}</code> · {u.key.map(k=>k.column+' = '+valueText(k.value)).join('，')}</div>
     {u.message&&<strong>{u.message}</strong>}
     <div className="db-scroll"><table aria-label="字段变更"><thead><tr><th>字段</th><th>原值</th><th>新值</th></tr></thead>
       <tbody>{u.changes.map((f,i)=><tr key={f.column}><td>{f.column}</td><td>{valueText(u.before[i])}</td><td>{valueText(f.value)}</td></tr>)}</tbody></table></div>
-    <code>{u.sql}</code><small>绑定参数 {JSON.stringify(u.params)}</small>
+    <code>{u.clientSql??u.sql}</code><small>绑定参数 {JSON.stringify(u.clientParams??u.params)}</small>
     <div className="db-access-actions"><button className="btn btn-secondary btn-sm" disabled={disabled} onClick={()=>act({action:'denyUpdate',id:u.id,revision:u.revision})}>拒绝修改</button>
       <button className="btn btn-primary btn-sm" disabled={disabled} onClick={()=>act({action:'approveUpdate',id:u.id,revision:u.revision})}>批准此次更新</button></div>
   </article>;
@@ -256,6 +258,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const catalog:ColumnCatalog=new Map(state?.policies.map(p=>[tableKey(p.table),p.columns??[]]));
   const writable=new Set(state?.policies.filter(p=>p.confirm).map(p=>tableKey(p.table)));
   const policy=state?.policies.find(p=>tableKey(p.table)===policyKey)??state?.policies[0];
+  const draftPolicies=draft?.tables.filter(t=>t.canUpdate)??[];
+  const draftPolicy=draftPolicies.find(t=>tableKey(t)===policyKey)??draftPolicies[0];
   const resultView=useRef<HTMLDivElement>(null);
   const revealed=useRef<typeof target>(undefined);
   useLayoutEffect(()=>{
@@ -290,9 +294,9 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');}
-      if(r.kind==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setAccountMinutes(15);setDraft(r);}
-      if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount')){setDraft(undefined);setNotice('已签发临时只读连接');}
+      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
+      if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
+      if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount')){setDraft(undefined);setNotice(op.action==='issueReadonly' && op.tables.some(t=>t.mode==='propose_update')?'已签发审批更新连接':'已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
@@ -334,6 +338,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         <strong>{selectedGrant.purpose}</strong><small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]} · {date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
       {overview&&state&&<div hidden={!!history}><GrantOverview grants={state.grants} busy={busy} open={g=>void act({action:'history',id:g.id},g)}/></div>}
+      {!history&&!overview&&!manualProfile&&state?.updates.map(u=>
+        <UpdateCard key={u.id} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
       {history?<>
         {overview&&selectedGrant&&<section className="db-access-card">
           <header><strong>{grantSource(selectedGrant)}</strong><small>{selectedGrant.destination}</small></header>
@@ -394,6 +400,13 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         {draft?<div className="db-manual-form">
           <div className="db-access-heading"><strong>{draft.connection} · {draft.database}</strong><small>{draft.destination}</small></div>
           <label>用途<input className="input" autoFocus maxLength={500} placeholder="例如：核对 QA 订单状态" value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>
+          {!draft.account&&draftPolicy&&<details className="db-access-card"><summary>表写入策略</summary>
+            <div className="db-access-actions db-write-policy"><select className="input" aria-label="策略目标表" value={tableKey(draftPolicy)} onChange={e=>setPolicyKey(e.target.value)}>
+              {draftPolicies.map(t=><option key={tableKey(t)} value={tableKey(t)}>{t.schema}.{t.name}</option>)}</select>
+              <select className="input" aria-label="写入策略" disabled={busy} value={draftPolicy.reviewable?'confirm':'deny'}
+                onChange={e=>void act({action:'manualWritePolicy',profile:manualProfile.id,identity:draft.identity,
+                  table:{schema:draftPolicy.schema,name:draftPolicy.name},oid:draftPolicy.oid,confirm:e.target.value==='confirm'})}>
+                <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
           {draft.account&&<label>读取范围<select aria-label="读取范围" className="input" value={useAccount?'account':'tables'}
             onChange={e=>setUseAccount(e.target.value==='account')}>
             <option value="account">使用已有只读账号 · {draft.account}</option><option value="tables">指定表和字段</option>
@@ -405,10 +418,10 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setDraft(undefined)}>取消</button>
             <button className="btn btn-primary btn-sm" disabled={busy||!purpose.trim()} onClick={()=>void act({action:'issueSavedAccount',
               profile:manualProfile.id,identity:draft.identity,purpose,minutes:accountMinutes})}>签发只读连接</button>
-          </div>:<ScopeApproval issuing requested={draft.tables.map(({schema,name})=>({schema,name}))} writable={writable}
+          </div>:<ScopeApproval issuing requested={draft.tables.map(({schema,name,reviewable})=>({schema,name,mode:reviewable?'propose_update':'read'}))} writable={new Set(draft.tables.filter(t=>t.reviewable).map(tableKey))}
             catalog={new Map(draft.tables.map(t=>[tableKey(t),t.columnNames]))} busy={busy} valid={!!purpose.trim()}
             deny={()=>setDraft(undefined)} approve={(tables,minutes)=>void act({action:'issueReadonly',profile:manualProfile.id,
-              identity:draft.identity,purpose,minutes,tables:tables.map(({schema,name,columns})=>({schema,name,columns,
+              identity:draft.identity,purpose,minutes,tables:tables.map(({schema,name,columns,mode})=>({schema,name,columns,mode,
                 oid:draft.tables.find(t=>t.schema===schema&&t.name===name)!.oid}))})}/>}
         </div>:<>
           <div className="db-manual-header"><strong>{manualProfile.name} · {manualProfile.database}</strong>
@@ -427,7 +440,6 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
               approve={tables=>void act({action:'approveExtension',id:g.id,extension:e.id,tables})}/>
           </article>))}
         {state?.scripts.slice().reverse().map(run=><ScriptCard key={run.id} run={run} grant={state.grants.find(g=>g.id===run.grantId)!} busy={busy} act={act}/>)}
-        {state?.updates.map(u=><UpdateCard key={u.id} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
         <div className="db-access-card"><header><strong>本地 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
           {state?.endpoint?<><small>{state.connection} · {state.database}</small><code>{state.endpoint}</code>
             <div className="db-access-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig'})}>{copied?'已复制配置':'复制客户端配置'}</button>

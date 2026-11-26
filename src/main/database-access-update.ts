@@ -1,5 +1,39 @@
 import {escapeIdentifier as ident,type Client} from 'pg';
-import type {AccessTable,UpdateFields} from '../contracts/database-access';
+import {parse,type Expr} from 'pgsql-ast-parser';
+import {updateFields,type ApprovedTable,type AccessTable,type UpdateFields} from '../contracts/database-access';
+
+// Convert the caller's statement into the same structured proposal used by MCP.
+export function parseReviewedUpdate(sql:string,params:(string|null)[],approved:ApprovedTable[]){
+  const unsupported=():never=>{throw new Error('仅支持按完整主键更新一行，请使用字段赋值和主键等值条件。');};
+  const statements=parse(sql,{locationTracking:true}),stmt=statements[0];
+  if(statements.length!==1 || stmt?.type!=='update' || !stmt.where || stmt.returning || stmt.from || stmt.table.alias)return unsupported();
+  const matches=approved.filter(t=>t.name===stmt.table.name && (!stmt.table.schema || t.schema===stmt.table.schema));
+  if(matches.length!==1 || matches[0]!.mode!=='propose_update')throw new Error('此表未获逐条更新审批权限。');
+  const used=new Set<number>();
+  function value(e:Expr){
+    if(e.type==='parameter'){
+      const index=Number(e.name.slice(1))-1;
+      if(!Number.isInteger(index)||index<0||index>=params.length)return unsupported();
+      used.add(index);return params[index]!;
+    }
+    if(e.type==='null')return null;
+    if(e.type==='string'||e.type==='boolean')return e.value;
+    if((e.type==='integer'||e.type==='numeric')&&e._location)return sql.slice(e._location.start,e._location.end);
+    return unsupported();
+  }
+  const key:UpdateFields=[];
+  function predicate(e:Expr){
+    if(e.type!=='binary'||e.opSchema)return unsupported();
+    if(e.op==='AND'){predicate(e.left);predicate(e.right);return;}
+    if(e.op!=='='||e.left.type!=='ref'||e.left.table)return unsupported();
+    key.push({column:e.left.name,value:value(e.right)});
+  }
+  predicate(stmt.where);
+  const changes=stmt.sets.map(f=>({column:f.column.name,value:value(f.value)}));
+  if(used.size!==params.length)return unsupported();
+  const {schema,name}=matches[0]!;
+  return {table:{schema,name},key:updateFields.parse(key),changes:updateFields.parse(changes)};
+}
 
 export const qualifiedTable=(table:AccessTable)=>ident(table.schema)+'.'+ident(table.name);
 export function updateStatement(table:AccessTable,key:UpdateFields,changes:UpdateFields){

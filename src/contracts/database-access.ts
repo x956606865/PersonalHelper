@@ -33,6 +33,7 @@ export interface AccessAudit {session?:AccessSessionIdentity;scriptRunId?:string
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
 export type UpdateFields=z.infer<typeof updateFields>;
 export interface UpdateProposal {
+  client?:AccessSessionIdentity;clientSql?:string;clientParams?:(string|null)[];
   id:string;grantId:string;table:AccessTable;key:UpdateFields;changes:UpdateFields;before:(string|null)[];
   version:string;revision:number;sql:string;params:AccessParam[];status:'pending'|'executing'|'committed'|'closed';message?:string;
 }
@@ -58,18 +59,19 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('start'),profile:z.uuid()}),
   z.object({action:z.literal('previewAccountScope'),target:z.union([
     z.object({profile:z.uuid(),identity:z.string()}).strict(),z.object({grant:z.uuid()}).strict()])}).strict(),
+  z.object({action:z.literal('manualWritePolicy'),profile:z.uuid(),identity:z.string(),table:accessTable,oid:z.string(),confirm:z.boolean()}).strict(),
   z.object({action:z.literal('readonlyCatalog'),profile:z.uuid()}),
   z.object({action:z.literal('issueSavedAccount'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
     minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
   z.object({action:z.literal('issueReadonly'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
-    tables:z.array(accessTable.extend({oid:z.string(),columns:z.array(identifier).min(1).max(1600).optional()})).min(1).max(32),
+    tables:z.array(accessTable.extend({oid:z.string(),mode:z.enum(['read','propose_update']).optional(),columns:z.array(identifier).min(1).max(1600).optional()})).min(1).max(32),
     minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.literal('renewReadonly'),id:z.uuid(),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.literal('approveAccount'),id:z.uuid(),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
   z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
-  z.object({action:z.enum(['deny','revoke','history','sessions','cleanup','copyReadonlyUri']),id:z.uuid()}),
+  z.object({action:z.enum(['deny','revoke','history','sessions','cleanup','copyReadonlyUri','copyReviewedUri']),id:z.uuid()}),
   z.object({action:z.literal('cancelClientQuery'),id:z.uuid(),clientId:z.uuid(),executionId:z.uuid()}),
   z.object({action:z.literal('result'),id:z.number().int().positive(),offset:z.number().int().nonnegative().optional()}),
 ]);
@@ -77,7 +79,7 @@ export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
   | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;columns?:string[];confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accountScope';relations:{schema:string;name:string;kind:'r'|'p'|'v'|'m'|'f';columnNames:string[]}[]}
-  | {kind:'readonlyCatalog';account?:string;identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[]}[]}
+  | {kind:'readonlyCatalog';account?:string;identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[];reviewable?:boolean;canUpdate?:boolean}[]}
   | {kind:'accessSessions';sessions:AccessClientSession[]}
   | {kind:'clientQueryCancellation';status:'requested'|'finished'}
   | {kind:'accessHistory';entries:AccessAudit[];scripts:ScriptRunAudit[]}

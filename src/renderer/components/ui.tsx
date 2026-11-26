@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Result } from '../../contracts/result';
 import { errorText } from '../lib/error-text';
@@ -70,6 +70,7 @@ export function Dialog({ title, description, children, footer, closeLabel, onClo
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const escapeRef=useRef(escapeCloses);
   escapeRef.current=escapeCloses;
   const dismiss = useRef(onDismiss);
@@ -103,11 +104,11 @@ export function Dialog({ title, description, children, footer, closeLabel, onClo
     return () => { window.removeEventListener('keydown', onKey, true); previous?.focus?.(); };
   }, []);
   return <div ref={backdrop} className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onDismiss(); }}>
-    <div ref={ref} className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <div ref={ref} className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div>
         {closeLabel && <button data-close className="dialog-close btn btn-ghost btn-icon btn-sm" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name="x" size={16}/></button>}
         {headerAction}
-        <h2 id="dialog-title" className="dialog-title">{title}</h2>
+        <h2 id={titleId} className="dialog-title">{title}</h2>
         {description && <p className="dialog-desc">{description}</p>}
       </div>
       {children}

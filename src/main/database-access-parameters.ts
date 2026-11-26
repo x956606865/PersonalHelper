@@ -19,6 +19,10 @@ export class WireParameters {
   auditValues(){
     return this.decoded??this.values.map(value=>Buffer.isBuffer(value)?'\\x'+value.toString('hex'):value);
   }
+  updateValues(){
+    if(this.types.some(Boolean) || this.values.some(Buffer.isBuffer))throw new Error('审批更新仅支持未指定类型的文本绑定参数。');
+    return this.auditValues();
+  }
   async textValues(client:Client){
     if(!this.decoded && this.values.some(Buffer.isBuffer)){
       // PostgreSQL decodes the original binary values under the task role. Its text
