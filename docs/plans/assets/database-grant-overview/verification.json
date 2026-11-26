@@ -1,0 +1,26 @@
+{
+  "database": "inventory",
+  "local": {
+    "connection": "本机开发库",
+    "source": "manual",
+    "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1",
+    "archived": "LOCAL",
+    "roles": 1
+  },
+  "remote": {
+    "connection": "远端预发布库",
+    "source": "MCP",
+    "id": "4f0062c7-6d6f-43d3-87e3-8e5241762897",
+    "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1",
+    "archived": "REMOTE",
+    "roles": 0
+  },
+  "beforeCleanup": [
+    1,
+    1
+  ],
+  "afterCleanup": [
+    1,
+    0
+  ]
+}

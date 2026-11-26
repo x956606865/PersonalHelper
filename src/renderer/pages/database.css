@@ -273,3 +273,19 @@
 .db-manual-form .db-task-scope {max-height:32vh;overflow:auto}
 .db-manual-form .db-access-actions {justify-content:flex-end}
 .db-manual-form .db-access-actions select {margin-right:auto}
+
+.db-grant-overview {display:grid;gap:14px}
+.db-grant-tools {display:flex;gap:10px;align-items:center}
+.db-grant-tools label {display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:7px 10px;border:1px solid var(--border);border-radius:8px;color:var(--muted-foreground)}
+.db-grant-tools label:focus-within {outline:2px solid var(--ring);outline-offset:-1px}
+.db-grant-tools input {flex:1;min-width:0;padding:0;border:0;background:transparent;font:inherit;color:var(--foreground);outline:0}
+.db-grant-tools button[aria-pressed=true] {background:var(--primary);color:var(--primary-foreground)}
+.db-grant-table {overflow:auto;border-radius:10px;border:1px solid var(--border)}
+.db-grant-table table {width:100%;border-collapse:collapse;font-size:13px}
+.db-grant-table th,.db-grant-table td {padding:10px 12px;text-align:left;vertical-align:middle}
+.db-grant-table th {background:var(--muted);color:var(--muted-foreground);font-weight:500;white-space:nowrap;font-size:12px}
+.db-grant-table td {border-top:1px solid var(--border);overflow-wrap:anywhere}
+.db-grant-table td:nth-last-child(-n+2) {white-space:nowrap}
+.db-grant-table small {display:block;margin-top:3px}
+.db-grant-link {padding:0;border:0;background:transparent;color:var(--primary);font:inherit;font-weight:600;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.db-grant-link:hover {text-decoration:underline}

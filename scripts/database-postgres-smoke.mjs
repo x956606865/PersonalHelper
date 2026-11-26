@@ -42,6 +42,7 @@ const scopeUpgrade=process.argv.includes('--agent-scope-upgrade');
 const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
 const cancel=process.argv.includes('--external-pg-cancel');
+const grantOverview=process.argv.includes('--grant-overview');
 const manualExpiry=process.argv.includes('--manual-expiry');
 const sshCleanup=process.argv.includes('--manual-role-cleanup');
 const manualReadonly=sshCleanup || manualExpiry || process.argv.includes('--manual-readonly');
@@ -58,7 +59,7 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -202,6 +203,7 @@ try{
         await page.evaluate(id=>window.reiPanel.terminal.close(id),await pane.getAttribute('data-session-id'));
     }
   }
+  if(grantOverview)await (await import('./database-grant-overview.mjs')).exercise(app,page,psql,local,remote);
   if(manualReadonly){
     // Disconnect existing sessions on the disposable jump host; keep its listener and published port.
     const interruptSsh=sshCleanup?()=>docker('exec',jump,'sh','-ec',`

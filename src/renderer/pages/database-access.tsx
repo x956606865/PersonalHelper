@@ -4,6 +4,7 @@ import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
 import {FileDiff} from '../components/file-diff';
+import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
@@ -57,8 +58,32 @@ function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
 const scopeText=(tables:ApprovedTable[])=>tables.map(t=>t.schema+'.'+t.name+'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）').join('、');
 const extensionLabels:Record<AccessExtension['status'],string>={approved:'已批准',denied:'已拒绝',closed:'已失效',pending:'待确认'};
+const grantSource=(g:AccessGrant)=>g.source==='manual'?'手动签发':'MCP 申请';
+const canClean=(g:AccessGrant)=>g.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(g.status);
+function roleStatus(g:AccessGrant){
+  if(!g.role)return '未签发';
+  if(g.roleState==='removed')return '已清理';
+  if(canClean(g))return '待清理';
+  return g.status==='pending'?'待签发':'生效中';
+}
+
+function GrantOverview({grants,busy,open}:{grants:AccessGrant[];busy:boolean;open:(grant:AccessGrant)=>void}){
+  const [search,setSearch]=useState(''),[pendingOnly,setPendingOnly]=useState(false);
+  const term=search.trim().toLocaleLowerCase();
+  const rows=grants.filter(g=>(!pendingOnly || canClean(g)) && g.purpose.toLocaleLowerCase().includes(term));
+  return <section className="db-grant-overview">
+    <div className="db-grant-tools"><label><Icon name="search" size={16}/>
+      <input type="search" aria-label="搜索用途" placeholder="搜索用途" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <button className="btn btn-secondary btn-sm" aria-pressed={pendingOnly} onClick={()=>setPendingOnly(!pendingOnly)}>
+        <Icon name={pendingOnly?'check':'filter'} size={14}/>待清理</button></div>
+    {rows.length?<div className="db-grant-table"><table aria-label="全部临时授权"><thead><tr>
+      <th>用途 / 来源</th><th>连接 / 库名</th><th>授权状态</th><th>角色状态</th></tr></thead>
+      <tbody>{rows.map(g=><tr key={g.id}><td><button className="db-grant-link" disabled={busy} onClick={()=>open(g)}>{g.purpose}</button><small>{grantSource(g)}</small></td>
+        <td>{g.connection}<small>{g.database}</small></td><td>{label[g.status]}</td><td>{roleStatus(g)}</td></tr>)}</tbody>
+    </table></div>:<p>{!grants.length?'尚无临时授权。':term?'没有符合条件的授权。':'没有待清理的角色。'}</p>}
+  </section>;
+}
 function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;writable:Set<string>;catalog:ColumnCatalog;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
-  const roleState=grant.roleState==='removed'?'已清理':grant.roleState==='cleanupPending'?'待清理':'生效中';
   const hasTaskScopes=grant.requested.some(t=>t.mode!==undefined);
   return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
@@ -68,9 +93,9 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
         approve={(tables,minutes)=>act({action:'approve',id:grant.id,tables,minutes})}/>
     </>:<>
       <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）':'')).join('、')}</small>
-      {grant.role && <small>PostgreSQL 角色 · {roleState} <code>{grant.role}</code></small>}
+      {grant.role && <small>PostgreSQL 角色 · {roleStatus(grant)} <code>{grant.role}</code></small>}
       {grant.roleError && <small>{grant.roleError}</small>}
-      {grant.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(grant.status) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>{grant.roleError?'重试角色清理':'清理角色'}</button>}
+      {canClean(grant) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>{grant.roleError?'重试角色清理':'清理角色'}</button>}
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
         {grant.status==='active'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}
@@ -123,7 +148,7 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;bu
       {run.stderr&&<section><small>标准错误</small><pre>{run.stderr}</pre></section>}</details>}
   </article>;
 }
-export function DatabaseAccessDialog({initial,target,manualProfile,close}:{initial:string;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
+export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
@@ -147,10 +172,10 @@ export function DatabaseAccessDialog({initial,target,manualProfile,close}:{initi
   useEffect(()=>{
     let live=true;
     async function load(){try{const r=await call({action:'state'});if(live && r.kind==='accessState')setState(r);}catch(e){if(live)setError(String(e));}}
-    void load();const off=api.database!.onAccessChanged(newRequest=>{if(newRequest){setHistory(undefined);setResult(undefined);}void load();});
-    api.database!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){setProfiles(r.profiles);setProfile(old=>old||r.profiles[0]?.id||'');}},e=>{if(live)setError(String(e));});
+    void load();const off=api.database!.onAccessChanged(newRequest=>{if(newRequest && !overview){setHistory(undefined);setResult(undefined);}void load();});
+    if(!overview)api.database!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){setProfiles(r.profiles);setProfile(old=>old||r.profiles[0]?.id||'');}},e=>{if(live)setError(String(e));});
     return ()=>{live=false;off();};
-  },[]);
+  },[overview]);
   async function act(op:AccessAction,grant?:AccessGrant){
     setBusy(true);setError('');setNotice('');
     try{
@@ -163,6 +188,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,close}:{initi
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
     finally{setBusy(false);}
   }
+  const selectedGrant=history && (state?.grants.find(g=>g.id===history.grant.id)??history.grant);
   const byRun=new Map<string,AccessAudit[]>();
   const otherEntries:AccessAudit[]=[];
   for(const entry of history?.entries??[]){
@@ -181,11 +207,20 @@ export function DatabaseAccessDialog({initial,target,manualProfile,close}:{initi
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>;
   }
-  return <Dialog wide title={history?'查询记录':draft?'创建临时只读连接':manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
-    {history&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
-        <strong>{history.grant.purpose}</strong><small>{history.grant.connection} · {history.grant.database} · {label[history.grant.status]} · {date(history.grant.created)}</small></div>}
+  return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?'创建临时只读连接':manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
+    {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
+        <strong>{selectedGrant.purpose}</strong><small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]} · {date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
+      {overview&&state&&<div hidden={!!history}><GrantOverview grants={state.grants} busy={busy} open={g=>void act({action:'history',id:g.id},g)}/></div>}
       {history?<>
+        {overview&&selectedGrant&&<section className="db-access-card">
+          <header><strong>{grantSource(selectedGrant)}</strong><small>{selectedGrant.destination}</small></header>
+          <div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
+          <small>角色 · {roleStatus(selectedGrant)} {selectedGrant.role&&<code>{selectedGrant.role}</code>}</small>
+          {selectedGrant.roleError&&<Notice tone="error">{selectedGrant.roleError}</Notice>}
+          {canClean(selectedGrant)&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
+            onClick={()=>void act({action:'cleanup',id:selectedGrant.id})}>{selectedGrant.roleError?'重试角色清理':'清理角色'}</button>}
+        </section>}
         {!!history.grant.extensions?.length&&<article className="db-access-card">
           <header><strong>任务授权记录</strong></header>
           <div>首次授权 · {date(history.grant.decided??history.grant.created)}</div><small>{scopeText(history.grant.initialApproved??history.grant.approved)}</small>
@@ -210,7 +245,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,close}:{initi
         })}
         {history.scripts.length>0&&otherEntries.length>0&&<h3>其他查询记录</h3>}
         {!history.entries.length&&!history.scripts.length&&<p>此授权尚无查询记录。</p>}
-        {otherEntries.map(renderEntry)}</>:manualProfile?<>
+        {otherEntries.map(renderEntry)}</>:overview?null:manualProfile?<>
         {draft?<div className="db-manual-form">
           <div className="db-access-heading"><strong>{draft.connection} · {draft.database}</strong><small>{draft.destination}</small></div>
           <label>用途<input className="input" autoFocus maxLength={500} placeholder="例如：核对 QA 订单状态" value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>
