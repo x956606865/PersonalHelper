@@ -40,6 +40,7 @@ const scopeBlind=process.argv.includes('--agent-scope-blind');
 const extensionBlind=process.argv.includes('--agent-extension-blind');
 const scopeUpgrade=process.argv.includes('--agent-scope-upgrade');
 const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
+const externalClients=process.argv.includes('--external-pg-clients');
 const readonlyWire=process.argv.includes('--agent-readonly-uri');
 const queryFreshness=process.argv.includes('--agent-query-freshness');
 const queryEvidence=queryFreshness || process.argv.includes('--agent-query-evidence');
@@ -52,7 +53,7 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -196,6 +197,7 @@ try{
         await page.evaluate(id=>window.reiPanel.terminal.close(id),await pane.getAttribute('data-session-id'));
     }
   }
+  if(externalClients)await (await import('./database-external-clients.mjs')).exercise(app,page,psql,remote);
   if(readonlyWire)await (await import('./database-readonly-uri.mjs')).exercise(app,page,psql,remote);
   if(upgradeBlind)await (await import('./database-upgrade-blind.mjs')).exercise(app,page,psql,remote);
   if(scopeUpgrade)await (await import('./database-scope-upgrade.mjs')).exercise(app,page,psql,remote);

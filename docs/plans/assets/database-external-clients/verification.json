@@ -1,0 +1,290 @@
+{
+  "psql": "psql (PostgreSQL) 17.11 (Homebrew)",
+  "node": "v22.20.0",
+  "pg": "8.23.1",
+  "psqlJoined": [
+    "42|等待复核|运单服务",
+    "43|已完成|库存服务"
+  ],
+  "psqlDeniedColumn": {
+    "message": "psql:<stdin>:1: ERROR:  permission denied for table orders"
+  },
+  "psqlDeniedWrite": {
+    "message": "psql:<stdin>:1: ERROR:  仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、排序及 $1 等参数。"
+  },
+  "poolRows": [
+    {
+      "id": 42,
+      "status": "等待复核",
+      "name": "运单服务"
+    },
+    {
+      "id": 43,
+      "status": "已完成",
+      "name": "库存服务"
+    }
+  ],
+  "poolReused": true,
+  "poolDeniedColumn": {
+    "message": "permission denied for table orders",
+    "code": "42000"
+  },
+  "poolDeniedWrite": {
+    "message": "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、排序及 $1 等参数。",
+    "code": "42000"
+  },
+  "unchangedAfterDenials": true,
+  "wait": {
+    "pid": 139,
+    "blocker": 137,
+    "serverQuery": "SELECT \"status\" FROM \"ops\".\"orders\" WHERE (\"id\" = 42)",
+    "pidGoneWhileLockHeld": true,
+    "elapsedMs": 177
+  },
+  "interrupted": {
+    "ok": false,
+    "message": "Connection terminated unexpectedly"
+  },
+  "oldIdle": {
+    "message": "Client has encountered a connection error and is not queryable"
+  },
+  "oldBusy": {
+    "message": "Client has encountered a connection error and is not queryable"
+  },
+  "newPool": {
+    "message": "connect ECONNREFUSED 127.0.0.1:53811",
+    "code": "ECONNREFUSED"
+  },
+  "newPsql": {
+    "message": "psql: error: connection to server at \"127.0.0.1\", port 53811 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?"
+  },
+  "unchangedAfterRevoke": true,
+  "roleRemoved": true,
+  "audit": [
+    {
+      "id": 15,
+      "sql": "SELECT status FROM ops.orders WHERE id=42",
+      "params": [],
+      "outcome": "failed",
+      "operation": "query",
+      "rows": 0,
+      "error": "授权已结束，查询已中断。"
+    },
+    {
+      "id": 14,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "outcome": "success",
+      "operation": "query",
+      "rows": 1
+    },
+    {
+      "id": 13,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "outcome": "success",
+      "operation": "describe",
+      "rows": 0
+    },
+    {
+      "id": 12,
+      "sql": "UPDATE ops.orders SET status='overwritten' WHERE id=42",
+      "params": [],
+      "outcome": "blocked",
+      "operation": "query",
+      "rows": 0,
+      "error": "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、排序及 $1 等参数。"
+    },
+    {
+      "id": 11,
+      "sql": "SELECT phone FROM ops.orders WHERE id=42",
+      "params": [],
+      "outcome": "failed",
+      "operation": "query",
+      "rows": 0,
+      "error": "permission denied for table orders"
+    },
+    {
+      "id": 10,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "43"
+      ],
+      "outcome": "success",
+      "operation": "query",
+      "rows": 1
+    },
+    {
+      "id": 9,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "43"
+      ],
+      "outcome": "success",
+      "operation": "describe",
+      "rows": 0
+    },
+    {
+      "id": 8,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "outcome": "success",
+      "operation": "query",
+      "rows": 1
+    },
+    {
+      "id": 7,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "outcome": "success",
+      "operation": "describe",
+      "rows": 0
+    },
+    {
+      "id": 6,
+      "sql": "UPDATE ops.orders SET status='overwritten' WHERE id=42;",
+      "params": [],
+      "outcome": "blocked",
+      "operation": "query",
+      "rows": 0,
+      "error": "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、排序及 $1 等参数。"
+    },
+    {
+      "id": 5,
+      "sql": "SELECT phone FROM ops.orders WHERE id=42;",
+      "params": [],
+      "outcome": "failed",
+      "operation": "query",
+      "rows": 0,
+      "error": "permission denied for table orders"
+    },
+    {
+      "id": 4,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "43"
+      ],
+      "outcome": "success",
+      "operation": "query",
+      "rows": 1
+    },
+    {
+      "id": 3,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "43"
+      ],
+      "outcome": "success",
+      "operation": "describe",
+      "rows": 0
+    },
+    {
+      "id": 2,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "outcome": "success",
+      "operation": "query",
+      "rows": 1
+    },
+    {
+      "id": 1,
+      "sql": "SELECT o.id, o.status, s.name FROM ops.orders o JOIN ops.services s ON s.id=o.service_id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "outcome": "success",
+      "operation": "describe",
+      "rows": 0
+    }
+  ],
+  "archivedJoins": [
+    {
+      "id": 2,
+      "params": [
+        "42"
+      ],
+      "rows": [
+        [
+          "42",
+          "等待复核",
+          "运单服务"
+        ]
+      ]
+    },
+    {
+      "id": 4,
+      "params": [
+        "43"
+      ],
+      "rows": [
+        [
+          "43",
+          "已完成",
+          "库存服务"
+        ]
+      ]
+    },
+    {
+      "id": 8,
+      "params": [
+        "42"
+      ],
+      "rows": [
+        [
+          "42",
+          "等待复核",
+          "运单服务"
+        ]
+      ]
+    },
+    {
+      "id": 10,
+      "params": [
+        "43"
+      ],
+      "rows": [
+        [
+          "43",
+          "已完成",
+          "库存服务"
+        ]
+      ]
+    },
+    {
+      "id": 14,
+      "params": [
+        "42"
+      ],
+      "rows": [
+        [
+          "42",
+          "等待复核",
+          "运单服务"
+        ]
+      ]
+    }
+  ],
+  "archive": {
+    "id": 14,
+    "columns": [
+      "id",
+      "status",
+      "name"
+    ],
+    "row": [
+      "42",
+      "等待复核",
+      "运单服务"
+    ]
+  }
+}
