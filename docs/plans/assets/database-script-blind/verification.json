@@ -1,0 +1,27 @@
+{
+  "model": "rei-db-script-blind",
+  "prompt": "用仓库里的脚本查一下 QA 订单 42 为什么没发货",
+  "script": "check-order.mjs",
+  "startsBeforeApproval": 0,
+  "startsAfterApproval": 1,
+  "audit": {
+    "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+    "params": [
+      "42"
+    ],
+    "queryCount": 1,
+    "result": [
+      {
+        "id": 42,
+        "status": "held",
+        "reason": "仓库复核发现冷链温度记录缺失",
+        "ticket": "QA-6c2873ef"
+      }
+    ]
+  },
+  "secretAbsentFrom": [
+    "model messages",
+    "copied terminal block",
+    "repository files"
+  ]
+}
