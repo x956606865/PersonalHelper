@@ -25,19 +25,20 @@ export async function seedLegacy(profile){
   return {port,token};
 }
 
-async function connect(config){
+export async function connect(config){
   const client=new Client({name:'same-sdk-name',version:'1'});
   await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
   return client;
 }
-async function call(client,name,args){
+export async function call(client,name,args){
   const reply=await client.callTool({name,arguments:args});
   assert.ok(!reply.isError,reply.content[0]?.text);
   return JSON.parse(reply.content[0].text);
 }
-async function issue(app,panel,name){
+export async function issue(app,panel,name,configure){
   await button(panel,'新增客户端').click();
   await panel.getByRole('textbox',{name:'客户端名称'}).fill(name);
+  if(configure)await configure(panel.locator('.db-credential-form'));
   await button(panel,'新增').click();
   const row=panel.getByRole('group',{name,exact:true});
   await row.waitFor();

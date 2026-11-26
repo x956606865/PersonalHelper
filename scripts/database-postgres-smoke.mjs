@@ -77,9 +77,11 @@ const projectRouting=process.argv.includes('--project-routing')?await import('./
 const restoreMcp=process.argv.includes('--restore-mcp')?await import('./database-restore-mcp.mjs'):undefined;
 const waitApproval=process.argv.includes('--wait-approval');
 const clientCredentials=process.argv.includes('--client-credentials')?await import('./database-client-credentials.mjs'):undefined;
-const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials;
+const clientScope=process.argv.includes('--client-database-scope')?await import('./database-client-scope.mjs'):undefined;
+const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials || clientScope;
+const localProject=clientScope?'订单':'库存';
 const multiMcp=process.argv.includes('--multi-mcp');
-const localName=projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
+const localName=clientScope?'生产':projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
 const shots=projectFixtures || projectBinding || multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
@@ -108,7 +110,7 @@ async function save(name,host,p,ssh){
   await page.getByRole('button',{name:'新建连接'}).click();
   const dialog=page.getByRole('dialog',{name:'新建数据库连接'});
   await dialog.getByLabel('连接名',{exact:true}).fill(name);
-  if(projectFixtures)await dialog.getByLabel('所属项目').selectOption({label:ssh?'订单':'库存'});
+  if(projectFixtures)await dialog.getByLabel('所属项目').selectOption({label:ssh?'订单':localProject});
   if(projectBinding)await projectBinding.selectOnCreate(dialog,ssh);
   if(ssh)await dialog.getByLabel('连接方式').selectOption('ssh');
   if(connectionImport){
@@ -222,6 +224,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  const scopedClients=await clientScope?.exercise(app,page);
   const credentialRun=await clientCredentials?.exercise(app,page,legacyCredential);
   if(waitApproval)await (await import('./database-wait-approval.mjs')).exercise(app,page,psql,local,remote);
   if(projectRouting)await projectRouting.exercise(app,page,psql,local,remote);
@@ -325,6 +328,7 @@ try{
     await restoreMcp.verifyStopped(page,restoreFixture);
     await page.getByRole('button',{name:'数据库',exact:true}).click();
   }else await launch();
+  if(clientScope)await clientScope.afterRestart(app,page,scopedClients);
   if(clientCredentials)await clientCredentials.afterRestart(app,page,credentialRun);
   if(projectBinding)await projectBinding.verifyRestart(page,localName,remoteName);
   if(sharedMcp)await sharedMcp.afterRestart(page,savedMcp,localName,remoteName);
@@ -346,8 +350,8 @@ try{
   if(restoreTabs)await (await import('./database-restore-tabs.mjs')).verifyRestoredTabs(page,psql,local,remote);
   if(history)await (await import('./database-history.mjs')).verifyHistory(page,psql,local,remote);
   if(savedSql)await (await import('./database-saved-sql.mjs')).verifyRanking(page,psql,local,remote);
-  const switchTo=(name,project)=>page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name:projectFixtures?name+' '+project:name,exact:true}).click();
-  await switchTo(localName,'库存');await preview(localName,'LOCAL');
+  const switchTo=(name,project)=>page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name:localName===remoteName?name+' '+project:name,exact:true}).click();
+  await switchTo(localName,localProject);await preview(localName,'LOCAL');
   await switchTo(remoteName,'订单');await preview(remoteName,'REMOTE');
   await page.getByRole('button',{name:'断开连接'}).click();await page.getByText('已断开此 SSH 隧道。').waitFor();
   await page.getByRole('button',{name:'重新连接'}).click();await preview(remoteName,'REMOTE');
@@ -365,7 +369,7 @@ try{
   await page.getByText('已断连',{exact:true}).waitFor();assert.equal(await page.getByRole('table',{name:'数据预览'}).count(),0);
   if(metadata)await (await import('./database-schema-smoke.mjs')).verifyOffline(page);
   await page.locator('.db-page').screenshot({path:path.join(shots,'disconnect.png')});
-  await switchTo(localName,'库存');await preview(localName,'LOCAL');
+  await switchTo(localName,localProject);await preview(localName,'LOCAL');
   await page.getByRole('button',{name:'下一页'}).click();await rows().first().getByText('51',{exact:true}).waitFor();
   await page.locator('.db-page').screenshot({path:path.join(shots,'local.png')});
   if(statementStats){

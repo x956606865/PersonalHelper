@@ -1,0 +1,43 @@
+{
+  "sameAddress": true,
+  "approvals": [
+    {
+      "client": "桌面助手",
+      "project": "订单",
+      "connection": "QA",
+      "result": "REMOTE"
+    },
+    {
+      "client": "桌面助手",
+      "project": "订单",
+      "connection": "生产",
+      "result": "LOCAL"
+    },
+    {
+      "client": "本地脚本",
+      "project": "订单",
+      "connection": "QA",
+      "result": "REMOTE"
+    }
+  ],
+  "desktopVisible": [
+    "QA",
+    "生产"
+  ],
+  "scriptVisible": [
+    "QA"
+  ],
+  "beforeOpeningDatabases": {
+    "error": "此数据库不在该客户端可申请的范围内。",
+    "grantsBefore": 0,
+    "grantsAfter": 0
+  },
+  "afterThreeApprovals": {
+    "error": "此数据库不在该客户端可申请的范围内。",
+    "grantsBefore": 3,
+    "grantsAfter": 3
+  },
+  "afterRestart": [
+    "QA"
+  ]
+}

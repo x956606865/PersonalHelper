@@ -296,12 +296,34 @@ function DatabaseWritePolicy({profile,server,busy,act}:{profile:string;server?:M
           <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div>:<small>{server?'没有可配置的表':busy?'正在读取…':'展开后读取表目录'}</small>}
   </details>;
 }
+type CredentialOptions={id:string;label:string}[];
+function CredentialForm({credential,options,busy,submit,cancel}:{credential?:{id:string;profiles:string[]|null};options:CredentialOptions;busy:boolean;submit:(action:AccessAction)=>void;cancel:()=>void}){
+  const [name,setName]=useState('');
+  const [restricted,setRestricted]=useState(credential?.profiles!=null);
+  const [selected,setSelected]=useState<string[]>(credential?.profiles??[]);
+  return <form className="db-credential-form" onSubmit={e=>{
+    e.preventDefault();if(busy)return;
+    const profiles=restricted?options.filter(p=>selected.includes(p.id)).map(p=>p.id):null;
+    if(credential)submit({action:'setCredentialProfiles',credentialId:credential.id,profiles});
+    else if(name.trim())submit({action:'createCredential',name:name.trim(),profiles});
+  }}>
+    {!credential&&<label>客户端名称<input className="input" maxLength={80} autoFocus value={name} onChange={e=>setName(e.target.value)}/></label>}
+    <label>可申请的数据库<select className="input" value={restricted?'selected':'shared'} onChange={e=>setRestricted(e.target.value==='selected')}>
+      <option value="shared">沿用共享列表</option><option value="selected">仅指定数据库</option></select></label>
+    {restricted&&<div className="db-credential-options">{options.length?options.map(p=>
+      <label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={e=>setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id))}/>{p.label}</label>
+    ):<small>当前没有共享数据库</small>}</div>}
+    {credential&&<small>范围用于新申请和追加申请。已有授权可在授权列表中撤销。</small>}
+    <div className="db-access-actions"><button type="button" className="btn btn-ghost btn-sm" onClick={cancel}>取消</button>
+      <button className="btn btn-primary btn-sm" disabled={busy||(!credential&&!name.trim())}>{credential?'保存范围':'新增'}</button></div>
+  </form>;
+}
 export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selection,setSelection]=useState<string[]>();
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState<string>();
-  const [newCredential,setNewCredential]=useState<string>(),[confirmDisable,setConfirmDisable]=useState<string>();
+  const [editingCredential,setEditingCredential]=useState<string>(),[confirmDisable,setConfirmDisable]=useState<string>();
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
   const [sessionFilter,setSessionFilter]=useState('');
@@ -314,6 +336,9 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [changingShare,setChangingShare]=useState<{id:string;checked:boolean}>();
   const [changingRestore,setChangingRestore]=useState<boolean>();
   const sharing=state?.endpoint?state.shared:selection??(state?.rememberMcp?state.shared:initial?[initial]:[]);
+  const credentialOptions=profiles.filter(p=>sharing.includes(p.id)).map(p=>({
+    id:p.id,label:[projects.data?.find(project=>project.id===p.projectId)?.name,p.name,p.database].filter(Boolean).join(' · ')
+  }));
   function approvalScope(profileId:string){
     const policies=state?.endpoints.find(server=>server.profile===profileId)?.policies??[];
     const catalog:ColumnCatalog=new Map(policies.map(p=>[tableKey(p.table),p.columns??[]]));
@@ -356,7 +381,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     try{
       const r=await call(op);
       if(r.kind==='accessState'){setState(r);if(op.action==='stop')setSelection(undefined);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig'?op.credentialId??defaultMcpCredentialId:undefined);
-        if(op.action==='createCredential')setNewCredential(undefined);
+        if(op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='stop')setEditingCredential(undefined);
         if(op.action==='disableCredential')setConfirmDisable(undefined);
         if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
       if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setReviewAccount(false);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
@@ -520,15 +545,14 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             }}/>下次打开工作台时恢复 MCP</label>
           {state?.restoreError&&<Notice tone="error">{state.restoreError}</Notice>}
           {state?.endpoint&&<section className="db-mcp-credentials" aria-label="客户端凭据">
-            <header><strong>客户端凭据</strong><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setNewCredential('')}>新增客户端</button></header>
-            {newCredential!==undefined&&<form onSubmit={e=>{e.preventDefault();if(newCredential.trim()&&!busy)void act({action:'createCredential',name:newCredential.trim()});}}>
-              <input className="input" aria-label="客户端名称" placeholder="客户端名称" maxLength={80} autoFocus value={newCredential} onChange={e=>setNewCredential(e.target.value)}/>
-              <button className="btn btn-primary btn-sm" disabled={busy||!newCredential.trim()}>新增</button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setNewCredential(undefined)}>取消</button></form>}
+            <header><strong>客户端凭据</strong><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>{setConfirmDisable(undefined);setEditingCredential('new');}}>新增客户端</button></header>
+            {editingCredential==='new'&&<CredentialForm options={credentialOptions} busy={busy} submit={act} cancel={()=>setEditingCredential(undefined)}/>}
             {state.credentials.map(c=><div className="db-mcp-credential" key={c.id} role="group" aria-label={c.name}>
-              <div className="db-mcp-credential-row"><strong>{c.name}</strong>{c.enabled?<div className="db-access-actions">
+              <div className="db-mcp-credential-row"><div className="db-credential-summary"><strong>{c.name}</strong>{c.enabled&&<small>{c.profiles===null?'沿用共享列表':'已指定 '+credentialOptions.filter(p=>c.profiles?.includes(p.id)).length+' 个数据库'}</small>}</div>{c.enabled?<div className="db-access-actions">
                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig',credentialId:c.id})}>{copied===c.id?'已复制配置':c.id===defaultMcpCredentialId?'复制客户端配置':'复制配置'}</button>
-                <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>setConfirmDisable(c.id)}>停用</button></div>:<small>已停用</small>}</div>
+                <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setConfirmDisable(undefined);setEditingCredential(c.id);}}>设置范围</button>
+                <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setEditingCredential(undefined);setConfirmDisable(c.id);}}>停用</button></div>:<small>已停用</small>}</div>
+              {c.enabled&&editingCredential===c.id&&<CredentialForm credential={c} options={credentialOptions} busy={busy} submit={act} cancel={()=>setEditingCredential(undefined)}/>}
               {c.enabled&&confirmDisable===c.id&&<div className="db-mcp-credential-confirm">
                 <span>停用「{c.name}」并撤销它的全部临时连接？</span><div className="db-access-actions">
                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setConfirmDisable(undefined)}>取消</button>

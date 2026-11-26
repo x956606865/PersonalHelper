@@ -27,6 +27,8 @@ export class AccessStore {
         UPDATE reads SET summary=json_set(summary,'$.outcome','cancelled','$.error','工作台已关闭。')
           WHERE json_extract(summary,'$.outcome')='running';
         CREATE INDEX IF NOT EXISTS reads_by_grant ON reads(grant_id,id)`);
+      if(!db.prepare("SELECT 1 FROM pragma_table_info('mcp_credentials') WHERE name='profiles'").get())
+        db.exec('ALTER TABLE mcp_credentials ADD COLUMN profiles TEXT');
       db.transaction(()=>{
         db.prepare(`INSERT OR IGNORE INTO mcp_credentials(id,name,token) SELECT ?,'默认客户端',token FROM mcp_config WHERE token<>''`).run(defaultMcpCredentialId);
         db.prepare("UPDATE mcp_config SET token='' WHERE token<>''").run();
@@ -43,16 +45,25 @@ export class AccessStore {
   saveMcpPort(port:number){
     this.db.transaction(()=>{
       this.db.prepare("INSERT INTO mcp_config VALUES (1,?,'')").run(port);
-      this.addCredential('默认客户端',defaultMcpCredentialId);
+      this.addCredential('默认客户端',null,defaultMcpCredentialId);
     })();
   }
-  addCredential(name:string,id:string=randomUUID()){
+  addCredential(name:string,profiles:string[]|null=null,id:string=randomUUID()){
     if(this.db.prepare('SELECT 1 FROM mcp_credentials WHERE name=? COLLATE NOCASE AND token IS NOT NULL').get(name))throw new Error('已有同名客户端凭据。');
-    this.db.prepare('INSERT INTO mcp_credentials VALUES (?,?,?)').run(id,name,randomBytes(32).toString('base64url'));
+    this.db.prepare('INSERT INTO mcp_credentials(id,name,token,profiles) VALUES (?,?,?,?)').run(id,name,randomBytes(32).toString('base64url'),profiles && JSON.stringify(profiles));
+  }
+  setCredentialProfiles(id:string,profiles:string[]|null){
+    if(!this.db.prepare('UPDATE mcp_credentials SET profiles=? WHERE id=? AND token IS NOT NULL').run(profiles && JSON.stringify(profiles),id).changes)
+      throw new Error('客户端凭据已停用或不存在。');
+  }
+  credentialProfiles(id:string):string[]|null{
+    const row=this.db.prepare<[string],{profiles:string|null}>('SELECT profiles FROM mcp_credentials WHERE id=? AND token IS NOT NULL').get(id);
+    if(!row)throw new Error('客户端凭据已停用或不存在。');
+    return row.profiles===null?null:JSON.parse(row.profiles);
   }
   credentials(){
-    return this.db.prepare<[],McpCredential & {enabled:number}>('SELECT id,name,token IS NOT NULL AS enabled FROM mcp_credentials ORDER BY rowid').all()
-      .map(row=>({...row,enabled:!!row.enabled}));
+    return this.db.prepare<[],McpCredential & {enabled:number;profiles:string|null}>('SELECT id,name,profiles,token IS NOT NULL AS enabled FROM mcp_credentials ORDER BY rowid').all()
+      .map(row=>({...row,enabled:!!row.enabled,profiles:row.profiles===null?null:JSON.parse(row.profiles) as string[]}));
   }
   credentialForToken(token:string){return this.db.prepare<[string],McpCredential>('SELECT id,name FROM mcp_credentials WHERE token=?').get(token);}
   credentialToken(id:string){

@@ -178,11 +178,18 @@ export class DatabaseAccess {
     })();
     return lease.ending;
   }
+  private availableProfiles(credential:McpCredential){
+    const allowed=this.store.credentialProfiles(credential.id);
+    return [...(this.gateway?.shared??[])].filter(profile=>allowed===null || allowed.includes(profile));
+  }
+  private checkRequestProfile(credential:McpCredential,profile:string){
+    if(!this.availableProfiles(credential).includes(profile))throw new Error('此数据库不在该客户端可申请的范围内。');
+  }
   private async pendingGrant(ep:Endpoint,credential:McpCredential,purpose:string,requested:RequestedTable[],account?:string,requestedUpdates?:SavedUpdateTable[]){
     const target=ep.target!;
     const metadata=await this.metadata(ep.profile);
     if(!this.live(ep))throw new Error('数据库连接已关闭。');
-    this.store.credentialToken(credential.id);
+    this.checkRequestProfile(credential,ep.profile);
     const grant:AccessGrant={id:randomUUID(),credential,account,purpose,requested,requestedUpdates,approved:[],connection:metadata.name,
       projectId:metadata.projectId,projectName:metadata.projectName,
       profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
@@ -227,10 +234,10 @@ export class DatabaseAccess {
       const saved=this.store.mcpConfig();
       gateway.listener=await listenDatabaseMcp({
         authenticate:token=>this.store.credentialForToken(token),
-        list:async()=>{
+        list:async credential=>{
           check();
-          const rows=await Promise.all([...gateway.shared].map(id=>this.metadata(id)));
-          check();return rows.filter(row=>gateway.shared.has(row.connectionId));
+          const rows=await Promise.all(this.availableProfiles(credential).map(id=>this.metadata(id)));
+          check();const visible=this.availableProfiles(credential);return rows.filter(row=>visible.includes(row.connectionId));
         },
         task:(credential,id)=>task(credential,id).tools!,
         resolve:async(credential,connectionId,id)=>{
@@ -240,8 +247,10 @@ export class DatabaseAccess {
             if(connectionId && ep.profile!==connectionId)throw new Error('任务属于另一个数据库连接。');
             return ep.tools!;
           }
-          if(!connectionId && gateway.shared.size===1)connectionId=gateway.shared.keys().next().value;
+          const visible=this.availableProfiles(credential);
+          if(!connectionId && visible.length===1)connectionId=visible[0];
           if(!connectionId)throw new Error('请通过 list_connections 选择目标数据库并传入 connectionId。');
+          if(!visible.includes(connectionId))throw new Error('此数据库不在该客户端可申请的范围内。');
           return this.databaseTools(gateway,connectionId);
         },
       },saved?.port);
@@ -306,6 +315,7 @@ export class DatabaseAccess {
             if(table.columns?.some(c=>!relation.columnNames.includes(c)))throw new Error('所申请的字段不在此表中。');
           }
           if(id){
+            this.checkRequestProfile(credential,profile);
             const {grant}=lookup(id);
             if(grant.requestedUpdates)throw new Error('已有账号的更新连接不能追加角色权限。');
             if(grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
@@ -982,7 +992,7 @@ export class DatabaseAccess {
       this.restoreError=undefined;this.changed();
     }
     if(op.action==='start')await this.start(owner,op.profiles);
-    if(op.action==='stop'||op.action==='copyConfig'||op.action==='createCredential'||op.action==='disableCredential'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
+    if(op.action==='stop'||op.action==='copyConfig'||op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='disableCredential'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
       const gateway=this.gateway;
       if(!gateway?.listener || gateway.owner!==owner)throw new Error('请在启用本地 MCP 的窗口中操作。');
       if(op.action==='stop'){this.rememberRunning(gateway,false);await this.stopGateway();}
@@ -990,7 +1000,12 @@ export class DatabaseAccess {
         const {url}=gateway.listener,token=this.store.credentialToken(op.credentialId??defaultMcpCredentialId);
         clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2));
       }
-      if(op.action==='createCredential')this.store.addCredential(op.name);
+      if(op.action==='createCredential'||op.action==='setCredentialProfiles'){
+        const profiles=op.profiles?Array.from(new Set(op.profiles)):null;
+        if(profiles?.some(id=>!gateway.shared.has(id)))throw new Error('请选择当前已共享的数据库。');
+        if(op.action==='createCredential')this.store.addCredential(op.name,profiles);
+        else this.store.setCredentialProfiles(op.credentialId,profiles);
+      }
       if(op.action==='disableCredential'){
         this.store.disableCredential(op.credentialId);
         const endings=[...this.mcp.values()].flatMap(ep=>[...ep.leases.values()]

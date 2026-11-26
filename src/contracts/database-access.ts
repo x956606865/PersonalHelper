@@ -57,12 +57,14 @@ export interface ScriptRun extends ScriptRunAudit {
 export interface ScriptReview {revision:number;source:string;previousSource?:string}
 export type ScriptRunCard=ScriptRun & {review?:ScriptReview};
 export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean;offset?:number;total?:number}
+const credentialProfiles=z.array(z.uuid()).nullable();
 export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('state')}),
   z.object({action:z.literal('rememberMcp'),enabled:z.boolean(),profiles:z.array(z.uuid())}),
   z.object({action:z.literal('stop')}),
   z.object({action:z.literal('copyConfig'),credentialId:z.uuid().optional()}),
-  z.object({action:z.literal('createCredential'),name:z.string().trim().min(1).max(80).regex(/^[^\p{Cc}]+$/u)}),
+  z.object({action:z.literal('createCredential'),name:z.string().trim().min(1).max(80).regex(/^[^\p{Cc}]+$/u),profiles:credentialProfiles.optional()}),
+  z.object({action:z.literal('setCredentialProfiles'),credentialId:z.uuid(),profiles:credentialProfiles}),
   z.object({action:z.literal('disableCredential'),credentialId:z.uuid()}),
   z.object({action:z.enum(['shareDatabase','unshareDatabase','loadPolicies']),profile:z.uuid()}),
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
@@ -99,7 +101,7 @@ export interface McpConnectionState {
   policies:{table:AccessTable;columns?:string[];confirm:boolean}[];
 }
 export type AccessReply=
-  | {kind:'accessState';credentials:(McpCredential & {enabled:boolean})[];rememberMcp:boolean;restoreError?:string;shared:string[];endpoints:McpConnectionState[];endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:McpConnectionState['policies'];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
+  | {kind:'accessState';credentials:(McpCredential & {enabled:boolean;profiles:string[]|null})[];rememberMcp:boolean;restoreError?:string;shared:string[];endpoints:McpConnectionState[];endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:McpConnectionState['policies'];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accountScope';relations:{schema:string;name:string;kind:'r'|'p'|'v'|'m'|'f';columnNames:string[]}[]}
   | {kind:'readonlyCatalog';account?:string;accountUpdateTables:{schema:string;name:string;oid:string;columnNames:string[];reviewable:boolean}[];identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[];reviewable?:boolean;canUpdate?:boolean}[]}
   | {kind:'accessSessions';sessions:AccessClientSession[]}

@@ -28,7 +28,7 @@ export interface SharedDatabase {
 }
 export interface McpDirectory {
   authenticate(token:string):McpCredential|undefined;
-  list():Promise<SharedDatabase[]>;
+  list(credential:McpCredential):Promise<SharedDatabase[]>;
   resolve(credential:McpCredential,connectionId?:string,id?:string):Promise<AccessTools>;
   task(credential:McpCredential,id:string):AccessTools;
 }
@@ -53,7 +53,7 @@ export async function listenDatabaseMcp(directory:McpDirectory,port?:number){
         'Use the unique matching connectionId for subsequent calls. Omit unspecified filters; unassigned connections can be used normally.',
       ].join(' '),inputSchema:{name:z.string().trim().min(1).optional().describe('Exact saved connection name, e.g. QA.'),
         projectName:z.string().trim().min(1).optional().describe('Exact workbench project name, only if the user named a project.')}},async({name,projectName})=>{
-        const connections=(await directory.list()).filter(c=>(!name || c.name===name) && (!projectName || c.projectName===projectName));
+        const connections=(await directory.list(credential)).filter(c=>(!name || c.name===name) && (!projectName || c.projectName===projectName));
         return content({connections});
       });
       server.registerTool('list_tables',{description:'List tables and columns for the selected connection. For saved read-only accounts first request access and pass the approved task id. For an external update connection pass updateFields:true to discover fields available to request.',
