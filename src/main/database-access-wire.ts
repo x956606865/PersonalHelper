@@ -4,10 +4,11 @@ import type {FieldDef} from 'pg';
 import {BackendError,createScramSha256Data} from 'pg-gateway';
 import {fromNodeSocket} from 'pg-gateway/node';
 
+import {parameterType,WireParameters} from './database-access-parameters';
 import {WireStream} from './database-access-stream';
 import type {AccessClientSession} from '../contracts/database-access';
 
-type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean,stream?:WireStream)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
+type Query=(sql:string,params:WireParameters,fieldsOnly:boolean,stream?:WireStream)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
 interface WireSession {
   query:Query;
   cancel:(source?:'workbench')=>Promise<void>;
@@ -31,7 +32,7 @@ function transactionControl(source:string){
   if(remaining && remaining!=='READ ONLY')return;
   return 'BEGIN'+(isolation?' '+isolation[0]:'')+' READ ONLY';
 }
-const unsupported=()=>new Error('临时连接支持已授权表上的单条 SELECT 和文本格式参数。');
+const unsupported=()=>new Error('临时连接不支持此 PostgreSQL 协议操作。');
 const cstring=(value:string)=>Buffer.from(value+'\0');
 function int32(value:number){const b=Buffer.alloc(4);b.writeUInt32BE(value>>>0);return b;}
 function int16(value:number){const b=Buffer.alloc(2);b.writeUInt16BE(value&0xffff);return b;}
@@ -60,12 +61,21 @@ class Payload {
     if(end<0)throw unsupported();
     const value=this.data.toString('utf8',this.offset,end);this.offset=end+1;return value;
   }
-  parameter(){
+  parameter(binary:boolean){
     const size=this.long();if(size===-1)return null;
     if(size<0||this.offset+size>this.data.length)throw unsupported();
-    const value=this.data.toString('utf8',this.offset,this.offset+size);this.offset+=size;return value;
+    const bytes=this.data.subarray(this.offset,this.offset+size);this.offset+=size;
+    return binary?Buffer.from(bytes):bytes.toString('utf8');
   }
-  textFormats(){const count=this.short();for(let i=0;i<count;i++)if(this.short()!==0)throw unsupported();}
+  bindings(types:(string|undefined)[]){
+    const formats=Array.from({length:this.short()},()=>this.short());
+    const count=this.short();
+    if((formats.length>1 && formats.length!==count) || types.length>count || formats.some(f=>f>1))throw unsupported();
+    const values=Array.from({length:count},(_,i)=>this.parameter((formats.length===1?formats[0]:formats[i])===1));
+    const results=this.short();
+    for(let i=0;i<results;i++)if(this.short()!==0)throw new Error('临时连接目前仅支持文本格式的结果列。');
+    return new WireParameters(types,values);
+  }
 }
 
 function messages(session:WireSession,client:AccessClientSession,socket:Socket){
@@ -73,8 +83,8 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
     client.sql=sql;
     try{return await operation();}finally{delete client.sql;}
   }
-  const statements=new Map<string,string>();
-  const portals=new Map<string,{sql:string;params:(string|null)[];completed?:Buffer}>();
+  const statements=new Map<string,{sql:string;types:(string|undefined)[]}>();
+  const portals=new Map<string,{sql:string;params:WireParameters;completed?:Buffer}>();
   let activePortal:{key:string;stream:WireStream}|undefined;
   async function closePortal(){
     const portal=activePortal;
@@ -82,7 +92,7 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
   }
   let transaction:'I'|'T'|'E'='I';
   const ready=()=>packet('Z',Buffer.from(transaction));
-  async function execute(sql:string,params:(string|null)[],simple:boolean,key='',limit=0){
+  async function execute(sql:string,params:WireParameters,simple:boolean,key='',limit=0){
     const control=transactionControl(sql);
     if(control && params.length)throw unsupported();
     if(control==='ROLLBACK'||control==='COMMIT'){
@@ -93,7 +103,7 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
       }
       return packet('C',cstring(command));
     }
-    if(transaction==='E')session.rejectAborted(sql,params,false);
+    if(transaction==='E')session.rejectAborted(sql,params.auditValues(),false);
     if(control){
       if(transaction==='I'){await session.control(control,sql);transaction='T';}
       return packet('C',cstring('BEGIN'));
@@ -128,26 +138,24 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
         case 'Q':{
           const sql=body.text();
           await closePortal();
-          return Buffer.concat([await execute(sql,[],true),ready()]);
+          return Buffer.concat([await execute(sql,new WireParameters([],[]),true),ready()]);
         }
         case 'P':{
           const name=body.text(),sql=body.text();
-          if(body.short()!==0)throw unsupported();
-          statements.set(name,sql);return packet('1');
+          const types=Array.from({length:body.short()},()=>parameterType(body.long()));
+          statements.set(name,{sql,types});return packet('1');
         }
         case 'B':{
-          const portal=body.text(),sql=statements.get(body.text());
+          const portal=body.text(),statement=statements.get(body.text());
           if(activePortal?.key===portal)await closePortal();
-          if(sql===undefined)throw new Error('预备语句不存在。');
-          body.textFormats();
-          const params=Array.from({length:body.short()},()=>body.parameter());
-          body.textFormats();portals.set(portal,{sql,params});return packet('2');
+          if(!statement)throw new Error('预备语句不存在。');
+          portals.set(portal,{sql:statement.sql,params:body.bindings(statement.types)});return packet('2');
         }
         case 'D':{
           if(body.byte()!==80)throw unsupported(); // Describe a bound portal.
           const portal=portals.get(body.text());if(!portal)throw unsupported();
           if(transactionControl(portal.sql))return packet('n');
-          if(transaction==='E')session.rejectAborted(portal.sql,portal.params,true);
+          if(transaction==='E')session.rejectAborted(portal.sql,portal.params.auditValues(),true);
           if(activePortal)throw new Error('请先关闭当前客户端游标。');
           return description((await running(portal.sql,()=>session.query(portal.sql,portal.params,true))).fields);
         }
@@ -174,7 +182,7 @@ function messages(session:WireSession,client:AccessClientSession,socket:Socket){
         transaction='E';
       }
       failed=code!=='Q';
-      const sqlstate=e instanceof Error && 'code' in e && (e.code==='25P02'||e.code==='57014')?e.code:'42000';
+      const sqlstate=e instanceof Error && 'code' in e && (e.code==='25P02'||e.code==='57014'||e.code==='42501')?e.code:'42000';
       const error=BackendError.create({severity:'ERROR',code:sqlstate,message:e instanceof Error?e.message:'查询失败。'}).flush();
       return failed?error:Buffer.concat([error,ready()]);
     }

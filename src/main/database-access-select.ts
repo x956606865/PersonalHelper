@@ -11,12 +11,16 @@ function unsupported():never{throw new Error('仅支持已授权表上的单条 
 function orderBy(items:OrderByStatement[],render:(value:Expr)=>string){
   return 'ORDER BY '+items.map(o=>render(o.by)+(o.order?' '+o.order:'')+(o.nulls?' NULLS '+o.nulls:'')).join(', ');
 }
-function expr(e:Expr,source:string,select:(q:WithStatementBinding)=>string):string{
-  const render=(value:Expr)=>expr(value,source,select);
+function expr(e:Expr,source:string,select:(q:WithStatementBinding)=>string,types:readonly (string|undefined)[]):string{
+  const render=(value:Expr)=>expr(value,source,select,types);
   switch(e.type){
     case 'select':case 'with':case 'union':case 'union all':return '('+select(e)+')';
     case 'ref':return [e.table?.schema,e.table?.name].filter((part):part is string=>part!==undefined).map(part=>ident(part)+'.').join('')+(e.name==='*'?'*':ident(e.name));
-    case 'parameter':return /^\$[1-9][0-9]*$/.test(e.name)?e.name:unsupported();
+    case 'parameter':{
+      if(!/^\$[1-9][0-9]*$/.test(e.name))return unsupported();
+      const type=types[Number(e.name.slice(1))-1];
+      return type?'('+e.name+'::pg_catalog.'+ident(type)+')':e.name;
+    }
     case 'string':return escapeLiteral(e.value);
     case 'integer':case 'numeric':{
       const span=e._location;
@@ -55,7 +59,7 @@ function expr(e:Expr,source:string,select:(q:WithStatementBinding)=>string):stri
   }
 }
 
-export function compileAccessSelect(source:string,approved:AccessTable[],catalog?:(table:string)=>string|undefined){
+export function compileAccessSelect(source:string,approved:AccessTable[],catalog?:(table:string)=>string|undefined,types:readonly (string|undefined)[]=[]){
   let statements;
   try{statements=parse(source,{locationTracking:true});}
   catch(e){throw new Error('SQL 语法无法解析。'+(e instanceof Error?e.message.split('\n')[0]?.slice(0,180):''));}
@@ -73,7 +77,7 @@ export function compileAccessSelect(source:string,approved:AccessTable[],catalog
     }
     if(q.type==='union'||q.type==='union all')return '('+select(q.left,ctes)+') '+q.type.toUpperCase()+' ('+select(q.right,ctes)+')';
     if(q.type!=='select'||q.for||q.skip||!q.columns?.length)unsupported();
-    const render=(e:Expr)=>expr(e,source,sub=>select(sub,ctes));
+    const render=(e:Expr)=>expr(e,source,sub=>select(sub,ctes),types);
     const from=q.from?.map((item,i)=>{
       let relation:string;
       if(item.type==='statement'){

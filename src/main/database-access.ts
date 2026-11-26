@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import Cursor from 'pg-cursor';
+import type {WireParameters} from './database-access-parameters';
 import type {WireStream} from './database-access-stream';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
@@ -483,7 +484,7 @@ export class DatabaseAccess {
           currentRead=read;
           client.executionId=randomUUID();
           try{
-            const result=await this.execute(ep,lease,sql,params,100,[],'query',{session:identity(),transaction,fieldsOnly,script,read,onFields:value=>{fields=value;}});
+            const result=await this.execute(ep,lease,sql,params.auditValues(),100,[],'query',{bindings:params,session:identity(),transaction,fieldsOnly,script,read,onFields:value=>{fields=value;}});
             return {fields,rows:result.rows};
           }finally{
             delete client.executionId;
@@ -543,7 +544,7 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{session:AccessSessionIdentity;transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{bindings:WireParameters;session:AccessSessionIdentity;transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
@@ -570,7 +571,7 @@ export class DatabaseAccess {
         const native=wire && /pg_catalog\./i.test(sql)?psqlCatalogQuery(sql,metadata()):undefined;
         if(native)statement=native;
         else{
-          const compiled=compileAccessSelect(sql,lease.grant.approved,name=>metadata().info(name));
+          const compiled=compileAccessSelect(sql,lease.grant.approved,name=>metadata().info(name),wire?.bindings.types);
           statement=compiled.sql;tables=compiled.tables;
         }
         if(wire?.fieldsOnly)statement='SELECT * FROM ('+statement+') AS description LIMIT 0';
@@ -594,6 +595,8 @@ export class DatabaseAccess {
         const identity=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified]);
         if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
       }
+      authorize();
+      if(wire)values=await wire.bindings.textValues(client);
       authorize();submitted=true;
       if(stream && wire){
         const cursor=client.query(new Cursor<(string|null)[]>(statement,values,{rowMode:'array',types:{getTypeParser:()=>(value:string)=>value}}));
@@ -645,6 +648,7 @@ export class DatabaseAccess {
       else this.store.finish(archive,summary(outcome,error));
       this.changed();
       if(cancelled)throw Object.assign(new Error(error),{code:'57014'});
+      if(e instanceof Error && 'code' in e && e.code==='42501')throw Object.assign(new Error(error),{code:'42501'});
       throw new Error(error);
     }finally{
       if(backend!==undefined)wire?.script?.backends.delete(backend);
