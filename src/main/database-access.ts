@@ -42,7 +42,16 @@ const describeColumns=`WITH rel AS (SELECT $1::oid AS oid), fk AS (${foreignKeyC
     (SELECT json_agg(json_build_object('key',conname,'schema',nspname,'table',relname,'column',target,'position',pos)
       ORDER BY conname,pos) FROM fk WHERE source=a.attname AND confrelid=ANY($2::oid[])) AS foreign_keys
   FROM pg_attribute a WHERE a.attrelid=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`;
+async function readAccessCatalog(target:AccessTarget){
+  return target.client.query<{schema:string;name:string;oid:string;columnNames:string[]}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,
+        ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped ORDER BY attnum) AS "columnNames"
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT') ORDER BY 1,2`);
+}
 export class DatabaseAccess {
+  private manual=new Map<string,Endpoint>();
+  private live(ep:Endpoint){return ep===this.current || this.manual.get(ep.session)===ep;}
   private current?:Endpoint;
   private store:AccessStore;
   private stopping?:Promise<void>;
@@ -62,9 +71,20 @@ export class DatabaseAccess {
       .map(({run,review})=>({...target,id:run.id,revision:review!.revision,title:'数据库脚本待审批'}));
     return [...grants,...extensions,...updates,...scripts];
   }
-  release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
-  shutdown(){return this.stop();}
-  disconnected(session:string){if(this.current?.session===session)void this.stop();}
+  private async closeManual(ep:Endpoint){
+    const lease=ep.leases.get(ep.session);
+    if(lease)await this.end(ep,lease,'revoked');
+    else{this.manual.delete(ep.session);ep.target?.close();}
+  }
+  async release(owner:number){
+    await Promise.all([this.current?.owner===owner?this.stop():this.stopping,
+      ...[...this.manual.values()].filter(ep=>ep.owner===owner).map(ep=>this.closeManual(ep))]);
+  }
+  async shutdown(){await Promise.all([this.stop(),...[...this.manual.values()].map(ep=>this.closeManual(ep))]);}
+  disconnected(session:string){
+    if(this.current?.session===session)void this.stop();
+    const manual=this.manual.get(session);if(manual)void this.closeManual(manual);
+  }
   private stop(){
     const ep=this.current;if(!ep)return this.stopping;
     this.current=undefined;ep.listener?.close();
@@ -98,6 +118,7 @@ export class DatabaseAccess {
       if(lease.wire)await lease.wire.then(server=>server.close(),()=>{});
       await lease.provision?.catch(()=>{});
       if(ep.target && lease.grant.role)await this.clean(ep.target,lease.grant);
+      if(this.manual.delete(ep.session))ep.target?.close();
     })();
     return lease.ending;
   }
@@ -111,15 +132,11 @@ export class DatabaseAccess {
       const target=await this.open(owner,profile,ep.session);
       ep.target=target;check();
       for(const grant of this.store.list()){
-        if(grant.roleState==='cleanupPending' && grant.profileId===profile && grant.roleTarget===target.identity)
+        if(['revoked','expired','denied'].includes(grant.status) && grant.roleState==='cleanupPending' && grant.profileId===profile && grant.roleTarget===target.identity)
           await this.clean(target,grant);
       }
       check();
-      const tables=await target.client.query<{schema:string;name:string;oid:string;columnNames:string[]}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,
-        ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped ORDER BY attnum) AS "columnNames"
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-        AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT') ORDER BY 1,2`);
+      const tables=await readAccessCatalog(target);
       check();
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
@@ -208,6 +225,52 @@ export class DatabaseAccess {
       });
       check();this.changed();
     }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
+  }
+  private async approveReadScope(ep:Endpoint,lease:Lease,approved:ApprovedTable[],minutes:number){
+    this.validateApproval(ep,lease.grant.requested,approved);
+    const decided=Date.now(),expires=decided+minutes*60000;
+    if(!ep?.target || lease.provision)throw new Error('此申请正在处理。');
+    const grant=lease.grant,target=ep.target;
+    const tables=approved.map(t=>({...t,oid:ep.tables.get(tableKey(t))!.oid}));
+    grant.role=roleName(grant.id);grant.roleTarget=target.identity;grant.roleState='cleanupPending';
+    this.store.save(grant);
+    lease.provision=grantAccessTables(target.config,grant.id,tables);
+    try{await lease.provision;}
+    catch(e){
+      if(grant.status==='pending')await this.clean(target,grant);
+      throw new Error('无法签发只读角色。连接账号需要 CREATEROLE、Schema USAGE 和所选表 SELECT 的转授权能力。'
+        +(e instanceof Error?e.message:String(e)));
+    }finally{lease.provision=undefined;}
+    if(!this.live(ep) || grant.status!=='pending')throw new Error('申请已结束。');
+    delete grant.roleError;Object.assign(grant,{approved,status:'active',decided,expires,roleState:'ready'});
+    this.store.save(grant);clearTimeout(lease.timer);lease.timer=setTimeout(()=>void this.end(ep,lease,'expired'),Math.max(0,expires-Date.now()));this.changed();
+  }
+  private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'}>){
+    const id=randomUUID();
+    const ep:Endpoint={owner,session:id,tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};
+    this.manual.set(id,ep);
+    try{
+      const target=ep.target=await this.open(owner,op.profile,id);
+      if(target.identity!==op.identity)throw new Error('连接配置已变更，请重新选择范围。');
+      const catalog=await readAccessCatalog(target);
+      if(!this.live(ep))throw new Error('连接已关闭。');
+      for(const t of catalog.rows)ep.tables.set(tableKey(t),t);
+      const requested:RequestedTable[]=op.tables.map(({oid,...table})=>{
+        const relation=ep.tables.get(tableKey(table));
+        if(!relation || relation.oid!==oid || table.columns?.some(c=>!relation.columnNames.includes(c)))
+          throw new Error('所选表或字段已变更，请重新选择范围。');
+        return {...table,mode:'read'};
+      });
+      const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved:[],connection:target.connection,
+        profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
+      const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+      ep.leases.set(id,lease);
+      await this.approveReadScope(ep,lease,requested,op.minutes);
+      await this.connectionUri(ep,lease);
+    }catch(e){
+      await this.closeManual(ep);
+      throw e;
+    }
   }
   private validateApproval(ep:Endpoint|undefined,requested:RequestedTable[],approved:ApprovedTable[]){
     const allowed=new Map(requested.map(t=>[tableKey(t),t]));
@@ -346,7 +409,7 @@ export class DatabaseAccess {
     return this.execute(ep,lease,sql,values,limit,[table]);
   }
   private requireActive(ep:Endpoint,lease:Lease){
-    if(ep!==this.current||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
+    if(!this.live(ep)||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
       throw new Error('需要有效的任务授权。');
   }
   private readClient(ep:Endpoint,lease:Lease){
@@ -364,7 +427,7 @@ export class DatabaseAccess {
     await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
   }
   private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
-    const active=()=>!script?.controller.signal.aborted && ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
+    const active=()=>!script?.controller.signal.aborted && this.live(ep) && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
     return listenReadonlyPostgres(lease.grant.database,active,()=>{
       let transaction:Client|undefined;
       let currentRead:WireRead|undefined;
@@ -481,7 +544,7 @@ export class DatabaseAccess {
     const authorize=()=>{
       if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))void this.end(ep,lease,'expired');
       if(wire?.script?.controller.signal.aborted)throw new Error('脚本运行已中断。');
-      if(ep!==this.current || lease.grant.status!=='active' || tables.some(table=>!lease.grant.approved.some(t=>tableKey(t)===tableKey(table))))
+      if(!this.live(ep) || lease.grant.status!=='active' || tables.some(table=>!lease.grant.approved.some(t=>tableKey(t)===tableKey(table))))
         throw new Error('没有此表的有效只读授权。');
       if(wire?.read.cancelled)throw new Error('客户端已取消查询。');
     };
@@ -539,9 +602,17 @@ export class DatabaseAccess {
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id)};
+    if(op.action==='readonlyCatalog'){
+      const target=await this.open(owner,op.profile,randomUUID());
+      try{return {kind:'readonlyCatalog',identity:target.identity,connection:target.connection,database:target.database,
+        destination:target.destination,tables:(await readAccessCatalog(target)).rows};}finally{target.close();}
+    }
+    if(op.action==='issueReadonly')await this.issueReadonly(owner,op);
     if(op.action==='start')await this.start(owner,op.profile);
     if(op.action==='stop')await this.stop();
-    const ep=this.current;
+    const manual=('id' in op && typeof op.id==='string')?this.manual.get(op.id):undefined;
+    if(manual && manual.owner!==owner)throw new Error('请在签发连接的窗口中操作。');
+    const ep=manual??this.current;
     let updateNotice:{message:string;failed:boolean}|undefined;
     if(op.action==='writePolicy'){
       if(!ep?.target || op.target!==this.policyTarget(ep) || !ep.tables.has(tableKey(op.table)))throw new Error('当前数据库或目标表已改变。');
@@ -583,33 +654,25 @@ export class DatabaseAccess {
     }
     if(op.action==='cleanup'){
       const grant=this.store.list().find(g=>g.id===op.id);
-      if(!ep?.target || !grant || grant.roleState!=='cleanupPending' || !['expired','revoked','denied'].includes(grant.status)
-        || grant.roleTarget!==ep.target.identity || grant.profileId!==ep.target.profileId)throw new Error('请在原数据库连接启用 MCP 后重试。');
-      await this.clean(ep.target,grant);
+      if(!grant || grant.roleState!=='cleanupPending' || !['expired','revoked','denied'].includes(grant.status))
+        throw new Error('没有需要清理的角色。');
+      const target=grant.source==='manual'?await this.open(owner,grant.profileId,randomUUID()):ep?.target;
+      try{
+        if(!target || grant.roleTarget!==target.identity || grant.profileId!==target.profileId)throw new Error('请使用原数据库连接重试。');
+        await this.clean(target,grant);
+      }finally{if(grant.source==='manual')target?.close();}
     }
     if(op.action==='approve' || op.action==='deny' || op.action==='revoke'){
       const lease=ep?.leases.get(op.id);
       if(!lease || lease.grant.status!==(op.action==='revoke'?'active':'pending'))throw new Error('此申请已失效或已处理。');
       if(op.action==='approve'){
-        this.validateApproval(ep,lease.grant.requested,op.tables);
-        const decided=Date.now(),expires=decided+op.minutes*60000;
-        if(!ep?.target || lease.provision)throw new Error('此申请正在处理。');
-        const grant=lease.grant,target=ep.target;
-        const tables=op.tables.map(t=>({...t,oid:ep.tables.get(tableKey(t))!.oid}));
-        grant.role=roleName(grant.id);grant.roleTarget=target.identity;grant.roleState='cleanupPending';
-        this.store.save(grant);
-        lease.provision=grantAccessTables(target.config,grant.id,tables);
-        try{await lease.provision;}
-        catch(e){
-          if(grant.status==='pending')await this.clean(target,grant);
-          throw new Error('无法签发只读角色。连接账号需要 CREATEROLE、Schema USAGE 和所选表 SELECT 的转授权能力。'
-            +(e instanceof Error?e.message:String(e)));
-        }finally{lease.provision=undefined;}
-        if(this.current!==ep || grant.status!=='pending')throw new Error('申请已结束。');
-        delete grant.roleError;Object.assign(grant,{approved:op.tables,status:'active',decided,expires,roleState:'ready'});
-        this.store.save(grant);clearTimeout(lease.timer);lease.timer=setTimeout(()=>void this.end(ep,lease,'expired'),Math.max(0,expires-Date.now()));this.changed();
+        await this.approveReadScope(ep!,lease,op.tables,op.minutes);
       }else await this.end(ep!,lease,op.action==='deny'?'denied':'revoked');
     }
+    return this.state(updateNotice);
+  }
+  private state(updateNotice?:{message:string;failed:boolean}):AccessReply{
+    const ep=this.current;
     const target=ep?.target?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
     // Only pending whole-table requests need a column picker in the renderer.
     const pickers=new Set<string>();

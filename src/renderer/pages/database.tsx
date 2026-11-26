@@ -1,3 +1,4 @@
+import {DatabaseAccessDialog} from './database-access';
 import {useEffect,useState,useRef} from 'react';
 import {databaseProfile,dbPageSize,type DatabaseProfile,type DbReply,type SchemaSnapshot,type TableDefinition,type TableFilter,type TableSort} from '../../contracts/database';
 import {parseDatabaseUrl} from '../../contracts/database-url';
@@ -257,6 +258,7 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
 export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
   const lastSqlConnection='reipanel.database.lastSqlConnection';
   const [view,setView]=useState<DatabaseView>('tables');
+  const [manual,setManual]=useState<DatabaseProfile>();
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
   const [error,setError]=useState(''),[loaded,setLoaded]=useState(false);
   useEffect(()=>{let live=true;db!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){
@@ -273,12 +275,13 @@ export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
     else localStorage.removeItem(lastSqlConnection);
   },[loaded,profile,view]);
   return <main className="page db-page"><div className="page-inner"><header className="page-head"><h1 className="page-title">数据库</h1>
-    <div className="db-access-actions"><button className="btn btn-secondary" onClick={()=>openAccess(selected)}>AI 访问</button>
+    <div className="db-access-actions">{profile&&<button className="btn btn-secondary" onClick={()=>setManual(profile)}>临时只读连接</button>}<button className="btn btn-secondary" onClick={()=>openAccess(selected)}>AI 访问</button>
     <button className="btn btn-primary" onClick={()=>setEditing(newProfile())}><Icon name="plus" size={16}/>新建连接</button></div></header>
     {error && <Notice tone="error">{error}</Notice>}
     {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
       onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}</button>)}</nav>}
     {profile ? <ConnectionBrowser key={JSON.stringify(profile)} profile={profile} profiles={profiles} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
+    {manual && <DatabaseAccessDialog initial={manual.id} manualProfile={manual} close={()=>setManual(undefined)}/>}
     {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} close={()=>setEditing(undefined)}
       saved={rows=>{setProfiles(rows);setSelected(editing.id);setEditing(undefined);}}/>}
   </div></main>;

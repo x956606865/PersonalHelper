@@ -266,3 +266,10 @@
 .db-run-outcome {margin-left:auto;white-space:nowrap;font-size:12px}
 .db-run-context {display:grid;gap:4px;margin-top:12px}
 .db-run-history .db-access-card,.db-run-descriptions {margin-top:10px}
+
+.db-manual-header {display:flex;align-items:center;justify-content:space-between;gap:16px}
+.db-manual-form {display:grid;gap:18px;padding:2px}
+.db-manual-form > label {display:grid;gap:6px}
+.db-manual-form .db-task-scope {max-height:32vh;overflow:auto}
+.db-manual-form .db-access-actions {justify-content:flex-end}
+.db-manual-form .db-access-actions select {margin-right:auto}

@@ -10,9 +10,9 @@ const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',o
 const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
 type ColumnCatalog=Map<string,string[]>;
-function ScopeApproval({requested,writable,catalog,busy,extension,existing=[],approve,deny}:{requested:RequestedTable[];writable:Set<string>;catalog:ColumnCatalog;busy:boolean;extension?:boolean;existing?:ApprovedTable[];
+function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,valid=true,existing=[],approve,deny}:{requested:RequestedTable[];writable:Set<string>;catalog:ColumnCatalog;busy:boolean;extension?:boolean;issuing?:boolean;valid?:boolean;existing?:ApprovedTable[];
   approve:(tables:ApprovedTable[],minutes:15|60)=>void;deny:()=>void}){
-  const [selected,setSelected]=useState(()=>requested.map(tableKey));
+  const [selected,setSelected]=useState<string[]>(()=>issuing?[]:requested.map(tableKey));
   const [readOnly,setReadOnly]=useState<string[]>([]);
   const [choices,setChoices]=useState<Record<string,string[]|undefined>>(()=>Object.fromEntries(requested.map(t=>[tableKey(t),t.columns])));
   const current=new Map(existing.map(t=>[tableKey(t),t]));
@@ -28,7 +28,7 @@ function ScopeApproval({requested,writable,catalog,busy,extension,existing=[],ap
   }
   const [minutes,setMinutes]=useState<15|60>(15);
   return <>
-      <fieldset className="db-task-scope"><legend>{extension?'本次追加范围':'本次任务权限'}</legend>{requested.map(t=>{
+      <fieldset className="db-task-scope"><legend>{issuing?'可读取的表和字段':extension?'本次追加范围':'本次任务权限'}</legend>{requested.map(t=>{
         const key=tableKey(t),name=t.schema+'.'+t.name,old=current.get(key);
         const upgrade=!!old && t.mode==='propose_update' && !old.columns,blocked=upgrade&&!writable.has(key);
         const columns=choices[key],available=t.columns??catalog.get(key)??[];
@@ -38,7 +38,7 @@ function ScopeApproval({requested,writable,catalog,busy,extension,existing=[],ap
           <code>{name}</code></label>
           {upgrade?<small>{blocked?'表禁止写入':'仅读取 → 可提议更新（逐条审批）'}</small>:!columns&&t.mode==='propose_update'&&writable.has(key)?<select className="input" aria-label={name+' 的任务权限'} disabled={!selected.includes(key)} value={readOnly.includes(key)?'read':'propose_update'}
             onChange={e=>setReadOnly(e.target.value==='read'?[...readOnly,key]:readOnly.filter(k=>k!==key))}>
-            <option value="read">仅读取</option><option value="propose_update">读取、提议更新</option></select>:<small>{t.mode==='propose_update'&&!writable.has(key)?'仅读取 · 表禁止写入':'仅读取'}</small>}
+            <option value="read">仅读取</option><option value="propose_update">读取、提议更新</option></select>:!issuing&&<small>{t.mode==='propose_update'&&!writable.has(key)?'仅读取 · 表禁止写入':'仅读取'}</small>}
           {!upgrade&&selected.includes(key)&&<div className="db-column-scope">
             {t.columns?<span>申请字段</span>:<label>读取范围<select className="input" aria-label={name+' 的读取范围'} value={columns?'columns':'whole'}
               onChange={e=>setColumns(e.target.value==='whole'?undefined:[])}><option value="whole">整张表</option><option value="columns">指定字段</option></select></label>}
@@ -50,8 +50,8 @@ function ScopeApproval({requested,writable,catalog,busy,extension,existing=[],ap
       })}</fieldset>
       <div className="db-access-actions">{!extension&&<select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>}
-        <button className="btn btn-secondary btn-sm" disabled={busy} onClick={deny}>{extension?'拒绝追加':'拒绝'}</button>
-        <button className="btn btn-primary btn-sm" disabled={busy||emptySelection||!approved.length} onClick={()=>approve(approved,minutes)}>{extension?'批准追加权限':'批准任务权限'}</button></div>
+        <button className="btn btn-secondary btn-sm" disabled={busy} onClick={deny}>{issuing?'取消':extension?'拒绝追加':'拒绝'}</button>
+        <button className="btn btn-primary btn-sm" disabled={busy||!valid||emptySelection||!approved.length||approved.length>32} onClick={()=>approve(approved,minutes)}>{issuing?'签发只读连接':extension?'批准追加权限':'批准任务权限'}</button></div>
   </>;
 }
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
@@ -70,7 +70,7 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
       <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）':'')).join('、')}</small>
       {grant.role && <small>PostgreSQL 角色 · {roleState} <code>{grant.role}</code></small>}
       {grant.roleError && <small>{grant.roleError}</small>}
-      {grant.roleState==='cleanupPending' && grant.roleError && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>重试角色清理</button>}
+      {grant.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(grant.status) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>重试角色清理</button>}
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
         {grant.status==='active'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}
@@ -123,12 +123,15 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;bu
       {run.stderr&&<section><small>标准错误</small><pre>{run.stderr}</pre></section>}</details>}
   </article>;
 }
-export function DatabaseAccessDialog({initial,target,close}:{initial:string;target?:{id:string};close:()=>void}){
+export function DatabaseAccessDialog({initial,target,manualProfile,close}:{initial:string;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
+  const [draft,setDraft]=useState<Extract<AccessReply,{kind:'readonlyCatalog'}>>();
+  const [purpose,setPurpose]=useState('');
+  const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
   const [policyKey,setPolicyKey]=useState('');
   const catalog:ColumnCatalog=new Map(state?.policies.map(p=>[tableKey(p.table),p.columns??[]]));
   const writable=new Set(state?.policies.filter(p=>p.confirm).map(p=>tableKey(p.table)));
@@ -153,6 +156,8 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
     try{
       const r=await call(op);
       if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');}
+      if(r.kind==='readonlyCatalog'){setPurpose('');setDraft(r);}
+      if(r.kind==='accessState'&&op.action==='issueReadonly'){setDraft(undefined);setNotice('已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
@@ -176,7 +181,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>;
   }
-  return <Dialog wide title={history?'查询记录':'AI 数据库访问'} closeLabel="关闭" onClose={close}>
+  return <Dialog wide title={history?'查询记录':draft?'创建临时只读连接':manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
     {history&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
         <strong>{history.grant.purpose}</strong><small>{history.grant.connection} · {history.grant.database} · {label[history.grant.status]} · {date(history.grant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
@@ -205,7 +210,22 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
         })}
         {history.scripts.length>0&&otherEntries.length>0&&<h3>其他查询记录</h3>}
         {!history.entries.length&&!history.scripts.length&&<p>此授权尚无查询记录。</p>}
-        {otherEntries.map(renderEntry)}</>:<>
+        {otherEntries.map(renderEntry)}</>:manualProfile?<>
+        {draft?<div className="db-manual-form">
+          <div className="db-access-heading"><strong>{draft.connection} · {draft.database}</strong><small>{draft.destination}</small></div>
+          <label>用途<input className="input" autoFocus maxLength={500} placeholder="例如：核对 QA 订单状态" value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>
+          <ScopeApproval issuing requested={draft.tables.map(({schema,name})=>({schema,name}))} writable={writable}
+            catalog={new Map(draft.tables.map(t=>[tableKey(t),t.columnNames]))} busy={busy} valid={!!purpose.trim()}
+            deny={()=>setDraft(undefined)} approve={(tables,minutes)=>void act({action:'issueReadonly',profile:manualProfile.id,
+              identity:draft.identity,purpose,minutes,tables:tables.map(({schema,name,columns})=>({schema,name,columns,
+                oid:draft.tables.find(t=>t.schema===schema&&t.name===name)!.oid}))})}/>
+        </div>:<>
+          <div className="db-manual-header"><strong>{manualProfile.name} · {manualProfile.database}</strong>
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void act({action:'readonlyCatalog',profile:manualProfile.id})}>创建临时连接</button></div>
+          {grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} catalog={catalog} writable={writable} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>)
+            :state&&<p>此连接尚未签发临时只读连接。</p>}
+        </>}
+      </>:<>
         {state?.grants.flatMap(g=>(g.extensions??[]).filter(e=>e.status==='pending'&&g.status==='active').map(e=>
           <article key={e.id} id={'db-approval-'+e.id} tabIndex={-1} className="db-access-card">
             <header><strong>{e.requested.every(t=>t.columns && g.approved.some(a=>tableKey(a)===tableKey(t)))?'追加字段权限':'追加表权限'}</strong><span className="db-access-status">待审批</span></header>
@@ -232,7 +252,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
             <select aria-label="写入策略" className="input" disabled={busy} value={policy.confirm?'confirm':'deny'}
               onChange={e=>void act({action:'writePolicy',target:state.target!,table:policy.table,confirm:e.target.value==='confirm'})}>
               <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
-        <h3>访问申请</h3>{state?.grants.length?state.grants.map(g=><GrantCard key={g.id} grant={g} catalog={catalog} writable={writable} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
+        <h3>访问申请</h3>{grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} catalog={catalog} writable={writable} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
       </>}
     </div>
   </Dialog>;
