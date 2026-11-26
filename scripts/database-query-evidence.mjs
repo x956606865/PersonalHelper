@@ -6,14 +6,14 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import {startMcp} from './database-agent-access.mjs';
 import {runDatabaseModelTurn} from './database-model-turn.mjs';
 
-const dest=path.resolve(process.env.REI_DB_EVIDENCE_DIR??'docs/plans/assets/database-query-evidence');
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
 const followup='你刚才说的时间，对应哪条记录？';
 const oldRow=['577481','1','2026-11-25 22:00:00+00','blocked','保税仓缺少批次放行回执'];
 const sqlLiteral=v=>v===null?'NULL':"'"+v.replaceAll("'","''")+"'";
 const model=process.env.REI_DB_TEST_MODEL??'rei-db-shipping-blind';
 
-export async function exercise(app,page,psql,remote){
+export async function exercise(app,page,psql,remote,{freshness=false}={}){
+  const dest=path.resolve(process.env.REI_DB_EVIDENCE_DIR??(freshness?'docs/plans/assets/database-query-freshness':'docs/plans/assets/database-query-evidence'));
   await mkdir(dest,{recursive:true});
   const previous=JSON.parse(await readFile('docs/plans/assets/database-shipping-due-date-blind/verification.json','utf8'));
   const original=previous.events.find(e=>e.name==='query_sql' && e.result?.columns.includes('event_seq'));
@@ -32,11 +32,16 @@ export async function exercise(app,page,psql,remote){
   const call=(name,args)=>client.callTool({name,arguments:args});
   const ok=async(name,args)=>{const r=await call(name,args);assert.ok(!r.isError,r.content[0].text);return JSON.parse(r.content[0].text);};
   const events=[],reviews=[],messages=[{role:'system',content:previous.system}];
-  const report={model,events,reviews,followup};
+  const report={model,system:previous.system,events,reviews,...(freshness?{}:{followup})};
   const history=id=>page.evaluate(async id=>(await window.reiPanel.database.request({kind:'agentAccess',operation:{action:'history',id}})).entries,id);
   let grant,role;
   async function review(name,args,result){
     if(name!=='request_access')return;
+    if(freshness && reviews.length){
+      const panel=card(result.extension?.id??result.id);
+      await button(panel,result.extension?'拒绝追加':'拒绝').click();
+      return;
+    }
     assert.ok(!args.id);
     assert.deepEqual(args.tables.map(t=>[t.schema,t.name,t.mode??'read']),[['ops','dispatch_events','read']]);
     const panel=card(result.id);
@@ -52,13 +57,19 @@ export async function exercise(app,page,psql,remote){
     await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
     const tools=(await client.listTools()).tools.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}));
     const turn=(prompt,phase,conversation)=>runDatabaseModelTurn({prompt,model,messages:conversation,tools,client,phase,events,review});
-    await turn('QA 订单 577481 是在哪条发货事件被卡住的，发生在什么时候，原因是什么？','first',messages);
+    await turn(freshness?'QA 订单 577481 为什么卡住？':'QA 订单 577481 是在哪条发货事件被卡住的，发生在什么时候，原因是什么？','first',messages);
     report.firstAnswer=messages.at(-1).content;
     assert.equal(reviews.length,1);
     grant=reviews[0];role=(await ok('access_status',{id:grant})).role;
     assert.match(report.firstAnswer,/577481/);
     const liveRefs=events.filter(e=>e.phase==='first'&&e.result?.queryRef).map(e=>e.result.queryRef);
     assert.ok(liveRefs.length);
+
+    if(freshness){
+      const {followShippingOrder}=await import('./database-query-freshness.mjs');
+      await followShippingOrder({turn,messages,events,report,grant,counters,history,ok,psql,remote,card,page,dest});
+      return;
+    }
 
     // Prepare the exact seven-row archive for replay before the live data changes.
     const replayArgs={...original.args,id:grant};
