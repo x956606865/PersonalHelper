@@ -184,12 +184,12 @@ check_revision
 mv -f "$tmp/new" "$file"
 printf saved`;
 
-async function textChannel(remote:SshConnection,cwd:string,name:string,extra:string[]=[],input?:string) {
+async function textChannel(remote:SshConnection|undefined,cwd:string,name:string,extra:string[]=[],input?:string) {
   const args=[directory(cwd),filename(name),String(textLimit),...extra];
-  const task=execute(remote.binary,remote.transferArgs(textFileScript,args),{env:remote.env,timeout:20000,maxBuffer:textLimit+4096,encoding:'buffer'});
+  const task=execute(remote?.binary ?? '/bin/sh',remote ? remote.transferArgs(textFileScript,args) : ['-c',textFileScript,'--',...args],{env:remote?.env,timeout:20000,maxBuffer:textLimit+4096,encoding:'buffer'});
   task.child.stdin?.on('error',()=>{}).end(input);
   try{return (await task).stdout;}
-  catch(reason){throw new Error((reason as {stderr?:Buffer}).stderr?.toString().trim().slice(-600) || 'SSH 连接中断，请重新核对远端文件。');}
+  catch(reason){throw new Error((reason as {stderr?:Buffer}).stderr?.toString().trim().slice(-600) || '读取或保存文件失败，请重新核对文件。');}
 }
 
 function validateText(text:string) {
@@ -198,7 +198,7 @@ function validateText(text:string) {
   if(/\r(?!\n)/.test(text) || (text.includes('\r\n') && /(?<!\r)\n/.test(text)))throw new Error('文件使用混合或旧式换行符，请下载后编辑。');
 }
 
-export async function readRemoteText(remote:SshConnection,cwd:string,name:string) {
+export async function readHostText(remote:SshConnection|undefined,cwd:string,name:string) {
   const bytes=await textChannel(remote,cwd,name);
   if(bytes.length>textLimit)throw new Error('编辑器支持最大 512 KiB 的文本文件。');
   let text:string;
@@ -208,7 +208,7 @@ export async function readRemoteText(remote:SshConnection,cwd:string,name:string
   return {text,revision:createHash('sha256').update(bytes).digest('hex')};
 }
 
-export async function saveRemoteText(remote:SshConnection,cwd:string,name:string,revision:string,text:string) {
+export async function saveHostText(remote:SshConnection|undefined,cwd:string,name:string,revision:string,text:string) {
   if(typeof text!=='string' || typeof revision!=='string' || !/^[0-9a-f]{64}$/.test(revision))throw new Error('无效的文件版本或草稿。');
   validateText(text);
   const digest=createHash('sha256').update(text).digest('hex');

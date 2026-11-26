@@ -1,0 +1,55 @@
+{
+  "project": "rei-graph-434ab853",
+  "diff": "@@ -7,6 +7,8 @@\n     pull_policy: never\n     command: [\"sleep\", \"600\"]\n   api:\n+    depends_on:\n+      - db\n     image: \"debian:bookworm-slim\"\n     pull_policy: never\n     command: [\"sleep\", \"600\"]\n",
+  "webPosition": {
+    "old": [
+      "30px",
+      "45px"
+    ],
+    "moved": [
+      "53.9522px",
+      "102.703px"
+    ]
+  },
+  "before": {
+    "api": {
+      "id": "3424bc2a9bef5eb063f14e5d2ce2371fb1609e9a3f2ee4bd561ec60102ec6f02",
+      "started": "2026-11-26T18:52:15.485775129Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "81ee7321ad4f9faa7f1dd586b1f9504e1946b25561fe3d6bc57de40867ec6ceb",
+      "started": "2026-11-26T18:52:15.593055754Z",
+      "restarts": 0,
+      "running": true
+    },
+    "web": {
+      "id": "5f5a64d7d70595db812a12c452ac7512eea598ac68e0021291ee3d9309e5eec8",
+      "started": "2026-11-26T18:52:15.53845342Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "beforeApply": {
+    "api": {
+      "id": "3424bc2a9bef5eb063f14e5d2ce2371fb1609e9a3f2ee4bd561ec60102ec6f02",
+      "started": "2026-11-26T18:52:15.485775129Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "81ee7321ad4f9faa7f1dd586b1f9504e1946b25561fe3d6bc57de40867ec6ceb",
+      "started": "2026-11-26T18:52:15.593055754Z",
+      "restarts": 0,
+      "running": true
+    },
+    "web": {
+      "id": "5f5a64d7d70595db812a12c452ac7512eea598ac68e0021291ee3d9309e5eec8",
+      "started": "2026-11-26T18:52:15.53845342Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "applied": true
+}

@@ -1,3 +1,4 @@
+import {ComposeEditor} from './terminal-compose-graph';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -17,6 +18,7 @@ function rows(output:string):Record<string,string>[] {
 export class PaneDocker {
   readonly token=randomUUID();
   private context?:string;
+  private editor?:ComposeEditor;
   private names = new Map<string,string>();
   private recentLogs:{id:string;revision:string;output:string}[]=[];
   private selectedLog?:{id:string;revision:string;label:string;line:number;lines:string[]};
@@ -35,11 +37,13 @@ export class PaneDocker {
     if (this.remote) return {file:'/usr/bin/ssh',args:this.remote.transferArgs(script,options,tty)};
     return merge ? {file:'/bin/sh',args:['-c',script,'docker',...options]} : {file:'docker',args:options};
   }
-  private async run(args:string[],options:{merge?:boolean;change?:boolean}={}) {
+  private async run(args:string[],options:{merge?:boolean;change?:boolean;input?:string}={}) {
     const cmd=this.launch(args,false,options.merge);
     try {
       const env=this.remote ? process.env : await localToolEnvironment();
-      return (await exec(cmd.file,cmd.args,{env,timeout:options.change ? 0 : 30000,maxBuffer:8*1024*1024})).stdout;
+      const task=exec(cmd.file,cmd.args,{env,timeout:options.change ? 0 : 30000,maxBuffer:8*1024*1024});
+      task.child.stdin?.on('error',()=>{}).end(options.input);
+      return (await task).stdout;
     } catch (e) {
       const err=e as NodeJS.ErrnoException & {stderr?:string;stdout?:string};
       if(err.code==='ENOENT' || /docker: (not found|command not found)/i.test(err.stderr??'')) throw new Error('当前主机没有安装 Docker CLI。');
@@ -66,6 +70,16 @@ export class PaneDocker {
   }
   async request(input:DockerRequest):Promise<DockerView|null> {
     const req=dockerRequestSchema.parse(input);
+    if(req.kind==='composeGraph' || req.kind==='composePreview' || req.kind==='composeSave' || req.kind==='composeApply') {
+      const base=this.compose();
+      this.editor ??= new ComposeEditor(this.directory!,this.remote,(args,input)=>this.run([...base,...args],{input,change:args[0]==='up'}));
+      switch(req.kind){
+        case 'composeGraph': return this.editor.graph();
+        case 'composePreview': return this.editor.preview(req.revision,req.links);
+        case 'composeSave': return this.editor.save(req.ticket);
+        case 'composeApply': await this.editor.apply(req.revision);return null;
+      }
+    }
     switch(req.kind) {
       case 'logs': {
         const output=await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true});

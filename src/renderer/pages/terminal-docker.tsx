@@ -4,6 +4,7 @@ import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 import type {ChatConversation} from '../chat/conversation';
+import {ComposeCanvas} from './terminal-compose-graph';
 import {TerminalLogChat,type LogSelection} from './terminal-log-chat';
 import './terminal-docker.css';
 
@@ -81,6 +82,13 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
   const [chatOpen,setChatOpen]=useState(false);
   const [target,setTarget]=useState<DockerTarget>();
   const [section,setSection]=useState<DockerSection>('containers');
+  const [graph,setGraph]=useState<Extract<DockerView,{kind:'composeGraph'}>>();
+  async function openGraph(){
+    if(!target || actionLock.current)return;
+    actionLock.current=true;setBusy(true);setError('');
+    try{const result=await client().dockerRequest(pane,target.token,{kind:'composeGraph'});if(result?.kind==='composeGraph')setGraph(result);}
+    catch(e){setError(message(e));}finally{actionLock.current=false;setBusy(false);}
+  }
   const [detail,setDetail]=useState<{id:string;name:string}>();
   const [view,setView]=useState<DockerView|null>(null);
   const [reload,setReload]=useState(0),[reconnect,setReconnect]=useState(0);
@@ -124,10 +132,10 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
     <div className="docker-workspace">
       <header className="docker-environment"><Icon name="server" size={16}/><strong>{host}</strong>
         {target && <><code>{target.context}</code><span title={target.engine}>Docker {target.version}</span></>}
-        {!detail && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
+        {!detail && !graph && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
+      {graph && target ? <ComposeCanvas initial={graph} scope={JSON.stringify([host,target.context,target.directory])} request={r=>client().dockerRequest(pane,target.token,r)} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/> : detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
         resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>
         : <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
           disabled={busy} onClick={()=>navigate(s)}>{sections[s]}</button>)}</nav>}
@@ -137,7 +145,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
       {confirm && <div className="docker-confirm" role="group" aria-label="确认 Docker 操作">
         <strong>{confirm.label} {confirm.subject}？</strong><div>{small('取消',()=>setConfirm(undefined))}
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void apply()}>{busy?'执行中…':'确认'+confirm.label}</button></div></div>}
-      {!detail && <div className="docker-content" aria-busy={loading}>
+      {!detail && !graph && <div className="docker-content" aria-busy={loading}>
         {loading && !view && <p className="muted">正在读取…</p>}
         {section==='containers' && view?.kind==='containers' && <>
           {view.containers.filter(c=>match(c.name+' '+c.image)).map(c=><article className="docker-row" key={c.id} aria-label={c.name}>
@@ -167,6 +175,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
           <div className="docker-path"><Icon name="folder" size={14}/><code>{target.directory||'工作目录未知'}</code></div>
           {view?.kind==='composeMissing' && <p className="muted" role="status">未找到 Compose 配置。请在终端进入含有 <code>compose.yaml</code> 或 <code>docker-compose.yml</code> 的项目目录，再打开容器工作区。</p>}
           {view?.kind==='compose' && <><div className="docker-detail-head"><strong>{view.project || '当前项目'}</strong>
+            {small('可视化编排',()=>void openGraph())}
             {small('启动全部',()=>ask('启动',target.directory!,{kind:'compose',action:'up'}))}
             {small('停止全部',()=>ask('停止',target.directory!,{kind:'compose',action:'stop'}))}</div>
             {view.services.map(s=><article className="docker-line" key={s.name} aria-label={s.name}><div><strong>{s.name}</strong><small>{s.status}</small></div>
