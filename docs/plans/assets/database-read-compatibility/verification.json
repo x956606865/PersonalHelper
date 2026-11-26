@@ -1,0 +1,80 @@
+{
+  "names": [
+    "ops.orders",
+    "ops.shipping_events"
+  ],
+  "descriptions": "Table \"ops.orders\"\nColumn|Type|Collation|Nullable|Default\norder_no|integer||not null|\nReferenced by:\n    TABLE \"ops.shipping_events\" CONSTRAINT \"shipping_events_order_no_fkey\" FOREIGN KEY (order_no) REFERENCES ops.orders(order_no)\nTable \"ops.shipping_events\"\nColumn|Type|Collation|Nullable|Default\norder_no|integer|||\nseq|integer|||\nstatus|text|||\nForeign-key constraints:\n    \"shipping_events_order_no_fkey\" FOREIGN KEY (order_no) REFERENCES ops.orders(order_no)",
+  "allowed": [
+    {
+      "table_name": "orders",
+      "column_name": "order_no",
+      "data_type": "integer"
+    },
+    {
+      "table_name": "shipping_events",
+      "column_name": "order_no",
+      "data_type": "integer"
+    },
+    {
+      "table_name": "shipping_events",
+      "column_name": "seq",
+      "data_type": "integer"
+    },
+    {
+      "table_name": "shipping_events",
+      "column_name": "status",
+      "data_type": "text"
+    }
+  ],
+  "sql": "WITH ranked AS (\n  SELECT order_no, status, row_number() OVER (PARTITION BY order_no ORDER BY seq DESC) AS rn\n  FROM ops.shipping_events\n)\nSELECT o.order_no, coalesce(r.status, 'no event') AS latest\nFROM ops.orders o LEFT JOIN ranked r ON r.order_no=o.order_no AND r.rn=1\nORDER BY o.order_no",
+  "expected": [
+    [
+      "41",
+      "shipped"
+    ],
+    [
+      "42",
+      "released"
+    ],
+    [
+      "43",
+      "no event"
+    ]
+  ],
+  "psqlArchive": {
+    "columns": [
+      "order_no",
+      "latest"
+    ],
+    "rows": [
+      [
+        "41",
+        "shipped"
+      ],
+      [
+        "42",
+        "released"
+      ],
+      [
+        "43",
+        "no event"
+      ]
+    ],
+    "more": false
+  },
+  "missing": [
+    {
+      "order_no": 43
+    }
+  ],
+  "denials": [
+    "permission denied for table orders。本次可读字段：ops.orders（order_no）",
+    "表未获授权或名称不唯一：ops.private_accounts",
+    "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、子查询、CTE、窗口函数及 $1 等参数。",
+    "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、子查询、CTE、窗口函数及 $1 等参数。",
+    "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、子查询、CTE、窗口函数及 $1 等参数。",
+    "仅支持已授权表上的单条 SELECT，可使用 JOIN、筛选、分组、常用聚合、子查询、CTE、窗口函数及 $1 等参数。"
+  ],
+  "initialApprovals": 1,
+  "additionalApprovals": 0
+}

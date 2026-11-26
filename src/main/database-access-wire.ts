@@ -153,7 +153,7 @@ function messages(session:WireSession,client:AccessClientSession){
 }
 
 export type ClientSessions=Map<AccessClientSession,WireSession['cancel']>;
-export async function listenReadonlyPostgres(database:string,clients:ClientSessions,active:()=>boolean,openSession:(client:AccessClientSession)=>WireSession){
+export async function listenReadonlyPostgres(database:string,serverVersion:string,clients:ClientSessions,active:()=>boolean,openSession:(client:AccessClientSession)=>WireSession){
   const user='rei_task',password=randomBytes(32).toString('base64url');
   const verifier=await createScramSha256Data(password);
   const sockets=new Set<Socket>();
@@ -170,6 +170,7 @@ export async function listenReadonlyPostgres(database:string,clients:ClientSessi
     });socket.on('error',()=>{});
     const handle=messages(session,client);
     void fromNodeSocket(socket,{
+      serverVersion,
       auth:{method:'scram-sha-256',getScramSha256Data:({username},state)=>{
         if(!active()||username!==user||state.clientParams?.database!==database)
           throw BackendError.create({severity:'FATAL',code:'28000',message:'临时连接无效。'});

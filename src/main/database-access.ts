@@ -7,7 +7,7 @@ import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire
 import {listenDatabaseMcp} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
-import {foreignKeyColumns} from './database-schema';
+import {accessCatalog,psqlCatalogQuery} from './database-access-catalog';
 import {inspectUpdate,updateStatement,qualifiedTable} from './database-access-update';
 import {AccessStore} from './database-access-store';
 import {readSqlPreview} from './database-sql';
@@ -35,13 +35,6 @@ function proposalStatus(u:UpdateProposal){
   };
   return {status:u.status,revision:u.revision,message:u.message,summary:summaries[u.status]};
 }
-const describeColumns=`WITH rel AS (SELECT $1::oid AS oid), fk AS (${foreignKeyColumns})
-  SELECT a.attname AS column_name,format_type(a.atttypid,a.atttypmod) AS data_type,NOT a.attnotnull AS nullable,
-    EXISTS(SELECT FROM pg_index i WHERE i.indrelid=a.attrelid AND i.indisprimary
-      AND a.attnum=ANY((i.indkey::smallint[])[0:i.indnkeyatts-1])) AS primary_key,
-    (SELECT json_agg(json_build_object('key',conname,'schema',nspname,'table',relname,'column',target,'position',pos)
-      ORDER BY conname,pos) FROM fk WHERE source=a.attname AND confrelid=ANY($2::oid[])) AS foreign_keys
-  FROM pg_attribute a WHERE a.attrelid=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`;
 async function readAccessCatalog(target:AccessTarget){
   return target.client.query<{schema:string;name:string;oid:string;columnNames:string[]}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,
         ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped ORDER BY attnum) AS "columnNames"
@@ -139,13 +132,16 @@ export class DatabaseAccess {
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
       ep.listener=await listenDatabaseMcp({
-        catalog:table=>{check();
+        catalog:(table,id)=>{check();
+          const lease=id?lookup(id):undefined;
+          if(lease)this.requireActive(ep,lease);
           if(table){
             const relation=ep.tables.get(tableKey(table));
-            if(!relation)throw new Error('未知的表。');
-            return {...table,columns:relation.columnNames};
+            const scope=lease?.grant.approved.find(t=>tableKey(t)===tableKey(table));
+            if(!relation || (lease&&!scope))throw new Error('此表不在可见目录中。');
+            return {...table,columns:scope?.columns??relation.columnNames};
           }
-          return {connection:target.connection,database:target.database,tables:tables.rows.map(({schema,name})=>({schema,name}))};},
+          return {connection:target.connection,database:target.database,tables:(lease?.grant.approved??tables.rows).map(({schema,name})=>({schema,name}))};},
         request:(purpose,requested,id)=>{
           check();
           for(const table of requested){
@@ -215,8 +211,8 @@ export class DatabaseAccess {
         updateStatus:(id,proposal)=>{lookup(id);const u=ep.updates.get(proposal);if(u?.grantId!==id)throw new Error('未知的修改申请。');return proposalStatus(u);},
         describe:(id,table)=>{
           const lease=lookup(id);
-          const refs=lease.grant.approved.map(t=>ep.tables.get(tableKey(t))!.oid);
-          return this.execute(ep,lease,describeColumns,[ep.tables.get(tableKey(table))?.oid??'0','{'+refs.join(',')+'}'],1600,[table],'describe');
+          const catalog=accessCatalog(lease.grant.approved,ep.tables);
+          return this.execute(ep,lease,catalog.describe,[ep.tables.get(tableKey(table))?.oid??'0'],1600,[table],'describe');
         },
         query:(id,sql,params,limit)=>this.execute(ep,lookup(id),sql,params,limit,[],'query'),
         read:(id,table,limit,filter)=>this.read(ep,lookup(id),table,limit,filter),
@@ -423,9 +419,10 @@ export class DatabaseAccess {
     await client.query(statement);
     await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
   }
-  private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
+  private async openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
     const active=()=>!script?.controller.signal.aborted && this.live(ep) && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
-    return listenReadonlyPostgres(lease.grant.database,lease.sessions,active,client=>{
+    const version=await ep.target!.client.query('SHOW server_version');
+    return listenReadonlyPostgres(lease.grant.database,version.rows[0].server_version,lease.sessions,active,client=>{
       // Startup parameters are available once the wire handshake has completed.
       const identity=():AccessSessionIdentity=>({id:client.id,application:client.application,connected:client.connected});
       let transaction:Client|undefined;
@@ -555,9 +552,15 @@ export class DatabaseAccess {
     try{
       authorize();
       if(operation==='query'){
-        const compiled=compileAccessSelect(sql,lease.grant.approved);
-        statement=wire?.fieldsOnly?'SELECT * FROM ('+compiled.sql+') AS description LIMIT 0':compiled.sql;
-        tables=compiled.tables;
+        let catalog:ReturnType<typeof accessCatalog>|undefined;
+        const metadata=()=>catalog??=accessCatalog(lease.grant.approved,ep.tables);
+        const native=wire && /pg_catalog\./i.test(sql)?psqlCatalogQuery(sql,metadata()):undefined;
+        if(native)statement=native;
+        else{
+          const compiled=compileAccessSelect(sql,lease.grant.approved,name=>metadata().info(name));
+          statement=compiled.sql;tables=compiled.tables;
+        }
+        if(wire?.fieldsOnly)statement='SELECT * FROM ('+statement+') AS description LIMIT 0';
       }
       client=wire?.transaction??this.readClient(ep,lease);
       if(!wire?.transaction)await this.beginRead(client,lease,'BEGIN READ ONLY');
@@ -590,7 +593,11 @@ export class DatabaseAccess {
     }catch(e){
       const ended=lease.grant.status==='revoked' || lease.grant.status==='expired';
       const cancelled=wire?.read.cancelled && !ended;
-      const error=cancelled?(wire?.read.cancelSource==='workbench'?'工作台已取消查询。':'客户端已取消查询。'):client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
+      let error=cancelled?(wire?.read.cancelSource==='workbench'?'工作台已取消查询。':'客户端已取消查询。'):client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
+      if(e instanceof Error && 'code' in e && e.code==='42501' && !ended && !cancelled){
+        const allowed=lease.grant.approved.filter(t=>t.columns && tables.some(used=>tableKey(used)===tableKey(t)));
+        if(allowed.length)error+='。本次可读字段：'+allowed.map(t=>t.schema+'.'+t.name+'（'+t.columns!.join('、')+'）').join('，');
+      }
       const outcome=cancelled?'cancelled':submitted?'failed':'blocked';
       this.store.add(lease.grant.id,{session:wire?.session,scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,sql,params:values,rows:0,error});
       this.changed();

@@ -8,7 +8,7 @@ import {accessTable,requestedTable,type RequestedTable,updateFields,type UpdateF
 export interface AccessTools {
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
-  catalog(table?:AccessTable):unknown;
+  catalog(table?:AccessTable,id?:string):unknown;
   requestScript(id:string,cwd:string,script:string,args:string[]):Promise<unknown>;
   scriptStatus(id:string,run:string):unknown;
   scriptEvidence(id:string,run:string,query:number,offset:number):unknown;
@@ -32,7 +32,7 @@ export async function listenDatabaseMcp(tools:AccessTools){
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     res.on('close',()=>void server.close().catch(()=>{}));
     try{
-      server.registerTool('list_tables',{description:'Discover the connection, database and table names. Pass a table to discover its column names before requesting data.',inputSchema:{table:accessTable.optional()}},({table})=>content(tools.catalog(table)));
+      server.registerTool('list_tables',{description:'Discover tables and columns for a new access request. Once approved, pass the active task id to browse its granted scope.',inputSchema:{table:accessTable.optional(),id:z.uuid().optional()}},({table,id})=>content(tools.catalog(table,id)));
       server.registerTool('request_access',{description:[
         'For narrow reads, use list_tables with a table to discover field names and supply only the necessary columns for each table, including filter and join keys. Omit columns for whole-table access. Request missing columns on the same task id and wait for approval. Use explicit columns in queries.',
         'Plan the first request around a specific query that can answer the question. For a stuck lifecycle state, the current record shows the symptom; its immediate upstream business event supplies the cause. When the catalog contains tables for both, request both in the first call so their records can be correlated under the same grant.',
@@ -62,7 +62,7 @@ export async function listenDatabaseMcp(tools:AccessTools){
         inputSchema:{id:z.uuid()}},async({id})=>content(await tools.connection(id)));
       server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
         inputSchema:{id:z.uuid(),table:accessTable}},async({id,table})=>content(await tools.describe(id,table)));
-      server.registerTool('query_sql',{description:'Run one read-only SELECT on approved tables. Inspect columns with describe_table first. Supports JOIN, WHERE, GROUP BY, COUNT/SUM/AVG/MIN/MAX, HAVING, ORDER BY, LIMIT and time intervals. Bind filter values using $1, $2 and params. Aggregates run over all matching rows; limit caps only the returned preview. Cite findings with the returned queryRef and 1-based row. To verify a previous result, use read_query_result.',
+      server.registerTool('query_sql',{description:'Run one read-only SELECT on approved tables. Inspect columns with describe_table first. Approved reads run without another approval. Supports CTEs, subqueries, window functions, JOIN, aggregates, ORDER BY and pagination. Read information_schema.tables and information_schema.columns to browse the grant. Bind filter values using $1, $2 and params. Aggregates run over all matching rows; limit caps only the returned preview. Cite findings with the returned queryRef and 1-based row. To verify a previous result, use read_query_result.',
         inputSchema:{id:z.uuid(),sql:z.string().trim().min(1).max(16000).refine(s=>!s.includes('\0')),
           params:z.array(z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])).max(64).default([]),
           limit:z.number().int().min(1).max(100).default(50)}},async({id,sql,params,limit})=>content(await tools.query(id,sql,params,limit)));
