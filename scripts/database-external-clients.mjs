@@ -27,8 +27,8 @@ async function denied(operation,expected){
   }
   throw Error('预期操作被拒绝，实际成功');
 }
-export async function exercise(app,page,psql,remote,{transactions=false}={}){
-  const dir=path.resolve(process.env.REI_PG_CLIENT_REPORT_DIR??(transactions?'docs/plans/assets/database-pg-transactions':'docs/plans/assets/database-external-clients'));
+export async function exercise(app,page,psql,remote,{transactions=false,cancel=false}={}){
+  const dir=path.resolve(process.env.REI_PG_CLIENT_REPORT_DIR??(cancel?'docs/plans/assets/database-pg-cancel':transactions?'docs/plans/assets/database-pg-transactions':'docs/plans/assets/database-external-clients'));
   await mkdir(dir,{recursive:true});
   const bin=process.env.REI_PSQL??'psql';
   const version=(await run(bin,['--version'])).stdout.trim();
@@ -97,6 +97,22 @@ export async function exercise(app,page,psql,remote,{transactions=false}={}){
     lock=spawn('docker',['exec','-i','-e','PGAPPNAME=external-pg-test-lock',remote,'psql','-XqAtw','-v','ON_ERROR_STOP=1','-U','postgres','-d','inventory'],{stdio:['pipe','ignore','inherit']});
     lock.stdin.on('error',()=>{});lock.stdin.write('BEGIN; SELECT pg_advisory_xact_lock(42732);\n');
     const blocker=Number(await until(()=>psql(remote,"SELECT pid FROM pg_stat_activity WHERE application_name='external-pg-test-lock' AND state='idle in transaction'"),'测试锁'));
+    if(cancel){
+      const {checkCancel}=await import('./database-pg-cancel.mjs');
+      report.cancel=await checkCancel({bin,env,idle,psql,remote,id,blocker,until});
+      await button(card,'查询记录').click();
+      const log=page.getByRole('dialog',{name:'查询记录'});
+      const cancelled=log.locator('article').filter({has:page.getByText('已取消',{exact:true})});
+      await cancelled.nth(1).waitFor({state:'attached'});
+      assert.equal(await cancelled.count(),2);
+      await cancelled.first().scrollIntoViewIfNeeded();
+      await log.screenshot({path:path.join(dir,'cancelled.png')});
+      const {entries}=await ipc({action:'history',id});
+      const audits=entries.filter(e=>e.outcome==='cancelled');
+      assert.deepEqual(audits.map(e=>e.sql.trim().replace(/;$/,'')),[slow,slow]);
+      assert.ok(audits.every(e=>e.operation==='query' && e.rows===0));
+      await button(log,'← 返回授权列表').click();
+    }
     if(transactions)await busy.query('BEGIN');
     const finish=busy.query(slow).then(()=>({ok:true}),e=>({ok:false,message:e.message}));
     const pid=Number(await until(()=>psql(remote,`SELECT pid FROM pg_stat_activity WHERE application_name='reiPanel MCP ${id}'

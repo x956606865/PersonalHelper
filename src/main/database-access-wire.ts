@@ -7,6 +7,7 @@ import {fromNodeSocket} from 'pg-gateway/node';
 type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
 interface WireSession {
   query:Query;
+  cancel:()=>Promise<void>;
   control:(command:string,statement:string)=>Promise<void>;
   rejectAborted:(sql:string,params:(string|null)[],fieldsOnly:boolean)=>never;
   close:()=>void;
@@ -137,7 +138,8 @@ function messages(session:WireSession){
         transaction='E';
       }
       failed=code!=='Q';
-      const error=BackendError.create({severity:'ERROR',code:e instanceof Error && 'code' in e && e.code==='25P02'?'25P02':'42000',message:e instanceof Error?e.message:'查询失败。'}).flush();
+      const sqlstate=e instanceof Error && 'code' in e && (e.code==='25P02'||e.code==='57014')?e.code:'42000';
+      const error=BackendError.create({severity:'ERROR',code:sqlstate,message:e instanceof Error?e.message:'查询失败。'}).flush();
       return failed?error:Buffer.concat([error,ready()]);
     }
   };
@@ -147,9 +149,15 @@ export async function listenReadonlyPostgres(database:string,active:()=>boolean,
   const user='rei_task',password=randomBytes(32).toString('base64url');
   const verifier=await createScramSha256Data(password);
   const sockets=new Set<Socket>();
+  const cancelKeys=new Map<string,WireSession>();
   const server=createServer(socket=>{
     const session=openSession();
-    sockets.add(socket);socket.once('close',()=>{sockets.delete(socket);session.close();});socket.on('error',()=>{});
+    let cancelKey:string|undefined;
+    sockets.add(socket);socket.once('close',()=>{
+      sockets.delete(socket);
+      if(cancelKey)cancelKeys.delete(cancelKey);
+      session.close();
+    });socket.on('error',()=>{});
     const handle=messages(session);
     void fromNodeSocket(socket,{
       auth:{method:'scram-sha-256',getScramSha256Data:({username},state)=>{
@@ -157,7 +165,24 @@ export async function listenReadonlyPostgres(database:string,active:()=>boolean,
           throw BackendError.create({severity:'FATAL',code:'28000',message:'临时连接无效。'});
         return verifier;
       }},
-      onMessage:(data,state)=>state.isAuthenticated?handle(data):undefined,
+      onAuthenticated:()=>{
+        // Protocol 3.0 BackendKeyData: a virtual PID and secret for this frontend only.
+        const key=randomBytes(8);
+        key.writeUInt32BE((key.readUInt32BE() & 0x7fffffff) || 1);
+        cancelKey=key.toString('hex');
+        cancelKeys.set(cancelKey,session);
+        socket.write(packet('K',key));
+      },
+      onMessage:async(data,state)=>{
+        if(state.isAuthenticated)return handle(data);
+        if(state.hasStarted || data.length!==16)return;
+        const request=Buffer.from(data.buffer,data.byteOffset,data.byteLength);
+        if(request.readUInt32BE(4)!==80877102)return;
+        try{
+          if(active())await cancelKeys.get(request.subarray(8).toString('hex'))?.cancel();
+        }finally{socket.destroy();}
+        return Buffer.alloc(0);
+      },
     }).catch(()=>socket.destroy());
   });
   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});

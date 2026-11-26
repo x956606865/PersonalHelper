@@ -16,6 +16,7 @@ export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
 interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface WireRead {pid?:number;cancelled:boolean;signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
@@ -366,12 +367,24 @@ export class DatabaseAccess {
     const active=()=>!script?.controller.signal.aborted && ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
     return listenReadonlyPostgres(lease.grant.database,active,()=>{
       let transaction:Client|undefined;
+      let currentRead:WireRead|undefined;
       const release=()=>{
         if(transaction)this.releaseReadClient(lease,transaction);
         transaction=undefined;
       };
       return {
         close:release,
+        cancel:async()=>{
+          const read=currentRead;
+          if(!read || read.cancelled)return;
+          read.cancelled=true;
+          if(read.pid!==undefined){
+            read.signalSent=ep.target!.client.query(
+              'SELECT pg_catalog.pg_cancel_backend(pid) FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND datname=current_database() AND usename=session_user AND application_name=$2',
+              [read.pid,roleApplication(lease.grant.id)]);
+            await read.signalSent;
+          }
+        },
         rejectAborted:(sql,params,fieldsOnly)=>{
           const error='事务已失败，请先 ROLLBACK。';
           this.store.add(lease.grant.id,{scriptRunId:script?.run.id,operation:fieldsOnly?'describe':'query',
@@ -400,8 +413,15 @@ export class DatabaseAccess {
         },
         query:async(sql,params,fieldsOnly)=>{
           let fields:FieldDef[]=[];
-          const result=await this.execute(ep,lease,sql,params,100,[],'query',{transaction,fieldsOnly,script,onFields:value=>{fields=value;}});
-          return {fields,rows:result.rows};
+          const read:WireRead={cancelled:false};
+          currentRead=read;
+          try{
+            const result=await this.execute(ep,lease,sql,params,100,[],'query',{transaction,fieldsOnly,script,read,onFields:value=>{fields=value;}});
+            return {fields,rows:result.rows};
+          }finally{
+            currentRead=undefined;
+            await read.signalSent?.catch(()=>{});
+          }
         },
       };
     });
@@ -455,7 +475,7 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{transaction?:Client;script?:ScriptExecution;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
@@ -463,6 +483,7 @@ export class DatabaseAccess {
       if(wire?.script?.controller.signal.aborted)throw new Error('脚本运行已中断。');
       if(ep!==this.current || lease.grant.status!=='active' || tables.some(table=>!lease.grant.approved.some(t=>tableKey(t)===tableKey(table))))
         throw new Error('没有此表的有效只读授权。');
+      if(wire?.read.cancelled)throw new Error('客户端已取消查询。');
     };
     let client:Client|undefined;
     let submitted=false,actualRole:string|undefined,backend:number|undefined;
@@ -478,6 +499,7 @@ export class DatabaseAccess {
       authorize();
       const identity=(await client.query<{role:string;pid:number}>('SELECT current_user AS role, pg_backend_pid() AS pid')).rows[0]!;
       actualRole=identity.role;backend=identity.pid;wire?.script?.backends.add(backend);
+      if(wire)wire.read.pid=backend;
       authorize();
       if(actualRole!==lease.grant.role)throw new Error('数据库角色与授权不符。');
       for(const table of tables){
@@ -492,7 +514,7 @@ export class DatabaseAccess {
         if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
       }
       authorize();submitted=true;
-      const data=await readSqlPreview(client,statement,limit,{cancelled:false},values,wire?.onFields);
+      const data=await readSqlPreview(client,statement,limit,wire?.read??{cancelled:false},values,wire?.onFields);
       if(data.kind!=='sql')throw new Error('查询已取消。');
       if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
       if(!wire?.transaction)await client.query('COMMIT');
@@ -501,9 +523,14 @@ export class DatabaseAccess {
       const queryRef=this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return wire || operation==='describe'?result:{...result,queryRef};
     }catch(e){
-      const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
-        ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);
-      this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
+      const ended=lease.grant.status==='revoked' || lease.grant.status==='expired';
+      const cancelled=wire?.read.cancelled && !ended;
+      const error=cancelled?'客户端已取消查询。':client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
+      const outcome=cancelled?'cancelled':submitted?'failed':'blocked';
+      this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,sql,params:values,rows:0,error});
+      this.changed();
+      if(cancelled)throw Object.assign(new Error(error),{code:'57014'});
+      throw new Error(error);
     }finally{
       if(backend!==undefined)wire?.script?.backends.delete(backend);
       if(client && !wire?.transaction)this.releaseReadClient(lease,client);

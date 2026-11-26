@@ -20,7 +20,7 @@ export interface AccessGrant {
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
 export type AccessParam=string|number|boolean|null;
-export interface AccessAudit {scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
+export interface AccessAudit {scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'cancelled'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
 export type UpdateFields=z.infer<typeof updateFields>;
 export interface UpdateProposal {

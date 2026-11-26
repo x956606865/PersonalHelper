@@ -41,7 +41,8 @@ const extensionBlind=process.argv.includes('--agent-extension-blind');
 const scopeUpgrade=process.argv.includes('--agent-scope-upgrade');
 const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
-const externalClients=transactions || process.argv.includes('--external-pg-clients');
+const cancel=process.argv.includes('--external-pg-cancel');
+const externalClients=transactions || cancel || process.argv.includes('--external-pg-clients');
 const readonlyWire=process.argv.includes('--agent-readonly-uri');
 const queryFreshness=process.argv.includes('--agent-query-freshness');
 const queryEvidence=queryFreshness || process.argv.includes('--agent-query-evidence');
@@ -198,7 +199,7 @@ try{
         await page.evaluate(id=>window.reiPanel.terminal.close(id),await pane.getAttribute('data-session-id'));
     }
   }
-  if(externalClients)await (await import('./database-external-clients.mjs')).exercise(app,page,psql,remote,{transactions});
+  if(externalClients)await (await import('./database-external-clients.mjs')).exercise(app,page,psql,remote,{transactions,cancel});
   if(readonlyWire)await (await import('./database-readonly-uri.mjs')).exercise(app,page,psql,remote);
   if(upgradeBlind)await (await import('./database-upgrade-blind.mjs')).exercise(app,page,psql,remote);
   if(scopeUpgrade)await (await import('./database-scope-upgrade.mjs')).exercise(app,page,psql,remote);

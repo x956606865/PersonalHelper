@@ -167,7 +167,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
   }
   function renderEntry(e:AccessAudit){
     return <article key={e.id} className="db-access-card">
-          <header><strong>{e.decision??(e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{!e.error&&!e.scriptRunId&&(e.operation==='query'||!e.operation)?'查询 #'+e.id+' · ':''}{date(e.started)} · {e.elapsed} ms</small></header>
+          <header><strong>{e.decision??(e.outcome==='cancelled'?'已取消':e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{!e.error&&!e.scriptRunId&&(e.operation==='query'||!e.operation)?'查询 #'+e.id+' · ':''}{date(e.started)} · {e.elapsed} ms</small></header>
           {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
           {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?(e.error!==e.decision&&<small>{e.error}</small>):e.operation!=='transaction'&&
             <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
