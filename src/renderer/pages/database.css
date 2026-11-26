@@ -295,3 +295,6 @@
 .db-client-sessions li+li {border-top:1px solid var(--border);padding-top:12px}
 .db-client-sessions li strong {font-weight:500}
 .db-client-sessions pre {margin:4px 0 0;padding:8px 10px;border-radius:6px;background:var(--muted);font:12px/1.5 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:10em;overflow:auto}
+
+.db-audit-session-filter {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px}
+.db-audit-session-filter select {width:auto;max-width:70%;min-width:0}

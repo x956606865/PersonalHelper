@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessClientSession,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {tableKey,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
@@ -148,6 +148,7 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;bu
       {run.stderr&&<section><small>标准错误</small><pre>{run.stderr}</pre></section>}</details>}
   </article>;
 }
+const sessionLabel=(session:AccessSessionIdentity)=>(session.application.trim()||'未提供')+' · '+session.id.slice(0,8);
 function ClientSessionRow({client,grantId}:{client:AccessClientSession;grantId:string}){
   const [requested,setRequested]=useState<string>();
   const [feedback,setFeedback]=useState('');
@@ -209,6 +210,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
+  const [sessionFilter,setSessionFilter]=useState('');
   const [draft,setDraft]=useState<Extract<AccessReply,{kind:'readonlyCatalog'}>>();
   const [purpose,setPurpose]=useState('');
   const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
@@ -253,7 +255,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
       if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');}
       if(r.kind==='readonlyCatalog'){setPurpose('');setDraft(r);}
       if(r.kind==='accessState'&&op.action==='issueReadonly'){setDraft(undefined);setNotice('已签发临时只读连接');}
-      if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);}
+      if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
     finally{setBusy(false);}
@@ -261,14 +263,21 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const selectedGrant=history && (state?.grants.find(g=>g.id===history.grant.id)??history.grant);
   const byRun=new Map<string,AccessAudit[]>();
   const otherEntries:AccessAudit[]=[];
+  const archivedSessions=new Map<string,AccessSessionIdentity>();
   for(const entry of history?.entries??[]){
+    if(entry.session)archivedSessions.set(entry.session.id,entry.session);
+    if(sessionFilter && entry.session?.id!==sessionFilter)continue;
     if(!entry.scriptRunId){otherEntries.push(entry);continue;}
     const group=byRun.get(entry.scriptRunId);
     if(group)group.push(entry);else byRun.set(entry.scriptRunId,[entry]);
   }
+  const scripts=history?.scripts.filter(run=>!sessionFilter || byRun.has(run.id))??[];
+  const driverDescriptions=sessionFilter?otherEntries.filter(e=>e.operation==='describe'):[];
+  const visibleEntries=sessionFilter?otherEntries.filter(e=>e.operation!=='describe'):otherEntries;
   function renderEntry(e:AccessAudit){
     return <article key={e.id} className="db-access-card">
           <header><strong>{e.decision??(e.outcome==='cancelled'?'已取消':e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{!e.error&&!e.scriptRunId&&(e.operation==='query'||!e.operation)?'查询 #'+e.id+' · ':''}{date(e.started)} · {e.elapsed} ms</small></header>
+          {e.session&&!sessionFilter&&<small title={e.session.id}>客户端 · {sessionLabel(e.session)}</small>}
           {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
           {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?(e.error!==e.decision&&<small>{e.error}</small>):e.operation!=='transaction'&&
             <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
@@ -301,8 +310,14 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <strong>追加权限 · {extensionLabels[e.status]}</strong><small>{date(e.decided??e.created)}</small>
             <div>{e.evidence}</div><small>申请 · {scopeText(e.requested)}</small>{e.approved.length>0&&<small>获准 · {scopeText(e.approved)}</small>}
           </section>)}</article>}
-        {history.scripts.length>0&&<h3>脚本运行</h3>}
-        {history.scripts.map(run=>{
+        {archivedSessions.size>0&&<label className="db-audit-session-filter"><strong>查询记录</strong>
+          <select className="input" aria-label="按客户端会话筛选" value={sessionFilter} disabled={busy} onChange={e=>{setSessionFilter(e.target.value);setResult(undefined);}}>
+            <option value="">全部会话</option>
+            {[...archivedSessions.values()].sort((a,b)=>b.connected-a.connected).map(session=><option key={session.id} value={session.id}
+              title={session.id}>{sessionLabel(session)}</option>)}
+          </select></label>}
+        {scripts.length>0&&<h3>脚本运行</h3>}
+        {scripts.map(run=>{
           const entries=byRun.get(run.id)??[];
           const queries=entries.filter(e=>e.operation!=='describe'),descriptions=entries.filter(e=>e.operation==='describe');
           const decision=run.decision==='approved'?'已批准':run.decision==='denied'?'已拒绝':scriptLabels[run.status];
@@ -316,9 +331,11 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             {descriptions.length>0&&<details className="db-run-descriptions"><summary>驱动语句描述（{descriptions.length}）</summary>{descriptions.map(renderEntry)}</details>}
           </details>;
         })}
-        {history.scripts.length>0&&otherEntries.length>0&&<h3>其他查询记录</h3>}
+        {scripts.length>0&&otherEntries.length>0&&<h3>其他查询记录</h3>}
         {!history.entries.length&&!history.scripts.length&&<p>此授权尚无查询记录。</p>}
-        {otherEntries.map(renderEntry)}</>:overview?null:manualProfile?<>
+        {visibleEntries.map(renderEntry)}
+        {driverDescriptions.length>0&&<details className="db-run-descriptions"><summary>驱动语句描述（{driverDescriptions.length}）</summary>{driverDescriptions.map(renderEntry)}</details>}
+        </>:overview?null:manualProfile?<>
         {draft?<div className="db-manual-form">
           <div className="db-access-heading"><strong>{draft.connection} · {draft.database}</strong><small>{draft.destination}</small></div>
           <label>用途<input className="input" autoFocus maxLength={500} placeholder="例如：核对 QA 订单状态" value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>

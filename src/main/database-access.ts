@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessAction,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
@@ -426,6 +426,8 @@ export class DatabaseAccess {
   private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
     const active=()=>!script?.controller.signal.aborted && this.live(ep) && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
     return listenReadonlyPostgres(lease.grant.database,lease.sessions,active,client=>{
+      // Startup parameters are available once the wire handshake has completed.
+      const identity=():AccessSessionIdentity=>({id:client.id,application:client.application,connected:client.connected});
       let transaction:Client|undefined;
       let currentRead:WireRead|undefined;
       const release=()=>{
@@ -448,7 +450,7 @@ export class DatabaseAccess {
         },
         rejectAborted:(sql,params,fieldsOnly)=>{
           const error='事务已失败，请先 ROLLBACK。';
-          this.store.add(lease.grant.id,{scriptRunId:script?.run.id,operation:fieldsOnly?'describe':'query',
+          this.store.add(lease.grant.id,{session:identity(),scriptRunId:script?.run.id,operation:fieldsOnly?'describe':'query',
             sql,params,started:Date.now(),elapsed:0,rows:0,outcome:'blocked',error});
           this.changed();
           throw Object.assign(new Error(error),{code:'25P02'});
@@ -465,10 +467,10 @@ export class DatabaseAccess {
               await transaction.query(command);
               release();
             }
-            this.store.add(lease.grant.id,{operation:'transaction',scriptRunId:script?.run.id,sql,executedSql:sentToDatabase?command:undefined,params:[],started,elapsed:Date.now()-started,rows:0,outcome:'success',decision:command});
+            this.store.add(lease.grant.id,{session:identity(),operation:'transaction',scriptRunId:script?.run.id,sql,executedSql:sentToDatabase?command:undefined,params:[],started,elapsed:Date.now()-started,rows:0,outcome:'success',decision:command});
           }catch(e){
             release();
-            this.store.add(lease.grant.id,{operation:'transaction',scriptRunId:script?.run.id,sql,params:[],started,elapsed:Date.now()-started,rows:0,outcome:'failed',error:e instanceof Error?e.message:String(e)});
+            this.store.add(lease.grant.id,{session:identity(),operation:'transaction',scriptRunId:script?.run.id,sql,params:[],started,elapsed:Date.now()-started,rows:0,outcome:'failed',error:e instanceof Error?e.message:String(e)});
             throw e;
           }finally{this.changed();}
         },
@@ -478,7 +480,7 @@ export class DatabaseAccess {
           currentRead=read;
           client.executionId=randomUUID();
           try{
-            const result=await this.execute(ep,lease,sql,params,100,[],'query',{transaction,fieldsOnly,script,read,onFields:value=>{fields=value;}});
+            const result=await this.execute(ep,lease,sql,params,100,[],'query',{session:identity(),transaction,fieldsOnly,script,read,onFields:value=>{fields=value;}});
             return {fields,rows:result.rows};
           }finally{
             delete client.executionId;
@@ -538,7 +540,7 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{session:AccessSessionIdentity;transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
@@ -583,14 +585,14 @@ export class DatabaseAccess {
       if(!wire?.transaction)await client.query('COMMIT');
       authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      const queryRef=this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      const queryRef=this.store.add(lease.grant.id,{session:wire?.session,scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return wire || operation==='describe'?result:{...result,queryRef};
     }catch(e){
       const ended=lease.grant.status==='revoked' || lease.grant.status==='expired';
       const cancelled=wire?.read.cancelled && !ended;
       const error=cancelled?(wire?.read.cancelSource==='workbench'?'工作台已取消查询。':'客户端已取消查询。'):client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
       const outcome=cancelled?'cancelled':submitted?'failed':'blocked';
-      this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,sql,params:values,rows:0,error});
+      this.store.add(lease.grant.id,{session:wire?.session,scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,sql,params:values,rows:0,error});
       this.changed();
       if(cancelled)throw Object.assign(new Error(error),{code:'57014'});
       throw new Error(error);

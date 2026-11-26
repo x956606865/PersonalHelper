@@ -20,11 +20,14 @@ export interface AccessGrant {
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
-export interface AccessClientSession {
-  id:string;application:string;connected:number;sql?:string;executionId?:string;
+export interface AccessSessionIdentity {
+  id:string;application:string;connected:number;
+}
+export interface AccessClientSession extends AccessSessionIdentity {
+  sql?:string;executionId?:string;
 }
 export type AccessParam=string|number|boolean|null;
-export interface AccessAudit {scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'cancelled'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
+export interface AccessAudit {session?:AccessSessionIdentity;scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'cancelled'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
 export type UpdateFields=z.infer<typeof updateFields>;
 export interface UpdateProposal {

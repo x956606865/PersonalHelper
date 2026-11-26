@@ -1,0 +1,34 @@
+{
+  "version": "psql (PostgreSQL) 17.11 (Homebrew)",
+  "sql": "SELECT order_no,status FROM ops.archive_orders WHERE order_no=$1",
+  "records": [
+    {
+      "client": "psql",
+      "order": "577481",
+      "status": "待放行",
+      "sessionId": "0eba117c-1908-436f-8d3b-1d38174bea2f",
+      "queryRef": 2
+    },
+    {
+      "client": "订单查询池",
+      "order": "577482",
+      "status": "已发货",
+      "sessionId": "33354d53-d359-42e8-a177-3adbb4a89f09",
+      "queryRef": 4
+    },
+    {
+      "client": "psql",
+      "order": "577483",
+      "status": "已签收",
+      "sessionId": "a78de890-66c9-45dd-97c0-4ae93db23935",
+      "queryRef": 6
+    }
+  ],
+  "serverCalls": {
+    "before": 0,
+    "afterQueries": 3,
+    "afterRestart": 3,
+    "afterViewingArchives": 3
+  },
+  "currentStatus": "回查前已更新"
+}
