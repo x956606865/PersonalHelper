@@ -1,9 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessClientSession,type AccessAction,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessAction,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
-import {listenReadonlyPostgres} from './database-access-wire';
+import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
@@ -15,8 +15,8 @@ import {readSqlPreview} from './database-sql';
 export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
-interface Lease {sessions:Set<AccessClientSession>;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
-interface WireRead {pid?:number;cancelled:boolean;signalSent?:Promise<unknown>}
+interface Lease {sessions:ClientSessions;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface WireRead {pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
@@ -172,7 +172,7 @@ export class DatabaseAccess {
           const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
-          const lease:Lease={grant,clients:new Set(),sessions:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+          const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
           ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
         },
         requestScript:async(id,cwd,script,args)=>{
@@ -260,7 +260,7 @@ export class DatabaseAccess {
       });
       const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved:[],connection:target.connection,
         profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
-      const lease:Lease={grant,clients:new Set(),sessions:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+      const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
       ep.leases.set(id,lease);
       await this.approveReadScope(ep,lease,requested,op.minutes);
       await this.connectionUri(ep,lease);
@@ -425,7 +425,7 @@ export class DatabaseAccess {
   }
   private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
     const active=()=>!script?.controller.signal.aborted && this.live(ep) && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
-    return listenReadonlyPostgres(lease.grant.database,lease.sessions,active,()=>{
+    return listenReadonlyPostgres(lease.grant.database,lease.sessions,active,client=>{
       let transaction:Client|undefined;
       let currentRead:WireRead|undefined;
       const release=()=>{
@@ -434,10 +434,11 @@ export class DatabaseAccess {
       };
       return {
         close:release,
-        cancel:async()=>{
+        cancel:async(source)=>{
           const read=currentRead;
           if(!read || read.cancelled)return;
           read.cancelled=true;
+          read.cancelSource=source;
           if(read.pid!==undefined){
             read.signalSent=ep.target!.client.query(
               'SELECT pg_catalog.pg_cancel_backend(pid) FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND datname=current_database() AND usename=session_user AND application_name=$2',
@@ -475,10 +476,12 @@ export class DatabaseAccess {
           let fields:FieldDef[]=[];
           const read:WireRead={cancelled:false};
           currentRead=read;
+          client.executionId=randomUUID();
           try{
             const result=await this.execute(ep,lease,sql,params,100,[],'query',{transaction,fieldsOnly,script,read,onFields:value=>{fields=value;}});
             return {fields,rows:result.rows};
           }finally{
+            delete client.executionId;
             currentRead=undefined;
             await read.signalSent?.catch(()=>{});
           }
@@ -585,7 +588,7 @@ export class DatabaseAccess {
     }catch(e){
       const ended=lease.grant.status==='revoked' || lease.grant.status==='expired';
       const cancelled=wire?.read.cancelled && !ended;
-      const error=cancelled?'客户端已取消查询。':client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
+      const error=cancelled?(wire?.read.cancelSource==='workbench'?'工作台已取消查询。':'客户端已取消查询。'):client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
       const outcome=cancelled?'cancelled':submitted?'failed':'blocked';
       this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,sql,params:values,rows:0,error});
       this.changed();
@@ -600,7 +603,21 @@ export class DatabaseAccess {
     if(op.action==='sessions'){
       const ep=this.manual.get(op.id)??this.current;
       const sessions=ep?.leases.get(op.id)?.sessions;
-      return {kind:'accessSessions',sessions:sessions?[...sessions]:[]};
+      return {kind:'accessSessions',sessions:sessions?[...sessions.keys()]:[]};
+    }
+    if(op.action==='cancelClientQuery'){
+      const ep=this.manual.get(op.id)??this.current;
+      const lease=ep?.leases.get(op.id);
+      if(ep && lease && lease.grant.status==='active'){
+        if(ep.owner!==owner)throw new Error('请在签发授权的窗口中取消查询。');
+        for(const [client,cancel] of lease.sessions){
+          if(client.id===op.clientId && client.executionId===op.executionId){
+            await cancel('workbench');
+            return {kind:'clientQueryCancellation',status:'requested'};
+          }
+        }
+      }
+      return {kind:'clientQueryCancellation',status:'finished'};
     }
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id)};

@@ -6,12 +6,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {Pool,Client,Query} from 'pg';
 
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
-const dir=path.resolve('docs/plans/assets/database-client-sessions');
 async function until(test,label){
   for(let i=0;i<60;i++){if(test())return;await delay(100);}
   throw Error('等待超时：'+label);
 }
-export async function exercise(app,page,psql,remote){
+export async function exercise(app,page,psql,remote,panelCancel=false){
+  const dir=path.resolve(panelCancel?'docs/plans/assets/database-panel-cancel':'docs/plans/assets/database-client-sessions');
   await mkdir(dir,{recursive:true});
   const sql='SELECT origin FROM ops."Service checks" WHERE id=1';
   const purpose='核对预发布服务状态';
@@ -67,6 +67,10 @@ export async function exercise(app,page,psql,remote){
     lock.stdout.on('data',data=>{locked+=data;});
     lock.stdin.write('BEGIN; LOCK TABLE ops."Service checks" IN ACCESS EXCLUSIVE MODE;\n\\echo LOCKED\n');
     await until(()=>locked.includes('LOCKED'),'锁定测试表');
+    if(panelCancel){
+      await verifyPanelCancel({page,psql,remote,idle,worker,lock,until,output:()=>stdout,sql,detail,panel,psqlRow,workerRow,dir});
+      return;
+    }
     let query;
     const result=new Promise(resolve=>{
       query=new Query(sql,[],err=>resolve(err?.code??'success'));
@@ -108,4 +112,75 @@ export async function exercise(app,page,psql,remote){
     if(lock&&!lock.stdin.writableEnded)lock.stdin.end('ROLLBACK;\n');
     idle.kill();worker?.release(true);await pool.end();
   }
+}
+
+async function verifyPanelCancel({page,psql,remote,idle,worker,lock,until,output,sql,detail,panel,psqlRow,workerRow,dir}){
+  const operation=input=>page.evaluate(op=>window.reiPanel.database.request({kind:'agentAccess',operation:op}),input);
+  const {grants}=await operation({action:'state'});
+  assert.equal(grants.length,1);
+  const grant=grants[0];
+  const psqlSql='SELECT origin AS psql_origin FROM ops."Service checks" WHERE id=1';
+  const sessionList=async()=>(await operation({action:'sessions',id:grant.id})).sessions;
+  const waitingCount=()=>Number(psql(remote,"SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'reiPanel MCP %' AND wait_event_type='Lock'"));
+  idle.stdin.write(psqlSql+';\n');
+  const result=worker.query(sql).then(()=>({code:'success'}),err=>({code:err.code,message:err.message}));
+  await button(psqlRow,'取消查询').waitFor();
+  await workerRow.getByText(sql,{exact:true}).waitFor();
+  await until(()=>waitingCount()===2,'两条查询均在等待测试锁');
+  const before=await sessionList();
+  const previous=before.find(client=>client.application==='订单查询池');
+  assert.ok(previous.executionId);
+  await panel.screenshot({path:path.join(dir,'both-running.png')});
+  await button(workerRow,'取消查询').click();
+  assert.deepEqual(await result,{code:'57014',message:'工作台已取消查询。'});
+  await workerRow.getByText('空闲',{exact:true}).waitFor();
+  await button(psqlRow,'取消查询').waitFor();
+  assert.equal(waitingCount(),1);
+  await panel.screenshot({path:path.join(dir,'one-cancelled.png')});
+
+  // Replay the target captured before the click while identical SQL runs again on the same client.
+  const next=worker.query(sql).then(result=>result.rows,err=>({error:err.message}));
+  await until(()=>waitingCount()===2,'同一连接的下一次查询进入等锁');
+  const current=(await sessionList()).find(client=>client.id===previous.id);
+  assert.ok(current.executionId && current.executionId!==previous.executionId);
+  assert.equal(current.sql,previous.sql);
+  const stale=await operation({action:'cancelClientQuery',id:grant.id,clientId:previous.id,executionId:previous.executionId});
+  assert.deepEqual(stale,{kind:'clientQueryCancellation',status:'finished'});
+  assert.equal(waitingCount(),2);
+  await button(workerRow,'取消查询').waitFor();
+  // Hold the renderer's polling clock so the finished execution is still displayed at click time.
+  const clockStart=Date.now();
+  await page.clock.install({time:new Date(clockStart)});
+  await page.clock.pauseAt(new Date(clockStart+200));
+  try{
+    lock.stdin.end('ROLLBACK;\n');
+    assert.deepEqual(await next,[{origin:'REMOTE'}]);
+    await button(workerRow,'取消查询').dispatchEvent('click');
+    await workerRow.getByText('查询已结束',{exact:true}).waitFor({timeout:3000});
+    await page.clock.runFor(1100);
+    await workerRow.getByText('空闲',{exact:true}).waitFor();
+    await panel.screenshot({path:path.join(dir,'finished.png')});
+  }finally{await page.clock.resume();}
+  await until(()=>output().match(/REMOTE/g)?.length===2,'psql 等锁后成功');
+  await panel.getByText('空闲',{exact:true}).nth(1).waitFor();
+  idle.stdin.write(sql+';\n');
+  await until(()=>output().match(/REMOTE/g)?.length===3,'原 psql 仍能查询');
+  assert.equal((await worker.query(sql)).rows[0].origin,'REMOTE');
+  const after=await sessionList();
+  assert.deepEqual(after.map(c=>[c.id,c.connected]),before.map(c=>[c.id,c.connected]));
+  const {entries}=await operation({action:'history',id:grant.id});
+  const cancelled=entries.filter(entry=>entry.outcome==='cancelled');
+  assert.equal(cancelled.length,1);
+  assert.equal(cancelled[0].sql,sql);
+  assert.equal(cancelled[0].error,'工作台已取消查询。');
+  assert.equal(entries.filter(e=>e.sql.includes('psql_origin')&&e.outcome==='success').length,1);
+  assert.ok(entries.every(e=>['cancelled','success'].includes(e.outcome)));
+  const audit=detail.locator('article').filter({hasText:'工作台已取消查询。'});
+  await audit.scrollIntoViewIfNeeded();
+  await audit.screenshot({path:path.join(dir,'audit.png')});
+  await writeFile(path.join(dir,'verification.json'),JSON.stringify({database:grant.database,clients:before.map(c=>c.application),
+    waitingBefore:2,waitingAfter:1,clientSqlstate:'57014',staleStatus:stale.status,staleButtonFeedback:'查询已结束',sameSqlNextExecution:'REMOTE',
+    psqlCompleted:true,bothConnectionsReused:true,audit:entries.map(({sql,outcome,error})=>({sql,outcome,error}))},null,2)+'\n');
+  await button(detail,'关闭').click();
+  console.log('PASS: workbench cancelled only the selected pool execution, stale target ignored, psql completed, both clients reused, one cancellation audited.');
 }

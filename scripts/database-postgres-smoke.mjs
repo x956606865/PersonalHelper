@@ -42,7 +42,8 @@ const scopeUpgrade=process.argv.includes('--agent-scope-upgrade');
 const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
 const cancel=process.argv.includes('--external-pg-cancel');
-const clientSessions=process.argv.includes('--client-sessions');
+const panelCancel=process.argv.includes('--panel-cancel');
+const clientSessions=panelCancel || process.argv.includes('--client-sessions');
 const grantOverview=process.argv.includes('--grant-overview');
 const manualExpiry=process.argv.includes('--manual-expiry');
 const sshCleanup=process.argv.includes('--manual-role-cleanup');
@@ -204,7 +205,7 @@ try{
         await page.evaluate(id=>window.reiPanel.terminal.close(id),await pane.getAttribute('data-session-id'));
     }
   }
-  if(clientSessions)await (await import('./database-client-sessions.mjs')).exercise(app,page,psql,remote);
+  if(clientSessions)await (await import('./database-client-sessions.mjs')).exercise(app,page,psql,remote,panelCancel);
   if(grantOverview)await (await import('./database-grant-overview.mjs')).exercise(app,page,psql,local,remote);
   if(manualReadonly){
     // Disconnect existing sessions on the disposable jump host; keep its listener and published port.

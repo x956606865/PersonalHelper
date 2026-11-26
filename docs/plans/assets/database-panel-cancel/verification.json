@@ -1,0 +1,42 @@
+{
+  "database": "inventory",
+  "clients": [
+    "psql",
+    "订单查询池"
+  ],
+  "waitingBefore": 2,
+  "waitingAfter": 1,
+  "clientSqlstate": "57014",
+  "staleStatus": "finished",
+  "staleButtonFeedback": "查询已结束",
+  "sameSqlNextExecution": "REMOTE",
+  "psqlCompleted": true,
+  "bothConnectionsReused": true,
+  "audit": [
+    {
+      "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1",
+      "outcome": "success"
+    },
+    {
+      "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1;",
+      "outcome": "success"
+    },
+    {
+      "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1",
+      "outcome": "success"
+    },
+    {
+      "sql": "SELECT origin AS psql_origin FROM ops.\"Service checks\" WHERE id=1;",
+      "outcome": "success"
+    },
+    {
+      "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1",
+      "outcome": "cancelled",
+      "error": "工作台已取消查询。"
+    },
+    {
+      "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1;",
+      "outcome": "success"
+    }
+  ]
+}

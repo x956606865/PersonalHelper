@@ -9,7 +9,7 @@ import type {AccessClientSession} from '../contracts/database-access';
 type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
 interface WireSession {
   query:Query;
-  cancel:()=>Promise<void>;
+  cancel:(source?:'workbench')=>Promise<void>;
   control:(command:string,statement:string)=>Promise<void>;
   rejectAborted:(sql:string,params:(string|null)[],fieldsOnly:boolean)=>never;
   close:()=>void;
@@ -152,14 +152,15 @@ function messages(session:WireSession,client:AccessClientSession){
   };
 }
 
-export async function listenReadonlyPostgres(database:string,clients:Set<AccessClientSession>,active:()=>boolean,openSession:()=>WireSession){
+export type ClientSessions=Map<AccessClientSession,WireSession['cancel']>;
+export async function listenReadonlyPostgres(database:string,clients:ClientSessions,active:()=>boolean,openSession:(client:AccessClientSession)=>WireSession){
   const user='rei_task',password=randomBytes(32).toString('base64url');
   const verifier=await createScramSha256Data(password);
   const sockets=new Set<Socket>();
   const cancelKeys=new Map<string,WireSession>();
   const server=createServer(socket=>{
-    const session=openSession();
     const client:AccessClientSession={id:randomUUID(),application:'',connected:0};
+    const session=openSession(client);
     let cancelKey:string|undefined;
     sockets.add(socket);socket.once('close',()=>{
       sockets.delete(socket);
@@ -177,7 +178,7 @@ export async function listenReadonlyPostgres(database:string,clients:Set<AccessC
       onAuthenticated:state=>{
         client.application=state.clientParams?.application_name??'';
         client.connected=Date.now();
-        clients.add(client);
+        clients.set(client,session.cancel);
         // Protocol 3.0 BackendKeyData: a virtual PID and secret for this frontend only.
         const key=randomBytes(8);
         key.writeUInt32BE((key.readUInt32BE() & 0x7fffffff) || 1);

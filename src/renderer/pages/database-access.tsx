@@ -148,6 +148,38 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;bu
       {run.stderr&&<section><small>标准错误</small><pre>{run.stderr}</pre></section>}</details>}
   </article>;
 }
+function ClientSessionRow({client,grantId}:{client:AccessClientSession;grantId:string}){
+  const [requested,setRequested]=useState<string>();
+  const [feedback,setFeedback]=useState('');
+  useEffect(()=>{
+    if(!feedback)return;
+    const timer=setTimeout(()=>setFeedback(''),4000);
+    return ()=>clearTimeout(timer);
+  },[feedback]);
+  async function cancel(executionId:string){
+    setRequested(executionId);
+    setFeedback('');
+    try{
+      const reply=await call({action:'cancelClientQuery',id:grantId,clientId:client.id,executionId});
+      if(reply.kind==='clientQueryCancellation' && reply.status==='finished')setFeedback('查询已结束');
+    }catch(e){
+      setRequested(undefined);
+      setFeedback(e instanceof Error?e.message:String(e));
+    }
+  }
+  const executionId=client.executionId;
+  return <li>
+    <header><strong>{client.application.trim()||'未提供'}</strong>
+      <div className="db-access-actions"><span className="db-access-status">{client.sql!==undefined?'查询中':'空闲'}</span>
+        {executionId&&<button key={executionId} className="btn btn-secondary btn-sm" disabled={requested===executionId}
+          onClick={()=>void cancel(executionId)}>{requested===executionId?'正在取消…':'取消查询'}</button>}
+      </div>
+    </header>
+    <small>连接于 <time dateTime={new Date(client.connected).toISOString()}>{date(client.connected)}</time></small>
+    {client.sql!==undefined&&<pre>{client.sql}</pre>}
+    {feedback&&<small role="status">{feedback}</small>}
+  </li>;
+}
 function GrantSessions({grant}:{grant:AccessGrant}){
   const [sessions,setSessions]=useState<AccessClientSession[]>();
   const [error,setError]=useState('');
@@ -168,11 +200,7 @@ function GrantSessions({grant}:{grant:AccessGrant}){
   const rows=active?sessions:[];
   return <section className="db-access-card db-client-sessions" aria-label="当前客户端">
     <header><strong>当前客户端</strong>{rows&&!error&&<small>{rows.length} 个连接</small>}</header>
-    {active&&error?<Notice tone="error">{error}</Notice>:rows?.length?<ul>{rows.map(client=><li key={client.id}>
-      <header><strong>{client.application.trim()||'未提供'}</strong><span className="db-access-status">{client.sql!==undefined?'查询中':'空闲'}</span></header>
-      <small>连接于 <time dateTime={new Date(client.connected).toISOString()}>{date(client.connected)}</time></small>
-      {client.sql!==undefined&&<pre>{client.sql}</pre>}
-    </li>)}</ul>:<small>{rows?'当前没有已连接的客户端':'正在获取连接…'}</small>}
+    {active&&error?<Notice tone="error">{error}</Notice>:rows?.length?<ul>{rows.map(client=><ClientSessionRow key={client.id} grantId={grant.id} client={client}/>)}</ul>:<small>{rows?'当前没有已连接的客户端':'正在获取连接…'}</small>}
   </section>;
 }
 export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
