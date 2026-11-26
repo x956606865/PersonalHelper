@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {tableKey,type AccessClientSession,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
@@ -148,6 +148,33 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;bu
       {run.stderr&&<section><small>标准错误</small><pre>{run.stderr}</pre></section>}</details>}
   </article>;
 }
+function GrantSessions({grant}:{grant:AccessGrant}){
+  const [sessions,setSessions]=useState<AccessClientSession[]>();
+  const [error,setError]=useState('');
+  const active=grant.status==='active';
+  useEffect(()=>{
+    if(!active)return;
+    let open=true,timer:ReturnType<typeof setTimeout>;
+    async function refresh(){
+      try{
+        const reply=await call({action:'sessions',id:grant.id});
+        if(open && reply.kind==='accessSessions'){setSessions(reply.sessions);setError('');}
+      }catch(e){if(open)setError(String(e));}
+      finally{if(open)timer=setTimeout(refresh,1000);}
+    }
+    void refresh();
+    return ()=>{open=false;clearTimeout(timer);};
+  },[grant.id,active]);
+  const rows=active?sessions:[];
+  return <section className="db-access-card db-client-sessions" aria-label="当前客户端">
+    <header><strong>当前客户端</strong>{rows&&!error&&<small>{rows.length} 个连接</small>}</header>
+    {active&&error?<Notice tone="error">{error}</Notice>:rows?.length?<ul>{rows.map(client=><li key={client.id}>
+      <header><strong>{client.application.trim()||'未提供'}</strong><span className="db-access-status">{client.sql!==undefined?'查询中':'空闲'}</span></header>
+      <small>连接于 <time dateTime={new Date(client.connected).toISOString()}>{date(client.connected)}</time></small>
+      {client.sql!==undefined&&<pre>{client.sql}</pre>}
+    </li>)}</ul>:<small>{rows?'当前没有已连接的客户端':'正在获取连接…'}</small>}
+  </section>;
+}
 export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
@@ -176,6 +203,21 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     if(!overview)api.database!.request({kind:'list'}).then(r=>{if(live && r.kind==='profiles'){setProfiles(r.profiles);setProfile(old=>old||r.profiles[0]?.id||'');}},e=>{if(live)setError(String(e));});
     return ()=>{live=false;off();};
   },[overview]);
+  const historyId=history?.grant.id;
+  useEffect(()=>{
+    if(!historyId)return;
+    let current=true,version=0;
+    const off=api.database!.onAccessChanged(async()=>{
+      const request=++version;
+      try{
+        const reply=await call({action:'history',id:historyId});
+        if(current && request===version && reply.kind==='accessHistory'){
+          setHistory(h=>h?.grant.id===historyId?{...h,entries:reply.entries,scripts:reply.scripts}:h);
+        }
+      }catch(e){if(current && request===version)setError(String(e));}
+    });
+    return ()=>{current=false;off();};
+  },[historyId]);
   async function act(op:AccessAction,grant?:AccessGrant){
     setBusy(true);setError('');setNotice('');
     try{
@@ -218,9 +260,12 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
           <div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
           <small>角色 · {roleStatus(selectedGrant)} {selectedGrant.role&&<code>{selectedGrant.role}</code>}</small>
           {selectedGrant.roleError&&<Notice tone="error">{selectedGrant.roleError}</Notice>}
+          {selectedGrant.status==='active'&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
+            onClick={()=>void act({action:'revoke',id:selectedGrant.id})}>撤销授权</button>}
           {canClean(selectedGrant)&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
             onClick={()=>void act({action:'cleanup',id:selectedGrant.id})}>{selectedGrant.roleError?'重试角色清理':'清理角色'}</button>}
         </section>}
+        {selectedGrant?.role&&<GrantSessions key={selectedGrant.id} grant={selectedGrant}/>}
         {!!history.grant.extensions?.length&&<article className="db-access-card">
           <header><strong>任务授权记录</strong></header>
           <div>首次授权 · {date(history.grant.decided??history.grant.created)}</div><small>{scopeText(history.grant.initialApproved??history.grant.approved)}</small>

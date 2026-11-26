@@ -289,3 +289,9 @@
 .db-grant-table small {display:block;margin-top:3px}
 .db-grant-link {padding:0;border:0;background:transparent;color:var(--primary);font:inherit;font-weight:600;text-align:left;overflow-wrap:anywhere;cursor:pointer}
 .db-grant-link:hover {text-decoration:underline}
+
+.db-client-sessions ul {list-style:none;padding:0;margin:0;display:grid;gap:12px}
+.db-client-sessions li {display:grid;gap:4px;min-width:0}
+.db-client-sessions li+li {border-top:1px solid var(--border);padding-top:12px}
+.db-client-sessions li strong {font-weight:500}
+.db-client-sessions pre {margin:4px 0 0;padding:8px 10px;border-radius:6px;background:var(--muted);font:12px/1.5 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:10em;overflow:auto}

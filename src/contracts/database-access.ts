@@ -20,6 +20,9 @@ export interface AccessGrant {
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
+export interface AccessClientSession {
+  id:string;application:string;connected:number;sql?:string;
+}
 export type AccessParam=string|number|boolean|null;
 export interface AccessAudit {scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'cancelled'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
@@ -55,12 +58,13 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
   z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
-  z.object({action:z.enum(['deny','revoke','history','cleanup','copyReadonlyUri']),id:z.uuid()}),
+  z.object({action:z.enum(['deny','revoke','history','sessions','cleanup','copyReadonlyUri']),id:z.uuid()}),
   z.object({action:z.literal('result'),id:z.number().int().positive()}),
 ]);
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
   | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;columns?:string[];confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'readonlyCatalog';identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[]}[]}
+  | {kind:'accessSessions';sessions:AccessClientSession[]}
   | {kind:'accessHistory';entries:AccessAudit[];scripts:ScriptRunAudit[]}
   | {kind:'accessResult';result:AccessResult};

@@ -1,8 +1,10 @@
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {createServer,type Socket} from 'node:net';
 import type {FieldDef} from 'pg';
 import {BackendError,createScramSha256Data} from 'pg-gateway';
 import {fromNodeSocket} from 'pg-gateway/node';
+
+import type {AccessClientSession} from '../contracts/database-access';
 
 type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
 interface WireSession {
@@ -65,7 +67,11 @@ class Payload {
   textFormats(){const count=this.short();for(let i=0;i<count;i++)if(this.short()!==0)throw unsupported();}
 }
 
-function messages(session:WireSession){
+function messages(session:WireSession,client:AccessClientSession){
+  async function running<T>(sql:string,operation:()=>Promise<T>){
+    client.sql=sql;
+    try{return await operation();}finally{delete client.sql;}
+  }
   const statements=new Map<string,string>();
   const portals=new Map<string,{sql:string;params:(string|null)[]}>();
   let transaction:'I'|'T'|'E'='I';
@@ -98,7 +104,8 @@ function messages(session:WireSession){
     try{
       switch(code){
         case 'Q':{
-          return Buffer.concat([await execute(body.text(),[],true),ready()]);
+          const sql=body.text();
+          return Buffer.concat([await running(sql,()=>execute(sql,[],true)),ready()]);
         }
         case 'P':{
           const name=body.text(),sql=body.text();
@@ -117,11 +124,11 @@ function messages(session:WireSession){
           const portal=portals.get(body.text());if(!portal)throw unsupported();
           if(transactionControl(portal.sql))return packet('n');
           if(transaction==='E')session.rejectAborted(portal.sql,portal.params,true);
-          return description((await session.query(portal.sql,portal.params,true)).fields);
+          return description((await running(portal.sql,()=>session.query(portal.sql,portal.params,true))).fields);
         }
         case 'E':{
           const portal=portals.get(body.text());if(!portal||body.long()!==0)throw unsupported();
-          return await execute(portal.sql,portal.params,false);
+          return await running(portal.sql,()=>execute(portal.sql,portal.params,false));
         }
         case 'C':{
           const target=body.byte(),name=body.text();
@@ -145,27 +152,32 @@ function messages(session:WireSession){
   };
 }
 
-export async function listenReadonlyPostgres(database:string,active:()=>boolean,openSession:()=>WireSession){
+export async function listenReadonlyPostgres(database:string,clients:Set<AccessClientSession>,active:()=>boolean,openSession:()=>WireSession){
   const user='rei_task',password=randomBytes(32).toString('base64url');
   const verifier=await createScramSha256Data(password);
   const sockets=new Set<Socket>();
   const cancelKeys=new Map<string,WireSession>();
   const server=createServer(socket=>{
     const session=openSession();
+    const client:AccessClientSession={id:randomUUID(),application:'',connected:0};
     let cancelKey:string|undefined;
     sockets.add(socket);socket.once('close',()=>{
       sockets.delete(socket);
+      clients.delete(client);
       if(cancelKey)cancelKeys.delete(cancelKey);
       session.close();
     });socket.on('error',()=>{});
-    const handle=messages(session);
+    const handle=messages(session,client);
     void fromNodeSocket(socket,{
       auth:{method:'scram-sha-256',getScramSha256Data:({username},state)=>{
         if(!active()||username!==user||state.clientParams?.database!==database)
           throw BackendError.create({severity:'FATAL',code:'28000',message:'临时连接无效。'});
         return verifier;
       }},
-      onAuthenticated:()=>{
+      onAuthenticated:state=>{
+        client.application=state.clientParams?.application_name??'';
+        client.connected=Date.now();
+        clients.add(client);
         // Protocol 3.0 BackendKeyData: a virtual PID and secret for this frontend only.
         const key=randomBytes(8);
         key.writeUInt32BE((key.readUInt32BE() & 0x7fffffff) || 1);

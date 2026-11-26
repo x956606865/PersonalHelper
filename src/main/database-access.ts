@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessClientSession,type AccessAction,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
@@ -15,7 +15,7 @@ import {readSqlPreview} from './database-sql';
 export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
-interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface Lease {sessions:Set<AccessClientSession>;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface WireRead {pid?:number;cancelled:boolean;signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
@@ -172,7 +172,7 @@ export class DatabaseAccess {
           const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
-          const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+          const lease:Lease={grant,clients:new Set(),sessions:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
           ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
         },
         requestScript:async(id,cwd,script,args)=>{
@@ -260,7 +260,7 @@ export class DatabaseAccess {
       });
       const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved:[],connection:target.connection,
         profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
-      const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+      const lease:Lease={grant,clients:new Set(),sessions:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
       ep.leases.set(id,lease);
       await this.approveReadScope(ep,lease,requested,op.minutes);
       await this.connectionUri(ep,lease);
@@ -425,7 +425,7 @@ export class DatabaseAccess {
   }
   private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
     const active=()=>!script?.controller.signal.aborted && this.live(ep) && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
-    return listenReadonlyPostgres(lease.grant.database,active,()=>{
+    return listenReadonlyPostgres(lease.grant.database,lease.sessions,active,()=>{
       let transaction:Client|undefined;
       let currentRead:WireRead|undefined;
       const release=()=>{
@@ -597,6 +597,11 @@ export class DatabaseAccess {
     }
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
+    if(op.action==='sessions'){
+      const ep=this.manual.get(op.id)??this.current;
+      const sessions=ep?.leases.get(op.id)?.sessions;
+      return {kind:'accessSessions',sessions:sessions?[...sessions]:[]};
+    }
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id)};
     if(op.action==='readonlyCatalog'){

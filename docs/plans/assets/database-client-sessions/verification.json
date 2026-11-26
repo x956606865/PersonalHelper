@@ -1,0 +1,24 @@
+{
+  "database": "inventory",
+  "connection": "远端预发布库",
+  "clients": [
+    "psql",
+    "订单查询池"
+  ],
+  "connected": [
+    "2026-11-26T08:15:44.022Z",
+    "2026-11-26T08:15:44.072Z"
+  ],
+  "unnamedLabel": "未提供",
+  "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=1",
+  "querying": "订单查询池",
+  "idle": "psql",
+  "cancelSqlstate": "57014",
+  "connectionsAfterCancel": 2,
+  "readsAfterCancel": [
+    "REMOTE",
+    "REMOTE"
+  ],
+  "connectionsAfterRevoke": 0,
+  "retainedRoles": 1
+}
