@@ -1,0 +1,17 @@
+{
+  "inventory": {
+    "before": 3,
+    "after": 3
+  },
+  "orders": {
+    "before": 5,
+    "after": 5
+  },
+  "discovered": [
+    "订单"
+  ],
+  "oldGrantRevoked": true,
+  "oldUriRejected": true,
+  "newRequest": "pending",
+  "stoppedAfterRestart": true
+}

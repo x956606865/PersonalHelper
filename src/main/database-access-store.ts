@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import {chmodSync,openSync,closeSync} from 'node:fs';
+import {chmodSync,openSync,closeSync,existsSync} from 'node:fs';
 import type {AccessAudit,AccessGrant,AccessResult,ScriptRun,ScriptRunAudit} from '../contracts/database-access';
 
 export class AccessStore {
@@ -16,6 +16,7 @@ export class AccessStore {
           CASE json_extract(record,'$.status') WHEN 'stopping' THEN 'stopped' ELSE 'cancelled' END)
           WHERE json_extract(record,'$.status') IN ('pending','running','stopping');
         CREATE TABLE IF NOT EXISTS mcp_config(id INTEGER PRIMARY KEY CHECK(id=1),port INTEGER NOT NULL,token TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS mcp_restore(id INTEGER PRIMARY KEY CHECK(id=1), running INTEGER NOT NULL, profiles TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
         CREATE TABLE IF NOT EXISTS read_batches(read_id INTEGER, first_row INTEGER, end_row INTEGER, rows TEXT NOT NULL, PRIMARY KEY(read_id,first_row));
@@ -32,6 +33,15 @@ export class AccessStore {
   }
   mcpConfig(){return this.db.prepare<[],{port:number;token:string}>('SELECT port,token FROM mcp_config WHERE id=1').get();}
   saveMcpConfig(port:number,token:string){this.db.prepare('INSERT INTO mcp_config VALUES (1,?,?)').run(port,token);}
+  mcpRestore(){
+    if(!this.connection && !existsSync(this.file))return;
+    const row=this.db.prepare<[],{running:number;profiles:string}>('SELECT running,profiles FROM mcp_restore WHERE id=1').get();
+    return row && {running:!!row.running,profiles:JSON.parse(row.profiles) as string[]};
+  }
+  rememberMcp(value:{running:boolean;profiles:string[]}|undefined){
+    if(value)this.db.prepare('INSERT OR REPLACE INTO mcp_restore VALUES (1,?,?)').run(Number(value.running),JSON.stringify(value.profiles));
+    else this.db.prepare('DELETE FROM mcp_restore WHERE id=1').run();
+  }
   allows(target:string,relation:string){
     return !!this.db.prepare('SELECT 1 FROM write_policies WHERE target=? AND relation=?').get(target,relation);
   }

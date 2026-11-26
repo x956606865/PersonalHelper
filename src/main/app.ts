@@ -537,6 +537,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.on('closed', () => releaseWindow(window));
   window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
+  if(role==='driver' && !window.isDestroyed())await database.restoreAccess(window.id);
 }
 
 /** Tray, re-launch, Dock click and the edge dock all bring up the same main window, recreating it if needed. */

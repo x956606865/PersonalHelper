@@ -297,7 +297,7 @@ function DatabaseWritePolicy({profile,server,busy,act}:{profile:string;server?:M
 }
 export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
-  const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selection,setSelection]=useState<string[]>(initial?[initial]:[]);
+  const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selection,setSelection]=useState<string[]>();
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
@@ -310,7 +310,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
   const [policyKey,setPolicyKey]=useState('');
   const [changingShare,setChangingShare]=useState<{id:string;checked:boolean}>();
-  const sharing=state?.endpoint?state.shared:selection;
+  const [changingRestore,setChangingRestore]=useState<boolean>();
+  const sharing=state?.endpoint?state.shared:selection??(state?.rememberMcp?state.shared:initial?[initial]:[]);
   function approvalScope(profileId:string){
     const policies=state?.endpoints.find(server=>server.profile===profileId)?.policies??[];
     const catalog:ColumnCatalog=new Map(policies.map(p=>[tableKey(p.table),p.columns??[]]));
@@ -352,7 +353,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
+      if(r.kind==='accessState'){setState(r);if(op.action==='stop')setSelection(undefined);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
       if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setReviewAccount(false);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
       if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount'||op.action==='issueReviewedAccount')){setDraft(undefined);setNotice(op.action==='issueReviewedAccount' || op.action==='issueReadonly' && op.tables.some(t=>t.mode==='propose_update')?'已签发审批更新连接':'已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
@@ -507,9 +508,15 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         <section className="db-access-card" aria-label="本地 MCP">
           <header><strong>本地 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
           {state?.endpoint&&<code>{state.endpoint}</code>}
+          <label className="db-mcp-restore"><input type="checkbox" disabled={!state||busy} checked={changingRestore??!!state?.rememberMcp}
+            onChange={e=>{
+              const enabled=e.target.checked;setChangingRestore(enabled);
+              void act({action:'rememberMcp',enabled,profiles:sharing}).finally(()=>setChangingRestore(undefined));
+            }}/>下次打开工作台时恢复 MCP</label>
+          {state?.restoreError&&<Notice tone="error">{state.restoreError}</Notice>}
           <div className="db-access-actions">{state?.endpoint?<><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyConfig'})}>{copied?'已复制配置':'复制客户端配置'}</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'stop'})}>停止 MCP</button></>:
-            <button className="btn btn-primary btn-sm" disabled={!state||busy} onClick={()=>act({action:'start',profiles:selection})}>启用 MCP</button>}</div>
+            <button className="btn btn-primary btn-sm" disabled={!state||busy} onClick={()=>act({action:'start',profiles:sharing})}>启用 MCP</button>}</div>
         </section>
         <section className="db-access-card db-mcp-databases" aria-label="允许客户端申请的数据库">
           <header><strong>允许客户端申请的数据库</strong></header>
@@ -522,7 +529,11 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
                   setChangingShare({id:p.id,checked});
                   void act({action:checked?'shareDatabase':'unshareDatabase',profile:p.id}).finally(()=>setChangingShare(undefined));
                 }
-                else setSelection(old=>checked?[...old,p.id]:old.filter(id=>id!==p.id));
+                else {
+                  const profiles=checked?[...sharing,p.id]:sharing.filter(id=>id!==p.id);
+                  if(state?.rememberMcp){setSelection(undefined);void act({action:'rememberMcp',enabled:true,profiles});}
+                  else setSelection(profiles);
+                }
               }}/><strong>{p.name}</strong>{project&&<small>{project}</small>}<code>{p.database}</code></label>
             {state?.shared.includes(p.id)&&!p.aiReadonlyAccount&&<DatabaseWritePolicy profile={p.id} server={state.endpoints.find(s=>s.profile===p.id)} busy={busy} act={act}/>}
           </div>;})}

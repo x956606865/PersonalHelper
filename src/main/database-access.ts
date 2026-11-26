@@ -76,6 +76,19 @@ interface Gateway {
 }
 export class DatabaseAccess {
   private gateway?:Gateway;
+  private restoreError?:string;
+  async restore(owner:number){
+    try{
+      const saved=this.store.mcpRestore();
+      if(saved?.running && !this.gateway)await this.start(owner,saved.profiles);
+    }catch(e){
+      this.restoreError='恢复本地 MCP 失败：'+(e instanceof Error?e.message:String(e));
+      this.changed();
+    }
+  }
+  private rememberRunning(gateway:Gateway,running:boolean){
+    if(this.store.mcpRestore())this.store.rememberMcp({running,profiles:[...gateway.shared]});
+  }
   private manual=new Map<string,Endpoint>();
   private mcp=new Map<string,Endpoint>();
   private live(ep:Endpoint){return !ep.stopping && (this.mcp.get(ep.profile)===ep || this.manual.get(ep.session)===ep);}
@@ -107,6 +120,8 @@ export class DatabaseAccess {
   }
   async profileChanged(id:string){
     const ep=this.mcp.get(id);
+    const saved=this.store.mcpRestore();
+    if(saved?.profiles.includes(id))this.store.rememberMcp({...saved,profiles:saved.profiles.filter(p=>p!==id)});
     if(this.gateway?.shared.delete(id))this.changed();
     await Promise.all([ep?this.stop(ep):undefined,
       ...[...this.manual.values()].filter(ep=>ep.profile===id && ep.leases.get(ep.session)?.grant.account).map(ep=>this.closeManual(ep))]);
@@ -229,6 +244,7 @@ export class DatabaseAccess {
       },saved);
       check();
       if(!saved)this.store.saveMcpConfig(gateway.listener.port,gateway.listener.token);
+      this.rememberRunning(gateway,true);this.restoreError=undefined;
       this.changed();
     }catch(e){
       gateway.listener?.close();if(this.gateway===gateway)this.gateway=undefined;
@@ -948,18 +964,23 @@ export class DatabaseAccess {
       }finally{target.close();}
     }
     if(op.action==='issueReadonly' || op.action==='issueSavedAccount' || op.action==='issueReviewedAccount')await this.issueReadonly(owner,op);
+    if(op.action==='rememberMcp'){
+      if(this.gateway && this.gateway.owner!==owner)throw new Error('请在启用本地 MCP 的窗口中操作。');
+      this.store.rememberMcp(op.enabled?{running:!!this.gateway?.listener,profiles:[...new Set(this.gateway?.shared??op.profiles)]}:undefined);
+      this.restoreError=undefined;this.changed();
+    }
     if(op.action==='start')await this.start(owner,op.profiles);
     if(op.action==='stop'||op.action==='copyConfig'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
       const gateway=this.gateway;
       if(!gateway?.listener || gateway.owner!==owner)throw new Error('请在启用本地 MCP 的窗口中操作。');
-      if(op.action==='stop')await this.stopGateway();
+      if(op.action==='stop'){this.rememberRunning(gateway,false);await this.stopGateway();}
       if(op.action==='copyConfig'){
         const {url,token}=gateway.listener;
         clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2));
       }
-      if(op.action==='shareDatabase'){await this.metadata(op.profile);gateway.shared.add(op.profile);}
+      if(op.action==='shareDatabase'){await this.metadata(op.profile);gateway.shared.add(op.profile);this.rememberRunning(gateway,true);}
       if(op.action==='unshareDatabase'){
-        gateway.shared.delete(op.profile);
+        gateway.shared.delete(op.profile);this.rememberRunning(gateway,true);
         const removed=this.mcp.get(op.profile);if(removed)await this.stop(removed);
       }
       if(op.action==='loadPolicies')await this.databaseTools(gateway,op.profile);
@@ -1070,7 +1091,8 @@ export class DatabaseAccess {
     const active=[...this.mcp.values()].filter(ep=>ep.owner===owner && ep.tools && !ep.stopping);
     const endpoints=active.map(ep=>this.endpointState(ep)),single=endpoints.length===1?endpoints[0]:undefined;
     const gateway=this.gateway?.owner===owner?this.gateway:undefined;
-    return {kind:'accessState',shared:[...gateway?.shared.keys()??[]],updateNotice,endpoints,endpoint:gateway?.listener?.url,connection:single?.connection,database:single?.database,target:single?.target,policies:single?.policies??[],
+    const saved=this.store.mcpRestore();
+    return {kind:'accessState',rememberMcp:!!saved,restoreError:this.restoreError,shared:gateway?[...gateway.shared]:saved?.profiles??[],updateNotice,endpoints,endpoint:gateway?.listener?.url,connection:single?.connection,database:single?.database,target:single?.target,policies:single?.policies??[],
       scripts:active.flatMap(ep=>[...ep.scripts.values()].map(({run,review})=>({...run,review}))),
       updates:this.endpoints().flatMap(e=>[...e.updates.values()].filter(u=>['pending','executing'].includes(u.status))),grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }

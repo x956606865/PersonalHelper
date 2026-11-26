@@ -88,6 +88,7 @@ export class DatabaseHost {
     const shutdown=()=>{void s.client?.end().catch(()=>{});s.child?.kill();s.ssh?.close();};
     if(s.sql)void s.sql.cancel().then(shutdown,shutdown);else shutdown();
   }
+  restoreAccess(owner:number){return this.access.restore(owner);}
   shutdownAccess(){return this.access.shutdown();}
   async release(owner:number){
     const sessions=[...this.sessions].filter(([,s])=>s.owner===owner);
