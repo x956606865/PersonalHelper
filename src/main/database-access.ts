@@ -183,6 +183,10 @@ export class DatabaseAccess {
           if(!['stopped','finished','failed'].includes(run.status))throw new Error('只能查看已结束运行的脚本结果。');
           return {status:run.status,...this.store.scriptEvidence(id,runId,query,offset)};
         },
+        queryEvidence:(id,queryRef,row)=>{
+          this.requireActive(ep,lookup(id));
+          return this.store.queryEvidence(id,queryRef,row);
+        },
         connection:id=>this.connectionUri(ep,lookup(id)),
         status:id=>{
           const {grant}=lookup(id);
@@ -445,8 +449,8 @@ export class DatabaseAccess {
       if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
       await client.query('COMMIT');authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
-      this.changed();return result;
+      const queryRef=this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      this.changed();return wire || operation==='describe'?result:{...result,queryRef};
     }catch(e){
       const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
         ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);

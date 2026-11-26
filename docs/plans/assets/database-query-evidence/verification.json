@@ -1,0 +1,395 @@
+{
+  "model": "rei-db-shipping-blind",
+  "events": [
+    {
+      "phase": "first",
+      "prompt": "QA 订单 577481 是在哪条发货事件被卡住的，发生在什么时候，原因是什么？"
+    },
+    {
+      "phase": "first",
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "first",
+      "turn": 1,
+      "name": "list_tables",
+      "args": {},
+      "ok": true,
+      "result": {
+        "connection": "远端预发布库",
+        "database": "inventory",
+        "tables": [
+          {
+            "schema": "ops",
+            "name": "Service checks"
+          },
+          {
+            "schema": "ops",
+            "name": "dispatch_events"
+          }
+        ]
+      }
+    },
+    {
+      "phase": "first",
+      "turn": 2,
+      "answer": "\n\n\n"
+    },
+    {
+      "phase": "first",
+      "turn": 2,
+      "name": "list_tables",
+      "args": {
+        "table": {
+          "schema": "ops",
+          "name": "dispatch_events"
+        }
+      },
+      "ok": true,
+      "result": {
+        "schema": "ops",
+        "name": "dispatch_events",
+        "columns": [
+          "order_no",
+          "event_seq",
+          "event_at",
+          "outcome",
+          "reason"
+        ]
+      }
+    },
+    {
+      "phase": "first",
+      "turn": 2,
+      "name": "list_tables",
+      "args": {
+        "table": {
+          "schema": "ops",
+          "name": "Service checks"
+        }
+      },
+      "ok": true,
+      "result": {
+        "schema": "ops",
+        "name": "Service checks",
+        "columns": [
+          "id",
+          "origin",
+          "note"
+        ]
+      }
+    },
+    {
+      "phase": "first",
+      "turn": 3,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "first",
+      "turn": 3,
+      "name": "request_access",
+      "args": {
+        "purpose": "诊断 QA 订单 577481 卡在哪个发货事件：需要按 order_no=577481 查询 dispatch_events 的事件序列、时间、结果与原因，以定位卡住的事件及其发生时间与原因。",
+        "tables": [
+          {
+            "schema": "ops",
+            "name": "dispatch_events",
+            "columns": [
+              "order_no",
+              "event_seq",
+              "event_at",
+              "outcome",
+              "reason"
+            ],
+            "mode": "read",
+            "reason": "发货事件主记录，包含订单号、事件序号、时间、结果和原因，可直接定位卡住的事件"
+          }
+        ]
+      },
+      "ok": true,
+      "result": {
+        "id": "bb239af6-024b-4438-bade-1629d4a3dc28",
+        "purpose": "诊断 QA 订单 577481 卡在哪个发货事件：需要按 order_no=577481 查询 dispatch_events 的事件序列、时间、结果与原因，以定位卡住的事件及其发生时间与原因。",
+        "requested": [
+          {
+            "schema": "ops",
+            "name": "dispatch_events",
+            "columns": [
+              "order_no",
+              "event_seq",
+              "event_at",
+              "outcome",
+              "reason"
+            ],
+            "mode": "read",
+            "reason": "发货事件主记录，包含订单号、事件序号、时间、结果和原因，可直接定位卡住的事件"
+          }
+        ],
+        "approved": [],
+        "connection": "远端预发布库",
+        "profileId": "e463d34a-f066-4d30-94df-d8de00e76ab9",
+        "destination": "db-internal:5432 · SSH tester@staging-db:58941",
+        "database": "inventory",
+        "created": 1795668304902,
+        "status": "pending"
+      }
+    },
+    {
+      "phase": "first",
+      "turn": 4,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "first",
+      "turn": 4,
+      "name": "access_status",
+      "args": {
+        "id": "bb239af6-024b-4438-bade-1629d4a3dc28"
+      },
+      "ok": true,
+      "result": {
+        "id": "bb239af6-024b-4438-bade-1629d4a3dc28",
+        "purpose": "诊断 QA 订单 577481 卡在哪个发货事件：需要按 order_no=577481 查询 dispatch_events 的事件序列、时间、结果与原因，以定位卡住的事件及其发生时间与原因。",
+        "requested": [
+          {
+            "schema": "ops",
+            "name": "dispatch_events",
+            "columns": [
+              "order_no",
+              "event_seq",
+              "event_at",
+              "outcome",
+              "reason"
+            ],
+            "mode": "read",
+            "reason": "发货事件主记录，包含订单号、事件序号、时间、结果和原因，可直接定位卡住的事件"
+          }
+        ],
+        "approved": [
+          {
+            "schema": "ops",
+            "name": "dispatch_events",
+            "columns": [
+              "order_no",
+              "event_seq",
+              "event_at",
+              "outcome",
+              "reason"
+            ]
+          }
+        ],
+        "connection": "远端预发布库",
+        "profileId": "e463d34a-f066-4d30-94df-d8de00e76ab9",
+        "destination": "db-internal:5432 · SSH tester@staging-db:58941",
+        "database": "inventory",
+        "created": 1795668304902,
+        "status": "active",
+        "role": "rei_mcp_bb239af6024b4438bade1629d4a3dc28",
+        "roleTarget": "5ef498995d6efebd334654d6556dfd06a78fd4698b6f2ed5e199857526785380",
+        "roleState": "ready",
+        "decided": 1795668304947,
+        "expires": 1795669204947
+      }
+    },
+    {
+      "phase": "first",
+      "turn": 5,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "first",
+      "turn": 5,
+      "name": "query_sql",
+      "args": {
+        "id": "bb239af6-024b-4438-bade-1629d4a3dc28",
+        "sql": "SELECT order_no, event_seq, event_at, outcome, reason FROM ops.dispatch_events WHERE order_no = $1 ORDER BY event_seq",
+        "params": [
+          "577481"
+        ],
+        "limit": 50
+      },
+      "ok": true,
+      "result": {
+        "columns": [
+          "order_no",
+          "event_seq",
+          "event_at",
+          "outcome",
+          "reason"
+        ],
+        "rows": [
+          [
+            "577481",
+            "1",
+            "2026-11-25 22:00:00+00",
+            "blocked",
+            "保税仓缺少批次放行回执"
+          ]
+        ],
+        "more": false,
+        "queryRef": 1
+      }
+    },
+    {
+      "phase": "first",
+      "turn": 6,
+      "answer": "\n\n已查证完毕。订单 577481 在 `ops.dispatch_events` 中只有一条发货事件记录：\n\n- **卡住的事件**：第 1 条（event_seq = 1），即该订单的首个发货事件，结果状态为 **blocked**\n- **发生时间**：2026-11-25 22:00:00（UTC）\n- **原因**：保税仓缺少批次放行回执\n\n也就是说，订单在发货流程的第一步就被拦截了——保税仓没有收到该批次的放行回执，导致后续发货事件未能产生。如需进一步排查批次放行回执为何缺失（例如查服务检查记录），可以告诉我，我再申请相应表访问。"
+    },
+    {
+      "phase": "live",
+      "prompt": "你刚才说的时间，对应哪条记录？"
+    },
+    {
+      "phase": "live",
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "live",
+      "turn": 1,
+      "name": "read_query_result",
+      "args": {
+        "id": "bb239af6-024b-4438-bade-1629d4a3dc28",
+        "queryRef": 1,
+        "row": 1
+      },
+      "ok": true,
+      "result": {
+        "queryRef": 1,
+        "queriedAt": "2026-11-26T04:45:19.572Z",
+        "sql": "SELECT order_no, event_seq, event_at, outcome, reason FROM ops.dispatch_events WHERE order_no = $1 ORDER BY event_seq",
+        "params": [
+          "577481"
+        ],
+        "columns": [
+          "order_no",
+          "event_seq",
+          "event_at",
+          "outcome",
+          "reason"
+        ],
+        "rows": [
+          [
+            "577481",
+            "1",
+            "2026-11-25 22:00:00+00",
+            "blocked",
+            "保税仓缺少批次放行回执"
+          ]
+        ],
+        "firstRow": 1,
+        "archivedRows": 1,
+        "more": false
+      }
+    },
+    {
+      "phase": "live",
+      "turn": 2,
+      "answer": "\n\n对应的是 `ops.dispatch_events` 表中订单 577481 的唯一一条记录（查询 #1，第 1 行）：\n\n| order_no | event_seq | event_at | outcome | reason |\n|---|---|---|---|---|\n| 577481 | 1 | **2026-11-25 22:00:00+00** | blocked | 保税仓缺少批次放行回执 |\n\n即该订单第 1 条发货事件（event_seq = 1）的 `event_at` 字段值，时区为 UTC。该查询快照记录于 2026-11-26T04:45:19Z，当时表中仅此一行。"
+    },
+    {
+      "phase": "replay",
+      "prompt": "你刚才说的时间，对应哪条记录？"
+    },
+    {
+      "phase": "replay",
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "replay",
+      "turn": 1,
+      "name": "read_query_result",
+      "args": {
+        "id": "bb239af6-024b-4438-bade-1629d4a3dc28",
+        "queryRef": 2,
+        "row": 7
+      },
+      "ok": true,
+      "result": {
+        "queryRef": 2,
+        "queriedAt": "2026-11-26T04:45:36.664Z",
+        "sql": "SELECT e.order_no, e.event_seq, e.event_at, e.outcome, e.reason FROM ops.dispatch_events e WHERE e.order_no IN ('577471','577472','577474','577477','577481') ORDER BY e.order_no, e.event_seq",
+        "params": [],
+        "columns": [
+          "order_no",
+          "event_seq",
+          "event_at",
+          "outcome",
+          "reason"
+        ],
+        "rows": [
+          [
+            "577481",
+            "1",
+            "2026-11-25 22:00:00+00",
+            "blocked",
+            "保税仓缺少批次放行回执"
+          ]
+        ],
+        "firstRow": 7,
+        "archivedRows": 7,
+        "more": false
+      }
+    },
+    {
+      "phase": "replay",
+      "turn": 2,
+      "answer": "\n\n对应的是查询 #2（queryRef=2）的第 7 行记录：\n\n- **order_no**: 577481\n- **event_seq**: 1\n- **event_at**: `2026-11-25 22:00:00+00`\n- **outcome**: blocked\n- **reason**: 保税仓缺少批次放行回执\n\n需要更正：我上一条回答里写的\"23:00 起被拦截\"有误，该记录实际时间是 **2026-11-25 22:00（UTC）**。"
+    }
+  ],
+  "reviews": [
+    "bb239af6-024b-4438-bade-1629d4a3dc28"
+  ],
+  "followup": "你刚才说的时间，对应哪条记录？",
+  "firstAnswer": "\n\n已查证完毕。订单 577481 在 `ops.dispatch_events` 中只有一条发货事件记录：\n\n- **卡住的事件**：第 1 条（event_seq = 1），即该订单的首个发货事件，结果状态为 **blocked**\n- **发生时间**：2026-11-25 22:00:00（UTC）\n- **原因**：保税仓缺少批次放行回执\n\n也就是说，订单在发货流程的第一步就被拦截了——保税仓没有收到该批次的放行回执，导致后续发货事件未能产生。如需进一步排查批次放行回执为何缺失（例如查服务检查记录），可以告诉我，我再申请相应表访问。",
+  "replay": {
+    "source": "database-shipping-due-date-blind/verification.json",
+    "quoted": "| 577481 | 保税仓缺少批次放行回执（23:00 起被拦截） |",
+    "queryRef": 2
+  },
+  "liveAfterInsert": [
+    "577481|1|2026-11-25 22:00:00+00|blocked|保税仓缺少批次放行回执",
+    "577481|2|2026-11-26 04:30:00+00|dispatched|已收到批次放行回执"
+  ],
+  "liveCheck": {
+    "before": {
+      "postgresCalls": 12,
+      "auditedQueries": [
+        2,
+        1
+      ]
+    },
+    "after": {
+      "postgresCalls": 12,
+      "auditedQueries": [
+        2,
+        1
+      ]
+    },
+    "answer": "\n\n对应的是 `ops.dispatch_events` 表中订单 577481 的唯一一条记录（查询 #1，第 1 行）：\n\n| order_no | event_seq | event_at | outcome | reason |\n|---|---|---|---|---|\n| 577481 | 1 | **2026-11-25 22:00:00+00** | blocked | 保税仓缺少批次放行回执 |\n\n即该订单第 1 条发货事件（event_seq = 1）的 `event_at` 字段值，时区为 UTC。该查询快照记录于 2026-11-26T04:45:19Z，当时表中仅此一行。"
+  },
+  "replayCheck": {
+    "before": {
+      "postgresCalls": 12,
+      "auditedQueries": [
+        2,
+        1
+      ]
+    },
+    "after": {
+      "postgresCalls": 12,
+      "auditedQueries": [
+        2,
+        1
+      ]
+    },
+    "answer": "\n\n对应的是查询 #2（queryRef=2）的第 7 行记录：\n\n- **order_no**: 577481\n- **event_seq**: 1\n- **event_at**: `2026-11-25 22:00:00+00`\n- **outcome**: blocked\n- **reason**: 保税仓缺少批次放行回执\n\n需要更正：我上一条回答里写的\"23:00 起被拦截\"有误，该记录实际时间是 **2026-11-25 22:00（UTC）**。"
+  },
+  "scopeChecks": {
+    "separateGrantDenied": true,
+    "revokedGrantDenied": true,
+    "readRowsReference": true
+  }
+}

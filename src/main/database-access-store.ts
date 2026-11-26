@@ -50,11 +50,24 @@ export class AccessStore {
     return this.db.prepare<[],{record:string}>('SELECT record FROM grants ORDER BY rowid DESC').all().map(row=>JSON.parse(row.record) as AccessGrant);
   }
   add(id:string,entry:Omit<AccessAudit,'id'>,result?:AccessResult){
-    this.db.prepare('INSERT INTO reads(grant_id,summary,result) VALUES (?,?,?)').run(id,JSON.stringify(entry),result?JSON.stringify(result):null);
+    const inserted=this.db.prepare('INSERT INTO reads(grant_id,summary,result) VALUES (?,?,?)').run(id,JSON.stringify(entry),result?JSON.stringify(result):null);
+    return Number(inserted.lastInsertRowid);
   }
   history(grant:string):AccessAudit[]{
     return this.db.prepare<[string],{id:number;summary:string}>('SELECT id,summary FROM reads WHERE grant_id=? ORDER BY id DESC').all(grant)
       .map(row=>({...JSON.parse(row.summary),id:row.id}));
+  }
+  queryEvidence(grant:string,queryRef:number,row?:number){
+    const entry=this.db.prepare<[string,number],{summary:string;result:string}>(`
+      SELECT summary,result FROM reads WHERE grant_id=? AND id=? AND result IS NOT NULL
+        AND coalesce(json_extract(summary,'$.operation'),'query')='query'
+        AND json_extract(summary,'$.scriptRunId') IS NULL`).get(grant,queryRef);
+    if(!entry)throw new Error('本任务没有这条查询结果。');
+    const {sql,params,started}=JSON.parse(entry.summary) as AccessAudit;
+    const result=JSON.parse(entry.result) as AccessResult;
+    if(row!==undefined && row>result.rows.length)throw new Error('行号超出本次留档范围。');
+    return {queryRef,queriedAt:new Date(started).toISOString(),sql,params,columns:result.columns,rows:row===undefined?result.rows:[result.rows[row-1]],
+      firstRow:row??1,archivedRows:result.rows.length,more:result.more};
   }
   scriptEvidence(grant:string,run:string,query:number,offset:number){
     const row=this.db.prepare<[string,string,number],{summary:string;result:string|null;total:number}>(`
