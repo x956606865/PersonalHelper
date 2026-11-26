@@ -79,7 +79,8 @@ const waitApproval=process.argv.includes('--wait-approval');
 const clientCredentials=process.argv.includes('--client-credentials')?await import('./database-client-credentials.mjs'):undefined;
 const clientScope=process.argv.includes('--client-database-scope')?await import('./database-client-scope.mjs'):undefined;
 const recoverGrants=process.argv.includes('--recover-grants');
-const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials || clientScope || recoverGrants;
+const releaseAccess=process.argv.includes('--release-access')?await import('./database-release-access.mjs'):undefined;
+const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials || clientScope || recoverGrants || releaseAccess;
 const localProject=clientScope?'订单':'库存';
 const multiMcp=process.argv.includes('--multi-mcp');
 const localName=clientScope?'生产':projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
@@ -225,6 +226,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  const releasedGrant=await releaseAccess?.exercise(app,page);
   if(recoverGrants)await (await import('./database-recover-grants.mjs')).exercise(app,page);
   const scopedClients=await clientScope?.exercise(app,page);
   const credentialRun=await clientCredentials?.exercise(app,page,legacyCredential);
@@ -330,6 +332,7 @@ try{
     await restoreMcp.verifyStopped(page,restoreFixture);
     await page.getByRole('button',{name:'数据库',exact:true}).click();
   }else await launch();
+  if(releaseAccess)await releaseAccess.afterRestart(page,releasedGrant);
   if(clientScope)await clientScope.afterRestart(app,page,scopedClients);
   if(clientCredentials)await clientCredentials.afterRestart(app,page,credentialRun);
   if(projectBinding)await projectBinding.verifyRestart(page,localName,remoteName);

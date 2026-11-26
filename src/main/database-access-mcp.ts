@@ -18,6 +18,7 @@ export interface AccessTools {
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
   request(credential:McpCredential,purpose:string,tables:RequestedTable[],id?:string):unknown;
+  release(id:string):Promise<unknown>;
   status(id:string,waitSeconds:number,signal:AbortSignal):Promise<unknown>;
   read(id:string,table:AccessTable,limit:number,filter?:{column:string;value:string}):Promise<unknown>;
 }
@@ -87,6 +88,8 @@ export async function listenDatabaseMcp(directory:McpDirectory,port?:number){
         async({connectionId,purpose,tables})=>content(await (await directory.resolve(credential,connectionId)).requestUpdateConnection(credential,purpose,tables)));
       server.registerTool('get_reviewed_connection',{description:'Obtain the temporary loopback PostgreSQL URI after a field-scoped update connection is approved. Pass it privately to the external client. Keep credentials out of chat and logs. Only report a change after PostgreSQL confirms it.',
         inputSchema:taskInput({})},async({id})=>content(await directory.task(credential,id).connection(id,true)));
+      server.registerTool('release_access',{description:'Explicitly return your own active grant once work on that task is complete. This closes its open PostgreSQL sessions and invalidates its temporary connection strings. Leave it active for temporary disconnects or further work. Repeating the call returns the original release time.',
+        inputSchema:taskInput({})},async({id})=>content(await directory.task(credential,id).release(id)));
       server.registerTool('access_status',{description:'Read the current grant and extension decisions. Supply waitSeconds to wait for a pending grant or its pending extension. On timeout, pending means the same request is still open: wait again with the same id. On denial stop. For extensions inspect their status even if the task is active. In user-facing text call propose_update “提交修改建议的资格”. The terms “写权限” and “write access” incorrectly imply direct SQL execution; avoid both, including in progress updates and request reasons. This scope decision performs no row update.',
         inputSchema:taskInput({waitSeconds:z.number().int().min(0).max(45).default(0).describe('Seconds to wait for a decision; 0 returns immediately.')})},
         async({id,waitSeconds},{signal})=>content(await directory.task(credential,id).status(id,waitSeconds,signal)));

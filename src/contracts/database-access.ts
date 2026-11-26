@@ -10,7 +10,7 @@ export type SavedUpdateTable=z.infer<typeof savedUpdateTable>;
 export const requestedTable=tablePermission.extend({reason:z.string().trim().min(1).max(500).optional()});
 export type RequestedTable=z.infer<typeof requestedTable>;
 export const tableKey=(t:AccessTable)=>JSON.stringify([t.schema,t.name]);
-export type AccessStatus='pending'|'active'|'denied'|'revoked'|'expired';
+export type AccessStatus='pending'|'active'|'denied'|'revoked'|'released'|'expired';
 export type ApprovedTable=z.infer<typeof tablePermission> & {updateColumns?:string[];oid?:string};
 export interface AccessExtension {
   id:string;evidence:string;requested:RequestedTable[];approved:ApprovedTable[];created:number;decided?:number;

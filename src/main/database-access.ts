@@ -151,7 +151,7 @@ export class DatabaseAccess {
     catch(e){grant.roleState='cleanupPending';grant.roleError=e instanceof Error?e.message:String(e);}
     this.store.save(grant);this.changed();
   }
-  private end(ep:Endpoint,lease:Lease,status:'revoked'|'denied'|'expired'){
+  private end(ep:Endpoint,lease:Lease,status:'revoked'|'released'|'denied'|'expired'){
     if(lease.ending)return lease.ending;
     clearTimeout(lease.timer);
     lease.grant.status=status;lease.grant.ended=Date.now();
@@ -385,6 +385,15 @@ export class DatabaseAccess {
           const lease=lookup(id);
           if(reviewed && !lease.grant.requestedUpdates)throw new Error('请先通过 request_update_connection 申请字段范围。');
           return this.connectionUri(ep,lease,reviewed);
+        },
+        release:async id=>{
+          const lease=lookup(id),grant=lease.grant;
+          if(grant.status==='released')await lease.ending;
+          else{
+            this.requireActive(ep,lease);
+            await this.end(ep,lease,'released');
+          }
+          return {id,status:grant.status,ended:grant.ended,credential:grant.credential};
         },
         status:async(id,waitSeconds,signal)=>{
           const lease=lookup(id),grant=lease.grant;
@@ -919,7 +928,7 @@ export class DatabaseAccess {
       const queryRef=this.store.add(lease.grant.id,{session:wire?.session,scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return wire || operation==='describe'?result:{...result,queryRef};
     }catch(e){
-      const ended=lease.grant.status==='revoked' || lease.grant.status==='expired';
+      const ended=['revoked','released','expired'].includes(lease.grant.status);
       const cancelled=wire?.read.cancelled && !ended;
       let error=cancelled?(wire?.read.cancelSource==='workbench'?'工作台已取消查询。':'客户端已取消查询。'):client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
       if(e instanceof Error && 'code' in e && e.code==='42501' && !ended && !cancelled){
@@ -1091,7 +1100,7 @@ export class DatabaseAccess {
     }
     if(op.action==='cleanup'){
       const grant=this.store.list().find(g=>g.id===op.id);
-      if(!grant || grant.roleState!=='cleanupPending' || !['expired','revoked','denied'].includes(grant.status))
+      if(!grant || grant.roleState!=='cleanupPending' || !['expired','revoked','released','denied'].includes(grant.status))
         throw new Error('没有需要清理的角色。');
       await ep?.leases.get(grant.id)?.ending;
       const target=await this.open(owner,grant.profileId,randomUUID());

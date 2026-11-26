@@ -10,7 +10,7 @@ import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
-const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',expired:'已过期'};
+const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',released:'已归还',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
 type ColumnCatalog=Map<string,string[]>;
 function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,valid=true,existing=[],approve,deny}:{requested:RequestedTable[];writable:Set<string>;catalog:ColumnCatalog;busy:boolean;extension?:boolean;issuing?:boolean;valid?:boolean;existing?:ApprovedTable[];
@@ -89,7 +89,7 @@ const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('
 const scopeText=(tables:ApprovedTable[])=>tables.map(t=>t.schema+'.'+t.name+'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）').join('、');
 const extensionLabels:Record<AccessExtension['status'],string>={approved:'已批准',denied:'已拒绝',closed:'已失效',pending:'待确认'};
 const grantSource=(g:AccessGrant)=>g.source==='manual'?'手动签发':'MCP 申请';
-const canClean=(g:AccessGrant)=>g.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(g.status);
+const canClean=(g:AccessGrant)=>g.roleState==='cleanupPending' && ['revoked','released','denied','expired'].includes(g.status);
 function roleStatus(g:AccessGrant){
   if(g.account)return '已有账号';
   if(!g.role)return '未签发';
@@ -142,12 +142,17 @@ function AccountScopePreview({target}:{target:Extract<AccessAction,{action:'prev
           <td><code>{r.columnNames.join('、')}</code></td></tr>)}</tbody></table></div>:<small>当前账号没有可读取的表或视图。</small>)}
   </section>;
 }
+function GrantClient({grant}:{grant:AccessGrant}){
+  if(!grant.credential)return null;
+  if(grant.status==='released' && grant.ended)return <span>{grant.credential.name}主动归还 · <time dateTime={new Date(grant.ended).toISOString()}>{date(grant.ended)}</time></span>;
+  return <span>MCP 客户端 · {grant.credential.name}</span>;
+}
 function GrantTarget({grant}:{grant:AccessGrant}){
   return <div className="db-grant-target">
     <dl>{[['项目',grant.projectName??'未关联项目'],['连接',grant.connection],['库名',grant.database]].map(([label,value])=>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <small>{grant.destination}</small>
-    {grant.credential&&<span>MCP 客户端 · {grant.credential.name}</span>}
+    <GrantClient grant={grant}/>
   </div>;
 }
 function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;writable:Set<string>;catalog:ColumnCatalog;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
@@ -424,7 +429,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   }
   return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?(reviewAccount?'创建审批更新连接':'创建临时只读连接'):manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
     {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
-        <strong>{selectedGrant.purpose}</strong>{selectedGrant.credential&&<small>MCP 客户端 · {selectedGrant.credential.name}</small>}<small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]} · {date(selectedGrant.created)}</small></div>}
+        <strong>{selectedGrant.purpose}</strong>{selectedGrant.credential&&<small><GrantClient grant={selectedGrant}/></small>}<small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]}{selectedGrant.status!=='released'&&' · '+date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
       {overview&&state&&<div hidden={!!history}><GrantOverview grants={state.grants} busy={busy} open={g=>void act({action:'history',id:g.id},g)}/></div>}
       {!history&&!overview&&!manualProfile&&state?.updates.map(u=>

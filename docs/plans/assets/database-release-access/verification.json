@@ -1,0 +1,47 @@
+{
+  "receipt": {
+    "id": "bc863d75-1139-4afd-9933-08b57c42314b",
+    "status": "released",
+    "ended": 1795717184200,
+    "credential": {
+      "id": "46704d89-0f08-4eb1-9157-cbe788c8d6bd",
+      "name": "本地脚本"
+    }
+  },
+  "desktopQueries": [
+    {
+      "sql": "SELECT id,origin FROM ops.\"Service checks\" WHERE id=$1",
+      "params": [
+        "2"
+      ],
+      "outcome": "success",
+      "session": "c151441f-8eb3-48f2-8407-38d20f5d4055"
+    },
+    {
+      "sql": "SELECT id,origin FROM ops.\"Service checks\" WHERE id=$1",
+      "params": [
+        "1"
+      ],
+      "outcome": "success",
+      "session": "c151441f-8eb3-48f2-8407-38d20f5d4055"
+    }
+  ],
+  "scriptQueries": [
+    {
+      "sql": "SELECT id,origin FROM ops.\"Service checks\" WHERE id=$1",
+      "params": [
+        "1"
+      ],
+      "outcome": "success",
+      "session": "b6ad0ab6-9e51-47d2-a36b-7b2c00f8b48e"
+    }
+  ],
+  "oldSessionDisconnected": true,
+  "oldUriRejected": true,
+  "otherGrantReleaseRejected": true,
+  "duplicateReleaseSameReceipt": true,
+  "archivedValues": [
+    "1",
+    "REMOTE"
+  ]
+}
