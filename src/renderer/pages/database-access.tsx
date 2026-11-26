@@ -84,6 +84,34 @@ function GrantOverview({grants,busy,open}:{grants:AccessGrant[];busy:boolean;ope
     </table></div>:<p>{!grants.length?'尚无临时授权。':term?'没有符合条件的授权。':'没有待清理的角色。'}</p>}
   </section>;
 }
+const relationLabels={r:'表',p:'分区表',v:'视图',m:'物化视图',f:'外部表'};
+function AccountScopePreview({target}:{target:Extract<AccessAction,{action:'previewAccountScope'}>['target']}){
+  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [scope,setScope]=useState<Extract<AccessReply,{kind:'accountScope'}>>();
+  const request=useRef(0);
+  async function load(){
+    const version=++request.current;
+    setBusy(true);setError('');setScope(undefined);
+    try{
+      const reply=await call({action:'previewAccountScope',target});
+      if(request.current===version && reply.kind==='accountScope')setScope(reply);
+    }catch(e){if(request.current===version)setError(e instanceof Error?e.message:String(e));}
+    finally{if(request.current===version)setBusy(false);}
+  }
+  return <section className="db-account-preview" aria-label="账号读取范围">
+    <div className="db-preview-controls">
+      <button className="btn btn-ghost btn-sm" aria-expanded={open} onClick={()=>{
+        if(open)request.current++;else void load();
+        setOpen(!open);
+      }}><Icon name={open?'chevronDown':'chevronRight'} size={14}/>{open?'收起读取范围':'查看读取范围'}</button>
+      {open&&<button className="btn btn-ghost btn-sm" disabled={busy} aria-label="刷新读取范围" onClick={()=>void load()}><Icon name="refresh" size={14}/>刷新</button>}
+    </div>
+    {open&&(busy?<small role="status">正在读取权限…</small>:error?<Notice tone="error">{error}</Notice>:scope?.relations.length?
+      <div className="db-preview-list"><table aria-label="可读取的对象和字段"><thead><tr><th>对象</th><th>类型</th><th>可读字段</th></tr></thead>
+        <tbody>{scope.relations.map(r=><tr key={tableKey(r)}><td><code>{r.schema}.{r.name}</code></td><td>{relationLabels[r.kind]}</td>
+          <td><code>{r.columnNames.join('、')}</code></td></tr>)}</tbody></table></div>:<small>当前账号没有可读取的表或视图。</small>)}
+  </section>;
+}
 function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;writable:Set<string>;catalog:ColumnCatalog;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
   const [minutes,setMinutes]=useState<15|60>(15);
   const hasTaskScopes=grant.requested.some(t=>t.mode!==undefined);
@@ -91,6 +119,7 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
     {grant.account&&<div>只读账号 <code>{grant.account}</code> · 使用数据库已有读取权限</div>}
+    {grant.status==='pending'&&grant.account&&<AccountScopePreview target={{grant:grant.id}}/>}
     {grant.status==='pending'&&grant.account?<div className="db-access-actions">
       <select aria-label="授权时长" className="input" value={minutes} onChange={e=>setMinutes(Number(e.target.value) as 15|60)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
@@ -369,6 +398,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             onChange={e=>setUseAccount(e.target.value==='account')}>
             <option value="account">使用已有只读账号 · {draft.account}</option><option value="tables">指定表和字段</option>
           </select></label>}
+          {useAccount&&<AccountScopePreview target={{profile:manualProfile.id,identity:draft.identity}}/>}
           {useAccount?<div className="db-access-actions">
             <select className="input" aria-label="授权时长" value={accountMinutes} onChange={e=>setAccountMinutes(e.target.value==='60'?60:15)}>
               <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>

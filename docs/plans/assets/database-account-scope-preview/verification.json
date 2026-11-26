@@ -1,0 +1,65 @@
+{
+  "manual": {
+    "before": [
+      [
+        "ops.orders",
+        "表",
+        "order_no、status"
+      ],
+      [
+        "ops.shipment_summary",
+        "视图",
+        "status、orders"
+      ]
+    ],
+    "after": [
+      [
+        "ops.orders",
+        "表",
+        "order_no、status"
+      ]
+    ]
+  },
+  "approval": {
+    "before": [
+      [
+        "ops.orders",
+        "表",
+        "order_no、status"
+      ],
+      [
+        "ops.shipment_summary",
+        "视图",
+        "status、orders"
+      ]
+    ],
+    "after": [
+      [
+        "ops.orders",
+        "表",
+        "order_no、status"
+      ]
+    ]
+  },
+  "catalogReads": 4,
+  "accountStatements": [
+    {
+      "sql": "SELECT n.nspname AS schema,c.relname AS name,c.relkind AS kind,c.oid::text AS oid,\n    has_table_privilege(c.oid,$1) AS whole,ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid\n      AND a.attnum>$2 AND NOT a.attisdropped AND has_column_privilege(c.oid,a.attnum,$3) ORDER BY a.attnum) AS \"columnNames\"\n    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ($4,$5,$6,$7,$8)\n      AND n.nspname !~ $9 AND n.nspname<>$10 AND has_schema_privilege(n.oid,$11)\n      AND has_any_column_privilege(c.oid,$12) ORDER BY 1,2",
+      "calls": 4
+    },
+    {
+      "sql": "select current_database() as database,current_setting($1) as readonly",
+      "calls": 3
+    },
+    {
+      "sql": "select n.nspname as schema,c.relname as name from pg_class c\n        join pg_namespace n on c.relnamespace=n.oid where c.relkind in ($2,$3) and n.nspname=any($1::text[])\n        and has_table_privilege(c.oid,$4) order by 1,2",
+      "calls": 3
+    },
+    {
+      "sql": "select nspname as name from pg_namespace\n        where nspname !~ $1 and nspname <> $2 and has_schema_privilege(oid,$3) order by 1",
+      "calls": 3
+    }
+  ],
+  "issued": 0,
+  "pendingAgentReceivedUri": false
+}

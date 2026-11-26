@@ -43,6 +43,7 @@ const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
 const cancel=process.argv.includes('--external-pg-cancel');
 const readCompatibility=process.argv.includes('--read-compatibility');
+const accountPreview=process.argv.includes('--account-scope-preview');
 const manualAccount=process.argv.includes('--manual-saved-account');
 const savedAccount=process.argv.includes('--saved-readonly-account');
 const psycopg=process.argv.includes('--psycopg');
@@ -68,7 +69,7 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -125,7 +126,7 @@ async function save(name,host,p,ssh){
   }
   await dialog.getByRole('button',{name:'测试连接'}).click();
   await dialog.getByText('只读连接测试成功').waitFor();
-  if(manualAccount && ssh)await dialog.getByLabel('允许 AI 申请使用此只读账号').check();
+  if((accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 申请使用此只读账号').check();
   if(savedAccount && !ssh){
     const opt=dialog.getByLabel('允许 AI 申请使用此只读账号');
     assert.equal(await opt.isChecked(),false);await opt.check();
@@ -151,7 +152,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(streamResults || sessionArchive || queryEvidence || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(accountPreview || streamResults || sessionArchive || queryEvidence || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -220,6 +221,7 @@ try{
     }
   }
   if(readCompatibility)await (await import('./database-read-compatibility.mjs')).exercise(app,page,psql,remote);
+  if(accountPreview)await (await import('./database-account-scope-preview.mjs')).exercise(app,page,psql,remote);
   if(manualAccount)await (await import('./database-manual-saved-account.mjs')).exercise(app,page,psql,remote,password);
   if(savedAccount)await (await import('./database-saved-account.mjs')).exercise(app,page,psql,local,port(local,'5432/tcp'),password);
   if(psycopg)await (await import('./database-psycopg-smoke.mjs')).exercise(app,page,psql,local,remote,

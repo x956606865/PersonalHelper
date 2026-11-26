@@ -46,15 +46,20 @@ async function readAccessCatalog(target:AccessTarget){
         AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT') ORDER BY 1,2`);
 }
 interface ReadScope {approved:ApprovedTable[];tables:Endpoint['tables']}
-async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
-  if(!lease.grant.account)return {approved:lease.grant.approved,tables:ep.tables};
-  // Account grants follow effective PostgreSQL ACLs, including column grants and views.
-  const {rows}=await ep.target!.client.query<{schema:string;name:string;oid:string;whole:boolean;columnNames:string[]}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,
+type AccountRelation=Extract<AccessReply,{kind:'accountScope'}>['relations'][number];
+async function readAccountRelations(target:AccessTarget){
+  // Both preview and execution follow the account's current PostgreSQL ACLs.
+  const {rows}=await target.client.query<AccountRelation & {oid:string;whole:boolean}>(`SELECT n.nspname AS schema,c.relname AS name,c.relkind AS kind,c.oid::text AS oid,
     has_table_privilege(c.oid,'SELECT') AS whole,ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid
       AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege(c.oid,a.attnum,'SELECT') ORDER BY a.attnum) AS "columnNames"
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f')
       AND n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND has_schema_privilege(n.oid,'USAGE')
       AND has_any_column_privilege(c.oid,'SELECT') ORDER BY 1,2`);
+  return rows;
+}
+async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
+  if(!lease.grant.account)return {approved:lease.grant.approved,tables:ep.tables};
+  const rows=await readAccountRelations(ep.target!);
   return {tables:new Map(rows.map(t=>[tableKey(t),t])),approved:rows.map(t=>({schema:t.schema,name:t.name,columns:t.whole?undefined:t.columnNames}))};
 }
 export class DatabaseAccess {
@@ -719,6 +724,24 @@ export class DatabaseAccess {
     }
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id,op.offset)};
+    if(op.action==='previewAccountScope'){
+      const preview=async(target:AccessTarget):Promise<AccessReply>=>{
+        if(!target.account)throw new Error('此连接未启用已有只读账号。');
+        const relations=await readAccountRelations(target);
+        return {kind:'accountScope',relations:relations.map(({schema,name,kind,columnNames})=>({schema,name,kind,columnNames}))};
+      };
+      if('grant' in op.target){
+        const ep=this.current,grant=ep?.leases.get(op.target.grant)?.grant;
+        if(!ep?.target || ep.owner!==owner || grant?.status!=='pending' || grant.account!==ep.target.account)
+          throw new Error('此账号申请已结束或不在当前窗口。');
+        return preview(ep.target);
+      }
+      const target=await this.open(owner,op.target.profile,randomUUID());
+      try{
+        if(target.identity!==op.target.identity)throw new Error('连接配置已变更，请重新打开签发表单。');
+        return await preview(target);
+      }finally{target.close();}
+    }
     if(op.action==='readonlyCatalog'){
       const target=await this.open(owner,op.profile,randomUUID());
       try{return {kind:'readonlyCatalog',identity:target.identity,connection:target.connection,database:target.database,

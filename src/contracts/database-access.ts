@@ -56,6 +56,8 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('denyScript'),id:z.uuid()}),
   z.object({action:z.literal('stopScript'),id:z.uuid()}),
   z.object({action:z.literal('start'),profile:z.uuid()}),
+  z.object({action:z.literal('previewAccountScope'),target:z.union([
+    z.object({profile:z.uuid(),identity:z.string()}).strict(),z.object({grant:z.uuid()}).strict()])}).strict(),
   z.object({action:z.literal('readonlyCatalog'),profile:z.uuid()}),
   z.object({action:z.literal('issueSavedAccount'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
     minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
@@ -74,6 +76,7 @@ export const accessActions=z.discriminatedUnion('action',[
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
   | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;columns?:string[];confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
+  | {kind:'accountScope';relations:{schema:string;name:string;kind:'r'|'p'|'v'|'m'|'f';columnNames:string[]}[]}
   | {kind:'readonlyCatalog';account?:string;identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[]}[]}
   | {kind:'accessSessions';sessions:AccessClientSession[]}
   | {kind:'clientQueryCancellation';status:'requested'|'finished'}
