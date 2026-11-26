@@ -5,7 +5,7 @@ import {sshHostSchema} from './ssh';
 const text=z.string().min(1).max(256).refine(value=>!value.includes('\0'));
 export const databaseProfile=z.object({
   id:z.uuid(),name:text,host:z.string().max(255).regex(/^[a-zA-Z0-9_.:-]+$/),port:z.number().int().min(1).max(65535),
-  database:text,user:text,schema:text.optional(),tls:z.union([z.boolean(),z.enum(['allow','prefer','require','verify-ca'])]),ssh:sshHostSchema.optional(),
+  database:text,user:text,schema:text.optional(),aiReadonlyAccount:z.boolean().optional(),tls:z.union([z.boolean(),z.enum(['allow','prefer','require','verify-ca'])]),ssh:sshHostSchema.optional(),
 });
 export type DatabaseProfile=z.infer<typeof databaseProfile>;
 const secret=z.string().max(8192).optional();

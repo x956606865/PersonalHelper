@@ -16,7 +16,7 @@ import {AccessStore} from './database-access-store';
 import {readSqlPreview} from './database-sql';
 
 export interface AccessTarget {
-  connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
+  connection:string;identity:string;profileId:string;account?:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
 interface Lease {sessions:ClientSessions;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface WireRead {stream?:WireStream;disconnected?:boolean;pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
@@ -45,6 +45,18 @@ async function readAccessCatalog(target:AccessTarget){
         WHERE c.relkind IN ('r','p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
         AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT') ORDER BY 1,2`);
 }
+interface ReadScope {approved:ApprovedTable[];tables:Endpoint['tables']}
+async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
+  if(!lease.grant.account)return {approved:lease.grant.approved,tables:ep.tables};
+  // Account grants follow effective PostgreSQL ACLs, including column grants and views.
+  const {rows}=await ep.target!.client.query<{schema:string;name:string;oid:string;whole:boolean;columnNames:string[]}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,
+    has_table_privilege(c.oid,'SELECT') AS whole,ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid
+      AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege(c.oid,a.attnum,'SELECT') ORDER BY a.attnum) AS "columnNames"
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f')
+      AND n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND has_schema_privilege(n.oid,'USAGE')
+      AND has_any_column_privilege(c.oid,'SELECT') ORDER BY 1,2`);
+  return {tables:new Map(rows.map(t=>[tableKey(t),t])),approved:rows.map(t=>({schema:t.schema,name:t.name,columns:t.whole?undefined:t.columnNames}))};
+}
 export class DatabaseAccess {
   private manual=new Map<string,Endpoint>();
   private live(ep:Endpoint){return ep===this.current || this.manual.get(ep.session)===ep;}
@@ -71,6 +83,9 @@ export class DatabaseAccess {
     const lease=ep.leases.get(ep.session);
     if(lease)await this.end(ep,lease,'revoked');
     else{this.manual.delete(ep.session);ep.target?.close();}
+  }
+  async profileChanged(id:string){
+    if(this.current?.target?.profileId===id)await this.stop();
   }
   async release(owner:number){
     await Promise.all([this.current?.owner===owner?this.stop():this.stopping,
@@ -114,7 +129,7 @@ export class DatabaseAccess {
       if(lease.wire)await lease.wire.then(server=>server.close(),()=>{});
       await lease.provision?.catch(()=>{});
       // Closing the client socket alone can leave a statement waiting on a server lock.
-      if(ep.target && lease.grant.role)await ep.target.client.query(
+      if(ep.target && (lease.grant.role || lease.grant.account))await ep.target.client.query(
         'SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND usename=session_user AND application_name=$1',
         [roleApplication(lease.grant.id)]).catch(()=>{});
       if(this.manual.delete(ep.session))ep.target?.close();
@@ -130,23 +145,27 @@ export class DatabaseAccess {
     try{
       const target=await this.open(owner,profile,ep.session);
       ep.target=target;check();
-      const tables=await readAccessCatalog(target);
+      const tables=target.account?{rows:[]}:await readAccessCatalog(target);
       check();
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
       ep.listener=await listenDatabaseMcp({
-        catalog:(table,id)=>{check();
+        account:target.account,
+        catalog:async(table,id)=>{check();
           const lease=id?lookup(id):undefined;
+          if(target.account && !lease)throw new Error('请先通过 request_access 说明用途，获批后查看账号可读范围。');
+          if(lease)this.requireActive(ep,lease);
+          const scope=lease?await readScope(ep,lease):{approved:tables.rows as ApprovedTable[],tables:ep.tables};
           if(lease)this.requireActive(ep,lease);
           if(table){
-            const relation=ep.tables.get(tableKey(table));
-            const scope=lease?.grant.approved.find(t=>tableKey(t)===tableKey(table));
-            if(!relation || (lease&&!scope))throw new Error('此表不在可见目录中。');
-            return {...table,columns:scope?.columns??relation.columnNames};
+            const relation=scope.tables.get(tableKey(table)),permission=scope.approved.find(t=>tableKey(t)===tableKey(table));
+            if(!relation || !permission)throw new Error('此表不在可见目录中。');
+            return {...table,columns:permission.columns??relation.columnNames};
           }
-          return {connection:target.connection,database:target.database,tables:(lease?.grant.approved??tables.rows).map(({schema,name})=>({schema,name}))};},
+          return {connection:target.connection,database:target.database,tables:scope.approved.map(({schema,name})=>({schema,name}))};},
         request:(purpose,requested,id)=>{
           check();
+          if(target.account && (id || requested.length))throw new Error('此连接按现有账号批准读取，请仅提交用途。');
           for(const table of requested){
             const relation=ep.tables.get(tableKey(table));
             if(!relation)throw new Error('所申请的表不在此连接目录中。');
@@ -168,7 +187,7 @@ export class DatabaseAccess {
             (grant.extensions??=[]).push(extension);this.store.save(grant);this.changed(ep.owner,extension.id);
             return {id:grant.id,extension,approved:grant.approved};
           }
-          const grant:AccessGrant={id:randomUUID(),purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
+          const grant:AccessGrant={id:randomUUID(),account:target.account,purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
             connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
           this.store.save(grant);
           const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
@@ -205,6 +224,7 @@ export class DatabaseAccess {
         connection:id=>this.connectionUri(ep,lookup(id)),
         status:id=>{
           const {grant}=lookup(id);
+          if(grant.account && grant.status==='active')return {...grant,scopeSummary:'按账号已有读取权限访问，请用任务 id 调用 list_tables 查看当前可读表及字段。'};
           if(grant.status==='active' && grant.approved.some(t=>t.mode==='propose_update')){
             return {...grant,scopeSummary:'仅获得提议资格。向用户说明：现在可以提交修改建议供你确认。此次授权本身没有改动数据，每条修改仍须单独确认。'};
           }
@@ -212,10 +232,11 @@ export class DatabaseAccess {
         },
         propose:(id,table,key,changes)=>this.propose(ep,lookup(id),table,key,changes),
         updateStatus:(id,proposal)=>{lookup(id);const u=ep.updates.get(proposal);if(u?.grantId!==id)throw new Error('未知的修改申请。');return proposalStatus(u);},
-        describe:(id,table)=>{
+        describe:async(id,table)=>{
           const lease=lookup(id);
-          const catalog=accessCatalog(lease.grant.approved,ep.tables);
-          return this.execute(ep,lease,catalog.describe,[ep.tables.get(tableKey(table))?.oid??'0'],1600,[table],'describe');
+          this.requireActive(ep,lease);
+          const scope=await readScope(ep,lease),catalog=accessCatalog(scope.approved,scope.tables);
+          return this.execute(ep,lease,catalog.describe,[scope.tables.get(tableKey(table))?.oid??'0'],1600,[table],'describe',undefined,scope);
         },
         query:(id,sql,params,limit)=>this.execute(ep,lookup(id),sql,params,limit,[],'query'),
         read:(id,table,limit,filter)=>this.read(ep,lookup(id),table,limit,filter),
@@ -403,10 +424,12 @@ export class DatabaseAccess {
     const values:(string|number)[]=[limit+1];
     let where='';
     if(filter){where=' WHERE r.'+escapeIdentifier(filter.column)+'::text = $2';values.push(filter.value);}
-    const scope=lease.grant.approved.find(t=>tableKey(t)===tableKey(table));
+    this.requireActive(ep,lease);
+    const readable=await readScope(ep,lease);
+    const scope=readable.approved.find(t=>tableKey(t)===tableKey(table));
     const projection=scope?.columns?.map(c=>'r.'+escapeIdentifier(c)).join(', ')??'r.*';
     const sql='SELECT '+projection+' FROM '+qualified+' AS r'+where+' LIMIT $1';
-    return this.execute(ep,lease,sql,values,limit,[table]);
+    return this.execute(ep,lease,sql,values,limit,[table],undefined,undefined,readable);
   }
   private requireActive(ep:Endpoint,lease:Lease){
     if(!this.live(ep)||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
@@ -424,7 +447,7 @@ export class DatabaseAccess {
   private async beginRead(client:Client,lease:Lease,statement:string){
     await client.connect();
     await client.query(statement);
-    await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
+    if(!lease.grant.account)await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
   }
   private async openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
     const active=()=>!script?.controller.signal.aborted && this.live(ep) && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
@@ -548,13 +571,13 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{bindings:WireParameters;session:AccessSessionIdentity;transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{bindings:WireParameters;session:AccessSessionIdentity;transaction?:Client;script?:ScriptExecution;read:WireRead;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void},scope?:ReadScope){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
       if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))void this.end(ep,lease,'expired');
       if(wire?.script?.controller.signal.aborted)throw new Error('脚本运行已中断。');
-      if(!this.live(ep) || lease.grant.status!=='active' || tables.some(table=>!lease.grant.approved.some(t=>tableKey(t)===tableKey(table))))
+      if(!this.live(ep) || lease.grant.status!=='active')
         throw new Error('没有此表的有效只读授权。');
       if(wire?.read.cancelled)throw new Error('客户端已取消查询。');
     };
@@ -569,13 +592,15 @@ export class DatabaseAccess {
     });
     try{
       authorize();
+      scope??=await readScope(ep,lease);
+      if(tables.some(table=>!scope!.approved.some(t=>tableKey(t)===tableKey(table))))throw new Error('没有此表的有效只读授权。');
       if(operation==='query'){
         let catalog:ReturnType<typeof accessCatalog>|undefined;
-        const metadata=()=>catalog??=accessCatalog(lease.grant.approved,ep.tables);
+        const metadata=()=>catalog??=accessCatalog(scope!.approved,scope!.tables);
         const native=wire && /pg_catalog\./i.test(sql)?psqlCatalogQuery(sql,metadata()):undefined;
         if(native)statement=native;
         else{
-          const compiled=compileAccessSelect(sql,lease.grant.approved,name=>metadata().info(name),wire?.bindings.types);
+          const compiled=compileAccessSelect(sql,scope.approved,name=>metadata().info(name),wire?.bindings.types);
           statement=compiled.sql;tables=compiled.tables;
         }
         if(wire?.fieldsOnly)statement='SELECT * FROM ('+statement+') AS description LIMIT 0';
@@ -587,8 +612,8 @@ export class DatabaseAccess {
       actualRole=identity.role;backend=identity.pid;wire?.script?.backends.add(backend);
       if(wire)wire.read.pid=backend;
       authorize();
-      if(actualRole!==lease.grant.role)throw new Error('数据库角色与授权不符。');
-      for(const table of tables){
+      if(actualRole!==(lease.grant.account??lease.grant.role))throw new Error('数据库角色与授权不符。');
+      if(!lease.grant.account)for(const table of tables){
         const qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
         const scope=lease.grant.approved.find(t=>tableKey(t)===tableKey(table))!;
         if(scope.columns){
@@ -644,7 +669,7 @@ export class DatabaseAccess {
       const cancelled=wire?.read.cancelled && !ended;
       let error=cancelled?(wire?.read.cancelSource==='workbench'?'工作台已取消查询。':'客户端已取消查询。'):client && ended?'授权已结束，查询已中断。':e instanceof Error?e.message:String(e);
       if(e instanceof Error && 'code' in e && e.code==='42501' && !ended && !cancelled){
-        const allowed=lease.grant.approved.filter(t=>t.columns && tables.some(used=>tableKey(used)===tableKey(t)));
+        const allowed=(scope?.approved??lease.grant.approved).filter(t=>t.columns && tables.some(used=>tableKey(used)===tableKey(t)));
         if(allowed.length)error+='。本次可读字段：'+allowed.map(t=>t.schema+'.'+t.name+'（'+t.columns!.join('、')+'）').join('，');
       }
       const outcome=cancelled?'cancelled':submitted?'failed':'blocked';
@@ -754,10 +779,18 @@ export class DatabaseAccess {
         await this.clean(target,grant);
       }finally{target.close();}
     }
-    if(op.action==='approve' || op.action==='deny' || op.action==='revoke'){
+    if(op.action==='approveAccount' || op.action==='approve' || op.action==='deny' || op.action==='revoke'){
       const lease=ep?.leases.get(op.id);
       if(!lease || lease.grant.status!==(op.action==='revoke'?'active':'pending'))throw new Error('此申请已失效或已处理。');
-      if(op.action==='approve'){
+      if(ep?.owner!==owner)throw new Error('请在启用连接的窗口中操作。');
+      if(op.action==='approveAccount'){
+        if(!lease.grant.account || lease.grant.account!==ep.target?.account)throw new Error('此申请需要按表审批。');
+        const decided=Date.now(),expires=decided+op.minutes*60000;
+        this.store.save({...lease.grant,status:'active',decided,expires});
+        Object.assign(lease.grant,{status:'active',decided,expires});
+        this.scheduleExpiry(ep,lease);this.changed();
+      }else if(op.action==='approve'){
+        if(lease.grant.account)throw new Error('此申请需要批准使用只读账号。');
         await this.approveReadScope(ep!,lease,op.tables,op.minutes);
       }else await this.end(ep!,lease,op.action==='deny'?'denied':'revoked');
     }
@@ -765,7 +798,7 @@ export class DatabaseAccess {
   }
   private state(updateNotice?:{message:string;failed:boolean}):AccessReply{
     const ep=this.current;
-    const target=ep?.target?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
+    const target=ep?.target && !ep.target.account?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
     // Only pending whole-table requests need a column picker in the renderer.
     const pickers=new Set<string>();
     for(const {grant} of ep?.leases.values()??[]){

@@ -61,6 +61,7 @@ const extensionLabels:Record<AccessExtension['status'],string>={approved:'已批
 const grantSource=(g:AccessGrant)=>g.source==='manual'?'手动签发':'MCP 申请';
 const canClean=(g:AccessGrant)=>g.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(g.status);
 function roleStatus(g:AccessGrant){
+  if(g.account)return '已有账号';
   if(!g.role)return '未签发';
   if(g.roleState==='removed')return '已清理';
   if(canClean(g))return '待清理';
@@ -84,15 +85,22 @@ function GrantOverview({grants,busy,open}:{grants:AccessGrant[];busy:boolean;ope
   </section>;
 }
 function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;writable:Set<string>;catalog:ColumnCatalog;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
+  const [minutes,setMinutes]=useState<15|60>(15);
   const hasTaskScopes=grant.requested.some(t=>t.mode!==undefined);
   return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
-    {grant.status==='pending'?<>
+    {grant.account&&<div>只读账号 <code>{grant.account}</code> · 使用数据库已有读取权限</div>}
+    {grant.status==='pending'&&grant.account?<div className="db-access-actions">
+      <select aria-label="授权时长" className="input" value={minutes} onChange={e=>setMinutes(Number(e.target.value) as 15|60)}>
+        <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'deny',id:grant.id})}>拒绝</button>
+      <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>act({action:'approveAccount',id:grant.id,minutes})}>批准使用账号</button>
+    </div>:grant.status==='pending'?<>
       <ScopeApproval requested={grant.requested} catalog={catalog} writable={writable} busy={busy} deny={()=>act({action:'deny',id:grant.id})}
         approve={(tables,minutes)=>act({action:'approve',id:grant.id,tables,minutes})}/>
     </>:<>
-      <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）':'')).join('、')}</small>
+      {!grant.account&&<small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）':'')).join('、')}</small>}
       {grant.role && <small>PostgreSQL 角色 · {roleStatus(grant)} <code>{grant.role}</code></small>}
       {grant.roleError && <small>{grant.roleError}</small>}
       {canClean(grant) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>{grant.roleError?'重试角色清理':'清理角色'}</button>}
@@ -299,8 +307,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
       {history?<>
         {overview&&selectedGrant&&<section className="db-access-card">
           <header><strong>{grantSource(selectedGrant)}</strong><small>{selectedGrant.destination}</small></header>
-          <div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
-          <small>角色 · {roleStatus(selectedGrant)} {selectedGrant.role&&<code>{selectedGrant.role}</code>}</small>
+          {selectedGrant.account?<div>只读账号 <code>{selectedGrant.account}</code> · 使用数据库已有读取权限</div>:<><div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
+          <small>角色 · {roleStatus(selectedGrant)} {selectedGrant.role&&<code>{selectedGrant.role}</code>}</small></>}
           {selectedGrant.roleError&&<Notice tone="error">{selectedGrant.roleError}</Notice>}
           {selectedGrant.status==='active'&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
             onClick={()=>void act({action:'revoke',id:selectedGrant.id})}>撤销授权</button>}
@@ -319,7 +327,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             </section>)}
           </details>}
         </section>}
-        {selectedGrant?.role&&<GrantSessions key={selectedGrant.id} grant={selectedGrant}/>}
+        {selectedGrant&&(selectedGrant.role||selectedGrant.account)&&<GrantSessions key={selectedGrant.id} grant={selectedGrant}/>}
         {!!history.grant.extensions?.length&&<article className="db-access-card">
           <header><strong>任务授权记录</strong></header>
           <div>首次授权 · {date(history.grant.decided??history.grant.created)}</div><small>{scopeText(history.grant.initialApproved??history.grant.approved)}</small>
@@ -386,7 +394,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <><div className="db-access-actions"><select className="input" aria-label="MCP 数据库连接" value={profile} onChange={e=>setProfile(e.target.value)}>
               {profiles.map(p=><option key={p.id} value={p.id}>{p.name} · {p.database}</option>)}</select>
               <button className="btn btn-primary btn-sm" disabled={!state||busy||!profile} onClick={()=>void act({action:'start',profile})}>启用 MCP</button></div>
-              <small>启用后，客户端可查看此连接的表名。读取数据须经审批，返回结果保存在本机。</small></>}
+              <small>{profiles.find(p=>p.id===profile)?.aiReadonlyAccount?'批准后，客户端可使用此账号的读取权限，查询结果保存在本机。':'启用后，客户端可查看此连接的表名。读取数据须经审批，返回结果保存在本机。'}</small></>}
         </div>
         {state?.target&&policy&&<details className="db-access-card"><summary>表写入策略</summary>
           <div className="db-access-actions db-write-policy"><select aria-label="策略目标表" className="input" value={tableKey(policy.table)} onChange={e=>setPolicyKey(e.target.value)}>

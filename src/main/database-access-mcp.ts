@@ -6,6 +6,7 @@ import {z} from 'zod';
 import {accessTable,requestedTable,type RequestedTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
 
 export interface AccessTools {
+  account?:string;
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
   catalog(table?:AccessTable,id?:string):unknown;
@@ -32,8 +33,10 @@ export async function listenDatabaseMcp(tools:AccessTools){
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     res.on('close',()=>void server.close().catch(()=>{}));
     try{
-      server.registerTool('list_tables',{description:'Discover tables and columns for a new access request. Once approved, pass the active task id to browse its granted scope.',inputSchema:{table:accessTable.optional(),id:z.uuid().optional()}},({table,id})=>content(tools.catalog(table,id)));
-      server.registerTool('request_access',{description:[
+      server.registerTool('list_tables',{description:tools.account?'After approval pass the task id to list the saved account’s currently readable tables and columns.':'Discover tables and columns for a new access request. Once approved, pass the active task id to browse its granted scope.',inputSchema:{table:accessTable.optional(),id:z.uuid().optional()}},async({table,id})=>content(await tools.catalog(table,id)));
+      if(tools.account)server.registerTool('request_access',{description:'Request read-only access using the saved database account. Explain the task purpose and wait for human approval. Once active, use its id with list_tables, query_sql or get_readonly_connection.',
+        inputSchema:z.object({purpose:z.string().trim().min(1).max(500)}).strict()},({purpose})=>content(tools.request(purpose,[])));
+      else server.registerTool('request_access',{description:[
         'For narrow reads, use list_tables with a table to discover field names and supply only the necessary columns for each table, including filter and join keys. Omit columns for whole-table access. Request missing columns on the same task id and wait for approval. Use explicit columns in queries.',
         'Plan the first request around a specific query that can answer the question. For a stuck lifecycle state, the current record shows the symptom; its immediate upstream business event supplies the cause. When the catalog contains tables for both, request both in the first call so their records can be correlated under the same grant.',
         'For a business-record diagnosis, keep secondary diagnostic sources (logs, traces, health checks) out of the first request. Read the primary records first, even when the user wants a detailed error. If a record points to an event but lacks the needed detail, request that diagnostic source as an extension using its observed identifier.',
@@ -41,7 +44,7 @@ export async function listenDatabaseMcp(tools:AccessTools){
         'Give a concrete reason for each table. Use read for diagnosis (default); request propose_update only for a table the user asked to change. If the user asks to fix a record after reading it, reuse the active task id and request propose_update only for the affected table. After approval submit the exact single-row proposal for separate review. If announcing that step, say “现在可以提交修改建议，具体修改仍待你确认”. After rejection keep the original reads and wait for new user direction. Check access_status for the approved scope and keep the request ID private.',
       ].join(' '),
         inputSchema:{id:z.uuid().optional().describe('Existing active task ID for additional tables or stronger permissions. Omit only for a new task.'),purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables,id})=>content(tools.request(purpose,tables,id)));
-      server.registerTool('access_status',{description:'Check the task, its currently approved tables and extension decisions. After requesting additional permissions inspect extensions, even if the task itself is active. In user-facing text call propose_update “提交修改建议的资格”. The terms “写权限” and “write access” incorrectly imply direct SQL execution; avoid both, including in progress updates and request reasons. This scope decision performs no row update.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
+      server.registerTool('access_status',{description:tools.account?'Check whether the account request is pending, active or ended. When active, use list_tables with the task id to see current readable columns.':'Check the task, its currently approved tables and extension decisions. After requesting additional permissions inspect extensions, even if the task itself is active. In user-facing text call propose_update “提交修改建议的资格”. The terms “写权限” and “write access” incorrectly imply direct SQL execution; avoid both, including in progress updates and request reasons. This scope decision performs no row update.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
       server.registerTool('request_script_run',{description:'Use an existing local repository Node.js script with the active task’s database access. Provide the absolute local working directory, script path relative to it and literal arguments. The workbench shows the exact invocation for separate approval and injects DATABASE_URL into the approved process. Then use script_run_status. After denial stop and wait for new user direction.',
         inputSchema:{id:z.uuid(),cwd:z.string().min(1).max(4096),script:z.string().min(1).max(4096),args:z.array(z.string().max(4096)).max(64).default([])}},
         async({id,cwd,script,args})=>content(await tools.requestScript(id,cwd,script,args)));
@@ -66,9 +69,9 @@ export async function listenDatabaseMcp(tools:AccessTools){
         inputSchema:{id:z.uuid(),sql:z.string().trim().min(1).max(16000).refine(s=>!s.includes('\0')),
           params:z.array(z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])).max(64).default([]),
           limit:z.number().int().min(1).max(100).default(50)}},async({id,sql,params,limit})=>content(await tools.query(id,sql,params,limit)));
-      server.registerTool('propose_update',{description:'Propose changing one row by its full primary key. Requires task permission propose_update on this table, an enabled write policy and separate human confirmation for this exact change. On pending, tell the user the proposed change awaits their confirmation.',
+      if(!tools.account)server.registerTool('propose_update',{description:'Propose changing one row by its full primary key. Requires task permission propose_update on this table, an enabled write policy and separate human confirmation for this exact change. On pending, tell the user the proposed change awaits their confirmation.',
         inputSchema:{id:z.uuid(),table:accessTable,key:updateFields,changes:updateFields}},async({id,table,key,changes})=>content(await tools.propose(id,table,key,changes)));
-      server.registerTool('update_status',{description:'Check the decision for the exact row proposal. Report a rejected proposal as cancelled and stop. On committed, read back the row before claiming its current value is verified.',inputSchema:{id:z.uuid(),proposal:z.uuid()}},({id,proposal})=>content(tools.updateStatus(id,proposal)));
+      if(!tools.account)server.registerTool('update_status',{description:'Check the decision for the exact row proposal. Report a rejected proposal as cancelled and stop. On committed, read back the row before claiming its current value is verified.',inputSchema:{id:z.uuid(),proposal:z.uuid()}},({id,proposal})=>content(tools.updateStatus(id,proposal)));
       server.registerTool('read_rows',{description:'Read up to 50 rows of an approved table, optionally matching a column value as text. Use the returned queryRef and 1-based row to cite findings. For a follow-up about the original result, use read_query_result.',
         inputSchema:{id:z.uuid(),table:accessTable,limit:z.number().int().min(1).max(50).default(25),
           filter:z.object({column:accessTable.shape.name,value:z.string().max(4096)}).strict().optional()}},async({id,table,limit,filter})=>content(await tools.read(id,table,limit,filter)));

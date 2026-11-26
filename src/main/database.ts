@@ -53,7 +53,7 @@ export class DatabaseHost {
       const s=this.sessions.get(session);
       if(!s?.client || !s.config)throw new Error('数据库已断连。');
       const destination=profile.host+':'+profile.port+(profile.ssh?' · SSH '+sshLabel(profile.ssh):'');
-      return {connection:profile.name,profileId:profile.id,identity:createHash('sha256').update(endpoint(profile)).digest('hex'),destination,database:profile.database,client:s.client,config:s.config,close:()=>this.close(session)};
+      return {connection:profile.name,profileId:profile.id,account:profile.aiReadonlyAccount?profile.user:undefined,identity:createHash('sha256').update(endpoint(profile)).digest('hex'),destination,database:profile.database,client:s.client,config:s.config,close:()=>this.close(session)};
     },accessChanged);
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
@@ -169,7 +169,9 @@ export class DatabaseHost {
       if(req.kind==='save'){
         if(p.ssh?.auth?.method==='key')p.ssh=await this.storeSshKeys(owner,p.ssh);
         const secret=req.password===undefined ? retained : req.password ? (await safeStorage.encryptStringAsync(req.password)).toString('base64') : undefined;
-        await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});return this.list();
+        await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});
+        if(old && (old.aiReadonlyAccount!==p.aiReadonlyAccount || (old.aiReadonlyAccount && endpoint(old)!==endpoint(p))))await this.access.profileChanged(p.id);
+        return this.list();
       }
       const password=req.password ?? (retained?(await safeStorage.decryptStringAsync(Buffer.from(retained,'base64'))).result:'');
       const id=randomUUID();try {await this.open(owner,id,async()=>({profile:p,password}));return {kind:'ok'};}finally{this.close(id);}

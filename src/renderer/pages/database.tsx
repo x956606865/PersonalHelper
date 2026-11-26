@@ -87,6 +87,8 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
         <option value="verify-ca">验证 CA · verify-ca</option><option value="verify-full">验证 CA 与主机名 · verify-full</option>
       </select></label>
     </fieldset>
+    <label className="db-ai-account-option"><input type="checkbox" checked={!!form.aiReadonlyAccount}
+      onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 申请使用此只读账号</label>
     {busy && <span role="status">正在处理…</span>}{tested && <span role="status">只读连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
   </Dialog>;
 }

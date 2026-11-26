@@ -1,0 +1,21 @@
+{
+  "account": "browser",
+  "canCreateRoles": false,
+  "rolesUnchanged": true,
+  "mcpAndExternalRows": [
+    [
+      "42",
+      "等待发货"
+    ]
+  ],
+  "deniedColumn": "phone",
+  "rowPolicy": "id=42",
+  "serverPrivilegeRevocationObserved": true,
+  "queryRefs": [
+    5,
+    1
+  ],
+  "directPidBeforeAndAfter": 111,
+  "grantStatus": "revoked",
+  "oldAndNewGatewaySessionsRejected": true
+}

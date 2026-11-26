@@ -9,7 +9,7 @@ export function accessCatalog(approved:ApprovedTable[],relations:ReadonlyMap<str
       AS s(oid oid,schema text,name text,columns text[])
     JOIN pg_catalog.pg_class c ON c.oid=s.oid AND c.relname=s.name
     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace AND n.nspname=s.schema
-    WHERE c.relkind IN ('r','p') AND pg_catalog.has_any_column_privilege(c.oid,'SELECT'))`;
+    WHERE c.relkind IN ('r','p','v','m','f') AND pg_catalog.has_any_column_privilege(c.oid,'SELECT'))`;
   const columns=tables+`, col AS (SELECT r.*,a.attname,a.attnum,a.atttypid,a.atttypmod,a.attnotnull
     FROM rel r JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid
     WHERE a.attnum>0 AND NOT a.attisdropped AND (r.columns IS NULL OR a.attname=ANY(r.columns))
@@ -26,7 +26,7 @@ export function accessCatalog(approved:ApprovedTable[],relations:ReadonlyMap<str
       WHERE NOT EXISTS (SELECT FROM col WHERE oid=f.conrelid AND attnum=pair.a)
          OR NOT EXISTS (SELECT FROM col WHERE oid=f.confrelid AND attnum=pair.b)))`;
   function info(name:string){
-    if(name==='tables')return tables+` SELECT current_database() AS table_catalog,nspname AS table_schema,relname AS table_name,'BASE TABLE'::text AS table_type FROM rel`;
+    if(name==='tables')return tables+` SELECT current_database() AS table_catalog,nspname AS table_schema,relname AS table_name,CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN' ELSE 'BASE TABLE' END AS table_type FROM rel`;
     if(name==='columns')return columns+` SELECT i.table_catalog,i.table_schema,i.table_name,i.column_name,i.ordinal_position,i.data_type,i.is_nullable,i.udt_schema,i.udt_name
       FROM information_schema.columns i JOIN col ON col.nspname=i.table_schema AND col.relname=i.table_name AND col.attname=i.column_name`;
   }
@@ -52,7 +52,7 @@ export function psqlCatalogQuery(source:string,catalog:ReturnType<typeof accessC
       const pat=new RegExp(field+" OPERATOR\\(pg_catalog\\.~\\) '((?:[^']|'')*)'","i").exec(source);
       if(pat)conditions.push(column+' OPERATOR(pg_catalog.~) '+literal(pat[1]!.replaceAll("''","'")));
     }
-    const select=list?`SELECT nspname AS "Schema",relname AS "Name",CASE relkind WHEN 'p' THEN 'partitioned table' ELSE 'table' END AS "Type",NULL::text AS "Owner"`:'SELECT oid,nspname,relname';
+    const select=list?`SELECT nspname AS "Schema",relname AS "Name",CASE relkind WHEN 'p' THEN 'partitioned table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE 'table' END AS "Type",NULL::text AS "Owner"`:'SELECT oid,nspname,relname';
     return catalog.tables+' '+select+' FROM rel'+(conditions.length?' WHERE '+conditions.join(' AND '):'')+' ORDER BY nspname,relname';
   }
   const oid=/\b(?:c\.oid|a\.attrelid|r\.conrelid) = '(\d+)'/.exec(sql)?.[1];
