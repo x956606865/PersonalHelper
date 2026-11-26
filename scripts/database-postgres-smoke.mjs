@@ -75,7 +75,8 @@ const scriptBlind=process.argv.includes('--agent-script-blind');
 const projectBinding=process.argv.includes('--project-binding')?await import('./database-project-binding.mjs'):undefined;
 const projectRouting=process.argv.includes('--project-routing')?await import('./database-project-routing.mjs'):undefined;
 const restoreMcp=process.argv.includes('--restore-mcp')?await import('./database-restore-mcp.mjs'):undefined;
-const projectFixtures=projectRouting || restoreMcp;
+const waitApproval=process.argv.includes('--wait-approval');
+const projectFixtures=projectRouting || restoreMcp || waitApproval;
 const multiMcp=process.argv.includes('--multi-mcp');
 const localName=projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
 const shots=projectFixtures || projectBinding || multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
@@ -163,7 +164,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(projectRouting || accountPreview || streamResults || sessionArchive || queryEvidence || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(waitApproval || projectRouting || accountPreview || streamResults || sessionArchive || queryEvidence || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -188,7 +189,7 @@ try{
     const {seed}=await import('./database-readonly-sql.mjs');
     seed(psql,local,'payments');seed(psql,remote,'worker');
   }
-  if(projectRouting || streamResults || sessionArchive || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
+  if(waitApproval || projectRouting || streamResults || sessionArchive || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
   if(completion)for(const [id,column] of [[local,'local_note'],[remote,'region']]){
     psql(id,`CREATE TABLE ops.deployments (id integer primary key, ${column} text);
       INSERT INTO ops.deployments VALUES (42,'east'); GRANT SELECT ON ops.deployments TO browser`);
@@ -219,6 +220,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(waitApproval)await (await import('./database-wait-approval.mjs')).exercise(app,page,psql,local,remote);
   if(projectRouting)await projectRouting.exercise(app,page,psql,local,remote);
   if(queryEvidence)await (await import('./database-query-evidence.mjs')).exercise(app,page,psql,remote,{freshness:queryFreshness});
   if(shippingBlind)await (await import('./database-shipping-blind.mjs')).exercise(app,page,psql,local,remote,{dueDate:shippingDueDateBlind});

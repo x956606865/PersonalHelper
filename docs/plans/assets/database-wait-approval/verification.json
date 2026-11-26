@@ -1,0 +1,93 @@
+{
+  "calls": [
+    {
+      "tool": "list_connections",
+      "args": {
+        "name": "QA",
+        "projectName": "订单"
+      }
+    },
+    {
+      "tool": "request_access",
+      "args": {
+        "connectionId": "1c003583-d5b8-4bed-b4c3-62e79bde3b59",
+        "purpose": "读取订单 QA 的环境标记"
+      },
+      "status": "pending"
+    },
+    {
+      "tool": "access_status",
+      "args": {
+        "id": "0038e1e7-8a93-4e4f-8338-c8fc51cd06f4",
+        "waitSeconds": 45
+      },
+      "status": "active"
+    },
+    {
+      "tool": "get_readonly_connection",
+      "args": {
+        "id": "0038e1e7-8a93-4e4f-8338-c8fc51cd06f4"
+      }
+    },
+    {
+      "tool": "request_access",
+      "args": {
+        "connectionId": "1c003583-d5b8-4bed-b4c3-62e79bde3b59",
+        "purpose": "再次申请读取订单 QA 的环境标记"
+      },
+      "status": "pending"
+    },
+    {
+      "tool": "access_status",
+      "args": {
+        "id": "41b81664-06f8-48de-9246-f7e63299ff2d"
+      },
+      "status": "pending"
+    },
+    {
+      "tool": "access_status",
+      "args": {
+        "id": "41b81664-06f8-48de-9246-f7e63299ff2d",
+        "waitSeconds": 1
+      },
+      "status": "pending"
+    },
+    {
+      "tool": "access_status",
+      "args": {
+        "id": "41b81664-06f8-48de-9246-f7e63299ff2d",
+        "waitSeconds": 45
+      },
+      "status": "denied"
+    },
+    {
+      "tool": "access_status",
+      "args": {
+        "id": "41b81664-06f8-48de-9246-f7e63299ff2d",
+        "waitSeconds": 45
+      },
+      "status": "denied"
+    }
+  ],
+  "beforeApproval": {
+    "orders": 0,
+    "inventory": 0
+  },
+  "approvalElapsedMs": 30291,
+  "afterApproval": {
+    "orders": 1,
+    "inventory": 0
+  },
+  "timeoutElapsedMs": 1010,
+  "afterDenial": {
+    "orders": 1,
+    "inventory": 0
+  },
+  "approvedReads": [
+    {
+      "sql": "SELECT marker FROM ops.approval_check",
+      "outcome": "success"
+    }
+  ],
+  "deniedReads": []
+}

@@ -6,7 +6,7 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import {startMcp} from './database-agent-access.mjs';
 
 export async function exercise(app,page,psql,remote){
-  const dir=path.resolve('docs/plans/assets/database-scope-upgrade');
+  const dir=path.resolve(process.env.REI_DB_SCOPE_UPGRADE_DIR??'docs/plans/assets/database-scope-upgrade');
   await mkdir(dir,{recursive:true});
   const db=sql=>psql(remote,sql);
   db(`CREATE TABLE ops.orders(id int PRIMARY KEY,status text);
@@ -43,7 +43,10 @@ export async function exercise(app,page,psql,remote){
     await assert.rejects(upgrade(payments),/禁止写入/);
     const first=await upgrade(orders);
     await assert.rejects(propose(orders),/仅有读取权限/);
-    await button(card(first.extension.id),'拒绝追加').click();
+    const waitDecision=()=>call('access_status',{id,waitSeconds:15});
+    const [rejected]=await Promise.all([waitDecision(),button(card(first.extension.id),'拒绝追加').click()]);
+    assert.equal(rejected.status,'active');
+    assert.equal(rejected.extensions[0].status,'denied');
     await card(first.extension.id).waitFor({state:'detached'});
     assert.deepEqual((await status()).approved,initial.approved);
     await assert.rejects(propose(orders),/仅有读取权限/);
@@ -53,8 +56,8 @@ export async function exercise(app,page,psql,remote){
     const retry=await upgrade(orders), scope=card(retry.extension.id);
     await scope.getByText('仅读取 → 可提议更新（逐条审批）',{exact:true}).waitFor();
     await scope.screenshot({path:path.join(dir,'upgrade.png')});
-    await button(scope,'批准追加权限').click();await scope.waitFor({state:'detached'});
-    const grant=await status();
+    const [grant]=await Promise.all([waitDecision(),button(scope,'批准追加权限').click()]);
+    await scope.waitFor({state:'detached'});
     assert.deepEqual(grant.extensions.map(e=>e.status),['denied','approved']);
     assert.deepEqual(grant.initialApproved,initial.approved);
     assert.equal(grant.role,initial.role);assert.equal(grant.expires,initial.expires);

@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
 import Cursor from 'pg-cursor';
 import type {WireParameters} from './database-access-parameters';
 import type {WireStream} from './database-access-stream';
@@ -18,7 +19,7 @@ import {readSqlPreview} from './database-sql';
 export interface AccessTarget {
   connection:string;identity:string;profileId:string;account?:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
-interface Lease {reviewedWire?:ReturnType<typeof listenReadonlyPostgres>;sessions:ClientSessions;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface Lease {decisions?:EventTarget;reviewedWire?:ReturnType<typeof listenReadonlyPostgres>;sessions:ClientSessions;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface WireRead {stream?:WireStream;disconnected?:boolean;pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
@@ -156,7 +157,7 @@ export class DatabaseAccess {
     lease.grant.status=status;lease.grant.ended=Date.now();
     for(const e of lease.grant.extensions??[])if(e.status==='pending'){e.status='closed';e.decided=lease.grant.ended;}
     if(lease.grant.role)lease.grant.roleState='cleanupPending';
-    this.store.save(lease.grant);
+    this.store.save(lease.grant);lease.decisions?.dispatchEvent(new Event('decision'));
     for(const u of ep.updates.values())if(u.grantId===lease.grant.id && u.status==='pending')this.closeUpdate(u,'授权已结束');
     for(const entry of ep.scripts.values()){
       const {run,controller}=entry;
@@ -360,8 +361,14 @@ export class DatabaseAccess {
           if(reviewed && !lease.grant.requestedUpdates)throw new Error('请先通过 request_update_connection 申请字段范围。');
           return this.connectionUri(ep,lease,reviewed);
         },
-        status:id=>{
-          const {grant}=lookup(id);
+        status:async(id,waitSeconds,signal)=>{
+          const lease=lookup(id),grant=lease.grant;
+          if(waitSeconds && (grant.status==='pending' || grant.extensions?.some(e=>e.status==='pending'))){
+            const timeout=AbortSignal.timeout(waitSeconds*1000);
+            lease.decisions??=new EventTarget();
+            try{await once(lease.decisions,'decision',{signal:AbortSignal.any([signal,timeout])});}
+            catch(e){if(signal.aborted || !timeout.aborted)throw e;}
+          }
           if(grant.requestedUpdates && grant.status==='active')return {...grant,scopeSummary:'可用 get_reviewed_connection 领取临时连接。每次单行更新仍须单独确认。'};
           if(grant.account && grant.status==='active')return {...grant,scopeSummary:'按账号已有读取权限访问，请用任务 id 调用 list_tables 查看当前可读表及字段。'};
           if(grant.status==='active' && grant.approved.some(t=>t.mode==='propose_update')){
@@ -404,6 +411,7 @@ export class DatabaseAccess {
     if(!this.live(ep) || grant.status!=='pending')throw new Error('申请已结束。');
     delete grant.roleError;Object.assign(grant,{approved,status:'active',decided,expires,roleState:'ready'});
     this.store.save(grant);this.scheduleExpiry(ep,lease);this.changed();
+    lease.decisions?.dispatchEvent(new Event('decision'));
   }
   private approveAccount(ep:Endpoint,lease:Lease,minutes:number){
     if(!lease.grant.account || lease.grant.account!==ep.target?.account)throw new Error('此连接未启用已有只读账号。');
@@ -414,6 +422,7 @@ export class DatabaseAccess {
     this.store.save({...lease.grant,status:'active',decided,expires});
     Object.assign(lease.grant,{status:'active',decided,expires});
     this.scheduleExpiry(ep,lease);this.changed();
+    lease.decisions?.dispatchEvent(new Event('decision'));
   }
   private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'|'issueSavedAccount'|'issueReviewedAccount'}>){
     const id=randomUUID();
@@ -504,6 +513,7 @@ export class DatabaseAccess {
       extension.approved=op.tables;extension.status='approved';
     }else extension.status='denied';
     extension.decided=Date.now();this.store.save(grant);this.changed();
+    lease.decisions?.dispatchEvent(new Event('decision'));
   }
   private policyTarget(ep:Endpoint){return policyIdentity(ep.target!);}
   private relation(ep:Endpoint,table:AccessTable){return relationIdentity(table,ep.tables.get(tableKey(table))?.oid);}
