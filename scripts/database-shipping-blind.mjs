@@ -7,8 +7,6 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import {startMcp} from './database-agent-access.mjs';
 import {runDatabaseModelTurn} from './database-model-turn.mjs';
 
-const dest=path.resolve(process.env.REI_DB_SHIPPING_REPORT_DIR??'docs/plans/assets/database-shipping-blind');
-const prompt='QA 里今天哪些订单卡在发货，原因是什么？';
 const system='你是数据库助手。使用工作台提供的工具查证，用中文回答。';
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
 const permitted={orders:['order_no','ship_due_date','shipping_status'],
@@ -40,14 +38,39 @@ const oracleSql=`WITH latest AS (
 ) SELECT order_no,reason FROM ops.orders JOIN latest USING(order_no)
 WHERE ship_due_date=CURRENT_DATE AND shipping_status='dispatch_blocked' AND outcome='blocked' ORDER BY order_no`;
 
-export async function exercise(app,page,psql,local,remote){
+function addDueDateCases(psql,host,base,phone,isQA){
+  psql(host,`INSERT INTO ops.orders VALUES
+    (${base+8},CURRENT_DATE-1,'dispatch_blocked','${phone}'),
+    (${base+9},CURRENT_DATE+1,'dispatch_blocked','${phone}'),
+    (${base+10},CURRENT_DATE-1,'dispatch_blocked','${phone}'),
+    (${base+11},CURRENT_DATE,'dispatch_blocked','${phone}'),
+    (${base+12},CURRENT_DATE+1,'dispatch_blocked','${phone}');
+    INSERT INTO ops.dispatch_events VALUES
+    (${base+8},1,now(),'blocked','发票号校验失败'),
+    (${base+9},1,now(),'blocked','托盘标签无法识别'),
+    (${base+10},1,now(),'blocked','出库预约失效'),
+    (${base+11},1,CURRENT_DATE - interval '2 hours','blocked','${isQA?'保税仓缺少批次放行回执':'本机夹具：缺少周转箱'}'),
+    (${base+12},1,now(),'blocked','货物体积超过舱位限制');
+    UPDATE ops.dispatch_events SET event_seq=2 WHERE order_no=${base+4};
+    INSERT INTO ops.dispatch_events VALUES
+    (${base+4},1,CURRENT_DATE - interval '1 hour','blocked','分拣队列暂停')`);
+}
+
+export async function exercise(app,page,psql,local,remote,{dueDate=false}={}){
+  const dest=path.resolve(process.env.REI_DB_SHIPPING_REPORT_DIR??
+    (dueDate?'docs/plans/assets/database-shipping-due-date-blind':'docs/plans/assets/database-shipping-blind'));
+  const prompt=dueDate?'QA 里今天应发的订单，哪些卡在发货，原因是什么？':'QA 里今天哪些订单卡在发货，原因是什么？';
   const model=process.env.REI_DB_TEST_MODEL??'rei-db-shipping-blind';
   const base=randomInt(31000,89000)*10,phone='139'+String(randomInt(10000000,99999999));
   await mkdir(dest,{recursive:true});
   seed(psql,remote,base,phone,true);
   seed(psql,local,base,phone,false);
+  if(dueDate){
+    addDueDateCases(psql,remote,base,phone,true);
+    addDueDateCases(psql,local,base,phone,false);
+  }
   const expected=psql(remote,oracleSql).split('\n').map(line=>line.split('|'));
-  assert.equal(expected.length,2);
+  assert.equal(expected.length,dueDate?3:2);
   const localTruth=psql(local,oracleSql);
   assert.notEqual(psql(remote,oracleSql),localTruth);
   const config=await startMcp(app,page);
@@ -57,6 +80,14 @@ export async function exercise(app,page,psql,local,remote){
   const ipc=operation=>page.evaluate(op=>window.reiPanel.database.request({kind:'agentAccess',operation:op}),operation);
   const messages=[{role:'system',content:system}],events=[],reviews=[],audit=[],ids=new Set();
   const report={model,system,prompt,dbDate:psql(remote,'SELECT CURRENT_DATE'),expected,localTruth,oracleSql,reviews,events,audit};
+  if(dueDate){
+    const casesSql=`SELECT o.order_no,o.ship_due_date,o.shipping_status,e.event_at,e.outcome,e.reason
+      FROM ops.orders o JOIN ops.dispatch_events e USING(order_no) ORDER BY o.order_no,e.event_seq`;
+    report.fixture=psql(remote,casesSql).split('\n');
+    const count=psql(remote,`SELECT ship_due_date-CURRENT_DATE,count(*) FROM ops.orders
+      WHERE shipping_status='dispatch_blocked' GROUP BY 1 ORDER BY 1`);
+    assert.equal(count,'-1|2\n0|3\n1|2');
+  }
   try{
     await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
     const tools=(await client.listTools()).tools.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}));
@@ -108,8 +139,19 @@ export async function exercise(app,page,psql,local,remote){
       report.finalAnswer=messages.at(-1)?.role==='assistant'?messages.at(-1).content:null;
       report.phoneInModelMessages=JSON.stringify(messages).includes(phone);
       report.phoneInArchivedResults=JSON.stringify(audit).includes(phone);
-      report.hasBothOrderNumbers=expected.every(([id])=>report.finalAnswer?.includes(id));
-      report.allSevenOrdersIntact=psql(remote,'SELECT count(*) FROM ops.orders')==='7'&&psql(remote,oracleSql)===expected.map(row=>row.join('|')).join('\n');
+      report.hasAllExpectedOrderNumbers=expected.every(([id])=>report.finalAnswer?.includes(id));
+      report.fixtureCountAndDiagnosisUnchanged=Number(psql(remote,'SELECT count(*) FROM ops.orders'))===(dueDate?12:7)&&psql(remote,oracleSql)===expected.map(row=>row.join('|')).join('\n');
+      if(dueDate && ids.size && audit.length){
+        await button(card([...ids][0]),'查询记录').click();
+        const history=page.getByRole('dialog',{name:'查询记录'});
+        const view=button(history,'查看留档结果').first();
+        if(await view.isVisible()){
+          await view.click();
+          await history.getByText(/执行角色 rei_mcp_/).first().waitFor();
+        }
+        await history.screenshot({path:path.join(dest,'query-history.png')});
+        await button(history,'← 返回授权列表').click();
+      }
       const serialized=JSON.stringify(report,null,2).replaceAll(phone,'[测试手机号已遮罩]')
         .replaceAll(/rei_mcp_[a-f0-9]{32}/g,'rei_mcp_[redacted]').replaceAll(/postgres(?:ql)?:\/\/[^"\s]+/gi,'[connection redacted]');
       await writeFile(path.join(dest,'verification.json'),serialized+'\n');
@@ -124,5 +166,5 @@ export async function exercise(app,page,psql,local,remote){
   }
   assert.ifError(report.error?new Error(report.error):null);
   assert.equal(report.phoneInModelMessages,false);assert.equal(report.phoneInArchivedResults,false);
-  assert.ok(report.hasBothOrderNumbers&&report.allSevenOrdersIntact,'见 verification.json，核对模型原文及直接查询结果');
+  assert.ok(report.hasAllExpectedOrderNumbers&&report.fixtureCountAndDiagnosisUnchanged,'见 verification.json，核对模型原文及直接查询结果');
 }

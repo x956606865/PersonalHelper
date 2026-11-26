@@ -41,7 +41,8 @@ const extensionBlind=process.argv.includes('--agent-extension-blind');
 const scopeUpgrade=process.argv.includes('--agent-scope-upgrade');
 const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const readonlyWire=process.argv.includes('--agent-readonly-uri');
-const shippingBlind=process.argv.includes('--agent-shipping-blind');
+const shippingDueDateBlind=process.argv.includes('--agent-shipping-due-date-blind');
+const shippingBlind=shippingDueDateBlind || process.argv.includes('--agent-shipping-blind');
 const columnScope=process.argv.includes('--agent-column-scope');
 const scriptReview=process.argv.includes('--agent-script-review');
 const scriptEvidence=process.argv.includes('--agent-script-evidence');
@@ -178,7 +179,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
-  if(shippingBlind)await (await import('./database-shipping-blind.mjs')).exercise(app,page,psql,local,remote);
+  if(shippingBlind)await (await import('./database-shipping-blind.mjs')).exercise(app,page,psql,local,remote,{dueDate:shippingDueDateBlind});
   if(columnScope)await (await import('./database-column-scope.mjs')).exercise(app,page,psql,remote,profile);
   if(scriptReview)await (await import('./database-script-review.mjs')).exercise(app,page,psql,local,remote,root);
   if(scriptEvidence)await (await import('./database-script-evidence.mjs')).exercise(app,page,psql,local,remote,root);
