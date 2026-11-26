@@ -6,6 +6,9 @@ import {sshLabel} from '../../contracts/ssh';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
+import {useLive} from '../lib/live';
+import {listAllProjects} from '../lib/projects';
+import type {Project} from '../../contracts/organization';
 import {savedHosts} from './terminal-ssh-hosts';
 import {SpacePanel} from './database-space';
 import {StatementStatsPanel} from './database-statement-stats';
@@ -23,7 +26,7 @@ type Catalog=Extract<DbReply,{kind:'catalog'}>;
 type Data=Extract<DbReply,{kind:'data'}>;
 const newProfile=():DatabaseProfile=>({id:crypto.randomUUID(),name:'',host:'127.0.0.1',port:5432,database:'postgres',user:'postgres',tls:false});
 
-function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;existing:boolean;close:()=>void;saved:(profiles:DatabaseProfile[])=>void}) {
+function ConnectionForm({initial,existing,projects,close,saved}:{initial:DatabaseProfile;existing:boolean;projects:Project[];close:()=>void;saved:(profiles:DatabaseProfile[])=>void}) {
   const [form,setForm]=useState(initial),[password,setPassword]=useState<string>(),[busy,setBusy]=useState(false);
   const [mode,setMode]=useState(initial.ssh?'ssh':'direct'),[error,setError]=useState(''),[tested,setTested]=useState(false);
   const [url,setUrl]=useState(''),[importNote,setImportNote]=useState('');
@@ -85,6 +88,11 @@ function ConnectionForm({initial,existing,close,saved}:{initial:DatabaseProfile;
         <option value="disable">禁用 · disable</option><option value="allow">优先明文 · allow</option>
         <option value="prefer">优先 TLS · prefer</option><option value="require">仅加密 · require</option>
         <option value="verify-ca">验证 CA · verify-ca</option><option value="verify-full">验证 CA 与主机名 · verify-full</option>
+      </select></label>
+      <label>所属项目<select className="input" value={form.projectId??''} onChange={e=>setForm({...form,projectId:e.target.value||undefined})}>
+        <option value="">不关联项目</option>
+        {form.projectId && !projects.some(p=>p.id===form.projectId) && <option value={form.projectId}>已关联项目</option>}
+        {projects.map(p=><option key={p.id} value={p.id}>{p.name}{p.status==='archived'?'（已归档）':''}</option>)}
       </select></label>
     </fieldset>
     <label className="db-ai-account-option"><input type="checkbox" checked={!!form.aiReadonlyAccount}
@@ -186,26 +194,27 @@ function TableBrowser({session,schema,definition,profile,compare}:{session:strin
 }
 
 type DatabaseView='tables'|'sql'|'activity'|'stats'|'space';
-function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:DatabaseProfile;profiles:DatabaseProfile[];edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
+function ConnectionBrowser({profile,profiles,project,edit,view,setView}:{profile:DatabaseProfile;profiles:DatabaseProfile[];project?:Project;edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
   const [attempt,setAttempt]=useState(0),[session,setSession]=useState(''),[catalog,setCatalog]=useState<Catalog>();
   const [schema,setSchema]=useState(''),[table,setTable]=useState(''),[error,setError]=useState('');
   const [comparison,setComparison]=useState<{table:TableDefinition;updated:number}>();
   const [snapshot,setSnapshot]=useState<SchemaSnapshot>(),[schemaError,setSchemaError]=useState('');
   const [reload,setReload]=useState(0),manualRefresh=useRef(false);
   const schemaKey='reipanel.database.lastSchema.'+fieldKey(profile,'','');
+  const {id,schema:defaultSchema}=profile,usesSsh=!!profile.ssh;
   useEffect(()=>{
     const token=crypto.randomUUID();let live=true,ended=false;
     setSession(token);setComparison(undefined);setSnapshot(undefined);setError('');setCatalog(undefined);setTable('');
-    const off=db!.onDisconnect(id=>{if(id===token){ended=true;setCatalog(undefined);setError(profile.ssh?'SSH 隧道或远端数据库连接已断开。':'数据库连接已断开。');}});
-    db!.request({kind:'open',id:profile.id,session:token}).then(r=>{
+    const off=db!.onDisconnect(disconnected=>{if(disconnected===token){ended=true;setCatalog(undefined);setError(usesSsh?'SSH 隧道或远端数据库连接已断开。':'数据库连接已断开。');}});
+    db!.request({kind:'open',id,session:token}).then(r=>{
       if(!live || ended || r.kind!=='catalog')return;
       const previous=localStorage.getItem(schemaKey);
       const first=r.tables.find(t=>t.schema==='public') ?? r.tables[0];
-      const selected=previous && r.schemas.includes(previous)?previous:profile.schema && r.schemas.includes(profile.schema)?profile.schema:first?.schema ?? r.schemas[0] ?? '';
+      const selected=previous && r.schemas.includes(previous)?previous:defaultSchema && r.schemas.includes(defaultSchema)?defaultSchema:first?.schema ?? r.schemas[0] ?? '';
       setCatalog(r);setSchema(selected);
     },e=>{if(live)setError(message(e));});
     return ()=>{live=false;off();void db!.request({kind:'close',session:token}).catch(()=>{});};
-  },[attempt,profile,schemaKey]);
+  },[attempt,id,defaultSchema,usesSsh,schemaKey]);
   const online=!!catalog;
   useEffect(()=>{
     if(!online || !schema || view!=='tables' || comparison)return;
@@ -233,7 +242,7 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
     catch(e){setError(message(e));setCatalog(undefined);}
   }
   return <section className="db-browser" aria-label="当前数据库连接">
-    <div className="db-identity"><div><h2>{profile.name}</h2><code>{profile.database}</code></div>
+    <div className="db-identity"><div><h2>{profile.name}</h2><code>{profile.database}</code>{project && <span className="db-project"><Icon name="folder" size={14}/>{project.name}</span>}</div>
       <span className="db-state" data-state={error?'off':catalog?'on':'wait'}>{error?'已断连':catalog?'只读连接':'连接中'}</span>
       {catalog && <button className="btn btn-ghost btn-sm" onClick={()=>void disconnect()}>断开连接</button>}
       <button className="btn btn-ghost btn-icon" aria-label="编辑连接" onClick={edit}><Icon name="pencil" size={16}/></button></div>
@@ -258,6 +267,7 @@ function ConnectionBrowser({profile,profiles,edit,view,setView}:{profile:Databas
 }
 
 export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
+  const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const lastSqlConnection='reipanel.database.lastSqlConnection';
   const [view,setView]=useState<DatabaseView>('tables');
   const [manual,setManual]=useState<DatabaseProfile|'overview'>();
@@ -282,9 +292,9 @@ export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
     {error && <Notice tone="error">{error}</Notice>}
     {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
       onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}</button>)}</nav>}
-    {profile ? <ConnectionBrowser key={JSON.stringify(profile)} profile={profile} profiles={profiles} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
+    {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined})} profile={profile} profiles={profiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
     {manual && <DatabaseAccessDialog initial={manual==='overview'?'':manual.id} overview={manual==='overview'} manualProfile={manual==='overview'?undefined:manual} close={()=>setManual(undefined)}/>}
-    {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} close={()=>setEditing(undefined)}
+    {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} projects={projects.data??[]} close={()=>setEditing(undefined)}
       saved={rows=>{setProfiles(rows);setSelected(editing.id);setEditing(undefined);}}/>}
   </div></main>;
 }

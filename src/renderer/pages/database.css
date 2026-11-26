@@ -14,6 +14,8 @@
 .db-browser,.db-empty {background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .db-identity {padding:16px 16px 4px;flex-wrap:wrap}
 .db-identity>div {flex-wrap:wrap;min-width:0}
+.db-project {display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:13px;color:var(--muted-foreground);overflow-wrap:anywhere}
+.db-project svg {flex-shrink:0}
 .db-identity h2,.db-result h2,.db-empty h2 {margin:0;font-size:18px;font-weight:650;overflow-wrap:anywhere}
 .db-identity code,.db-schema-name {color:var(--muted-foreground);overflow-wrap:anywhere}
 .db-state {white-space:nowrap;margin-left:auto;font-size:12px;color:var(--muted-foreground)}

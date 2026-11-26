@@ -72,9 +72,10 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
+const projectBinding=process.argv.includes('--project-binding')?await import('./database-project-binding.mjs'):undefined;
 const multiMcp=process.argv.includes('--multi-mcp');
 const localName=multiMcp?'QA':'本机开发库',remoteName=multiMcp?'生产（测试库）':'远端预发布库';
-const shots=multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=projectBinding || multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -102,6 +103,7 @@ async function save(name,host,p,ssh){
   await page.getByRole('button',{name:'新建连接'}).click();
   const dialog=page.getByRole('dialog',{name:'新建数据库连接'});
   await dialog.getByLabel('连接名',{exact:true}).fill(name);
+  if(projectBinding)await projectBinding.selectOnCreate(dialog,ssh);
   if(ssh)await dialog.getByLabel('连接方式').selectOption('ssh');
   if(connectionImport){
     const input=dialog.getByLabel('从连接串填入');
@@ -199,6 +201,7 @@ try{
   await writeFile(config,'Host staging-db\n HostName 127.0.0.1\n '+(connectionImport?'':'IdentityFile '+root+'/key\n')+' IdentitiesOnly yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch();await page.evaluate(host=>localStorage.setItem('reipanel.ssh.hosts',JSON.stringify([host])),
     {name:'运维跳板',target:'tester@staging-db',port:Number(sshPort),config,...(connectionImport?{auth:{method:'key',identity:path.join(root,'key')}}:{})});
+  if(projectBinding)await projectBinding.seed(page);
   await save(localName,'127.0.0.1',port(local,'5432/tcp'),false);await preview(localName,'LOCAL');
   await page.getByLabel('Schema',{exact:true}).selectOption('public');await page.getByText('当前 Schema 没有可读表。').waitFor();
   await page.getByLabel('Schema',{exact:true}).selectOption('ops');await preview(localName,'LOCAL');
@@ -206,6 +209,7 @@ try{
   await page.getByRole('button',{name:'下一页'}).click();
   const rows=()=>page.getByRole('table',{name:'数据预览'}).locator('tbody tr');
   await rows().first().getByText('51',{exact:true}).waitFor();assert.equal(await rows().count(),3);
+  if(projectBinding)await projectBinding.rebind(page,()=>psql(remote,"SELECT pid FROM pg_stat_activity WHERE application_name='reiPanel database browser' ORDER BY pid"));
   await page.locator('.db-page').screenshot({path:path.join(shots,'remote.png')});
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
@@ -299,6 +303,7 @@ try{
   await app.close();app=undefined;
   if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'1');
   await launch();
+  if(projectBinding)await projectBinding.verifyRestart(page,localName,remoteName);
   if(sharedMcp)await sharedMcp.afterRestart(page,savedMcp,localName,remoteName);
   if(savedAccount){
     const {profiles}=await page.evaluate(()=>window.reiPanel.database.request({kind:'list'}));

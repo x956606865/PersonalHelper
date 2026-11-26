@@ -1,9 +1,11 @@
 import {accessActions,type AccessReply} from './database-access';
 import {z} from 'zod';
 import {sshHostSchema} from './ssh';
+import {taskIdSchema} from './result';
 
 const text=z.string().min(1).max(256).refine(value=>!value.includes('\0'));
 export const databaseProfile=z.object({
+  projectId:taskIdSchema.optional(),
   id:z.uuid(),name:text,host:z.string().max(255).regex(/^[a-zA-Z0-9_.:-]+$/),port:z.number().int().min(1).max(65535),
   database:text,user:text,schema:text.optional(),aiReadonlyAccount:z.boolean().optional(),tls:z.union([z.boolean(),z.enum(['allow','prefer','require','verify-ca'])]),ssh:sshHostSchema.optional(),
 });
