@@ -1,4 +1,4 @@
-import {Client,type ClientConfig} from 'pg';
+import {Client,type FieldDef,type ClientConfig} from 'pg';
 import Cursor from 'pg-cursor';
 import {writeFullCsv} from './database-csv';
 import type {DbReply,DbRequest,PlanStep,SqlHistoryEntry} from '../contracts/database';
@@ -21,15 +21,15 @@ interface Run {pid?:number;cancelled:boolean}
 
 type Row=(string|null)[];
 function readBatch(cursor:Cursor<Row>,size:number){
-  return new Promise<{columns:string[];rows:Row[]}>((resolve,reject)=>{
+  return new Promise<{columns:string[];fields:FieldDef[];rows:Row[]}>((resolve,reject)=>{
     cursor.read(size,(error,rows,metadata)=>{
       if(error){reject(error);return;}
-      resolve({columns:metadata.fields.map(field=>field.name),rows});
+      resolve({fields:metadata.fields,columns:metadata.fields.map(field=>field.name),rows});
     });
   });
 }
 
-export async function readSqlPreview(client:Client,sql:string,limit:number,run:Run,params:(number|string|boolean|null)[]=[]):Promise<DbReply>{
+export async function readSqlPreview(client:Client,sql:string,limit:number,run:Run,params:(number|string|boolean|null)[]=[],onFields?:(fields:FieldDef[])=>void):Promise<DbReply>{
   let bytes=0,complete=0,sizeLimited=false;
   // Keep complete rows only. pg-cursor calls this parser before retaining each field.
   const parse=(value:string)=>{
@@ -50,6 +50,7 @@ export async function readSqlPreview(client:Client,sql:string,limit:number,run:R
     const batch=await readBatch(cursor,size);
     rows.push(...batch.rows.slice(0,Math.min(complete,limit)-rows.length));
     if(sizeLimited || complete>limit || batch.rows.length<size){
+      onFields?.(batch.fields);
       await cursor.close();
       return run.cancelled?{kind:'cancelled'}:{kind:'sql',columns:batch.columns,rows,more:sizeLimited || complete>limit,sizeLimited};
     }

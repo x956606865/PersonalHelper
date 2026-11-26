@@ -57,6 +57,7 @@
     "node-pty": "1.1.0",
     "pg": "8.23.1",
     "pg-cursor": "2.22.1",
+    "pg-gateway": "0.3.0-beta.4",
     "qrcode-generator": "2.0.4",
     "tough-cookie": "6.1.0",
     "undici": "7.30.1",

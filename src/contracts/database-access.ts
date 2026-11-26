@@ -36,7 +36,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
   z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
-  z.object({action:z.enum(['deny','revoke','history','cleanup']),id:z.uuid()}),
+  z.object({action:z.enum(['deny','revoke','history','cleanup','copyReadonlyUri']),id:z.uuid()}),
   z.object({action:z.literal('result'),id:z.number().int().positive()}),
 ]);
 export type AccessAction=z.infer<typeof accessActions>;

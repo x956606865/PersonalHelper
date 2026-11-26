@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
-import {Client,escapeIdentifier,type ClientConfig} from 'pg';
+import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
 import {tableKey,type AccessAction,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {listenReadonlyPostgres} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
@@ -13,7 +14,7 @@ import {readSqlPreview} from './database-sql';
 export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
-interface Lease {provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
   updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
@@ -79,6 +80,7 @@ export class DatabaseAccess {
     for(const client of lease.clients)void client.end().catch(()=>{});
     this.changed();
     lease.ending=(async()=>{
+      if(lease.wire)await lease.wire.then(server=>server.close(),()=>{});
       await lease.provision?.catch(()=>{});
       if(ep.target && lease.grant.role)await this.clean(ep.target,lease.grant);
     })();
@@ -131,6 +133,7 @@ export class DatabaseAccess {
           const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
           ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
         },
+        connection:id=>this.connectionUri(ep,lookup(id)),
         status:id=>{
           const {grant}=lookup(id);
           if(grant.status==='active' && grant.approved.some(t=>t.mode==='propose_update')){
@@ -269,7 +272,20 @@ export class DatabaseAccess {
     const sql='SELECT r.* FROM '+qualified+' AS r'+where+' LIMIT $1';
     return this.execute(ep,lease,sql,values,limit,[table]);
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query'){
+  private async connectionUri(ep:Endpoint,lease:Lease){
+    const grant=lease.grant;
+    const active=()=>ep===this.current && grant.status==='active' && Date.now()<(grant.expires??0);
+    if(!active())throw new Error('需要有效的任务授权才能获取临时连接串。');
+    lease.wire??=listenReadonlyPostgres(grant.database,active,async(sql,params,fieldsOnly)=>{
+      let fields:FieldDef[]=[];
+      const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,onFields:value=>{fields=value;}});
+      return {fields,rows:result.rows};
+    }).catch(err=>{lease.wire=undefined;throw err;});
+    const server=await lease.wire;
+    if(!active())throw new Error('任务授权已结束。');
+    return {uri:server.uri,expires:grant.expires,maxRows:100};
+  }
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
@@ -283,7 +299,8 @@ export class DatabaseAccess {
       authorize();
       if(operation==='query'){
         const compiled=compileAccessSelect(sql,lease.grant.approved);
-        statement=compiled.sql;tables=compiled.tables;
+        statement=wire?.fieldsOnly?'SELECT * FROM ('+compiled.sql+') AS description LIMIT 0':compiled.sql;
+        tables=compiled.tables;
       }
       client=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
       lease.clients.add(client);client.on('error',()=>{});
@@ -299,16 +316,17 @@ export class DatabaseAccess {
         if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
       }
       submitted=true;
-      const data=await readSqlPreview(client,statement,limit,{cancelled:false},values);
+      const data=await readSqlPreview(client,statement,limit,{cancelled:false},values,wire?.onFields);
       if(data.kind!=='sql')throw new Error('查询已取消。');
+      if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
       await client.query('COMMIT');authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      this.store.add(lease.grant.id,{operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      this.store.add(lease.grant.id,{operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return result;
     }catch(e){
       const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
         ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);
-      this.store.add(lease.grant.id,{operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
+      this.store.add(lease.grant.id,{operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
     }finally{if(client){lease.clients.delete(client);void client.end().catch(()=>{});}}
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
@@ -330,6 +348,12 @@ export class DatabaseAccess {
       if(u.status!=='pending')updateNotice={message:u.status==='committed'?'已提交 1 行更新':u.message!,failed:u.status==='closed' && op.action==='approveUpdate'};
     }
     if(op.action==='approveExtension'||op.action==='denyExtension')await this.decideExtension(ep,op);
+    if(op.action==='copyReadonlyUri'){
+      const lease=ep?.leases.get(op.id);
+      if(!ep||ep.owner!==owner||!lease)throw new Error('此窗口没有对应的任务授权。');
+      const {uri}=await this.connectionUri(ep,lease);
+      clipboard.writeText(uri);
+    }
     if(op.action==='copyConfig'){
       if(!ep?.listener)throw new Error('MCP 未启用。');
       clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));

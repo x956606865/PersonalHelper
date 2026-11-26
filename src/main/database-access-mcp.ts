@@ -9,6 +9,7 @@ export interface AccessTools {
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
   catalog():unknown;
+  connection(id:string):Promise<unknown>;
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
   request(purpose:string,tables:RequestedTable[],id?:string):unknown;
@@ -36,6 +37,8 @@ export async function listenDatabaseMcp(tools:AccessTools){
       ].join(' '),
         inputSchema:{id:z.uuid().optional().describe('Existing active task ID for additional tables or stronger permissions. Omit only for a new task.'),purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables,id})=>content(tools.request(purpose,tables,id)));
       server.registerTool('access_status',{description:'Check the task, its currently approved tables and extension decisions. After requesting additional permissions inspect extensions, even if the task itself is active. In user-facing text call propose_update “提交修改建议的资格”. The terms “写权限” and “write access” incorrectly imply direct SQL execution; avoid both, including in progress updates and request reasons. This scope decision performs no row update.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
+      server.registerTool('get_readonly_connection',{description:'Get the active task’s temporary loopback PostgreSQL URI for a local psql or node-postgres script. The URI is a secret. Keep it out of chat, logs and saved scripts. Supports the same reporting SELECTs as query_sql, up to 100 rows per query; use LIMIT for larger tables. Expires or disconnects on task revocation.',
+        inputSchema:{id:z.uuid()}},async({id})=>content(await tools.connection(id)));
       server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
         inputSchema:{id:z.uuid(),table:accessTable}},async({id,table})=>content(await tools.describe(id,table)));
       server.registerTool('query_sql',{description:'Run one read-only SELECT on approved tables. Inspect columns with describe_table first. Supports JOIN, WHERE, GROUP BY, COUNT/SUM/AVG/MIN/MAX, HAVING, ORDER BY, LIMIT and time intervals. Bind filter values using $1, $2 and params. Aggregates run over all matching rows; limit caps only the returned preview.',

@@ -51,6 +51,7 @@ function GrantCard({grant,writable,busy,act,history}:{grant:AccessGrant;writable
       {grant.roleState==='cleanupPending' && grant.roleError && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>重试角色清理</button>}
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
+        {grant.status==='active'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}
         {grant.status==='active'&&<button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'revoke',id:grant.id})}>撤销授权</button>}</div>
     </>}
   </article>;
@@ -98,7 +99,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
     setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');}
+      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries});setResult(undefined);}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
