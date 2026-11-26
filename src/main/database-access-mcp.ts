@@ -33,7 +33,7 @@ export interface RecoverableGrant {
 export interface McpDirectory {
   authenticate(token:string):McpCredential|undefined;
   list(credential:McpCredential):Promise<SharedDatabase[]>;
-  activeGrants(credential:McpCredential):RecoverableGrant[];
+  recoverableGrants(credential:McpCredential,status:'active'|'pending'):RecoverableGrant[];
   resolve(credential:McpCredential,connectionId?:string,id?:string):Promise<AccessTools>;
   task(credential:McpCredential,id:string):AccessTools;
 }
@@ -61,17 +61,23 @@ export async function listenDatabaseMcp(directory:McpDirectory,port?:number){
         const connections=(await directory.list(credential)).filter(c=>(!name || c.name===name) && (!projectName || c.projectName===projectName));
         return content({connections});
       });
+      const grantFilters={
+        projectName:z.string().trim().min(1).optional(),name:z.string().trim().min(1).optional().describe('Saved connection name, e.g. QA'),
+        database:z.string().trim().min(1).optional().describe('PostgreSQL database name, e.g. inventory'),purpose:z.string().trim().min(1).optional().describe('Substring of the original request purpose')
+      };
+      const findGrants=(status:'pending'|'active',filters:{projectName?:string;name?:string;database?:string;purpose?:string})=>
+        directory.recoverableGrants(credential,status).filter(g=>
+          (!filters.projectName || g.projectName===filters.projectName) && (!filters.name || g.name===filters.name) &&
+          (!filters.database || g.database===filters.database) && (!filters.purpose || g.purpose.toLowerCase().includes(filters.purpose.toLowerCase())));
       server.registerTool('list_active_grants',{description:'Recover existing, approved, unexpired access owned by this credential after reconnecting. Search before requesting access again for the same task. Match project, saved connection name and database exactly, and purpose by substring. If multiple tasks fit, ask which one to resume. Pass the matching id to access_status or get_readonly_connection.',
-        inputSchema:{projectName:z.string().trim().min(1).optional(),name:z.string().trim().min(1).optional().describe('Saved connection name, e.g. QA'),
-          database:z.string().trim().min(1).optional().describe('PostgreSQL database name, e.g. inventory'),purpose:z.string().trim().min(1).optional()}},
-        ({projectName,name,database,purpose})=>content({grants:directory.activeGrants(credential).filter(g=>
-          (!projectName || g.projectName===projectName) && (!name || g.name===name) && (!database || g.database===database) &&
-          (!purpose || g.purpose.toLowerCase().includes(purpose.toLowerCase())))}));
+        inputSchema:grantFilters},filters=>content({grants:findGrants('active',filters)}));
+      server.registerTool('list_pending_requests',{description:'After reconnecting while awaiting initial approval, find this credential’s original pending access requests by project and purpose. If several match, ask which one to resume. Call access_status with the matching id and waitSeconds:45; continue waiting on that same id while pending. If already approved, recover it with list_active_grants. The expires field here is the approval deadline.',
+        inputSchema:grantFilters},filters=>content({requests:findGrants('pending',filters)}));
       server.registerTool('list_tables',{description:'List tables and columns for the selected connection. For saved read-only accounts first request access and pass the approved task id. For an external update connection pass updateFields:true to discover fields available to request.',
         inputSchema:{connectionId,table:accessTable.optional(),id:z.uuid().optional(),updateFields:z.boolean().optional()}},
         async({connectionId,table,id,updateFields})=>content(await (await directory.resolve(credential,connectionId,id)).catalog(table,id,updateFields)));
       server.registerTool('request_access',{description:[
-        'Select the database via list_connections. For access=account, provide purpose only along with the connectionId. For access=scoped, provide tables.',
+        'When resuming after disconnect, check list_pending_requests and list_active_grants before creating another request for that task. Select the database via list_connections. For access=account, provide purpose only along with the connectionId. For access=scoped, provide tables.',
         'For narrow reads, use list_tables with a table to discover field names and supply only the necessary columns for each table, including filter and join keys. Omit columns for whole-table access. Request missing columns on the same task id and wait for approval. Use explicit columns in queries.',
         'Plan the first request around a specific query that can answer the question. For a stuck lifecycle state, the current record shows the symptom; its immediate upstream business event supplies the cause. When the catalog contains tables for both, request both in the first call so their records can be correlated under the same grant.',
         'For a business-record diagnosis, keep secondary diagnostic sources (logs, traces, health checks) out of the first request. Read the primary records first, even when the user wants a detailed error. If a record points to an event but lacks the needed detail, request that diagnostic source as an extension using its observed identifier.',

@@ -72,6 +72,7 @@ async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
   const rows=await readAccountRelations(ep.target!);
   return {tables:new Map(rows.map(t=>[tableKey(t),t])),approved:rows.map(t=>({schema:t.schema,name:t.name,columns:t.whole?undefined:t.columnNames}))};
 }
+const pendingApprovalMs=15*60_000;
 interface Gateway {
   owner:number;shared:Set<string>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
@@ -194,7 +195,7 @@ export class DatabaseAccess {
       projectId:metadata.projectId,projectName:metadata.projectName,
       profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
     this.store.save(grant);
-    const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+    const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),pendingApprovalMs)};
     ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
   }
   private async validateUpdateScope(target:AccessTarget,tables:(AccessTable & {oid?:string;columns:string[]})[]){
@@ -239,15 +240,17 @@ export class DatabaseAccess {
           const rows=await Promise.all(this.availableProfiles(credential).map(id=>this.metadata(id)));
           check();const visible=this.availableProfiles(credential);return rows.filter(row=>visible.includes(row.connectionId));
         },
-        activeGrants:credential=>{
+        recoverableGrants:(credential,status)=>{
           check();
           const grants:RecoverableGrant[]=[],now=Date.now();
           for(const ep of this.mcp.values()){
             if(!this.live(ep) || !gateway.shared.has(ep.profile))continue;
             for(const {grant} of ep.leases.values()){
-              if(grant.credential?.id!==credential.id || grant.status!=='active' || !grant.expires || grant.expires<=now)continue;
+              if(grant.credential?.id!==credential.id || grant.status!==status)continue;
+              const expires=status==='pending'?grant.created+pendingApprovalMs:grant.expires;
+              if(!expires || expires<=now)continue;
               grants.push({id:grant.id,connectionId:ep.profile,name:grant.connection,projectName:grant.projectName,
-                database:grant.database,purpose:grant.purpose,expires:grant.expires,created:grant.created});
+                database:grant.database,purpose:grant.purpose,expires,created:grant.created});
             }
           }
           return grants.sort((a,b)=>b.created-a.created);
@@ -487,7 +490,7 @@ export class DatabaseAccess {
       const grant:AccessGrant={id,projectId:metadata.projectId,projectName:metadata.projectName,source:'manual',purpose:op.purpose,requested,approved,connection:target.connection,
         account:op.action==='issueReadonly'?undefined:account,
         profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
-      const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+      const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),pendingApprovalMs)};
       ep.leases.set(id,lease);
       if(op.action==='issueReviewedAccount')this.activateAccount(ep,lease,op.minutes);
       else if(op.action==='issueSavedAccount')this.approveAccount(ep,lease,op.minutes);

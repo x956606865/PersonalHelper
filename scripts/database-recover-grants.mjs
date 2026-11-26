@@ -50,7 +50,7 @@ if(process.argv[1]===script){
 }
 
 // Credentials travel on stdin. The new process receives neither the old task ID nor the database URI.
-const subprocess=(mode,config)=>JSON.parse(execFileSync(process.execPath,[script,mode],
+export const runGrantClient=(mode,config)=>JSON.parse(execFileSync(process.execPath,[script,mode],
   {input:JSON.stringify(config),encoding:'utf8',timeout:30000}));
 export async function exercise(app,page){
   await mkdir(assets,{recursive:true});
@@ -60,7 +60,7 @@ export async function exercise(app,page){
   const scriptConfig=await issue(app,panel,'本地脚本');
   assert.equal(scriptConfig.url,desktopConfig.url);
   const state=()=>page.evaluate(()=>window.reiPanel.database.request({kind:'agentAccess',operation:{action:'state'}}));
-  const initial=subprocess('request',scriptConfig);
+  const initial=runGrantClient('request',scriptConfig);
   const pending=(await state()).grants;
   assert.equal(pending.length,1);assert.equal(pending[0].status,'pending');
   const id=pending[0].id,card=panel.locator('#db-approval-'+id);
@@ -70,7 +70,7 @@ export async function exercise(app,page){
   await card.getByText('已授权',{exact:true}).waitFor();
   const approved=(await state()).grants;
   assert.equal(approved.length,1);
-  const recovered=subprocess('recover',scriptConfig);
+  const recovered=runGrantClient('recover',scriptConfig);
   assert.notEqual(initial.pid,recovered.pid);assert.equal(recovered.id,id);
   assert.deepEqual((await state()).grants,approved);
   assert.equal(await panel.locator('[id^="db-approval-"]').count(),1);

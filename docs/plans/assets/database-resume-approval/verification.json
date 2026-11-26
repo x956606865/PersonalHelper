@@ -1,0 +1,41 @@
+{
+  "first": {
+    "pid": 9499,
+    "trace": [
+      "list_connections",
+      "request_access",
+      "list_active_grants"
+    ]
+  },
+  "filters": {
+    "projectName": "订单",
+    "purpose": "服务来源"
+  },
+  "events": [
+    {
+      "phase": "waiting",
+      "pid": 9501,
+      "id": "e348e85e-b755-4591-b437-bcb458b00977",
+      "preApprovalError": "需要有效的任务授权。",
+      "firstWaitMs": 1006,
+      "status": "pending"
+    },
+    {
+      "phase": "queried",
+      "id": "e348e85e-b755-4591-b437-bcb458b00977",
+      "status": "active",
+      "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=$1",
+      "params": [
+        1
+      ],
+      "rows": [
+        {
+          "origin": "REMOTE"
+        }
+      ]
+    }
+  ],
+  "approvalCards": 1,
+  "desktopMatches": 0,
+  "foreignStatusDenied": true
+}

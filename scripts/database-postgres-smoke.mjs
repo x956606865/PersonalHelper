@@ -80,7 +80,8 @@ const clientCredentials=process.argv.includes('--client-credentials')?await impo
 const clientScope=process.argv.includes('--client-database-scope')?await import('./database-client-scope.mjs'):undefined;
 const recoverGrants=process.argv.includes('--recover-grants');
 const releaseAccess=process.argv.includes('--release-access')?await import('./database-release-access.mjs'):undefined;
-const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials || clientScope || recoverGrants || releaseAccess;
+const resumeApproval=process.argv.includes('--resume-approval');
+const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials || clientScope || recoverGrants || releaseAccess || resumeApproval;
 const localProject=clientScope?'订单':'库存';
 const multiMcp=process.argv.includes('--multi-mcp');
 const localName=clientScope?'生产':projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
@@ -226,6 +227,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  if(resumeApproval)await (await import('./database-resume-approval.mjs')).exercise(app,page);
   const releasedGrant=await releaseAccess?.exercise(app,page);
   if(recoverGrants)await (await import('./database-recover-grants.mjs')).exercise(app,page);
   const scopedClients=await clientScope?.exercise(app,page);
