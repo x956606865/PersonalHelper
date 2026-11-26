@@ -6,6 +6,7 @@ import {z} from 'zod';
 import {accessTable,updateScope,requestedTable,type RequestedTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
 
 export interface AccessTools {
+  title:string;
   account?:string;
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
@@ -30,7 +31,7 @@ export async function listenDatabaseMcp(tools:AccessTools){
       res.writeHead(403).end();return;
     }
     if(req.method!=='POST'){res.writeHead(405,{Allow:'POST'}).end();return;}
-    const server=new McpServer({name:'reipanel-database',version:'1.0.0'});
+    const server=new McpServer({name:'reipanel-database',title:tools.title,version:'1.0.0'});
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     res.on('close',()=>void server.close().catch(()=>{}));
     try{

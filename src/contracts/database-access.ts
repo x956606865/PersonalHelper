@@ -54,7 +54,8 @@ export interface ScriptReview {revision:number;source:string;previousSource?:str
 export type ScriptRunCard=ScriptRun & {review?:ScriptReview};
 export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean;offset?:number;total?:number}
 export const accessActions=z.discriminatedUnion('action',[
-  z.object({action:z.enum(['state','stop','copyConfig'])}),
+  z.object({action:z.literal('state')}),
+  z.object({action:z.enum(['stop','copyConfig']),profile:z.uuid()}),
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
   z.object({action:z.enum(['approveUpdate','denyUpdate']),id:z.uuid(),revision:z.number().int().positive()}),
   z.object({action:z.literal('approveScript'),id:z.uuid(),revision:z.number().int().positive()}),
@@ -84,8 +85,12 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('result'),id:z.number().int().positive(),offset:z.number().int().nonnegative().optional()}),
 ]);
 export type AccessAction=z.infer<typeof accessActions>;
+export interface McpConnectionState {
+  profile:string;connection:string;database:string;destination:string;endpoint:string;target?:string;
+  policies:{table:AccessTable;columns?:string[];confirm:boolean}[];
+}
 export type AccessReply=
-  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;columns?:string[];confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
+  | {kind:'accessState';endpoints:McpConnectionState[];endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:McpConnectionState['policies'];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accountScope';relations:{schema:string;name:string;kind:'r'|'p'|'v'|'m'|'f';columnNames:string[]}[]}
   | {kind:'readonlyCatalog';account?:string;accountUpdateTables:{schema:string;name:string;oid:string;columnNames:string[];reviewable:boolean}[];identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[];reviewable?:boolean;canUpdate?:boolean}[]}
   | {kind:'accessSessions';sessions:AccessClientSession[]}

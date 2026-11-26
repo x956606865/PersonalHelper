@@ -20,7 +20,7 @@ export async function startMcp(app,page){
     try{await BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('index.html')).webContents.executeJavaScript(
       "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='复制客户端配置').click()");
       for(let i=0;i<100 && !copied;i++)await new Promise(resolve=>setTimeout(resolve,25));
-      return JSON.parse(copied).mcpServers['rei-database'];
+      return Object.values(JSON.parse(copied).mcpServers)[0];
     }finally{clipboard.writeText=original;}
   });
 }

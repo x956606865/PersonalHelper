@@ -4,7 +4,7 @@ import type {WireParameters} from './database-access-parameters';
 import type {WireStream} from './database-access-stream';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type SavedUpdateTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type McpConnectionState,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type SavedUpdateTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
@@ -22,7 +22,7 @@ interface Lease {reviewedWire?:ReturnType<typeof listenReadonlyPostgres>;session
 interface WireRead {stream?:WireStream;disconnected?:boolean;pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
-  owner:number;session:string;target?:AccessTarget;accountTables?:Awaited<ReturnType<typeof accountUpdateCatalog>>;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
+  owner:number;session:string;profile:string;stopping?:Promise<void>;target?:AccessTarget;accountTables?:Awaited<ReturnType<typeof accountUpdateCatalog>>;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
   scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
 function approvedUpdates(tables:SavedUpdateTable[]):ApprovedTable[]{
@@ -73,12 +73,12 @@ async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
 }
 export class DatabaseAccess {
   private manual=new Map<string,Endpoint>();
-  private live(ep:Endpoint){return ep===this.current || this.manual.get(ep.session)===ep;}
-  private current?:Endpoint;
+  private mcp=new Map<string,Endpoint>();
+  private live(ep:Endpoint){return !ep.stopping && (this.mcp.get(ep.profile)===ep || this.manual.get(ep.session)===ep);}
   private updateWaiters=new Map<string,()=>void>();
-  private endpoints(){return this.current?[this.current,...this.manual.values()]:[...this.manual.values()];}
+  private endpoints(){return [...this.mcp.values(),...this.manual.values()];}
+  private grantEndpoint(id:string){return this.manual.get(id)??[...this.mcp.values()].find(ep=>ep.leases.has(id));}
   private store:AccessStore;
-  private stopping?:Promise<void>;
   constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void){
     this.store=new AccessStore(file);
   }
@@ -102,25 +102,28 @@ export class DatabaseAccess {
     else{this.manual.delete(ep.session);ep.target?.close();}
   }
   async profileChanged(id:string,stopMcp:boolean){
-    await Promise.all([stopMcp && this.current?.target?.profileId===id?this.stop():undefined,
-      ...[...this.manual.values()].filter(ep=>ep.target?.profileId===id && ep.leases.get(ep.session)?.grant.account).map(ep=>this.closeManual(ep))]);
+    const ep=this.mcp.get(id);
+    await Promise.all([stopMcp && ep?this.stop(ep):undefined,
+      ...[...this.manual.values()].filter(ep=>ep.profile===id && ep.leases.get(ep.session)?.grant.account).map(ep=>this.closeManual(ep))]);
   }
   async release(owner:number){
-    await Promise.all([this.current?.owner===owner?this.stop():this.stopping,
-      ...[...this.manual.values()].filter(ep=>ep.owner===owner).map(ep=>this.closeManual(ep))]);
+    await Promise.all(this.endpoints().filter(ep=>ep.owner===owner).map(ep=>this.closeEndpoint(ep)));
   }
-  async shutdown(){await Promise.all([this.stop(),...[...this.manual.values()].map(ep=>this.closeManual(ep))]);}
+  async shutdown(){await Promise.all(this.endpoints().map(ep=>this.closeEndpoint(ep)));}
   disconnected(session:string){
-    if(this.current?.session===session)void this.stop();
-    const manual=this.manual.get(session);if(manual)void this.closeManual(manual);
+    const ep=this.endpoints().find(e=>e.session===session);
+    if(ep)void this.closeEndpoint(ep);
   }
-  private stop(){
-    const ep=this.current;if(!ep)return this.stopping;
-    this.current=undefined;ep.listener?.close();
+  private closeEndpoint(ep:Endpoint){return this.manual.has(ep.session)?this.closeManual(ep):this.stop(ep);}
+  private stop(ep:Endpoint){
+    if(ep.stopping)return ep.stopping;
+    ep.listener?.close();
     const endings=[...ep.leases.values()].map(lease=>['active','pending'].includes(lease.grant.status)
       ? this.end(ep,lease,'revoked') : lease.ending);
-    this.stopping=Promise.all(endings).then(()=>{}).finally(()=>{ep.target?.close();this.stopping=undefined;this.changed();});
-    return this.stopping;
+    ep.stopping=Promise.all(endings).then(()=>{}).finally(()=>{
+      this.mcp.delete(ep.profile);ep.target?.close();this.changed();
+    });
+    return ep.stopping;
   }
   private async clean(target:AccessTarget,grant:AccessGrant){
     try{await removeAccessRole(target.config,grant);grant.roleState='removed';delete grant.roleError;}
@@ -176,11 +179,11 @@ export class DatabaseAccess {
     });
   }
   private async start(owner:number,profile:string){
-    if(this.current || this.stopping)throw new Error('请先停止当前 MCP 连接。');
+    if(this.mcp.has(profile))throw new Error('此数据库连接的 MCP 已启用或正在切换。');
     // Recover interrupted grants before creating any new ones.
     this.store.list();
-    const ep:Endpoint={owner,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};this.current=ep;
-    const check=()=>{if(this.current!==ep)throw new Error('MCP 已停止。');};
+    const ep:Endpoint={owner,profile,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};this.mcp.set(profile,ep);
+    const check=()=>{if(!this.live(ep))throw new Error('MCP 已停止。');};
     try{
       const target=await this.open(owner,profile,ep.session);
       ep.target=target;check();
@@ -191,7 +194,7 @@ export class DatabaseAccess {
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
       ep.listener=await listenDatabaseMcp({
-        account:target.account,
+        title:target.connection+' · '+target.database,account:target.account,
         catalog:async(table,id,updates)=>{check();
           if(updates){
             if(target.account || id)throw new Error('仅在申请更新连接前查询可申请字段。');
@@ -298,7 +301,7 @@ export class DatabaseAccess {
         read:(id,table,limit,filter)=>this.read(ep,lookup(id),table,limit,filter),
       });
       check();this.changed();
-    }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
+    }catch(e){if(this.live(ep))await this.stop(ep);else{ep.listener?.close();ep.target?.close();}throw e;}
   }
   private scheduleExpiry(ep:Endpoint,lease:Lease){
     clearTimeout(lease.timer);
@@ -334,7 +337,7 @@ export class DatabaseAccess {
   }
   private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'|'issueSavedAccount'|'issueReviewedAccount'}>){
     const id=randomUUID();
-    const ep:Endpoint={owner,session:id,tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};
+    const ep:Endpoint={owner,profile:op.profile,session:id,tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};
     this.manual.set(id,ep);
     try{
       const target=ep.target=await this.open(owner,op.profile,id);
@@ -414,7 +417,7 @@ export class DatabaseAccess {
         lease.provision=grantAccessTables(ep.target.config,grant.id,additions,previous);
         try{await lease.provision;}finally{lease.provision=undefined;}
       }
-      if(ep!==this.current||grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
+      if(!this.live(ep)||grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
       grant.initialApproved??=[...grant.approved];
       grant.approved=[...scopes.values()];
       extension.approved=op.tables;extension.status='approved';
@@ -821,12 +824,12 @@ export class DatabaseAccess {
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
     if(op.action==='sessions'){
-      const ep=this.manual.get(op.id)??this.current;
+      const ep=this.grantEndpoint(op.id);
       const sessions=ep?.leases.get(op.id)?.sessions;
       return {kind:'accessSessions',sessions:sessions?[...sessions.keys()]:[]};
     }
     if(op.action==='cancelClientQuery'){
-      const ep=this.manual.get(op.id)??this.current;
+      const ep=this.grantEndpoint(op.id);
       const lease=ep?.leases.get(op.id);
       if(ep && lease && lease.grant.status==='active'){
         if(ep.owner!==owner)throw new Error('请在签发授权的窗口中取消查询。');
@@ -847,7 +850,7 @@ export class DatabaseAccess {
         return {kind:'accountScope',relations:relations.map(({schema,name,kind,columnNames})=>({schema,name,kind,columnNames}))};
       };
       if('grant' in op.target){
-        const ep=this.current,grant=ep?.leases.get(op.target.grant)?.grant;
+        const ep=this.grantEndpoint(op.target.grant),grant=ep?.leases.get(op.target.grant)?.grant;
         if(!ep?.target || ep.owner!==owner || grant?.status!=='pending' || (!grant.account || grant.account!==(grant.requestedUpdates?ep.target.config.user:ep.target.account)))
           throw new Error('此账号申请已结束或不在当前窗口。');
         return preview(ep.target);
@@ -881,10 +884,15 @@ export class DatabaseAccess {
     }
     if(op.action==='issueReadonly' || op.action==='issueSavedAccount' || op.action==='issueReviewedAccount')await this.issueReadonly(owner,op);
     if(op.action==='start')await this.start(owner,op.profile);
-    if(op.action==='stop')await this.stop();
-    const manual=('id' in op && typeof op.id==='string')?this.manual.get(op.id):undefined;
-    if(manual && manual.owner!==owner)throw new Error('请在签发连接的窗口中操作。');
-    const ep=manual??this.current;
+    const id='id' in op && typeof op.id==='string'?op.id:undefined;
+    const manual=id?this.manual.get(id):undefined;
+    let ep=id?this.grantEndpoint(id):undefined;
+    if(op.action==='stop'||op.action==='copyConfig')ep=this.mcp.get(op.profile);
+    if(op.action==='writePolicy')ep=[...this.mcp.values()].find(e=>e.target && this.policyTarget(e)===op.target);
+    if(op.action==='approveScript'||op.action==='denyScript'||op.action==='stopScript')
+      ep=[...this.mcp.values()].find(e=>e.scripts.has(op.id));
+    if(ep && ep.owner!==owner)throw new Error('请在启用此连接的窗口中操作。');
+    if(op.action==='stop' && ep)await this.stop(ep);
     let updateNotice:{message:string;failed:boolean}|undefined;
     if(op.action==='writePolicy'){
       const table=ep?.tables.get(tableKey(op.table))??ep?.accountTables?.find(t=>tableKey(t)===tableKey(op.table));
@@ -935,7 +943,8 @@ export class DatabaseAccess {
     }
     if(op.action==='copyConfig'){
       if(!ep?.listener)throw new Error('MCP 未启用。');
-      clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));
+      const name='rei-db-'+Buffer.from(op.profile.replaceAll('-',''),'hex').toString('base64url');
+      clipboard.writeText(JSON.stringify({mcpServers:{[name]:{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));
     }
     if(op.action==='cleanup'){
       const grant=this.store.list().find(g=>g.id===op.id);
@@ -968,22 +977,26 @@ export class DatabaseAccess {
         await this.approveReadScope(ep!,lease,op.tables,op.minutes);
       }else await this.end(ep!,lease,op.action==='deny'?'denied':'revoked');
     }
-    return this.state(updateNotice);
+    return this.state(owner,updateNotice);
   }
-  private state(updateNotice?:{message:string;failed:boolean}):AccessReply{
-    const ep=this.current;
-    const target=ep?.target && !ep.target.account?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
+  private endpointState(ep:Endpoint):McpConnectionState{
+    const target=ep.target!.account?undefined:this.policyTarget(ep),policies=target?this.store.policies(target):new Set<string>();
     // Only pending whole-table requests need a column picker in the renderer.
     const pickers=new Set<string>();
-    for(const {grant} of ep?.leases.values()??[]){
+    for(const {grant} of ep.leases.values()){
       const pending=grant.status==='pending'?grant.requested:grant.extensions?.find(e=>e.status==='pending')?.requested;
       for(const table of pending??[])if(!table.columns)pickers.add(tableKey(table));
     }
-    const policyTables=new Map(ep?.tables);
-    for(const t of ep?.accountTables??[])if(!policyTables.has(tableKey(t)))policyTables.set(tableKey(t),t);
-    return {kind:'accessState',updateNotice,endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
-      target,policies:ep?.target?[...policyTables.values()].map(({schema,name,oid,columnNames})=>({table:{schema,name},columns:pickers.has(tableKey({schema,name}))?columnNames:undefined,confirm:policies.has(relationIdentity({schema,name},oid))})):[],
-      scripts:ep?[...ep.scripts.values()].map(({run,review})=>({...run,review})):[],
+    const policyTables=new Map(ep.tables);
+    for(const t of ep.accountTables??[])if(!policyTables.has(tableKey(t)))policyTables.set(tableKey(t),t);
+    return {profile:ep.profile,endpoint:ep.listener!.url,connection:ep.target!.connection,database:ep.target!.database,destination:ep.target!.destination,target,
+      policies:[...policyTables.values()].map(({schema,name,oid,columnNames})=>({table:{schema,name},columns:pickers.has(tableKey({schema,name}))?columnNames:undefined,confirm:policies.has(relationIdentity({schema,name},oid))}))};
+  }
+  private state(owner:number,updateNotice?:{message:string;failed:boolean}):AccessReply{
+    const active=[...this.mcp.values()].filter(ep=>ep.owner===owner && ep.listener && !ep.stopping);
+    const endpoints=active.map(ep=>this.endpointState(ep)),single=endpoints.length===1?endpoints[0]:undefined;
+    return {kind:'accessState',updateNotice,endpoints,endpoint:single?.endpoint,connection:single?.connection,database:single?.database,target:single?.target,policies:single?.policies??[],
+      scripts:active.flatMap(ep=>[...ep.scripts.values()].map(({run,review})=>({...run,review}))),
       updates:this.endpoints().flatMap(e=>[...e.updates.values()].filter(u=>['pending','executing'].includes(u.status))),grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }
 }

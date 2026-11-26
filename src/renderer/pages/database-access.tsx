@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {tableKey,type McpConnectionState,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
@@ -274,10 +274,28 @@ function GrantSessions({grant}:{grant:AccessGrant}){
     {active&&error?<Notice tone="error">{error}</Notice>:rows?.length?<ul>{rows.map(client=><ClientSessionRow key={client.id} grantId={grant.id} client={client}/>)}</ul>:<small>{rows?'当前没有已连接的客户端':'正在获取连接…'}</small>}
   </section>;
 }
+function McpConnectionCard({server,busy,copied,act}:{server:McpConnectionState;busy:boolean;copied:boolean;act:(a:AccessAction)=>void}){
+  const [key,setKey]=useState('');
+  const policy=server.policies.find(p=>tableKey(p.table)===key)??server.policies[0];
+  return <section className="db-access-card" aria-label={server.connection+' 的 MCP'} data-mcp-profile={server.profile}>
+    <header><strong>{server.connection} · {server.database}</strong><span className="db-access-status">运行中</span></header>
+    <small>{server.destination}</small><code>{server.endpoint}</code>
+    <div className="db-access-actions">
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyConfig',profile:server.profile})}>{copied?'已复制配置':'复制客户端配置'}</button>
+      <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'stop',profile:server.profile})}>停止 MCP</button>
+    </div>
+    {server.target&&policy&&<details><summary>表写入策略</summary>
+      <div className="db-access-actions db-write-policy"><select aria-label="策略目标表" className="input" value={tableKey(policy.table)} onChange={e=>setKey(e.target.value)}>
+        {server.policies.map(p=><option key={tableKey(p.table)} value={tableKey(p.table)}>{p.table.schema}.{p.table.name}</option>)}</select>
+        <select aria-label="写入策略" className="input" disabled={busy} value={policy.confirm?'confirm':'deny'}
+          onChange={e=>act({action:'writePolicy',target:server.target!,table:policy.table,confirm:e.target.value==='confirm'})}>
+          <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
+  </section>;
+}
 export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
-  const [error,setError]=useState(''),[copied,setCopied]=useState(false);
+  const [error,setError]=useState(''),[copied,setCopied]=useState<string>();
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
   const [sessionFilter,setSessionFilter]=useState('');
@@ -287,9 +305,13 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [reviewAccount,setReviewAccount]=useState(false);
   const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
   const [policyKey,setPolicyKey]=useState('');
-  const catalog:ColumnCatalog=new Map(state?.policies.map(p=>[tableKey(p.table),p.columns??[]]));
-  const writable=new Set(state?.policies.filter(p=>p.confirm).map(p=>tableKey(p.table)));
-  const policy=state?.policies.find(p=>tableKey(p.table)===policyKey)??state?.policies[0];
+  const available=profiles.filter(p=>!state?.endpoints.some(server=>server.profile===p.id));
+  const nextProfile=available.find(p=>p.id===profile)??available[0];
+  function approvalScope(profileId:string){
+    const policies=state?.endpoints.find(server=>server.profile===profileId)?.policies??[];
+    const catalog:ColumnCatalog=new Map(policies.map(p=>[tableKey(p.table),p.columns??[]]));
+    return {catalog,writable:new Set(policies.filter(p=>p.confirm).map(p=>tableKey(p.table)))};
+  }
   const draftPolicies=reviewAccount?draft?.accountUpdateTables??[]:draft?.tables.filter(t=>t.canUpdate)??[];
   const draftPolicy=draftPolicies.find(t=>tableKey(t)===policyKey)??draftPolicies[0];
   const resultView=useRef<HTMLDivElement>(null);
@@ -326,7 +348,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
+      if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig'?op.profile:undefined);if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
       if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setReviewAccount(false);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
       if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount'||op.action==='issueReviewedAccount')){setDraft(undefined);setNotice(op.action==='issueReviewedAccount' || op.action==='issueReadonly' && op.tables.some(t=>t.mode==='propose_update')?'已签发审批更新连接':'已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
@@ -464,7 +486,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         </div>:<>
           <div className="db-manual-header"><strong>{manualProfile.name} · {manualProfile.database}</strong>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void act({action:'readonlyCatalog',profile:manualProfile.id})}>创建临时连接</button></div>
-          {grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} catalog={catalog} writable={writable} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>)
+          {grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} {...approvalScope(g.profileId)} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>)
             :state&&<p>此连接尚未签发临时只读连接。</p>}
         </>}
       </>:<>
@@ -473,27 +495,17 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <header><strong>{e.requested.every(t=>t.columns && g.approved.some(a=>tableKey(a)===tableKey(t)))?'追加字段权限':'追加表权限'}</strong><span className="db-access-status">待审批</span></header>
             <small>{g.connection} · {g.database} · {g.destination}</small><div>{g.purpose}</div>
             <small>已授权 · {scopeText(g.approved)}</small><div>{e.evidence}</div>
-            <ScopeApproval extension catalog={catalog} existing={g.approved} requested={e.requested} writable={writable} busy={busy}
+            <ScopeApproval extension {...approvalScope(g.profileId)} existing={g.approved} requested={e.requested} busy={busy}
               deny={()=>void act({action:'denyExtension',id:g.id,extension:e.id})}
               approve={tables=>void act({action:'approveExtension',id:g.id,extension:e.id,tables})}/>
           </article>))}
         {state?.scripts.slice().reverse().map(run=><ScriptCard key={run.id} run={run} grant={state.grants.find(g=>g.id===run.grantId)!} busy={busy} act={act}/>)}
-        <div className="db-access-card"><header><strong>本地 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
-          {state?.endpoint?<><small>{state.connection} · {state.database}</small><code>{state.endpoint}</code>
-            <div className="db-access-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig'})}>{copied?'已复制配置':'复制客户端配置'}</button>
-              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>void act({action:'stop'})}>停止 MCP</button></div></>:
-            <><div className="db-access-actions"><select className="input" aria-label="MCP 数据库连接" value={profile} onChange={e=>setProfile(e.target.value)}>
-              {profiles.map(p=><option key={p.id} value={p.id}>{p.name} · {p.database}</option>)}</select>
-              <button className="btn btn-primary btn-sm" disabled={!state||busy||!profile} onClick={()=>void act({action:'start',profile})}>启用 MCP</button></div>
-              <small>{profiles.find(p=>p.id===profile)?.aiReadonlyAccount?'批准后，客户端可使用此账号的读取权限，查询结果保存在本机。':'启用后，客户端可查看此连接的表名。读取数据须经审批，返回结果保存在本机。'}</small></>}
-        </div>
-        {state?.target&&policy&&<details className="db-access-card"><summary>表写入策略</summary>
-          <div className="db-access-actions db-write-policy"><select aria-label="策略目标表" className="input" value={tableKey(policy.table)} onChange={e=>setPolicyKey(e.target.value)}>
-            {state.policies.map(p=><option key={tableKey(p.table)} value={tableKey(p.table)}>{p.table.schema}.{p.table.name}</option>)}</select>
-            <select aria-label="写入策略" className="input" disabled={busy} value={policy.confirm?'confirm':'deny'}
-              onChange={e=>void act({action:'writePolicy',target:state.target!,table:policy.table,confirm:e.target.value==='confirm'})}>
-              <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
-        <h3>访问申请</h3>{grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} catalog={catalog} writable={writable} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
+        <h3>本地 MCP</h3>
+        {state?.endpoints.map(server=><McpConnectionCard key={server.profile} server={server} copied={copied===server.profile} busy={busy} act={act}/>)}
+        {!!nextProfile&&<div className="db-access-actions"><select className="input" aria-label="MCP 数据库连接" value={nextProfile.id} onChange={e=>setProfile(e.target.value)}>
+          {available.map(p=><option key={p.id} value={p.id}>{p.name} · {p.database}</option>)}</select>
+          <button className="btn btn-primary btn-sm" disabled={!state||busy} onClick={()=>void act({action:'start',profile:nextProfile.id})}>启用 MCP</button></div>}
+        <h3>访问申请</h3>{grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} {...approvalScope(g.profileId)} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
       </>}
     </div>
   </Dialog>;

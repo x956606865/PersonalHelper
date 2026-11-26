@@ -1,0 +1,31 @@
+{
+  "database": "inventory",
+  "qaReads": [
+    {
+      "session": "e8aeb0d4-0a34-40ed-99c5-7740e4e4c27a",
+      "marker": "QA"
+    }
+  ],
+  "prodReads": [
+    {
+      "session": "6de835df-0282-4e0b-8190-a42271c61445",
+      "marker": "PROD"
+    },
+    {
+      "session": "6de835df-0282-4e0b-8190-a42271c61445",
+      "marker": "PROD"
+    }
+  ],
+  "serverTitles": [
+    "QA · inventory",
+    "生产（测试库） · inventory"
+  ],
+  "distinctConfigKeys": true,
+  "distinctEndpoints": true,
+  "distinctTokens": true,
+  "crossEndpointGrantRejected": true,
+  "qaMcpStopped": true,
+  "qaOriginalClientDisconnected": true,
+  "oldQaUriRejected": true,
+  "productionGrant": "active"
+}

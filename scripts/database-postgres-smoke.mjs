@@ -72,7 +72,9 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const multiMcp=process.argv.includes('--multi-mcp');
+const localName=multiMcp?'QA':'本机开发库',remoteName=multiMcp?'生产（测试库）':'远端预发布库';
+const shots=multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -129,7 +131,7 @@ async function save(name,host,p,ssh){
   }
   await dialog.getByRole('button',{name:'测试连接'}).click();
   await dialog.getByText('只读连接测试成功').waitFor();
-  if((accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 申请使用此只读账号').check();
+  if(multiMcp || (accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 申请使用此只读账号').check();
   if(savedAccount && !ssh){
     const opt=dialog.getByLabel('允许 AI 申请使用此只读账号');
     assert.equal(await opt.isChecked(),false);await opt.check();
@@ -197,10 +199,10 @@ try{
   await writeFile(config,'Host staging-db\n HostName 127.0.0.1\n '+(connectionImport?'':'IdentityFile '+root+'/key\n')+' IdentitiesOnly yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch();await page.evaluate(host=>localStorage.setItem('reipanel.ssh.hosts',JSON.stringify([host])),
     {name:'运维跳板',target:'tester@staging-db',port:Number(sshPort),config,...(connectionImport?{auth:{method:'key',identity:path.join(root,'key')}}:{})});
-  await save('本机开发库','127.0.0.1',port(local,'5432/tcp'),false);await preview('本机开发库','LOCAL');
+  await save(localName,'127.0.0.1',port(local,'5432/tcp'),false);await preview(localName,'LOCAL');
   await page.getByLabel('Schema',{exact:true}).selectOption('public');await page.getByText('当前 Schema 没有可读表。').waitFor();
-  await page.getByLabel('Schema',{exact:true}).selectOption('ops');await preview('本机开发库','LOCAL');
-  await save('远端预发布库','db-internal','5432',true);await preview('远端预发布库','REMOTE');
+  await page.getByLabel('Schema',{exact:true}).selectOption('ops');await preview(localName,'LOCAL');
+  await save(remoteName,'db-internal','5432',true);await preview(remoteName,'REMOTE');
   await page.getByRole('button',{name:'下一页'}).click();
   const rows=()=>page.getByRole('table',{name:'数据预览'}).locator('tbody tr');
   await rows().first().getByText('51',{exact:true}).waitFor();assert.equal(await rows().count(),3);
@@ -224,6 +226,7 @@ try{
     }
   }
   if(readCompatibility)await (await import('./database-read-compatibility.mjs')).exercise(app,page,psql,remote);
+  if(multiMcp)await (await import('./database-multi-mcp.mjs')).exercise(app,page,psql,local,remote,localName,remoteName);
   if(mcpUpdateConnection)await (await import('./database-mcp-update-connection.mjs')).exercise(app,page,psql,remote,password);
   if(savedQaUpdate)await (await import('./database-saved-qa-update.mjs')).exercise(app,page,psql,remote,password);
   if(reviewedUpdate)await (await import('./database-external-reviewed-update.mjs')).exercise(app,page,psql,local,remote);
@@ -297,8 +300,8 @@ try{
   await launch();
   if(savedAccount){
     const {profiles}=await page.evaluate(()=>window.reiPanel.database.request({kind:'list'}));
-    assert.equal(profiles.find(p=>p.name==='本机开发库').aiReadonlyAccount,true);
-    assert.ok(!profiles.find(p=>p.name==='远端预发布库').aiReadonlyAccount);
+    assert.equal(profiles.find(p=>p.name===localName).aiReadonlyAccount,true);
+    assert.ok(!profiles.find(p=>p.name===remoteName).aiReadonlyAccount);
   }
   if(renewalMinutes)await (await import('./database-manual-renewal.mjs')).afterRestart(page,renewalMinutes);
   if(streamed)await streaming.verify(page,psql,remote,streamed);
@@ -314,10 +317,10 @@ try{
   if(history)await (await import('./database-history.mjs')).verifyHistory(page,psql,local,remote);
   if(savedSql)await (await import('./database-saved-sql.mjs')).verifyRanking(page,psql,local,remote);
   const switchTo=name=>page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name,exact:true}).click();
-  await switchTo('本机开发库');await preview('本机开发库','LOCAL');
-  await switchTo('远端预发布库');await preview('远端预发布库','REMOTE');
+  await switchTo(localName);await preview(localName,'LOCAL');
+  await switchTo(remoteName);await preview(remoteName,'REMOTE');
   await page.getByRole('button',{name:'断开连接'}).click();await page.getByText('已断开此 SSH 隧道。').waitFor();
-  await page.getByRole('button',{name:'重新连接'}).click();await preview('远端预发布库','REMOTE');
+  await page.getByRole('button',{name:'重新连接'}).click();await preview(remoteName,'REMOTE');
   if(connectionImport){
     await page.getByRole('button',{name:'SQL 查询',exact:true}).click();
     const editor=page.getByRole('textbox',{name:'SQL 草稿'});
@@ -332,7 +335,7 @@ try{
   await page.getByText('已断连',{exact:true}).waitFor();assert.equal(await page.getByRole('table',{name:'数据预览'}).count(),0);
   if(metadata)await (await import('./database-schema-smoke.mjs')).verifyOffline(page);
   await page.locator('.db-page').screenshot({path:path.join(shots,'disconnect.png')});
-  await switchTo('本机开发库');await preview('本机开发库','LOCAL');
+  await switchTo(localName);await preview(localName,'LOCAL');
   await page.getByRole('button',{name:'下一页'}).click();await rows().first().getByText('51',{exact:true}).waitFor();
   await page.locator('.db-page').screenshot({path:path.join(shots,'local.png')});
   if(statementStats){
