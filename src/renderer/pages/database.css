@@ -223,6 +223,7 @@
 .db-access-body {max-height:65vh;overflow:auto;padding:2px 4px 4px 2px}
 .db-access-card {border:1px solid var(--border);border-radius:10px;padding:14px 16px}
 .db-access-card header {justify-content:space-between}
+.db-access-pages {display:flex;align-items:center;justify-content:center;gap:12px;font-size:12px;font-variant-numeric:tabular-nums}
 .db-access-body h3,.db-access-body p {margin:4px 0}
 .db-access-body small,.db-access-body p {color:var(--muted-foreground)}
 .db-access-body strong,.db-access-body code,.db-access-body small {overflow-wrap:anywhere}

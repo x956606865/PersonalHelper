@@ -276,12 +276,17 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const visibleEntries=sessionFilter?otherEntries.filter(e=>e.operation!=='describe'):otherEntries;
   function renderEntry(e:AccessAudit){
     return <article key={e.id} className="db-access-card">
-          <header><strong>{e.decision??(e.outcome==='cancelled'?'已取消':e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{!e.error&&!e.scriptRunId&&(e.operation==='query'||!e.operation)?'查询 #'+e.id+' · ':''}{date(e.started)} · {e.elapsed} ms</small></header>
+          <header><strong>{e.decision??(e.outcome==='running'?'读取中':e.outcome==='cancelled'?(e.rows?'已取消 · '+e.rows+' 行':'已取消'):e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{!e.error&&!e.scriptRunId&&(e.operation==='query'||!e.operation)?'查询 #'+e.id+' · ':''}{date(e.started)} · {e.elapsed} ms</small></header>
           {e.session&&!sessionFilter&&<small title={e.session.id}>客户端 · {sessionLabel(e.session)}</small>}
           {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
-          {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?(e.error!==e.decision&&<small>{e.error}</small>):e.operation!=='transaction'&&
+          {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error&&e.error!==e.decision&&<small>{e.error}</small>}{(!e.error || e.rows>0)&&e.operation!=='transaction'&&
             <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
           {result?.id===e.id&&result.data.more&&<small>本次仅返回部分行</small>}
+          {result?.id===e.id&&(result.data.total??0)>100&&<div className="db-access-pages">
+            <button className="btn btn-ghost btn-sm" disabled={busy||!result.data.offset} onClick={()=>void act({action:'result',id:e.id,offset:Math.max(0,(result.data.offset??0)-100)})}>上一页</button>
+            <span>{(result.data.offset??0)+1}–{(result.data.offset??0)+result.data.rows.length} / {result.data.total} 行</span>
+            <button className="btn btn-ghost btn-sm" disabled={busy||(result.data.offset??0)+100>=result.data.total!} onClick={()=>void act({action:'result',id:e.id,offset:(result.data.offset??0)+100})}>下一页</button>
+          </div>}
           {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>;

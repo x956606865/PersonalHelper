@@ -43,6 +43,7 @@ const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
 const cancel=process.argv.includes('--external-pg-cancel');
 const readCompatibility=process.argv.includes('--read-compatibility');
+const streamResults=process.argv.includes('--stream-results');
 const sessionArchive=process.argv.includes('--session-archive');
 const panelCancel=process.argv.includes('--panel-cancel');
 const clientSessions=panelCancel || process.argv.includes('--client-sessions');
@@ -63,7 +64,7 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=readCompatibility || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -139,7 +140,7 @@ async function preview(label,marker){
 try{
   await mkdir(shots,{recursive:true});docker('network','create',network);
   const pgArgs=['-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine'];
-  if(sessionArchive || queryEvidence || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
+  if(streamResults || sessionArchive || queryEvidence || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || statementStats || explain || completion || compare || observation || rankedPlan)pgArgs.push('-c','shared_preload_libraries=pg_stat_statements','-c','pg_stat_statements.track_utility=off');
   const local=container('local',['-p','127.0.0.1::5432',...pgArgs]);
   const remote=container('remote',['--network',network,'--network-alias','db-internal',...pgArgs]);
   await Promise.all([initialize(local,'LOCAL'),initialize(remote,'REMOTE')]);
@@ -164,7 +165,7 @@ try{
     const {seed}=await import('./database-readonly-sql.mjs');
     seed(psql,local,'payments');seed(psql,remote,'worker');
   }
-  if(sessionArchive || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
+  if(streamResults || sessionArchive || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || history || savedSql || explain || completion || compare || rankedPlan)for(const id of [local,remote])psql(id,'CREATE EXTENSION pg_stat_statements');
   if(completion)for(const [id,column] of [[local,'local_note'],[remote,'region']]){
     psql(id,`CREATE TABLE ops.deployments (id integer primary key, ${column} text);
       INSERT INTO ops.deployments VALUES (42,'east'); GRANT SELECT ON ops.deployments TO browser`);
@@ -208,6 +209,8 @@ try{
     }
   }
   if(readCompatibility)await (await import('./database-read-compatibility.mjs')).exercise(app,page,psql,remote);
+  const streaming=streamResults?await import('./database-stream-results.mjs'):undefined;
+  const streamed=streaming && await streaming.record(app,page,psql,remote);
   const archive=sessionArchive?await import('./database-session-archive.mjs'):undefined;
   const archived=archive&&await archive.record(app,page,psql,remote);
   if(clientSessions)await (await import('./database-client-sessions.mjs')).exercise(app,page,psql,remote,panelCancel);
@@ -269,6 +272,7 @@ try{
   await app.close();app=undefined;
   if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'1');
   await launch();
+  if(streamed)await streaming.verify(page,psql,remote,streamed);
   if(archived)await archive.verify(page,psql,remote,archived);
   if(stoppedScripts)await (await import('./database-script-stop.mjs')).afterRestart(page,stoppedScripts);
   if(scriptAudit)await (await import('./database-script-history.mjs')).afterRestart(page,scriptAudit);

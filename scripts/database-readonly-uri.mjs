@@ -53,7 +53,7 @@ export async function exercise(app,page,psql,remote){
     await node.connect();const disconnected=new Promise(resolve=>node.once('end',resolve));
     await assert.rejects(node.query(forbidden),/未获授权/);await assert.rejects(node.query(write),/SELECT/);
     assert.deepEqual((await node.query(parameterized,[42])).rows,[{id:42,status:'等待复核'}]);
-    await assert.rejects(node.query('SELECT id FROM ops.orders'),/100 行/);
+    assert.equal((await node.query('SELECT id FROM ops.orders')).rowCount,102);
     assert.equal((await node.query('SELECT id FROM ops.orders ORDER BY id LIMIT 100')).rowCount,100);
     assert.equal(psql(remote,'SELECT status FROM ops.orders WHERE id=42'),'等待复核');
     await button(card,'撤销授权').click();await card.getByText('已撤销',{exact:true}).waitFor();

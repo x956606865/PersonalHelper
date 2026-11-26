@@ -17,6 +17,9 @@ export class AccessStore {
           WHERE json_extract(record,'$.status') IN ('pending','running','stopping');
         CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
+        CREATE TABLE IF NOT EXISTS read_batches(read_id INTEGER, first_row INTEGER, end_row INTEGER, rows TEXT NOT NULL, PRIMARY KEY(read_id,first_row));
+        UPDATE reads SET summary=json_set(summary,'$.outcome','cancelled','$.error','工作台已关闭。')
+          WHERE json_extract(summary,'$.outcome')='running';
         CREATE INDEX IF NOT EXISTS reads_by_grant ON reads(grant_id,id)`);
       this.connection=db;
       // An MCP endpoint and its capabilities belong to one workbench run.
@@ -53,6 +56,16 @@ export class AccessStore {
     const inserted=this.db.prepare('INSERT INTO reads(grant_id,summary,result) VALUES (?,?,?)').run(id,JSON.stringify(entry),result?JSON.stringify(result):null);
     return Number(inserted.lastInsertRowid);
   }
+  append(id:number,first:number,rows:AccessResult['rows']){
+    this.db.transaction(()=>{
+      this.db.prepare('INSERT INTO read_batches VALUES (?,?,?,?)').run(id,first,first+rows.length,JSON.stringify(rows));
+      this.db.prepare("UPDATE reads SET summary=json_set(summary,'$.rows',?) WHERE id=?").run(first+rows.length,id);
+    })();
+  }
+  finish(id:number,entry:Omit<AccessAudit,'id'>){
+    this.db.prepare("UPDATE reads SET summary=?,result=json_set(result,'$.more',json(?)) WHERE id=?")
+      .run(JSON.stringify(entry),JSON.stringify(entry.outcome!=='success'),id);
+  }
   history(grant:string):AccessAudit[]{
     return this.db.prepare<[string],{id:number;summary:string}>('SELECT id,summary FROM reads WHERE grant_id=? ORDER BY id DESC').all(grant)
       .map(row=>({...JSON.parse(row.summary),id:row.id}));
@@ -64,16 +77,17 @@ export class AccessStore {
         AND json_extract(summary,'$.scriptRunId') IS NULL`).get(grant,queryRef);
     if(!entry)throw new Error('本任务没有这条查询结果。');
     const {sql,params,started}=JSON.parse(entry.summary) as AccessAudit;
-    const result=JSON.parse(entry.result) as AccessResult;
-    if(row!==undefined && row>result.rows.length)throw new Error('行号超出本次留档范围。');
+    const result=this.result(queryRef, row===undefined?0:row-1);
+    const total=result.total??result.rows.length;
+    if(row!==undefined && row>total)throw new Error('行号超出本次留档范围。');
     return {queryRef,queriedAt:new Date(started).toISOString(),
       temporalScope:'仅记录原查询当时返回的行。查询之后的变化和当前状态均未核实。',
-      sql,params,columns:result.columns,rows:row===undefined?result.rows:[result.rows[row-1]],
-      firstRow:row??1,archivedRows:result.rows.length,more:result.more};
+      sql,params,columns:result.columns,rows:row===undefined?result.rows:[result.rows[0]],
+      firstRow:row??1,archivedRows:total,more:result.more || (row===undefined && result.rows.length<total)};
   }
   scriptEvidence(grant:string,run:string,query:number,offset:number){
-    const row=this.db.prepare<[string,string,number],{summary:string;result:string|null;total:number}>(`
-      SELECT summary,result,count(*) OVER () AS total FROM reads
+    const row=this.db.prepare<[string,string,number],{id:number;summary:string;result:string|null;total:number}>(`
+      SELECT id,summary,result,count(*) OVER () AS total FROM reads
       WHERE grant_id=? AND json_extract(summary,'$.scriptRunId')=?
         AND json_extract(summary,'$.operation')='query'
       ORDER BY id LIMIT 1 OFFSET ?`).get(grant,run,query-1);
@@ -82,17 +96,41 @@ export class AccessStore {
       return {queryCount:0};
     }
     const {sql,params,outcome,error}=JSON.parse(row.summary) as AccessAudit;
-    const record={sql,params,outcome,error,result:row.result?JSON.parse(row.result) as AccessResult:null};
-    const text=JSON.stringify(record);
-    const pageSize=12000;
-    if(offset>=text.length)throw new Error('留档内容偏移超出范围。');
-    if(offset===0 && text.length<=pageSize)return {queryCount:row.total,query,record};
-    const end=Math.min(offset+pageSize,text.length);
-    return {queryCount:row.total,query,fragment:text.slice(offset,end),nextOffset:end<text.length?end:null};
+    const header=row.result?JSON.parse(row.result) as AccessResult:null;
+    const record={sql,params,outcome,error,result:header};
+    // Preserve the evidence tool's character-offset API without materializing a large archive.
+    const db=this.db;
+    function* fragments(){
+      if(header?.total===undefined){yield JSON.stringify(record);return;}
+      yield JSON.stringify({sql,params,outcome,error}).slice(0,-1)+',"result":{"columns":'+JSON.stringify(header.columns)+',"rows":[';
+      let first=true;
+      for(const batch of db.prepare<[number],{rows:string}>('SELECT rows FROM read_batches WHERE read_id=? ORDER BY first_row').iterate(row!.id)){
+        yield (first?'':',')+batch.rows.slice(1,-1);first=false;
+      }
+      yield '],"more":'+header.more+'}}';
+    }
+    const size=12000;
+    let position=0,fragment='';
+    for(const part of fragments()){
+      if(position+part.length>offset)fragment+=part.slice(Math.max(0,offset-position),offset+size+1-position);
+      position+=part.length;
+      if(fragment.length>size)break;
+    }
+    if(!fragment)throw new Error('留档内容偏移超出范围。');
+    if(!offset && fragment.length<=size)return {queryCount:row.total,query,record:JSON.parse(fragment)};
+    return {queryCount:row.total,query,fragment:fragment.slice(0,size),nextOffset:fragment.length>size?offset+size:null};
   }
-  result(id:number):AccessResult{
-    const row=this.db.prepare<[number],{result:string|null}>('SELECT result FROM reads WHERE id=?').get(id);
+  result(id:number,offset=0):AccessResult{
+    const row=this.db.prepare<[number],{result:string|null;total:number}>("SELECT result,json_extract(summary,'$.rows') AS total FROM reads WHERE id=?").get(id);
     if(!row?.result)throw new Error('此操作没有返回数据。');
-    return JSON.parse(row.result);
+    const header=JSON.parse(row.result) as AccessResult;
+    if(header.total===undefined)return offset?{...header,rows:header.rows.slice(offset),total:row.total}:header;
+    const end=offset+100;
+    const rows:AccessResult['rows']=[];
+    for(const batch of this.db.prepare<[number,number,number],{first_row:number;rows:string}>(
+      'SELECT first_row,rows FROM read_batches WHERE read_id=? AND first_row<? AND end_row>? ORDER BY first_row').iterate(id,end,offset)){
+      rows.push(...(JSON.parse(batch.rows) as AccessResult['rows']).slice(Math.max(0,offset-batch.first_row),end-batch.first_row));
+    }
+    return {columns:header.columns,rows,offset,total:row.total,more:header.more};
   }
 }

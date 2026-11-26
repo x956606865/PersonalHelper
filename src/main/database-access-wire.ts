@@ -4,9 +4,10 @@ import type {FieldDef} from 'pg';
 import {BackendError,createScramSha256Data} from 'pg-gateway';
 import {fromNodeSocket} from 'pg-gateway/node';
 
+import {WireStream} from './database-access-stream';
 import type {AccessClientSession} from '../contracts/database-access';
 
-type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
+type Query=(sql:string,params:(string|null)[],fieldsOnly:boolean,stream?:WireStream)=>Promise<{fields:FieldDef[];rows:(string|null)[][]}>;
 interface WireSession {
   query:Query;
   cancel:(source?:'workbench')=>Promise<void>;
@@ -16,7 +17,7 @@ interface WireSession {
 }
 
 // Only normalized transaction commands reach the backend. All data statements
-// still pass through the grant-scoped SELECT compiler and result limits.
+// still pass through the grant-scoped SELECT compiler.
 function transactionControl(source:string){
   if(!/^\s*(?:BEGIN|START|COMMIT|END|ROLLBACK|ABORT)\b/i.test(source))return;
   const sql=source.trim().replace(/;$/, '').trim().replace(/\s+/g,' ').toUpperCase();
@@ -67,20 +68,26 @@ class Payload {
   textFormats(){const count=this.short();for(let i=0;i<count;i++)if(this.short()!==0)throw unsupported();}
 }
 
-function messages(session:WireSession,client:AccessClientSession){
+function messages(session:WireSession,client:AccessClientSession,socket:Socket){
   async function running<T>(sql:string,operation:()=>Promise<T>){
     client.sql=sql;
     try{return await operation();}finally{delete client.sql;}
   }
   const statements=new Map<string,string>();
-  const portals=new Map<string,{sql:string;params:(string|null)[]}>();
+  const portals=new Map<string,{sql:string;params:(string|null)[];completed?:Buffer}>();
+  let activePortal:{key:string;stream:WireStream}|undefined;
+  async function closePortal(){
+    const portal=activePortal;
+    if(portal){await portal.stream.close();activePortal=undefined;}
+  }
   let transaction:'I'|'T'|'E'='I';
   const ready=()=>packet('Z',Buffer.from(transaction));
-  async function execute(sql:string,params:(string|null)[],simple:boolean){
+  async function execute(sql:string,params:(string|null)[],simple:boolean,key='',limit=0){
     const control=transactionControl(sql);
     if(control && params.length)throw unsupported();
     if(control==='ROLLBACK'||control==='COMMIT'){
       const command=transaction==='E'?'ROLLBACK':control;
+      await closePortal();
       if(transaction!=='I'){
         try{await session.control(command,sql);}finally{transaction='I';}
       }
@@ -91,21 +98,37 @@ function messages(session:WireSession,client:AccessClientSession){
       if(transaction==='I'){await session.control(control,sql);transaction='T';}
       return packet('C',cstring('BEGIN'));
     }
-    const {fields,rows}=await session.query(sql,params,false);
-    return Buffer.concat([...(simple?[description(fields)]:[]),...dataRows(rows),packet('C',cstring('SELECT '+rows.length))]);
+    if(activePortal && activePortal.key!==key)throw new Error('请先关闭当前客户端游标。');
+    if(!activePortal){
+      let describe=simple;
+      const stream=new WireStream(async(fields,rows)=>{
+        const packets=[...(describe?[description(fields)]:[]),...dataRows(rows)];
+        describe=false;
+        if(packets.length)await new Promise<void>((resolve,reject)=>{
+          socket.write(Buffer.concat(packets),err=>err?reject(err):resolve());
+        });
+      });
+      activePortal={key,stream};
+    }
+    const {stream}=activePortal;
+    const page=await stream.fetch(limit,()=>running(sql,async()=>{await session.query(sql,params,false,stream);}));
+    if(page.suspended)return packet('s');
+    activePortal=undefined;
+    return packet('C',cstring('SELECT '+page.count));
   }
   let failed=false;
   return async(data:Uint8Array)=>{
     const code=String.fromCharCode(data[0]!);
     if(code==='X')return undefined; // Gateway handles disconnect.
-    if(code==='S'){failed=false;portals.clear();return ready();}
+    if(code==='S'){failed=false;if(transaction!=='T'){await closePortal();portals.clear();}return ready();}
     if(failed||code==='H')return Buffer.alloc(0);
     const body=new Payload(Buffer.from(data.buffer,data.byteOffset,data.byteLength));
     try{
       switch(code){
         case 'Q':{
           const sql=body.text();
-          return Buffer.concat([await running(sql,()=>execute(sql,[],true)),ready()]);
+          await closePortal();
+          return Buffer.concat([await execute(sql,[],true),ready()]);
         }
         case 'P':{
           const name=body.text(),sql=body.text();
@@ -114,6 +137,7 @@ function messages(session:WireSession,client:AccessClientSession){
         }
         case 'B':{
           const portal=body.text(),sql=statements.get(body.text());
+          if(activePortal?.key===portal)await closePortal();
           if(sql===undefined)throw new Error('预备语句不存在。');
           body.textFormats();
           const params=Array.from({length:body.short()},()=>body.parameter());
@@ -124,20 +148,25 @@ function messages(session:WireSession,client:AccessClientSession){
           const portal=portals.get(body.text());if(!portal)throw unsupported();
           if(transactionControl(portal.sql))return packet('n');
           if(transaction==='E')session.rejectAborted(portal.sql,portal.params,true);
+          if(activePortal)throw new Error('请先关闭当前客户端游标。');
           return description((await running(portal.sql,()=>session.query(portal.sql,portal.params,true))).fields);
         }
         case 'E':{
-          const portal=portals.get(body.text());if(!portal||body.long()!==0)throw unsupported();
-          return await running(portal.sql,()=>execute(portal.sql,portal.params,false));
+          const key=body.text(),portal=portals.get(key),limit=body.long();if(!portal||limit<0)throw unsupported();
+          if(portal.completed)return portal.completed;
+          const response=await execute(portal.sql,portal.params,false,key,limit);
+          if(!activePortal)portal.completed=response;
+          return response;
         }
         case 'C':{
           const target=body.byte(),name=body.text();
-          if(target===80)portals.delete(name);else if(target===83)statements.delete(name);else throw unsupported();
+          if(target===80){if(activePortal?.key===name)await closePortal();portals.delete(name);}else if(target===83)statements.delete(name);else throw unsupported();
           return packet('3');
         }
         default:throw unsupported();
       }
     }catch(e){
+      await closePortal();
       if(transaction==='T'){
         // A local policy rejection does not abort PostgreSQL's transaction.
         // Disconnect its backend to roll back and release locks immediately.
@@ -168,7 +197,7 @@ export async function listenReadonlyPostgres(database:string,serverVersion:strin
       if(cancelKey)cancelKeys.delete(cancelKey);
       session.close();
     });socket.on('error',()=>{});
-    const handle=messages(session,client);
+    const handle=messages(session,client,socket);
     void fromNodeSocket(socket,{
       serverVersion,
       auth:{method:'scram-sha-256',getScramSha256Data:({username},state)=>{

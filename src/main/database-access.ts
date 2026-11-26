@@ -1,7 +1,9 @@
 import {randomUUID} from 'node:crypto';
+import Cursor from 'pg-cursor';
+import type {WireStream} from './database-access-stream';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
@@ -16,7 +18,7 @@ export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
 interface Lease {sessions:ClientSessions;wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
-interface WireRead {pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
+interface WireRead {stream?:WireStream;disconnected?:boolean;pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
@@ -432,12 +434,16 @@ export class DatabaseAccess {
         transaction=undefined;
       };
       return {
-        close:release,
+        close:()=>{
+          if(currentRead){currentRead.disconnected=true;currentRead.cancelled=true;currentRead.stream?.interrupt();}
+          release();
+        },
         cancel:async(source)=>{
           const read=currentRead;
           if(!read || read.cancelled)return;
           read.cancelled=true;
           read.cancelSource=source;
+          read.stream?.interrupt();
           if(read.pid!==undefined){
             read.signalSent=ep.target!.client.query(
               'SELECT pg_catalog.pg_cancel_backend(pid) FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND datname=current_database() AND usename=session_user AND application_name=$2',
@@ -471,9 +477,9 @@ export class DatabaseAccess {
             throw e;
           }finally{this.changed();}
         },
-        query:async(sql,params,fieldsOnly)=>{
+        query:async(sql,params,fieldsOnly,stream)=>{
           let fields:FieldDef[]=[];
-          const read:WireRead={cancelled:false};
+          const read:WireRead={cancelled:false,stream};
           currentRead=read;
           client.executionId=randomUUID();
           try{
@@ -549,6 +555,13 @@ export class DatabaseAccess {
     };
     let client:Client|undefined;
     let submitted=false,actualRole:string|undefined,backend:number|undefined;
+    let archive:number|undefined,delivered=0;
+    const stream=wire?.read.stream;
+    const summary=(outcome:AccessAudit['outcome'],error?:string):Omit<AccessAudit,'id'>=>({
+      session:wire?.session,scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,
+      executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,
+      sql,params:values,rows:delivered,error,
+    });
     try{
       authorize();
       if(operation==='query'){
@@ -582,9 +595,38 @@ export class DatabaseAccess {
         if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
       }
       authorize();submitted=true;
+      if(stream && wire){
+        const cursor=client.query(new Cursor<(string|null)[]>(statement,values,{rowMode:'array',types:{getTypeParser:()=>(value:string)=>value}}));
+        let columns:string[]=[];
+        for(;;){
+          const size=await stream.batchSize();
+          if(!size){
+            wire.read.cancelled=true;
+            // A suspended portal must release its locks even inside an explicit transaction.
+            if(lease.grant.status==='active' && !wire.read.disconnected)await cursor.close();
+          }
+          authorize();
+          const batch=await new Promise<{fields:FieldDef[];rows:(string|null)[][]}>((resolve,reject)=>{
+            cursor.read(size,(err,rows,result)=>err?reject(err):resolve({fields:result.fields,rows}));
+          });
+          authorize();
+          if(archive===undefined){
+            columns=batch.fields.map(f=>f.name);
+            archive=this.store.add(lease.grant.id,summary('running'),{columns,rows:[],total:0,more:true});
+          }
+          await stream.deliver(batch.fields,batch.rows);
+          if(batch.rows.length)this.store.append(archive,delivered,batch.rows);
+          delivered+=batch.rows.length;
+          if(batch.rows.length<size)break;
+        }
+        if(!wire.transaction)await client.query('COMMIT');
+        authorize();
+        this.store.finish(archive!,summary('success'));
+        this.changed();
+        return {columns,rows:[],more:false};
+      }
       const data=await readSqlPreview(client,statement,limit,wire?.read??{cancelled:false},values,wire?.onFields);
       if(data.kind!=='sql')throw new Error('查询已取消。');
-      if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
       if(!wire?.transaction)await client.query('COMMIT');
       authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
@@ -599,7 +641,8 @@ export class DatabaseAccess {
         if(allowed.length)error+='。本次可读字段：'+allowed.map(t=>t.schema+'.'+t.name+'（'+t.columns!.join('、')+'）').join('，');
       }
       const outcome=cancelled?'cancelled':submitted?'failed':'blocked';
-      this.store.add(lease.grant.id,{session:wire?.session,scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome,started,elapsed:Date.now()-started,sql,params:values,rows:0,error});
+      if(archive===undefined)this.store.add(lease.grant.id,summary(outcome,error));
+      else this.store.finish(archive,summary(outcome,error));
       this.changed();
       if(cancelled)throw Object.assign(new Error(error),{code:'57014'});
       throw new Error(error);
@@ -629,7 +672,7 @@ export class DatabaseAccess {
       return {kind:'clientQueryCancellation',status:'finished'};
     }
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
-    if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id)};
+    if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id,op.offset)};
     if(op.action==='readonlyCatalog'){
       const target=await this.open(owner,op.profile,randomUUID());
       try{return {kind:'readonlyCatalog',identity:target.identity,connection:target.connection,database:target.database,

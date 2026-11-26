@@ -27,7 +27,7 @@ export interface AccessClientSession extends AccessSessionIdentity {
   sql?:string;executionId?:string;
 }
 export type AccessParam=string|number|boolean|null;
-export interface AccessAudit {session?:AccessSessionIdentity;scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'cancelled'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
+export interface AccessAudit {session?:AccessSessionIdentity;scriptRunId?:string;operation?:'describe'|'query'|'update'|'transaction';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'running'|'blocked'|'failed'|'cancelled'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
 export type UpdateFields=z.infer<typeof updateFields>;
 export interface UpdateProposal {
@@ -45,7 +45,7 @@ export interface ScriptRun extends ScriptRunAudit {
 }
 export interface ScriptReview {revision:number;source:string;previousSource?:string}
 export type ScriptRunCard=ScriptRun & {review?:ScriptReview};
-export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean}
+export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean;offset?:number;total?:number}
 export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.enum(['state','stop','copyConfig'])}),
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
@@ -63,7 +63,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.enum(['deny','revoke','history','sessions','cleanup','copyReadonlyUri']),id:z.uuid()}),
   z.object({action:z.literal('cancelClientQuery'),id:z.uuid(),clientId:z.uuid(),executionId:z.uuid()}),
-  z.object({action:z.literal('result'),id:z.number().int().positive()}),
+  z.object({action:z.literal('result'),id:z.number().int().positive(),offset:z.number().int().nonnegative().optional()}),
 ]);
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=

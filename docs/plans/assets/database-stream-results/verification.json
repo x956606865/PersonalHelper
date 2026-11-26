@@ -1,0 +1,26 @@
+{
+  "sql": "SELECT id FROM ops.batch_orders ORDER BY id",
+  "psql": {
+    "rows": 2500,
+    "first": 1,
+    "last": 2500
+  },
+  "cursor": {
+    "batchSizes": [
+      200,
+      200,
+      200
+    ],
+    "first": 1,
+    "last": 600,
+    "outcome": "cancelled",
+    "sameSessionLookup": 2499
+  },
+  "approvedGrants": 1,
+  "postgresCallsAndRows": [
+    "1|2500",
+    "2|3100"
+  ],
+  "afterRestartAndArchiveReview": "2|3100",
+  "archivePageSize": 100
+}
