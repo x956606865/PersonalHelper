@@ -41,9 +41,10 @@ const extensionBlind=process.argv.includes('--agent-extension-blind');
 const scopeUpgrade=process.argv.includes('--agent-scope-upgrade');
 const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const readonlyWire=process.argv.includes('--agent-readonly-uri');
+const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -172,6 +173,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  const scriptAudit=scriptHistory?await (await import('./database-script-history.mjs')).beforeRestart(app,page,psql,local,remote,root):undefined;
   if(scriptBlind||managedScript){
     const test=managedScript?await import('./database-managed-script.mjs'):await import('./database-script-blind.mjs');
     try{await test.exercise(app,page,psql,local,remote,root);}
@@ -224,6 +226,7 @@ try{
   await app.close();app=undefined;
   if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'0');
   await launch();
+  if(scriptAudit)await (await import('./database-script-history.mjs')).afterRestart(page,scriptAudit);
   if(agentUpdate)await (await import('./database-agent-update.mjs')).afterRestart(page);
   if(agentAccess){
     await (await import('./database-agent-access.mjs')).afterRestart(page);

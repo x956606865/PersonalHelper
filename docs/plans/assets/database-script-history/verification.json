@@ -1,0 +1,46 @@
+{
+  "runs": [
+    {
+      "order": "42",
+      "approved": false,
+      "executions": 0
+    },
+    {
+      "order": "42",
+      "approved": true,
+      "executions": 1,
+      "exitCode": 0,
+      "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+      "params": [
+        "42"
+      ],
+      "row": [
+        "42",
+        "held",
+        "仓库复核发现冷链温度记录缺失",
+        "QA-9ec9fa36"
+      ]
+    },
+    {
+      "order": "43",
+      "approved": true,
+      "executions": 1,
+      "exitCode": 0,
+      "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+      "params": [
+        "43"
+      ],
+      "row": [
+        "43",
+        "held",
+        "等待收件地址核实",
+        "QA-ADDRESS-43"
+      ]
+    }
+  ],
+  "startsAfterViewing": [
+    "42",
+    "43"
+  ],
+  "businessQueries": 2
+}

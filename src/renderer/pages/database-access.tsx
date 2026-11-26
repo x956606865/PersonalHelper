@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessAction,type ScriptRun,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {tableKey,type AccessAction,type ScriptRun,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
@@ -73,13 +73,16 @@ function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:
   </article>;
 }
 const scriptLabels:Record<ScriptRun['status'],string>={pending:'待确认',running:'运行中',finished:'已完成',failed:'失败',denied:'已拒绝',cancelled:'授权已结束'};
+function scriptCommand(run:ScriptRunAudit){
+  return ['node','--',run.script,...run.args].map(arg=>/^[a-zA-Z0-9_./-]+$/.test(arg)?arg:quoteShellArgument(arg)).join(' ');
+}
 function ScriptCard({run,grant,busy,act}:{run:ScriptRun;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
-  const command=['node','--',run.script,...run.args].map(arg=>/^[a-zA-Z0-9_./-]+$/.test(arg)?arg:quoteShellArgument(arg)).join(' ');
+
   return <article id={'db-approval-'+run.id} tabIndex={-1} className="db-access-card db-script-card">
     <header><strong>运行仓库脚本</strong><span className="db-access-status">{scriptLabels[run.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
     <div>本机工作目录 <code>{run.cwd}</code></div>
-    <pre>{command}</pre>
+    <pre>{scriptCommand(run)}</pre>
     {run.status==='pending'&&<div className="db-access-actions">
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'denyScript',id:run.id})}>拒绝运行</button>
       <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>act({action:'approveScript',id:run.id})}>运行脚本</button>
@@ -93,7 +96,7 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[profile,setProfile]=useState(initial);
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
-  const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
+  const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
   const [policyKey,setPolicyKey]=useState('');
   const writable=new Set(state?.policies.filter(p=>p.confirm).map(p=>tableKey(p.table)));
@@ -118,10 +121,28 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
     try{
       const r=await call(op);
       if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');}
-      if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries});setResult(undefined);}
+      if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
     finally{setBusy(false);}
+  }
+  const byRun=new Map<string,AccessAudit[]>();
+  const otherEntries:AccessAudit[]=[];
+  for(const entry of history?.entries??[]){
+    if(!entry.scriptRunId){otherEntries.push(entry);continue;}
+    const group=byRun.get(entry.scriptRunId);
+    if(group)group.push(entry);else byRun.set(entry.scriptRunId,[entry]);
+  }
+  function renderEntry(e:AccessAudit){
+    return <article key={e.id} className="db-access-card">
+          <header><strong>{e.decision??(e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
+          {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
+          {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?(e.error!==e.decision&&<small>{e.error}</small>):
+            <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
+          {result?.id===e.id&&result.data.more&&<small>本次仅返回部分行</small>}
+          {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
+            <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
+        </article>;
   }
   return <Dialog wide title={history?'查询记录':'AI 数据库访问'} closeLabel="关闭" onClose={close}>
     {history&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
@@ -135,15 +156,24 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
             <strong>追加权限 · {extensionLabels[e.status]}</strong><small>{date(e.decided??e.created)}</small>
             <div>{e.evidence}</div><small>申请 · {scopeText(e.requested)}</small>{e.approved.length>0&&<small>获准 · {scopeText(e.approved)}</small>}
           </section>)}</article>}
-        {!history.entries.length&&<p>此授权尚无查询记录。</p>}{history.entries.map(e=><article key={e.id} className="db-access-card">
-          <header><strong>{e.decision??(e.outcome==='blocked'?'未执行':e.error?'查询中断或失败':e.rows+' 行')}</strong><small>{date(e.started)} · {e.elapsed} ms</small></header>
-          {e.operation==='describe'?<details><summary>查看表结构查询</summary><code>{e.sql}</code></details>:<code>{e.sql}</code>}
-          {e.comparison&&<small>{e.comparison.map(f=>f.column+' · '+valueText(f.before)+' → '+valueText(f.after)).join('，')}</small>}{e.executedSql&&<details><summary>实际执行的 SQL</summary><code>{e.executedSql}</code></details>}{e.role&&<small>{e.operation==='update'?'授权角色':'执行角色'} <code>{e.role}</code></small>}<small>参数 {JSON.stringify(e.params)}</small>{e.error?(e.error!==e.decision&&<small>{e.error}</small>):
-            <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>void act({action:'result',id:e.id})}>查看留档结果</button>}
-          {result?.id===e.id&&result.data.more&&<small>本次仅返回部分行</small>}
-          {result?.id===e.id&&<div ref={resultView} className="db-scroll"><table aria-label="留档结果"><thead><tr>{result.data.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
-            <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
-        </article>)}</>:<>
+        {history.scripts.length>0&&<h3>脚本运行</h3>}
+        {history.scripts.map(run=>{
+          const entries=byRun.get(run.id)??[];
+          const queries=entries.filter(e=>e.operation!=='describe'),descriptions=entries.filter(e=>e.operation==='describe');
+          const decision=run.decision==='approved'?'已批准':run.decision==='denied'?'已拒绝':scriptLabels[run.status];
+          return <details key={run.id} className="db-access-card db-run-history" data-run-id={run.id}>
+            <summary><span><code>{scriptCommand(run)}</code><small>{date(run.created)}</small></span>
+              <span className="db-run-outcome">{decision} · 执行 {run.started?1:0} 次</span></summary>
+            <div className="db-run-context"><small>本机工作目录 <code>{run.cwd}</code></small>
+              {run.decision==='approved'&&<small>{scriptLabels[run.status]}{typeof run.exitCode==='number'?' · 退出码 '+run.exitCode:''}</small>}
+            </div>
+            {queries.map(renderEntry)}
+            {descriptions.length>0&&<details className="db-run-descriptions"><summary>驱动语句描述（{descriptions.length}）</summary>{descriptions.map(renderEntry)}</details>}
+          </details>;
+        })}
+        {history.scripts.length>0&&otherEntries.length>0&&<h3>其他查询记录</h3>}
+        {!history.entries.length&&!history.scripts.length&&<p>此授权尚无查询记录。</p>}
+        {otherEntries.map(renderEntry)}</>:<>
         {state?.grants.flatMap(g=>(g.extensions??[]).filter(e=>e.status==='pending'&&g.status==='active').map(e=>
           <article key={e.id} id={'db-approval-'+e.id} tabIndex={-1} className="db-access-card">
             <header><strong>追加表权限</strong><span className="db-access-status">待审批</span></header>

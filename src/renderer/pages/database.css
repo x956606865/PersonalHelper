@@ -251,3 +251,12 @@
 
 .db-script-card details section {display:grid;gap:4px;margin-top:8px}
 .db-script-card pre {margin:0;padding:10px 12px;border-radius:6px;background:var(--muted);font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto}
+
+.db-run-history {display:block}
+.db-run-history > summary {display:flex;align-items:center;gap:10px;cursor:pointer}
+.db-run-history > summary::before {content:'▸';color:var(--muted-foreground)}
+.db-run-history[open] > summary::before {content:'▾'}
+.db-run-history > summary > span:first-child {display:grid;gap:4px;min-width:0}
+.db-run-outcome {margin-left:auto;white-space:nowrap;font-size:12px}
+.db-run-context {display:grid;gap:4px;margin-top:12px}
+.db-run-history .db-access-card,.db-run-descriptions {margin-top:10px}

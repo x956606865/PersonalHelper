@@ -15,7 +15,7 @@ export async function scriptLocation(directory:string,script:string,args:string[
   return {cwd,script:relative};
 }
 
-export async function runDatabaseScript(run:ScriptRun,uri:string,signal:AbortSignal){
+export async function runDatabaseScript(run:ScriptRun,uri:string,signal:AbortSignal,onStarted:()=>void){
   const location=await scriptLocation(run.cwd,run.script,run.args);
   if(location.cwd!==run.cwd||location.script!==run.script)throw new Error('脚本位置已改变，请重新申请。');
   signal.throwIfAborted();
@@ -31,6 +31,7 @@ export async function runDatabaseScript(run:ScriptRun,uri:string,signal:AbortSig
       }
       resolve({exitCode:typeof error?.code==='number'?error.code:0,stdout:redact(stdout),stderr:redact(stderr)});
     });
+    child.once('spawn',onStarted);
     child.stdin?.end();
   });
 }

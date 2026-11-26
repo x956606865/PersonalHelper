@@ -86,6 +86,7 @@ export async function exercise(app,page,psql,local,remote,root){
   assert.equal(queries.length,1);assert.equal(queries[0].sql,sql);assert.deepEqual(queries[0].params,['42']);
   await button(dialog,'查询记录').click();
   const history=page.getByRole('dialog',{name:'查询记录'});
+  await history.locator('[data-run-id="'+done.id+'"] > summary').click();
   const row=history.locator('article').filter({has:page.getByText(sql,{exact:true})}).filter({hasText:'1 行'});
   await button(row,'查看留档结果').click();await row.getByRole('cell',{name:ticket}).waitFor();
   await row.screenshot({path:path.join(dir,'audit.png')});

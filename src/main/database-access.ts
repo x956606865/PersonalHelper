@@ -82,7 +82,7 @@ export class DatabaseAccess {
     for(const u of ep.updates.values())if(u.grantId===lease.grant.id && u.status==='pending')this.closeUpdate(u,'授权已结束');
     for(const {run,controller} of ep.scripts.values()){
       if(run.grantId===lease.grant.id && (run.status==='pending'||run.status==='running')){
-        run.status='cancelled';controller.abort();
+        run.status='cancelled';this.store.saveScript(run);controller.abort();
       }
     }
     for(const client of lease.clients)void client.end().catch(()=>{});
@@ -146,7 +146,8 @@ export class DatabaseAccess {
           this.requireActive(ep,lease);
           const location=await scriptLocation(cwd,script,args);
           this.requireActive(ep,lease);
-          const run:ScriptRun={id:randomUUID(),grantId:id,...location,args,status:'pending'};
+          const run:ScriptRun={id:randomUUID(),grantId:id,...location,args,status:'pending',created:Date.now()};
+          this.store.saveScript(run);
           ep.scripts.set(run.id,{run,controller:new AbortController()});
           this.changed(ep.owner,run.id);
           return {run:run.id,status:run.status};
@@ -300,25 +301,27 @@ export class DatabaseAccess {
     if(ep!==this.current||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
       throw new Error('需要有效的任务授权。');
   }
-  private openReadonlyWire(ep:Endpoint,lease:Lease){
+  private openReadonlyWire(ep:Endpoint,lease:Lease,scriptRunId?:string){
     const active=()=>ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
     return listenReadonlyPostgres(lease.grant.database,active,async(sql,params,fieldsOnly)=>{
       let fields:FieldDef[]=[];
-      const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,onFields:value=>{fields=value;}});
+      const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,scriptRunId,onFields:value=>{fields=value;}});
       return {fields,rows:result.rows};
     });
   }
   private async executeScript(ep:Endpoint,lease:Lease,run:ScriptRun,signal:AbortSignal){
     try{
-      const wire=await this.openReadonlyWire(ep,lease);
+      const wire=await this.openReadonlyWire(ep,lease,run.id);
       try{
         this.requireActive(ep,lease);
-        const result=await runDatabaseScript(run,wire.uri,signal);
+        const result=await runDatabaseScript(run,wire.uri,signal,()=>{
+          run.started=Date.now();this.store.saveScript(run);
+        });
         if(!signal.aborted)Object.assign(run,result,{status:result.exitCode===0?'finished':'failed'});
       }finally{wire.close();}
     }catch(error){
       if(!signal.aborted)Object.assign(run,{status:'failed',exitCode:null,stderr:error instanceof Error?error.message:'脚本未能运行。'});
-    }finally{this.changed();}
+    }finally{this.store.saveScript(run);this.changed();}
   }
   private async connectionUri(ep:Endpoint,lease:Lease){
     const grant=lease.grant;
@@ -328,7 +331,7 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{scriptRunId?:string;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
@@ -364,16 +367,16 @@ export class DatabaseAccess {
       if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
       await client.query('COMMIT');authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      this.store.add(lease.grant.id,{operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      this.store.add(lease.grant.id,{scriptRunId:wire?.scriptRunId,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return result;
     }catch(e){
       const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
         ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);
-      this.store.add(lease.grant.id,{operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
+      this.store.add(lease.grant.id,{scriptRunId:wire?.scriptRunId,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
     }finally{if(client){lease.clients.delete(client);void client.end().catch(()=>{});}}
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
-    if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id)};
+    if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id)};
     if(op.action==='start')await this.start(owner,op.profile);
     if(op.action==='stop')await this.stop();
@@ -390,11 +393,11 @@ export class DatabaseAccess {
       if(!ep || ep.owner!==owner || !entry || entry.run.status!=='pending')throw new Error('此脚本申请已处理或已失效。');
       const lease=ep.leases.get(entry.run.grantId)!;
       this.requireActive(ep,lease);
-      if(op.action==='denyScript')entry.run.status='denied';
-      else{
-        entry.run.status='running';
-        void this.executeScript(ep,lease,entry.run,entry.controller.signal);
-      }
+      const approved=op.action==='approveScript';
+      entry.run.decision=approved?'approved':'denied';
+      entry.run.status=approved?'running':'denied';
+      this.store.saveScript(entry.run);
+      if(approved)void this.executeScript(ep,lease,entry.run,entry.controller.signal);
       this.changed();
     }
     if(op.action==='approveUpdate' || op.action==='denyUpdate'){

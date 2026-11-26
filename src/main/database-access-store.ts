@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import {chmodSync,openSync,closeSync} from 'node:fs';
-import type {AccessAudit,AccessGrant,AccessResult} from '../contracts/database-access';
+import type {AccessAudit,AccessGrant,AccessResult,ScriptRun,ScriptRunAudit} from '../contracts/database-access';
 
 export class AccessStore {
   private connection?:Database.Database;
@@ -10,6 +10,10 @@ export class AccessStore {
       closeSync(openSync(this.file,'a',0o600));chmodSync(this.file,0o600);
       const db=new Database(this.file);
       db.exec(`CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, record TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS script_runs(id TEXT PRIMARY KEY,grant_id TEXT NOT NULL,record TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS script_runs_by_grant ON script_runs(grant_id);
+        UPDATE script_runs SET record=json_set(record,'$.status','cancelled')
+          WHERE json_extract(record,'$.status') IN ('pending','running');
         CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
         CREATE INDEX IF NOT EXISTS reads_by_grant ON reads(grant_id,id)`);
@@ -32,6 +36,14 @@ export class AccessStore {
   }
   save(grant:AccessGrant){
     this.db.prepare('INSERT OR REPLACE INTO grants VALUES (?,?)').run(grant.id,JSON.stringify(grant));
+  }
+  saveScript({stdout:_stdout,stderr:_stderr,...audit}:ScriptRun){
+    this.db.prepare(`INSERT INTO script_runs(id,grant_id,record) VALUES (?,?,?)
+      ON CONFLICT(id) DO UPDATE SET record=excluded.record`).run(audit.id,audit.grantId,JSON.stringify(audit));
+  }
+  scripts(grant:string):ScriptRunAudit[]{
+    return this.db.prepare<[string],{record:string}>('SELECT record FROM script_runs WHERE grant_id=? ORDER BY rowid DESC')
+      .all(grant).map(row=>JSON.parse(row.record) as ScriptRunAudit);
   }
   list():AccessGrant[]{
     return this.db.prepare<[],{record:string}>('SELECT record FROM grants ORDER BY rowid DESC').all().map(row=>JSON.parse(row.record) as AccessGrant);

@@ -20,17 +20,21 @@ export interface AccessGrant {
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
 export type AccessParam=string|number|boolean|null;
-export interface AccessAudit {operation?:'describe'|'query'|'update';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
+export interface AccessAudit {scriptRunId?:string;operation?:'describe'|'query'|'update';decision?:string;proposalId?:string;comparison?:{column:string;before:string|null;after:AccessParam}[];executedSql?:string;id:number;role?:string;outcome:'blocked'|'failed'|'success';started:number;elapsed:number;sql:string;params:AccessParam[];rows:number;error?:string}
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
 export type UpdateFields=z.infer<typeof updateFields>;
 export interface UpdateProposal {
   id:string;grantId:string;table:AccessTable;key:UpdateFields;changes:UpdateFields;before:(string|null)[];
   version:string;revision:number;sql:string;params:AccessParam[];status:'pending'|'executing'|'committed'|'closed';message?:string;
 }
-export interface ScriptRun {
+export interface ScriptRunAudit {
+  created:number;decision?:'approved'|'denied';started?:number;
   id:string;grantId:string;cwd:string;script:string;args:string[];
   status:'pending'|'denied'|'running'|'finished'|'failed'|'cancelled';
-  exitCode?:number|null;stdout?:string;stderr?:string;
+  exitCode?:number|null;
+}
+export interface ScriptRun extends ScriptRunAudit {
+  stdout?:string;stderr?:string;
 }
 export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean}
 export const accessActions=z.discriminatedUnion('action',[
@@ -48,5 +52,5 @@ export const accessActions=z.discriminatedUnion('action',[
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
   | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;confirm:boolean}[];scripts:ScriptRun[];updates:UpdateProposal[];grants:AccessGrant[]}
-  | {kind:'accessHistory';entries:AccessAudit[]}
+  | {kind:'accessHistory';entries:AccessAudit[];scripts:ScriptRunAudit[]}
   | {kind:'accessResult';result:AccessResult};
