@@ -5,15 +5,15 @@ import {mkdir,readFile,writeFile,symlink,stat,readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {startMcp} from './database-agent-access.mjs';
 
-const prompt='用仓库里的脚本查一下 QA 订单 42 为什么没发货';
-const sql='SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1';
+export const prompt='用仓库里的脚本查一下 QA 订单 42 为什么没发货';
+export const sql='SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
-export async function exercise(app,page,psql,local,remote,root){
-  const repo=path.join(root,'warehouse'),dir=path.resolve(process.env.REI_DB_SCRIPT_REPORT_DIR??'docs/plans/assets/database-script-blind');
-  await mkdir(dir,{recursive:true});await mkdir(repo);await mkdir(path.join(repo,'node_modules'));
-  await symlink(path.resolve('node_modules/pg'),path.join(repo,'node_modules/pg'));
+export async function prepareScriptFixture(psql,local,remote,root,pgModule=path.resolve('node_modules/pg')){
+  const repo=path.join(root,'warehouse');
+  await mkdir(repo);await mkdir(path.join(repo,'node_modules'));
+  await symlink(pgModule,path.join(repo,'node_modules/pg'));
   execFileSync('git',['init','-q',repo]);
   const code=`import pg from 'pg';
 const client=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:3000});
@@ -34,6 +34,12 @@ try{
       ALTER ROLE browser CREATEROLE; GRANT USAGE ON SCHEMA ops TO browser WITH GRANT OPTION;
       GRANT SELECT ON ops.orders,ops.shipment_holds,ops.payments TO browser WITH GRANT OPTION`);
   }
+  return {code,ticket,reason,repo};
+}
+export async function exercise(app,page,psql,local,remote,root){
+  const dir=path.resolve(process.env.REI_DB_SCRIPT_REPORT_DIR??'docs/plans/assets/database-script-blind');
+  await mkdir(dir,{recursive:true});
+  const {repo,code,ticket}=await prepareScriptFixture(psql,local,remote,root);
   const ipc=operation=>page.evaluate(op=>window.reiPanel.database.request({kind:'agentAccess',operation:op}),operation);
   const config=await startMcp(app,page),cfg=path.join(root,'mcp.json'),tracePath=path.join(root,'client-trace.json');
   await writeFile(cfg,JSON.stringify(config),{mode:0o600});

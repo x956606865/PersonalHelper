@@ -27,11 +27,17 @@ export interface UpdateProposal {
   id:string;grantId:string;table:AccessTable;key:UpdateFields;changes:UpdateFields;before:(string|null)[];
   version:string;revision:number;sql:string;params:AccessParam[];status:'pending'|'executing'|'committed'|'closed';message?:string;
 }
+export interface ScriptRun {
+  id:string;grantId:string;cwd:string;script:string;args:string[];
+  status:'pending'|'denied'|'running'|'finished'|'failed'|'cancelled';
+  exitCode?:number|null;stdout?:string;stderr?:string;
+}
 export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean}
 export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.enum(['state','stop','copyConfig'])}),
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
   z.object({action:z.enum(['approveUpdate','denyUpdate']),id:z.uuid(),revision:z.number().int().positive()}),
+  z.object({action:z.enum(['approveScript','denyScript']),id:z.uuid()}),
   z.object({action:z.literal('start'),profile:z.uuid()}),
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
@@ -41,6 +47,6 @@ export const accessActions=z.discriminatedUnion('action',[
 ]);
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
-  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;confirm:boolean}[];updates:UpdateProposal[];grants:AccessGrant[]}
+  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;confirm:boolean}[];scripts:ScriptRun[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accessHistory';entries:AccessAudit[]}
   | {kind:'accessResult';result:AccessResult};

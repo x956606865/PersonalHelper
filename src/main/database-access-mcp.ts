@@ -9,6 +9,8 @@ export interface AccessTools {
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
   catalog():unknown;
+  requestScript(id:string,cwd:string,script:string,args:string[]):Promise<unknown>;
+  scriptStatus(id:string,run:string):unknown;
   connection(id:string):Promise<unknown>;
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
@@ -37,7 +39,12 @@ export async function listenDatabaseMcp(tools:AccessTools){
       ].join(' '),
         inputSchema:{id:z.uuid().optional().describe('Existing active task ID for additional tables or stronger permissions. Omit only for a new task.'),purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables,id})=>content(tools.request(purpose,tables,id)));
       server.registerTool('access_status',{description:'Check the task, its currently approved tables and extension decisions. After requesting additional permissions inspect extensions, even if the task itself is active. In user-facing text call propose_update “提交修改建议的资格”. The terms “写权限” and “write access” incorrectly imply direct SQL execution; avoid both, including in progress updates and request reasons. This scope decision performs no row update.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
-      server.registerTool('get_readonly_connection',{description:'Get the active task’s temporary loopback PostgreSQL URI for a local psql or node-postgres script. The URI is a secret. Keep it out of chat, logs and saved scripts. Supports the same reporting SELECTs as query_sql, up to 100 rows per query; use LIMIT for larger tables. Expires or disconnects on task revocation.',
+      server.registerTool('request_script_run',{description:'Use an existing local repository Node.js script with the active task’s database access. Provide the absolute local working directory, script path relative to it and literal arguments. The workbench shows the exact invocation for separate approval and injects DATABASE_URL into the approved process. Then use script_run_status. After denial stop and wait for new user direction.',
+        inputSchema:{id:z.uuid(),cwd:z.string().min(1).max(4096),script:z.string().min(1).max(4096),args:z.array(z.string().max(4096)).max(64).default([])}},
+        async({id,cwd,script,args})=>content(await tools.requestScript(id,cwd,script,args)));
+      server.registerTool('script_run_status',{description:'Get the decision, stdout, stderr and exit code of one script run. Polling never executes it again.',
+        inputSchema:{id:z.uuid(),run:z.uuid()}},({id,run})=>content(tools.scriptStatus(id,run)));
+      server.registerTool('get_readonly_connection',{description:'For repository scripts use request_script_run to keep credentials out of tool results. For clients requiring a connection string, get the active task’s temporary loopback PostgreSQL URI for a local psql or node-postgres script. The URI is a secret. Keep it out of chat, logs and saved scripts. Supports the same reporting SELECTs as query_sql, up to 100 rows per query; use LIMIT for larger tables. Expires or disconnects on task revocation.',
         inputSchema:{id:z.uuid()}},async({id})=>content(await tools.connection(id)));
       server.registerTool('describe_table',{description:'Discover column names, PostgreSQL types, nullability, primary keys and foreign keys to other approved tables. Use before writing a query.',
         inputSchema:{id:z.uuid(),table:accessTable}},async({id,table})=>content(await tools.describe(id,table)));

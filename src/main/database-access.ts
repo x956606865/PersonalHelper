@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessAction,type ScriptRun,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {runDatabaseScript,scriptLocation} from './database-access-script';
 import {listenReadonlyPostgres} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,roleName,roleApplication} from './database-access-role';
@@ -17,7 +18,7 @@ export interface AccessTarget {
 interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
-  updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+  scripts:Map<string,{run:ScriptRun;controller:AbortController}>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
 function proposalStatus(u:UpdateProposal){
   const summaries:Record<UpdateProposal['status'],string>={
@@ -51,7 +52,9 @@ export class DatabaseAccess {
     const updates=[...ep.updates.values()].filter(u=>u.status==='pending').map(u=>({...target,id:u.id,revision:u.revision,title:'数据库更新待审批'}));
     const extensions=[...ep.leases.values()].flatMap(l=>(l.grant.extensions??[]).filter(e=>e.status==='pending')
       .map(e=>({...target,id:e.id,revision:0,title:'数据库追加权限待审批'})));
-    return [...grants,...extensions,...updates];
+    const scripts=[...ep.scripts.values()].filter(({run})=>run.status==='pending')
+      .map(({run})=>({...target,id:run.id,revision:0,title:'数据库脚本待审批'}));
+    return [...grants,...extensions,...updates,...scripts];
   }
   release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
   shutdown(){return this.stop();}
@@ -77,6 +80,11 @@ export class DatabaseAccess {
     if(lease.grant.role)lease.grant.roleState='cleanupPending';
     this.store.save(lease.grant);
     for(const u of ep.updates.values())if(u.grantId===lease.grant.id && u.status==='pending')this.closeUpdate(u,'授权已结束');
+    for(const {run,controller} of ep.scripts.values()){
+      if(run.grantId===lease.grant.id && (run.status==='pending'||run.status==='running')){
+        run.status='cancelled';controller.abort();
+      }
+    }
     for(const client of lease.clients)void client.end().catch(()=>{});
     this.changed();
     lease.ending=(async()=>{
@@ -90,7 +98,7 @@ export class DatabaseAccess {
     if(this.current || this.stopping)throw new Error('请先停止当前 MCP 连接。');
     // Recover interrupted grants before creating any new ones.
     this.store.list();
-    const ep:Endpoint={owner,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map()};this.current=ep;
+    const ep:Endpoint={owner,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};this.current=ep;
     const check=()=>{if(this.current!==ep)throw new Error('MCP 已停止。');};
     try{
       const target=await this.open(owner,profile,ep.session);
@@ -132,6 +140,22 @@ export class DatabaseAccess {
           this.store.save(grant);
           const lease:Lease={grant,clients:new Set(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
           ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
+        },
+        requestScript:async(id,cwd,script,args)=>{
+          const lease=lookup(id);
+          this.requireActive(ep,lease);
+          const location=await scriptLocation(cwd,script,args);
+          this.requireActive(ep,lease);
+          const run:ScriptRun={id:randomUUID(),grantId:id,...location,args,status:'pending'};
+          ep.scripts.set(run.id,{run,controller:new AbortController()});
+          this.changed(ep.owner,run.id);
+          return {run:run.id,status:run.status};
+        },
+        scriptStatus:(id,runId)=>{
+          lookup(id);
+          const entry=ep.scripts.get(runId);
+          if(entry?.run.grantId!==id)throw new Error('本任务没有此脚本申请。');
+          return entry.run;
         },
         connection:id=>this.connectionUri(ep,lookup(id)),
         status:id=>{
@@ -272,17 +296,36 @@ export class DatabaseAccess {
     const sql='SELECT r.* FROM '+qualified+' AS r'+where+' LIMIT $1';
     return this.execute(ep,lease,sql,values,limit,[table]);
   }
-  private async connectionUri(ep:Endpoint,lease:Lease){
-    const grant=lease.grant;
-    const active=()=>ep===this.current && grant.status==='active' && Date.now()<(grant.expires??0);
-    if(!active())throw new Error('需要有效的任务授权才能获取临时连接串。');
-    lease.wire??=listenReadonlyPostgres(grant.database,active,async(sql,params,fieldsOnly)=>{
+  private requireActive(ep:Endpoint,lease:Lease){
+    if(ep!==this.current||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
+      throw new Error('需要有效的任务授权。');
+  }
+  private openReadonlyWire(ep:Endpoint,lease:Lease){
+    const active=()=>ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
+    return listenReadonlyPostgres(lease.grant.database,active,async(sql,params,fieldsOnly)=>{
       let fields:FieldDef[]=[];
       const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,onFields:value=>{fields=value;}});
       return {fields,rows:result.rows};
-    }).catch(err=>{lease.wire=undefined;throw err;});
+    });
+  }
+  private async executeScript(ep:Endpoint,lease:Lease,run:ScriptRun,signal:AbortSignal){
+    try{
+      const wire=await this.openReadonlyWire(ep,lease);
+      try{
+        this.requireActive(ep,lease);
+        const result=await runDatabaseScript(run,wire.uri,signal);
+        if(!signal.aborted)Object.assign(run,result,{status:result.exitCode===0?'finished':'failed'});
+      }finally{wire.close();}
+    }catch(error){
+      if(!signal.aborted)Object.assign(run,{status:'failed',exitCode:null,stderr:error instanceof Error?error.message:'脚本未能运行。'});
+    }finally{this.changed();}
+  }
+  private async connectionUri(ep:Endpoint,lease:Lease){
+    const grant=lease.grant;
+    this.requireActive(ep,lease);
+    lease.wire??=this.openReadonlyWire(ep,lease).catch(err=>{lease.wire=undefined;throw err;});
     const server=await lease.wire;
-    if(!active())throw new Error('任务授权已结束。');
+    this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
   private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
@@ -342,6 +385,18 @@ export class DatabaseAccess {
       if(!op.confirm)for(const u of ep.updates.values())if(u.status==='pending' && tableKey(u.table)===tableKey(op.table))this.closeUpdate(u,'表已禁止写入');
       this.changed();
     }
+    if(op.action==='approveScript'||op.action==='denyScript'){
+      const entry=ep?.scripts.get(op.id);
+      if(!ep || ep.owner!==owner || !entry || entry.run.status!=='pending')throw new Error('此脚本申请已处理或已失效。');
+      const lease=ep.leases.get(entry.run.grantId)!;
+      this.requireActive(ep,lease);
+      if(op.action==='denyScript')entry.run.status='denied';
+      else{
+        entry.run.status='running';
+        void this.executeScript(ep,lease,entry.run,entry.controller.signal);
+      }
+      this.changed();
+    }
     if(op.action==='approveUpdate' || op.action==='denyUpdate'){
       if(!ep)throw new Error('MCP 已停止。');await this.decideUpdate(ep,op.id,op.revision,op.action==='approveUpdate');
       const u=ep.updates.get(op.id)!;
@@ -390,6 +445,7 @@ export class DatabaseAccess {
     const target=ep?.target?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
     return {kind:'accessState',updateNotice,endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
       target,policies:ep?.target?[...ep.tables.values()].map(({schema,name})=>({table:{schema,name},confirm:policies.has(this.relation(ep,{schema,name}))})):[],
+      scripts:ep?[...ep.scripts.values()].map(({run})=>run):[],
       updates:ep?[...ep.updates.values()].filter(u=>['pending','executing'].includes(u.status)):[],grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }
 }

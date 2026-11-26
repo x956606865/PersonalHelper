@@ -58,7 +58,7 @@ async function dispatch(name,args){
 try{
   const config=JSON.parse(await readFile(configPath,'utf8'));
   await mcp.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
-  const tools=(await mcp.listTools()).tools.map(t=>({type:'function',function:{name:t.name,parameters:t.inputSchema,description:t.description+
+  const tools=(await mcp.listTools()).tools.filter(t=>!['request_script_run','script_run_status'].includes(t.name)).map(t=>({type:'function',function:{name:t.name,parameters:t.inputSchema,description:t.description+
     (t.name==='get_readonly_connection'?' This client keeps the URI in memory and returns a credentialRef usable in run_node.env.':'')}}));
   tools.push(tool('list_files','List files in the current repository.',{}),
     tool('read_file','Read a file in the current repository.',{path:string},['path']),
