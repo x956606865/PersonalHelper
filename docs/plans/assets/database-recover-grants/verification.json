@@ -1,0 +1,40 @@
+{
+  "first": {
+    "pid": 98688,
+    "trace": [
+      "list_connections",
+      "request_access",
+      "list_active_grants"
+    ]
+  },
+  "reconnected": {
+    "pid": 98693,
+    "trace": [
+      "list_active_grants",
+      "get_readonly_connection"
+    ],
+    "id": "3d3aa40d-2eb1-4430-b9a9-f19de7788ff9",
+    "rows": [
+      {
+        "origin": "REMOTE"
+      }
+    ]
+  },
+  "filters": {
+    "projectName": "订单",
+    "name": "QA",
+    "database": "inventory",
+    "purpose": "服务来源"
+  },
+  "connection": "QA",
+  "sql": "SELECT origin FROM ops.\"Service checks\" WHERE id=$1",
+  "params": [
+    1
+  ],
+  "approvalCards": 1,
+  "originalExpiryPreserved": true,
+  "desktopMatches": 0,
+  "desktopClaimDenied": true,
+  "pendingMatches": 0,
+  "revokedMatches": 0
+}

@@ -8,7 +8,7 @@ import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
 import {defaultMcpCredentialId,type McpCredential,tableKey,type McpConnectionState,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type SavedUpdateTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
-import {listenDatabaseMcp,type AccessTools,type SharedDatabase} from './database-access-mcp';
+import {listenDatabaseMcp,type RecoverableGrant,type AccessTools,type SharedDatabase} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {accessCatalog,psqlCatalogQuery} from './database-access-catalog';
@@ -238,6 +238,19 @@ export class DatabaseAccess {
           check();
           const rows=await Promise.all(this.availableProfiles(credential).map(id=>this.metadata(id)));
           check();const visible=this.availableProfiles(credential);return rows.filter(row=>visible.includes(row.connectionId));
+        },
+        activeGrants:credential=>{
+          check();
+          const grants:RecoverableGrant[]=[],now=Date.now();
+          for(const ep of this.mcp.values()){
+            if(!this.live(ep) || !gateway.shared.has(ep.profile))continue;
+            for(const {grant} of ep.leases.values()){
+              if(grant.credential?.id!==credential.id || grant.status!=='active' || !grant.expires || grant.expires<=now)continue;
+              grants.push({id:grant.id,connectionId:ep.profile,name:grant.connection,projectName:grant.projectName,
+                database:grant.database,purpose:grant.purpose,expires:grant.expires,created:grant.created});
+            }
+          }
+          return grants.sort((a,b)=>b.created-a.created);
         },
         task:(credential,id)=>task(credential,id).tools!,
         resolve:async(credential,connectionId,id)=>{

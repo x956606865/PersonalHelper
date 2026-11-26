@@ -26,9 +26,13 @@ const content=(value:unknown)=>({content:[{type:'text' as const,text:JSON.string
 export interface SharedDatabase {
   connectionId:string;name:string;database:string;projectId?:string;projectName?:string;access:'account'|'scoped';
 }
+export interface RecoverableGrant {
+  id:string;connectionId:string;name:string;projectName?:string;database:string;purpose:string;expires:number;created:number;
+}
 export interface McpDirectory {
   authenticate(token:string):McpCredential|undefined;
   list(credential:McpCredential):Promise<SharedDatabase[]>;
+  activeGrants(credential:McpCredential):RecoverableGrant[];
   resolve(credential:McpCredential,connectionId?:string,id?:string):Promise<AccessTools>;
   task(credential:McpCredential,id:string):AccessTools;
 }
@@ -56,6 +60,12 @@ export async function listenDatabaseMcp(directory:McpDirectory,port?:number){
         const connections=(await directory.list(credential)).filter(c=>(!name || c.name===name) && (!projectName || c.projectName===projectName));
         return content({connections});
       });
+      server.registerTool('list_active_grants',{description:'Recover existing, approved, unexpired access owned by this credential after reconnecting. Search before requesting access again for the same task. Match project, saved connection name and database exactly, and purpose by substring. If multiple tasks fit, ask which one to resume. Pass the matching id to access_status or get_readonly_connection.',
+        inputSchema:{projectName:z.string().trim().min(1).optional(),name:z.string().trim().min(1).optional().describe('Saved connection name, e.g. QA'),
+          database:z.string().trim().min(1).optional().describe('PostgreSQL database name, e.g. inventory'),purpose:z.string().trim().min(1).optional()}},
+        ({projectName,name,database,purpose})=>content({grants:directory.activeGrants(credential).filter(g=>
+          (!projectName || g.projectName===projectName) && (!name || g.name===name) && (!database || g.database===database) &&
+          (!purpose || g.purpose.toLowerCase().includes(purpose.toLowerCase())))}));
       server.registerTool('list_tables',{description:'List tables and columns for the selected connection. For saved read-only accounts first request access and pass the approved task id. For an external update connection pass updateFields:true to discover fields available to request.',
         inputSchema:{connectionId,table:accessTable.optional(),id:z.uuid().optional(),updateFields:z.boolean().optional()}},
         async({connectionId,table,id,updateFields})=>content(await (await directory.resolve(credential,connectionId,id)).catalog(table,id,updateFields)));
