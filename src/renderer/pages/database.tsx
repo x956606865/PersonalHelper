@@ -291,7 +291,8 @@ export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
     <button className="btn btn-primary" onClick={()=>setEditing(newProfile())}><Icon name="plus" size={16}/>新建连接</button></div></header>
     {error && <Notice tone="error">{error}</Notice>}
     {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
-      onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}</button>)}</nav>}
+      onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}{profiles.some(other=>other.id!==p.id && other.name===p.name) &&
+        <small>{p.projectId?(projects.data?.find(project=>project.id===p.projectId)?.name??'已关联项目'):'未关联项目'}</small>}</button>)}</nav>}
     {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined})} profile={profile} profiles={profiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
     {manual && <DatabaseAccessDialog initial={manual==='overview'?'':manual.id} overview={manual==='overview'} manualProfile={manual==='overview'?undefined:manual} close={()=>setManual(undefined)}/>}
     {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} projects={projects.data??[]} close={()=>setEditing(undefined)}

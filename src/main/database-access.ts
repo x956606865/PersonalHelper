@@ -7,7 +7,7 @@ import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
 import {tableKey,type McpConnectionState,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type SavedUpdateTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
-import {listenDatabaseMcp,type AccessTools,type McpDirectory} from './database-access-mcp';
+import {listenDatabaseMcp,type AccessTools,type SharedDatabase} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {accessCatalog,psqlCatalogQuery} from './database-access-catalog';
@@ -71,9 +71,8 @@ async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
   const rows=await readAccountRelations(ep.target!);
   return {tables:new Map(rows.map(t=>[tableKey(t),t])),approved:rows.map(t=>({schema:t.schema,name:t.name,columns:t.whole?undefined:t.columnNames}))};
 }
-type SharedDatabase=ReturnType<McpDirectory['list']>[number];
 interface Gateway {
-  owner:number;shared:Map<string,SharedDatabase>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+  owner:number;shared:Set<string>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
 export class DatabaseAccess {
   private gateway?:Gateway;
@@ -163,9 +162,12 @@ export class DatabaseAccess {
     })();
     return lease.ending;
   }
-  private pendingGrant(ep:Endpoint,purpose:string,requested:RequestedTable[],account?:string,requestedUpdates?:SavedUpdateTable[]){
+  private async pendingGrant(ep:Endpoint,purpose:string,requested:RequestedTable[],account?:string,requestedUpdates?:SavedUpdateTable[]){
     const target=ep.target!;
-    const grant:AccessGrant={id:randomUUID(),account,purpose,requested,requestedUpdates,approved:[],connection:target.connection,
+    const metadata=await this.metadata(ep.profile);
+    if(!this.live(ep))throw new Error('数据库连接已关闭。');
+    const grant:AccessGrant={id:randomUUID(),account,purpose,requested,requestedUpdates,approved:[],connection:metadata.name,
+      projectId:metadata.projectId,projectName:metadata.projectName,
       profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
     this.store.save(grant);
     const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
@@ -194,7 +196,7 @@ export class DatabaseAccess {
   }
   private async start(owner:number,profiles:string[]){
     if(this.gateway)throw new Error('本地 MCP 已启用。');
-    const gateway:Gateway={owner,shared:new Map()};this.gateway=gateway;
+    const gateway:Gateway={owner,shared:new Set()};this.gateway=gateway;
     const check=()=>{if(this.gateway!==gateway)throw new Error('本地 MCP 已停止。');};
     const task=(id:string)=>{
       check();
@@ -203,11 +205,15 @@ export class DatabaseAccess {
       return ep;
     };
     try{
-      for(const id of new Set(profiles))gateway.shared.set(id,await this.metadata(id));
+      for(const id of new Set(profiles)){await this.metadata(id);gateway.shared.add(id);}
       check();
       const saved=this.store.mcpConfig();
       gateway.listener=await listenDatabaseMcp({
-        list:()=>{check();return [...gateway.shared.values()];},
+        list:async()=>{
+          check();
+          const rows=await Promise.all([...gateway.shared].map(id=>this.metadata(id)));
+          check();return rows.filter(row=>gateway.shared.has(row.connectionId));
+        },
         task:id=>task(id).tools!,
         resolve:async(connectionId,id)=>{
           check();
@@ -417,8 +423,9 @@ export class DatabaseAccess {
           requested.push({...table,mode:table.mode??'read'});
         }
       }else if(!target.account)throw new Error('此连接未启用已有只读账号。');
+      const metadata=await this.metadata(op.profile);
       if(!this.live(ep))throw new Error('连接已关闭。');
-      const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved,connection:target.connection,
+      const grant:AccessGrant={id,projectId:metadata.projectId,projectName:metadata.projectName,source:'manual',purpose:op.purpose,requested,approved,connection:target.connection,
         account:op.action==='issueReadonly'?undefined:account,
         profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
       const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
@@ -950,7 +957,7 @@ export class DatabaseAccess {
         const {url,token}=gateway.listener;
         clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2));
       }
-      if(op.action==='shareDatabase')gateway.shared.set(op.profile,await this.metadata(op.profile));
+      if(op.action==='shareDatabase'){await this.metadata(op.profile);gateway.shared.add(op.profile);}
       if(op.action==='unshareDatabase'){
         gateway.shared.delete(op.profile);
         const removed=this.mcp.get(op.profile);if(removed)await this.stop(removed);

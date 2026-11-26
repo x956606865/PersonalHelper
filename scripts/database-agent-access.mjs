@@ -10,8 +10,10 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 const shots=path.resolve(process.env.REI_DB_ACCESS_SHOTS??'docs/plans/assets/database-agent-access');
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const purpose='核对预发布订单的来源';
-export async function startMcp(app,page){
-  await button(page,'AI 访问').click();await button(page,'启用 MCP').click();
+export async function startMcp(app,page,shares=[]){
+  await button(page,'AI 访问').click();
+  for(const name of shares)await page.getByRole('checkbox',{name,exact:true}).check();
+  await button(page,'启用 MCP').click();
   await button(page,'复制客户端配置').waitFor();
   return app.evaluate(async({clipboard,BrowserWindow})=>{
     // Keep the test configuration off the operator’s system clipboard.

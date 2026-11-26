@@ -320,3 +320,9 @@
 .db-mcp-database label input {flex:none;width:16px;height:16px;margin:0}
 .db-mcp-database label code {min-width:0;max-width:45%;margin-inline-start:auto;color:var(--muted-foreground);text-align:end}
 .db-mcp-database details {margin:0 0 8px 34px;font-size:13px}
+
+.db-grant-target {display:grid;gap:6px;min-width:0}
+.db-grant-target dl {display:flex;flex-wrap:wrap;gap:6px 20px;margin:0}
+.db-grant-target dl>div {display:flex;gap:6px;align-items:baseline;min-width:0}
+.db-grant-target dt {font-size:12px;color:var(--muted-foreground)}
+.db-grant-target dd {margin:0;font-size:13px;font-weight:550;overflow-wrap:anywhere}

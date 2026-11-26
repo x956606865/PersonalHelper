@@ -53,7 +53,8 @@ export async function exercise(app,page,psql,local,remote,root){
       assert.equal(await optionalFile(counter),'');
       const {entries}=await ipc({action:'history',id:grantId});assert.equal(entries.filter(e=>e.operation==='query').length,0);
       await card.getByText('node -- check-order.mjs 42',{exact:true}).waitFor();
-      await card.getByText(/远端预发布库 · inventory/).waitFor();
+      await card.locator('.db-grant-target').getByText('远端预发布库',{exact:true}).waitFor();
+      await card.locator('.db-grant-target').getByText('inventory',{exact:true}).waitFor();
       if(decisions.length===0){
         await card.screenshot({path:path.join(dir,'approval.png')});
         await button(card,'拒绝运行').click();await card.getByText('已拒绝',{exact:true}).waitFor();

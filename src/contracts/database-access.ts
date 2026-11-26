@@ -17,6 +17,7 @@ export interface AccessExtension {
   status:'pending'|'approved'|'denied'|'closed';
 }
 export interface AccessGrant {
+  projectId?:string;projectName?:string;
   source?:'manual';
   requestedUpdates?:SavedUpdateTable[];
   account?:string;

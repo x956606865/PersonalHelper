@@ -174,6 +174,10 @@ const database=new DatabaseHost(userData,(owner,session)=>{
   for(const window of mainWindows())if(window.webContents.getURL()===trustedURL)
     window.webContents.send('database:access-changed',window.id===requestOwner?requestId:undefined);
   syncDatabaseNotices();
+},async id=>{
+  const project=await core?.request('projects.get',{id});
+  if(!project?.ok || !('name' in project.value))throw new Error('无法读取数据库连接的所属项目。');
+  return String(project.value.name);
 });
 const databaseNotices=new Map<string,Notification>();
 function syncDatabaseNotices(){

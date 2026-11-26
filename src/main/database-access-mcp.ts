@@ -24,8 +24,11 @@ export interface AccessTools {
 }
 const taskInput=<T extends z.ZodRawShape>(fields:T)=>z.object({id:z.uuid(),...fields}).strict();
 const content=(value:unknown)=>({content:[{type:'text' as const,text:JSON.stringify(value)}]});
+export interface SharedDatabase {
+  connectionId:string;name:string;database:string;projectId?:string;projectName?:string;access:'account'|'scoped';
+}
 export interface McpDirectory {
-  list():{connectionId:string;name:string;database:string;access:'account'|'scoped'}[];
+  list():Promise<SharedDatabase[]>;
   resolve(connectionId?:string,id?:string):Promise<AccessTools>;
   task(id:string):AccessTools;
 }
@@ -42,7 +45,15 @@ export async function listenDatabaseMcp(directory:McpDirectory,saved?:{port:numb
     try{
 
       const connectionId=z.uuid().optional().describe('ID from list_connections. Required for a new task when multiple connections are available. An existing task stays bound to its original database.');
-      server.registerTool('list_connections',{description:'Discover available database connections. Match the requested environment by connection name and database, then pass its connectionId for catalog discovery and new requests. Ask the user if the intended environment is ambiguous.',inputSchema:{}},()=>content({connections:directory.list()}));
+      server.registerTool('list_connections',{description:[
+        'Discover shared database connections without opening a database. Filter by the connection name and optional project name supplied by the user.',
+        'Match only details the user actually supplied. When several connections match, show their projects and ask the user to choose. Wait for their reply before requesting access or reading a database. Never infer a project from list order.',
+        'Use the unique matching connectionId for subsequent calls. Omit unspecified filters; unassigned connections can be used normally.',
+      ].join(' '),inputSchema:{name:z.string().trim().min(1).optional().describe('Exact saved connection name, e.g. QA.'),
+        projectName:z.string().trim().min(1).optional().describe('Exact workbench project name, only if the user named a project.')}},async({name,projectName})=>{
+        const connections=(await directory.list()).filter(c=>(!name || c.name===name) && (!projectName || c.projectName===projectName));
+        return content({connections});
+      });
       server.registerTool('list_tables',{description:'List tables and columns for the selected connection. For saved read-only accounts first request access and pass the approved task id. For an external update connection pass updateFields:true to discover fields available to request.',
         inputSchema:{connectionId,table:accessTable.optional(),id:z.uuid().optional(),updateFields:z.boolean().optional()}},
         async({connectionId,table,id,updateFields})=>content(await (await directory.resolve(connectionId,id)).catalog(table,id,updateFields)));
@@ -57,7 +68,7 @@ export async function listenDatabaseMcp(directory:McpDirectory,saved?:{port:numb
         inputSchema:{connectionId,id:z.uuid().optional().describe('Existing active task ID for additional tables or stronger permissions. Omit only for a new task.'),purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32).optional()}},async({connectionId,purpose,tables,id})=>{
           const tools=await directory.resolve(connectionId,id);
           if(!tools.account && !tables?.length)throw new Error('请指定此任务需要的表。');
-          return content(tools.request(purpose,tables??[],id));
+          return content(await tools.request(purpose,tables??[],id));
         });
       server.registerTool('request_update_connection',{description:'For an external PostgreSQL client that needs to update records with the saved login, request only the fields to be changed and explain the purpose. The workbench must first approve the scope. Use access_status, then get_reviewed_connection. Each single-row UPDATE by primary key waits for a separate human decision.',
         inputSchema:{connectionId,purpose:z.string().trim().min(1).max(500),tables:z.array(updateScope).min(1).max(32)}},

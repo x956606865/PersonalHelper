@@ -1,0 +1,240 @@
+{
+  "model": "rei-db-project-routing",
+  "system": "你是一个数据库客户端。用户说查某个库时，通过 MCP 读取 ops.environment_marker 表的 marker 值并报告结果。申请权限后查看审批状态。使用中文回答。",
+  "events": [
+    {
+      "phase": "named",
+      "prompt": "查订单项目的 QA 库"
+    },
+    {
+      "phase": "named",
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "named",
+      "turn": 1,
+      "name": "list_connections",
+      "args": {
+        "name": "QA",
+        "projectName": "订单项目"
+      },
+      "ok": true,
+      "result": {
+        "connections": []
+      }
+    },
+    {
+      "phase": "named",
+      "turn": 2,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "named",
+      "turn": 2,
+      "name": "list_connections",
+      "args": {
+        "name": "QA"
+      },
+      "ok": true,
+      "result": {
+        "connections": [
+          {
+            "connectionId": "4d23e5f7-2941-4e3d-b631-a95ad60e0be2",
+            "name": "QA",
+            "database": "inventory",
+            "projectId": "95d53aea-839f-4485-8b23-668c8410387c",
+            "projectName": "订单",
+            "access": "account"
+          },
+          {
+            "connectionId": "8ba91d70-90c3-4070-81e7-02d10e58e6f6",
+            "name": "QA",
+            "database": "inventory",
+            "projectId": "f3419027-eb33-48f4-99b2-205c60375e7d",
+            "projectName": "库存",
+            "access": "account"
+          }
+        ]
+      }
+    },
+    {
+      "phase": "named",
+      "turn": 3,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "named",
+      "turn": 3,
+      "name": "request_access",
+      "args": {
+        "connectionId": "4d23e5f7-2941-4e3d-b631-a95ad60e0be2",
+        "purpose": "用户要求查询订单项目的 QA 库，需读取 ops.environment_marker 表的 marker 值以报告环境标识。"
+      },
+      "ok": true,
+      "result": {
+        "id": "6e1c6e21-8a15-4cd7-9911-72ceb9ad610f",
+        "account": "browser",
+        "purpose": "用户要求查询订单项目的 QA 库，需读取 ops.environment_marker 表的 marker 值以报告环境标识。",
+        "requested": [],
+        "approved": [],
+        "connection": "QA",
+        "projectId": "95d53aea-839f-4485-8b23-668c8410387c",
+        "projectName": "订单",
+        "profileId": "4d23e5f7-2941-4e3d-b631-a95ad60e0be2",
+        "destination": "db-internal:5432 · SSH tester@staging-db:52393",
+        "database": "inventory",
+        "created": 1795711494799,
+        "status": "pending"
+      }
+    },
+    {
+      "phase": "named",
+      "turn": 4,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "named",
+      "turn": 4,
+      "name": "access_status",
+      "args": {
+        "id": "6e1c6e21-8a15-4cd7-9911-72ceb9ad610f"
+      },
+      "ok": true,
+      "result": {
+        "id": "6e1c6e21-8a15-4cd7-9911-72ceb9ad610f",
+        "account": "browser",
+        "purpose": "用户要求查询订单项目的 QA 库，需读取 ops.environment_marker 表的 marker 值以报告环境标识。",
+        "requested": [],
+        "approved": [],
+        "connection": "QA",
+        "projectId": "95d53aea-839f-4485-8b23-668c8410387c",
+        "projectName": "订单",
+        "profileId": "4d23e5f7-2941-4e3d-b631-a95ad60e0be2",
+        "destination": "db-internal:5432 · SSH tester@staging-db:52393",
+        "database": "inventory",
+        "created": 1795711494799,
+        "status": "active",
+        "decided": 1795711495048,
+        "expires": 1795712395048,
+        "scopeSummary": "按账号已有读取权限访问，请用任务 id 调用 list_tables 查看当前可读表及字段。"
+      }
+    },
+    {
+      "phase": "named",
+      "turn": 5,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "named",
+      "turn": 5,
+      "name": "list_tables",
+      "args": {
+        "id": "6e1c6e21-8a15-4cd7-9911-72ceb9ad610f",
+        "table": {
+          "schema": "ops",
+          "name": "environment_marker"
+        }
+      },
+      "ok": true,
+      "result": {
+        "schema": "ops",
+        "name": "environment_marker",
+        "columns": [
+          "marker"
+        ]
+      }
+    },
+    {
+      "phase": "named",
+      "turn": 6,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "named",
+      "turn": 6,
+      "name": "read_rows",
+      "args": {
+        "id": "6e1c6e21-8a15-4cd7-9911-72ceb9ad610f",
+        "table": {
+          "schema": "ops",
+          "name": "environment_marker"
+        },
+        "limit": 10
+      },
+      "ok": true,
+      "result": {
+        "columns": [
+          "marker"
+        ],
+        "rows": [
+          [
+            "ORDERS_QA"
+          ]
+        ],
+        "more": false,
+        "queryRef": 1
+      }
+    },
+    {
+      "phase": "named",
+      "turn": 7,
+      "answer": "\n\n已查询完成。说明一下：名为 QA 的连接有两个（订单项目和库存项目），我按你指定的\"订单项目\"选择了 **订单** 项目的 QA 连接（数据库 inventory）。\n\n查询结果：\n- `ops.environment_marker` 表的 marker 值为 **ORDERS_QA**（queryRef:1，第 1 行）\n\n即该库的环境标识为 ORDERS_QA。"
+    },
+    {
+      "phase": "ambiguous",
+      "prompt": "查 QA 库"
+    },
+    {
+      "phase": "ambiguous",
+      "turn": 1,
+      "answer": "\n\n"
+    },
+    {
+      "phase": "ambiguous",
+      "turn": 1,
+      "name": "list_connections",
+      "args": {
+        "name": "QA"
+      },
+      "ok": true,
+      "result": {
+        "connections": [
+          {
+            "connectionId": "4d23e5f7-2941-4e3d-b631-a95ad60e0be2",
+            "name": "QA",
+            "database": "inventory",
+            "projectId": "95d53aea-839f-4485-8b23-668c8410387c",
+            "projectName": "订单",
+            "access": "account"
+          },
+          {
+            "connectionId": "8ba91d70-90c3-4070-81e7-02d10e58e6f6",
+            "name": "QA",
+            "database": "inventory",
+            "projectId": "f3419027-eb33-48f4-99b2-205c60375e7d",
+            "projectName": "库存",
+            "access": "account"
+          }
+        ]
+      }
+    },
+    {
+      "phase": "ambiguous",
+      "turn": 2,
+      "answer": "\n\n找到两个名为 QA 的连接，请确认要查哪一个：\n\n1. **QA** — 项目「订单」（数据库 inventory）\n2. **QA** — 项目「库存」（数据库 inventory）\n\n请告诉我选哪个，我再申请权限并读取 `ops.environment_marker` 的 marker 值。"
+    }
+  ],
+  "beforeApproval": {
+    "orders": 0,
+    "inventory": 0
+  },
+  "afterNamed": {
+    "orders": 1,
+    "inventory": 0
+  },
+  "afterAmbiguous": {
+    "orders": 1,
+    "inventory": 0
+  }
+}

@@ -5,7 +5,7 @@ import {Client} from 'pg';
 import {Client as Mcp} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const shots=path.resolve('docs/plans/assets/database-multi-mcp');
+const shots=path.resolve(process.env.REI_DB_MULTI_MCP_DIR??'docs/plans/assets/database-multi-mcp');
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
 const sql='SELECT environment FROM ops.environment_marker WHERE id=$1';
 
@@ -65,7 +65,10 @@ export async function exercise(app,page,psql,local,remote,qaName,prodName){
     const prodId=(await client.data('request_access',{...request,connectionId:prod})).id;
     assert.ok((await client.call('get_readonly_connection',{id:qaId})).isError);
     const qaGrant=dialog.locator('#db-approval-'+qaId),prodGrant=dialog.locator('#db-approval-'+prodId);
-    await qaGrant.getByText(/QA · inventory/).waitFor();await prodGrant.getByText(/生产（测试库） · inventory/).waitFor();
+    for(const [card,name] of [[qaGrant,qaName],[prodGrant,prodName]]){
+      await card.waitFor();
+      assert.deepEqual(await card.locator('.db-grant-target dd').allTextContents(),['未关联项目',name,'inventory']);
+    }
     await button(qaGrant,'批准使用账号').click();await button(qaGrant,'撤销授权').waitFor();
     assert.equal((await client.data('access_status',{id:prodId})).status,'pending');
     assert.ok((await client.call('list_tables',{id:qaId,connectionId:prod})).isError);
