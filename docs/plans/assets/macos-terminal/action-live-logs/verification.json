@@ -1,0 +1,20 @@
+{
+  "hosts": [
+    {
+      "host": "ops-a",
+      "service": "orders-api",
+      "minutes": "3",
+      "command": "./service-logs orders-api 3",
+      "pid": "100"
+    },
+    {
+      "host": "ops-b",
+      "service": "订单 worker",
+      "minutes": "12",
+      "command": "./service-logs '订单 worker' 12",
+      "pid": "100"
+    }
+  ],
+  "runningLog": "ops-b:recent\nops-b:live\nops-b:still-running\n",
+  "stoppedLog": "ops-a:recent\nops-a:live\nShared connection to ops-a closed.\r\n"
+}

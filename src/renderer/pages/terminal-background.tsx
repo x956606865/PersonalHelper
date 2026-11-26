@@ -6,11 +6,11 @@ import type {BackgroundTask,BackgroundSnapshot} from '../../contracts/terminal-b
 
 const states:Record<BackgroundTask['status'],string>={running:'运行中',stopping:'正在停止',stopped:'已停止',unconfirmed:'远端状态未确认',succeeded:'成功',failed:'失败'};
 const failure=(error:unknown)=>String(error).replace(/^(?:Error: )?Error invoking remote method 'terminal:background-[^']+': (?:Error: )?/,'');
-export function TerminalBackground({pane,host,remoteDirectory,close}:{pane?:string;host?:string;remoteDirectory?:string;close:()=>void}) {
+export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,close}:{initialTaskId?:string;pane?:string;host?:string;remoteDirectory?:string;close:()=>void}) {
   const client=api.terminal!;
   const [cwd,setCwd]=useState<string>();
   const [command,setCommand]=useState('');
-  const [selected,setSelected]=useState<string>();
+  const [selected,setSelected]=useState<string|undefined>(initialTaskId);
   const [data,setData]=useState<BackgroundSnapshot>({tasks:[]});
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[revision,setRevision]=useState(0);

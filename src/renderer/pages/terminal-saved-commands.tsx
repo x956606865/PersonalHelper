@@ -1,6 +1,9 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, useToast } from '../components/ui';
 import { Icon } from '../components/icon';
+import {api} from '../lib/bridge';
+import {useLive} from '../lib/live';
+import {listAllProjects} from '../lib/projects';
 
 import {isActionPinned,setActionPin} from './terminal-tool-picker';
 import {prepareAction,validActionValue,validatePromptFields} from './terminal-action-command';
@@ -9,15 +12,15 @@ export const savedCommandsChanged='terminal-saved-commands-changed';
 export const savedCommandPrefix = 'reipanel.terminal.savedCommand.';
 export interface CommandParameter { label: string; start: number; end: number; type?: "text"|"number"|"choice"; options?:string; replyPrompt?:string }
 export interface PromptField {prompt:string; value:string}
-export interface SavedCommand { name: string; command: string; parameters: CommandParameter[]; prompts?: PromptField[] }
+export interface SavedCommand { name: string; command: string; parameters: CommandParameter[]; prompts?: PromptField[]; projectId?:string; environment?:string }
 
 // Older entries are literal shell text. A NUL tag distinguishes a parameter record
 // even when a previously saved command itself looks like JSON.
 const parameterTag = '\0parameter:';
 function readEntry(name: string, value: string): SavedCommand {
   if (!value.startsWith(parameterTag)) return { name, command: value, parameters: [] };
-  const { command, parameter, parameters, prompts } = JSON.parse(value.slice(parameterTag.length));
-  return { name, command, prompts, parameters: parameters ?? (parameter ? [parameter] : []) };
+  const { command, parameter, parameters, prompts, projectId, environment } = JSON.parse(value.slice(parameterTag.length));
+  return { name, command, prompts, projectId, environment, parameters: parameters ?? (parameter ? [parameter] : []) };
 }
 
 function CommandPreview({ command, parameters }: Pick<SavedCommand, 'command' | 'parameters'>) {
@@ -64,6 +67,9 @@ function parametersAfterEdit(previous: string, next: string, parameters: Command
 export function SaveCommandDialog({ source, close, createAction=false }: { createAction?:boolean; source: string | SavedCommand; close: () => void }) {
   const original = typeof source === 'string' ? undefined : source;
   const [pinned,setPinned]=useState(createAction || (!!original && isActionPinned(original.name)));
+  const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
+  const [projectId,setProjectId]=useState(original?.projectId??'');
+  const [environment,setEnvironment]=useState(original?.environment??'');
   const [name, setName] = useState(original?.name ?? '');
   const [command, setCommand] = useState(typeof source === 'string' ? source : source.command);
   const [error, setError] = useState('');
@@ -110,8 +116,8 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
           setError('这条命令已被移走，请重新打开常用命令'); return;
         }
         if (existing !== null && (original ? label !== original.name : createAction || readEntry(label, existing).command !== command)) { setError('名称已被其他命令使用'); return; }
-        localStorage.setItem(key, parameters.length || prompts.length ? parameterTag + JSON.stringify({
-          command, parameters: parameters.map(p => ({ ...p, label: p.label.trim(),replyPrompt:p.replyPrompt?.trim() })),
+        localStorage.setItem(key, parameters.length || prompts.length || projectId || environment.trim() ? parameterTag + JSON.stringify({
+          command, projectId:projectId || undefined, environment:environment.trim() || undefined, parameters: parameters.map(p => ({ ...p, label: p.label.trim(),replyPrompt:p.replyPrompt?.trim() })),
           prompts: prompts.map(p=>({...p,prompt:p.prompt.trim()})),
         }) : command);
         setActionPin(label,pinned,original?.name);
@@ -122,6 +128,14 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
       close();
     }}>
       <label className="mark-field">名称<input className="input" value={name} onChange={e => { setName(e.target.value); setError(''); }}/></label>
+      {(createAction || pinned || original?.projectId || original?.environment) && <div className="action-classification">
+        <label className="mark-field">项目（可选）<select className="input" value={projectId} onChange={e=>setProjectId(e.target.value)}>
+          <option value="">不关联项目</option>
+          {projectId && !projects.data?.some(project=>project.id===projectId) && <option value={projectId}>原关联项目</option>}
+          {projects.data?.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+        <label className="mark-field">环境（可选）<input className="input" maxLength={40} placeholder="例如 QA、生产" value={environment} onChange={e=>setEnvironment(e.target.value)}/></label>
+      </div>}
       {error && <div role="alert">{error}</div>}
       <label className="mark-field">命令原文
         <textarea aria-readonly={!original && !createAction} className="saved-command-preview" value={command} rows={1}

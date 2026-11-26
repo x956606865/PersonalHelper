@@ -135,7 +135,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     return ()=>{window.removeEventListener(savedCommandsChanged,refresh);window.removeEventListener('storage',sync);};
   },[]);
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
-  const [backgroundOpen,setBackgroundOpen]=useState(false);
+  const [backgroundOpen,setBackgroundOpen]=useState<boolean|string>(false);
   const [tunnelPane,setTunnelPane]=useState<{id:string;host:string;listener?:ListeningPort}>();
   const [dockerPane,setDockerPane]=useState<{id:string;host:string;cwd?:string;context?:string}>();
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string;environmentOpen?:boolean}>();
@@ -580,7 +580,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {action && actionSource && actionPane?.state==='running' && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id}
       remote={!!(actionPane.ssh || actionPane.container)} cwd={actionPane.remoteDirectory}
       host={actionPane.container?containerLabel(actionPane.container.host,actionPane.container.context,actionPane.container.name):actionPane.ssh?sshLabel(actionPane.ssh):'本机 Mac'}
-      close={()=>setAction(undefined)} run={(cwd,command,replies)=>{
+      onBackground={id=>{setAction(undefined);setBackgroundOpen(id);}} close={()=>setAction(undefined)} run={(cwd,command,replies)=>{
         setAction(undefined);
         splitPane('row',actionSource,actionPane.id,{...newPane(),ssh:actionPane.ssh,
           container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:{command,replies}});
@@ -653,7 +653,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles key={'files:'+transferTarget.pane} target={transferTarget} close={()=>{setTransferTarget(undefined);focusMovedPane(transferTarget.pane);}}/>}
     {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
-    {visible && backgroundOpen && <TerminalBackground pane={backgroundPane} host={backgroundHost}
+    {visible && backgroundOpen && <TerminalBackground initialTaskId={typeof backgroundOpen==='string'?backgroundOpen:undefined} pane={backgroundPane} host={backgroundHost}
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
     {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} listener={tunnelPane.listener}
       close={()=>{setTunnelPane(undefined);focusMovedPane(tunnelPane.id);}}/>}

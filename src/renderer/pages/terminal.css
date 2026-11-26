@@ -623,3 +623,5 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .ssh-text-diff [data-change="+"] {background:color-mix(in srgb,#48936c 18%,transparent)}
 .ssh-text-diff [data-change="-"] {background:color-mix(in srgb,var(--destructive) 13%,transparent)}
 .ssh-text-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+
+.action-classification {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px 14px}
