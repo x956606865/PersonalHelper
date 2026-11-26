@@ -14,7 +14,7 @@ tail -n +1 -f "./$1.log" | while read -r stamp message; do
 done
 `;
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
-export async function exercise({page,hosts,config,cwd,shots,relaunch}){
+export async function createLogAction(page){
   const title='查服务日志',command='./service-logs api 15';
   const project=await page.evaluate(async()=>{
     const id=crypto.randomUUID();
@@ -39,6 +39,10 @@ export async function exercise({page,hosts,config,cwd,shots,relaunch}){
     await form.getByLabel('输入类型',{exact:true}).last().selectOption(type);
   }
   await button(form,'保存').click();
+  return title;
+}
+export async function exercise({page,hosts,config,cwd,shots,relaunch}){
+  const title=await createLogAction(page);
   page=await relaunch();
   await page.evaluate(records=>localStorage.setItem('reipanel.ssh.hosts',JSON.stringify(records)),
     hosts.map(h=>({name:h.label,target:'root@'+h.label,port:Number(h.port),config})));

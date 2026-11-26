@@ -1,3 +1,4 @@
+export interface BatchTarget {pane:string;cwd:string}
 export interface BackgroundTask {
   id:string;
   host:string;
@@ -6,6 +7,7 @@ export interface BackgroundTask {
   started:number;
   status:'running'|'stopping'|'stopped'|'unconfirmed'|'succeeded'|'failed';
   code?:number;
+  batch?:{id:string;name:string;attempt:number};
 }
 export interface BackgroundSnapshot {
   tasks:BackgroundTask[];

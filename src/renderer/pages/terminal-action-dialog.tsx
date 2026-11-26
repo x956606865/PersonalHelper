@@ -5,15 +5,39 @@ import {api} from '../lib/bridge';
 import {parameterOptions,prepareAction,validActionValue,validatePromptFields} from './terminal-action-command';
 import {useLive} from '../lib/live';
 import {listAllProjects} from '../lib/projects';
+import {sshEndpoint,sshLabel,type SshHost} from '../../contracts/ssh';
+import {savedHosts} from './terminal-ssh-hosts';
+import type {Pane} from './terminal-layout';
 import type {SavedCommand} from './terminal-saved-commands';
 
-export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBackground}:{
+export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBackground,ssh,sshPanes,connect}:{
+  ssh?:SshHost;sshPanes:Pane[];connect:(host:SshHost,cwd:string)=>string;
   onBackground:(id:string)=>void;entry:SavedCommand;host:string;pane:string;remote:boolean;cwd?:string;close:()=>void;run:(cwd:string,command:string,replies:[string,string][])=>void;
 }) {
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const classification=[entry.projectId && (projects.data?.find(p=>p.id===entry.projectId)?.name??'已关联项目'),entry.environment].filter(Boolean).join(' · ');
   const [starting,setStarting]=useState(false);
   const [directory,setDirectory]=useState(remote?cwd:undefined);
+  const [batch,setBatch]=useState(false);
+  const [profiles]=useState(()=>{
+    const unique=new Map<string,SshHost>();
+    for(const profile of [ssh,...savedHosts(),...sshPanes.map(p=>p.ssh)]) {
+      if(profile && !unique.has(sshEndpoint(profile)))unique.set(sshEndpoint(profile),profile);
+    }
+    return [...unique.values()];
+  });
+  const [targets,setTargets]=useState<Record<string,{pane:string;cwd:string}>>(()=>ssh && cwd ? {[sshEndpoint(ssh)]:{pane,cwd}} : {});
+  const selected=Object.values(targets);
+  const ready=selected.length>0 && selected.every(target=>target.cwd.startsWith('/') && sshPanes.some(p=>p.id===target.pane && p.state==='running' && p.remoteDirectory));
+  function toggleTarget(profile:SshHost) {
+    const key=sshEndpoint(profile);
+    if(targets[key]){setTargets(prev=>{const next={...prev};delete next[key];return next;});return;}
+    const existing=sshPanes.find(p=>p.ssh && sshEndpoint(p.ssh)===key && p.state==='running' && p.remoteDirectory)
+      ?? sshPanes.find(p=>p.ssh && sshEndpoint(p.ssh)===key && (p.state==='starting' || p.state==='running'));
+    const workdir=existing?.remoteDirectory || directory!;
+    const id=existing?.id ?? connect(profile,workdir);
+    setTargets(prev=>({...prev,[key]:{pane:id,cwd:workdir}}));
+  }
   const [error,setError]=useState('');
   const [prepared]=useState(()=>{try{return prepareAction(entry);}catch(e){return String(e).replace(/^Error: /,'');}});
   const fields=typeof prepared==='string'?[]:prepared.fields;
@@ -37,19 +61,25 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
   const valid=!replyError && fields.every(({parameter},i)=>validActionValue(parameter,values[i] ?? ''));
   const change=(i:number,value:string)=>setValues(previous=>previous.map((v,j)=>i===j?value:v));
   async function background(){
-    if(!directory || !command || !valid || launched.current || replies.length)return;
+    if(!directory || !command || !valid || launched.current || replies.length || (batch && !ready))return;
     launched.current=true;setStarting(true);setError('');
-    try{const id=await api.terminal!.startBackground(pane,directory,command);onBackground(id);}
+    try{
+      const id=batch ? await api.terminal!.startBackgroundBatch(entry.name,selected,command) : await api.terminal!.startBackground(pane,directory,command);
+      onBackground(id);
+    }
     catch(e){launched.current=false;setStarting(false);setError(String(e));}
   }
-  return <Dialog title={entry.name} closeLabel="关闭" onClose={()=>{if(!starting)close();}} footer={<>
+  return <Dialog wide={batch} title={entry.name} closeLabel="关闭" onClose={()=>{if(!starting)close();}} footer={<>
     <button className="btn btn-secondary" disabled={starting} onClick={close}>取消</button>
-    {!replies.length&&<button className="btn btn-secondary" disabled={starting || !directory || !command || !valid} onClick={()=>void background()}>在后台运行</button>}
-    <button className="btn btn-primary" disabled={starting || !directory || !command || !valid} onClick={()=>{
+    {!replies.length&&<button className={batch?'btn btn-primary':'btn btn-secondary'} disabled={starting || !directory || !command || !valid || (batch && !ready)} onClick={()=>void background()}>{batch?'运行所选主机（'+selected.length+'）':'在后台运行'}</button>}
+    {!batch && <button className="btn btn-primary" disabled={starting || !directory || !command || !valid} onClick={()=>{
       if(directory && command && valid && !launched.current){launched.current=true;run(directory,command,replies);}
-    }}><Icon name="play" size={14}/>在新窗格运行</button>
+    }}><Icon name="play" size={14}/>在新窗格运行</button>}
   </>}>
-    <div className="terminal-action-dialog">{classification && <small>按钮归属 · {classification}</small>}<div className="terminal-action-target"><Icon name="server" size={14}/><strong>{host}</strong><code>{directory || '正在读取目录…'}</code></div>
+    <div className="terminal-action-dialog">{classification && <small>按钮归属 · {classification}</small>}<div className="terminal-action-target">
+        <Icon name="server" size={14}/>{batch ? <strong>多主机运行</strong> : <><strong>{host}</strong><code>{directory || '正在读取目录…'}</code></>}
+        {ssh && !replies.length && <button type="button" className="btn btn-secondary btn-sm" disabled={starting} onClick={()=>setBatch(!batch)}>{batch?'返回单机':'选择多台主机'}</button>}
+      </div>
       {fields.map(({parameter},i)=><label className="mark-field" key={i}>{parameter.label}
         {parameter.type==='choice'?<select aria-label={parameter.label} className="input" value={values[i]} onChange={e=>change(i,e.target.value)}>
           {parameterOptions(parameter).map(v=><option key={v}>{v}</option>)}</select>:
@@ -59,7 +89,20 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
       {entry.prompts?.map(({prompt},i)=><label className="mark-field" key={prompt}>{prompt}
         <input className="input" value={promptValues[i]} onChange={e=>setPromptValues(promptValues.map((v,j)=>j===i?e.target.value:v))}/></label>)}
       {replyError && <p role="alert">{replyError}</p>}
-      {command && <pre aria-label="最终命令" className="terminal-action-preview">{command}</pre>}
+      {batch && <div className="action-host-list" role="group" aria-label="执行目标">{profiles.map(profile=>{
+        const key=sshEndpoint(profile),label=sshLabel(profile),target=targets[key],session=target && sshPanes.find(p=>p.id===target.pane);
+        return <div key={key} className="action-host-row">
+          <label><input type="checkbox" checked={!!target} aria-label={label} disabled={starting} onChange={()=>toggleTarget(profile)}/>
+            <strong>{profile.name || label}</strong>{profile.name && <code>{label}</code>}</label>
+          {target && <div className="action-host-preview">
+            <label>目录<input className="input" aria-label={label+' 工作目录'} value={target.cwd} disabled={starting}
+              onChange={e=>setTargets({...targets,[key]:{...target,cwd:e.target.value}})}/></label>
+            <pre aria-label={label+' 实际命令'} className="terminal-action-preview">{command}</pre>
+            {(!session || session.state!=='running' || !session.remoteDirectory) && <small>{session?.message || '等待 SSH 连接就绪…'}</small>}
+          </div>}
+        </div>;
+      })}</div>}
+      {!batch && command && <pre aria-label="最终命令" className="terminal-action-preview">{command}</pre>}
       {(error || typeof prepared==='string') && <p role="alert">{error || String(prepared)}</p>}
     </div>
   </Dialog>;

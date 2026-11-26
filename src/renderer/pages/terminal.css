@@ -566,10 +566,11 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .background-list {max-height:clamp(174px,28vh,280px);overflow-y:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:3px;}
 .background-list>button {min-width:0;width:100%;background:transparent;border:1px solid transparent;border-radius:6px;text-align:left;color:inherit;padding:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;}
 .background-list>button[aria-pressed=true] {background:var(--muted);border-color:var(--border);}
-.background-list>button>span:first-child {min-width:0;}
+.background-list>button>span:first-child {min-width:0;display:grid;gap:3px;overflow-wrap:anywhere;}
 .background-list code {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .background-state {white-space:nowrap;font-size:12px;}
-.background-state[data-running=true] {color:light-dark(#35794f,#8bc79e);}
+.background-state[data-status=failed] {color:var(--destructive);}
+.background-state[data-status=running] {color:light-dark(#35794f,#8bc79e);}
 .background-detail header button {margin-left:auto;}
 .background-detail small {display:block;margin:5px 0;overflow-wrap:anywhere;}
 .background-detail pre {margin:6px 0 0;min-height:60px;max-height:25vh;overflow:auto;background:var(--muted);border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;}
@@ -625,3 +626,14 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .ssh-text-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 
 .action-classification {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px 14px}
+.terminal-action-target > button {margin-left:auto}
+.action-host-list {display:grid;gap:8px}
+.action-host-row {border:1px solid var(--border);border-radius:8px;padding:10px 12px;min-width:0}
+.action-host-row > label,.action-host-preview label {display:flex;gap:8px;align-items:center}
+.action-host-row > label {cursor:pointer;flex-wrap:wrap}
+.action-host-row input[type=checkbox] {accent-color:var(--primary)}
+.action-host-row > label code {color:var(--muted-foreground);font-size:12px;overflow-wrap:anywhere}
+.action-host-preview {display:grid;gap:7px;margin-top:8px}
+.action-host-preview label {color:var(--muted-foreground);font-size:12px}
+.action-host-preview input {min-width:0;flex:1;font-family:var(--font-mono)}
+.background-task-command {display:block;margin:6px 0 10px;font:12px/1.5 var(--font-mono);overflow-wrap:anywhere;white-space:pre-wrap}

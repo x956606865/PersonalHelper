@@ -8,9 +8,10 @@ import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-action-');
-const liveLogs=process.argv.includes('--live-logs')?await import('./terminal-action-live-logs.mjs'):undefined;
+const batch=process.argv.includes('--batch');
+const liveLogs=batch || process.argv.includes('--live-logs')?await import('./terminal-action-live-logs.mjs'):undefined;
 const promptInput=process.argv.includes('--prompt-input');
-const shots=process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',liveLogs?'action-live-logs':promptInput?'action-prompt-input':'actions');
+const shots=process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',batch?'action-batch':liveLogs?'action-live-logs':promptInput?'action-prompt-input':'actions');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[];
 const cwd='/srv/services', name='查看服务日志';
@@ -54,9 +55,10 @@ async function host(label){
   const put=(file,data)=>execFileSync('docker',['exec','-i',id,'sh','-c','cat > "$1"','--',file],{input:data});
   await waitFor(()=>exec('test','-s','/etc/ssh/ssh_host_ed25519_key.pub'));
   put('/root/.ssh/authorized_keys',await readFile(root+'/key.pub'));exec('chmod','600','/root/.ssh/authorized_keys');
-  exec('mkdir','-p',cwd);put(cwd+'/service-logs',liveLogs?.logScript??script);exec('chmod','755',cwd+'/service-logs');
+  exec('mkdir','-p',cwd);
+  if(!batch || label==='ops-a'){put(cwd+'/service-logs',liveLogs?.logScript??script);exec('chmod','755',cwd+'/service-logs');}
   const port=docker('port',id,'22/tcp').split(':').at(-1);
-  return {label,port,exec,key:'[127.0.0.1]:'+port+' '+exec('cat','/etc/ssh/ssh_host_ed25519_key.pub')};
+  return {label,port,exec,put,key:'[127.0.0.1]:'+port+' '+exec('cat','/etc/ssh/ssh_host_ed25519_key.pub')};
 }
 async function launch(config){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),args:['--core-user-data='+root+'/profile','--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});
@@ -72,7 +74,8 @@ try {
   await writeFile(root+'/known_hosts',[a.key,target.key].join('\n')+'\n');
   await writeFile(config,'Host ops-a ops-b\n HostName 127.0.0.1\n IdentityFile '+root+'/key\n IdentitiesOnly yes\n StrictHostKeyChecking yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch(config);
-  if(liveLogs)await liveLogs.exercise({page,hosts:[a,target],config,cwd,shots,relaunch:async()=>{await closeApp();await launch(config);return page;}});
+  if(batch)await (await import('./terminal-action-batch.mjs')).exerciseBatch({page,hosts:[a,target],config,cwd,shots});
+  else if(liveLogs)await liveLogs.exercise({page,hosts:[a,target],config,cwd,shots,relaunch:async()=>{await closeApp();await launch(config);return page;}});
   else if(promptInput)await verifyPromptInput(a,target,config);
   else await verifyArguments(a,target,config);
 } catch(error){if(page)console.error((await page.locator('body').innerText()).slice(-3600));throw error;}

@@ -217,10 +217,12 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     setCurrent(tab.id);
     setSearchPane(null);
   };
-  function connectSsh(host:SshHost,cwd?:string) {
+  function connectSsh(host:SshHost,cwd?:string,activate=true) {
     const pane={...newPane(),ssh:host,cwd};
     const tab={id:pane.id,number:nextNumber.current++,customTitle:host.name || sshLabel(host),focused:pane.id,layout:pane};
-    setTabs(previous=>[...previous,tab]); setCurrent(tab.id); setSearchPane(null); setSshList(false);
+    setTabs(previous=>[...previous,tab]);
+    if(activate){setCurrent(tab.id);setSearchPane(null);setSshList(false);}
+    return pane.id;
   }
   const selectTab = (tab: TerminalTab) => {
     setCurrent(tab.id);
@@ -578,6 +580,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     </div>
     {createAction && <SaveCommandDialog source="" createAction close={()=>setCreateAction(false)}/>}
     {action && actionSource && actionPane?.state==='running' && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id}
+      ssh={actionPane.container ? undefined : actionPane.ssh}
+      sshPanes={tabs.flatMap(tab=>placeLayout(tab.layout).panes.map(item=>item.pane)).filter(p=>p.ssh && !p.container && !p.approvalTicket)}
+      connect={(profile,directory)=>connectSsh(profile,directory,false)}
       remote={!!(actionPane.ssh || actionPane.container)} cwd={actionPane.remoteDirectory}
       host={actionPane.container?containerLabel(actionPane.container.host,actionPane.container.context,actionPane.container.name):actionPane.ssh?sshLabel(actionPane.ssh):'本机 Mac'}
       onBackground={id=>{setAction(undefined);setBackgroundOpen(id);}} close={()=>setAction(undefined)} run={(cwd,command,replies)=>{

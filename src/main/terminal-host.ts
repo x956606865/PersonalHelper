@@ -4,7 +4,7 @@ import {diskMounts,startDiskScan} from './terminal-disk';
 import {listListeningPorts} from './listening-ports';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
-import type { BackgroundSnapshot, BackgroundTask } from '../contracts/terminal-background';
+import type { BackgroundSnapshot, BackgroundTask, BatchTarget } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
 import {requestCron} from './terminal-cron';
@@ -104,9 +104,18 @@ interface Session {
   stopping?: Promise<void>;
 }
 
+interface BackgroundEntry {
+  owner:number; pane:string; task:BackgroundTask; output:string; truncated:boolean;
+}
+
+function validateBackground(cwd:string,command:string) {
+  if(typeof command!=='string' || !command.trim() || command.includes('\0') || command.length>65536) throw new Error('后台命令无效。');
+  if(typeof cwd!=='string' || !isAbsolute(cwd) || cwd.includes('\0')) throw new Error('工作目录无效。');
+}
+
 export class TerminalHost {
   private readonly sessions = new Map<string, Session>();
-  private readonly backgroundTasks=new Map<string,{owner:number;task:BackgroundTask;output:string;truncated:boolean}>();
+  private readonly backgroundTasks=new Map<string,BackgroundEntry>();
   private quitting = false;
   private readonly macPerformance=new PerformanceSampler();
   private readonly macProcesses=new ProcessSampler();
@@ -192,20 +201,75 @@ export class TerminalHost {
   }
 
   async startBackground(owner:number,pane:string,cwd:string,command:string) {
-    const source=this.owned(owner,pane), remote=source.agentTarget;
-    if(typeof command!=='string' || !command.trim() || command.includes('\0') || command.length>65536) throw new Error('后台命令无效。');
-    if(typeof cwd!=='string' || !isAbsolute(cwd) || cwd.includes('\0')) throw new Error('工作目录无效。');
+    validateBackground(cwd,command);
+    const source=this.owned(owner,pane);
+    const entry=this.backgroundEntry(source,cwd,command);
+    await this.launchBackground(source,entry);
+    return entry.task.id;
+  }
+
+  private backgroundEntry(source:Session,cwd:string,command:string):BackgroundEntry {
+    return {owner:source.owner,pane:source.id,output:'',truncated:false,
+      task:{id:randomUUID(),host:source.agentTarget?.label ?? '本机 Mac',cwd,command,started:Date.now(),status:'running'}};
+  }
+
+  async startBackgroundBatch(owner:number,name:string,targets:BatchTarget[],command:string) {
+    if(typeof name!=='string' || !name.trim() || !Array.isArray(targets) || !targets.length) throw new Error('请选择 SSH 主机。');
+    const id=randomUUID();
+    const seen=new Set<SshConnection>();
+    const jobs=targets.map(({pane,cwd})=>{
+      validateBackground(cwd,command);
+      const source=this.owned(owner,pane);
+      if(!source.remote || source.remote!==source.agentTarget || seen.has(source.remote)) throw new Error('请选择独立的 SSH 主机。');
+      seen.add(source.remote);
+      const entry=this.backgroundEntry(source,cwd,command);
+      entry.task.batch={id,name,attempt:1};
+      return {source,entry};
+    });
+    await Promise.all(jobs.map(({source,entry})=>this.launchBatchTarget(source,entry)));
+    return jobs[0]!.entry.task.id;
+  }
+
+  async retryBackground(owner:number,id:string) {
+    const entry=this.backgroundTasks.get(id);
+    if(!entry || entry.owner!==owner || !entry.task.batch || entry.task.status!=='failed') throw new Error('只能重试本窗口中已失败的主机。');
+    const source=this.owned(owner,entry.pane);
+    if(!source.remote || source.remote!==source.agentTarget || source.remote.label!==entry.task.host) throw new Error('原 SSH 连接已关闭。');
+    entry.task.batch.attempt++;
+    entry.task.status='running';
+    entry.task.started=Date.now();
+    delete entry.task.code;
+    entry.output='';entry.truncated=false;
+    await this.launchBatchTarget(source,entry);
+  }
+
+  private async launchBatchTarget(source:Session,entry:BackgroundEntry) {
+    try {await this.launchBackground(source,entry);}
+    catch(error) {
+      entry.task.status='failed';
+      entry.output=error instanceof Error ? error.message : String(error);
+      this.backgroundTasks.set(entry.task.id,entry);
+      this.trimBackground(entry.owner);
+    }
+  }
+
+  private trimBackground(owner:number) {
+    const finished=[...this.backgroundTasks.values()].filter(e=>e.owner===owner && !['running','stopping'].includes(e.task.status));
+    for(const old of finished.slice(0,Math.max(0,finished.length-50))) this.backgroundTasks.delete(old.task.id);
+  }
+
+  private async launchBackground(source:Session,entry:BackgroundEntry) {
+    const {owner,pane,task}=entry;
+    const {id,cwd,command}=task;
+    const remote=source.agentTarget;
     const shell=userInfo().shell || '/bin/sh';
     const env=terminalEnvironment(remote?.env ?? await localToolEnvironment(),shell);
     if(this.owned(owner,pane)!==source || source.stopping) throw new Error('来源窗格已关闭。');
-    const id=randomUUID();
     this.validateNew(id,100,30);
     const pty=require('node-pty') as typeof import('node-pty');
     const job=remote?.prepareJob(cwd,command,true);
     const args=job?.args ?? ['-lc',command];
     const child=pty.spawn(remote?.binary ?? shell,args,{env,cwd:remote ? homedir() : cwd,cols:100,rows:30,name:'xterm-256color'});
-    const task:BackgroundTask={id,command,host:remote?.label ?? '本机 Mac',cwd,started:Date.now(),status:'running'};
-    const entry={owner,task,output:'',truncated:false};
     this.backgroundTasks.set(id,entry);
     const session=this.track(owner,id,child,undefined,data=>{
       entry.output+=data;
@@ -217,10 +281,8 @@ export class TerminalHost {
       await session.stopping;
       if(!closed || !job)task.code=code;
       task.status=closed ? session.remoteStopConfirmed===false?'unconfirmed':'stopped' : code===0 ? 'succeeded' : 'failed';
-      const finished=[...this.backgroundTasks.values()].filter(e=>e.owner===owner && !['running','stopping'].includes(e.task.status));
-      for(const old of finished.slice(0,Math.max(0,finished.length-50))) this.backgroundTasks.delete(old.task.id);
+      this.trimBackground(owner);
     });
-    return id;
   }
 
   async stopBackground(owner:number,id:string) {

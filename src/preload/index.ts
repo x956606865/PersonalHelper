@@ -122,6 +122,8 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   },
   backgroundSnapshot:id=>ipcRenderer.invoke('terminal:background-list',id),
   startBackground:(pane,cwd,command)=>ipcRenderer.invoke('terminal:background-start',pane,cwd,command),
+  startBackgroundBatch:(name,targets,command)=>ipcRenderer.invoke('terminal:background-batch',name,targets,command),
+  retryBackground:id=>ipcRenderer.invoke('terminal:background-retry',id),
   stopBackground:id=>ipcRenderer.invoke('terminal:background-stop',id),
   sshTunnels:(pane,request)=>ipcRenderer.invoke('terminal:ssh-tunnels',pane,request),
   readRemoteLog:(pane,cwd,name,token,follow)=>ipcRenderer.invoke('terminal:remote-log',pane,cwd,name,token,follow),

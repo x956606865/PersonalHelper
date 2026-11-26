@@ -1,0 +1,25 @@
+{
+  "command": "./service-logs '订单 worker' 7",
+  "targets": [
+    "root@ops-a:60828",
+    "root@ops-b:60829"
+  ],
+  "directories": [
+    "/srv/services",
+    "/srv/qa logs"
+  ],
+  "failure": "/bin/sh: ./service-logs: not found\nShared connection to ops-b closed.\r\n",
+  "exitCode": 127,
+  "attempts": [
+    1,
+    2
+  ],
+  "successfulScriptStarts": [
+    1,
+    1
+  ],
+  "healthyPidBefore": "94",
+  "healthyPidAfter": "94",
+  "retriedPid": "117",
+  "finalA": "ops-a:ready\nops-a:after-b-failed\nops-a:after-b-retried\n"
+}

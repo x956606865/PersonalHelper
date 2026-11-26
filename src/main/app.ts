@@ -235,6 +235,8 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   });
   ipcMain.handle('terminal:background-list',(e,...args:[string|undefined])=>host.backgroundSnapshot(owner(e,args,1),args[0]));
   ipcMain.handle('terminal:background-start',(e,...args:[string,string,string])=>host.startBackground(owner(e,args,3),...args));
+  ipcMain.handle('terminal:background-batch',(e,...args:Parameters<TerminalClient['startBackgroundBatch']>)=>host.startBackgroundBatch(owner(e,args,3),...args));
+  ipcMain.handle('terminal:background-retry',(e,...args:[string])=>host.retryBackground(owner(e,args,1),args[0]));
   ipcMain.handle('terminal:background-stop',(e,...args:[string])=>host.stopBackground(owner(e,args,1),args[0]));
   ipcMain.handle('terminal:ssh-tunnels',(event,...args:[string,import('../contracts/ssh-tunnel').TunnelRequest])=>
     host.remote(owner(event,args,2),args[0]).tunnelRequest(args[1]));

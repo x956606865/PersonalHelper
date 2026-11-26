@@ -37,6 +37,8 @@ export interface TerminalClient {
   onReadJobs(pane:string, read:()=>Promise<string | null>):()=>void;
   backgroundSnapshot(id?:string):Promise<import('./terminal-background').BackgroundSnapshot>;
   startBackground(pane:string,cwd:string,command:string):Promise<string>;
+  startBackgroundBatch(name:string,targets:import('./terminal-background').BatchTarget[],command:string):Promise<string>;
+  retryBackground(id:string):Promise<void>;
   stopBackground(id:string):Promise<void>;
   sshTunnels(pane:string,request:import('./ssh-tunnel').TunnelRequest):Promise<import('./ssh-tunnel').SshTunnel[]>;
   readRemoteLog(pane:string,cwd:string,name:string,token:string,follow:boolean):Promise<void>;
