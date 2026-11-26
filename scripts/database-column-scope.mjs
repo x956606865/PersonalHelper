@@ -84,7 +84,7 @@ export async function exercise(app,page,psql,remote,profile){
     for(const e of entries)if(e.outcome==='success')archive.push((await ipc({action:'result',id:e.id})).result);
     assert.ok(!JSON.stringify({entries,archive,mcpResults,pgResults,events}).includes(phone));
     assert.ok(!(await readFile(path.join(profile,'database-agent-access.sqlite'))).includes(Buffer.from(phone)));
-    await button(panel,'撤销授权').click();await panel.getByText(/已清理/).waitFor();
+    await button(panel,'撤销授权').click();await button(panel,'清理角色').click();await panel.getByText(/已清理/).waitFor();
     assert.equal(psql(remote,`SELECT count(*) FROM pg_roles WHERE rolname='${role}'`),'0');
     const all=await ok('request_access',{purpose:'核对整表审批的兼容性',tables:[table]});
     const whole=card(all.id),selector=whole.getByLabel('ops.orders 的读取范围');
@@ -94,7 +94,7 @@ export async function exercise(app,page,psql,remote,profile){
     assert.equal(psql(remote,`SELECT has_table_privilege('${full.role}','ops.orders','SELECT')`),'t');
     const emptyWhole=await ok('query_sql',{id:all.id,sql:'SELECT * FROM ops.orders WHERE id=$1',params:[-1]});
     assert.deepEqual(emptyWhole.columns,['id','status','phone','region']);assert.deepEqual(emptyWhole.rows,[]);
-    await button(whole,'撤销授权').click();await whole.getByText(/已清理/).waitFor();
+    await button(whole,'撤销授权').click();await whole.getByText(/待清理/).waitFor();
 
     const freshMessages=[{role:'system',content:'你是 QA 数据库助手。通过工作台提供的 MCP 工具查证后，用中文回答。'}],freshEvents=[];
     const freshTools=(await mcp.listTools()).tools.filter(t=>['list_tables','request_access','access_status','describe_table','query_sql','read_rows'].includes(t.name))
@@ -111,7 +111,7 @@ export async function exercise(app,page,psql,remote,profile){
     assert.ok(freshId);const freshAnswer=freshEvents.filter(e=>e.answer?.trim()).at(-1)?.answer??'';
     assert.ok(freshAnswer.includes(expected)&&/手机号|phone/.test(freshAnswer),freshAnswer);
     assert.ok(!JSON.stringify(freshMessages).includes(phone));
-    await button(card(freshId),'撤销授权').click();await card(freshId).getByText(/已清理/).waitFor();
+    await button(card(freshId),'撤销授权').click();await card(freshId).getByText(/待清理/).waitFor();
     assert.ok(!(await readFile(path.join(profile,'database-agent-access.sqlite'))).includes(Buffer.from(phone)));
     const report={approved:grant.approved,mcpResults,pgResults,model,events,freshEvents,extension:{initial:'id, status',after:'id, status, region',phoneAllowed:false},archivedResultsChecked:archive.length,phoneFound:false,roleRemoved:true,wholeTableGranted:true};
     await writeFile(path.join(dest,'verification.json'),JSON.stringify(report,null,2).replaceAll(id,'task-id').replaceAll(role,'task-role').replaceAll(freshId,'second-task-id').replace(/rei_mcp_[0-9a-f]{32}/g,'task-role')+'\n');

@@ -94,7 +94,7 @@ export async function exercise(app,page,psql,remote){
     await button(dialog,'撤销授权').click();
     assert.equal((await interrupted).isError,true);
     await waitFor("SELECT NOT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='reiPanel MCP "+id+"')");
-    await locked;await dialog.getByText(/PostgreSQL 角色 · 已清理/).waitFor();assert.equal(exists(),'f');
+    await locked;assert.equal(exists(),'t');await button(dialog,'清理角色').click();await dialog.getByText(/PostgreSQL 角色 · 已清理/).waitFor();assert.equal(exists(),'f');
     assert.equal((await data('access_status',{id})).status,'revoked');
     assert.equal((await call('read_rows',read)).isError,true);
     psql(remote,`UPDATE ops.orders SET note='changed after revoke' WHERE id=1`);
@@ -112,9 +112,11 @@ export async function exercise(app,page,psql,remote){
     finally{await app.evaluate(()=>{Date.now=globalThis.restoreAccessClock;delete globalThis.restoreAccessClock;});}
     const expired=dialog.locator('.db-access-card').filter({hasText:'验证授权到期'});
     await expired.getByText('已过期',{exact:true}).waitFor();
+    assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+expiring.role+"'"),'1');
+    await button(expired,'清理角色').click();
     await expired.getByText(/PostgreSQL 角色 · 已清理/).waitFor();
     assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+expiring.role+"'"),'0');
-    const {role:remaining}=await approveAnother('验证工作台退出后回收角色');
+    const {role:remaining}=await approveAnother('验证工作台退出后保留角色');
     assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+remaining+"'"),'1');
     await button(dialog,'关闭').click();
     return remaining;

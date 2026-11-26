@@ -112,7 +112,7 @@ export async function exercise(app,page,psql,remote){
     await full.getByText(/执行角色 rei_mcp_/).waitFor();
     await history.screenshot({path:path.join(shots,'ranking.png')});
     await button(history,'← 返回授权列表').click();
-    await button(dialog,'撤销授权').click();await dialog.getByText(/角色 · 已清理/).waitFor();
+    await button(dialog,'撤销授权').click();await dialog.getByText(/角色 · 待清理/).waitFor();
     assert.equal((await call('query_sql',{id,sql:reportSql,params:['failed','1 hour']})).isError,true);
     await button(dialog,'关闭').click();
     if(process.argv.includes('--live-model'))await blind(page,client);

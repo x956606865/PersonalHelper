@@ -159,7 +159,7 @@ export async function exercise(app,page,psql,local,remote,{dueDate=false}={}){
       await client.close();
       for(const id of ids){
         const revoke=button(card(id),'撤销授权');
-        if(await revoke.isVisible()){await revoke.click();await card(id).getByText(/已清理/).waitFor();}
+        if(await revoke.isVisible()){await revoke.click();await card(id).getByText(/待清理/).waitFor();}
       }
       await button(dialog,'停止 MCP').click();await button(dialog,'关闭').click();
     }

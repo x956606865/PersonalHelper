@@ -117,7 +117,10 @@ export class DatabaseAccess {
     lease.ending=(async()=>{
       if(lease.wire)await lease.wire.then(server=>server.close(),()=>{});
       await lease.provision?.catch(()=>{});
-      if(ep.target && lease.grant.role)await this.clean(ep.target,lease.grant);
+      // Closing the client socket alone can leave a statement waiting on a server lock.
+      if(ep.target && lease.grant.role)await ep.target.client.query(
+        'SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND usename=session_user AND application_name=$1',
+        [roleApplication(lease.grant.id)]).catch(()=>{});
       if(this.manual.delete(ep.session))ep.target?.close();
     })();
     return lease.ending;
@@ -131,11 +134,6 @@ export class DatabaseAccess {
     try{
       const target=await this.open(owner,profile,ep.session);
       ep.target=target;check();
-      for(const grant of this.store.list()){
-        if(['revoked','expired','denied'].includes(grant.status) && grant.roleState==='cleanupPending' && grant.profileId===profile && grant.roleTarget===target.identity)
-          await this.clean(target,grant);
-      }
-      check();
       const tables=await readAccessCatalog(target);
       check();
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
@@ -237,7 +235,6 @@ export class DatabaseAccess {
     lease.provision=grantAccessTables(target.config,grant.id,tables);
     try{await lease.provision;}
     catch(e){
-      if(grant.status==='pending')await this.clean(target,grant);
       throw new Error('无法签发只读角色。连接账号需要 CREATEROLE、Schema USAGE 和所选表 SELECT 的转授权能力。'
         +(e instanceof Error?e.message:String(e)));
     }finally{lease.provision=undefined;}
@@ -656,11 +653,12 @@ export class DatabaseAccess {
       const grant=this.store.list().find(g=>g.id===op.id);
       if(!grant || grant.roleState!=='cleanupPending' || !['expired','revoked','denied'].includes(grant.status))
         throw new Error('没有需要清理的角色。');
-      const target=grant.source==='manual'?await this.open(owner,grant.profileId,randomUUID()):ep?.target;
+      await ep?.leases.get(grant.id)?.ending;
+      const target=await this.open(owner,grant.profileId,randomUUID());
       try{
-        if(!target || grant.roleTarget!==target.identity || grant.profileId!==target.profileId)throw new Error('请使用原数据库连接重试。');
+        if(grant.roleTarget!==target.identity)throw new Error('数据库目标已改变，请使用签发角色时的连接。');
         await this.clean(target,grant);
-      }finally{if(grant.source==='manual')target?.close();}
+      }finally{target.close();}
     }
     if(op.action==='approve' || op.action==='deny' || op.action==='revoke'){
       const lease=ep?.leases.get(op.id);

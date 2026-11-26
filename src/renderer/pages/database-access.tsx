@@ -70,7 +70,7 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
       <small>{grant.approved.length?'已授权':'申请'} · {(grant.approved.length?grant.approved:grant.requested).map(t=>t.schema+'.'+t.name+(hasTaskScopes?'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）':'')).join('、')}</small>
       {grant.role && <small>PostgreSQL 角色 · {roleState} <code>{grant.role}</code></small>}
       {grant.roleError && <small>{grant.roleError}</small>}
-      {grant.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(grant.status) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>重试角色清理</button>}
+      {grant.roleState==='cleanupPending' && ['revoked','denied','expired'].includes(grant.status) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>{grant.roleError?'重试角色清理':'清理角色'}</button>}
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
         {grant.status==='active'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}

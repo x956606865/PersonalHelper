@@ -43,7 +43,8 @@ const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
 const cancel=process.argv.includes('--external-pg-cancel');
 const manualExpiry=process.argv.includes('--manual-expiry');
-const manualReadonly=manualExpiry || process.argv.includes('--manual-readonly');
+const sshCleanup=process.argv.includes('--manual-role-cleanup');
+const manualReadonly=sshCleanup || manualExpiry || process.argv.includes('--manual-readonly');
 const externalClients=transactions || cancel || process.argv.includes('--external-pg-clients');
 const readonlyWire=process.argv.includes('--agent-readonly-uri');
 const queryFreshness=process.argv.includes('--agent-query-freshness');
@@ -201,7 +202,18 @@ try{
         await page.evaluate(id=>window.reiPanel.terminal.close(id),await pane.getAttribute('data-session-id'));
     }
   }
-  if(manualReadonly)await (await import('./database-manual-readonly.mjs')).exercise(app,page,psql,remote,{expiry:manualExpiry});
+  if(manualReadonly){
+    // Disconnect existing sessions on the disposable jump host; keep its listener and published port.
+    const interruptSsh=sshCleanup?()=>docker('exec',jump,'sh','-ec',`
+      for file in /proc/[0-9]*/comm; do
+        read -r name < "$file" || continue
+        case "$name" in sshd|sshd-session|sshd-auth)
+          pid=\${file#/proc/}; pid=\${pid%/comm}
+          [ "$pid" = 1 ] || kill -KILL "$pid" 2>/dev/null || true
+        esac
+      done`):undefined;
+    await (await import('./database-manual-readonly.mjs')).exercise(app,page,psql,remote,{expiry:manualExpiry,interruptSsh});
+  }
   if(externalClients)await (await import('./database-external-clients.mjs')).exercise(app,page,psql,remote,{transactions,cancel});
   if(readonlyWire)await (await import('./database-readonly-uri.mjs')).exercise(app,page,psql,remote);
   if(upgradeBlind)await (await import('./database-upgrade-blind.mjs')).exercise(app,page,psql,remote);
@@ -245,7 +257,7 @@ try{
     await rename(path.join(root,'key'),path.join(root,'removed.pem'));
   }
   await app.close();app=undefined;
-  if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'0');
+  if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'1');
   await launch();
   if(stoppedScripts)await (await import('./database-script-stop.mjs')).afterRestart(page,stoppedScripts);
   if(scriptAudit)await (await import('./database-script-history.mjs')).afterRestart(page,scriptAudit);

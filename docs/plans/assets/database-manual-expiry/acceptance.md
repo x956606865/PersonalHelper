@@ -1,5 +1,7 @@
 # 手动签发的 PostgreSQL 连接自然到期验收
 
+本记录对应提交 `50b29a1` 时的行为。后续版本到期时保留角色，用户在授权卡点击「清理角色」后才删除。现行行为见[手动清理验收](../database-manual-role-cleanup/acceptance.md)。
+
 2026-11-26，macOS arm64 打包版通过 SSH 访问 Docker PostgreSQL 的 `inventory`。在「临时只读连接」面板签发 15 分钟权限，仅允许读取 `ops.orders` 的 `order_no` 和 `status`，随后关闭面板。本地 MCP 关闭，全程使用真实时钟。
 
 ## 验证方法

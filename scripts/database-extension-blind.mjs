@@ -92,7 +92,7 @@ export async function exercise(app,page,psql,remote){
     const history=page.getByRole('dialog',{name:'查询记录'}),audit=history.locator('article').filter({hasText:'任务授权记录'});
     await audit.getByText('追加权限 · 已拒绝').waitFor();await audit.getByText('追加权限 · 已批准').waitFor();
     await audit.screenshot({path:path.join(assets,'audit.png')});await button(history,'关闭').click();
-    report.task=await status();await ipc({action:'revoke',id});assert.equal(psql(remote,`SELECT count(*) FROM pg_roles WHERE rolname='${role}'`),'0');
+    report.task=await status();await ipc({action:'revoke',id});await ipc({action:'cleanup',id});assert.equal(psql(remote,`SELECT count(*) FROM pg_roles WHERE rolname='${role}'`),'0');
     console.log('PASS: same task, evidence-based extension, rejection retains reads, approval enables log, joint access audit and cleanup.');
   }catch(e){report.error=e.message;throw e;}
   finally{

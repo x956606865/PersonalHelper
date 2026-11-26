@@ -4,8 +4,8 @@ import path from 'node:path';
 import {Client} from 'pg';
 
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
-export async function exercise(app,page,psql,remote,{expiry=false}={}){
-  const dir=path.resolve(expiry?'docs/plans/assets/database-manual-expiry':'docs/plans/assets/database-manual-readonly');
+export async function exercise(app,page,psql,remote,{expiry=false,interruptSsh}={}){
+  const dir=path.resolve(interruptSsh?'docs/plans/assets/database-manual-role-cleanup':expiry?'docs/plans/assets/database-manual-expiry':'docs/plans/assets/database-manual-readonly');
   const minutes=expiry?15:60;
   await mkdir(dir,{recursive:true});
   const purpose='核对 QA 订单状态';
@@ -60,19 +60,43 @@ export async function exercise(app,page,psql,remote,{expiry=false}={}){
       const {verifyExpiry}=await import('./database-manual-expiry.mjs');
       report.expiry=await verifyExpiry({uri,client,psql,remote,grant});
     }
+    if(interruptSsh){
+      const ended=new Promise(resolve=>client.once('end',resolve));
+      interruptSsh();
+      await ended;
+    }
     await button(page,'临时只读连接').click();
-    if(expiry)await card.getByText('已过期',{exact:true}).waitFor();
+    if(interruptSsh)await card.getByText('已撤销',{exact:true}).waitFor();
+    else if(expiry)await card.getByText('已过期',{exact:true}).waitFor();
     else{
       const ended=new Promise(resolve=>client.once('end',resolve));
       await button(card,'撤销授权').click();
       await ended;
     }
-    await card.getByText(/角色 · 已清理/).waitFor();
+    await card.getByText(/角色 · 待清理/).waitFor();
     if(expiry)await manager.screenshot({path:path.join(dir,'expired.png')});
     await assert.rejects(client.query('SELECT status FROM ops.orders'));
     const fresh=new Client({connectionString:uri,connectionTimeoutMillis:2000});
     try{await assert.rejects(fresh.connect(),/ECONNREFUSED/);}finally{await fresh.end();}
+    assert.equal(roles(),'1');
+    if(interruptSsh){
+      // Reconnect the original database through MCP. Starting it used to drop pending roles.
+      await button(manager,'关闭').click();
+      await button(page,'AI 访问').click();
+      const access=page.getByRole('dialog',{name:'AI 数据库访问'});
+      await button(access,'启用 MCP').click();
+      await button(access,'停止 MCP').waitFor();
+      await access.getByText(grant.connection+' · '+grant.database,{exact:true}).waitFor();
+      assert.equal(roles(),'1');
+      await button(access,'停止 MCP').click();await button(access,'关闭').click();
+      await button(page,'临时只读连接').click();
+      await card.getByText(/角色 · 待清理/).waitFor();
+      await manager.screenshot({path:path.join(dir,'pending.png')});
+    }
+    await button(card,'清理角色').click();
+    await card.getByText(/角色 · 已清理/).waitFor();
     assert.equal(roles(),'0');
+    if(interruptSsh)await manager.screenshot({path:path.join(dir,'cleaned.png')});
     await button(card,'查询记录').click();
     const log=page.getByRole('dialog',{name:'查询记录'});
     const row=log.locator('article').filter({hasText:/查询 #\d+ ·/});
@@ -94,7 +118,7 @@ export async function exercise(app,page,psql,remote,{expiry=false}={}){
     assert.equal(entries.filter(e=>e.sql.includes('phone')&&e.error).length,1);
     assert.equal(entries.filter(e=>e.sql.includes('SELECT *')&&e.error).length,1);
     assert.ok(!JSON.stringify(report).includes(privateValue));
-    Object.assign(report,{mcpEnabled:false,oldClientRejected:true,newClientRejected:true,roleRemoved:true});
+    Object.assign(report,{mcpEnabledAtIssue:false,roleRetainedAfterDisconnect:true,roleRemovedByUser:true,...(interruptSsh?{sshInterrupted:true,roleRetainedAfterMcpReconnect:true}:{}),oldClientRejected:true,newClientRejected:true,roleRemoved:true});
     await writeFile(path.join(dir,'verification.json'),JSON.stringify(report,null,2)+'\n');
     await button(log,'关闭').click();
     if(expiry)console.log('PASS: natural 15-minute expiry, locked query interrupted, idle psql disconnected, expired card and archive verified.');

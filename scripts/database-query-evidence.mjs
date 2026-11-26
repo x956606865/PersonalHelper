@@ -115,7 +115,7 @@ export async function exercise(app,page,psql,remote,{freshness=false}={}){
     const other=await ok('request_access',{purpose:'验收：另一任务读取同表',tables:[{schema:'ops',name:'dispatch_events'}]});
     await button(card(other.id),'批准任务权限').click();await button(card(other.id),'撤销授权').waitFor();
     assert.ok((await call('read_query_result',{id:other.id,queryRef:replayResult.queryRef})).isError);
-    await button(card(other.id),'撤销授权').click();await card(other.id).getByText(/已清理/).waitFor();
+    await button(card(other.id),'撤销授权').click();await card(other.id).getByText(/待清理/).waitFor();
     await button(card(grant),'查询记录').click();
     const log=page.getByRole('dialog',{name:'查询记录'});
     const originalCard=log.locator('.db-access-card').filter({hasText:new RegExp('查询 #'+replayResult.queryRef+' ·')});
@@ -127,7 +127,7 @@ export async function exercise(app,page,psql,remote,{freshness=false}={}){
     assert.deepEqual(await evidence.getByRole('row').last().locator('td').allTextContents(),oldRow);
     await log.screenshot({path:path.join(dest,'archived-event.png')});
     await button(log,'← 返回授权列表').click();
-    await button(card(grant),'撤销授权').click();await card(grant).getByText(/已清理/).waitFor();
+    await button(card(grant),'撤销授权').click();await card(grant).getByText(/待清理/).waitFor();
     assert.ok((await call('read_query_result',{id:grant,queryRef:replayResult.queryRef})).isError);
     report.scopeChecks={separateGrantDenied:true,revokedGrantDenied:true,readRowsReference:true};
   }catch(err){report.error=err.message;throw err;}

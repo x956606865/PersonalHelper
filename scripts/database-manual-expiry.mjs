@@ -50,14 +50,14 @@ export async function verifyExpiry({uri,client,psql,remote,grant}){
     // Observe server-side cleanup before sending any new SQL through either external client.
     await until(()=>psql(remote,'SELECT count(*) FROM pg_stat_activity WHERE pid IN ('+pid+','+idlePid+')')==='0','空闲和等锁后端退出');
     assert.equal(psql(remote,"SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted AND pid="+blocker),'1');
-    await until(()=>psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+grant.role+"'")==='0','角色自动清理');
+    assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+grant.role+"'"),'1');
     idle.stdin.end("SELECT status FROM ops.orders WHERE order_no=42;\n");
     await until(()=>exit!==undefined,'psql 检测到连接断开');
     assert.ok(exit>0);assert.match(errors,/closed|lost|connection|EOF/i);assert.ok(!output.includes('等待发货'));
     return {issuedAt:new Date(grant.decided).toISOString(),expiresAt:new Date(grant.expires).toISOString(),
       startedAt:new Date(start).toISOString(),interruptedAt:new Date(result.time).toISOString(),
       elapsedSinceIssueMs:result.time-grant.decided,queryMs:result.time-start,sql,psqlBackend:idlePid,
-      nodeBackend:pid,blocker,blockerStillHeld:true,bothBackendsGone:true,roleGoneBeforePanelOpened:true,
+      nodeBackend:pid,blocker,blockerStillHeld:true,bothBackendsGone:true,roleRetainedBeforePanelOpened:true,
       nodeError:result.message,psqlExit:exit,psqlError:errors.trim()};
   }finally{lock?.stdin.end('ROLLBACK;\n');idle.kill();}
 }

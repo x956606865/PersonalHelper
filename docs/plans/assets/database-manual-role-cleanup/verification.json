@@ -1,0 +1,70 @@
+{
+  "grant": {
+    "connection": "远端预发布库",
+    "database": "inventory",
+    "purpose": "核对 QA 订单状态",
+    "approved": [
+      {
+        "schema": "ops",
+        "name": "orders",
+        "columns": [
+          "order_no",
+          "status"
+        ],
+        "mode": "read"
+      }
+    ],
+    "minutes": 60,
+    "source": "manual"
+  },
+  "rows": [
+    {
+      "order_no": 42,
+      "status": "等待发货"
+    }
+  ],
+  "audit": [
+    {
+      "operation": "query",
+      "sql": "SELECT * FROM ops.orders",
+      "params": [],
+      "rows": 0,
+      "outcome": "failed",
+      "error": "permission denied for table orders"
+    },
+    {
+      "operation": "query",
+      "sql": "SELECT phone FROM ops.orders",
+      "params": [],
+      "rows": 0,
+      "outcome": "failed",
+      "error": "permission denied for table orders"
+    },
+    {
+      "operation": "query",
+      "sql": "SELECT order_no,status FROM ops.orders WHERE order_no=$1",
+      "params": [
+        "42"
+      ],
+      "rows": 1,
+      "outcome": "success"
+    },
+    {
+      "operation": "describe",
+      "sql": "SELECT order_no,status FROM ops.orders WHERE order_no=$1",
+      "params": [
+        "42"
+      ],
+      "rows": 0,
+      "outcome": "success"
+    }
+  ],
+  "mcpEnabledAtIssue": false,
+  "roleRetainedAfterDisconnect": true,
+  "roleRemovedByUser": true,
+  "sshInterrupted": true,
+  "roleRetainedAfterMcpReconnect": true,
+  "oldClientRejected": true,
+  "newClientRejected": true,
+  "roleRemoved": true
+}

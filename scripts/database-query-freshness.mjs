@@ -62,6 +62,6 @@ export async function followShippingOrder({turn,messages,events,report,grant,cou
   }
   await button(dialog,'← 返回授权列表').click();
   await button(card(grant),'撤销授权').click();
-  await card(grant).getByText(/已清理/).waitFor();
+  await card(grant).getByText(/待清理/).waitFor();
   assert.deepEqual(Object.entries(checks).filter(([,passed])=>!passed).map(([key])=>key),[]);
 }

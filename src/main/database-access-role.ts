@@ -73,7 +73,7 @@ export async function removeAccessRole(config:ClientConfig,grant:AccessGrant){
   await manage(config,async client=>{
     const {rows}=await client.query("SELECT oid,shobj_description(oid,'pg_authid') AS marker FROM pg_roles WHERE rolname=$1",[name]);
     if(!rows.length)return;
-    if(rows[0].marker!=='reiPanel MCP '+grant.id)throw new Error('角色标记不符，无法自动清理。');
+    if(rows[0].marker!=='reiPanel MCP '+grant.id)throw new Error('角色标记不符，无法清理。');
     // Each MCP reader logs in as the issuer, with a unique application name for this lease.
     await client.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database()
       AND usename=session_user AND application_name=$1`,[roleApplication(grant.id)]);

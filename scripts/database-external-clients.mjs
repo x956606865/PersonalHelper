@@ -134,7 +134,7 @@ export async function exercise(app,page,psql,remote,{transactions=false,cancel=f
     idle.release(true);idle=undefined;busy.release(true);busy=undefined;
     report.newPool=await denied(pool.query(slow),connectionError);
     report.newPsql=await denied(cli(slow+';'),connectionError);
-    await card.getByText(/已清理/).waitFor();await card.screenshot({path:path.join(dir,'revoked.png')});
+    await button(card,'清理角色').click();await card.getByText(/已清理/).waitFor();await card.screenshot({path:path.join(dir,'revoked.png')});
     assert.equal(snapshot(),before);report.unchangedAfterRevoke=true;
     const role='rei_mcp_'+id.replaceAll('-','');
     assert.equal(psql(remote,`SELECT count(*) FROM pg_roles WHERE rolname='${role}'`),'0');report.roleRemoved=true;
