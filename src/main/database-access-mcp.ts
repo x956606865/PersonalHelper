@@ -3,18 +3,19 @@ import {randomBytes} from 'node:crypto';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
-import {accessTable,requestedTable,type RequestedTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
+import {accessTable,updateScope,requestedTable,type RequestedTable,updateFields,type UpdateFields,type AccessTable,type AccessParam} from '../contracts/database-access';
 
 export interface AccessTools {
   account?:string;
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
-  catalog(table?:AccessTable,id?:string):unknown;
+  catalog(table?:AccessTable,id?:string,updates?:boolean):unknown;
   requestScript(id:string,cwd:string,script:string,args:string[]):Promise<unknown>;
   scriptStatus(id:string,run:string):unknown;
   scriptEvidence(id:string,run:string,query:number,offset:number):unknown;
   queryEvidence(id:string,queryRef:number,row?:number):unknown;
-  connection(id:string):Promise<unknown>;
+  requestUpdateConnection(purpose:string,tables:z.infer<typeof updateScope>[]):Promise<unknown>;
+  connection(id:string,reviewed?:boolean):Promise<unknown>;
   describe(id:string,table:AccessTable):Promise<unknown>;
   query(id:string,sql:string,params:AccessParam[],limit:number):Promise<unknown>;
   request(purpose:string,tables:RequestedTable[],id?:string):unknown;
@@ -33,7 +34,7 @@ export async function listenDatabaseMcp(tools:AccessTools){
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     res.on('close',()=>void server.close().catch(()=>{}));
     try{
-      server.registerTool('list_tables',{description:tools.account?'After approval pass the task id to list the saved account’s currently readable tables and columns.':'Discover tables and columns for a new access request. Once approved, pass the active task id to browse its granted scope.',inputSchema:{table:accessTable.optional(),id:z.uuid().optional()}},async({table,id})=>content(await tools.catalog(table,id)));
+      server.registerTool('list_tables',{description:tools.account?'After approval pass the task id to list the saved account’s currently readable tables and columns.':'Discover tables and columns for a new access request. Once approved, pass the active task id to browse its granted scope. For an external update connection, pass updateFields:true to see fields available to request.',inputSchema:{table:accessTable.optional(),id:z.uuid().optional(),updateFields:z.boolean().optional()}},async({table,id,updateFields})=>content(await tools.catalog(table,id,updateFields)));
       if(tools.account)server.registerTool('request_access',{description:'Request read-only access using the saved database account. Explain the task purpose and wait for human approval. Once active, use its id with list_tables, query_sql or get_readonly_connection.',
         inputSchema:z.object({purpose:z.string().trim().min(1).max(500)}).strict()},({purpose})=>content(tools.request(purpose,[])));
       else server.registerTool('request_access',{description:[
@@ -44,6 +45,13 @@ export async function listenDatabaseMcp(tools:AccessTools){
         'Give a concrete reason for each table. Use read for diagnosis (default); request propose_update only for a table the user asked to change. If the user asks to fix a record after reading it, reuse the active task id and request propose_update only for the affected table. After approval submit the exact single-row proposal for separate review. If announcing that step, say “现在可以提交修改建议，具体修改仍待你确认”. After rejection keep the original reads and wait for new user direction. Check access_status for the approved scope and keep the request ID private.',
       ].join(' '),
         inputSchema:{id:z.uuid().optional().describe('Existing active task ID for additional tables or stronger permissions. Omit only for a new task.'),purpose:z.string().trim().min(1).max(500),tables:z.array(requestedTable).min(1).max(32)}},({purpose,tables,id})=>content(tools.request(purpose,tables,id)));
+      if(!tools.account){
+        server.registerTool('request_update_connection',{description:'For an external PostgreSQL client that needs to update records with the saved login, request only the fields to be changed and explain the purpose. The workbench must first approve the scope. Use access_status, then get_reviewed_connection. Each single-row UPDATE by primary key waits for a separate human decision.',
+          inputSchema:{purpose:z.string().trim().min(1).max(500),tables:z.array(updateScope).min(1).max(32)}},
+          async({purpose,tables})=>content(await tools.requestUpdateConnection(purpose,tables)));
+        server.registerTool('get_reviewed_connection',{description:'Obtain the temporary loopback PostgreSQL URI after a field-scoped update connection is approved. Pass it privately to the external client. Keep credentials out of chat and logs. Only report a change after PostgreSQL confirms it.',
+          inputSchema:{id:z.uuid()}},async({id})=>content(await tools.connection(id,true)));
+      }
       server.registerTool('access_status',{description:tools.account?'Check whether the account request is pending, active or ended. When active, use list_tables with the task id to see current readable columns.':'Check the task, its currently approved tables and extension decisions. After requesting additional permissions inspect extensions, even if the task itself is active. In user-facing text call propose_update “提交修改建议的资格”. The terms “写权限” and “write access” incorrectly imply direct SQL execution; avoid both, including in progress updates and request reasons. This scope decision performs no row update.',inputSchema:{id:z.uuid()}},({id})=>content(tools.status(id)));
       server.registerTool('request_script_run',{description:'Use an existing local repository Node.js script with the active task’s database access. Provide the absolute local working directory, script path relative to it and literal arguments. The workbench shows the exact invocation for separate approval and injects DATABASE_URL into the approved process. Then use script_run_status. After denial stop and wait for new user direction.',
         inputSchema:{id:z.uuid(),cwd:z.string().min(1).max(4096),script:z.string().min(1).max(4096),args:z.array(z.string().max(4096)).max(64).default([])}},

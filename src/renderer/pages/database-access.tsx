@@ -56,9 +56,9 @@ function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,
   </>;
 }
 type IssueCatalog=Extract<AccessReply,{kind:'readonlyCatalog'}>;
-function SavedAccountWrites({tables,busy,valid,issue,cancel}:{tables:IssueCatalog['accountUpdateTables'];busy:boolean;valid:boolean;
+function SavedAccountWrites({tables,busy,valid,issue,cancel,request=false}:{request?:boolean;tables:IssueCatalog['accountUpdateTables'];busy:boolean;valid:boolean;
   issue:(tables:Extract<AccessAction,{action:'issueReviewedAccount'}>['tables'],minutes:15|60)=>void;cancel:()=>void}){
-  const [selected,setSelected]=useState<Record<string,string[]>>({}),[minutes,setMinutes]=useState<15|60>(15);
+  const [selected,setSelected]=useState<Record<string,string[]>>(()=>request?Object.fromEntries(tables.map(t=>[t.oid,t.columnNames])):{}),[minutes,setMinutes]=useState<15|60>(15);
   const enabled=tables.filter(t=>t.reviewable);
   const scope=enabled.map(t=>({schema:t.schema,name:t.name,oid:t.oid,columns:t.columnNames.filter(c=>selected[t.oid]?.includes(c))})).filter(t=>t.columns.length);
   return <>
@@ -73,14 +73,14 @@ function SavedAccountWrites({tables,busy,valid,issue,cancel}:{tables:IssueCatalo
     <div className="db-access-actions">
       <select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
-      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={cancel}>取消</button>
-      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>签发审批更新连接</button>
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={cancel}>{request?'拒绝':'取消'}</button>
+      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>{request?'批准所选字段':'签发审批更新连接'}</button>
     </div>
   </>;
 }
 function AccountGrantScope({grant}:{grant:AccessGrant}){
   const writes=grant.approved.filter(t=>t.updateColumns?.length);
-  return <div>{writes.length?'已有账号':'只读账号'} <code>{grant.account}</code> · 使用数据库已有读取权限
+  return <div>{writes.length || grant.requestedUpdates?'已有账号':'只读账号'} <code>{grant.account}</code> · 使用数据库已有读取权限
     {writes.map(t=><div key={tableKey(t)}>逐次审批更新 · <code>{t.schema}.{t.name}（{t.updateColumns!.join('、')}）</code></div>)}</div>;
 }
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
@@ -148,7 +148,10 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
     {grant.account&&<AccountGrantScope grant={grant}/>}
     {grant.status==='pending'&&grant.account&&<AccountScopePreview target={{grant:grant.id}}/>}
-    {grant.status==='pending'&&grant.account?<div className="db-access-actions">
+    {grant.status==='pending'&&grant.requestedUpdates?<SavedAccountWrites request busy={busy} valid
+      tables={grant.requestedUpdates.map(t=>({...t,columnNames:t.columns,reviewable:true}))}
+      cancel={()=>act({action:'deny',id:grant.id})} issue={(tables,minutes)=>act({action:'approveUpdateScope',id:grant.id,tables,minutes})}/>
+      :grant.status==='pending'&&grant.account?<div className="db-access-actions">
       <select aria-label="授权时长" className="input" value={minutes} onChange={e=>setMinutes(Number(e.target.value) as 15|60)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'deny',id:grant.id})}>拒绝</button>

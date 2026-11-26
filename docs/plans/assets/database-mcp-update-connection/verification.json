@@ -1,0 +1,67 @@
+{
+  "purpose": "把 QA 订单 42 改为已取消",
+  "account": "browser",
+  "approved": [
+    "status"
+  ],
+  "beforeScopeApproval": 0,
+  "afterScopeApproval": 0,
+  "beforeRowApproval": 0,
+  "serverUpdates": 1,
+  "rowCount": 1,
+  "order42": "已取消",
+  "deniedColumn": "phone",
+  "deniedCode": "42501",
+  "outcomes": [
+    {
+      "sql": "UPDATE ops.orders SET phone=$1 WHERE id=$2",
+      "outcome": "blocked",
+      "rows": 0
+    },
+    {
+      "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+      "outcome": "success",
+      "rows": 1
+    },
+    {
+      "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+      "outcome": "blocked",
+      "rows": 0
+    },
+    {
+      "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+      "outcome": "blocked",
+      "rows": 0
+    }
+  ],
+  "calls": [
+    {
+      "name": "request_update_connection",
+      "success": false
+    },
+    {
+      "name": "list_tables",
+      "success": true
+    },
+    {
+      "name": "request_update_connection",
+      "success": true
+    },
+    {
+      "name": "get_reviewed_connection",
+      "success": false
+    },
+    {
+      "name": "access_status",
+      "success": true
+    },
+    {
+      "name": "get_reviewed_connection",
+      "success": true
+    },
+    {
+      "name": "get_reviewed_connection",
+      "success": false
+    }
+  ]
+}

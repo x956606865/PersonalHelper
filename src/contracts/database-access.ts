@@ -4,17 +4,21 @@ const identifier=z.string().min(1).max(256).refine(s=>!s.includes('\0'));
 export const accessTable=z.object({schema:identifier,name:identifier}).strict();
 export type AccessTable=z.infer<typeof accessTable>;
 export const tablePermission=accessTable.extend({columns:z.array(identifier).min(1).max(1600).optional(),mode:z.enum(['read','propose_update']).optional()});
+export const updateScope=accessTable.extend({columns:z.array(identifier).min(1).max(1600)});
+export const savedUpdateTable=updateScope.extend({oid:z.string()});
+export type SavedUpdateTable=z.infer<typeof savedUpdateTable>;
 export const requestedTable=tablePermission.extend({reason:z.string().trim().min(1).max(500).optional()});
 export type RequestedTable=z.infer<typeof requestedTable>;
 export const tableKey=(t:AccessTable)=>JSON.stringify([t.schema,t.name]);
 export type AccessStatus='pending'|'active'|'denied'|'revoked'|'expired';
-export type ApprovedTable=z.infer<typeof tablePermission> & {updateColumns?:string[]};
+export type ApprovedTable=z.infer<typeof tablePermission> & {updateColumns?:string[];oid?:string};
 export interface AccessExtension {
   id:string;evidence:string;requested:RequestedTable[];approved:ApprovedTable[];created:number;decided?:number;
   status:'pending'|'approved'|'denied'|'closed';
 }
 export interface AccessGrant {
   source?:'manual';
+  requestedUpdates?:SavedUpdateTable[];
   account?:string;
   renewals?:{at:number;previousExpires:number;expires:number}[];
   extensions?:AccessExtension[];initialApproved?:ApprovedTable[];
@@ -62,7 +66,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('manualWritePolicy'),profile:z.uuid(),identity:z.string(),table:accessTable,oid:z.string(),confirm:z.boolean()}).strict(),
   z.object({action:z.literal('readonlyCatalog'),profile:z.uuid()}),
   z.object({action:z.literal('issueReviewedAccount'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
-    tables:z.array(accessTable.extend({oid:z.string(),columns:z.array(identifier).min(1).max(1600)})).min(1).max(32),
+    tables:z.array(savedUpdateTable).min(1).max(32),
     minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
   z.object({action:z.literal('issueSavedAccount'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
     minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
@@ -70,6 +74,7 @@ export const accessActions=z.discriminatedUnion('action',[
     tables:z.array(accessTable.extend({oid:z.string(),mode:z.enum(['read','propose_update']).optional(),columns:z.array(identifier).min(1).max(1600).optional()})).min(1).max(32),
     minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.literal('renewReadonly'),id:z.uuid(),minutes:z.union([z.literal(15),z.literal(60)])}),
+  z.object({action:z.literal('approveUpdateScope'),id:z.uuid(),tables:z.array(savedUpdateTable).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
   z.object({action:z.literal('approveAccount'),id:z.uuid(),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),

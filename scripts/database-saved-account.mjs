@@ -37,7 +37,8 @@ export async function exercise(app,page,psql,local,port,password){
       if(r.isError)throw new Error(r.content[0].text);
       return JSON.parse(r.content[0].text);
     }
-    assert.ok(!(await mcp.listTools()).tools.some(t=>t.name==='propose_update'));
+    const tools=(await mcp.listTools()).tools.map(t=>t.name);
+    for(const name of ['propose_update','request_update_connection','get_reviewed_connection'])assert.ok(!tools.includes(name));
     const {id}=await tool('request_access',{purpose:'核对值班订单的发货状态'});
     await assert.rejects(tool('get_readonly_connection',{id}),/有效/);
     await assert.rejects(tool('list_tables',{}),/获批/);

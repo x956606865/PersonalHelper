@@ -4,7 +4,7 @@ import type {WireParameters} from './database-access-parameters';
 import type {WireStream} from './database-access-stream';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {tableKey,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type SavedUpdateTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
@@ -22,8 +22,14 @@ interface Lease {reviewedWire?:ReturnType<typeof listenReadonlyPostgres>;session
 interface WireRead {stream?:WireStream;disconnected?:boolean;pid?:number;cancelled:boolean;cancelSource?:'workbench';signalSent?:Promise<unknown>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
-  owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
+  owner:number;session:string;target?:AccessTarget;accountTables?:Awaited<ReturnType<typeof accountUpdateCatalog>>;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
   scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+}
+function approvedUpdates(tables:SavedUpdateTable[]):ApprovedTable[]{
+  return tables.map(({schema,name,oid,columns})=>({schema,name,oid,mode:'propose_update',updateColumns:columns}));
+}
+function updateOid(ep:Endpoint,lease:Lease,table:AccessTable){
+  return lease.grant.approved.find(t=>tableKey(t)===tableKey(table))?.oid??ep.tables.get(tableKey(table))?.oid;
 }
 function addsReadAccess(current:ApprovedTable,next:ApprovedTable){
   const existing=current.columns;
@@ -148,6 +154,27 @@ export class DatabaseAccess {
     })();
     return lease.ending;
   }
+  private pendingGrant(ep:Endpoint,purpose:string,requested:RequestedTable[],account?:string,requestedUpdates?:SavedUpdateTable[]){
+    const target=ep.target!;
+    const grant:AccessGrant={id:randomUUID(),account,purpose,requested,requestedUpdates,approved:[],connection:target.connection,
+      profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
+    this.store.save(grant);
+    const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
+    ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
+  }
+  private async validateUpdateScope(target:AccessTarget,tables:(AccessTable & {oid?:string;columns:string[]})[]){
+    if(target.account || !target.config.user)throw new Error('此连接仅允许账号只读访问。');
+    const catalog=await accountUpdateCatalog(target.client);
+    const seen=new Set<string>();
+    return tables.map(t=>{
+      const key=tableKey(t),relation=catalog.find(r=>tableKey(r)===key);
+      if(!relation || (t.oid!==undefined && relation.oid!==t.oid) || seen.has(key) ||
+        !this.store.allows(policyIdentity(target),relationIdentity(t,relation.oid)) || t.columns.some(c=>!relation.columnNames.includes(c)))
+        throw new Error('申请的表或字段不可更新，请核对账号权限和表写入策略。');
+      seen.add(key);
+      return {schema:t.schema,name:t.name,oid:relation.oid,columns:[...new Set(t.columns)]};
+    });
+  }
   private async start(owner:number,profile:string){
     if(this.current || this.stopping)throw new Error('请先停止当前 MCP 连接。');
     // Recover interrupted grants before creating any new ones.
@@ -159,11 +186,20 @@ export class DatabaseAccess {
       ep.target=target;check();
       const tables=target.account?{rows:[]}:await readAccessCatalog(target);
       check();
+      if(!target.account)ep.accountTables=await accountUpdateCatalog(target.client);
+      check();
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
       ep.listener=await listenDatabaseMcp({
         account:target.account,
-        catalog:async(table,id)=>{check();
+        catalog:async(table,id,updates)=>{check();
+          if(updates){
+            if(target.account || id)throw new Error('仅在申请更新连接前查询可申请字段。');
+            const rows=(await accountUpdateCatalog(target.client)).filter(t=>this.store.allows(policyIdentity(target),relationIdentity(t,t.oid)));
+            check();
+            return {connection:target.connection,database:target.database,tables:rows.filter(t=>!table || tableKey(table)===tableKey(t))
+              .map(({schema,name,columnNames})=>({schema,name,columns:columnNames}))};
+          }
           const lease=id?lookup(id):undefined;
           if(target.account && !lease)throw new Error('请先通过 request_access 说明用途，获批后查看账号可读范围。');
           if(lease)this.requireActive(ep,lease);
@@ -185,6 +221,7 @@ export class DatabaseAccess {
           }
           if(id){
             const {grant}=lookup(id);
+            if(grant.requestedUpdates)throw new Error('已有账号的更新连接不能追加角色权限。');
             if(grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
             if(grant.extensions?.some(e=>e.status==='pending'))throw new Error('已有待审批的追加申请，请查看 access_status。');
             const tables=[...new Map(requested.map(t=>[tableKey(t),t])).values()];
@@ -199,11 +236,13 @@ export class DatabaseAccess {
             (grant.extensions??=[]).push(extension);this.store.save(grant);this.changed(ep.owner,extension.id);
             return {id:grant.id,extension,approved:grant.approved};
           }
-          const grant:AccessGrant={id:randomUUID(),account:target.account,purpose,requested:[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],approved:[],
-            connection:target.connection,profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
-          this.store.save(grant);
-          const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
-          ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
+          return this.pendingGrant(ep,purpose,[...new Map(requested.map(t=>[tableKey(t),{...t,mode:t.mode??'read'}])).values()],target.account);
+        },
+        requestUpdateConnection:async(purpose,tables)=>{
+          check();
+          const scope=await this.validateUpdateScope(target,tables);
+          check();
+          return this.pendingGrant(ep,purpose,[],target.config.user,scope);
         },
         requestScript:async(id,cwd,script,args)=>{
           const lease=lookup(id);
@@ -233,9 +272,14 @@ export class DatabaseAccess {
           this.requireActive(ep,lookup(id));
           return this.store.queryEvidence(id,queryRef,row);
         },
-        connection:id=>this.connectionUri(ep,lookup(id)),
+        connection:(id,reviewed)=>{
+          const lease=lookup(id);
+          if(reviewed && !lease.grant.requestedUpdates)throw new Error('请先通过 request_update_connection 申请字段范围。');
+          return this.connectionUri(ep,lease,reviewed);
+        },
         status:id=>{
           const {grant}=lookup(id);
+          if(grant.requestedUpdates && grant.status==='active')return {...grant,scopeSummary:'可用 get_reviewed_connection 领取临时连接。每次单行更新仍须单独确认。'};
           if(grant.account && grant.status==='active')return {...grant,scopeSummary:'按账号已有读取权限访问，请用任务 id 调用 list_tables 查看当前可读表及字段。'};
           if(grant.status==='active' && grant.approved.some(t=>t.mode==='propose_update')){
             return {...grant,scopeSummary:'仅获得提议资格。向用户说明：现在可以提交修改建议供你确认。此次授权本身没有改动数据，每条修改仍须单独确认。'};
@@ -299,17 +343,8 @@ export class DatabaseAccess {
       const approved:ApprovedTable[]=[];
       let account=target.account;
       if(op.action==='issueReviewedAccount'){
-        if(target.account || !target.config.user)throw new Error('此连接仅允许账号只读访问。');
         account=target.config.user;
-        const catalog=await accountUpdateCatalog(target.client);
-        for(const t of catalog)ep.tables.set(tableKey(t),t);
-        for(const t of op.tables){
-          const relation=ep.tables.get(tableKey(t));
-          if(!relation || relation.oid!==t.oid || !this.store.allows(policyIdentity(target),relationIdentity(t,t.oid))
-            || t.columns.some(c=>!relation.columnNames.includes(c)) || approved.some(a=>tableKey(a)===tableKey(t)))
-            throw new Error('可更新的表、字段或策略已变化，请重新选择。');
-          approved.push({schema:t.schema,name:t.name,mode:'propose_update',updateColumns:[...new Set(t.columns)]});
-        }
+        approved.push(...approvedUpdates(await this.validateUpdateScope(target,op.tables)));
       }else if(op.action==='issueReadonly'){
         const catalog=await readAccessCatalog(target);
         for(const t of catalog.rows)ep.tables.set(tableKey(t),t);
@@ -393,14 +428,14 @@ export class DatabaseAccess {
     this.store.policy(target,relation,confirm);
     if(!confirm)for(const ep of this.endpoints()){
       if(ep.target && this.policyTarget(ep)===target)
-        for(const u of ep.updates.values())if(u.status==='pending' && this.relation(ep,u.table)===relation)this.closeUpdate(u,'表已禁止写入');
+        for(const u of ep.updates.values())if(u.status==='pending' && relationIdentity(u.table,updateOid(ep,ep.leases.get(u.grantId)!,u.table))===relation)this.closeUpdate(u,'表已禁止写入');
     }
     this.changed();
   }
   private allowUpdate(ep:Endpoint,lease:Lease,table:AccessTable,changes:UpdateFields){
     const permission=lease.grant.approved.find(t=>tableKey(t)===tableKey(table));
     if(!this.live(ep) || lease.grant.status!=='active' || Date.now()>=(lease.grant.expires??0) || !permission)throw new Error('此表没有有效授权。');
-    if(!this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入。');
+    if(!this.store.allows(this.policyTarget(ep),relationIdentity(table,updateOid(ep,lease,table))))throw new Error('此表禁止写入。');
     if(permission.mode!=='propose_update')throw new Error('本任务对此表仅有读取权限。');
     if(lease.grant.account && (!permission.updateColumns || changes.some(c=>!permission.updateColumns!.includes(c.column))))
       throw Object.assign(new Error('此字段未获更新授权。'),{code:'42501'});
@@ -430,7 +465,7 @@ export class DatabaseAccess {
       const row=await this.updateClient(ep,lease,async c=>{
         await c.query('BEGIN READ ONLY');
         if(!lease.grant.account)await c.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
-        return inspectUpdate(c,table,ep.tables.get(tableKey(table))!.oid,key,changes,false,!lease.grant.account);
+        return inspectUpdate(c,table,updateOid(ep,lease,table)!,key,changes,false,!lease.grant.account);
       });
       this.allowUpdate(ep,lease,table,changes);
       wire?.signal.throwIfAborted();
@@ -458,7 +493,7 @@ export class DatabaseAccess {
             await c.query('GRANT UPDATE ('+cols+') ON '+name+' TO '+role);
             await c.query('SET LOCAL ROLE '+role);
           }
-          const row=await inspectUpdate(c,u.table,ep.tables.get(tableKey(u.table))!.oid,u.key,u.changes,true,!lease.grant.account);
+          const row=await inspectUpdate(c,u.table,updateOid(ep,lease,u.table)!,u.key,u.changes,true,!lease.grant.account);
           this.allowUpdate(ep,lease,u.table,u.changes);
           if(row.version!==u.version || JSON.stringify(row.before)!==JSON.stringify(u.before)){
             await c.query('ROLLBACK');this.allowUpdate(ep,lease,u.table,u.changes);
@@ -497,8 +532,8 @@ export class DatabaseAccess {
     return this.execute(ep,lease,sql,values,limit,[table],undefined,undefined,readable);
   }
   private requireActive(ep:Endpoint,lease:Lease){
-    if(!this.live(ep)||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
-      throw new Error('需要有效的任务授权。');
+    if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))void this.end(ep,lease,'expired');
+    if(!this.live(ep)||lease.grant.status!=='active')throw new Error('需要有效的任务授权。');
   }
   private readClient(ep:Endpoint,lease:Lease){
     const client=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
@@ -663,7 +698,7 @@ export class DatabaseAccess {
   private async connectionUri(ep:Endpoint,lease:Lease,reviewed=false){
     const grant=lease.grant;
     this.requireActive(ep,lease);
-    if(reviewed && (ep.target?.account || !grant.approved.some(t=>(!grant.account || !!t.updateColumns?.length) && t.mode==='propose_update' && this.store.allows(this.policyTarget(ep),this.relation(ep,t)))))
+    if(reviewed && (ep.target?.account || !grant.approved.some(t=>(!grant.account || !!t.updateColumns?.length) && t.mode==='propose_update' && this.store.allows(this.policyTarget(ep),relationIdentity(t,updateOid(ep,lease,t))))))
       throw new Error('此授权未启用逐条更新审批。');
     const key=reviewed?'reviewedWire':'wire';
     lease[key]??=this.openReadonlyWire(ep,lease,undefined,reviewed).catch(err=>{lease[key]=undefined;throw err;});
@@ -808,19 +843,19 @@ export class DatabaseAccess {
     if(op.action==='result')return {kind:'accessResult',result:this.store.result(op.id,op.offset)};
     if(op.action==='previewAccountScope'){
       const preview=async(target:AccessTarget):Promise<AccessReply>=>{
-        if(!target.account)throw new Error('此连接未启用已有只读账号。');
         const relations=await readAccountRelations(target);
         return {kind:'accountScope',relations:relations.map(({schema,name,kind,columnNames})=>({schema,name,kind,columnNames}))};
       };
       if('grant' in op.target){
         const ep=this.current,grant=ep?.leases.get(op.target.grant)?.grant;
-        if(!ep?.target || ep.owner!==owner || grant?.status!=='pending' || grant.account!==ep.target.account)
+        if(!ep?.target || ep.owner!==owner || grant?.status!=='pending' || (!grant.account || grant.account!==(grant.requestedUpdates?ep.target.config.user:ep.target.account)))
           throw new Error('此账号申请已结束或不在当前窗口。');
         return preview(ep.target);
       }
       const target=await this.open(owner,op.target.profile,randomUUID());
       try{
         if(target.identity!==op.target.identity)throw new Error('连接配置已变更，请重新打开签发表单。');
+        if(!target.account)throw new Error('此连接未启用已有只读账号。');
         return await preview(target);
       }finally{target.close();}
     }
@@ -852,8 +887,9 @@ export class DatabaseAccess {
     const ep=manual??this.current;
     let updateNotice:{message:string;failed:boolean}|undefined;
     if(op.action==='writePolicy'){
-      if(!ep?.target || op.target!==this.policyTarget(ep) || !ep.tables.has(tableKey(op.table)))throw new Error('当前数据库或目标表已改变。');
-      this.setWritePolicy(op.target,op.table,ep.tables.get(tableKey(op.table))!.oid,op.confirm);
+      const table=ep?.tables.get(tableKey(op.table))??ep?.accountTables?.find(t=>tableKey(t)===tableKey(op.table));
+      if(!ep?.target || op.target!==this.policyTarget(ep) || !table)throw new Error('当前数据库或目标表已改变。');
+      this.setWritePolicy(op.target,op.table,table.oid,op.confirm);
     }
     if(op.action==='stopScript'){
       const entry=ep?.scripts.get(op.id);
@@ -912,11 +948,20 @@ export class DatabaseAccess {
         await this.clean(target,grant);
       }finally{target.close();}
     }
-    if(op.action==='approveAccount' || op.action==='approve' || op.action==='deny' || op.action==='revoke'){
+    if(op.action==='approveUpdateScope' || op.action==='approveAccount' || op.action==='approve' || op.action==='deny' || op.action==='revoke'){
       const lease=ep?.leases.get(op.id);
       if(!lease || lease.grant.status!==(op.action==='revoke'?'active':'pending'))throw new Error('此申请已失效或已处理。');
       if(ep?.owner!==owner)throw new Error('请在启用连接的窗口中操作。');
-      if(op.action==='approveAccount'){
+      if(op.action==='approveUpdateScope'){
+        const grant=lease.grant;
+        if(!ep.target || !grant.requestedUpdates || ep.target.config.user!==grant.account ||
+          op.tables.some(t=>!grant.requestedUpdates!.some(r=>tableKey(r)===tableKey(t) && r.oid===t.oid && t.columns.every(c=>r.columns.includes(c)))))
+          throw new Error('只能批准本次申请中的字段。');
+        const tables=await this.validateUpdateScope(ep.target,op.tables);
+        if(!this.live(ep) || grant.status!=='pending')throw new Error('申请已结束。');
+        grant.approved=approvedUpdates(tables);
+        this.activateAccount(ep,lease,op.minutes);
+      }else if(op.action==='approveAccount'){
         this.approveAccount(ep,lease,op.minutes);
       }else if(op.action==='approve'){
         if(lease.grant.account)throw new Error('此申请需要批准使用只读账号。');
@@ -934,8 +979,10 @@ export class DatabaseAccess {
       const pending=grant.status==='pending'?grant.requested:grant.extensions?.find(e=>e.status==='pending')?.requested;
       for(const table of pending??[])if(!table.columns)pickers.add(tableKey(table));
     }
+    const policyTables=new Map(ep?.tables);
+    for(const t of ep?.accountTables??[])if(!policyTables.has(tableKey(t)))policyTables.set(tableKey(t),t);
     return {kind:'accessState',updateNotice,endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
-      target,policies:ep?.target?[...ep.tables.values()].map(({schema,name,columnNames})=>({table:{schema,name},columns:pickers.has(tableKey({schema,name}))?columnNames:undefined,confirm:policies.has(this.relation(ep,{schema,name}))})):[],
+      target,policies:ep?.target?[...policyTables.values()].map(({schema,name,oid,columnNames})=>({table:{schema,name},columns:pickers.has(tableKey({schema,name}))?columnNames:undefined,confirm:policies.has(relationIdentity({schema,name},oid))})):[],
       scripts:ep?[...ep.scripts.values()].map(({run,review})=>({...run,review})):[],
       updates:this.endpoints().flatMap(e=>[...e.updates.values()].filter(u=>['pending','executing'].includes(u.status))),grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }
