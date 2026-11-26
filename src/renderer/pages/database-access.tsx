@@ -72,7 +72,7 @@ function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:
       <button className="btn btn-primary btn-sm" disabled={disabled} onClick={()=>act({action:'approveUpdate',id:u.id,revision:u.revision})}>批准此次更新</button></div>
   </article>;
 }
-const scriptLabels:Record<ScriptRun['status'],string>={pending:'待确认',running:'运行中',finished:'已完成',failed:'失败',denied:'已拒绝',cancelled:'授权已结束'};
+const scriptLabels:Record<ScriptRun['status'],string>={pending:'待确认',running:'运行中',stopping:'正在停止',stopped:'用户已停止',finished:'已完成',failed:'失败',denied:'已拒绝',cancelled:'授权已结束'};
 function scriptCommand(run:ScriptRunAudit){
   return ['node','--',run.script,...run.args].map(arg=>/^[a-zA-Z0-9_./-]+$/.test(arg)?arg:quoteShellArgument(arg)).join(' ');
 }
@@ -86,6 +86,9 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRun;grant:AccessGrant;busy:b
     {run.status==='pending'&&<div className="db-access-actions">
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'denyScript',id:run.id})}>拒绝运行</button>
       <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>act({action:'approveScript',id:run.id})}>运行脚本</button>
+    </div>}
+    {run.status==='running'&&<div className="db-access-actions">
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'stopScript',id:run.id})}>停止脚本</button>
     </div>}
     {(run.stdout||run.stderr||typeof run.exitCode==='number')&&<details><summary>查看输出{typeof run.exitCode==='number'?' · 退出码 '+run.exitCode:''}</summary>
       {run.stdout&&<section><small>标准输出</small><pre>{run.stdout}</pre></section>}
@@ -163,9 +166,9 @@ export function DatabaseAccessDialog({initial,target,close}:{initial:string;targ
           const decision=run.decision==='approved'?'已批准':run.decision==='denied'?'已拒绝':scriptLabels[run.status];
           return <details key={run.id} className="db-access-card db-run-history" data-run-id={run.id}>
             <summary><span><code>{scriptCommand(run)}</code><small>{date(run.created)}</small></span>
-              <span className="db-run-outcome">{decision} · 执行 {run.started?1:0} 次</span></summary>
+              <span className="db-run-outcome">{run.status==='stopped'?scriptLabels.stopped:decision} · 执行 {run.started?1:0} 次</span></summary>
             <div className="db-run-context"><small>本机工作目录 <code>{run.cwd}</code></small>
-              {run.decision==='approved'&&<small>{scriptLabels[run.status]}{typeof run.exitCode==='number'?' · 退出码 '+run.exitCode:''}</small>}
+              {run.decision==='approved'&&<small>{run.status==='stopped'?'已批准 · 用户已停止':scriptLabels[run.status]}{typeof run.exitCode==='number'?' · 退出码 '+run.exitCode:''}</small>}
             </div>
             {queries.map(renderEntry)}
             {descriptions.length>0&&<details className="db-run-descriptions"><summary>驱动语句描述（{descriptions.length}）</summary>{descriptions.map(renderEntry)}</details>}

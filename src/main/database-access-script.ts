@@ -1,6 +1,7 @@
-import {execFile} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {realpath,stat} from 'node:fs/promises';
 import path from 'node:path';
+import {signalProcessGroup} from './service-shell';
 import type {ScriptRun} from '../contracts/database-access';
 
 export async function scriptLocation(directory:string,script:string,args:string[]){
@@ -21,17 +22,38 @@ export async function runDatabaseScript(run:ScriptRun,uri:string,signal:AbortSig
   signal.throwIfAborted();
   const password=new URL(uri).password;
   const redact=(text:string)=>text.replaceAll(uri,'[只读连接串]').replaceAll(password,'[已隐藏]');
-  return new Promise<Pick<ScriptRun,'exitCode'|'stdout'|'stderr'>>((resolve,reject)=>{
-    const child=execFile(process.execPath,['--',path.resolve(run.cwd,run.script),...run.args],{
-      cwd:run.cwd,env:{PATH:process.env.PATH,ELECTRON_RUN_AS_NODE:'1',DATABASE_URL:uri},
-      signal,encoding:'utf8',maxBuffer:1024*1024,
-    },(error,stdout,stderr)=>{
-      if(error && typeof error.code!=='number'){
-        reject(new Error(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'?'脚本输出超过 1 MiB。':'脚本中断或无法启动。'));return;
-      }
-      resolve({exitCode:typeof error?.code==='number'?error.code:0,stdout:redact(stdout),stderr:redact(stderr)});
-    });
-    child.once('spawn',onStarted);
-    child.stdin?.end();
+  const grouped=process.platform!=='win32';
+  const child=spawn(process.execPath,['--',path.resolve(run.cwd,run.script),...run.args],{
+    cwd:run.cwd,env:{PATH:process.env.PATH,ELECTRON_RUN_AS_NODE:'1',DATABASE_URL:uri},
+    detached:grouped,stdio:['ignore','pipe','pipe'],
   });
+  child.once('spawn',onStarted);
+  const kill=()=>{
+    if(!child.pid)return;
+    if(grouped)signalProcessGroup(child.pid,'SIGKILL');
+    else child.kill('SIGKILL');
+  };
+  signal.addEventListener('abort',kill,{once:true});
+  let overflow=false;
+  function capture(stream:typeof child.stdout){
+    const chunks:Buffer[]=[];
+    let size=0;
+    stream.on('data',(chunk:Buffer)=>{
+      if(overflow)return;
+      size+=chunk.length;
+      if(size>1024*1024){overflow=true;kill();return;}
+      chunks.push(chunk);
+    });
+    return ()=>redact(Buffer.concat(chunks).toString('utf8'));
+  }
+  const stdout=capture(child.stdout),stderr=capture(child.stderr);
+  try{
+    const exitCode=await new Promise<number|null>((resolve,reject)=>{
+      child.once('error',reject);
+      child.once('close',resolve);
+    });
+    if(overflow)throw new Error('脚本输出超过 1 MiB。');
+    if(exitCode===null&&!signal.aborted)throw new Error('脚本中断或无法启动。');
+    return {exitCode,stdout:stdout(),stderr:stderr()};
+  }finally{signal.removeEventListener('abort',kill);}
 }

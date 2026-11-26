@@ -30,7 +30,7 @@ export interface UpdateProposal {
 export interface ScriptRunAudit {
   created:number;decision?:'approved'|'denied';started?:number;
   id:string;grantId:string;cwd:string;script:string;args:string[];
-  status:'pending'|'denied'|'running'|'finished'|'failed'|'cancelled';
+  status:'pending'|'denied'|'running'|'stopping'|'stopped'|'finished'|'failed'|'cancelled';
   exitCode?:number|null;
 }
 export interface ScriptRun extends ScriptRunAudit {
@@ -41,7 +41,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.enum(['state','stop','copyConfig'])}),
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
   z.object({action:z.enum(['approveUpdate','denyUpdate']),id:z.uuid(),revision:z.number().int().positive()}),
-  z.object({action:z.enum(['approveScript','denyScript']),id:z.uuid()}),
+  z.object({action:z.enum(['approveScript','denyScript','stopScript']),id:z.uuid()}),
   z.object({action:z.literal('start'),profile:z.uuid()}),
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),

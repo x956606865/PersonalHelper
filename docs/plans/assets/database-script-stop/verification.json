@@ -1,0 +1,30 @@
+{
+  "launches": [
+    {
+      "order": "42",
+      "pid": 31755
+    },
+    {
+      "order": "43",
+      "pid": 31816
+    }
+  ],
+  "agentStatus": "用户已停止此次脚本运行。",
+  "stoppedPidExited": true,
+  "peerAliveAfterStop": true,
+  "peerDatabasePidWhileWaiting": 129,
+  "separatelyStoppedWaitingBackend": 151,
+  "grantAfterStop": "active",
+  "queryParams": [
+    "42",
+    "43"
+  ],
+  "followup44Executed": false,
+  "archivedRow": [
+    "42",
+    "held",
+    "仓库复核发现冷链温度记录缺失",
+    "QA-75722faf"
+  ],
+  "peerExitCode": 0
+}

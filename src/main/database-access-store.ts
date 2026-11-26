@@ -12,8 +12,9 @@ export class AccessStore {
       db.exec(`CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, record TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS script_runs(id TEXT PRIMARY KEY,grant_id TEXT NOT NULL,record TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS script_runs_by_grant ON script_runs(grant_id);
-        UPDATE script_runs SET record=json_set(record,'$.status','cancelled')
-          WHERE json_extract(record,'$.status') IN ('pending','running');
+        UPDATE script_runs SET record=json_set(record,'$.status',
+          CASE json_extract(record,'$.status') WHEN 'stopping' THEN 'stopped' ELSE 'cancelled' END)
+          WHERE json_extract(record,'$.status') IN ('pending','running','stopping');
         CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
         CREATE INDEX IF NOT EXISTS reads_by_grant ON reads(grant_id,id)`);

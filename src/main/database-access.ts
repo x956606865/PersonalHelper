@@ -16,9 +16,10 @@ export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
 interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
+interface ScriptExecution {run:ScriptRun;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
-  scripts:Map<string,{run:ScriptRun;controller:AbortController}>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+  scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
 }
 function proposalStatus(u:UpdateProposal){
   const summaries:Record<UpdateProposal['status'],string>={
@@ -148,7 +149,7 @@ export class DatabaseAccess {
           this.requireActive(ep,lease);
           const run:ScriptRun={id:randomUUID(),grantId:id,...location,args,status:'pending',created:Date.now()};
           this.store.saveScript(run);
-          ep.scripts.set(run.id,{run,controller:new AbortController()});
+          ep.scripts.set(run.id,{run,controller:new AbortController(),backends:new Set()});
           this.changed(ep.owner,run.id);
           return {run:run.id,status:run.status};
         },
@@ -156,7 +157,7 @@ export class DatabaseAccess {
           lookup(id);
           const entry=ep.scripts.get(runId);
           if(entry?.run.grantId!==id)throw new Error('本任务没有此脚本申请。');
-          return entry.run;
+          return entry.run.status==='stopped'?{...entry.run,summary:'用户已停止此次脚本运行。'}:entry.run;
         },
         connection:id=>this.connectionUri(ep,lookup(id)),
         status:id=>{
@@ -301,17 +302,18 @@ export class DatabaseAccess {
     if(ep!==this.current||lease.grant.status!=='active'||Date.now()>=(lease.grant.expires??0))
       throw new Error('需要有效的任务授权。');
   }
-  private openReadonlyWire(ep:Endpoint,lease:Lease,scriptRunId?:string){
-    const active=()=>ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
+  private openReadonlyWire(ep:Endpoint,lease:Lease,script?:ScriptExecution){
+    const active=()=>!script?.controller.signal.aborted && ep===this.current && lease.grant.status==='active' && Date.now()<(lease.grant.expires??0);
     return listenReadonlyPostgres(lease.grant.database,active,async(sql,params,fieldsOnly)=>{
       let fields:FieldDef[]=[];
-      const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,scriptRunId,onFields:value=>{fields=value;}});
+      const result=await this.execute(ep,lease,sql,params,100,[],'query',{fieldsOnly,script,onFields:value=>{fields=value;}});
       return {fields,rows:result.rows};
     });
   }
-  private async executeScript(ep:Endpoint,lease:Lease,run:ScriptRun,signal:AbortSignal){
+  private async executeScript(ep:Endpoint,lease:Lease,entry:ScriptExecution){
+    const {run,controller:{signal}}=entry;
     try{
-      const wire=await this.openReadonlyWire(ep,lease,run.id);
+      const wire=await this.openReadonlyWire(ep,lease,entry);
       try{
         this.requireActive(ep,lease);
         const result=await runDatabaseScript(run,wire.uri,signal,()=>{
@@ -331,16 +333,17 @@ export class DatabaseAccess {
     this.requireActive(ep,lease);
     return {uri:server.uri,expires:grant.expires,maxRows:100};
   }
-  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{scriptRunId?:string;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
+  private async execute(ep:Endpoint,lease:Lease,sql:string,values:AccessParam[],limit:number,tables:AccessTable[],operation?:'describe'|'query',wire?:{script?:ScriptExecution;fieldsOnly:boolean;onFields:(fields:FieldDef[])=>void}){
     let statement=sql;
     const started=Date.now();
     const authorize=()=>{
       if(lease.grant.status==='active' && Date.now()>=(lease.grant.expires??0))void this.end(ep,lease,'expired');
+      if(wire?.script?.controller.signal.aborted)throw new Error('脚本运行已中断。');
       if(ep!==this.current || lease.grant.status!=='active' || tables.some(table=>!lease.grant.approved.some(t=>tableKey(t)===tableKey(table))))
         throw new Error('没有此表的有效只读授权。');
     };
     let client:Client|undefined;
-    let submitted=false,actualRole:string|undefined;
+    let submitted=false,actualRole:string|undefined,backend:number|undefined;
     try{
       authorize();
       if(operation==='query'){
@@ -353,7 +356,9 @@ export class DatabaseAccess {
       await client.connect();authorize();
       await client.query('BEGIN READ ONLY');
       await client.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
-      actualRole=(await client.query('SELECT current_user AS role')).rows[0].role;
+      const identity=(await client.query<{role:string;pid:number}>('SELECT current_user AS role, pg_backend_pid() AS pid')).rows[0]!;
+      actualRole=identity.role;backend=identity.pid;wire?.script?.backends.add(backend);
+      authorize();
       if(actualRole!==lease.grant.role)throw new Error('数据库角色与授权不符。');
       for(const table of tables){
         const qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
@@ -361,19 +366,22 @@ export class DatabaseAccess {
         const identity=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified]);
         if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
       }
-      submitted=true;
+      authorize();submitted=true;
       const data=await readSqlPreview(client,statement,limit,{cancelled:false},values,wire?.onFields);
       if(data.kind!=='sql')throw new Error('查询已取消。');
       if(wire && data.more)throw new Error('查询结果超出临时连接的 100 行或大小限制，请缩小范围。');
       await client.query('COMMIT');authorize();
       const result:AccessResult={columns:data.columns,rows:data.rows,more:data.more};
-      this.store.add(lease.grant.id,{scriptRunId:wire?.scriptRunId,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
+      this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:statement!==sql?statement:undefined,role:actualRole,outcome:'success',started,elapsed:Date.now()-started,sql,params:values,rows:data.rows.length},result);
       this.changed();return result;
     }catch(e){
       const error=client && (lease.grant.status==='revoked' || lease.grant.status==='expired')
         ? '授权已结束，查询已中断。' : e instanceof Error?e.message:String(e);
-      this.store.add(lease.grant.id,{scriptRunId:wire?.scriptRunId,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
-    }finally{if(client){lease.clients.delete(client);void client.end().catch(()=>{});}}
+      this.store.add(lease.grant.id,{scriptRunId:wire?.script?.run.id,operation:wire?.fieldsOnly?'describe':operation,executedSql:submitted && statement!==sql?statement:undefined,role:actualRole,outcome:submitted?'failed':'blocked',started,elapsed:Date.now()-started,sql,params:values,rows:0,error});this.changed();throw new Error(error);
+    }finally{
+      if(backend!==undefined)wire?.script?.backends.delete(backend);
+      if(client){lease.clients.delete(client);void client.end().catch(()=>{});}
+    }
   }
   async request(owner:number,op:AccessAction):Promise<AccessReply>{
     if(op.action==='history')return {kind:'accessHistory',entries:this.store.history(op.id),scripts:this.store.scripts(op.id)};
@@ -388,6 +396,21 @@ export class DatabaseAccess {
       if(!op.confirm)for(const u of ep.updates.values())if(u.status==='pending' && tableKey(u.table)===tableKey(op.table))this.closeUpdate(u,'表已禁止写入');
       this.changed();
     }
+    if(op.action==='stopScript'){
+      const entry=ep?.scripts.get(op.id);
+      if(!ep?.target||ep.owner!==owner||!entry||entry.run.status!=='running')throw new Error('此窗口没有对应的运行中脚本。');
+      entry.run.status='stopping';this.store.saveScript(entry.run);
+      entry.controller.abort();this.changed();
+      const pids=[...entry.backends];
+      try{
+        if(pids.length)await ep.target.client.query(`SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity
+          WHERE pid=ANY($1::int[]) AND datname=current_database() AND usename=session_user AND application_name=$2`,
+          [pids,roleApplication(entry.run.grantId)]);
+      }finally{
+        await entry.completion;
+        entry.run.status='stopped';this.store.saveScript(entry.run);this.changed();
+      }
+    }
     if(op.action==='approveScript'||op.action==='denyScript'){
       const entry=ep?.scripts.get(op.id);
       if(!ep || ep.owner!==owner || !entry || entry.run.status!=='pending')throw new Error('此脚本申请已处理或已失效。');
@@ -397,7 +420,7 @@ export class DatabaseAccess {
       entry.run.decision=approved?'approved':'denied';
       entry.run.status=approved?'running':'denied';
       this.store.saveScript(entry.run);
-      if(approved)void this.executeScript(ep,lease,entry.run,entry.controller.signal);
+      if(approved)entry.completion=this.executeScript(ep,lease,entry);
       this.changed();
     }
     if(op.action==='approveUpdate' || op.action==='denyUpdate'){
