@@ -15,6 +15,7 @@ export class AccessStore {
         UPDATE script_runs SET record=json_set(record,'$.status',
           CASE json_extract(record,'$.status') WHEN 'stopping' THEN 'stopped' ELSE 'cancelled' END)
           WHERE json_extract(record,'$.status') IN ('pending','running','stopping');
+        CREATE TABLE IF NOT EXISTS mcp_config(id INTEGER PRIMARY KEY CHECK(id=1),port INTEGER NOT NULL,token TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
         CREATE TABLE IF NOT EXISTS read_batches(read_id INTEGER, first_row INTEGER, end_row INTEGER, rows TEXT NOT NULL, PRIMARY KEY(read_id,first_row));
@@ -29,6 +30,8 @@ export class AccessStore {
     }
     return this.connection;
   }
+  mcpConfig(){return this.db.prepare<[],{port:number;token:string}>('SELECT port,token FROM mcp_config WHERE id=1').get();}
+  saveMcpConfig(port:number,token:string){this.db.prepare('INSERT INTO mcp_config VALUES (1,?,?)').run(port,token);}
   allows(target:string,relation:string){
     return !!this.db.prepare('SELECT 1 FROM write_policies WHERE target=? AND relation=?').get(target,relation);
   }

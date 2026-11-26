@@ -226,7 +226,8 @@ try{
     }
   }
   if(readCompatibility)await (await import('./database-read-compatibility.mjs')).exercise(app,page,psql,remote);
-  if(multiMcp)await (await import('./database-multi-mcp.mjs')).exercise(app,page,psql,local,remote,localName,remoteName);
+  const sharedMcp=multiMcp?await import('./database-multi-mcp.mjs'):undefined;
+  const savedMcp=await sharedMcp?.exercise(app,page,psql,local,remote,localName,remoteName);
   if(mcpUpdateConnection)await (await import('./database-mcp-update-connection.mjs')).exercise(app,page,psql,remote,password);
   if(savedQaUpdate)await (await import('./database-saved-qa-update.mjs')).exercise(app,page,psql,remote,password);
   if(reviewedUpdate)await (await import('./database-external-reviewed-update.mjs')).exercise(app,page,psql,local,remote);
@@ -298,6 +299,7 @@ try{
   await app.close();app=undefined;
   if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'1');
   await launch();
+  if(sharedMcp)await sharedMcp.afterRestart(page,savedMcp,localName,remoteName);
   if(savedAccount){
     const {profiles}=await page.evaluate(()=>window.reiPanel.database.request({kind:'list'}));
     assert.equal(profiles.find(p=>p.name===localName).aiReadonlyAccount,true);

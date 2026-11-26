@@ -1,31 +1,36 @@
 {
   "database": "inventory",
+  "spacing": {
+    "rowHeight": 40,
+    "rowGap": 6,
+    "leftInset": 17,
+    "rightInset": 17,
+    "sectionGap": 18
+  },
   "qaReads": [
     {
-      "session": "e8aeb0d4-0a34-40ed-99c5-7740e4e4c27a",
+      "session": "94695586-a5d0-4fad-bd4b-eb96bb75fc4b",
       "marker": "QA"
     }
   ],
   "prodReads": [
     {
-      "session": "6de835df-0282-4e0b-8190-a42271c61445",
+      "session": "11cd3092-9adf-47e0-8ff9-5da14bc4f19d",
       "marker": "PROD"
     },
     {
-      "session": "6de835df-0282-4e0b-8190-a42271c61445",
+      "session": "11cd3092-9adf-47e0-8ff9-5da14bc4f19d",
       "marker": "PROD"
     }
   ],
-  "serverTitles": [
-    "QA · inventory",
-    "生产（测试库） · inventory"
-  ],
-  "distinctConfigKeys": true,
-  "distinctEndpoints": true,
-  "distinctTokens": true,
-  "crossEndpointGrantRejected": true,
-  "qaMcpStopped": true,
-  "qaOriginalClientDisconnected": true,
+  "mcpConnections": 1,
+  "configEntries": 1,
+  "ambiguousTargetRejected": true,
+  "discoveryOpenedDatabases": 0,
+  "mismatchedTargetRejected": true,
+  "unsharedQaRejected": true,
   "oldQaUriRejected": true,
-  "productionGrant": "active"
+  "productionGrant": "active",
+  "sameConfigAfterRestart": true,
+  "previousTaskAndUriRejected": true
 }

@@ -54,7 +54,10 @@ export class DatabaseHost {
       if(!s?.client || !s.config)throw new Error('数据库已断连。');
       const destination=profile.host+':'+profile.port+(profile.ssh?' · SSH '+sshLabel(profile.ssh):'');
       return {connection:profile.name,profileId:profile.id,account:profile.aiReadonlyAccount?profile.user:undefined,identity:createHash('sha256').update(endpoint(profile)).digest('hex'),destination,database:profile.database,client:s.client,config:s.config,close:()=>this.close(session)};
-    },accessChanged);
+    },accessChanged,async id=>{
+      const profile=await this.load(id);if(!profile)throw new Error('数据库连接已删除。');
+      return {connectionId:id,name:profile.name,database:profile.database,access:profile.aiReadonlyAccount?'account':'scoped'};
+    });
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
@@ -171,7 +174,7 @@ export class DatabaseHost {
         const secret=req.password===undefined ? retained : req.password ? (await safeStorage.encryptStringAsync(req.password)).toString('base64') : undefined;
         await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});
         if(old && (old.aiReadonlyAccount!==p.aiReadonlyAccount || endpoint(old)!==endpoint(p)))
-          await this.access.profileChanged(p.id,old.aiReadonlyAccount!==p.aiReadonlyAccount || !!old.aiReadonlyAccount);
+          await this.access.profileChanged(p.id);
         return this.list();
       }
       const password=req.password ?? (retained?(await safeStorage.decryptStringAsync(Buffer.from(retained,'base64'))).result:'');

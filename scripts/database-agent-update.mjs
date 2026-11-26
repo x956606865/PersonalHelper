@@ -76,6 +76,7 @@ export async function exercise(app,page,psql,local,remote){
 export async function afterRestart(page){
   await page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name:'远端预发布库',exact:true}).click();
   await button(page,'AI 访问').click();await button(page,'启用 MCP').click();await button(page,'复制客户端配置').waitFor();
+  await page.getByText('表写入策略',{exact:true}).click();await page.getByLabel('写入策略').waitFor();
   const state=await ipc(page,{action:'state'});
   assert.equal(state.policies.find(p=>p.table.name==='orders').confirm,true);
   assert.equal(state.policies.find(p=>p.table.name==='billing').confirm,false);
@@ -85,6 +86,7 @@ export async function afterRestart(page){
   await button(page,'停止 MCP').click();await button(page,'启用 MCP').waitFor();await button(page,'关闭').click();
   await page.getByRole('navigation',{name:'数据库连接'}).getByRole('button',{name:'本机开发库',exact:true}).click();
   await button(page,'AI 访问').click();await button(page,'启用 MCP').click();await button(page,'复制客户端配置').waitFor();
+  await page.getByText('表写入策略',{exact:true}).click();await page.getByLabel('写入策略').waitFor();
   const local=await ipc(page,{action:'state'});assert.equal(local.policies.find(p=>p.table.name==='orders').confirm,false);
   await button(page,'停止 MCP').click();await button(page,'启用 MCP').waitFor();await button(page,'关闭').click();
   console.log('PASS: single-row approval, rejection, rollback, refreshed original, single-use decision, scoped policy and persisted audit');

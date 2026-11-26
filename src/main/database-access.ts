@@ -7,7 +7,7 @@ import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
 import {tableKey,type McpConnectionState,type AccessAction,type AccessAudit,type AccessSessionIdentity,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type SavedUpdateTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
-import {listenDatabaseMcp} from './database-access-mcp';
+import {listenDatabaseMcp,type AccessTools,type McpDirectory} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {accessCatalog,psqlCatalogQuery} from './database-access-catalog';
@@ -23,7 +23,7 @@ interface WireRead {stream?:WireStream;disconnected?:boolean;pid?:number;cancell
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
   owner:number;session:string;profile:string;stopping?:Promise<void>;target?:AccessTarget;accountTables?:Awaited<ReturnType<typeof accountUpdateCatalog>>;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
-  scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+  scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;tools?:AccessTools;ready?:Promise<AccessTools>;
 }
 function approvedUpdates(tables:SavedUpdateTable[]):ApprovedTable[]{
   return tables.map(({schema,name,oid,columns})=>({schema,name,oid,mode:'propose_update',updateColumns:columns}));
@@ -71,7 +71,12 @@ async function readScope(ep:Endpoint,lease:Lease):Promise<ReadScope>{
   const rows=await readAccountRelations(ep.target!);
   return {tables:new Map(rows.map(t=>[tableKey(t),t])),approved:rows.map(t=>({schema:t.schema,name:t.name,columns:t.whole?undefined:t.columnNames}))};
 }
+type SharedDatabase=ReturnType<McpDirectory['list']>[number];
+interface Gateway {
+  owner:number;shared:Map<string,SharedDatabase>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+}
 export class DatabaseAccess {
+  private gateway?:Gateway;
   private manual=new Map<string,Endpoint>();
   private mcp=new Map<string,Endpoint>();
   private live(ep:Endpoint){return !ep.stopping && (this.mcp.get(ep.profile)===ep || this.manual.get(ep.session)===ep);}
@@ -79,7 +84,7 @@ export class DatabaseAccess {
   private endpoints(){return [...this.mcp.values(),...this.manual.values()];}
   private grantEndpoint(id:string){return this.manual.get(id)??[...this.mcp.values()].find(ep=>ep.leases.has(id));}
   private store:AccessStore;
-  constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void){
+  constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void,private metadata:(id:string)=>Promise<SharedDatabase>){
     this.store=new AccessStore(file);
   }
   pendingApprovals(){
@@ -101,15 +106,17 @@ export class DatabaseAccess {
     if(lease)await this.end(ep,lease,'revoked');
     else{this.manual.delete(ep.session);ep.target?.close();}
   }
-  async profileChanged(id:string,stopMcp:boolean){
+  async profileChanged(id:string){
     const ep=this.mcp.get(id);
-    await Promise.all([stopMcp && ep?this.stop(ep):undefined,
+    if(this.gateway?.shared.delete(id))this.changed();
+    await Promise.all([ep?this.stop(ep):undefined,
       ...[...this.manual.values()].filter(ep=>ep.profile===id && ep.leases.get(ep.session)?.grant.account).map(ep=>this.closeManual(ep))]);
   }
   async release(owner:number){
+    if(this.gateway?.owner===owner)await this.stopGateway();
     await Promise.all(this.endpoints().filter(ep=>ep.owner===owner).map(ep=>this.closeEndpoint(ep)));
   }
-  async shutdown(){await Promise.all(this.endpoints().map(ep=>this.closeEndpoint(ep)));}
+  async shutdown(){await this.stopGateway();await Promise.all(this.endpoints().map(ep=>this.closeEndpoint(ep)));}
   disconnected(session:string){
     const ep=this.endpoints().find(e=>e.session===session);
     if(ep)void this.closeEndpoint(ep);
@@ -117,7 +124,6 @@ export class DatabaseAccess {
   private closeEndpoint(ep:Endpoint){return this.manual.has(ep.session)?this.closeManual(ep):this.stop(ep);}
   private stop(ep:Endpoint){
     if(ep.stopping)return ep.stopping;
-    ep.listener?.close();
     const endings=[...ep.leases.values()].map(lease=>['active','pending'].includes(lease.grant.status)
       ? this.end(ep,lease,'revoked') : lease.ending);
     ep.stopping=Promise.all(endings).then(()=>{}).finally(()=>{
@@ -178,11 +184,63 @@ export class DatabaseAccess {
       return {schema:t.schema,name:t.name,oid:relation.oid,columns:[...new Set(t.columns)]};
     });
   }
-  private async start(owner:number,profile:string){
-    if(this.mcp.has(profile))throw new Error('此数据库连接的 MCP 已启用或正在切换。');
-    // Recover interrupted grants before creating any new ones.
-    this.store.list();
-    const ep:Endpoint={owner,profile,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};this.mcp.set(profile,ep);
+  private async stopGateway(){
+    const gateway=this.gateway;
+    if(!gateway)return;
+    this.gateway=undefined;
+    gateway.listener?.close();
+    await Promise.all([...this.mcp.values()].map(ep=>this.stop(ep)));
+    this.changed();
+  }
+  private async start(owner:number,profiles:string[]){
+    if(this.gateway)throw new Error('本地 MCP 已启用。');
+    const gateway:Gateway={owner,shared:new Map()};this.gateway=gateway;
+    const check=()=>{if(this.gateway!==gateway)throw new Error('本地 MCP 已停止。');};
+    const task=(id:string)=>{
+      check();
+      const ep=this.grantEndpoint(id);
+      if(!ep?.tools || !this.live(ep) || !gateway.shared.has(ep.profile))throw new Error('未知的访问申请。');
+      return ep;
+    };
+    try{
+      for(const id of new Set(profiles))gateway.shared.set(id,await this.metadata(id));
+      check();
+      const saved=this.store.mcpConfig();
+      gateway.listener=await listenDatabaseMcp({
+        list:()=>{check();return [...gateway.shared.values()];},
+        task:id=>task(id).tools!,
+        resolve:async(connectionId,id)=>{
+          check();
+          if(id){
+            const ep=task(id);
+            if(connectionId && ep.profile!==connectionId)throw new Error('任务属于另一个数据库连接。');
+            return ep.tools!;
+          }
+          if(!connectionId && gateway.shared.size===1)connectionId=gateway.shared.keys().next().value;
+          if(!connectionId)throw new Error('请通过 list_connections 选择目标数据库并传入 connectionId。');
+          return this.databaseTools(gateway,connectionId);
+        },
+      },saved);
+      check();
+      if(!saved)this.store.saveMcpConfig(gateway.listener.port,gateway.listener.token);
+      this.changed();
+    }catch(e){
+      gateway.listener?.close();if(this.gateway===gateway)this.gateway=undefined;
+      throw e;
+    }
+  }
+  private databaseTools(gateway:Gateway,profile:string){
+    if(this.gateway!==gateway || !gateway.shared.has(profile))throw new Error('此数据库未开放 MCP 访问。');
+    const current=this.mcp.get(profile);
+    if(current?.stopping)throw new Error('数据库正在断开，请稍后重试。');
+    if(current?.ready)return current.ready;
+    const ep:Endpoint={owner:gateway.owner,profile,session:randomUUID(),tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};
+    this.mcp.set(profile,ep);
+    ep.ready=this.loadTools(ep);
+    return ep.ready;
+  }
+  private async loadTools(ep:Endpoint):Promise<AccessTools>{
+    const {owner,profile}=ep;
     const check=()=>{if(!this.live(ep))throw new Error('MCP 已停止。');};
     try{
       const target=await this.open(owner,profile,ep.session);
@@ -193,8 +251,8 @@ export class DatabaseAccess {
       check();
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
-      ep.listener=await listenDatabaseMcp({
-        title:target.connection+' · '+target.database,account:target.account,
+      ep.tools={
+        account:target.account,
         catalog:async(table,id,updates)=>{check();
           if(updates){
             if(target.account || id)throw new Error('仅在申请更新连接前查询可申请字段。');
@@ -299,9 +357,9 @@ export class DatabaseAccess {
         },
         query:(id,sql,params,limit)=>this.execute(ep,lookup(id),sql,params,limit,[],'query'),
         read:(id,table,limit,filter)=>this.read(ep,lookup(id),table,limit,filter),
-      });
-      check();this.changed();
-    }catch(e){if(this.live(ep))await this.stop(ep);else{ep.listener?.close();ep.target?.close();}throw e;}
+      };
+      check();this.changed();return ep.tools;
+    }catch(e){if(this.live(ep))await this.stop(ep);else ep.target?.close();throw e;}
   }
   private scheduleExpiry(ep:Endpoint,lease:Lease){
     clearTimeout(lease.timer);
@@ -883,16 +941,30 @@ export class DatabaseAccess {
       }finally{target.close();}
     }
     if(op.action==='issueReadonly' || op.action==='issueSavedAccount' || op.action==='issueReviewedAccount')await this.issueReadonly(owner,op);
-    if(op.action==='start')await this.start(owner,op.profile);
+    if(op.action==='start')await this.start(owner,op.profiles);
+    if(op.action==='stop'||op.action==='copyConfig'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
+      const gateway=this.gateway;
+      if(!gateway?.listener || gateway.owner!==owner)throw new Error('请在启用本地 MCP 的窗口中操作。');
+      if(op.action==='stop')await this.stopGateway();
+      if(op.action==='copyConfig'){
+        const {url,token}=gateway.listener;
+        clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2));
+      }
+      if(op.action==='shareDatabase')gateway.shared.set(op.profile,await this.metadata(op.profile));
+      if(op.action==='unshareDatabase'){
+        gateway.shared.delete(op.profile);
+        const removed=this.mcp.get(op.profile);if(removed)await this.stop(removed);
+      }
+      if(op.action==='loadPolicies')await this.databaseTools(gateway,op.profile);
+      this.changed();
+    }
     const id='id' in op && typeof op.id==='string'?op.id:undefined;
     const manual=id?this.manual.get(id):undefined;
     let ep=id?this.grantEndpoint(id):undefined;
-    if(op.action==='stop'||op.action==='copyConfig')ep=this.mcp.get(op.profile);
     if(op.action==='writePolicy')ep=[...this.mcp.values()].find(e=>e.target && this.policyTarget(e)===op.target);
     if(op.action==='approveScript'||op.action==='denyScript'||op.action==='stopScript')
       ep=[...this.mcp.values()].find(e=>e.scripts.has(op.id));
     if(ep && ep.owner!==owner)throw new Error('请在启用此连接的窗口中操作。');
-    if(op.action==='stop' && ep)await this.stop(ep);
     let updateNotice:{message:string;failed:boolean}|undefined;
     if(op.action==='writePolicy'){
       const table=ep?.tables.get(tableKey(op.table))??ep?.accountTables?.find(t=>tableKey(t)===tableKey(op.table));
@@ -941,11 +1013,6 @@ export class DatabaseAccess {
       const {uri}=await this.connectionUri(ep,lease,op.action==='copyReviewedUri');
       clipboard.writeText(uri);
     }
-    if(op.action==='copyConfig'){
-      if(!ep?.listener)throw new Error('MCP 未启用。');
-      const name='rei-db-'+Buffer.from(op.profile.replaceAll('-',''),'hex').toString('base64url');
-      clipboard.writeText(JSON.stringify({mcpServers:{[name]:{type:'http',url:ep.listener.url,headers:{Authorization:'Bearer '+ep.listener.token}}}},null,2));
-    }
     if(op.action==='cleanup'){
       const grant=this.store.list().find(g=>g.id===op.id);
       if(!grant || grant.roleState!=='cleanupPending' || !['expired','revoked','denied'].includes(grant.status))
@@ -989,13 +1056,14 @@ export class DatabaseAccess {
     }
     const policyTables=new Map(ep.tables);
     for(const t of ep.accountTables??[])if(!policyTables.has(tableKey(t)))policyTables.set(tableKey(t),t);
-    return {profile:ep.profile,endpoint:ep.listener!.url,connection:ep.target!.connection,database:ep.target!.database,destination:ep.target!.destination,target,
+    return {profile:ep.profile,connection:ep.target!.connection,database:ep.target!.database,destination:ep.target!.destination,target,
       policies:[...policyTables.values()].map(({schema,name,oid,columnNames})=>({table:{schema,name},columns:pickers.has(tableKey({schema,name}))?columnNames:undefined,confirm:policies.has(relationIdentity({schema,name},oid))}))};
   }
   private state(owner:number,updateNotice?:{message:string;failed:boolean}):AccessReply{
-    const active=[...this.mcp.values()].filter(ep=>ep.owner===owner && ep.listener && !ep.stopping);
+    const active=[...this.mcp.values()].filter(ep=>ep.owner===owner && ep.tools && !ep.stopping);
     const endpoints=active.map(ep=>this.endpointState(ep)),single=endpoints.length===1?endpoints[0]:undefined;
-    return {kind:'accessState',updateNotice,endpoints,endpoint:single?.endpoint,connection:single?.connection,database:single?.database,target:single?.target,policies:single?.policies??[],
+    const gateway=this.gateway?.owner===owner?this.gateway:undefined;
+    return {kind:'accessState',shared:[...gateway?.shared.keys()??[]],updateNotice,endpoints,endpoint:gateway?.listener?.url,connection:single?.connection,database:single?.database,target:single?.target,policies:single?.policies??[],
       scripts:active.flatMap(ep=>[...ep.scripts.values()].map(({run,review})=>({...run,review}))),
       updates:this.endpoints().flatMap(e=>[...e.updates.values()].filter(u=>['pending','executing'].includes(u.status))),grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }
