@@ -159,6 +159,13 @@ export class DatabaseAccess {
           if(entry?.run.grantId!==id)throw new Error('本任务没有此脚本申请。');
           return entry.run.status==='stopped'?{...entry.run,summary:'用户已停止此次脚本运行。'}:entry.run;
         },
+        scriptEvidence:(id,runId,query,offset)=>{
+          this.requireActive(ep,lookup(id));
+          const run=ep.scripts.get(runId)?.run;
+          if(run?.grantId!==id)throw new Error('本任务没有此脚本申请。');
+          if(!['stopped','finished','failed'].includes(run.status))throw new Error('只能查看已结束运行的脚本结果。');
+          return {status:run.status,...this.store.scriptEvidence(id,runId,query,offset)};
+        },
         connection:id=>this.connectionUri(ep,lookup(id)),
         status:id=>{
           const {grant}=lookup(id);

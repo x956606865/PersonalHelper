@@ -38,7 +38,7 @@ export async function exercise(app,page,psql,remote){
   const client=new Client({name:'external-db-acceptance',version:'1'});
   try{
     await client.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
-    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['access_status','describe_table','get_readonly_connection','list_tables','propose_update','query_sql','read_rows','request_access','request_script_run','script_run_status','update_status']);
+    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['access_status','describe_table','get_readonly_connection','list_tables','propose_update','query_sql','read_rows','read_script_results','request_access','request_script_run','script_run_status','update_status']);
     const call=(name,args={})=>client.callTool({name,arguments:args});
     const data=async(name,args)=>{const r=await call(name,args);assert.ok(!r.isError,r.content[0]?.text);return JSON.parse(r.content[0].text);};
     const catalog=await data('list_tables');

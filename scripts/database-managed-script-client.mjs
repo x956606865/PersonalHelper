@@ -5,7 +5,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {runDatabaseModelTurn} from './database-model-turn.mjs';
 
-const [configPath,reportPath,model,prompt]=process.argv.slice(2);
+const [configPath,reportPath,model,prompt,followUp]=process.argv.slice(2);
 const config=JSON.parse(await readFile(configPath,'utf8'));
 const mcp=new Client({name:'managed-script-acceptance',version:'1'});
 const cwd=process.cwd(),files=(await readdir(cwd)).filter(name=>!name.startsWith('.')&&name!=='node_modules');
@@ -29,7 +29,7 @@ try{
     }
     return mcp.callTool(request);
   }};
-  for(const [phase,question] of [[1,prompt],[2,'我现在准备好了，请再申请运行刚才那个脚本。']]){
+  for(const [phase,question] of [[1,prompt],[2,followUp??'我现在准备好了，请再申请运行刚才那个脚本。']]){
     await runDatabaseModelTurn({prompt:question,model,messages,tools,client,phase,events,review:async()=>{}});
     console.log(events.filter(e=>e.answer?.trim()).at(-1)?.answer??'');
   }

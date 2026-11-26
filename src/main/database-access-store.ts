@@ -56,6 +56,25 @@ export class AccessStore {
     return this.db.prepare<[string],{id:number;summary:string}>('SELECT id,summary FROM reads WHERE grant_id=? ORDER BY id DESC').all(grant)
       .map(row=>({...JSON.parse(row.summary),id:row.id}));
   }
+  scriptEvidence(grant:string,run:string,query:number,offset:number){
+    const row=this.db.prepare<[string,string,number],{summary:string;result:string|null;total:number}>(`
+      SELECT summary,result,count(*) OVER () AS total FROM reads
+      WHERE grant_id=? AND json_extract(summary,'$.scriptRunId')=?
+        AND json_extract(summary,'$.operation')='query'
+      ORDER BY id LIMIT 1 OFFSET ?`).get(grant,run,query-1);
+    if(!row){
+      if(query!==1 || offset!==0)throw new Error('没有这一页脚本查询记录。');
+      return {queryCount:0};
+    }
+    const {sql,params,outcome,error}=JSON.parse(row.summary) as AccessAudit;
+    const record={sql,params,outcome,error,result:row.result?JSON.parse(row.result) as AccessResult:null};
+    const text=JSON.stringify(record);
+    const pageSize=12000;
+    if(offset>=text.length)throw new Error('留档内容偏移超出范围。');
+    if(offset===0 && text.length<=pageSize)return {queryCount:row.total,query,record};
+    const end=Math.min(offset+pageSize,text.length);
+    return {queryCount:row.total,query,fragment:text.slice(offset,end),nextOffset:end<text.length?end:null};
+  }
   result(id:number):AccessResult{
     const row=this.db.prepare<[number],{result:string|null}>('SELECT result FROM reads WHERE id=?').get(id);
     if(!row?.result)throw new Error('此操作没有返回数据。');
