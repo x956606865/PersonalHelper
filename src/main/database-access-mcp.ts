@@ -8,7 +8,7 @@ import {accessTable,requestedTable,type RequestedTable,updateFields,type UpdateF
 export interface AccessTools {
   propose(id:string,table:AccessTable,key:UpdateFields,changes:UpdateFields):Promise<unknown>;
   updateStatus(id:string,proposal:string):unknown;
-  catalog():unknown;
+  catalog(table?:AccessTable):unknown;
   requestScript(id:string,cwd:string,script:string,args:string[]):Promise<unknown>;
   scriptStatus(id:string,run:string):unknown;
   scriptEvidence(id:string,run:string,query:number,offset:number):unknown;
@@ -31,8 +31,9 @@ export async function listenDatabaseMcp(tools:AccessTools){
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     res.on('close',()=>void server.close().catch(()=>{}));
     try{
-      server.registerTool('list_tables',{description:'Discover the connection, database and table names. Use this catalog to identify the business record and its directly related transactions for the current question.'},()=>content(tools.catalog()));
+      server.registerTool('list_tables',{description:'Discover the connection, database and table names. Pass a table to discover its column names before requesting data.',inputSchema:{table:accessTable.optional()}},({table})=>content(tools.catalog(table)));
       server.registerTool('request_access',{description:[
+        'For narrow reads, use list_tables with a table to discover field names and supply only the necessary columns for each table, including filter and join keys. Omit columns for whole-table access. Request missing columns on the same task id and wait for approval. Use explicit columns in queries.',
         'Plan the first request around a specific query that can answer the question. For a stuck lifecycle state, the current record shows the symptom; its immediate upstream business event supplies the cause. When the catalog contains tables for both, request both in the first call so their records can be correlated under the same grant.',
         'For a business-record diagnosis, keep secondary diagnostic sources (logs, traces, health checks) out of the first request. Read the primary records first, even when the user wants a detailed error. If a record points to an event but lacks the needed detail, request that diagnostic source as an extension using its observed identifier.',
         'Once the approved records explain the requested state, report the finding. For a missing fact in an active task, use request_access again with the SAME id and only the additional tables needed. In purpose cite the evidence you observed (including any record or event ID) and the specific missing fact. A denied extension leaves original access active; report the uncertainty and wait for the user before asking again.',

@@ -246,6 +246,9 @@
 .db-update-card th,.db-update-card td {padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
 .db-task-table {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;background:var(--muted);border-radius:8px;padding:9px 12px}
 .db-task-table select {width:auto;max-width:100%}
+.db-column-scope {grid-column:1/-1;display:grid;gap:6px;font-size:12px}
+.db-column-scope > label,.db-column-scope > div,.db-column-scope > div label {display:flex;align-items:center;gap:8px}
+.db-column-scope > div {flex-wrap:wrap;gap:6px 14px;max-height:12rem;overflow:auto}
 .db-task-reason {grid-column:1/-1}
 .db-extension-history {display:grid;gap:5px;padding:10px 12px;border-radius:8px;background:var(--muted)}
 

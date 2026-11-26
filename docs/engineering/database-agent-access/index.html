@@ -8,13 +8,13 @@
 <section id="access"><header><h1>一次数据库访问，谁给谁授权？</h1><small>01 / 05</small></header>
 <div class="band"><b>申请权限</b><span>先在目标连接启用 MCP。每个任务单独审批。</span></div>
 <div class="flow">
-<div class="box"><h3>外部 Agent</h3>带工作台签发的 MCP 令牌连接本机，查看表目录，提交用途和所需表。</div><div class="arrow">→</div>
-<div class="box gold"><h3>用户在工作台审批</h3>核对连接与库名，选择允许的表、操作和有效期。</div><div class="arrow">→</div>
-<div class="box blue"><h3>PostgreSQL 建角色</h3>工作台创建禁止直接登录的任务角色，授予选中表的 SELECT，并检查 PUBLIC 等已有权限是否让它越权。</div></div>
+<div class="box"><h3>外部 Agent</h3>带工作台签发的 MCP 令牌连接本机，查看表和字段名，提交用途和所需的读取范围。</div><div class="arrow">→</div>
+<div class="box gold"><h3>用户在工作台审批</h3>核对连接与库名，选择整表或指定字段，再确定操作和有效期。</div><div class="arrow">→</div>
+<div class="box blue"><h3>PostgreSQL 建角色</h3>工作台创建禁止直接登录的任务角色，授予整表或指定列的 SELECT，并检查 PUBLIC 等已有权限是否让它越权。</div></div>
 <div class="bridge">数据库实际权限核对通过后，任务授权生效</div>
 <div class="band"><b>使用权限</b><span>Agent 可以调用 MCP 查询工具，也可以用标准 pg 客户端。</span></div>
 <div class="flow"><div class="box"><h3>Agent 或脚本</h3><span>发起业务查询</span></div><div class="arrow">→</div><div class="box mint"><h3>Mac 上的工作台</h3><span>检查授权、执行查询、留档</span></div><div class="arrow">⇄</div><div class="box blue"><h3>目标数据库</h3><span>沿已保存的直连或 SSH 隧道访问指定库</span></div></div>
-<div class="example"><strong>以订单排查为例</strong>　用户批准 QA 的 <code>ops.orders</code> 和 <code>ops.shipment_holds</code>。要读第三张表，Agent 要在原任务里说明原因，再申请追加。</div></section>
+<div class="example"><strong>以订单排查为例</strong>　用户只批准 QA 订单的 <code>id</code> 和 <code>status</code>。手机号和整行查询会被拒绝。需要配送地区时，Agent 可以在原任务里说明原因，再申请 <code>region</code>。</div></section>
 <section id="query"><header><h2>为什么给出一个连接串，仍能逐条限制 SQL？</h2><small>02 / 05</small></header>
 <div class="example" style="margin:0 0 14px">脚本使用的地址　<code>postgresql://rei_task:••••@127.0.0.1:临时端口/inventory</code></div>
 <div class="stages">

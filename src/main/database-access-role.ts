@@ -1,9 +1,9 @@
 import {Client,escapeIdentifier as ident,escapeLiteral,type ClientConfig} from 'pg';
-import type {AccessGrant,AccessTable} from '../contracts/database-access';
+import type {AccessGrant,AccessTable,ApprovedTable} from '../contracts/database-access';
 
 export const roleName=(id:string)=>'rei_mcp_'+id.replaceAll('-','');
 export const roleApplication=(id:string)=>'reiPanel MCP '+id;
-type Relation=AccessTable & {oid:string};
+type Relation=ApprovedTable & {oid:string};
 const qualified=(t:AccessTable)=>ident(t.schema)+'.'+ident(t.name);
 
 // Catalog writes stay on a separate connection. The browser and MCP readers
@@ -36,21 +36,36 @@ export async function grantAccessTables(config:ClientConfig,id:string,tables:Rel
       await client.query('LOCK TABLE ONLY '+qualified(t)+' IN ACCESS SHARE MODE');
       const {rows}=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified(t)]);
       if(rows[0].oid!==t.oid)throw new Error('表已更换，请重新启用 MCP。');
-      await client.query('GRANT SELECT ON TABLE '+qualified(t)+' TO '+role);
+      const privilege=t.columns?'SELECT ('+t.columns.map(ident).join(', ')+')':'SELECT';
+      await client.query('GRANT '+privilege+' ON TABLE '+qualified(t)+' TO '+role);
     }
     // GRANT can succeed with a warning and no privileges. PUBLIC privileges
     // also apply to new roles, including grants on individual columns.
     await client.query('SET LOCAL ROLE '+role);
-    const oids=[...(existing??[]),...tables].map(t=>t.oid);
+    const scopes=new Map([...(existing??[]),...tables].map(t=>[t.oid,t]));
+    const oids=[...scopes.keys()];
+    const whole=[...scopes.values()].filter(t=>!t.columns).map(t=>t.oid);
+    for(const table of scopes.values())if(table.columns)await verifyColumnPrivileges(client,table.oid,table.columns);
     const {rows}=await client.query(`SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE c.relkind IN ('r','p','f','v','m') AND n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND (
-        (c.oid=ANY($1::oid[]) AND NOT (has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT')))
+        (c.oid=ANY($1::oid[]) AND NOT has_schema_privilege(n.oid,'USAGE'))
+        OR (c.oid=ANY($3::oid[]) AND NOT has_table_privilege(c.oid,'SELECT'))
         OR (has_schema_privilege(n.oid,'USAGE') AND (
           (NOT c.oid=ANY($1::oid[]) AND (has_any_column_privilege(c.oid,'SELECT') OR has_table_privilege(c.oid,'SELECT')))
           OR has_table_privilege(c.oid,$2) OR has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES')
-        ))) LIMIT 1`,[oids,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'+(version>=170000?',MAINTAIN':'')]);
+        ))) LIMIT 1`,[oids,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'+(version>=170000?',MAINTAIN':''),whole]);
     if(rows[0])throw new Error('角色实际表权限与审批不符：'+rows[0].nspname+'.'+rows[0].relname+'。请检查授权账号的转授权权限及 PUBLIC 权限。');
   });
+}
+
+// PostgreSQL's effective ACL includes PUBLIC privileges as well as the explicit GRANTs.
+export async function verifyColumnPrivileges(client:Client,oid:string,columns:string[]){
+  const {rows}=await client.query<{name:string;readable:boolean;whole:boolean}>(`SELECT a.attname AS name,
+    has_column_privilege(a.attrelid,a.attnum,'SELECT') AS readable,has_table_privilege(a.attrelid,'SELECT') AS whole
+    FROM pg_attribute a WHERE a.attrelid=$1 AND a.attnum>0 AND NOT a.attisdropped`,[oid]);
+  const allowed=new Set(columns);
+  if(rows.some(r=>r.whole || r.readable!==allowed.has(r.name)) || rows.filter(r=>r.readable).length!==allowed.size)
+    throw new Error('列的实际读取权限与审批不符，请检查字段及 PUBLIC 权限。');
 }
 
 export async function removeAccessRole(config:ClientConfig,grant:AccessGrant){
@@ -64,8 +79,10 @@ export async function removeAccessRole(config:ClientConfig,grant:AccessGrant){
       AND usename=session_user AND application_name=$1`,[roleApplication(grant.id)]);
     // Use live ACLs so renamed tables and schemas can still be released.
     const tables=await client.query<Relation>(`SELECT n.nspname AS schema,c.relname AS name FROM pg_class c
-      JOIN pg_namespace n ON n.oid=c.relnamespace,LATERAL aclexplode(c.relacl) a
-      WHERE a.grantee=$1 AND a.privilege_type='SELECT'`,[rows[0].oid]);
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE EXISTS(SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee=$1 AND a.privilege_type='SELECT')
+         OR EXISTS(SELECT 1 FROM pg_attribute col,LATERAL aclexplode(col.attacl) a
+           WHERE col.attrelid=c.oid AND a.grantee=$1 AND a.privilege_type='SELECT')`,[rows[0].oid]);
     for(const t of tables.rows)await client.query('REVOKE SELECT ON TABLE '+qualified(t)+' FROM '+role);
     const schemas=await client.query<{name:string}>(`SELECT nspname AS name FROM pg_namespace,LATERAL aclexplode(nspacl) a
       WHERE a.grantee=$1 AND a.privilege_type='USAGE'`,[rows[0].oid]);

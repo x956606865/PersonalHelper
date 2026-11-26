@@ -5,7 +5,7 @@ import {tableKey,type AccessAction,type ScriptRun,type ScriptReview,type AccessG
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
-import {grantAccessTables,removeAccessRole,roleName,roleApplication} from './database-access-role';
+import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {foreignKeyColumns} from './database-schema';
 import {inspectUpdate,updateStatement,qualifiedTable} from './database-access-update';
@@ -18,8 +18,12 @@ export interface AccessTarget {
 interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
 interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
-  owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
+  owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string;columnNames:string[]}>;
   scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
+}
+function addsReadAccess(current:ApprovedTable,next:ApprovedTable){
+  const existing=current.columns;
+  return !!existing && (!next.columns || next.columns.some(c=>!existing.includes(c)));
 }
 function proposalStatus(u:UpdateProposal){
   const summaries:Record<UpdateProposal['status'],string>={
@@ -110,7 +114,8 @@ export class DatabaseAccess {
           await this.clean(target,grant);
       }
       check();
-      const tables=await target.client.query<{schema:string;name:string;oid:string}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid
+      const tables=await target.client.query<{schema:string;name:string;oid:string;columnNames:string[]}>(`SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,
+        ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped ORDER BY attnum) AS "columnNames"
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE c.relkind IN ('r','p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
         AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT') ORDER BY 1,2`);
@@ -118,10 +123,20 @@ export class DatabaseAccess {
       for(const row of tables.rows)ep.tables.set(tableKey(row),row);
       const lookup=(id:string)=>{check();const lease=ep.leases.get(id);if(!lease)throw new Error('未知的访问申请。');return lease;};
       ep.listener=await listenDatabaseMcp({
-        catalog:()=>{check();return {connection:target.connection,database:target.database,tables:tables.rows.map(({schema,name})=>({schema,name}))};},
+        catalog:table=>{check();
+          if(table){
+            const relation=ep.tables.get(tableKey(table));
+            if(!relation)throw new Error('未知的表。');
+            return {...table,columns:relation.columnNames};
+          }
+          return {connection:target.connection,database:target.database,tables:tables.rows.map(({schema,name})=>({schema,name}))};},
         request:(purpose,requested,id)=>{
           check();
-          if(requested.some(t=>!ep.tables.has(tableKey(t))))throw new Error('所申请的表不在此连接目录中。');
+          for(const table of requested){
+            const relation=ep.tables.get(tableKey(table));
+            if(!relation)throw new Error('所申请的表不在此连接目录中。');
+            if(table.columns?.some(c=>!relation.columnNames.includes(c)))throw new Error('所申请的字段不在此表中。');
+          }
           if(id){
             const {grant}=lookup(id);
             if(grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
@@ -130,8 +145,9 @@ export class DatabaseAccess {
             for(const table of tables){
               const current=grant.approved.find(t=>tableKey(t)===tableKey(table));
               if(!current)continue;
-              if(current.mode==='propose_update'||table.mode!=='propose_update')throw new Error('此表已拥有所申请的权限。');
-              if(!this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，当前读取权限仍然有效。');
+              const upgrade=table.mode==='propose_update' && current.mode!=='propose_update';
+              if(!upgrade && !addsReadAccess(current,table))throw new Error('此表已拥有所申请的权限。');
+              if(upgrade && !this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，当前读取权限仍然有效。');
             }
             const extension:AccessExtension={id:randomUUID(),evidence:purpose,requested:tables,approved:[],created:Date.now(),status:'pending'};
             (grant.extensions??=[]).push(extension);this.store.save(grant);this.changed(ep.owner,extension.id);
@@ -193,7 +209,11 @@ export class DatabaseAccess {
     for(const table of approved){
       const wanted=allowed.get(tableKey(table));
       if(!wanted)throw new Error('只能批准申请中的表。');
+      const available=ep?.tables.get(tableKey(table))?.columnNames??[];
+      if((wanted.columns && !table.columns) || table.columns?.some(c=>!(wanted.columns??available).includes(c)))
+        throw new Error('只能批准申请范围内的字段。');
       if(table.mode==='propose_update'){
+        if(table.columns)throw new Error('按列授权只支持读取。');
         if(wanted.mode!==table.mode)throw new Error('不能扩大任务申请的操作权限。');
         if(!ep?.target || !this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入，只能批准读取。');
       }
@@ -206,17 +226,29 @@ export class DatabaseAccess {
       throw new Error('追加申请已失效或正在处理。');
     if(op.action==='approveExtension'){
       this.validateApproval(ep,extension.requested,op.tables);
-      const relations=(tables:AccessTable[])=>tables.map(t=>ep.tables.get(tableKey(t))!);
       const scopes=new Map(grant.approved.map(t=>[tableKey(t),t]));
-      const additions=op.tables.filter(t=>!scopes.has(tableKey(t)));
-      if(op.tables.some(t=>scopes.has(tableKey(t))&&t.mode!=='propose_update'))throw new Error('此表已有读取权限。');
+      const previous=grant.approved.map(t=>({...t,oid:ep.tables.get(tableKey(t))!.oid}));
+      const additions=[];
+      for(const t of op.tables){
+        const key=tableKey(t),current=scopes.get(key);
+        const addRead=!current || addsReadAccess(current,t);
+        const merged={...t};
+        if(current){
+          if(!addRead && !(t.mode==='propose_update' && current.mode!=='propose_update'))
+            throw new Error('此表已拥有所申请的权限。');
+          if(current.columns && t.columns)merged.columns=[...new Set([...current.columns,...t.columns])];
+          else delete merged.columns;
+          if(current.mode==='propose_update')merged.mode=current.mode;
+        }
+        scopes.set(key,merged);
+        if(addRead)additions.push({...merged,oid:ep.tables.get(key)!.oid});
+      }
       if(additions.length){
-        lease.provision=grantAccessTables(ep.target.config,grant.id,relations(additions),relations(grant.approved));
+        lease.provision=grantAccessTables(ep.target.config,grant.id,additions,previous);
         try{await lease.provision;}finally{lease.provision=undefined;}
       }
       if(ep!==this.current||grant.status!=='active'||Date.now()>=(grant.expires??0))throw new Error('任务授权已结束。');
       grant.initialApproved??=[...grant.approved];
-      for(const t of op.tables)scopes.set(tableKey(t),t);
       grant.approved=[...scopes.values()];
       extension.approved=op.tables;extension.status='approved';
     }else extension.status='denied';
@@ -303,7 +335,9 @@ export class DatabaseAccess {
     const values:(string|number)[]=[limit+1];
     let where='';
     if(filter){where=' WHERE r.'+escapeIdentifier(filter.column)+'::text = $2';values.push(filter.value);}
-    const sql='SELECT r.* FROM '+qualified+' AS r'+where+' LIMIT $1';
+    const scope=lease.grant.approved.find(t=>tableKey(t)===tableKey(table));
+    const projection=scope?.columns?.map(c=>'r.'+escapeIdentifier(c)).join(', ')??'r.*';
+    const sql='SELECT '+projection+' FROM '+qualified+' AS r'+where+' LIMIT $1';
     return this.execute(ep,lease,sql,values,limit,[table]);
   }
   private requireActive(ep:Endpoint,lease:Lease){
@@ -396,7 +430,12 @@ export class DatabaseAccess {
       if(actualRole!==lease.grant.role)throw new Error('数据库角色与授权不符。');
       for(const table of tables){
         const qualified=escapeIdentifier(table.schema)+'.'+escapeIdentifier(table.name);
-        await client.query('LOCK TABLE '+qualified+' IN ACCESS SHARE MODE');
+        const scope=lease.grant.approved.find(t=>tableKey(t)===tableKey(table))!;
+        if(scope.columns){
+          // A column-only role can acquire the query's relation lock with a zero-row projection.
+          await client.query('SELECT '+escapeIdentifier(scope.columns[0]!)+' FROM '+qualified+' LIMIT 0');
+          await verifyColumnPrivileges(client,ep.tables.get(tableKey(table))!.oid,scope.columns);
+        }else await client.query('LOCK TABLE '+qualified+' IN ACCESS SHARE MODE');
         const identity=await client.query('SELECT to_regclass($1)::oid::text AS oid',[qualified]);
         if(identity.rows[0]?.oid!==ep.tables.get(tableKey(table))?.oid)throw new Error('表已更换，请重新启用 MCP 并申请权限。');
       }
@@ -476,7 +515,7 @@ export class DatabaseAccess {
         const decided=Date.now(),expires=decided+op.minutes*60000;
         if(!ep?.target || lease.provision)throw new Error('此申请正在处理。');
         const grant=lease.grant,target=ep.target;
-        const tables=op.tables.map(t=>ep.tables.get(tableKey(t))!);
+        const tables=op.tables.map(t=>({...t,oid:ep.tables.get(tableKey(t))!.oid}));
         grant.role=roleName(grant.id);grant.roleTarget=target.identity;grant.roleState='cleanupPending';
         this.store.save(grant);
         lease.provision=grantAccessTables(target.config,grant.id,tables);
@@ -492,8 +531,14 @@ export class DatabaseAccess {
       }else await this.end(ep!,lease,op.action==='deny'?'denied':'revoked');
     }
     const target=ep?.target?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
+    // Only pending whole-table requests need a column picker in the renderer.
+    const pickers=new Set<string>();
+    for(const {grant} of ep?.leases.values()??[]){
+      const pending=grant.status==='pending'?grant.requested:grant.extensions?.find(e=>e.status==='pending')?.requested;
+      for(const table of pending??[])if(!table.columns)pickers.add(tableKey(table));
+    }
     return {kind:'accessState',updateNotice,endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
-      target,policies:ep?.target?[...ep.tables.values()].map(({schema,name})=>({table:{schema,name},confirm:policies.has(this.relation(ep,{schema,name}))})):[],
+      target,policies:ep?.target?[...ep.tables.values()].map(({schema,name,columnNames})=>({table:{schema,name},columns:pickers.has(tableKey({schema,name}))?columnNames:undefined,confirm:policies.has(this.relation(ep,{schema,name}))})):[],
       scripts:ep?[...ep.scripts.values()].map(({run,review})=>({...run,review})):[],
       updates:ep?[...ep.updates.values()].filter(u=>['pending','executing'].includes(u.status)):[],grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }

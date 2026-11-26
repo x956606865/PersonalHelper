@@ -3,7 +3,7 @@ import {z} from 'zod';
 const identifier=z.string().min(1).max(256).refine(s=>!s.includes('\0'));
 export const accessTable=z.object({schema:identifier,name:identifier}).strict();
 export type AccessTable=z.infer<typeof accessTable>;
-export const tablePermission=accessTable.extend({mode:z.enum(['read','propose_update']).optional()});
+export const tablePermission=accessTable.extend({columns:z.array(identifier).min(1).max(1600).optional(),mode:z.enum(['read','propose_update']).optional()});
 export const requestedTable=tablePermission.extend({reason:z.string().trim().min(1).max(500).optional()});
 export type RequestedTable=z.infer<typeof requestedTable>;
 export const tableKey=(t:AccessTable)=>JSON.stringify([t.schema,t.name]);
@@ -55,6 +55,6 @@ export const accessActions=z.discriminatedUnion('action',[
 ]);
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
-  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
+  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;columns?:string[];confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accessHistory';entries:AccessAudit[];scripts:ScriptRunAudit[]}
   | {kind:'accessResult';result:AccessResult};
