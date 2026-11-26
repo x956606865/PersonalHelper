@@ -43,6 +43,7 @@ const upgradeBlind=process.argv.includes('--agent-upgrade-blind');
 const transactions=process.argv.includes('--external-pg-transactions');
 const cancel=process.argv.includes('--external-pg-cancel');
 const readCompatibility=process.argv.includes('--read-compatibility');
+const savedQaUpdate=process.argv.includes('--saved-qa-update');
 const reviewedUpdate=process.argv.includes('--external-reviewed-update');
 const accountPreview=process.argv.includes('--account-scope-preview');
 const manualAccount=process.argv.includes('--manual-saved-account');
@@ -70,7 +71,7 @@ const scriptStop=process.argv.includes('--agent-script-stop');
 const scriptHistory=process.argv.includes('--agent-script-history');
 const managedScript=process.argv.includes('--agent-managed-script');
 const scriptBlind=process.argv.includes('--agent-script-blind');
-const shots=reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -222,6 +223,7 @@ try{
     }
   }
   if(readCompatibility)await (await import('./database-read-compatibility.mjs')).exercise(app,page,psql,remote);
+  if(savedQaUpdate)await (await import('./database-saved-qa-update.mjs')).exercise(app,page,psql,remote,password);
   if(reviewedUpdate)await (await import('./database-external-reviewed-update.mjs')).exercise(app,page,psql,local,remote);
   if(accountPreview)await (await import('./database-account-scope-preview.mjs')).exercise(app,page,psql,remote);
   if(manualAccount)await (await import('./database-manual-saved-account.mjs')).exercise(app,page,psql,remote,password);

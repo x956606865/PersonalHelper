@@ -1,0 +1,14 @@
+{
+  "account": "browser",
+  "superuser": false,
+  "createRole": false,
+  "grantOptions": false,
+  "selected": "ops.orders.status",
+  "affectedRows": 1,
+  "serverUpdates": 1,
+  "denied": "ops.orders.phone",
+  "deniedCode": "42501",
+  "rolesAndColumnGrantsUnchanged": true,
+  "directPidBeforeAndAfter": "137",
+  "newAndExistingGatewayConnectionsRejected": true
+}

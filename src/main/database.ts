@@ -170,7 +170,8 @@ export class DatabaseHost {
         if(p.ssh?.auth?.method==='key')p.ssh=await this.storeSshKeys(owner,p.ssh);
         const secret=req.password===undefined ? retained : req.password ? (await safeStorage.encryptStringAsync(req.password)).toString('base64') : undefined;
         await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});
-        if(old && (old.aiReadonlyAccount!==p.aiReadonlyAccount || (old.aiReadonlyAccount && endpoint(old)!==endpoint(p))))await this.access.profileChanged(p.id);
+        if(old && (old.aiReadonlyAccount!==p.aiReadonlyAccount || endpoint(old)!==endpoint(p)))
+          await this.access.profileChanged(p.id,old.aiReadonlyAccount!==p.aiReadonlyAccount || !!old.aiReadonlyAccount);
         return this.list();
       }
       const password=req.password ?? (retained?(await safeStorage.decryptStringAsync(Buffer.from(retained,'base64'))).result:'');

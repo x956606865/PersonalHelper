@@ -8,7 +8,7 @@ export const requestedTable=tablePermission.extend({reason:z.string().trim().min
 export type RequestedTable=z.infer<typeof requestedTable>;
 export const tableKey=(t:AccessTable)=>JSON.stringify([t.schema,t.name]);
 export type AccessStatus='pending'|'active'|'denied'|'revoked'|'expired';
-export type ApprovedTable=z.infer<typeof tablePermission>;
+export type ApprovedTable=z.infer<typeof tablePermission> & {updateColumns?:string[]};
 export interface AccessExtension {
   id:string;evidence:string;requested:RequestedTable[];approved:ApprovedTable[];created:number;decided?:number;
   status:'pending'|'approved'|'denied'|'closed';
@@ -18,7 +18,7 @@ export interface AccessGrant {
   account?:string;
   renewals?:{at:number;previousExpires:number;expires:number}[];
   extensions?:AccessExtension[];initialApproved?:ApprovedTable[];
-  id:string;purpose:string;connection:string;profileId:string;destination:string;database:string;requested:RequestedTable[];approved:z.infer<typeof tablePermission>[];
+  id:string;purpose:string;connection:string;profileId:string;destination:string;database:string;requested:RequestedTable[];approved:ApprovedTable[];
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
   status:AccessStatus;created:number;decided?:number;expires?:number;ended?:number;
 }
@@ -33,7 +33,7 @@ export interface AccessAudit {session?:AccessSessionIdentity;scriptRunId?:string
 export const updateFields=z.array(z.object({column:identifier,value:z.union([z.string().max(8192),z.number(),z.boolean(),z.null()])}).strict()).min(1).max(32);
 export type UpdateFields=z.infer<typeof updateFields>;
 export interface UpdateProposal {
-  client?:AccessSessionIdentity;clientSql?:string;clientParams?:(string|null)[];
+  account?:string;client?:AccessSessionIdentity;clientSql?:string;clientParams?:(string|null)[];
   id:string;grantId:string;table:AccessTable;key:UpdateFields;changes:UpdateFields;before:(string|null)[];
   version:string;revision:number;sql:string;params:AccessParam[];status:'pending'|'executing'|'committed'|'closed';message?:string;
 }
@@ -61,6 +61,9 @@ export const accessActions=z.discriminatedUnion('action',[
     z.object({profile:z.uuid(),identity:z.string()}).strict(),z.object({grant:z.uuid()}).strict()])}).strict(),
   z.object({action:z.literal('manualWritePolicy'),profile:z.uuid(),identity:z.string(),table:accessTable,oid:z.string(),confirm:z.boolean()}).strict(),
   z.object({action:z.literal('readonlyCatalog'),profile:z.uuid()}),
+  z.object({action:z.literal('issueReviewedAccount'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
+    tables:z.array(accessTable.extend({oid:z.string(),columns:z.array(identifier).min(1).max(1600)})).min(1).max(32),
+    minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
   z.object({action:z.literal('issueSavedAccount'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
     minutes:z.union([z.literal(15),z.literal(60)])}).strict(),
   z.object({action:z.literal('issueReadonly'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
@@ -79,7 +82,7 @@ export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
   | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;columns?:string[];confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accountScope';relations:{schema:string;name:string;kind:'r'|'p'|'v'|'m'|'f';columnNames:string[]}[]}
-  | {kind:'readonlyCatalog';account?:string;identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[];reviewable?:boolean;canUpdate?:boolean}[]}
+  | {kind:'readonlyCatalog';account?:string;accountUpdateTables:{schema:string;name:string;oid:string;columnNames:string[];reviewable:boolean}[];identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[];reviewable?:boolean;canUpdate?:boolean}[]}
   | {kind:'accessSessions';sessions:AccessClientSession[]}
   | {kind:'clientQueryCancellation';status:'requested'|'finished'}
   | {kind:'accessHistory';entries:AccessAudit[];scripts:ScriptRunAudit[]}

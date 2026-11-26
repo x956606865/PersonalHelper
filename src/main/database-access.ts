@@ -11,7 +11,7 @@ import {listenDatabaseMcp} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {accessCatalog,psqlCatalogQuery} from './database-access-catalog';
-import {parseReviewedUpdate,inspectUpdate,updateStatement,qualifiedTable} from './database-access-update';
+import {accountUpdateCatalog,parseReviewedUpdate,inspectUpdate,updateStatement,qualifiedTable} from './database-access-update';
 import {AccessStore} from './database-access-store';
 import {readSqlPreview} from './database-sql';
 
@@ -95,8 +95,8 @@ export class DatabaseAccess {
     if(lease)await this.end(ep,lease,'revoked');
     else{this.manual.delete(ep.session);ep.target?.close();}
   }
-  async profileChanged(id:string){
-    await Promise.all([this.current?.target?.profileId===id?this.stop():undefined,
+  async profileChanged(id:string,stopMcp:boolean){
+    await Promise.all([stopMcp && this.current?.target?.profileId===id?this.stop():undefined,
       ...[...this.manual.values()].filter(ep=>ep.target?.profileId===id && ep.leases.get(ep.session)?.grant.account).map(ep=>this.closeManual(ep))]);
   }
   async release(owner:number){
@@ -280,12 +280,15 @@ export class DatabaseAccess {
   }
   private approveAccount(ep:Endpoint,lease:Lease,minutes:number){
     if(!lease.grant.account || lease.grant.account!==ep.target?.account)throw new Error('此连接未启用已有只读账号。');
+    this.activateAccount(ep,lease,minutes);
+  }
+  private activateAccount(ep:Endpoint,lease:Lease,minutes:number){
     const decided=Date.now(),expires=decided+minutes*60000;
     this.store.save({...lease.grant,status:'active',decided,expires});
     Object.assign(lease.grant,{status:'active',decided,expires});
     this.scheduleExpiry(ep,lease);this.changed();
   }
-  private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'|'issueSavedAccount'}>){
+  private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'|'issueSavedAccount'|'issueReviewedAccount'}>){
     const id=randomUUID();
     const ep:Endpoint={owner,session:id,tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};
     this.manual.set(id,ep);
@@ -293,7 +296,21 @@ export class DatabaseAccess {
       const target=ep.target=await this.open(owner,op.profile,id);
       if(target.identity!==op.identity)throw new Error('连接配置已变更，请重新选择范围。');
       const requested:RequestedTable[]=[];
-      if(op.action==='issueReadonly'){
+      const approved:ApprovedTable[]=[];
+      let account=target.account;
+      if(op.action==='issueReviewedAccount'){
+        if(target.account || !target.config.user)throw new Error('此连接仅允许账号只读访问。');
+        account=target.config.user;
+        const catalog=await accountUpdateCatalog(target.client);
+        for(const t of catalog)ep.tables.set(tableKey(t),t);
+        for(const t of op.tables){
+          const relation=ep.tables.get(tableKey(t));
+          if(!relation || relation.oid!==t.oid || !this.store.allows(policyIdentity(target),relationIdentity(t,t.oid))
+            || t.columns.some(c=>!relation.columnNames.includes(c)) || approved.some(a=>tableKey(a)===tableKey(t)))
+            throw new Error('可更新的表、字段或策略已变化，请重新选择。');
+          approved.push({schema:t.schema,name:t.name,mode:'propose_update',updateColumns:[...new Set(t.columns)]});
+        }
+      }else if(op.action==='issueReadonly'){
         const catalog=await readAccessCatalog(target);
         for(const t of catalog.rows)ep.tables.set(tableKey(t),t);
         for(const {oid,...table} of op.tables){
@@ -305,12 +322,13 @@ export class DatabaseAccess {
         }
       }else if(!target.account)throw new Error('此连接未启用已有只读账号。');
       if(!this.live(ep))throw new Error('连接已关闭。');
-      const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved:[],connection:target.connection,
-        account:op.action==='issueSavedAccount'?target.account:undefined,
+      const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved,connection:target.connection,
+        account:op.action==='issueReadonly'?undefined:account,
         profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
       const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
       ep.leases.set(id,lease);
-      if(op.action==='issueSavedAccount')this.approveAccount(ep,lease,op.minutes);
+      if(op.action==='issueReviewedAccount')this.activateAccount(ep,lease,op.minutes);
+      else if(op.action==='issueSavedAccount')this.approveAccount(ep,lease,op.minutes);
       else await this.approveReadScope(ep,lease,requested,op.minutes);
       await this.connectionUri(ep,lease);
     }catch(e){
@@ -379,14 +397,16 @@ export class DatabaseAccess {
     }
     this.changed();
   }
-  private allowUpdate(ep:Endpoint,lease:Lease,table:AccessTable){
+  private allowUpdate(ep:Endpoint,lease:Lease,table:AccessTable,changes:UpdateFields){
     const permission=lease.grant.approved.find(t=>tableKey(t)===tableKey(table));
     if(!this.live(ep) || lease.grant.status!=='active' || Date.now()>=(lease.grant.expires??0) || !permission)throw new Error('此表没有有效授权。');
     if(!this.store.allows(this.policyTarget(ep),this.relation(ep,table)))throw new Error('此表禁止写入。');
     if(permission.mode!=='propose_update')throw new Error('本任务对此表仅有读取权限。');
+    if(lease.grant.account && (!permission.updateColumns || changes.some(c=>!permission.updateColumns!.includes(c.column))))
+      throw Object.assign(new Error('此字段未获更新授权。'),{code:'42501'});
   }
   private logUpdate(u:UpdateProposal,decision:string,outcome:'blocked'|'failed'|'success',result?:AccessResult,started=Date.now()){
-    this.store.add(u.grantId,{operation:'update',proposalId:u.id,comparison:u.before.length?u.changes.map((f,i)=>({column:f.column,before:u.before[i]??null,after:f.value})):undefined,decision,outcome,sql:u.clientSql??u.sql,params:u.clientParams??u.params,role:roleName(u.grantId),
+    this.store.add(u.grantId,{operation:'update',proposalId:u.id,comparison:u.before.length?u.changes.map((f,i)=>({column:f.column,before:u.before[i]??null,after:f.value})):undefined,decision,outcome,sql:u.clientSql??u.sql,params:u.clientParams??u.params,role:u.account??roleName(u.grantId),
       started,elapsed:Date.now()-started,session:u.client,executedSql:u.clientSql && result?u.sql:undefined,rows:result?.rows.length??0,error:result?undefined:decision},result);
   }
   private closeUpdate(u:UpdateProposal,message:string){
@@ -395,20 +415,26 @@ export class DatabaseAccess {
   private async updateClient<T>(ep:Endpoint,lease:Lease,fn:(c:Client)=>Promise<T>){
     const c=new Client({...ep.target!.config,application_name:roleApplication(lease.grant.id),statement_timeout:10000,options:'-c search_path=pg_catalog'});
     lease.clients.add(c);c.on('error',()=>{});
-    try{await c.connect();return await fn(c);}finally{lease.clients.delete(c);await c.end().catch(()=>{});}
+    try{
+      await c.connect();
+      if(lease.grant.account && (await c.query('SELECT current_user AS role')).rows[0]?.role!==lease.grant.account)
+        throw new Error('数据库角色与授权不符。');
+      return await fn(c);
+    }finally{lease.clients.delete(c);await c.end().catch(()=>{});}
   }
   private async propose(ep:Endpoint,lease:Lease,table:AccessTable,key:UpdateFields,changes:UpdateFields,wire?:{client:AccessSessionIdentity;clientSql:string;clientParams:(string|null)[];signal:AbortSignal}){
     const u:UpdateProposal={id:randomUUID(),grantId:lease.grant.id,table,key,changes,revision:1,status:'pending',
-      client:wire?.client,clientSql:wire?.clientSql,clientParams:wire?.clientParams,before:[],version:'',sql:updateStatement(table,key,changes),params:[...changes,...key].map(f=>f.value)};
+      account:lease.grant.account,client:wire?.client,clientSql:wire?.clientSql,clientParams:wire?.clientParams,before:[],version:'',sql:updateStatement(table,key,changes,!lease.grant.account),params:[...changes,...key].map(f=>f.value)};
     try{
-      this.allowUpdate(ep,lease,table);
+      this.allowUpdate(ep,lease,table,changes);
       const row=await this.updateClient(ep,lease,async c=>{
-        await c.query('BEGIN READ ONLY');await c.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
-        return inspectUpdate(c,table,ep.tables.get(tableKey(table))!.oid,key,changes);
+        await c.query('BEGIN READ ONLY');
+        if(!lease.grant.account)await c.query('SET LOCAL ROLE '+escapeIdentifier(roleName(lease.grant.id)));
+        return inspectUpdate(c,table,ep.tables.get(tableKey(table))!.oid,key,changes,false,!lease.grant.account);
       });
-      this.allowUpdate(ep,lease,table);
+      this.allowUpdate(ep,lease,table,changes);
       wire?.signal.throwIfAborted();
-      Object.assign(u,row);u.params.push(row.version);
+      Object.assign(u,row);if(!lease.grant.account)u.params.push(row.version);
       ep.updates.set(u.id,u);this.logUpdate(u,'等待审批','blocked');this.changed(ep.owner,u.id);
       return {proposal:u.id,...proposalStatus(u)};
     }catch(e){this.closeUpdate(u,e instanceof Error?e.message:String(e));throw e;}
@@ -418,7 +444,7 @@ export class DatabaseAccess {
     if(!u || u.status!=='pending' || u.revision!==revision)throw new Error('这版修改已处理或已过期。');
     if(!approve){this.closeUpdate(u,'用户拒绝');this.changed();return;}
     const lease=ep.leases.get(u.grantId)!;
-    this.allowUpdate(ep,lease,u.table);
+    this.allowUpdate(ep,lease,u.table,u.changes);
     u.status='executing';this.logUpdate(u,'已批准 · 等待数据库确认','blocked');this.changed();
     const started=Date.now();
     let committing=false,rolledBack=false;
@@ -427,21 +453,23 @@ export class DatabaseAccess {
         const role=escapeIdentifier(roleName(u.grantId)),name=qualifiedTable(u.table),cols=u.changes.map(f=>escapeIdentifier(f.column)).join(', ');
         await c.query('BEGIN READ WRITE');
         try{
-          await c.query('LOCK TABLE ONLY '+name+' IN ROW EXCLUSIVE MODE');
-          await c.query('GRANT UPDATE ('+cols+') ON '+name+' TO '+role);
-          await c.query('SET LOCAL ROLE '+role);
-          const row=await inspectUpdate(c,u.table,ep.tables.get(tableKey(u.table))!.oid,u.key,u.changes,true);
-          this.allowUpdate(ep,lease,u.table);
+          if(!lease.grant.account){
+            await c.query('LOCK TABLE ONLY '+name+' IN ROW EXCLUSIVE MODE');
+            await c.query('GRANT UPDATE ('+cols+') ON '+name+' TO '+role);
+            await c.query('SET LOCAL ROLE '+role);
+          }
+          const row=await inspectUpdate(c,u.table,ep.tables.get(tableKey(u.table))!.oid,u.key,u.changes,true,!lease.grant.account);
+          this.allowUpdate(ep,lease,u.table,u.changes);
           if(row.version!==u.version || JSON.stringify(row.before)!==JSON.stringify(u.before)){
-            await c.query('ROLLBACK');this.allowUpdate(ep,lease,u.table);
+            await c.query('ROLLBACK');this.allowUpdate(ep,lease,u.table,u.changes);
             this.logUpdate(u,'未执行 · 原值已变化','blocked');
             Object.assign(u,row,{status:'pending',revision:u.revision+1,message:'原值已变化，请核对后重新批准。'});
-            u.params=[...u.changes,...u.key].map(f=>f.value).concat(row.version);this.changed(ep.owner,u.id);return;
+            u.params=[...u.changes,...u.key].map(f=>f.value).concat(lease.grant.account?[]:[row.version]);this.changed(ep.owner,u.id);return;
           }
           const data=await c.query({text:u.sql,values:u.params,rowMode:'array'});
           if(data.rowCount!==1)throw new Error('目标记录已改变，更新未提交。');
-          await c.query('RESET ROLE');await c.query('REVOKE UPDATE ('+cols+') ON '+name+' FROM '+role);
-          this.allowUpdate(ep,lease,u.table);committing=true;await c.query('COMMIT');
+          if(!lease.grant.account){await c.query('RESET ROLE');await c.query('REVOKE UPDATE ('+cols+') ON '+name+' FROM '+role);}
+          this.allowUpdate(ep,lease,u.table,u.changes);committing=true;await c.query('COMMIT');
           u.status='committed';u.message='已提交';
           this.logUpdate(u,'已提交','success',{columns:u.changes.map(f=>f.column),rows:data.rows,more:false},started);
           this.updateWaiters.get(id)?.();
@@ -635,7 +663,7 @@ export class DatabaseAccess {
   private async connectionUri(ep:Endpoint,lease:Lease,reviewed=false){
     const grant=lease.grant;
     this.requireActive(ep,lease);
-    if(reviewed && (ep.target?.account || grant.account || !grant.approved.some(t=>t.mode==='propose_update' && this.store.allows(this.policyTarget(ep),this.relation(ep,t)))))
+    if(reviewed && (ep.target?.account || !grant.approved.some(t=>(!grant.account || !!t.updateColumns?.length) && t.mode==='propose_update' && this.store.allows(this.policyTarget(ep),this.relation(ep,t)))))
       throw new Error('此授权未启用逐条更新审批。');
     const key=reviewed?'reviewedWire':'wire';
     lease[key]??=this.openReadonlyWire(ep,lease,undefined,reviewed).catch(err=>{lease[key]=undefined;throw err;});
@@ -800,20 +828,23 @@ export class DatabaseAccess {
       const target=await this.open(owner,op.profile,randomUUID());
       try{
         const {rows}=await readAccessCatalog(target);
+        const accountTables=target.account?[]:await accountUpdateCatalog(target.client);
         const key=policyIdentity(target);
         if(op.action==='manualWritePolicy'){
-          const relation=rows.find(t=>tableKey(t)===tableKey(op.table));
-          if(target.account || target.identity!==op.identity || !relation || relation.oid!==op.oid || (op.confirm&&!relation.canUpdate))
+          const relation=[...rows,...accountTables].find(t=>tableKey(t)===tableKey(op.table));
+          const writable=accountTables.some(t=>t.oid===op.oid) || rows.some(t=>t.oid===op.oid && t.canUpdate);
+          if(target.account || target.identity!==op.identity || !relation || relation.oid!==op.oid || (op.confirm&&!writable))
             throw new Error('连接、目标表或写入权限已改变，请重新打开签发表单。');
           this.setWritePolicy(key,relation,relation.oid,op.confirm);
         }
         const policies=this.store.policies(key);
         return {kind:'readonlyCatalog',identity:target.identity,connection:target.connection,database:target.database,
-          destination:target.destination,account:target.account,tables:rows.map(t=>({...t,
+          destination:target.destination,account:target.account,
+          accountUpdateTables:accountTables.map(t=>({...t,reviewable:policies.has(relationIdentity(t,t.oid))})),tables:rows.map(t=>({...t,
             reviewable:!target.account && t.canUpdate && policies.has(relationIdentity(t,t.oid))}))};
       }finally{target.close();}
     }
-    if(op.action==='issueReadonly' || op.action==='issueSavedAccount')await this.issueReadonly(owner,op);
+    if(op.action==='issueReadonly' || op.action==='issueSavedAccount' || op.action==='issueReviewedAccount')await this.issueReadonly(owner,op);
     if(op.action==='start')await this.start(owner,op.profile);
     if(op.action==='stop')await this.stop();
     const manual=('id' in op && typeof op.id==='string')?this.manual.get(op.id):undefined;

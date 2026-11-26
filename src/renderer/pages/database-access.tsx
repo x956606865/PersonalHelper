@@ -55,6 +55,34 @@ function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,
         <button className="btn btn-primary btn-sm" disabled={busy||!valid||emptySelection||!approved.length||approved.length>32} onClick={()=>approve(approved,minutes)}>{issuing?(approved.some(t=>t.mode==='propose_update')?'签发审批更新连接':'签发只读连接'):extension?'批准追加权限':'批准任务权限'}</button></div>
   </>;
 }
+type IssueCatalog=Extract<AccessReply,{kind:'readonlyCatalog'}>;
+function SavedAccountWrites({tables,busy,valid,issue,cancel}:{tables:IssueCatalog['accountUpdateTables'];busy:boolean;valid:boolean;
+  issue:(tables:Extract<AccessAction,{action:'issueReviewedAccount'}>['tables'],minutes:15|60)=>void;cancel:()=>void}){
+  const [selected,setSelected]=useState<Record<string,string[]>>({}),[minutes,setMinutes]=useState<15|60>(15);
+  const enabled=tables.filter(t=>t.reviewable);
+  const scope=enabled.map(t=>({schema:t.schema,name:t.name,oid:t.oid,columns:t.columnNames.filter(c=>selected[t.oid]?.includes(c))})).filter(t=>t.columns.length);
+  return <>
+    <fieldset className="db-task-scope"><legend>允许申请更新的字段</legend>
+      {enabled.length?enabled.map(t=><div key={t.oid} className="db-task-table"><code>{t.schema}.{t.name}</code>
+        <div className="db-column-scope"><div role="group" aria-label={t.schema+'.'+t.name+' 的可更新字段'}>{t.columnNames.map(c=>
+          <label key={c}><input type="checkbox" checked={selected[t.oid]?.includes(c)??false} onChange={e=>{
+            const current=selected[t.oid]??[];
+            setSelected({...selected,[t.oid]:e.target.checked?[...current,c]:current.filter(v=>v!==c)});
+          }}/>{c}</label>)}</div></div></div>):<small>请先在表写入策略中选择「写入需确认」。</small>}
+    </fieldset>
+    <div className="db-access-actions">
+      <select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
+        <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={cancel}>取消</button>
+      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>签发审批更新连接</button>
+    </div>
+  </>;
+}
+function AccountGrantScope({grant}:{grant:AccessGrant}){
+  const writes=grant.approved.filter(t=>t.updateColumns?.length);
+  return <div>{writes.length?'已有账号':'只读账号'} <code>{grant.account}</code> · 使用数据库已有读取权限
+    {writes.map(t=><div key={tableKey(t)}>逐次审批更新 · <code>{t.schema}.{t.name}（{t.updateColumns!.join('、')}）</code></div>)}</div>;
+}
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
 const scopeText=(tables:ApprovedTable[])=>tables.map(t=>t.schema+'.'+t.name+'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）').join('、');
 const extensionLabels:Record<AccessExtension['status'],string>={approved:'已批准',denied:'已拒绝',closed:'已失效',pending:'待确认'};
@@ -118,7 +146,7 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
   return <article id={'db-approval-'+grant.id} tabIndex={-1} className="db-access-card">
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
-    {grant.account&&<div>只读账号 <code>{grant.account}</code> · 使用数据库已有读取权限</div>}
+    {grant.account&&<AccountGrantScope grant={grant}/>}
     {grant.status==='pending'&&grant.account&&<AccountScopePreview target={{grant:grant.id}}/>}
     {grant.status==='pending'&&grant.account?<div className="db-access-actions">
       <select aria-label="授权时长" className="input" value={minutes} onChange={e=>setMinutes(Number(e.target.value) as 15|60)}>
@@ -253,12 +281,13 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [draft,setDraft]=useState<Extract<AccessReply,{kind:'readonlyCatalog'}>>();
   const [purpose,setPurpose]=useState('');
   const [useAccount,setUseAccount]=useState(false),[accountMinutes,setAccountMinutes]=useState<15|60>(15);
+  const [reviewAccount,setReviewAccount]=useState(false);
   const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
   const [policyKey,setPolicyKey]=useState('');
   const catalog:ColumnCatalog=new Map(state?.policies.map(p=>[tableKey(p.table),p.columns??[]]));
   const writable=new Set(state?.policies.filter(p=>p.confirm).map(p=>tableKey(p.table)));
   const policy=state?.policies.find(p=>tableKey(p.table)===policyKey)??state?.policies[0];
-  const draftPolicies=draft?.tables.filter(t=>t.canUpdate)??[];
+  const draftPolicies=reviewAccount?draft?.accountUpdateTables??[]:draft?.tables.filter(t=>t.canUpdate)??[];
   const draftPolicy=draftPolicies.find(t=>tableKey(t)===policyKey)??draftPolicies[0];
   const resultView=useRef<HTMLDivElement>(null);
   const revealed=useRef<typeof target>(undefined);
@@ -295,8 +324,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     try{
       const r=await call(op);
       if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
-      if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
-      if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount')){setDraft(undefined);setNotice(op.action==='issueReadonly' && op.tables.some(t=>t.mode==='propose_update')?'已签发审批更新连接':'已签发临时只读连接');}
+      if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setReviewAccount(false);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
+      if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount'||op.action==='issueReviewedAccount')){setDraft(undefined);setNotice(op.action==='issueReviewedAccount' || op.action==='issueReadonly' && op.tables.some(t=>t.mode==='propose_update')?'已签发审批更新连接':'已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
@@ -333,7 +362,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>;
   }
-  return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?'创建临时只读连接':manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
+  return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?(reviewAccount?'创建审批更新连接':'创建临时只读连接'):manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
     {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
         <strong>{selectedGrant.purpose}</strong><small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]} · {date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
@@ -343,7 +372,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
       {history?<>
         {overview&&selectedGrant&&<section className="db-access-card">
           <header><strong>{grantSource(selectedGrant)}</strong><small>{selectedGrant.destination}</small></header>
-          {selectedGrant.account?<div>只读账号 <code>{selectedGrant.account}</code> · 使用数据库已有读取权限</div>:<><div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
+          {selectedGrant.account?<AccountGrantScope grant={selectedGrant}/>:<><div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
           <small>角色 · {roleStatus(selectedGrant)} {selectedGrant.role&&<code>{selectedGrant.role}</code>}</small></>}
           {selectedGrant.roleError&&<Notice tone="error">{selectedGrant.roleError}</Notice>}
           {selectedGrant.status==='active'&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
@@ -400,6 +429,11 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         {draft?<div className="db-manual-form">
           <div className="db-access-heading"><strong>{draft.connection} · {draft.database}</strong><small>{draft.destination}</small></div>
           <label>用途<input className="input" autoFocus maxLength={500} placeholder="例如：核对 QA 订单状态" value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>
+          {!draft.account&&draft.accountUpdateTables.length>0&&<label>执行身份<select className="input" aria-label="执行身份" value={reviewAccount?'saved':'managed'}
+            onChange={e=>{setReviewAccount(e.target.value==='saved');setPolicyKey('');}}>
+            <option value="managed">临时数据库角色</option><option value="saved">使用已有账号 · {manualProfile.user}</option>
+          </select></label>}
+          {reviewAccount&&<small>读取沿用 {manualProfile.user} 的数据库权限。更新需逐次确认。</small>}
           {!draft.account&&draftPolicy&&<details className="db-access-card"><summary>表写入策略</summary>
             <div className="db-access-actions db-write-policy"><select className="input" aria-label="策略目标表" value={tableKey(draftPolicy)} onChange={e=>setPolicyKey(e.target.value)}>
               {draftPolicies.map(t=><option key={tableKey(t)} value={tableKey(t)}>{t.schema}.{t.name}</option>)}</select>
@@ -412,7 +446,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <option value="account">使用已有只读账号 · {draft.account}</option><option value="tables">指定表和字段</option>
           </select></label>}
           {useAccount&&<AccountScopePreview target={{profile:manualProfile.id,identity:draft.identity}}/>}
-          {useAccount?<div className="db-access-actions">
+          {reviewAccount?<SavedAccountWrites tables={draft.accountUpdateTables} busy={busy} valid={!!purpose.trim()} cancel={()=>setDraft(undefined)}
+            issue={(tables,minutes)=>void act({action:'issueReviewedAccount',profile:manualProfile.id,identity:draft.identity,purpose,tables,minutes})}/>:useAccount?<div className="db-access-actions">
             <select className="input" aria-label="授权时长" value={accountMinutes} onChange={e=>setAccountMinutes(e.target.value==='60'?60:15)}>
               <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
             <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setDraft(undefined)}>取消</button>
