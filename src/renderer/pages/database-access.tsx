@@ -1,8 +1,9 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type AccessAction,type ScriptRun,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {tableKey,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
+import {FileDiff} from '../components/file-diff';
 import {Dialog,Notice} from '../components/ui';
 
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
@@ -76,16 +77,23 @@ const scriptLabels:Record<ScriptRun['status'],string>={pending:'待确认',runni
 function scriptCommand(run:ScriptRunAudit){
   return ['node','--',run.script,...run.args].map(arg=>/^[a-zA-Z0-9_./-]+$/.test(arg)?arg:quoteShellArgument(arg)).join(' ');
 }
-function ScriptCard({run,grant,busy,act}:{run:ScriptRun;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
-
+function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
+  const review=run.review;
   return <article id={'db-approval-'+run.id} tabIndex={-1} className="db-access-card db-script-card">
     <header><strong>运行仓库脚本</strong><span className="db-access-status">{scriptLabels[run.status]}</span></header>
     <small>{grant.connection} · {grant.database} · {grant.destination}</small>
     <div>本机工作目录 <code>{run.cwd}</code></div>
     <pre>{scriptCommand(run)}</pre>
-    {run.status==='pending'&&<div className="db-access-actions">
+    {review&&<div className="db-script-review" key={review.revision}>
+      {review.previousSource!==undefined&&<>
+        <strong role="status">入口脚本已更改，请确认新版</strong>
+        <FileDiff before={review.previousSource} after={review.source} beforeLabel="上一版" afterLabel="当前版本"/>
+      </>}
+      <details><summary>查看入口脚本源码</summary><pre tabIndex={0} aria-label="入口脚本源码">{review.source}</pre></details>
+    </div>}
+    {run.status==='pending'&&review&&<div className="db-access-actions">
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'denyScript',id:run.id})}>拒绝运行</button>
-      <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>act({action:'approveScript',id:run.id})}>运行脚本</button>
+      <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>act({action:'approveScript',id:run.id,revision:review.revision})}>{review.revision>1?'运行新版脚本':'运行脚本'}</button>
     </div>}
     {run.status==='running'&&<div className="db-access-actions">
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'stopScript',id:run.id})}>停止脚本</button>

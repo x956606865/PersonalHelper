@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {clipboard} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig,type FieldDef} from 'pg';
-import {tableKey,type AccessAction,type ScriptRun,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
-import {runDatabaseScript,scriptLocation} from './database-access-script';
+import {tableKey,type AccessAction,type ScriptRun,type ScriptReview,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type AccessTable,type AccessParam,type UpdateFields,type UpdateProposal} from '../contracts/database-access';
+import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres} from './database-access-wire';
 import {listenDatabaseMcp} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,roleName,roleApplication} from './database-access-role';
@@ -16,7 +16,7 @@ export interface AccessTarget {
   connection:string;identity:string;profileId:string;destination:string;database:string;client:Client;config:ClientConfig;close():void;
 }
 interface Lease {wire?:ReturnType<typeof listenReadonlyPostgres>;provision?:Promise<void>;ending?:Promise<void>;grant:AccessGrant;timer:ReturnType<typeof setTimeout>;clients:Set<Client>}
-interface ScriptExecution {run:ScriptRun;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
+interface ScriptExecution {run:ScriptRun;review?:ScriptReview;controller:AbortController;backends:Set<number>;completion?:Promise<void>}
 interface Endpoint {
   owner:number;session:string;target?:AccessTarget;tables:Map<string,{schema:string;name:string;oid:string}>;
   scripts:Map<string,ScriptExecution>;updates:Map<string,UpdateProposal>;leases:Map<string,Lease>;listener?:Awaited<ReturnType<typeof listenDatabaseMcp>>;
@@ -54,7 +54,7 @@ export class DatabaseAccess {
     const extensions=[...ep.leases.values()].flatMap(l=>(l.grant.extensions??[]).filter(e=>e.status==='pending')
       .map(e=>({...target,id:e.id,revision:0,title:'数据库追加权限待审批'})));
     const scripts=[...ep.scripts.values()].filter(({run})=>run.status==='pending')
-      .map(({run})=>({...target,id:run.id,revision:0,title:'数据库脚本待审批'}));
+      .map(({run,review})=>({...target,id:run.id,revision:review!.revision,title:'数据库脚本待审批'}));
     return [...grants,...extensions,...updates,...scripts];
   }
   release(owner:number){return this.current?.owner===owner?this.stop():this.stopping;}
@@ -81,9 +81,10 @@ export class DatabaseAccess {
     if(lease.grant.role)lease.grant.roleState='cleanupPending';
     this.store.save(lease.grant);
     for(const u of ep.updates.values())if(u.grantId===lease.grant.id && u.status==='pending')this.closeUpdate(u,'授权已结束');
-    for(const {run,controller} of ep.scripts.values()){
+    for(const entry of ep.scripts.values()){
+      const {run,controller}=entry;
       if(run.grantId===lease.grant.id && (run.status==='pending'||run.status==='running')){
-        run.status='cancelled';this.store.saveScript(run);controller.abort();
+        run.status='cancelled';delete entry.review;this.store.saveScript(run);controller.abort();
       }
     }
     for(const client of lease.clients)void client.end().catch(()=>{});
@@ -145,11 +146,11 @@ export class DatabaseAccess {
         requestScript:async(id,cwd,script,args)=>{
           const lease=lookup(id);
           this.requireActive(ep,lease);
-          const location=await scriptLocation(cwd,script,args);
+          const {source,...location}=await scriptSnapshot(cwd,script,args);
           this.requireActive(ep,lease);
           const run:ScriptRun={id:randomUUID(),grantId:id,...location,args,status:'pending',created:Date.now()};
           this.store.saveScript(run);
-          ep.scripts.set(run.id,{run,controller:new AbortController(),backends:new Set()});
+          ep.scripts.set(run.id,{run,review:{source,revision:1},controller:new AbortController(),backends:new Set()});
           this.changed(ep.owner,run.id);
           return {run:run.id,status:run.status};
         },
@@ -317,6 +318,32 @@ export class DatabaseAccess {
       return {fields,rows:result.rows};
     });
   }
+  private async decideScript(owner:number,ep:Endpoint|undefined,op:Extract<AccessAction,{action:'approveScript'|'denyScript'}>){
+    const entry=ep?.scripts.get(op.id);
+    if(!ep || ep.owner!==owner || !entry?.review || entry.run.status!=='pending')throw new Error('此脚本申请已处理或已失效。');
+    const {run,review}=entry;
+    const lease=ep.leases.get(run.grantId)!;
+    this.requireActive(ep,lease);
+    if(op.action==='approveScript'){
+      if(op.revision!==review.revision)throw new Error('脚本版本已更新，请查看最新差异。');
+      const latest=await scriptSnapshot(run.cwd,run.script,run.args);
+      this.requireActive(ep,lease);
+      if(entry.review!==review || run.status!=='pending')throw new Error('此版本已处理或已失效。');
+      if(latest.cwd!==run.cwd || latest.script!==run.script)throw new Error('脚本位置已改变，请重新申请。');
+      if(latest.sourceHash!==run.sourceHash){
+        entry.review={revision:review.revision+1,previousSource:review.source,source:latest.source};
+        run.sourceHash=latest.sourceHash;
+        this.store.saveScript(run);this.changed(owner,run.id);return;
+      }
+    }
+    delete entry.review;
+    const approved=op.action==='approveScript';
+    run.decision=approved?'approved':'denied';
+    run.status=approved?'running':'denied';
+    this.store.saveScript(run);
+    if(approved)entry.completion=this.executeScript(ep,lease,entry);
+    this.changed();
+  }
   private async executeScript(ep:Endpoint,lease:Lease,entry:ScriptExecution){
     const {run,controller:{signal}}=entry;
     try{
@@ -418,18 +445,7 @@ export class DatabaseAccess {
         entry.run.status='stopped';this.store.saveScript(entry.run);this.changed();
       }
     }
-    if(op.action==='approveScript'||op.action==='denyScript'){
-      const entry=ep?.scripts.get(op.id);
-      if(!ep || ep.owner!==owner || !entry || entry.run.status!=='pending')throw new Error('此脚本申请已处理或已失效。');
-      const lease=ep.leases.get(entry.run.grantId)!;
-      this.requireActive(ep,lease);
-      const approved=op.action==='approveScript';
-      entry.run.decision=approved?'approved':'denied';
-      entry.run.status=approved?'running':'denied';
-      this.store.saveScript(entry.run);
-      if(approved)entry.completion=this.executeScript(ep,lease,entry);
-      this.changed();
-    }
+    if(op.action==='approveScript'||op.action==='denyScript')await this.decideScript(owner,ep,op);
     if(op.action==='approveUpdate' || op.action==='denyUpdate'){
       if(!ep)throw new Error('MCP 已停止。');await this.decideUpdate(ep,op.id,op.revision,op.action==='approveUpdate');
       const u=ep.updates.get(op.id)!;
@@ -478,7 +494,7 @@ export class DatabaseAccess {
     const target=ep?.target?this.policyTarget(ep):undefined,policies=target?this.store.policies(target):new Set<string>();
     return {kind:'accessState',updateNotice,endpoint:ep?.listener?.url,connection:ep?.target?.connection,database:ep?.target?.database,
       target,policies:ep?.target?[...ep.tables.values()].map(({schema,name})=>({table:{schema,name},confirm:policies.has(this.relation(ep,{schema,name}))})):[],
-      scripts:ep?[...ep.scripts.values()].map(({run})=>run):[],
+      scripts:ep?[...ep.scripts.values()].map(({run,review})=>({...run,review})):[],
       updates:ep?[...ep.updates.values()].filter(u=>['pending','executing'].includes(u.status)):[],grants:this.store.list().sort((a,b)=>b.created-a.created)};
   }
 }

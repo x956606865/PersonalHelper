@@ -62,7 +62,7 @@ export async function exercise(app,page,psql,local,remote,root){
       }else{
         assert.equal(decisions.length,1);
         await button(card,'运行脚本').click();decisions.push('approved');
-        await assert.rejects(ipc({action:'approveScript',id:run.id}),/已处理/);
+        await assert.rejects(ipc({action:'approveScript',id:run.id,revision:1}),/已处理/);
       }
     }
     await sleep(180);

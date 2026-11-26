@@ -31,17 +31,21 @@ export interface ScriptRunAudit {
   created:number;decision?:'approved'|'denied';started?:number;
   id:string;grantId:string;cwd:string;script:string;args:string[];
   status:'pending'|'denied'|'running'|'stopping'|'stopped'|'finished'|'failed'|'cancelled';
-  exitCode?:number|null;
+  exitCode?:number|null;sourceHash?:string;
 }
 export interface ScriptRun extends ScriptRunAudit {
   stdout?:string;stderr?:string;
 }
+export interface ScriptReview {revision:number;source:string;previousSource?:string}
+export type ScriptRunCard=ScriptRun & {review?:ScriptReview};
 export interface AccessResult {columns:string[];rows:(string|null)[][];more:boolean}
 export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.enum(['state','stop','copyConfig'])}),
   z.object({action:z.literal('writePolicy'),target:z.string(),table:accessTable,confirm:z.boolean()}),
   z.object({action:z.enum(['approveUpdate','denyUpdate']),id:z.uuid(),revision:z.number().int().positive()}),
-  z.object({action:z.enum(['approveScript','denyScript','stopScript']),id:z.uuid()}),
+  z.object({action:z.literal('approveScript'),id:z.uuid(),revision:z.number().int().positive()}),
+  z.object({action:z.literal('denyScript'),id:z.uuid()}),
+  z.object({action:z.literal('stopScript'),id:z.uuid()}),
   z.object({action:z.literal('start'),profile:z.uuid()}),
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
@@ -51,6 +55,6 @@ export const accessActions=z.discriminatedUnion('action',[
 ]);
 export type AccessAction=z.infer<typeof accessActions>;
 export type AccessReply=
-  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;confirm:boolean}[];scripts:ScriptRun[];updates:UpdateProposal[];grants:AccessGrant[]}
+  | {kind:'accessState';endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:{table:AccessTable;confirm:boolean}[];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accessHistory';entries:AccessAudit[];scripts:ScriptRunAudit[]}
   | {kind:'accessResult';result:AccessResult};

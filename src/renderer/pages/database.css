@@ -250,6 +250,9 @@
 .db-extension-history {display:grid;gap:5px;padding:10px 12px;border-radius:8px;background:var(--muted)}
 
 .db-script-card details section {display:grid;gap:4px;margin-top:8px}
+.db-script-review {display:grid;gap:8px;min-width:0}
+.db-script-review summary {cursor:pointer;width:fit-content}
+.db-script-review details[open] summary {margin-bottom:6px}
 .db-script-card pre {margin:0;padding:10px 12px;border-radius:6px;background:var(--muted);font:12px/1.6 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto}
 
 .db-run-history {display:block}

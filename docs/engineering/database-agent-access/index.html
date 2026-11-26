@@ -26,8 +26,8 @@
 <section id="scripts"><header><h2>同一个脚本，谁启动决定了工作台能看见什么</h2><small>03 / 05</small></header>
 <p style="margin-bottom:16px">脚本可以原本就在仓库里，也可以由 Agent 刚写好。上次验收的 <code>check-order.mjs</code> 由测试程序放进了临时仓库。</p>
 <div class="paths"><div class="path"><h3>Agent 自己启动 Node</h3><ol><li>获得任务的临时只读连接串。</li><li>Agent 在自己的终端运行脚本，用 <code>pg</code> 连接工作台。</li><li>工作台把经过代理的 SQL、参数和结果记在该任务下。</li></ol></div>
-<div class="path"><h3>工作台受托启动 Node</h3><ol><li>Agent 提交本机工作目录、脚本相对路径和命令参数。</li><li>用户单独批准该次运行。工作台启动 Node，向进程注入专用 <code>DATABASE_URL</code>。</li><li>专用连接绑定运行 ID，每条 SQL 都可归到这一次脚本运行。</li></ol></div></div>
-<table class="ledger"><tr><th>查看脚本</th><td>自启动时无法从 SQL 推断脚本名或源码。受托启动时可以展示确定的文件路径和启动参数。</td></tr><tr><th>点击停止</th><td>工作台能停止自己启动的进程和该次运行的在途数据库查询。外部进程由启动它的一方控制。</td></tr></table>
+<div class="path"><h3>工作台受托启动 Node</h3><ol><li>Agent 提交本机工作目录、脚本相对路径和命令参数。</li><li>用户可展开入口源码。批准该版本后，工作台启动 Node，向进程注入专用 <code>DATABASE_URL</code>。</li><li>专用连接绑定运行 ID，每条 SQL 都可归到这一次脚本运行。</li></ol></div></div>
+<table class="ledger"><tr><th>查看脚本</th><td>自启动时无法从 SQL 推断脚本名或源码。受托启动时显示路径、参数和入口源码。若文件已更改，旧审批会显示差异，需单独确认新版。</td></tr><tr><th>点击停止</th><td>工作台能停止自己启动的进程和该次运行的在途数据库查询。外部进程由启动它的一方控制。</td></tr></table>
 <div class="foot">数据库授权限制经过该连接的操作。受托运行的 Node 脚本仍在本机执行，脚本的文件和网络操作不属于数据库授权范围。</div></section>
 <section id="write"><header><h2>Agent 要改一行数据，中间要经过哪些确认？</h2><small>04 / 05</small></header>
 <div class="flow"><div class="box"><div class="eyebrow">表策略</div><h3>用户允许提议更新</h3>按目标库和表开启。默认禁止写入。</div><div class="arrow">→</div><div class="box"><div class="eyebrow">任务授权</div><h3>批准该表的提议资格</h3>Agent 在该任务中才可以提交具体变更。</div><div class="arrow">→</div><div class="box gold"><div class="eyebrow">逐次审批</div><h3>用户看原值和新值</h3>按完整主键定位一行；工作台记录原值和行版本，展示本次修改。</div></div>

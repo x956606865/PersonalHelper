@@ -1,26 +1,11 @@
-import {useEffect,useMemo,useState} from 'react';
-import {structuredPatch} from 'diff';
+import {useEffect,useState} from 'react';
+import {FileDiff} from '../components/file-diff';
 import {Dialog,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 
 const editable=(text:string)=>text.replace(/^\uFEFF/,'').replaceAll('\r\n','\n');
 const diagnostic=(error:unknown)=>String(error instanceof Error?error.message:error).replace(/^Error invoking remote method .*?: Error: /,'');
-
-function FileDiff({before,after}:{before:string;after:string}) {
-  const patch=useMemo(()=>structuredPatch('','',before,after,undefined,undefined,{context:3,timeout:300}),[before,after]);
-  if(!patch)return <div className="ssh-text-comparison"><label>远端原文<pre>{before}</pre></label><label>待保存草稿<pre>{after}</pre></label></div>;
-  return <pre className="ssh-text-diff" aria-label="文件差异" tabIndex={0}>{patch.hunks.map(hunk=>{
-    const groups:{kind:string;lines:string[]}[]=[];
-    for(const line of hunk.lines){
-      const kind=line[0] ?? ' ';
-      if(groups.at(-1)?.kind!==kind)groups.push({kind,lines:[]});
-      groups.at(-1)!.lines.push(line);
-    }
-    return <span key={hunk.oldStart+'-'+hunk.newStart}><span className="ssh-diff-range">{'@@ -'+hunk.oldStart+','+hunk.oldLines+' +'+hunk.newStart+','+hunk.newLines+' @@\n'}</span>
-      {groups.map((g,i)=><span key={i} data-change={g.kind}>{g.lines.join('\n')+'\n'}</span>)}</span>;
-  })}</pre>;
-}
 
 export function TerminalFileEditor({pane,host,cwd,name,back}:{pane:string;host:string;cwd:string;name:string;back:()=>void}) {
   const client=api.terminal!,toast=useToast();
@@ -67,7 +52,7 @@ export function TerminalFileEditor({pane,host,cwd,name,back}:{pane:string;host:s
       <code className="ssh-log-path">{cwd.endsWith('/')?cwd:cwd+'/'}{name}</code>
       {conflict && <p role="alert">远端文件已更改，草稿已保留。请与最新内容重新比较。</p>}
       {error && <p role="alert">{error}</p>}
-      {base?(review?<FileDiff before={before} after={draft}/>:<textarea className="input" aria-label="文件内容" autoFocus spellCheck={false}
+      {base?(review?<FileDiff before={before} after={draft} beforeLabel="远端原文" afterLabel="待保存草稿"/>:<textarea className="input" aria-label="文件内容" autoFocus spellCheck={false}
         value={draft} onChange={e=>{setDraft(e.target.value);setError('');}}/>):!error && <p role="status">正在读取…</p>}
     </div>
   </Dialog>;

@@ -1,0 +1,31 @@
+{
+  "first": "06e529462ab9b525a4afdba21414de9fe2c4ac43b4d91b921350817068dd842d",
+  "approved": "0b20a3738fa519e267f97432c818bf2c41a38e421bfb3a5b10e0c0a99af3a2c3",
+  "oldCard": {
+    "status": "pending",
+    "starts": 0,
+    "queries": 0
+  },
+  "approvedCard": {
+    "starts": 1,
+    "exitCode": 0,
+    "queries": [
+      {
+        "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+        "params": [
+          "42"
+        ]
+      },
+      {
+        "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+        "params": [
+          "43"
+        ]
+      }
+    ],
+    "tickets": [
+      "QA-b61b56a9",
+      "QA-ADDRESS-43"
+    ]
+  }
+}
