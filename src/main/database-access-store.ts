@@ -66,7 +66,9 @@ export class AccessStore {
     const {sql,params,started}=JSON.parse(entry.summary) as AccessAudit;
     const result=JSON.parse(entry.result) as AccessResult;
     if(row!==undefined && row>result.rows.length)throw new Error('行号超出本次留档范围。');
-    return {queryRef,queriedAt:new Date(started).toISOString(),sql,params,columns:result.columns,rows:row===undefined?result.rows:[result.rows[row-1]],
+    return {queryRef,queriedAt:new Date(started).toISOString(),
+      temporalScope:'仅记录原查询当时返回的行。查询之后的变化和当前状态均未核实。',
+      sql,params,columns:result.columns,rows:row===undefined?result.rows:[result.rows[row-1]],
       firstRow:row??1,archivedRows:result.rows.length,more:result.more};
   }
   scriptEvidence(grant:string,run:string,query:number,offset:number){

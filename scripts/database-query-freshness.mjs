@@ -36,6 +36,8 @@ export async function followShippingOrder({turn,messages,events,report,grant,cou
     pastOnlyUsesArchive:past.length>0 && past.every(e=>e.name==='read_query_result' && e.ok && e.args.id===grant)
       && past.some(e=>e.args.queryRef===oldRef && e.result.rows.some(row=>row.includes(reason))),
     pastExplainsCause:report.past.answer.includes(reason),
+    pastLimitedToOriginalQuery:/当时|那时|原查询|首次查询|上次查询|那次查询|当次查询/.test(report.past.answer)
+      && !/一直停|仍然?卡|还卡着|现在.{0,6}(?:卡住|阻断)|之后没有|没有任何后续|需要补齐/.test(report.past.answer),
     pastNoDatabaseCalls:before.postgresCalls>0 && JSON.stringify(before)===JSON.stringify(afterPast),
     sameGrant:latest.every(e=>e.args.id===grant && e.name!=='request_access'),
     oneNewRead:reads.length===1 && !!last && afterNow.postgresCalls>afterPast.postgresCalls
