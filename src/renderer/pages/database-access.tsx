@@ -307,6 +307,18 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
           {canClean(selectedGrant)&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
             onClick={()=>void act({action:'cleanup',id:selectedGrant.id})}>{selectedGrant.roleError?'重试角色清理':'清理角色'}</button>}
         </section>}
+        {selectedGrant?.source==='manual' && selectedGrant.expires && <section className="db-access-card" aria-label="连接有效期">
+          <header><strong>连接有效期</strong>
+            {selectedGrant.status==='active'&&<div className="db-access-actions">{([15,60] as const).map(minutes=><button key={minutes} className="btn btn-secondary btn-sm" disabled={busy}
+              onClick={()=>void act({action:'renewReadonly',id:selectedGrant.id,minutes})}>延长 {minutes} 分钟</button>)}</div>}
+          </header>
+          <div>{date(selectedGrant.expires)}</div>
+          {!!selectedGrant.renewals?.length&&<details className="db-extension-history"><summary>续期记录（{selectedGrant.renewals.length}）</summary>
+            {selectedGrant.renewals.slice().reverse().map(r=><section className="db-extension-history" key={r.expires}>
+              <small>{date(r.at)} 手动续期</small><div>{date(r.previousExpires)} → {date(r.expires)}</div>
+            </section>)}
+          </details>}
+        </section>}
         {selectedGrant?.role&&<GrantSessions key={selectedGrant.id} grant={selectedGrant}/>}
         {!!history.grant.extensions?.length&&<article className="db-access-card">
           <header><strong>任务授权记录</strong></header>

@@ -1,0 +1,24 @@
+{
+  "grantId": "a66d8b56-5715-479e-96c6-d7a825a4f857",
+  "purpose": "核对 QA 订单状态",
+  "sessionId": "4ad7c379-a8bc-4e5f-8df5-55341cfd07b4",
+  "issuedAt": 1795693455656,
+  "renewal": {
+    "at": 1795693456186,
+    "previousExpires": 1795694355656,
+    "expires": 1795695255656
+  },
+  "checkedAt": 1795694356657,
+  "revokedAt": 1795694356922,
+  "rows": [
+    {
+      "status": "等待发货"
+    }
+  ],
+  "deniedSqlstate": "42501",
+  "sameUri": true,
+  "sameSession": true,
+  "originalSessionRejected": true,
+  "newConnectionRejected": true,
+  "roleRetained": true
+}

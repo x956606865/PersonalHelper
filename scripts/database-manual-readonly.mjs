@@ -4,9 +4,9 @@ import path from 'node:path';
 import {Client} from 'pg';
 
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
-export async function exercise(app,page,psql,remote,{expiry=false,interruptSsh}={}){
-  const dir=path.resolve(interruptSsh?'docs/plans/assets/database-manual-role-cleanup':expiry?'docs/plans/assets/database-manual-expiry':'docs/plans/assets/database-manual-readonly');
-  const minutes=expiry?15:60;
+export async function exercise(app,page,psql,remote,{expiry=false,renewal=0,interruptSsh}={}){
+  const dir=path.resolve(renewal===60?'docs/plans/assets/database-manual-renewal/hour':renewal?'docs/plans/assets/database-manual-renewal':interruptSsh?'docs/plans/assets/database-manual-role-cleanup':expiry?'docs/plans/assets/database-manual-expiry':'docs/plans/assets/database-manual-readonly');
+  const minutes=expiry||renewal?15:60;
   await mkdir(dir,{recursive:true});
   const purpose='核对 QA 订单状态';
   const privateValue='fixture-private-phone';
@@ -48,13 +48,17 @@ export async function exercise(app,page,psql,remote,{expiry=false,interruptSsh}=
   report.grant={connection:grant.connection,database:grant.database,purpose,approved:grant.approved,minutes,source:grant.source};
   await manager.screenshot({path:path.join(dir,'issued.png')});
   await button(manager,'关闭').click();
-  const client=new Client({connectionString:uri});client.on('error',()=>{});
+  const client=new Client({connectionString:uri,...(renewal?{application_name:'QA 订单核对'}:{})});client.on('error',()=>{});
   try{
     await client.connect();
     report.rows=(await client.query('SELECT order_no,status FROM ops.orders WHERE order_no=$1',[42])).rows;
     assert.deepEqual(report.rows,[{order_no:42,status:'等待发货'}]);
     for(const sql of ['SELECT phone FROM ops.orders','SELECT * FROM ops.orders']){
       await assert.rejects(client.query(sql),/permission denied/i);
+    }
+    if(renewal){
+      await (await import('./database-manual-renewal.mjs')).verify({app,page,psql,remote,client,uri,grant,operation,dir,minutes:renewal});
+      return;
     }
     if(expiry){
       const {verifyExpiry}=await import('./database-manual-expiry.mjs');

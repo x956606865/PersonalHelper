@@ -49,9 +49,10 @@ const sessionArchive=process.argv.includes('--session-archive');
 const panelCancel=process.argv.includes('--panel-cancel');
 const clientSessions=panelCancel || process.argv.includes('--client-sessions');
 const grantOverview=process.argv.includes('--grant-overview');
+const renewalMinutes=process.argv.includes('--manual-renewal-hour')?60:process.argv.includes('--manual-renewal')?15:0;
 const manualExpiry=process.argv.includes('--manual-expiry');
 const sshCleanup=process.argv.includes('--manual-role-cleanup');
-const manualReadonly=sshCleanup || manualExpiry || process.argv.includes('--manual-readonly');
+const manualReadonly=renewalMinutes || sshCleanup || manualExpiry || process.argv.includes('--manual-readonly');
 const externalClients=transactions || cancel || process.argv.includes('--external-pg-clients');
 const readonlyWire=process.argv.includes('--agent-readonly-uri');
 const queryFreshness=process.argv.includes('--agent-query-freshness');
@@ -228,7 +229,7 @@ try{
           [ "$pid" = 1 ] || kill -KILL "$pid" 2>/dev/null || true
         esac
       done`):undefined;
-    await (await import('./database-manual-readonly.mjs')).exercise(app,page,psql,remote,{expiry:manualExpiry,interruptSsh});
+    await (await import('./database-manual-readonly.mjs')).exercise(app,page,psql,remote,{expiry:manualExpiry,renewal:renewalMinutes,interruptSsh});
   }
   if(externalClients)await (await import('./database-external-clients.mjs')).exercise(app,page,psql,remote,{transactions,cancel});
   if(readonlyWire)await (await import('./database-readonly-uri.mjs')).exercise(app,page,psql,remote);
@@ -275,6 +276,7 @@ try{
   await app.close();app=undefined;
   if(quitRole)assert.equal(psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname='"+quitRole+"'"),'1');
   await launch();
+  if(renewalMinutes)await (await import('./database-manual-renewal.mjs')).afterRestart(page,renewalMinutes);
   if(streamed)await streaming.verify(page,psql,remote,streamed);
   if(archived)await archive.verify(page,psql,remote,archived);
   if(stoppedScripts)await (await import('./database-script-stop.mjs')).afterRestart(page,stoppedScripts);

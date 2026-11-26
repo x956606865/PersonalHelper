@@ -223,6 +223,10 @@ export class DatabaseAccess {
       check();this.changed();
     }catch(e){if(this.current===ep)await this.stop();else{ep.listener?.close();ep.target?.close();}throw e;}
   }
+  private scheduleExpiry(ep:Endpoint,lease:Lease){
+    clearTimeout(lease.timer);
+    lease.timer=setTimeout(()=>void this.end(ep,lease,'expired'),Math.max(0,lease.grant.expires!-Date.now()));
+  }
   private async approveReadScope(ep:Endpoint,lease:Lease,approved:ApprovedTable[],minutes:number){
     this.validateApproval(ep,lease.grant.requested,approved);
     const decided=Date.now(),expires=decided+minutes*60000;
@@ -239,7 +243,7 @@ export class DatabaseAccess {
     }finally{lease.provision=undefined;}
     if(!this.live(ep) || grant.status!=='pending')throw new Error('申请已结束。');
     delete grant.roleError;Object.assign(grant,{approved,status:'active',decided,expires,roleState:'ready'});
-    this.store.save(grant);clearTimeout(lease.timer);lease.timer=setTimeout(()=>void this.end(ep,lease,'expired'),Math.max(0,expires-Date.now()));this.changed();
+    this.store.save(grant);this.scheduleExpiry(ep,lease);this.changed();
   }
   private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'}>){
     const id=randomUUID();
@@ -717,6 +721,18 @@ export class DatabaseAccess {
       if(u.status!=='pending')updateNotice={message:u.status==='committed'?'已提交 1 行更新':u.message!,failed:u.status==='closed' && op.action==='approveUpdate'};
     }
     if(op.action==='approveExtension'||op.action==='denyExtension')await this.decideExtension(ep,op);
+    if(op.action==='renewReadonly'){
+      const lease=manual?.leases.get(op.id);
+      if(!manual || !lease)throw new Error('此临时只读连接已结束，无法续期。');
+      this.requireActive(manual,lease);
+      const grant=lease.grant,previousExpires=grant.expires!;
+      const expires=previousExpires+op.minutes*60000;
+      const renewals=[...(grant.renewals??[]),{at:Date.now(),previousExpires,expires}];
+      this.store.save({...grant,expires,renewals});
+      Object.assign(grant,{expires,renewals});
+      this.scheduleExpiry(manual,lease);
+      this.changed();
+    }
     if(op.action==='copyReadonlyUri'){
       const lease=ep?.leases.get(op.id);
       if(!ep||ep.owner!==owner||!lease)throw new Error('此窗口没有对应的任务授权。');

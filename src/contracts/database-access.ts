@@ -15,6 +15,7 @@ export interface AccessExtension {
 }
 export interface AccessGrant {
   source?:'manual';
+  renewals?:{at:number;previousExpires:number;expires:number}[];
   extensions?:AccessExtension[];initialApproved?:ApprovedTable[];
   id:string;purpose:string;connection:string;profileId:string;destination:string;database:string;requested:RequestedTable[];approved:z.infer<typeof tablePermission>[];
   role?:string;roleState?:'cleanupPending'|'ready'|'removed';roleError?:string;roleTarget?:string;
@@ -58,6 +59,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('issueReadonly'),profile:z.uuid(),identity:z.string(),purpose:z.string().trim().min(1).max(500),
     tables:z.array(accessTable.extend({oid:z.string(),columns:z.array(identifier).min(1).max(1600).optional()})).min(1).max(32),
     minutes:z.union([z.literal(15),z.literal(60)])}),
+  z.object({action:z.literal('renewReadonly'),id:z.uuid(),minutes:z.union([z.literal(15),z.literal(60)])}),
   z.object({action:z.literal('approveExtension'),id:z.uuid(),extension:z.uuid(),tables:z.array(tablePermission).min(1).max(32)}),
   z.object({action:z.literal('denyExtension'),id:z.uuid(),extension:z.uuid()}),
   z.object({action:z.literal('approve'),id:z.uuid(),tables:z.array(tablePermission).min(1).max(32),minutes:z.union([z.literal(15),z.literal(60)])}),
