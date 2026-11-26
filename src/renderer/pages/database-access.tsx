@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {tableKey,type McpConnectionState,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
+import {defaultMcpCredentialId,tableKey,type McpConnectionState,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
 import {api} from '../lib/bridge';
@@ -147,6 +147,7 @@ function GrantTarget({grant}:{grant:AccessGrant}){
     <dl>{[['项目',grant.projectName??'未关联项目'],['连接',grant.connection],['库名',grant.database]].map(([label,value])=>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <small>{grant.destination}</small>
+    {grant.credential&&<span>MCP 客户端 · {grant.credential.name}</span>}
   </div>;
 }
 function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;writable:Set<string>;catalog:ColumnCatalog;busy:boolean;act:(a:AccessAction)=>void;history:()=>void}){
@@ -299,7 +300,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selection,setSelection]=useState<string[]>();
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
-  const [error,setError]=useState(''),[copied,setCopied]=useState(false);
+  const [error,setError]=useState(''),[copied,setCopied]=useState<string>();
+  const [newCredential,setNewCredential]=useState<string>(),[confirmDisable,setConfirmDisable]=useState<string>();
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
   const [sessionFilter,setSessionFilter]=useState('');
@@ -353,7 +355,10 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);if(op.action==='stop')setSelection(undefined);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
+      if(r.kind==='accessState'){setState(r);if(op.action==='stop')setSelection(undefined);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig'?op.credentialId??defaultMcpCredentialId:undefined);
+        if(op.action==='createCredential')setNewCredential(undefined);
+        if(op.action==='disableCredential')setConfirmDisable(undefined);
+        if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
       if(r.kind==='readonlyCatalog'){if(op.action==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setReviewAccount(false);setAccountMinutes(15);setPolicyKey('');}setDraft(r);}
       if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount'||op.action==='issueReviewedAccount')){setDraft(undefined);setNotice(op.action==='issueReviewedAccount' || op.action==='issueReadonly' && op.tables.some(t=>t.mode==='propose_update')?'已签发审批更新连接':'已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
@@ -394,7 +399,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   }
   return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?(reviewAccount?'创建审批更新连接':'创建临时只读连接'):manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
     {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
-        <strong>{selectedGrant.purpose}</strong><small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]} · {date(selectedGrant.created)}</small></div>}
+        <strong>{selectedGrant.purpose}</strong>{selectedGrant.credential&&<small>MCP 客户端 · {selectedGrant.credential.name}</small>}<small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]} · {date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
       {overview&&state&&<div hidden={!!history}><GrantOverview grants={state.grants} busy={busy} open={g=>void act({action:'history',id:g.id},g)}/></div>}
       {!history&&!overview&&!manualProfile&&state?.updates.map(u=>
@@ -514,8 +519,22 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
               void act({action:'rememberMcp',enabled,profiles:sharing}).finally(()=>setChangingRestore(undefined));
             }}/>下次打开工作台时恢复 MCP</label>
           {state?.restoreError&&<Notice tone="error">{state.restoreError}</Notice>}
-          <div className="db-access-actions">{state?.endpoint?<><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyConfig'})}>{copied?'已复制配置':'复制客户端配置'}</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'stop'})}>停止 MCP</button></>:
+          {state?.endpoint&&<section className="db-mcp-credentials" aria-label="客户端凭据">
+            <header><strong>客户端凭据</strong><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setNewCredential('')}>新增客户端</button></header>
+            {newCredential!==undefined&&<form onSubmit={e=>{e.preventDefault();if(newCredential.trim()&&!busy)void act({action:'createCredential',name:newCredential.trim()});}}>
+              <input className="input" aria-label="客户端名称" placeholder="客户端名称" maxLength={80} autoFocus value={newCredential} onChange={e=>setNewCredential(e.target.value)}/>
+              <button className="btn btn-primary btn-sm" disabled={busy||!newCredential.trim()}>新增</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setNewCredential(undefined)}>取消</button></form>}
+            {state.credentials.map(c=><div className="db-mcp-credential" key={c.id} role="group" aria-label={c.name}>
+              <div className="db-mcp-credential-row"><strong>{c.name}</strong>{c.enabled?<div className="db-access-actions">
+                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig',credentialId:c.id})}>{copied===c.id?'已复制配置':c.id===defaultMcpCredentialId?'复制客户端配置':'复制配置'}</button>
+                <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>setConfirmDisable(c.id)}>停用</button></div>:<small>已停用</small>}</div>
+              {c.enabled&&confirmDisable===c.id&&<div className="db-mcp-credential-confirm">
+                <span>停用「{c.name}」并撤销它的全部临时连接？</span><div className="db-access-actions">
+                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setConfirmDisable(undefined)}>取消</button>
+                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'disableCredential',credentialId:c.id})}>确认停用</button></div></div>}
+            </div>)}</section>}
+          <div className="db-access-actions">{state?.endpoint?<button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'stop'})}>停止 MCP</button>:
             <button className="btn btn-primary btn-sm" disabled={!state||busy} onClick={()=>act({action:'start',profiles:sharing})}>启用 MCP</button>}</div>
         </section>
         <section className="db-access-card db-mcp-databases" aria-label="允许客户端申请的数据库">

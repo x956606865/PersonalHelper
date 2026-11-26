@@ -76,7 +76,8 @@ const projectBinding=process.argv.includes('--project-binding')?await import('./
 const projectRouting=process.argv.includes('--project-routing')?await import('./database-project-routing.mjs'):undefined;
 const restoreMcp=process.argv.includes('--restore-mcp')?await import('./database-restore-mcp.mjs'):undefined;
 const waitApproval=process.argv.includes('--wait-approval');
-const projectFixtures=projectRouting || restoreMcp || waitApproval;
+const clientCredentials=process.argv.includes('--client-credentials')?await import('./database-client-credentials.mjs'):undefined;
+const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCredentials;
 const multiMcp=process.argv.includes('--multi-mcp');
 const localName=projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
 const shots=projectFixtures || projectBinding || multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
@@ -204,6 +205,7 @@ try{
   await writeFile(path.join(root,'known_hosts'),'[127.0.0.1]:'+sshPort+' '+pub+'\n');
   const config=path.join(root,'ssh_config');
   await writeFile(config,'Host staging-db\n HostName 127.0.0.1\n '+(connectionImport?'':'IdentityFile '+root+'/key\n')+' IdentitiesOnly yes\n UserKnownHostsFile '+root+'/known_hosts\n');
+  const legacyCredential=await clientCredentials?.seedLegacy(profile);
   await launch();await page.evaluate(host=>localStorage.setItem('reipanel.ssh.hosts',JSON.stringify([host])),
     {name:'运维跳板',target:'tester@staging-db',port:Number(sshPort),config,...(connectionImport?{auth:{method:'key',identity:path.join(root,'key')}}:{})});
   if(projectFixtures)await (await import('./database-project-routing.mjs')).seed(page);
@@ -220,6 +222,7 @@ try{
   await page.getByRole('button',{name:'列结构',exact:true}).click();
   const columns=page.getByRole('table',{name:'列结构'});assert.deepEqual(await columns.locator('tbody tr').first().locator('td:nth-child(-n+4)').allTextContents(),['id','integer','否','是']);
   await page.locator('.db-page').screenshot({path:path.join(shots,'columns.png')});
+  const credentialRun=await clientCredentials?.exercise(app,page,legacyCredential);
   if(waitApproval)await (await import('./database-wait-approval.mjs')).exercise(app,page,psql,local,remote);
   if(projectRouting)await projectRouting.exercise(app,page,psql,local,remote);
   if(queryEvidence)await (await import('./database-query-evidence.mjs')).exercise(app,page,psql,remote,{freshness:queryFreshness});
@@ -322,6 +325,7 @@ try{
     await restoreMcp.verifyStopped(page,restoreFixture);
     await page.getByRole('button',{name:'数据库',exact:true}).click();
   }else await launch();
+  if(clientCredentials)await clientCredentials.afterRestart(app,page,credentialRun);
   if(projectBinding)await projectBinding.verifyRestart(page,localName,remoteName);
   if(sharedMcp)await sharedMcp.afterRestart(page,savedMcp,localName,remoteName);
   if(savedAccount){

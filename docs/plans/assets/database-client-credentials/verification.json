@@ -1,0 +1,54 @@
+{
+  "legacyAddressAndTokenPreserved": true,
+  "clients": [
+    {
+      "source": "桌面助手",
+      "project": "订单",
+      "connection": "QA",
+      "database": "inventory",
+      "audits": [
+        {
+          "query": "SELECT origin FROM ops.\"Service checks\" WHERE id=$1",
+          "session": "40557c19-a64f-44c5-986c-fb7d045e504c",
+          "outcome": "success",
+          "params": [
+            "2"
+          ]
+        },
+        {
+          "query": "SELECT origin FROM ops.\"Service checks\" WHERE id=$1",
+          "session": "40557c19-a64f-44c5-986c-fb7d045e504c",
+          "outcome": "success",
+          "params": [
+            "1"
+          ]
+        }
+      ],
+      "archivedResult": "REMOTE"
+    },
+    {
+      "source": "本地脚本",
+      "project": "订单",
+      "connection": "QA",
+      "database": "inventory",
+      "audits": [
+        {
+          "query": "SELECT origin FROM ops.\"Service checks\" WHERE id=$1",
+          "session": "cc72972a-989e-40be-a78f-2ca2c81d8bd6",
+          "outcome": "success",
+          "params": [
+            "1"
+          ]
+        }
+      ],
+      "archivedResult": "REMOTE"
+    }
+  ],
+  "disabledTokenHttpStatus": 403,
+  "addressShared": true,
+  "tokensDistinct": true,
+  "otherClientGrantDenied": true,
+  "disabledSessionClosed": true,
+  "disabledUriReconnectRejected": true,
+  "disablePersistedAfterRestart": true
+}

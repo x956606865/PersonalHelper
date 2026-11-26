@@ -329,3 +329,10 @@
 
 .db-mcp-restore {display:flex;align-items:center;gap:10px;width:fit-content;min-height:32px;font-size:13px;cursor:pointer}
 .db-mcp-restore input {width:16px;height:16px;margin:0}
+
+.db-mcp-credentials { display: grid; gap: 8px; }
+.db-mcp-credentials > header, .db-mcp-credential-row, .db-mcp-credential-confirm, .db-mcp-credentials form { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.db-mcp-credentials form .input { flex: 1; min-width: 140px; }
+.db-mcp-credential { border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; }
+.db-mcp-credential-row strong { overflow-wrap: anywhere; }
+.db-mcp-credential-confirm { padding-top: 10px; }

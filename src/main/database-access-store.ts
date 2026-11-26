@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import {chmodSync,openSync,closeSync,existsSync} from 'node:fs';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {defaultMcpCredentialId,type McpCredential} from '../contracts/database-access';
 import type {AccessAudit,AccessGrant,AccessResult,ScriptRun,ScriptRunAudit} from '../contracts/database-access';
 
 export class AccessStore {
@@ -16,6 +18,8 @@ export class AccessStore {
           CASE json_extract(record,'$.status') WHEN 'stopping' THEN 'stopped' ELSE 'cancelled' END)
           WHERE json_extract(record,'$.status') IN ('pending','running','stopping');
         CREATE TABLE IF NOT EXISTS mcp_config(id INTEGER PRIMARY KEY CHECK(id=1),port INTEGER NOT NULL,token TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS mcp_credentials(id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE);
+        CREATE UNIQUE INDEX IF NOT EXISTS mcp_active_names ON mcp_credentials(name COLLATE NOCASE) WHERE token IS NOT NULL;
         CREATE TABLE IF NOT EXISTS mcp_restore(id INTEGER PRIMARY KEY CHECK(id=1), running INTEGER NOT NULL, profiles TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS write_policies(target TEXT, relation TEXT, PRIMARY KEY(target,relation));
         CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY,grant_id TEXT NOT NULL,summary TEXT NOT NULL,result TEXT);
@@ -23,6 +27,10 @@ export class AccessStore {
         UPDATE reads SET summary=json_set(summary,'$.outcome','cancelled','$.error','工作台已关闭。')
           WHERE json_extract(summary,'$.outcome')='running';
         CREATE INDEX IF NOT EXISTS reads_by_grant ON reads(grant_id,id)`);
+      db.transaction(()=>{
+        db.prepare(`INSERT OR IGNORE INTO mcp_credentials(id,name,token) SELECT ?,'默认客户端',token FROM mcp_config WHERE token<>''`).run(defaultMcpCredentialId);
+        db.prepare("UPDATE mcp_config SET token='' WHERE token<>''").run();
+      })();
       this.connection=db;
       // An MCP endpoint and its capabilities belong to one workbench run.
       for(const grant of this.list())if(grant.status==='pending'||grant.status==='active')
@@ -31,8 +39,28 @@ export class AccessStore {
     }
     return this.connection;
   }
-  mcpConfig(){return this.db.prepare<[],{port:number;token:string}>('SELECT port,token FROM mcp_config WHERE id=1').get();}
-  saveMcpConfig(port:number,token:string){this.db.prepare('INSERT INTO mcp_config VALUES (1,?,?)').run(port,token);}
+  mcpConfig(){return this.db.prepare<[],{port:number}>('SELECT port FROM mcp_config WHERE id=1').get();}
+  saveMcpPort(port:number){
+    this.db.transaction(()=>{
+      this.db.prepare("INSERT INTO mcp_config VALUES (1,?,'')").run(port);
+      this.addCredential('默认客户端',defaultMcpCredentialId);
+    })();
+  }
+  addCredential(name:string,id:string=randomUUID()){
+    if(this.db.prepare('SELECT 1 FROM mcp_credentials WHERE name=? COLLATE NOCASE AND token IS NOT NULL').get(name))throw new Error('已有同名客户端凭据。');
+    this.db.prepare('INSERT INTO mcp_credentials VALUES (?,?,?)').run(id,name,randomBytes(32).toString('base64url'));
+  }
+  credentials(){
+    return this.db.prepare<[],McpCredential & {enabled:number}>('SELECT id,name,token IS NOT NULL AS enabled FROM mcp_credentials ORDER BY rowid').all()
+      .map(row=>({...row,enabled:!!row.enabled}));
+  }
+  credentialForToken(token:string){return this.db.prepare<[string],McpCredential>('SELECT id,name FROM mcp_credentials WHERE token=?').get(token);}
+  credentialToken(id:string){
+    const token=this.db.prepare<[string],{token:string|null}>('SELECT token FROM mcp_credentials WHERE id=?').get(id)?.token;
+    if(!token)throw new Error('客户端凭据已停用或不存在。');
+    return token;
+  }
+  disableCredential(id:string){this.db.prepare('UPDATE mcp_credentials SET token=NULL WHERE id=?').run(id);}
   mcpRestore(){
     if(!this.connection && !existsSync(this.file))return;
     const row=this.db.prepare<[],{running:number;profiles:string}>('SELECT running,profiles FROM mcp_restore WHERE id=1').get();
