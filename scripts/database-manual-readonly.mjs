@@ -3,9 +3,10 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {Client} from 'pg';
 
-const dir=path.resolve('docs/plans/assets/database-manual-readonly');
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
-export async function exercise(app,page,psql,remote){
+export async function exercise(app,page,psql,remote,{expiry=false}={}){
+  const dir=path.resolve(expiry?'docs/plans/assets/database-manual-expiry':'docs/plans/assets/database-manual-readonly');
+  const minutes=expiry?15:60;
   await mkdir(dir,{recursive:true});
   const purpose='核对 QA 订单状态';
   const privateValue='fixture-private-phone';
@@ -13,6 +14,10 @@ export async function exercise(app,page,psql,remote){
     INSERT INTO ops.orders VALUES(42,'等待发货','${privateValue}');
     ALTER ROLE browser CREATEROLE; GRANT USAGE ON SCHEMA ops TO browser WITH GRANT OPTION;
     GRANT SELECT ON ops.orders TO browser WITH GRANT OPTION`);
+  if(expiry)psql(remote,`ALTER TABLE ops.orders ENABLE ROW LEVEL SECURITY;
+    CREATE FUNCTION ops.wait_for_expiry_test() RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock_shared(42733); RETURN true; END $$;
+    CREATE POLICY wait_for_reader ON ops.orders FOR SELECT USING (ops.wait_for_expiry_test())`);
   const roles=()=>psql(remote,"SELECT count(*) FROM pg_roles WHERE rolname LIKE 'rei_mcp_%'");
   const operation=op=>page.evaluate(operation=>window.reiPanel.database.request({kind:'agentAccess',operation}),op);
   const report={};
@@ -25,7 +30,7 @@ export async function exercise(app,page,psql,remote){
   await draft.getByLabel('ops.orders 的读取范围').selectOption('columns');
   await draft.getByLabel('order_no',{exact:true}).check();
   await draft.getByLabel('status',{exact:true}).check();
-  await draft.getByLabel('授权时长').selectOption('60');
+  await draft.getByLabel('授权时长').selectOption(String(minutes));
   assert.equal(roles(),'0');
   await draft.screenshot({path:path.join(dir,'scope.png')});
   await button(draft,'签发只读连接').click();
@@ -38,9 +43,9 @@ export async function exercise(app,page,psql,remote){
   assert.equal(state.grants.length,1);
   const grant=state.grants[0];
   assert.deepEqual(grant.approved,[{schema:'ops',name:'orders',columns:['order_no','status'],mode:'read'}]);
-  assert.equal(grant.expires-grant.decided,3600000);
+  assert.equal(grant.expires-grant.decided,minutes*60000);
   assert.equal(roles(),'1');
-  report.grant={connection:grant.connection,database:grant.database,purpose,approved:grant.approved,minutes:60,source:grant.source};
+  report.grant={connection:grant.connection,database:grant.database,purpose,approved:grant.approved,minutes,source:grant.source};
   await manager.screenshot({path:path.join(dir,'issued.png')});
   await button(manager,'关闭').click();
   const client=new Client({connectionString:uri});client.on('error',()=>{});
@@ -51,11 +56,19 @@ export async function exercise(app,page,psql,remote){
     for(const sql of ['SELECT phone FROM ops.orders','SELECT * FROM ops.orders']){
       await assert.rejects(client.query(sql),/permission denied/i);
     }
+    if(expiry){
+      const {verifyExpiry}=await import('./database-manual-expiry.mjs');
+      report.expiry=await verifyExpiry({uri,client,psql,remote,grant});
+    }
     await button(page,'临时只读连接').click();
-    const ended=new Promise(resolve=>client.once('end',resolve));
-    await button(card,'撤销授权').click();
+    if(expiry)await card.getByText('已过期',{exact:true}).waitFor();
+    else{
+      const ended=new Promise(resolve=>client.once('end',resolve));
+      await button(card,'撤销授权').click();
+      await ended;
+    }
     await card.getByText(/角色 · 已清理/).waitFor();
-    await ended;
+    if(expiry)await manager.screenshot({path:path.join(dir,'expired.png')});
     await assert.rejects(client.query('SELECT status FROM ops.orders'));
     const fresh=new Client({connectionString:uri,connectionTimeoutMillis:2000});
     try{await assert.rejects(fresh.connect(),/ECONNREFUSED/);}finally{await fresh.end();}
@@ -68,13 +81,23 @@ export async function exercise(app,page,psql,remote){
     await row.scrollIntoViewIfNeeded();
     await log.screenshot({path:path.join(dir,'archive.png')});
     const {entries}=await operation({action:'history',id:grant.id});
-    report.audit=entries.map(({sql,params,rows,outcome,error})=>({sql,params,rows,outcome,error}));
+    if(expiry){
+      const interrupted=entries.filter(e=>e.sql===report.expiry.sql && e.operation==='query');
+      assert.equal(interrupted.length,1);
+      assert.match(interrupted[0].error,/授权已结束/);
+      assert.equal(interrupted[0].outcome,'failed');
+      const saved=(await operation({action:'state'})).grants.find(g=>g.id===grant.id);
+      assert.equal(saved.status,'expired');assert.equal(saved.roleState,'removed');
+      report.expiry.endedAt=new Date(saved.ended).toISOString();
+    }
+    report.audit=entries.map(({operation,sql,params,rows,outcome,error})=>({operation,sql,params,rows,outcome,error}));
     assert.equal(entries.filter(e=>e.sql.includes('phone')&&e.error).length,1);
     assert.equal(entries.filter(e=>e.sql.includes('SELECT *')&&e.error).length,1);
     assert.ok(!JSON.stringify(report).includes(privateValue));
     Object.assign(report,{mcpEnabled:false,oldClientRejected:true,newClientRejected:true,roleRemoved:true});
     await writeFile(path.join(dir,'verification.json'),JSON.stringify(report,null,2)+'\n');
     await button(log,'关闭').click();
-    console.log('PASS: manually issued a column-scoped URI with MCP off, verified external reads, revocation and archived rows.');
+    if(expiry)console.log('PASS: natural 15-minute expiry, locked query interrupted, idle psql disconnected, expired card and archive verified.');
+    else console.log('PASS: manually issued a column-scoped URI with MCP off, verified external reads, revocation and archived rows.');
   }finally{await client.end();}
 }

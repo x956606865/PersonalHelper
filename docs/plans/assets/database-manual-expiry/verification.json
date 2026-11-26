@@ -1,0 +1,100 @@
+{
+  "grant": {
+    "connection": "远端预发布库",
+    "database": "inventory",
+    "purpose": "核对 QA 订单状态",
+    "approved": [
+      {
+        "schema": "ops",
+        "name": "orders",
+        "columns": [
+          "order_no",
+          "status"
+        ],
+        "mode": "read"
+      }
+    ],
+    "minutes": 15,
+    "source": "manual"
+  },
+  "rows": [
+    {
+      "order_no": 42,
+      "status": "等待发货"
+    }
+  ],
+  "expiry": {
+    "issuedAt": "2026-11-26T07:19:05.388Z",
+    "expiresAt": "2026-11-26T07:34:05.388Z",
+    "startedAt": "2026-11-26T07:34:00.389Z",
+    "interruptedAt": "2026-11-26T07:34:05.390Z",
+    "elapsedSinceIssueMs": 900002,
+    "queryMs": 5001,
+    "sql": "SELECT status FROM ops.orders WHERE order_no=42",
+    "psqlBackend": 125,
+    "nodeBackend": 191,
+    "blocker": 188,
+    "blockerStillHeld": true,
+    "bothBackendsGone": true,
+    "roleGoneBeforePanelOpened": true,
+    "nodeError": "Connection terminated unexpectedly",
+    "psqlExit": 2,
+    "psqlError": "psql:<stdin>:3: server closed the connection unexpectedly\n\tThis probably means the server terminated abnormally\n\tbefore or while processing the request.\npsql:<stdin>:3: error: connection to server was lost",
+    "endedAt": "2026-11-26T07:34:05.388Z"
+  },
+  "audit": [
+    {
+      "operation": "query",
+      "sql": "SELECT status FROM ops.orders WHERE order_no=42",
+      "params": [],
+      "rows": 0,
+      "outcome": "failed",
+      "error": "授权已结束，查询已中断。"
+    },
+    {
+      "operation": "transaction",
+      "sql": "BEGIN READ ONLY;",
+      "params": [],
+      "rows": 0,
+      "outcome": "success"
+    },
+    {
+      "operation": "query",
+      "sql": "SELECT * FROM ops.orders",
+      "params": [],
+      "rows": 0,
+      "outcome": "failed",
+      "error": "permission denied for table orders"
+    },
+    {
+      "operation": "query",
+      "sql": "SELECT phone FROM ops.orders",
+      "params": [],
+      "rows": 0,
+      "outcome": "failed",
+      "error": "permission denied for table orders"
+    },
+    {
+      "operation": "query",
+      "sql": "SELECT order_no,status FROM ops.orders WHERE order_no=$1",
+      "params": [
+        "42"
+      ],
+      "rows": 1,
+      "outcome": "success"
+    },
+    {
+      "operation": "describe",
+      "sql": "SELECT order_no,status FROM ops.orders WHERE order_no=$1",
+      "params": [
+        "42"
+      ],
+      "rows": 0,
+      "outcome": "success"
+    }
+  ],
+  "mcpEnabled": false,
+  "oldClientRejected": true,
+  "newClientRejected": true,
+  "roleRemoved": true
+}
