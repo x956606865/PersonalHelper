@@ -221,6 +221,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [sessionFilter,setSessionFilter]=useState('');
   const [draft,setDraft]=useState<Extract<AccessReply,{kind:'readonlyCatalog'}>>();
   const [purpose,setPurpose]=useState('');
+  const [useAccount,setUseAccount]=useState(false),[accountMinutes,setAccountMinutes]=useState<15|60>(15);
   const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
   const [policyKey,setPolicyKey]=useState('');
   const catalog:ColumnCatalog=new Map(state?.policies.map(p=>[tableKey(p.table),p.columns??[]]));
@@ -261,8 +262,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     try{
       const r=await call(op);
       if(r.kind==='accessState'){setState(r);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig');if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');}
-      if(r.kind==='readonlyCatalog'){setPurpose('');setDraft(r);}
-      if(r.kind==='accessState'&&op.action==='issueReadonly'){setDraft(undefined);setNotice('已签发临时只读连接');}
+      if(r.kind==='readonlyCatalog'){setPurpose('');setUseAccount(!!r.account);setAccountMinutes(15);setDraft(r);}
+      if(r.kind==='accessState'&&(op.action==='issueReadonly'||op.action==='issueSavedAccount')){setDraft(undefined);setNotice('已签发临时只读连接');}
       if(r.kind==='accessHistory'&&grant){setHistory({grant,entries:r.entries,scripts:r.scripts});setResult(undefined);setSessionFilter('');}
       if(r.kind==='accessResult'&&op.action==='result')setResult({id:op.id,data:r.result});
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
@@ -364,11 +365,21 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         {draft?<div className="db-manual-form">
           <div className="db-access-heading"><strong>{draft.connection} · {draft.database}</strong><small>{draft.destination}</small></div>
           <label>用途<input className="input" autoFocus maxLength={500} placeholder="例如：核对 QA 订单状态" value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>
-          <ScopeApproval issuing requested={draft.tables.map(({schema,name})=>({schema,name}))} writable={writable}
+          {draft.account&&<label>读取范围<select aria-label="读取范围" className="input" value={useAccount?'account':'tables'}
+            onChange={e=>setUseAccount(e.target.value==='account')}>
+            <option value="account">使用已有只读账号 · {draft.account}</option><option value="tables">指定表和字段</option>
+          </select></label>}
+          {useAccount?<div className="db-access-actions">
+            <select className="input" aria-label="授权时长" value={accountMinutes} onChange={e=>setAccountMinutes(e.target.value==='60'?60:15)}>
+              <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
+            <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setDraft(undefined)}>取消</button>
+            <button className="btn btn-primary btn-sm" disabled={busy||!purpose.trim()} onClick={()=>void act({action:'issueSavedAccount',
+              profile:manualProfile.id,identity:draft.identity,purpose,minutes:accountMinutes})}>签发只读连接</button>
+          </div>:<ScopeApproval issuing requested={draft.tables.map(({schema,name})=>({schema,name}))} writable={writable}
             catalog={new Map(draft.tables.map(t=>[tableKey(t),t.columnNames]))} busy={busy} valid={!!purpose.trim()}
             deny={()=>setDraft(undefined)} approve={(tables,minutes)=>void act({action:'issueReadonly',profile:manualProfile.id,
               identity:draft.identity,purpose,minutes,tables:tables.map(({schema,name,columns})=>({schema,name,columns,
-                oid:draft.tables.find(t=>t.schema===schema&&t.name===name)!.oid}))})}/>
+                oid:draft.tables.find(t=>t.schema===schema&&t.name===name)!.oid}))})}/>}
         </div>:<>
           <div className="db-manual-header"><strong>{manualProfile.name} · {manualProfile.database}</strong>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void act({action:'readonlyCatalog',profile:manualProfile.id})}>创建临时连接</button></div>

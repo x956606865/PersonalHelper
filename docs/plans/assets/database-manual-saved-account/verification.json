@@ -1,0 +1,30 @@
+{
+  "account": "browser",
+  "target": "SSH · inventory",
+  "mcpEnabled": false,
+  "canCreateRoles": false,
+  "rolesUnchanged": true,
+  "revokedARejected": true,
+  "existingBStillReadable": true,
+  "grants": [
+    {
+      "purpose": "核对待发货订单",
+      "minutes": 15,
+      "queryRefs": [
+        2
+      ],
+      "id": 42,
+      "status": "等待发货"
+    },
+    {
+      "purpose": "核对已发货订单",
+      "minutes": 60,
+      "queryRefs": [
+        7,
+        4
+      ],
+      "id": 43,
+      "status": "已发货"
+    }
+  ]
+}

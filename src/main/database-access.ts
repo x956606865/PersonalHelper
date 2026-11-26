@@ -85,7 +85,8 @@ export class DatabaseAccess {
     else{this.manual.delete(ep.session);ep.target?.close();}
   }
   async profileChanged(id:string){
-    if(this.current?.target?.profileId===id)await this.stop();
+    await Promise.all([this.current?.target?.profileId===id?this.stop():undefined,
+      ...[...this.manual.values()].filter(ep=>ep.target?.profileId===id && ep.leases.get(ep.session)?.grant.account).map(ep=>this.closeManual(ep))]);
   }
   async release(owner:number){
     await Promise.all([this.current?.owner===owner?this.stop():this.stopping,
@@ -266,27 +267,39 @@ export class DatabaseAccess {
     delete grant.roleError;Object.assign(grant,{approved,status:'active',decided,expires,roleState:'ready'});
     this.store.save(grant);this.scheduleExpiry(ep,lease);this.changed();
   }
-  private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'}>){
+  private approveAccount(ep:Endpoint,lease:Lease,minutes:number){
+    if(!lease.grant.account || lease.grant.account!==ep.target?.account)throw new Error('此连接未启用已有只读账号。');
+    const decided=Date.now(),expires=decided+minutes*60000;
+    this.store.save({...lease.grant,status:'active',decided,expires});
+    Object.assign(lease.grant,{status:'active',decided,expires});
+    this.scheduleExpiry(ep,lease);this.changed();
+  }
+  private async issueReadonly(owner:number,op:Extract<AccessAction,{action:'issueReadonly'|'issueSavedAccount'}>){
     const id=randomUUID();
     const ep:Endpoint={owner,session:id,tables:new Map(),leases:new Map(),updates:new Map(),scripts:new Map()};
     this.manual.set(id,ep);
     try{
       const target=ep.target=await this.open(owner,op.profile,id);
       if(target.identity!==op.identity)throw new Error('连接配置已变更，请重新选择范围。');
-      const catalog=await readAccessCatalog(target);
+      const requested:RequestedTable[]=[];
+      if(op.action==='issueReadonly'){
+        const catalog=await readAccessCatalog(target);
+        for(const t of catalog.rows)ep.tables.set(tableKey(t),t);
+        for(const {oid,...table} of op.tables){
+          const relation=ep.tables.get(tableKey(table));
+          if(!relation || relation.oid!==oid || table.columns?.some(c=>!relation.columnNames.includes(c)))
+            throw new Error('所选表或字段已变更，请重新选择范围。');
+          requested.push({...table,mode:'read'});
+        }
+      }else if(!target.account)throw new Error('此连接未启用已有只读账号。');
       if(!this.live(ep))throw new Error('连接已关闭。');
-      for(const t of catalog.rows)ep.tables.set(tableKey(t),t);
-      const requested:RequestedTable[]=op.tables.map(({oid,...table})=>{
-        const relation=ep.tables.get(tableKey(table));
-        if(!relation || relation.oid!==oid || table.columns?.some(c=>!relation.columnNames.includes(c)))
-          throw new Error('所选表或字段已变更，请重新选择范围。');
-        return {...table,mode:'read'};
-      });
       const grant:AccessGrant={id,source:'manual',purpose:op.purpose,requested,approved:[],connection:target.connection,
+        account:op.action==='issueSavedAccount'?target.account:undefined,
         profileId:op.profile,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
       const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),15*60000)};
       ep.leases.set(id,lease);
-      await this.approveReadScope(ep,lease,requested,op.minutes);
+      if(op.action==='issueSavedAccount')this.approveAccount(ep,lease,op.minutes);
+      else await this.approveReadScope(ep,lease,requested,op.minutes);
       await this.connectionUri(ep,lease);
     }catch(e){
       await this.closeManual(ep);
@@ -709,9 +722,9 @@ export class DatabaseAccess {
     if(op.action==='readonlyCatalog'){
       const target=await this.open(owner,op.profile,randomUUID());
       try{return {kind:'readonlyCatalog',identity:target.identity,connection:target.connection,database:target.database,
-        destination:target.destination,tables:(await readAccessCatalog(target)).rows};}finally{target.close();}
+        destination:target.destination,account:target.account,tables:(await readAccessCatalog(target)).rows};}finally{target.close();}
     }
-    if(op.action==='issueReadonly')await this.issueReadonly(owner,op);
+    if(op.action==='issueReadonly' || op.action==='issueSavedAccount')await this.issueReadonly(owner,op);
     if(op.action==='start')await this.start(owner,op.profile);
     if(op.action==='stop')await this.stop();
     const manual=('id' in op && typeof op.id==='string')?this.manual.get(op.id):undefined;
@@ -784,11 +797,7 @@ export class DatabaseAccess {
       if(!lease || lease.grant.status!==(op.action==='revoke'?'active':'pending'))throw new Error('此申请已失效或已处理。');
       if(ep?.owner!==owner)throw new Error('请在启用连接的窗口中操作。');
       if(op.action==='approveAccount'){
-        if(!lease.grant.account || lease.grant.account!==ep.target?.account)throw new Error('此申请需要按表审批。');
-        const decided=Date.now(),expires=decided+op.minutes*60000;
-        this.store.save({...lease.grant,status:'active',decided,expires});
-        Object.assign(lease.grant,{status:'active',decided,expires});
-        this.scheduleExpiry(ep,lease);this.changed();
+        this.approveAccount(ep,lease,op.minutes);
       }else if(op.action==='approve'){
         if(lease.grant.account)throw new Error('此申请需要批准使用只读账号。');
         await this.approveReadScope(ep!,lease,op.tables,op.minutes);
