@@ -8,6 +8,13 @@ export interface RssSettings {
   autoRefreshMinutes: RssAutoRefreshMinutes;
   retentionDays: RssRetentionDays;
   showImages: boolean;
+  muteKeywords: string[];
+}
+
+export interface RssImageCacheStats {
+  count: number;
+  totalBytes: number;
+  maxBytes: number;
 }
 
 export interface RssFeed {
@@ -16,6 +23,7 @@ export interface RssFeed {
   sourceTitle: string;
   customTitle: string | null;
   folder: string | null;
+  fetchFullText: boolean;
   url: string;
   refreshed: number;
   error: string | null;
@@ -26,6 +34,8 @@ export interface RssItem {
   id: string;
   feedId: string;
   title: string;
+  snippet: string;
+  link: string | null;
   published: number | null;
   received: number;
   read: boolean;
@@ -65,6 +75,7 @@ export interface RssArticle extends RssItem {
   body: string;
   link: string | null;
   doc: RssDoc;
+  fullDoc: RssDoc | null;
   imageProxyUrls: Record<string, string>;
 }
 
@@ -82,6 +93,7 @@ export interface RssScope {
 export interface RssFeedMetaInput {
   customTitle?: string | null;
   folder?: string | null;
+  fetchFullText?: boolean;
 }
 
 export interface RssOpmlImportSummary {
@@ -101,15 +113,19 @@ export interface RssClient {
   }>;
   add(url: string, meta?: RssFeedMetaInput): Promise<string>;
   updateFeed(feedId: string, meta: RssFeedMetaInput): Promise<void>;
+  renameFolder(folder: string, nextFolder: string | null): Promise<number>;
   refresh(feedId: string): Promise<void>;
   refreshScope(scope?: RssScope): Promise<{ refreshed: number; failures: Array<{ title: string; error: string }> }>;
   remove(feedId: string): Promise<void>;
   article(id: string): Promise<RssArticle>;
+  fetchFullArticle(id: string): Promise<RssArticle>;
   markRead(id: string, read: boolean): Promise<void>;
   markAllRead(scope?: RssScope): Promise<number>;
   setStarred(id: string, starred: boolean): Promise<void>;
   getSettings(): Promise<RssSettings>;
   setSettings(patch: Partial<RssSettings>): Promise<RssSettings>;
+  getImageCacheStats(): Promise<RssImageCacheStats>;
+  clearImageCache(): Promise<RssImageCacheStats>;
   importOpml(): Promise<RssOpmlImportSummary>;
   exportOpml(): Promise<{ canceled: boolean; count: number }>;
   openOriginal(id: string): Promise<void>;

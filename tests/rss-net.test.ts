@@ -85,3 +85,31 @@ test('fetchSafe enforces maximum redirect count and size limit', async () => {
     /超过/,
   );
 });
+
+test('fetchSafe sends If-None-Match / If-Modified-Since and returns notModified on HTTP 304 (RSS-R48)', async () => {
+  let receivedHeaders: Record<string, string> = {};
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    receivedHeaders = (init?.headers ?? {}) as Record<string, string>;
+    if (receivedHeaders['If-None-Match'] === '"v1"') {
+      return new Response(null, { status: 304, headers: { etag: '"v1"' } });
+    }
+    return new Response('<rss version="2.0"><channel><title>Fresh</title></channel></rss>', {
+      status: 200,
+      headers: { etag: '"v1"', 'last-modified': 'Wed, 27 Nov 2026 10:00:00 GMT' },
+    });
+  };
+
+  const first = await fetchSafe('http://127.0.0.1:19090/feed.xml', { fetchImpl: fakeFetch });
+  assert.equal(first.notModified, false);
+  assert.equal(first.etag, '"v1"');
+  assert.equal(first.lastModified, 'Wed, 27 Nov 2026 10:00:00 GMT');
+
+  const second = await fetchSafe('http://127.0.0.1:19090/feed.xml', {
+    fetchImpl: fakeFetch,
+    conditional: { etag: first.etag, lastModified: first.lastModified },
+  });
+  assert.equal(second.notModified, true);
+  assert.equal(second.status, 304);
+  assert.equal(receivedHeaders['If-None-Match'], '"v1"');
+  assert.equal(receivedHeaders['If-Modified-Since'], 'Wed, 27 Nov 2026 10:00:00 GMT');
+});

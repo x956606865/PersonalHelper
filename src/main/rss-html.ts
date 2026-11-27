@@ -359,7 +359,7 @@ function inlinesToText(inlines: ReadonlyArray<RssInline>): string {
   }).join('');
 }
 
-function blocksToText(blocks: ReadonlyArray<RssBlock>): string {
+export function blocksToText(blocks: ReadonlyArray<RssBlock>): string {
   const parts: string[] = [];
   for (const block of blocks) {
     if (block.t === 'p' || block.t === 'h') {
@@ -385,6 +385,22 @@ function blocksToText(blocks: ReadonlyArray<RssBlock>): string {
   return parts.join('\n\n').trim();
 }
 
+export function parseRichNodes(
+  nodes: ReadonlyArray<ParseNode>,
+  base: string,
+  enclosures?: RssEnclosure[],
+): RssDoc {
+  const ctx: WalkContext = { base, images: [], imageSet: new Set() };
+  const blocks = extractBlocks(nodes, ctx);
+  const text = blocksToText(blocks);
+  return {
+    text,
+    blocks,
+    images: ctx.images,
+    ...(enclosures?.length ? { enclosures } : {}),
+  };
+}
+
 // RSS-R38: parse feed HTML into a sanitized typed AST, resolving relative URLs and stripping scripts/styles/events.
 export function parseRichHtml(html: string, base: string, enclosures?: RssEnclosure[]): RssDoc {
   if (!html.trim()) {
@@ -395,16 +411,8 @@ export function parseRichHtml(html: string, base: string, enclosures?: RssEnclos
       ...(enclosures?.length ? { enclosures } : {}),
     };
   }
-  const ctx: WalkContext = { base, images: [], imageSet: new Set() };
   const fragment = parseFragment(html);
-  const blocks = extractBlocks(fragment.childNodes, ctx);
-  const text = blocksToText(blocks);
-  return {
-    text,
-    blocks,
-    images: ctx.images,
-    ...(enclosures?.length ? { enclosures } : {}),
-  };
+  return parseRichNodes(fragment.childNodes, base, enclosures);
 }
 
 export function plainTextToDoc(raw: string, enclosures?: RssEnclosure[]): RssDoc {

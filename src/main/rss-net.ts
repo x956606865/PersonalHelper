@@ -80,11 +80,18 @@ async function assertSafeTarget(url: URL, allowLocal: boolean, lookup: (host: st
   }
 }
 
+export interface FetchSafeConditional {
+  etag?: string | null;
+  lastModified?: string | null;
+}
+
 export interface FetchSafeOptions {
   headers?: Record<string, string>;
+  conditional?: FetchSafeConditional;
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  allowLocal?: boolean;
   fetchImpl?: typeof fetch;
   lookup?: (host: string) => Promise<string[]>;
 }
@@ -94,6 +101,9 @@ export interface FetchSafeResult {
   contentType: string;
   finalUrl: string;
   status: number;
+  notModified?: boolean;
+  etag?: string | null;
+  lastModified?: string | null;
 }
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
@@ -107,15 +117,20 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
   const maxRedirects = options.maxRedirects ?? 5;
   const fetchImpl = options.fetchImpl ?? fetch;
   const lookup = options.lookup ?? defaultLookup;
-  const allowLocal = isLiteralLocalHost(new URL(initial).hostname);
+  const allowLocal = options.allowLocal ?? isLiteralLocalHost(new URL(initial).hostname);
 
   let current = initial;
   for (let hop = 0; ; hop++) {
     await assertSafeTarget(new URL(current), allowLocal, lookup);
+    const reqHeaders: Record<string, string> = { ...(options.headers ?? {}) };
+    if (hop === 0 && options.conditional) {
+      if (options.conditional.etag) reqHeaders['If-None-Match'] = options.conditional.etag;
+      if (options.conditional.lastModified) reqHeaders['If-Modified-Since'] = options.conditional.lastModified;
+    }
     const response = await fetchImpl(current, {
       signal: AbortSignal.timeout(timeoutMs),
       redirect: 'manual',
-      headers: options.headers,
+      headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
     });
     if (REDIRECT_CODES.has(response.status)) {
       await response.body?.cancel();
@@ -124,6 +139,18 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
       if (!next) throw new Error('订阅源重定向地址无效。');
       current = next;
       continue;
+    }
+    if (response.status === 304 && options.conditional) {
+      await response.body?.cancel();
+      return {
+        bytes: Buffer.alloc(0),
+        contentType: '',
+        finalUrl: current,
+        status: 304,
+        notModified: true,
+        etag: response.headers.get('etag') ?? options.conditional.etag ?? null,
+        lastModified: response.headers.get('last-modified') ?? options.conditional.lastModified ?? null,
+      };
     }
     if (!response.ok || !response.body) {
       await response.body?.cancel();
@@ -148,6 +175,9 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
       contentType: response.headers.get('content-type') ?? '',
       finalUrl: current,
       status: response.status,
+      notModified: false,
+      etag: response.headers.get('etag'),
+      lastModified: response.headers.get('last-modified'),
     };
   }
 }

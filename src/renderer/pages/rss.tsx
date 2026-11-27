@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RssFeed, RssSettings } from '../../contracts/rss';
 import { success } from '../../contracts/result';
 import { Icon } from '../components/icon';
 import { Dialog, Notice, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import { useLive } from '../lib/live';
-import { AddFeedDialog, cleanRssError, EditFeedDialog, RssSettingsDialog } from './rss-dialogs';
+import { AddFeedDialog, cleanRssError, EditFeedDialog, RenameFolderDialog, RssSettingsDialog } from './rss-dialogs';
+import { RssArticleRow, RssSourcesSidebar, type RssSelection } from './rss-menus';
 import { RssReaderBody } from './rss-reader-body';
 import './rss.css';
 
@@ -13,19 +14,77 @@ const rss = () => api.rss!;
 const time = (ms: number) =>
   new Date(ms).toLocaleString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-type Selection =
-  | { kind: 'all' }
-  | { kind: 'folder'; folder: string }
-  | { kind: 'feed'; feedId: string };
-
 type FilterMode = 'all' | 'unread' | 'starred';
 
-const DEFAULT_SETTINGS: RssSettings = { autoRefreshMinutes: 60, retentionDays: 90, showImages: true };
+const DEFAULT_SETTINGS: RssSettings = { autoRefreshMinutes: 60, retentionDays: 90, showImages: true, muteKeywords: [] };
+const SPLIT_VIEW_QUERY = '(min-width: 1240px)';
 
-function Reader({ id, feeds, showImages, back }: { id: string; feeds: RssFeed[]; showImages: boolean; back: () => void }) {
+function subscribeSplitView(callback: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const media = window.matchMedia(SPLIT_VIEW_QUERY);
+  media.addEventListener('change', callback);
+  return () => media.removeEventListener('change', callback);
+}
+
+function getSplitViewSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(SPLIT_VIEW_QUERY).matches;
+}
+
+function useWideSplitView(): boolean {
+  return useSyncExternalStore(subscribeSplitView, getSplitViewSnapshot, () => false);
+}
+
+function Reader({
+  id,
+  feeds,
+  showImages,
+  splitView,
+  prevId,
+  nextId,
+  onNavigate,
+  back,
+}: {
+  id: string;
+  feeds: RssFeed[];
+  showImages: boolean;
+  splitView: boolean;
+  prevId?: string;
+  nextId?: string;
+  onNavigate: (targetId: string) => void;
+  back: () => void;
+}) {
   const article = useLive(async () => success(await rss().article(id)), [rss().subscribe], [id]);
   const [error, setError] = useState('');
+  const [extracting, setExtracting] = useState(false);
+  const [preferFull, setPreferFull] = useState<boolean | undefined>(undefined);
+  const autoAttempted = useRef(false);
   const item = article.data;
+  const feed = item ? feeds.find((f) => f.id === item.feedId) : undefined;
+  const defaultFullText = Boolean(feed?.fetchFullText);
+  const showingFull = Boolean(item?.fullDoc) && (preferFull ?? defaultFullText);
+
+  async function extractFullText() {
+    if (extracting) return;
+    setExtracting(true);
+    setError('');
+    try {
+      await rss().fetchFullArticle(id);
+      setPreferFull(true);
+      article.reload();
+    } catch (e) {
+      setError(cleanRssError(e));
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (defaultFullText && item && item.link && !item.fullDoc && !autoAttempted.current) {
+      autoAttempted.current = true;
+      void extractFullText();
+    }
+  }, [defaultFullText, item]);
 
   async function toggleRead() {
     if (!item) return;
@@ -48,19 +107,62 @@ function Reader({ id, feeds, showImages, back }: { id: string; feeds: RssFeed[];
   return (
     <section className="rss-reader" aria-label="文章阅读">
       <header className="rss-reader-tools">
-        <button className="btn btn-ghost btn-sm" onClick={back}>
-          <Icon name="arrowLeft" size={14} />文章列表
-        </button>
+        <div className="rss-reader-nav">
+          {!splitView && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={back}>
+              <Icon name="arrowLeft" size={14} />文章列表
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!prevId}
+            onClick={() => prevId && onNavigate(prevId)}
+          >
+            <Icon name="chevronUp" size={14} />上一篇
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!nextId}
+            onClick={() => nextId && onNavigate(nextId)}
+          >
+            <Icon name="chevronDown" size={14} />下一篇
+          </button>
+        </div>
         {item && (
-          <div>
-            <button className="btn btn-ghost btn-sm" aria-pressed={item.starred} onClick={() => void toggleStarred()}>
+          <div className="rss-reader-actions">
+            {item.link && (
+              item.fullDoc ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-pressed={showingFull}
+                  disabled={extracting}
+                  onClick={() => setPreferFull(!showingFull)}
+                >
+                  <Icon name="book" size={14} />{showingFull ? '显示源内容' : '显示全文'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={extracting}
+                  onClick={() => void extractFullText()}
+                >
+                  <Icon name="book" size={14} />{extracting ? '提取中…' : '提取全文'}
+                </button>
+              )
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" aria-pressed={item.starred} onClick={() => void toggleStarred()}>
               <Icon name="star" size={14} />{item.starred ? '取消收藏' : '收藏'}
             </button>
-            <button className="btn btn-ghost btn-sm" onClick={() => void toggleRead()}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void toggleRead()}>
               {item.read ? '标为未读' : '标为已读'}
             </button>
             {item.link && (
               <button
+                type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => void rss().openOriginal(id).catch((e) => setError(cleanRssError(e)))}
               >
@@ -74,11 +176,12 @@ function Reader({ id, feeds, showImages, back }: { id: string; feeds: RssFeed[];
       {item && (
         <article data-selectable>
           <div className="rss-metadata">
-            {feeds.find((f) => f.id === item.feedId)?.title} · {time(item.published ?? item.received)}
+            {feed?.title} · {time(item.published ?? item.received)}
+            {showingFull && ' · 已切换为提取全文'}
           </div>
           <h2>{item.title}</h2>
           <RssReaderBody
-            doc={item.doc}
+            doc={showingFull && item.fullDoc ? item.fullDoc : item.doc}
             imageProxyUrls={item.imageProxyUrls}
             showImages={showImages}
             onOpenLink={(url) => void rss().openLink(url).catch((e) => setError(cleanRssError(e)))}
@@ -91,7 +194,11 @@ function Reader({ id, feeds, showImages, back }: { id: string; feeds: RssFeed[];
 
 export function RssPage() {
   const toast = useToast();
-  const [selection, setSelection] = useState<Selection>({ kind: 'all' });
+  const splitView = useWideSplitView();
+  const listScrollRef = useRef<HTMLElement>(null);
+  const savedScrollTop = useRef(0);
+
+  const [selection, setSelection] = useState<RssSelection>({ kind: 'all' });
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<FilterMode>('all');
   const [query, setQuery] = useState('');
@@ -99,6 +206,7 @@ export function RssPage() {
   const [article, setArticle] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<RssFeed>();
+  const [renamingFolder, setRenamingFolder] = useState<string>();
   const [removing, setRemoving] = useState<RssFeed>();
   const [configuring, setConfiguring] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -148,11 +256,17 @@ export function RssPage() {
     };
   }, [feeds]);
 
-  function select(next: Selection) {
+  function resetListScroll() {
+    savedScrollTop.current = 0;
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+  }
+
+  function select(next: RssSelection) {
     setSelection(next);
     setArticle(undefined);
     setLimit(60);
     setError('');
+    resetListScroll();
   }
 
   useEffect(() => {
@@ -162,6 +276,12 @@ export function RssPage() {
       select({ kind: 'all' });
     }
   }, [feedId, folderScope, view.data, current, grouped.folderNames]);
+
+  useLayoutEffect(() => {
+    if ((splitView || !article) && listScrollRef.current) {
+      listScrollRef.current.scrollTop = savedScrollTop.current;
+    }
+  }, [article, splitView]);
 
   const allowedFeedIds = useMemo(() => {
     if (feedId) return new Set([feedId]);
@@ -173,43 +293,80 @@ export function RssPage() {
     (item) => (!allowedFeedIds || allowedFeedIds.has(item.feedId)) && (!onlyUnread || !item.read) && (!onlyStarred || item.starred),
   );
 
+  const neighborIds = useMemo(() => {
+    if (!article) return { prevId: undefined, nextId: undefined };
+    const idx = items.findIndex((item) => item.id === article);
+    if (idx === -1) return { prevId: undefined, nextId: items[0]?.id };
+    return {
+      prevId: idx > 0 ? items[idx - 1]?.id : undefined,
+      nextId: idx < items.length - 1 ? items[idx + 1]?.id : undefined,
+    };
+  }, [items, article]);
+
   const scopeUnread = useMemo(() => {
     if (current) return current.unread;
     if (folderScope) return feeds.filter((f) => f.folder === folderScope).reduce((n, f) => n + f.unread, 0);
     return feeds.reduce((n, f) => n + f.unread, 0);
   }, [feeds, current, folderScope]);
 
-  async function refresh() {
+  async function refreshTarget(target?: { feed?: RssFeed; folder?: string | null }) {
     setBusy(true);
     setError('');
     try {
-      if (current) {
-        await rss().refresh(current.id);
+      const targetFeed = target?.feed ?? (target === undefined ? current : undefined);
+      const targetFolder = target?.folder !== undefined ? target.folder : folderScope;
+      if (targetFeed) {
+        await rss().refresh(targetFeed.id);
       } else {
-        const result = await rss().refreshScope({ folder: folderScope });
+        const result = await rss().refreshScope({ folder: targetFolder });
         if (result.failures.length > 0) {
           setError(result.failures.map((f) => `${f.title}：${f.error}`).join('；'));
         }
       }
     } catch (e) {
-      setError((current ? current.title + '：' : '') + cleanRssError(e));
+      const prefix = target?.feed ? target.feed.title + '：' : current && !target ? current.title + '：' : '';
+      setError(prefix + cleanRssError(e));
     } finally {
       setBusy(false);
     }
   }
 
-  async function markScopeRead() {
-    if (busy || scopeUnread === 0) return;
+  async function markTargetRead(scope: { feedId?: string | null; folder?: string | null }) {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const count = await rss().markAllRead({ feedId, folder: folderScope });
+      const count = await rss().markAllRead(scope);
       if (count > 0) toast('success', `已将 ${count} 篇文章标为已读`);
     } catch (e) {
       setError(cleanRssError(e));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function ungroupFolder(folder: string) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const count = await rss().renameFolder(folder, null);
+      if (selection.kind === 'folder' && selection.folder === folder) {
+        setSelection({ kind: 'all' });
+      }
+      if (count > 0) toast('success', `已取消分组「${folder}」（共 ${count} 个订阅源）`);
+    } catch (e) {
+      setError(cleanRssError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function copyFeedUrl(feed: RssFeed) {
+    void navigator.clipboard.writeText(feed.url).then(
+      () => toast('success', '已复制订阅地址'),
+      () => toast('error', '没有复制成功'),
+    );
   }
 
   async function handleImportOpml() {
@@ -246,6 +403,9 @@ export function RssPage() {
   }
 
   function open(id: string) {
+    if (listScrollRef.current && !(!splitView && article)) {
+      savedScrollTop.current = listScrollRef.current.scrollTop;
+    }
     setArticle(id);
     setError('');
     void rss().markRead(id, true).catch((e) => setError(cleanRssError(e)));
@@ -255,8 +415,9 @@ export function RssPage() {
     if (!removing) return;
     setBusy(true);
     try {
-      await rss().remove(removing.id);
-      select({ kind: 'all' });
+      const removedId = removing.id;
+      await rss().remove(removedId);
+      if (feedId === removedId) select({ kind: 'all' });
     } catch (e) {
       setError(cleanRssError(e));
     } finally {
@@ -267,19 +428,21 @@ export function RssPage() {
 
   const feedNames = useMemo(() => new Map(feeds.map((f) => [f.id, f.title])), [feeds]);
   const heading = current?.title ?? (folderScope ? folderScope : '全部文章');
+  const hideListInNarrow = !splitView && Boolean(article);
 
   return (
     <main className="page rss-page">
       <header className="rss-title">
         <h1 className="page-title">RSS 阅读</h1>
         <div className="rss-actions">
-          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleImportOpml()}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleImportOpml()}>
             <Icon name="upload" size={14} />导入 OPML
           </button>
-          <button className="btn btn-secondary btn-sm" disabled={busy || !feeds.length} onClick={() => void handleExportOpml()}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !feeds.length} onClick={() => void handleExportOpml()}>
             <Icon name="download" size={14} />导出 OPML
           </button>
           <button
+            type="button"
             className="btn btn-ghost btn-icon btn-sm"
             aria-label="阅读设置"
             title="阅读设置"
@@ -288,217 +451,194 @@ export function RssPage() {
           >
             <Icon name="settings" size={16} />
           </button>
-          <button className="btn btn-primary" disabled={busy} onClick={() => setAdding(true)}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setAdding(true)}>
             <Icon name="plus" size={16} />添加订阅
           </button>
         </div>
       </header>
 
-      <div className="rss-layout">
-        <aside className="rss-sources" aria-label="订阅源">
-          <h2>订阅源</h2>
-          <button
-            className="rss-source"
-            aria-pressed={selection.kind === 'all'}
-            onClick={() => select({ kind: 'all' })}
-          >
-            <Icon name="inbox" size={16} />
-            <span>全部文章</span>
-            <small>{feeds.reduce((n, f) => n + f.unread, 0)}</small>
-          </button>
+      <div className="rss-layout" data-split={splitView}>
+        <RssSourcesSidebar
+          feeds={feeds}
+          folders={grouped.folders}
+          ungrouped={grouped.ungrouped}
+          selection={selection}
+          collapsedFolders={collapsedFolders}
+          busy={busy}
+          onSelect={select}
+          onToggleFolder={(folder) => setCollapsedFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))}
+          onRefreshFeed={(feed) => void refreshTarget({ feed })}
+          onRefreshFolder={(folder) => void refreshTarget({ folder })}
+          onMarkFeedRead={(feed) => void markTargetRead({ feedId: feed.id })}
+          onMarkFolderRead={(folder) => void markTargetRead({ folder })}
+          onEditFeed={(feed) => setEditing(feed)}
+          onCopyFeedUrl={copyFeedUrl}
+          onRemoveFeed={(feed) => setRemoving(feed)}
+          onRenameFolder={(folder) => setRenamingFolder(folder)}
+          onUngroupFolder={(folder) => void ungroupFolder(folder)}
+        />
 
-          {grouped.folders.map(([folder, folderFeeds]) => {
-            const collapsed = Boolean(collapsedFolders[folder]);
-            const unreadCount = folderFeeds.reduce((n, f) => n + f.unread, 0);
-            const selectedFolder = selection.kind === 'folder' && selection.folder === folder;
-            return (
-              <div key={folder} className="rss-folder-group">
-                <div className="rss-folder-row" data-selected={selectedFolder}>
-                  <button
-                    type="button"
-                    className="rss-folder-toggle"
-                    aria-label={collapsed ? `展开分组 ${folder}` : `收起分组 ${folder}`}
-                    aria-expanded={!collapsed}
-                    onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folder]: !collapsed }))}
-                  >
-                    <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="rss-folder-select"
-                    aria-pressed={selectedFolder}
-                    onClick={() => select({ kind: 'folder', folder })}
-                    title={folder}
-                  >
-                    <Icon name="folder" size={14} />
-                    <span>{folder}</span>
-                    <small>{unreadCount}</small>
-                  </button>
-                </div>
-                {!collapsed && folderFeeds.map((feed) => (
-                  <button
-                    key={feed.id}
-                    className="rss-source rss-source-nested"
-                    aria-pressed={feed.id === feedId}
-                    onClick={() => select({ kind: 'feed', feedId: feed.id })}
-                    title={feed.title}
-                  >
-                    <Icon name="rss" size={14} />
-                    <span>{feed.title}</span>
-                    <small>{feed.unread}</small>
-                  </button>
-                ))}
-              </div>
-            );
-          })}
-
-          {grouped.ungrouped.map((feed) => (
-            <button
-              key={feed.id}
-              className="rss-source"
-              aria-pressed={feed.id === feedId}
-              onClick={() => select({ kind: 'feed', feedId: feed.id })}
-              title={feed.title}
-            >
-              <Icon name="rss" size={14} />
-              <span>{feed.title}</span>
-              <small>{feed.unread}</small>
-            </button>
-          ))}
-        </aside>
-
-        <div className="rss-content">
-          {(error || view.error) && <Notice tone="error">{error || view.error?.message}</Notice>}
-          {article ? (
-            <Reader key={article} id={article} feeds={feeds} showImages={settings.showImages} back={() => setArticle(undefined)} />
-          ) : (
-            <>
-              <header className="rss-list-head">
-                <div>
-                  <h2>{heading}</h2>
-                  {current && (
-                    <div className="rss-metadata">
-                      {current.refreshed > 0 ? `更新于 ${time(current.refreshed)}` : '尚未成功抓取'}
-                      {current.folder ? ` · ${current.folder}` : ''}
-                    </div>
-                  )}
-                </div>
-                <div className="rss-actions">
-                  {scopeUnread > 0 && (
-                    <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void markScopeRead()}>
-                      <Icon name="listChecks" size={14} />全部标为已读
-                    </button>
-                  )}
-                  <button className="btn btn-secondary btn-sm" onClick={() => void refresh()} disabled={busy || !feeds.length}>
-                    <Icon name="refresh" size={14} />{busy ? '刷新中…' : '刷新'}
-                  </button>
-                  {current && (
-                    <>
-                      <button
-                        className="btn btn-ghost btn-icon btn-sm"
-                        aria-label="编辑订阅"
-                        title="编辑订阅"
-                        disabled={busy}
-                        onClick={() => setEditing(current)}
-                      >
-                        <Icon name="pencil" size={14} />
-                      </button>
-                      <button
-                        className="btn btn-ghost btn-icon btn-sm"
-                        aria-label="移除订阅"
-                        title="移除订阅"
-                        disabled={busy}
-                        onClick={() => setRemoving(current)}
-                      >
-                        <Icon name="trash" size={14} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </header>
-
-              {current?.error && !error && <Notice tone="warning">上次刷新失败：{current.error}</Notice>}
-
-              {feeds.length > 0 && (
-                <div className="rss-toolbar">
-                  <div className="rss-filters" aria-label="阅读状态">
-                    {([
-                      ['all', '全部'],
-                      ['unread', '未读'],
-                      ['starred', '收藏'],
-                    ] as const).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={filter === mode}
-                        onClick={() => { setFilter(mode); setLimit(60); }}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="rss-search">
-                    <Icon name="search" size={14} />
-                    <input
-                      type="search"
-                      className="rss-search-input"
-                      aria-label="搜索文章"
-                      placeholder="搜索标题或正文…"
-                      value={query}
-                      onChange={(e) => { setQuery(e.target.value); setLimit(60); }}
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        className="rss-search-clear"
-                        aria-label="清空搜索"
-                        onClick={() => { setQuery(''); setLimit(60); }}
-                      >
-                        <Icon name="x" size={12} />
-                      </button>
-                    )}
-                  </div>
+        <section
+          ref={listScrollRef}
+          className="rss-list-pane"
+          aria-label="文章列表区"
+          hidden={hideListInNarrow}
+          onScroll={(e) => {
+            if (!hideListInNarrow) savedScrollTop.current = e.currentTarget.scrollTop;
+          }}
+        >
+          {(error || view.error) && !hideListInNarrow && <Notice tone="error">{error || view.error?.message}</Notice>}
+          <header className="rss-list-head">
+            <div>
+              <h2>{heading}</h2>
+              {current && (
+                <div className="rss-metadata">
+                  {current.refreshed > 0 ? `更新于 ${time(current.refreshed)}` : '尚未成功抓取'}
+                  {current.folder ? ` · ${current.folder}` : ''}
                 </div>
               )}
+            </div>
+            <div className="rss-actions">
+              {scopeUnread > 0 && (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void markTargetRead({ feedId, folder: folderScope })}>
+                  <Icon name="listChecks" size={14} />全部标为已读
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshTarget()} disabled={busy || !feeds.length}>
+                <Icon name="refresh" size={14} />{busy ? '刷新中…' : '刷新'}
+              </button>
+              {current && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-sm"
+                    aria-label="编辑订阅"
+                    title="编辑订阅"
+                    disabled={busy}
+                    onClick={() => setEditing(current)}
+                  >
+                    <Icon name="pencil" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-sm"
+                    aria-label="移除订阅"
+                    title="移除订阅"
+                    disabled={busy}
+                    onClick={() => setRemoving(current)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </>
+              )}
+            </div>
+          </header>
 
-              <div className="rss-articles">
-                {items.map((item) => (
-                  <button key={item.id} className="rss-item" data-read={item.read} onClick={() => open(item.id)}>
-                    <span className="rss-item-title">
-                      {!item.read && <i aria-label="未读" />}
-                      {item.title}
-                    </span>
-                    <span className="rss-metadata">
-                      {feedNames.get(item.feedId)} · {time(item.published ?? item.received)}
-                      {item.starred && <span className="rss-starred-badge"> · 已收藏</span>}
-                    </span>
+          {current?.error && !error && <Notice tone="warning">上次刷新失败：{current.error}</Notice>}
+
+          {feeds.length > 0 && (
+            <div className="rss-toolbar">
+              <div className="rss-filters" aria-label="阅读状态">
+                {([
+                  ['all', '全部'],
+                  ['unread', '未读'],
+                  ['starred', '收藏'],
+                ] as const).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={filter === mode}
+                    onClick={() => { setFilter(mode); setLimit(60); resetListScroll(); }}
+                  >
+                    {label}
                   </button>
                 ))}
-                {view.data?.more && (
-                  <button className="btn btn-secondary btn-sm rss-more" onClick={() => setLimit(limit + 60)}>
-                    显示更多
+              </div>
+              <div className="rss-search">
+                <Icon name="search" size={14} />
+                <input
+                  type="search"
+                  className="rss-search-input"
+                  aria-label="搜索文章"
+                  placeholder="搜索标题或正文…"
+                  value={query}
+                  onChange={(e) => { setQuery(e.target.value); setLimit(60); resetListScroll(); }}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="rss-search-clear"
+                    aria-label="清空搜索"
+                    onClick={() => { setQuery(''); setLimit(60); resetListScroll(); }}
+                  >
+                    <Icon name="x" size={12} />
                   </button>
                 )}
-                {!items.length && !view.loading && !view.error && (
-                  <div className="rss-empty">
-                    <Icon name="rss" size={20} />
-                    <p>
-                      {!feeds.length
-                        ? '添加第一个 RSS 或 Atom 订阅，或导入 OPML 列表开始阅读。'
-                        : trimmedQuery
-                          ? '没有匹配当前搜索词的文章'
-                          : onlyStarred
-                            ? '还没有收藏的文章'
-                            : onlyUnread
-                              ? '没有未读文章'
-                              : '订阅源暂无文章'}
-                    </p>
-                  </div>
-                )}
               </div>
-            </>
+            </div>
           )}
-        </div>
+
+          <div className="rss-articles">
+            {items.map((item) => (
+              <RssArticleRow
+                key={item.id}
+                item={item}
+                feedTitle={feedNames.get(item.feedId)}
+                selected={article === item.id}
+                timeLabel={time(item.published ?? item.received)}
+                onOpen={() => open(item.id)}
+                onToggleRead={() => void rss().markRead(item.id, !item.read).catch((e) => setError(cleanRssError(e)))}
+                onToggleStarred={() => void rss().setStarred(item.id, !item.starred).catch((e) => setError(cleanRssError(e)))}
+                onOpenOriginal={() => void rss().openOriginal(item.id).catch((e) => setError(cleanRssError(e)))}
+              />
+            ))}
+            {view.data?.more && (
+              <button type="button" className="btn btn-secondary btn-sm rss-more" onClick={() => setLimit(limit + 60)}>
+                显示更多
+              </button>
+            )}
+            {!items.length && !view.loading && !view.error && (
+              <div className="rss-empty">
+                <Icon name="rss" size={20} />
+                <p>
+                  {!feeds.length
+                    ? '添加第一个 RSS 或 Atom 订阅，或导入 OPML 列表开始阅读。'
+                    : trimmedQuery
+                      ? '没有匹配当前搜索词的文章'
+                      : onlyStarred
+                        ? '还没有收藏的文章'
+                        : onlyUnread
+                          ? '没有未读文章'
+                          : '订阅源暂无文章'}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {(splitView || article) && (
+          <div className="rss-content">
+            {hideListInNarrow && (error || view.error) && <Notice tone="error">{error || view.error?.message}</Notice>}
+            {article ? (
+              <Reader
+                key={article}
+                id={article}
+                feeds={feeds}
+                showImages={settings.showImages}
+                splitView={splitView}
+                prevId={neighborIds.prevId}
+                nextId={neighborIds.nextId}
+                onNavigate={open}
+                back={() => setArticle(undefined)}
+              />
+            ) : (
+              <div className="rss-reader-placeholder">
+                <Icon name="book" size={20} />
+                <p>从中间列表选择一篇文章即可在此处阅读正文</p>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {adding && (
@@ -524,6 +664,21 @@ export function RssPage() {
           }}
         />
       )}
+      {renamingFolder && (
+        <RenameFolderDialog
+          folder={renamingFolder}
+          folders={grouped.folderNames}
+          close={() => setRenamingFolder(undefined)}
+          saved={(nextName) => {
+            if (selection.kind === 'folder' && selection.folder === renamingFolder) {
+              setSelection({ kind: 'folder', folder: nextName });
+            }
+            setRenamingFolder(undefined);
+            toast('success', `分组已更新为「${nextName}」`);
+            view.reload();
+          }}
+        />
+      )}
       {configuring && (
         <RssSettingsDialog
           initial={settings}
@@ -540,8 +695,8 @@ export function RssPage() {
           title={'移除「' + removing.title + '」？'}
           onClose={() => { if (!busy) setRemoving(undefined); }}
           footer={<>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => setRemoving(undefined)}>取消</button>
-            <button className="btn btn-danger" disabled={busy} onClick={() => void remove()}>移除订阅</button>
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setRemoving(undefined)}>取消</button>
+            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>移除订阅</button>
           </>}
         >
           将同时删除此订阅在本机保存的文章。

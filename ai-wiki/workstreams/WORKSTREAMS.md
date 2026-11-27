@@ -2,6 +2,7 @@
 
 ## Active
 
+- [FTR-2026-11-28-rss-experience](active/FTR-2026-11-28-rss-experience/IMPLEMENTATION_PLAN.md) — 通用 RSS 阅读器体验深化：M1 宽屏三栏分屏、上下篇切换、侧栏异常提示与右键菜单、列表摘要与快捷操作（不含快捷键）；M2 JSON Feed 1.1、主页自动发现与按需提取全文；M3 本地配图离线缓存、HTTP 304 条件刷新与关键词静音。（M1–M3 已完成，待归档）
 - [FTR-2026-11-27-rss-reader](active/FTR-2026-11-27-rss-reader/IMPLEMENTATION_PLAN.md) — 通用 RSS 阅读器增强：M1 订阅分组/重命名、OPML 导入导出、受控并发与定时刷新、搜索/收藏/批量已读及跨网段重定向防护；M2 应用内富文本与受控配图阅读。（M1–M2 已完成，待归档）
 - [FTR-2026-11-13-dashboard](active/FTR-2026-11-13-dashboard/IMPLEMENTATION_PLAN.md) — 看板页：自由组合的卡片网格，卡片可选尺寸与只读 / 可操作；M1 骨架加四种卡片，M2 拖放与只读切换，M3 Docker 卡片。（M1–M3 已完成，待归档）
 - [FTR-2026-10-23-project-dock](active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md) — 项目边缘吸附面板：屏幕右缘固定项目标记，悬停速览、点击操作待办 / 服务 / 目录。（M1–M4 已完成，待归档；M4 为 Git、端口占用、Homebrew、自定义命令卡片）

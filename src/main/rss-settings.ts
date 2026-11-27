@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { RssAutoRefreshMinutes, RssFeedMetaInput, RssRetentionDays, RssSettings } from '../contracts/rss';
 import { readJsonFile, writeJsonFile } from './json-file';
+import type { FetchSafeConditional } from './rss-net';
 
 export const rssAutoRefreshSchema = z.union([
   z.literal(0),
@@ -22,6 +23,7 @@ export const rssRetentionSchema = z.union([
 const feedMetaSchema = z.object({
   customTitle: z.string().trim().max(200).optional(),
   folder: z.string().trim().max(80).optional(),
+  fetchFullText: z.boolean().optional(),
 });
 
 const rssSettingsFileSchema = z.object({
@@ -29,11 +31,33 @@ const rssSettingsFileSchema = z.object({
   autoRefreshMinutes: rssAutoRefreshSchema.default(60),
   retentionDays: rssRetentionSchema.default(90),
   showImages: z.boolean().default(true),
+  muteKeywords: z.array(z.string()).default([]),
   feeds: z.record(z.string(), feedMetaSchema).default({}),
   starred: z.record(z.string(), z.number().finite()).default({}),
 });
 
 type RssSettingsData = z.infer<typeof rssSettingsFileSchema>;
+
+export interface RssFeedMeta {
+  customTitle: string | null;
+  folder: string | null;
+  fetchFullText: boolean;
+}
+
+export function normalizeMuteKeywords(raw: ReadonlyArray<string>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const cleaned = item.trim().slice(0, 80);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
 
 function emptyData(): RssSettingsData {
   return {
@@ -41,6 +65,7 @@ function emptyData(): RssSettingsData {
     autoRefreshMinutes: 60,
     retentionDays: 90,
     showImages: true,
+    muteKeywords: [],
     feeds: {},
     starred: {},
   };
@@ -55,10 +80,16 @@ export interface RssSettingsStore {
   ensureLoaded(): Promise<void>;
   getSettings(): Promise<RssSettings>;
   getSettingsSync(): RssSettings;
-  updateSettings(patch: { autoRefreshMinutes?: RssAutoRefreshMinutes; retentionDays?: RssRetentionDays; showImages?: boolean }): Promise<RssSettings>;
-  getFeedMeta(feedId: string): Promise<{ customTitle: string | null; folder: string | null }>;
-  getFeedMetaSync(feedId: string): { customTitle: string | null; folder: string | null };
+  updateSettings(patch: {
+    autoRefreshMinutes?: RssAutoRefreshMinutes;
+    retentionDays?: RssRetentionDays;
+    showImages?: boolean;
+    muteKeywords?: string[];
+  }): Promise<RssSettings>;
+  getFeedMeta(feedId: string): Promise<RssFeedMeta>;
+  getFeedMetaSync(feedId: string): RssFeedMeta;
   setFeedMeta(feedId: string, meta: RssFeedMetaInput, onlyIfMissing?: boolean): Promise<void>;
+  renameFolder(folder: string, nextFolder: string | null): Promise<number>;
   isStarred(articleId: string): Promise<boolean>;
   isStarredSync(articleId: string): boolean;
   starredIdsSync(): string[];
@@ -66,7 +97,7 @@ export interface RssSettingsStore {
   removeFeed(feedId: string, articleIds: ReadonlyArray<string>): Promise<void>;
 }
 
-// Stores user preferences, custom titles/folders and starred article IDs in userData/rss-settings.json (zero DB schema migration).
+// Stores user preferences, custom titles/folders, mute rules and starred article IDs in userData/rss-settings.json.
 export function createRssSettingsStore(directory: string): RssSettingsStore {
   const file = path.join(directory, 'rss-settings.json');
   let cache: RssSettingsData | undefined;
@@ -77,7 +108,9 @@ export function createRssSettingsStore(directory: string): RssSettingsStore {
     if (cache) return cache;
     if (!loading) {
       loading = readJsonFile(file, rssSettingsFileSchema).then((parsed) => {
-        cache = parsed ?? emptyData();
+        cache = parsed
+          ? { ...parsed, muteKeywords: normalizeMuteKeywords(parsed.muteKeywords) }
+          : emptyData();
         return cache;
       });
     }
@@ -87,6 +120,7 @@ export function createRssSettingsStore(directory: string): RssSettingsStore {
   function persist(data: RssSettingsData): Promise<void> {
     const snapshot: RssSettingsData = {
       ...data,
+      muteKeywords: [...data.muteKeywords],
       feeds: { ...data.feeds },
       starred: { ...data.starred },
     };
@@ -99,15 +133,31 @@ export function createRssSettingsStore(directory: string): RssSettingsStore {
       autoRefreshMinutes: data.autoRefreshMinutes,
       retentionDays: data.retentionDays,
       showImages: data.showImages,
+      muteKeywords: [...data.muteKeywords],
     };
   }
 
-  function readMeta(data: RssSettingsData, feedId: string): { customTitle: string | null; folder: string | null } {
+  function readMeta(data: RssSettingsData, feedId: string): RssFeedMeta {
     const entry = data.feeds[feedId];
     return {
       customTitle: entry?.customTitle ?? null,
       folder: entry?.folder ?? null,
+      fetchFullText: Boolean(entry?.fetchFullText),
     };
+  }
+
+  function writeMetaEntry(data: RssSettingsData, feedId: string, nextTitle?: string, nextFolder?: string, nextFullText?: boolean): boolean {
+    if (!nextTitle && !nextFolder && !nextFullText) {
+      if (!(feedId in data.feeds)) return false;
+      delete data.feeds[feedId];
+      return true;
+    }
+    data.feeds[feedId] = {
+      ...(nextTitle ? { customTitle: nextTitle } : {}),
+      ...(nextFolder ? { folder: nextFolder } : {}),
+      ...(nextFullText ? { fetchFullText: true } : {}),
+    };
+    return true;
   }
 
   return {
@@ -125,6 +175,7 @@ export function createRssSettingsStore(directory: string): RssSettingsStore {
       if (patch.autoRefreshMinutes !== undefined) data.autoRefreshMinutes = patch.autoRefreshMinutes;
       if (patch.retentionDays !== undefined) data.retentionDays = patch.retentionDays;
       if (patch.showImages !== undefined) data.showImages = patch.showImages;
+      if (patch.muteKeywords !== undefined) data.muteKeywords = normalizeMuteKeywords(patch.muteKeywords);
       await persist(data);
       return pickSettings(data);
     },
@@ -147,16 +198,29 @@ export function createRssSettingsStore(directory: string): RssSettingsStore {
         : onlyIfMissing && prev.folder
           ? prev.folder
           : cleanText(meta.folder, 80);
-      if (!nextTitle && !nextFolder) {
-        if (!(feedId in data.feeds)) return;
-        delete data.feeds[feedId];
-      } else {
-        data.feeds[feedId] = {
-          ...(nextTitle ? { customTitle: nextTitle } : {}),
-          ...(nextFolder ? { folder: nextFolder } : {}),
-        };
+      const nextFullText = meta.fetchFullText === undefined
+        ? prev.fetchFullText
+        : onlyIfMissing && prev.fetchFullText !== undefined
+          ? prev.fetchFullText
+          : meta.fetchFullText;
+      if (writeMetaEntry(data, feedId, nextTitle, nextFolder, nextFullText)) {
+        await persist(data);
       }
-      await persist(data);
+    },
+    async renameFolder(folder, nextFolder) {
+      const source = folder.trim();
+      if (!source) return 0;
+      const target = cleanText(nextFolder, 80);
+      if (target === source) return 0;
+      const data = await load();
+      let updated = 0;
+      for (const [feedId, entry] of Object.entries(data.feeds)) {
+        if (entry?.folder !== source) continue;
+        updated++;
+        writeMetaEntry(data, feedId, entry.customTitle, target, entry.fetchFullText);
+      }
+      if (updated > 0) await persist(data);
+      return updated;
     },
     async isStarred(articleId) {
       const data = await load();
@@ -193,6 +257,71 @@ export function createRssSettingsStore(directory: string): RssSettingsStore {
         }
       }
       if (changed) await persist(data);
+    },
+  };
+}
+
+const httpConditionalEntrySchema = z.object({
+  etag: z.string().max(512).optional(),
+  lastModified: z.string().max(128).optional(),
+});
+
+const rssHttpCacheFileSchema = z.object({
+  version: z.literal(1).default(1),
+  feeds: z.record(z.string(), httpConditionalEntrySchema).default({}),
+});
+
+type RssHttpCacheData = z.infer<typeof rssHttpCacheFileSchema>;
+
+// RSS-R48: separate HTTP conditional validator cache so background refreshes do not churn user settings.
+export function createRssHttpCacheStore(directory: string) {
+  const file = path.join(directory, 'rss-http-cache.json');
+  let cache: RssHttpCacheData | undefined;
+  let loading: Promise<RssHttpCacheData> | undefined;
+  let writeChain: Promise<void> = Promise.resolve();
+
+  async function load(): Promise<RssHttpCacheData> {
+    if (cache) return cache;
+    if (!loading) {
+      loading = readJsonFile(file, rssHttpCacheFileSchema).then((parsed) => {
+        cache = parsed ?? { version: 1, feeds: {} };
+        return cache;
+      });
+    }
+    return loading;
+  }
+
+  function persist(data: RssHttpCacheData): Promise<void> {
+    const snapshot: RssHttpCacheData = { version: 1, feeds: { ...data.feeds } };
+    writeChain = writeChain.catch(() => undefined).then(() => writeJsonFile(file, snapshot));
+    return writeChain;
+  }
+
+  return {
+    async ensureLoaded(): Promise<void> {
+      await load();
+    },
+    getSync(feedId: string): FetchSafeConditional | undefined {
+      return cache?.feeds[feedId];
+    },
+    async set(feedId: string, validators: FetchSafeConditional): Promise<void> {
+      const etag = validators.etag?.trim().slice(0, 512) || undefined;
+      const lastModified = validators.lastModified?.trim().slice(0, 128) || undefined;
+      if (!etag && !lastModified) return;
+      const data = await load();
+      const prev = data.feeds[feedId];
+      if (prev?.etag === etag && prev?.lastModified === lastModified) return;
+      data.feeds[feedId] = {
+        ...(etag ? { etag } : {}),
+        ...(lastModified ? { lastModified } : {}),
+      };
+      await persist(data);
+    },
+    async remove(feedId: string): Promise<void> {
+      const data = await load();
+      if (!(feedId in data.feeds)) return;
+      delete data.feeds[feedId];
+      await persist(data);
     },
   };
 }

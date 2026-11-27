@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { RssAutoRefreshMinutes, RssFeed, RssRetentionDays, RssSettings } from '../../contracts/rss';
+import { useEffect, useState } from 'react';
+import type { RssAutoRefreshMinutes, RssFeed, RssImageCacheStats, RssRetentionDays, RssSettings } from '../../contracts/rss';
 import { Dialog, Notice } from '../components/ui';
 import { api } from '../lib/bridge';
 
@@ -37,6 +37,7 @@ export function AddFeedDialog({
   const [url, setUrl] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [folder, setFolder] = useState('');
+  const [fetchFullText, setFetchFullText] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -48,6 +49,7 @@ export function AddFeedDialog({
       const id = await rss().add(url.trim(), {
         customTitle: customTitle.trim() || null,
         folder: folder.trim() || null,
+        fetchFullText,
       });
       added(id);
     } catch (e) {
@@ -75,12 +77,13 @@ export function AddFeedDialog({
             autoFocus
             className="input full"
             type="url"
-            placeholder="https://example.com/feed.xml"
+            placeholder="https://example.com 或订阅源地址"
             required
             disabled={busy}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
+          <span className="rss-field-hint">支持 RSS、Atom、JSON Feed 地址，也可直接粘贴博客主页自动发现。</span>
         </label>
         <label className="field">
           显示名称（选填）
@@ -112,6 +115,15 @@ export function AddFeedDialog({
             {folders.map((name) => <option key={name} value={name} />)}
           </datalist>
         )}
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={fetchFullText}
+            disabled={busy}
+            onChange={(e) => setFetchFullText(e.target.checked)}
+          />
+          默认提取原文全文（适合仅提供简短摘要的订阅源）
+        </label>
       </form>
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>
@@ -131,6 +143,7 @@ export function EditFeedDialog({
 }) {
   const [customTitle, setCustomTitle] = useState(feed.customTitle ?? '');
   const [folder, setFolder] = useState(feed.folder ?? '');
+  const [fetchFullText, setFetchFullText] = useState(feed.fetchFullText);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -142,6 +155,7 @@ export function EditFeedDialog({
       await rss().updateFeed(feed.id, {
         customTitle: customTitle.trim() || null,
         folder: folder.trim() || null,
+        fetchFullText,
       });
       saved();
     } catch (e) {
@@ -196,10 +210,99 @@ export function EditFeedDialog({
             {folders.map((name) => <option key={name} value={name} />)}
           </datalist>
         )}
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={fetchFullText}
+            disabled={busy}
+            onChange={(e) => setFetchFullText(e.target.checked)}
+          />
+          默认提取原文全文（打开文章时自动抓取网页正文）
+        </label>
       </form>
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>
   );
+}
+
+export function RenameFolderDialog({
+  folder,
+  folders,
+  saved,
+  close,
+}: {
+  folder: string;
+  folders: ReadonlyArray<string>;
+  saved: (nextName: string) => void;
+  close: () => void;
+}) {
+  const [name, setName] = useState(folder);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const trimmed = name.trim();
+
+  async function submit() {
+    if (!trimmed || busy) return;
+    if (trimmed === folder) {
+      close();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await rss().renameFolder(folder, trimmed);
+      saved(trimmed);
+    } catch (e) {
+      setError(cleanRssError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title="重命名分组"
+      description={`将分组「${folder}」下的所有订阅移至新分组名称`}
+      onClose={() => { if (!busy) close(); }}
+      footer={<>
+        <button className="btn btn-secondary" disabled={busy} onClick={close}>取消</button>
+        <button className="btn btn-primary" form="rss-rename-folder-form" disabled={!trimmed || busy}>
+          {busy ? '保存中…' : '保存'}
+        </button>
+      </>}
+    >
+      <form id="rss-rename-folder-form" className="rss-dialog-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <label className="field">
+          分组名称
+          <input
+            autoFocus
+            className="input full"
+            type="text"
+            list="rss-rename-folder-suggestions"
+            maxLength={80}
+            required
+            disabled={busy}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <span className="rss-field-hint">若输入已有分组名称，两个分组下的订阅将自动合并。</span>
+        </label>
+        {folders.length > 1 && (
+          <datalist id="rss-rename-folder-suggestions">
+            {folders.filter((n) => n !== folder).map((n) => <option key={n} value={n} />)}
+          </datalist>
+        )}
+      </form>
+      {error && <Notice tone="error">{error}</Notice>}
+    </Dialog>
+  );
+}
+
+function formatCacheSize(bytes: number): string {
+  if (bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
 }
 
 export function RssSettingsDialog({
@@ -214,15 +317,45 @@ export function RssSettingsDialog({
   const [autoRefreshMinutes, setAutoRefreshMinutes] = useState<RssAutoRefreshMinutes>(initial.autoRefreshMinutes);
   const [retentionDays, setRetentionDays] = useState<RssRetentionDays>(initial.retentionDays);
   const [showImages, setShowImages] = useState<boolean>(initial.showImages);
+  const [muteText, setMuteText] = useState<string>(initial.muteKeywords.join('\n'));
+  const [cacheStats, setCacheStats] = useState<RssImageCacheStats>();
+  const [clearingCache, setClearingCache] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    void rss().getImageCacheStats().then(
+      (stats) => { if (alive) setCacheStats(stats); },
+      () => undefined,
+    );
+    return () => { alive = false; };
+  }, []);
+
+  async function handleClearCache() {
+    if (clearingCache || busy) return;
+    setClearingCache(true);
+    setError('');
+    try {
+      const next = await rss().clearImageCache();
+      setCacheStats(next);
+    } catch (e) {
+      setError(cleanRssError(e));
+    } finally {
+      setClearingCache(false);
+    }
+  }
 
   async function submit() {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await rss().setSettings({ autoRefreshMinutes, retentionDays, showImages });
+      const muteKeywords = muteText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      await rss().setSettings({ autoRefreshMinutes, retentionDays, showImages, muteKeywords });
       saved();
     } catch (e) {
       setError(cleanRssError(e));
@@ -280,6 +413,36 @@ export function RssSettingsDialog({
           />
           自动显示文章配图（经工作台安全代理加载；关闭后可按需点击加载）
         </label>
+        <label className="field">
+          关键词静音过滤
+          <textarea
+            className="input full rss-mute-textarea"
+            rows={3}
+            disabled={busy}
+            placeholder="每行一个关键词，例如：赞助、广告、招聘"
+            value={muteText}
+            onChange={(e) => setMuteText(e.target.value)}
+          />
+          <span className="rss-field-hint">新入库的文章标题或正文包含任一关键词时将自动标为已读，仍可搜索查看。</span>
+        </label>
+        <div className="rss-cache-row">
+          <div>
+            <div className="rss-cache-title">离线图片缓存</div>
+            <div className="rss-field-hint">
+              {cacheStats
+                ? `已缓存 ${cacheStats.count} 张图片（${formatCacheSize(cacheStats.totalBytes)} / 上限 ${formatCacheSize(cacheStats.maxBytes)}）`
+                : '正在统计本地缓存占用…'}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={busy || clearingCache || !cacheStats || cacheStats.count === 0}
+            onClick={() => void handleClearCache()}
+          >
+            {clearingCache ? '清空中…' : '清空图片缓存'}
+          </button>
+        </div>
       </form>
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>

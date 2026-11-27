@@ -15,7 +15,7 @@
 | 本地服务（启停、自定义操作、端口状态、日志、遗留进程） | `services`、`main/services-host.ts`、`main/service-runner.ts` | `services.md` |
 | Git 快捷操作 | `git`、`main/git-host.ts` | `git.md` |
 | 开发工具页 | `src/tools/`、`renderer/pages/tools.tsx` | `devtools.md` |
-| 通用 RSS 离线阅读器（RSS/Atom 订阅、OPML 导入导出、分组与重命名、并发与定时自动刷新、全文搜索与收藏、安全富文本与受控配图阅读） | `contracts/rss.ts`、`main/rss.ts`、`main/rss-feed.ts`、`main/rss-html.ts`、`main/rss-net.ts`、`main/rss-opml.ts`、`main/rss-settings.ts`、`renderer/pages/rss.tsx` | `docs/modules/rss.md` |
+| 通用 RSS 离线阅读器（RSS/Atom/JSON Feed 订阅、主页自动发现、OPML 导入导出、宽屏三栏阅读、分组与右键菜单、并发与 304 条件刷新、搜索/收藏/静音词过滤、按需提取全文、安全富文本与 200 MB 离线配图缓存） | `contracts/rss.ts`、`main/rss.ts`、`main/rss-feed.ts`、`main/rss-html.ts`、`main/rss-readability.ts`、`main/rss-image-cache.ts`、`main/rss-net.ts`、`main/rss-opml.ts`、`main/rss-settings.ts`、`renderer/pages/rss.tsx` | `docs/modules/rss.md` |
 | 平台（菜单栏、退出确认、关闭窗口即退出） | `main/tray.ts`、`main/quit-coordinator.ts` | `platform.md` |
 
 ## 项目边缘吸附面板

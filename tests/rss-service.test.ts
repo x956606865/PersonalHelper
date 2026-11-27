@@ -10,6 +10,9 @@ test('createRssService handles OPML import/export, customTitle/folder, search, s
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(path.join(root, 'case-'));
   let notifications = 0;
+  let imageOffline = false;
+  let newsNotModified = false;
+  let seenConditionalEtag: string | null | undefined;
 
   const now = Date.now();
   const oldDate = now - 120 * 86_400_000; // 120 days ago
@@ -34,12 +37,37 @@ test('createRssService handles OPML import/export, customTitle/folder, search, s
   const service = createRssService(dir, {
     notify: () => { notifications++; },
     autoStartTimers: false,
-    download: async (url) => {
+    openExternal: async () => {},
+    fetchPageHtml: async (url) => {
+      if (url === 'https://tech.example.com/1') {
+        return {
+          html: `<!doctype html><html><body><article><h1>深入理解 SQLite WAL 模式</h1><p>全文深入解析检查点机制与共享内存索引。</p><img src="https://img.example.com/full-wal.png" alt="全文配图"/></article></body></html>`,
+          finalUrl: url,
+        };
+      }
+      throw new Error('HTTP 404');
+    },
+    download: async (url, options) => {
+      if (url === 'https://blog-home.example.com/' && options?.allowDiscovery) {
+        return {
+          ...feedsData['https://news.example.com/atom.xml']!,
+          feedUrl: 'https://news.example.com/atom.xml',
+          etag: '"news-v1"',
+        };
+      }
+      if (url === 'https://news.example.com/atom.xml') {
+        seenConditionalEtag = options?.conditional?.etag;
+        if (newsNotModified && options?.conditional?.etag === '"news-v1"') {
+          return { notModified: true as const, etag: '"news-v1"' };
+        }
+        return { ...feedsData[url]!, etag: '"news-v1"' };
+      }
       const found = feedsData[url];
       if (!found) throw new Error('HTTP 503');
       return found;
     },
     fetchImage: async (url) => {
+      if (imageOffline) throw new Error('Network offline');
       if (url.endsWith('.svg')) {
         return { bytes: Buffer.from('<svg onload="evil()"/>'), contentType: 'image/svg+xml', finalUrl: url, status: 200 };
       }
@@ -76,10 +104,19 @@ test('createRssService handles OPML import/export, customTitle/folder, search, s
   const afterRefresh = (await service.list(null, false, 60, null)).feeds.find((f) => f.id === techFeed.id)!;
   assert.equal(afterRefresh.title, '自定义技术博客');
 
-  // 3. Search by title/body (case-insensitive + Chinese)
+  // 3. Search by title/body (case-insensitive + Chinese) & verify M1 clean plain-text snippet + link
   const searchSqlite = await service.list(null, false, 60, { query: 'sqlite wal' });
   assert.equal(searchSqlite.items.length, 1);
   assert.equal(searchSqlite.items[0]?.title, '深入理解 SQLite WAL 模式');
+  assert.equal(searchSqlite.items[0]?.link, 'https://tech.example.com/1');
+  assert.match(searchSqlite.items[0]?.snippet ?? '', /^介绍并发读取与写事务优化。/);
+  assert.doesNotMatch(searchSqlite.items[0]?.snippet ?? '', /<figure>|img\.example\.com/);
+
+  // 3b. Folder rename & ungroup roundtrip
+  const renamedFeeds = await service.renameFolder('工程研发', '平台工程');
+  assert.equal(renamedFeeds, 2);
+  assert.equal((await service.list(null, false, 60, { folder: '平台工程' })).items.length, 3);
+  await service.renameFolder('平台工程', '工程研发');
 
   // Search does not match HTML tag names or image URLs
   const searchTagNoise = await service.list(null, false, 60, { query: 'img.example.com' });
@@ -98,6 +135,50 @@ test('createRssService handles OPML import/export, customTitle/folder, search, s
   assert.equal(svgRes.status, 415);
   const badTokenRes = await service.imageResponse(new Request(pngProxy.replace(/token=.+$/, 'token=wrong')));
   assert.equal(badTokenRes.status, 403);
+
+  // 3c. M2: autodiscovery deduplicates against canonical feedUrl & fetchFullArticle caches fullDoc + allowlists full-text images
+  const discoveredId = await service.add('https://blog-home.example.com/', { fetchFullText: true });
+  const newsFeed = (await service.list(null, false, 60, null)).feeds.find((f) => f.url === 'https://news.example.com/atom.xml')!;
+  assert.equal(discoveredId, newsFeed.id);
+  assert.equal(newsFeed.fetchFullText, true);
+
+  const fullFetched = await service.fetchFullArticle(richArticle.id, 7);
+  assert.ok(fullFetched.fullDoc, 'expected extracted fullDoc');
+  assert.match(fullFetched.fullDoc!.text, /全文深入解析检查点机制/);
+  const fullImgProxy = fullFetched.imageProxyUrls['https://img.example.com/full-wal.png'];
+  assert.ok(fullImgProxy, 'expected imageProxyUrl for full-text image');
+  const fullImgRes = await service.imageResponse(new Request(fullImgProxy));
+  assert.equal(fullImgRes.status, 200);
+
+  // 3d. M3: cached raster images remain readable even when network goes offline, and cache stats/clear work
+  imageOffline = true;
+  const offlineImgRes = await service.imageResponse(new Request(pngProxy));
+  assert.equal(offlineImgRes.status, 200);
+  const cacheStats = await service.getImageCacheStats();
+  assert.equal(cacheStats.count, 2);
+  const clearedStats = await service.clearImageCache();
+  assert.equal(clearedStats.count, 0);
+  imageOffline = false;
+
+  // 3e. M3: HTTP 304 conditional refresh sends stored ETag and succeeds without error; muteKeywords auto-reads new items
+  newsNotModified = true;
+  await service.refresh(newsFeed.id);
+  assert.equal(seenConditionalEtag, '"news-v1"');
+  newsNotModified = false;
+
+  await service.setSettings({ muteKeywords: ['赞助特辑'] });
+  feedsData['https://news.example.com/atom.xml']!.items.push(
+    { key: 'n-muted', title: '本周赞助特辑：云服务促销', link: 'https://news.example.com/ad', body: '推广内容', published: now },
+    { key: 'n-fresh', title: '内核调度器延迟修复报告', link: 'https://news.example.com/2', body: '技术报告', published: now - 10 },
+  );
+  await service.refresh(newsFeed.id);
+  const newsAfterMute = await service.list(newsFeed.id, false, 60, null);
+  assert.equal(newsAfterMute.items.find((i) => i.title.includes('赞助特辑'))?.read, true);
+  assert.equal(newsAfterMute.items.find((i) => i.title.includes('内核调度器'))?.read, false);
+  // Existing unread item n1 remains unread
+  assert.equal(newsAfterMute.items.find((i) => i.title === '今日早报')?.read, false);
+  // Clean up the 2 extra items from news feed read state before subsequent unread assertions
+  await service.markRead(newsAfterMute.items.find((i) => i.title.includes('内核调度器'))!.id, true);
 
   const searchBody = await service.list(null, false, 60, { query: '晨间简讯' });
   assert.equal(searchBody.items.length, 1);
