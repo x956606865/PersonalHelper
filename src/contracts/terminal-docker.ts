@@ -10,6 +10,10 @@ export interface ComposeProject {
   name:string;directory:string;status:string;canOpen:boolean;
 }
 export interface ComposeLogLine {at:string;service:string;replica:string;text:string}
+export function filterComposeLogs(lines:ComposeLogLine[],query:string) {
+  const keyword=query.trim().toLowerCase();
+  return lines.filter(line=>line.text.toLowerCase().includes(keyword));
+}
 export interface ComposeLink {from:string;to:string}
 export interface ComposeDependency extends ComposeLink {
   condition:'service_started'|'service_healthy'|'service_completed_successfully';required:boolean;
@@ -41,7 +45,7 @@ export interface ComposeGraph {
 }
 export type DockerView =
   | ComposeGraph
-  | {kind:'composeLogs';lines:ComposeLogLine[];errors:string[]}
+  | {kind:'composeLogs';revision:string;lines:ComposeLogLine[];errors:string[]}
   | {kind:'composeProjects';projects:ComposeProject[]}
   | {kind:'composeEnvironment';rows:ComposeEnvironmentRow[]}
   | {kind:'composeRuntime';instances:ComposeInstance[]}
@@ -52,6 +56,7 @@ export type DockerView =
   | {kind:'composeMissing'}
   | {kind:'compose'; project:string; services:{name:string; status:string}[]}
   | {kind:'logs'; output:string; revision:string}
+  | {kind:'composeLogSelection';revision:string;label:string;trusted:boolean;count:number}
   | {kind:'logSelection'; label:string; trusted:boolean};
 const image = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/);
 const service = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
@@ -61,6 +66,7 @@ export const dockerRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('composeGraph'),project:service.optional()}),
   z.object({kind:z.literal('composeRuntime')}),
   z.object({kind:z.literal('composeLogs'),project:service,services:z.array(service)}),
+  z.object({kind:z.literal('selectComposeLogs'),project:service,revision:z.uuid(),query:z.string()}),
   z.object({kind:z.literal('composeEnvironment'),service,id:dockerContainerIdSchema.optional()}),
   z.object({kind:z.literal('composePreview'),revision:z.string(),replicas:z.array(z.object({service,count:z.number().int().nonnegative()})).optional(),links:z.array(z.object({from:service,to:service})),images:z.array(z.object({service,tag:z.string().regex(composeTagPattern)})).optional(),ports:z.array(z.object({service,index:z.number().int().nonnegative(),published:z.number().int().min(1).max(65535)})).optional()}),
   z.object({kind:z.literal('composeSave'),ticket:z.uuid()}),

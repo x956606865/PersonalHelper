@@ -8,13 +8,13 @@ import {Dialog} from '../components/ui';
 import {api} from '../lib/bridge';
 
 export interface LogSelection {
-  revision:string;label:string;id:string;line:number;text:string;trusted:boolean;
+  revision:string;label:string;id:string;line:number;text:string;trusted:boolean;project?:string;
 }
 
 export function TerminalLogChat({pane,source,selection,conversation,close}:{pane:string;source:{kind:'docker';token:string}|{kind:'pm2'}|{kind:'systemd'};selection:LogSelection;conversation:ChatConversation;close:()=>void}) {
-  const label=source.kind==='pm2' ? 'PM2 日志' : source.kind==='systemd' ? '系统服务日志' : '容器日志';
+  const label=source.kind==='pm2' ? 'PM2 日志' : source.kind==='systemd' ? '系统服务日志' : selection.project ? '项目日志' : '容器日志';
   const {respond,streamingTurn}=useChatConversation(conversation);
-  const [question,setQuestion]=useState(conversation.turns.length ? '' : '为什么失败？');
+  const [question,setQuestion]=useState(conversation.turns.length ? '' : selection.project ? '这次为什么失败？' : '为什么失败？');
   const [error,setError]=useState(''),[trusted,setTrusted]=useState(selection.trusted || conversation.turns.length>0);
   const [confirm,setConfirm]=useState(false), lock=useRef(false);
   const catalog=useChatModels(conversation,()=>setError(''));
@@ -42,12 +42,12 @@ export function TerminalLogChat({pane,source,selection,conversation,close}:{pane
   if(confirm) return <Dialog title={'信任此'+label+'？'} onClose={()=>setConfirm(false)} footer={<>
     <button className="btn btn-secondary" onClick={()=>setConfirm(false)}>取消</button>
     <button className="btn btn-primary" onClick={()=>void send(true)}>信任并继续</button></>}>
-    <strong>{selection.label}</strong><p>所选模型将收到你的问题和选中行，并可按需查阅同一份日志快照。</p>
+    <strong>{selection.label}</strong><p>{selection.project ? '将向所选模型提供本次筛选的日志快照：'+selection.text : '所选模型将收到你的问题和选中行，并可按需查阅同一份日志快照。'}</p>
   </Dialog>;
   const replying=conversation.turns.length>0;
   return <Dialog title={'问'+label} wide closeLabel="返回日志" onClose={close}>
     <ChatTranscript className={'block-ai-content'+(replying?' block-ai-response':'')} turns={conversation.turns}>
-      <div className="ai-source"><strong>{selection.label}</strong><span className="ai-source-directory">{selection.id && selection.id+' · '}第 {selection.line} 行</span><code className="block-ai-command">{selection.text}</code></div>
+      <div className="ai-source"><strong>{selection.label}</strong>{selection.project ? <span className="ai-source-directory">{selection.text}</span> : <><span className="ai-source-directory">{selection.id && selection.id+' · '}第 {selection.line} 行</span><code className="block-ai-command">{selection.text}</code></>}</div>
       {conversation.turns.map((turn,i)=><ChatTurnMessage key={i} turn={turn} streaming={streamingTurn===turn} waitingForApproval={false}/>)}
     </ChatTranscript>
     <div className="block-ai-content block-ai-followup">

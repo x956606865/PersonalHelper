@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { dockerContainerIdSchema } from '../contracts/docker';
-import { containerLabel, dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView,type ComposeInstance } from '../contracts/terminal-docker';
+import { filterComposeLogs,type ComposeLogLine,containerLabel, dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView,type ComposeInstance } from '../contracts/terminal-docker';
 import { parseDockerPs } from './docker-host';
 import { localToolEnvironment } from './terminal-agent-tools';
 import { RemoteShell } from './terminal-remote-shell';
@@ -26,7 +26,8 @@ export class PaneDocker {
   private graphProject?:string;
   private names = new Map<string,string>();
   private recentLogs:{id:string;revision:string;output:string}[]=[];
-  private selectedLog?:{id:string;revision:string;label:string;line:number;lines:string[]};
+  private recentProjectLogs:{project:string;revision:string;lines:ComposeLogLine[]}[]=[];
+  private selectedLog?:{id:string;revision:string;label:string;line:number;lines:string[];project?:string};
   private trustedLogs=new Set<string>();
   logEvidence(revision:string) {
     const log=this.selectedLog;
@@ -152,9 +153,22 @@ export class PaneDocker {
         }
         return {kind:'composeEnvironment',rows:compareEnvironment(configured,entries)};
       }
-      case 'composeLogs':
+      case 'composeLogs': {
         if(this.graphProject!==req.project)throw new Error('项目已切换，请重新打开项目日志。');
-        return readProjectLogs(req.project,req.services,(args,merge)=>this.run(args,{merge}));
+        const frame=await readProjectLogs(req.project,req.services,(args,merge)=>this.run(args,{merge}));
+        this.recentProjectLogs=[...this.recentProjectLogs.slice(-1),{project:req.project,revision:frame.revision,lines:frame.lines}];
+        return frame;
+      }
+      case 'selectComposeLogs': {
+        const frame=this.recentProjectLogs.find(f=>f.project===req.project && f.revision===req.revision);
+        if(this.graphProject!==req.project || !frame)throw new Error('日志已更新，请重新选择筛选结果。');
+        const lines=filterComposeLogs(frame.lines,req.query).map(l=>[l.at,l.service+' '+l.replica,l.text].join('  '));
+        if(!lines.length)throw new Error('当前筛选没有日志。');
+        const revision=randomUUID(),id='compose:'+req.project;
+        const label=[req.project,this.context,this.remote?.label ?? '本机 Mac'].join(' · ');
+        this.selectedLog={id,revision,label,line:1,lines,project:req.project};
+        return {kind:'composeLogSelection',revision,label,trusted:this.trustedLogs.has(id),count:lines.length};
+      }
       case 'composeRuntime': return this.composeRuntime();
       case 'logs': {
         const output=await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true});

@@ -10,7 +10,7 @@ const exec=promisify(execFile);
 
 export async function verify(ctx){
   const {page,editor,run,root,port,container,docker,put,remoteExec,shots,tag}=ctx;
-  const logs=ctx.projectLogs ? await import('./terminal-compose-project-logs-scenario.mjs') : undefined;
+  const logs=ctx.projectLogChat ? await import('./terminal-compose-project-log-chat-scenario.mjs') : ctx.projectLogs ? await import('./terminal-compose-project-logs-scenario.mjs') : undefined;
   const projects=['orders','inventory'];
   const label='rei.acceptance='+tag,ids=new Set();
   const deployment=name=>path.join(root,'deploy',name);
@@ -52,7 +52,7 @@ services:
       for(const name of projects)await exec('docker',['exec','-u','tester','-w',deployment(name),container,'docker','compose','-p',name,'-f','service.yaml','start']);
     });
     await run('cd ~',0);
-    if(logs){await logs.verify({page,docker,tag,shots,ids,engine});return;}
+    if(logs){await logs.verify({...ctx,ids,engine});return;}
     const draft='printf "%s" ';
     await editor.fill(draft);
     const before=snapshot();

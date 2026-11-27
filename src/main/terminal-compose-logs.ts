@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import type {ComposeLogLine,DockerView} from '../contracts/terminal-docker';
 
 type Read=(args:string[],merge?:boolean)=>Promise<string>;
@@ -26,5 +27,5 @@ export async function readProjectLogs(project:string,services:string[],run:Read)
     }));
   }
   lines.sort((a,b)=>a.at.localeCompare(b.at) || a.service.localeCompare(b.service) || a.replica.localeCompare(b.replica));
-  return {kind:'composeLogs',lines,errors};
+  return {kind:'composeLogs',revision:randomUUID(),lines,errors};
 }

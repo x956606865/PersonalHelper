@@ -35,7 +35,7 @@ const clarificationSchema = z.object({question:z.string().trim().min(1),options:
 const sample = '请用中文简述这段示例日志的原因，并给出一个检查步骤。\n$ npm run build\nsrc/app.ts(4,7): error TS2322: Type \'string\' is not assignable to type \'number\'.\nExit code: 2';
 
 export async function streamGeneration(id: string, baseUrl: string, chat: boolean, key: string | undefined,
-  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[];logSnapshot?:{label:string;line:number}} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-remote-shell').RemoteShell) {
+  signal: AbortSignal, onText: (text: string) => void, prompt: {text: string; systemPrompt?: string; history?: AiTurn[]; nextQuestion?: string; toolDirectory?: string; projectContext?: string[]; blockLines?:string[];logSnapshot?:{label:string;line:number;previewCount?:number}} = {text: sample}, effort?: ReasoningEffort, search?: SearchConnection, session?: CommandSession, remote?:import('./terminal-remote-shell').RemoteShell) {
   const model: Omit<Model<'openai-responses'>, 'api' | 'compat'> = {
     id, name: id, provider: chat ? 'openai' : 'custom', baseUrl, input: ['text'], reasoning: false,
     contextWindow: 4096, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -74,12 +74,15 @@ export async function streamGeneration(id: string, baseUrl: string, chat: boolea
   const repairLog: OperationStep[] = [];
   const observed=new Set<number>();
   const snapshot=prompt.logSnapshot;
-  if(snapshot) observed.add(snapshot.line);
+  if(snapshot) {
+    observed.add(snapshot.line);
+    for(let n=1;n<=(snapshot.previewCount ?? 0);n++)observed.add(n);
+  }
   let answerText='';
   function logCitations():LogCitation[] {
     const lines=prompt.blockLines!;
     const cited=new Set([...answerText.matchAll(/\]\(#log-L(\d+)\)/g)].map(match=>Number(match[1])));
-    if(![...cited].some(n=>observed.has(n))) cited.add(snapshot!.line);
+    if(!snapshot?.previewCount && ![...cited].some(n=>observed.has(n))) cited.add(snapshot!.line);
     return [...cited].filter(n=>observed.has(n)).map(line=>{
       const start=Math.max(1,line-2);
       return {command:snapshot!.label,runId:0,line,snapshot:{start,lines:lines.slice(start-1,line+2)}};

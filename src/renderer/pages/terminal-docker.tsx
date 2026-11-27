@@ -104,6 +104,7 @@ function HostComposeProjects({request,reload,open,busy}:{
 type Action={label:string;subject:string;request:DockerRequest};
 export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{visible:boolean;openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
   const [logChat,setLogChat]=useState<{selection:LogSelection;conversation:ChatConversation}>();
+  function askLog(selection:LogSelection){setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}
   const [chatOpen,setChatOpen]=useState(false);
   const [target,setTarget]=useState<DockerTarget>();
   const [section,setSection]=useState<DockerSection>('containers');
@@ -163,8 +164,9 @@ export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
       {graph && target && <Activity mode={detail || projectLogs?'hidden':'visible'}><ComposeCanvas showProjectLogs={()=>setProjectLogs(true)} openShell={(id,name)=>openShell(target,id,name)} showLogs={showLogs} host={host} initial={graph} backLabel={selectedProject?'返回项目列表':'返回服务列表'} scope={JSON.stringify([host,target.context,selectedProject?.directory ?? target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
-      {graph && target && projectLogs && <ComposeProjectLogs key={graph.project} graph={graph} request={graphRequest} back={()=>setProjectLogs(false)}/>}
-      {detail && target && !chatOpen && <DockerLogs backLabel={graph?'返回服务画布':'返回容器'} key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
+      {graph && target && projectLogs && <ComposeProjectLogs key={graph.project} graph={graph} request={graphRequest} ask={askLog}
+        resume={logChat?.selection.project===graph.project ? ()=>setChatOpen(true) : undefined} back={()=>setProjectLogs(false)}/>}
+      {detail && target && !chatOpen && <DockerLogs backLabel={graph?'返回服务画布':'返回容器'} key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={askLog}
         resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>}
       {!graph && !detail && <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
           disabled={busy} onClick={()=>navigate(s)}>{sections[s]}</button>)}</nav>}

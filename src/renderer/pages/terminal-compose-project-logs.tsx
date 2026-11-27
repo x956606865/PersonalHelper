@@ -1,11 +1,12 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import type {ComposeGraph,DockerRequest,DockerView} from '../../contracts/terminal-docker';
+import type {LogSelection} from './terminal-log-chat';
+import {filterComposeLogs,type ComposeGraph,type DockerRequest,type DockerView} from '../../contracts/terminal-docker';
 import {Icon} from '../components/icon';
 
 type Frame=Extract<DockerView,{kind:'composeLogs'}>;
 
-export function ComposeProjectLogs({graph,request,back}:{
-  graph:ComposeGraph;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void;
+export function ComposeProjectLogs({graph,request,back,ask,resume}:{
+  graph:ComposeGraph;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void;ask:(selection:LogSelection)=>void;resume?:()=>void;
 }){
   const [selected,setSelected]=useState<string[]>([]);
   const [query,setQuery]=useState(''),[frame,setFrame]=useState<Frame>(),[error,setError]=useState('');
@@ -34,11 +35,22 @@ export function ComposeProjectLogs({graph,request,back}:{
     setFrame(undefined);setError('');setPaused(false);follow.current=true;
   }
   const keyword=query.trim().toLowerCase();
-  const lines=frame?.lines.filter(line=>line.text.toLowerCase().includes(keyword)) ?? [];
+  const lines=frame ? filterComposeLogs(frame.lines,query) : [];
+  async function askAboutResults(){
+    if(!frame || !lines.length)return;
+    try{
+      const selection=await request({kind:'selectComposeLogs',project:graph.project,revision:frame.revision,query});
+      if(selection?.kind==='composeLogSelection'){
+        ask({...selection,id:'compose:'+graph.project,line:1,text:[selected.join('、') || '全部服务',query.trim(),selection.count+' 条日志'].filter(Boolean).join(' · '),project:graph.project});
+      }
+    }catch(e){setError(e instanceof Error?e.message:String(e));}
+  }
   return <section className="compose-project-logs" aria-label={graph.project+' 项目日志'}>
     <header className="docker-detail-head docker-log-head">
       <button type="button" className="btn btn-secondary btn-sm btn-icon" aria-label="返回服务画布" onClick={back}><Icon name="arrowLeft" size={14}/></button>
       <strong>{graph.project}</strong><span>项目日志</span>
+      {resume && <button type="button" className="btn btn-ghost btn-sm" onClick={resume}>查看上次问答</button>}
+      <button type="button" className="btn btn-secondary btn-sm docker-ask-log" disabled={!lines.length} onClick={()=>void askAboutResults()}>问 Agent</button>
       <button type="button" className="btn btn-secondary btn-sm" disabled={!frame} onClick={()=>setPaused(!paused)}>{paused?'继续更新':'暂停更新'}</button>
     </header>
     <label className="docker-filter"><Icon name="search" size={14}/><input aria-label="搜索项目日志" placeholder="搜索请求 ID 或日志内容…" value={query} onChange={e=>setQuery(e.target.value)}/></label>
