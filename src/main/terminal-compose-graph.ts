@@ -3,13 +3,14 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {readdir} from 'node:fs/promises';
 import {parseDocument,isMap,isSeq,isScalar} from 'yaml';
-import type {ComposeGraph,ComposeLink,ComposeDependency,ComposePort,ComposePortChange,ComposeImageChange,ComposeImage} from '../contracts/terminal-docker';
+import type {ComposeGraph,ComposeReplicaChange,ComposeLink,ComposeDependency,ComposePort,ComposePortChange,ComposeImageChange,ComposeImage} from '../contracts/terminal-docker';
+import {replicaEdits,type ReplicaSettings} from './terminal-compose-replicas';
 import {portSpans,sourcePort} from './terminal-compose-ports';
 import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer';
 import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
-interface Model {name:string;services:Record<string,{image?:string;volumes?:{type:string;source?:string;target:string;read_only?:boolean}[];ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
+interface Model {name:string;services:Record<string,ReplicaSettings & {image?:string;volumes?:{type:string;source?:string;target:string;read_only?:boolean}[];ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
 // change unrelated quotes, comments, anchors and scalar formatting.
@@ -91,10 +92,14 @@ export class ComposeEditor {
       service.image?[[name,imageField(doc,text,name,service.image).image]]:[]));
     const mounts=Object.fromEntries(Object.entries(model.services).map(([service,config])=>[service,
       (config.volumes ?? []).map(({type,source,target,read_only})=>({type,source,target,readOnly:read_only===true}))]));
-    return {kind:'composeGraph',mounts,images,ports,file:name,revision,project:model.name,services:Object.keys(model.services),
+    const replicas=Object.fromEntries(Object.entries(model.services).map(([name,settings])=>{
+      const count=settings.scale ?? settings.deploy?.replicas ?? 1;
+      return [name,{count,editable:!!replicaEdits(doc,text,name,settings,count)}];
+    }));
+    return {kind:'composeGraph',replicas,mounts,images,ports,file:name,revision,project:model.name,services:Object.keys(model.services),
       links:Object.entries(model.services).flatMap(([from,service])=>Object.entries(service.depends_on ?? {}).map(([to,rule])=>({from,to,condition:rule.condition,required:rule.required!==false})))};
   }
-  async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[],images:ComposeImageChange[]=[]) {
+  async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[],images:ComposeImageChange[]=[],replicas:ComposeReplicaChange[]=[]) {
     const source=await this.source();
     if(source.revision!==revision)throw new Error('配置已变化，请重新打开画布。');
     const expected=await this.model();
@@ -106,7 +111,7 @@ export class ComposeEditor {
       after=addComposeDependency(after,link);
       (service!.depends_on ??= {})[link.to]={condition:'service_started',required:true};
     }
-    if(!links.length && !ports.length && !images.length)throw new Error('没有待保存的修改。');
+    if(!links.length && !ports.length && !images.length && !replicas.length)throw new Error('没有待保存的修改。');
     const spans=portSpans(after,[...new Set(ports.map(p=>p.service))]);
     const replacements:{start:number;end:number;value:string}[]=ports.map(change=>{
       const port=expected.services[change.service]?.ports?.[change.index];
@@ -124,6 +129,17 @@ export class ComposeEditor {
         if(!span)throw new Error('请在源文件中修改此镜像引用。');
         replacements.push({...span,value:':'+change.tag});
         service.image=image.repository+':'+change.tag;
+      }
+    }
+    if(replicas.length){
+      const doc=parseDocument(after);
+      for(const {service,count} of replicas){
+        const settings=expected.services[service];
+        const edits=settings && replicaEdits(doc,after,service,settings,count);
+        if(!edits)throw new Error('请在源文件中修改此服务的副本数。');
+        replacements.push(...edits);
+        if(settings.deploy?.replicas===undefined || settings.scale!==undefined)settings.scale=count;
+        if(settings.deploy?.replicas!==undefined)settings.deploy.replicas=count;
       }
     }
     for(const edit of replacements.sort((a,b)=>b.start-a.start))after=after.slice(0,edit.start)+edit.value+after.slice(edit.end);

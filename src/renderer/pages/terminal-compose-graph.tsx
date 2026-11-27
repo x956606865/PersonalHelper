@@ -46,8 +46,20 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
   const [links,setLinks]=useState<ComposeLink[]>([]);
   const [ports,setPorts]=useState<PortDraft[]>([]);
   const [images,setImages]=useState<ComposeImageChange[]>([]);
+  const [replicaDrafts,setReplicaDrafts]=useState<Record<string,string>>({});
+  const replicaEntries=Object.entries(replicaDrafts);
+  const validReplicas=replicaEntries.every(([,value])=>/^\d+$/.test(value) && Number.isSafeInteger(Number(value)));
+  function editReplicas(service:string,value:string){
+    setReplicaDrafts(previous=>{
+      const next={...previous};
+      if(value===String(graph.replicas[service]!.count))delete next[service];
+      else next[service]=value;
+      return next;
+    });
+    setNotice('');setError('');
+  }
   const validTags=images.every(change=>composeTagPattern.test(change.tag));
-  const dirty=links.length>0 || ports.length>0 || images.length>0;
+  const dirty=links.length>0 || ports.length>0 || images.length>0 || replicaEntries.length>0;
   function editTag(service:string,tag:string){
     setImages(previous=>{
       const rest=previous.filter(change=>change.service!==service);
@@ -132,11 +144,11 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
     lock.current=true;setBusy(true);setError('');setNotice('');
     try{
       if(action==='preview'){
-        const result=await request({kind:'composePreview',links,images,revision:graph.revision,ports:ports.map(p=>({service:p.service,index:p.index,published:Number(p.value)}))});
+        const result=await request({kind:'composePreview',links,images,replicas:replicaEntries.map(([service,value])=>({service,count:Number(value)})),revision:graph.revision,ports:ports.map(p=>({service:p.service,index:p.index,published:Number(p.value)}))});
         if(result?.kind==='composePreview')setPreview(result);
       }else if(action==='save' && preview){
         const result=await request({kind:'composeSave',ticket:preview.ticket});
-        if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPorts([]);setImages([]);setPreview(undefined);setNotice('配置已保存');}
+        if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPorts([]);setImages([]);setReplicaDrafts({});setPreview(undefined);setNotice('配置已保存');}
       }else if(action==='apply' && applyConfirm){
         await request({kind:'composeApply',revision:graph.revision,service:applyConfirm.service});setApplyConfirm(undefined);setNotice(applyConfirm.service?'已应用到 '+applyConfirm.service:'配置已应用');setRefresh(n=>n+1);
       }
@@ -149,7 +161,10 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
     hint=ports.every(validPort)?services+' 端口映射 · 待保存':'宿主机端口须为 1 至 65535 的整数。';
   }
   if(images.length)hint=validTags?images.map(change=>change.service+' 镜像标签').join('、')+' · 待保存':'请输入有效的镜像标签，例如 v2 或 1.2.0。';
+  if(replicaEntries.length)hint=validReplicas?replicaEntries.map(([service])=>service+' 副本数').join('、')+' · 待保存':'副本数须为非负整数。';
   const selectedInstances=instances?.filter(c=>c.service===selected).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const runningCount=selectedInstances?.filter(c=>c.state==='running').length;
+  const replicas=selected?graph.replicas[selected]:undefined;
   const selectedImage=selected?graph.images[selected]:undefined;
   const tag=images.find(change=>change.service===selected)?.tag ?? selectedImage?.tag;
   const source=(name:string)=>({x:positions[name]!.x+nodeWidth,y:positions[name]!.y+nodeHeight/2});
@@ -160,14 +175,17 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
       {!preview && !applyConfirm && <div className="compose-actions">
         <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>
         {!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
-        <button className="btn btn-secondary btn-sm" disabled={!dirty || !validTags || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
+        <button className="btn btn-secondary btn-sm" disabled={!dirty || !validReplicas || !validTags || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
         <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>setApplyConfirm({})}>{selected?'应用整个项目':'应用'}</button>
       </div>}</div>
     {(error || readError) && <p className="docker-error" role="alert">{error || readError}</p>}
     {preview ? <><strong>保存前核对差异</strong><FileDiff before={preview.before} after={preview.after} beforeLabel={graph.file} afterLabel={graph.file}/>
       <div className="compose-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setPreview(undefined)}>取消</button>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('save')}>确认保存</button></div></> :
-    applyConfirm ? <div className="docker-confirm"><strong>对 {graph.project} 执行 docker compose up -d{applyConfirm.service?' --no-deps '+applyConfirm.service:''}？</strong><div>
+    applyConfirm ? <div className="docker-confirm"><div className="compose-apply-target">
+      {applyConfirm.service && replicas && runningCount!==undefined && runningCount!==replicas.count &&
+        <strong>{applyConfirm.service} 副本数：{runningCount} → {replicas.count}</strong>}
+      <strong>对 {graph.project} 执行 docker compose up -d{applyConfirm.service?' --no-deps '+applyConfirm.service:''}？</strong></div><div>
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setApplyConfirm(undefined)}>取消</button>
       <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('apply')}>确认应用</button></div></div> : <>
       <div className="compose-viewport" ref={viewport}><div className="compose-scale-frame" style={{width:width*scale,height:height*scale}}><div ref={board} className="compose-board" aria-label="服务画布" style={{width,height,transform:`scale(${scale})`}}
@@ -199,6 +217,12 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
         </div>)}
       </div></div></div><p className="compose-hint" role="status">{notice || hint}</p>
       {selected && <section className="compose-selected">
+        {replicas && <div className="compose-replicas">
+          <label>配置副本数 <input className="input" type="text" inputMode="numeric" aria-label={selected+' 配置副本数'}
+            readOnly={!replicas.editable} title={replicas.editable?undefined:'请在源文件中修改此配置'}
+            value={replicaDrafts[selected] ?? replicas.count} onChange={event=>editReplicas(selected,event.target.value)}/></label>
+          <span>实际运行数 <output aria-label={selected+' 实际运行数'}>{runningCount ?? '—'}</output></span>
+        </div>}
         {selectedInstances && <ComposeServiceDetail openShell={openShell} showLogs={showLogs} name={selected} instances={selectedInstances} waiting={waiting.filter(l=>l.from===selected)}/>}
         <ComposeMounts service={selected} host={host} configured={graph.mounts[selected] ?? []}
           instances={selectedInstances} loading={reading}/>

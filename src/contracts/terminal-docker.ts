@@ -12,6 +12,7 @@ export interface ComposeDependency extends ComposeLink {
 }
 export interface ComposePort {host_ip?:string;published?:string;target:number;protocol?:string}
 export interface ComposePortChange {service:string;index:number;published:number}
+export interface ComposeReplicaChange {service:string;count:number}
 export interface ComposeImageChange {service:string;tag:string}
 export const composeTagPattern=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 export interface ComposeImage {reference:string;repository:string;tag?:string;editable:boolean}
@@ -23,6 +24,7 @@ export interface ComposeInstance {
 }
 export interface ComposeGraph {
   kind:'composeGraph';file:string;revision:string;project:string;services:string[];links:ComposeDependency[];
+  replicas:Record<string,{count:number;editable:boolean}>;
   mounts:Record<string,ComposeMount[]>;
   images:Record<string,ComposeImage>;
   ports:Record<string,(ComposePort & {editable:boolean})[]>;
@@ -44,7 +46,7 @@ export const dockerRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('read'),section:z.enum(['containers','images','usage','compose'])}),
   z.object({kind:z.literal('composeGraph')}),
   z.object({kind:z.literal('composeRuntime')}),
-  z.object({kind:z.literal('composePreview'),revision:z.string(),links:z.array(z.object({from:service,to:service})),images:z.array(z.object({service,tag:z.string().regex(composeTagPattern)})).optional(),ports:z.array(z.object({service,index:z.number().int().nonnegative(),published:z.number().int().min(1).max(65535)})).optional()}),
+  z.object({kind:z.literal('composePreview'),revision:z.string(),replicas:z.array(z.object({service,count:z.number().int().nonnegative()})).optional(),links:z.array(z.object({from:service,to:service})),images:z.array(z.object({service,tag:z.string().regex(composeTagPattern)})).optional(),ports:z.array(z.object({service,index:z.number().int().nonnegative(),published:z.number().int().min(1).max(65535)})).optional()}),
   z.object({kind:z.literal('composeSave'),ticket:z.uuid()}),
   z.object({kind:z.literal('composeApply'),revision:z.string(),service:service.optional()}),
   z.object({kind:z.literal('selectLog'),id:dockerContainerIdSchema,revision:z.uuid(),line:z.number().int().positive()}),

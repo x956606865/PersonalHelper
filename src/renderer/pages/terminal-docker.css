@@ -104,3 +104,8 @@ button.compose-node-title {width:100%;text-align:left;border:0;border-radius:inh
 .compose-mounts th:last-child {width:12%;}
 .compose-mounts td code {display:block;user-select:text;overflow-wrap:anywhere;}
 .compose-instance-actions {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-inline-start:auto;}
+.compose-replicas {display:flex;align-items:center;gap:24px;flex-wrap:wrap;}
+.compose-replicas label,.compose-replicas span {display:inline-flex;align-items:center;gap:8px;}
+.compose-replicas .input {width:5em;height:28px;}
+.compose-replicas output {font-variant-numeric:tabular-nums;font-weight:600;}
+.docker-confirm > .compose-apply-target {display:grid;gap:4px;}

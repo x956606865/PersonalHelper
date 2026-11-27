@@ -107,7 +107,7 @@ export class PaneDocker {
           this.graphProject=graph.project;
           return graph;
         }
-        case 'composePreview': return this.editor.preview(req.revision,req.links,req.ports,req.images);
+        case 'composePreview': return this.editor.preview(req.revision,req.links,req.ports,req.images,req.replicas);
         case 'composeSave': return this.editor.save(req.ticket);
         case 'composeApply': await this.editor.apply(req.revision,req.service);return null;
       }

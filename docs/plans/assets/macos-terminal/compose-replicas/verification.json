@@ -1,0 +1,165 @@
+{
+  "initial": [
+    {
+      "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+      "name": "rei-graph-9247453c-api-1",
+      "service": "api",
+      "started": "2026-11-27T02:38:59.2428418Z",
+      "restarts": 0,
+      "state": "running"
+    },
+    {
+      "id": "7802bf07424387bce744507e0f7acb0f22b4f625c07a2080b47aa8d2a8941f4b",
+      "name": "rei-graph-9247453c-db-1",
+      "service": "db",
+      "started": "2026-11-27T02:38:59.190400883Z",
+      "restarts": 0,
+      "state": "running"
+    }
+  ],
+  "initialHttp": {
+    "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+    "port": "60106",
+    "status": 200
+  },
+  "steps": [
+    {
+      "from": 1,
+      "to": 3,
+      "diff": "@@ -1,6 +1,7 @@\n name: rei-graph-9247453c\n services:\n   api:\n+    scale: 3\n     image: nginx:latest # keep release settings\n     ports: [\"127.0.0.1::80\"]\n     depends_on: [db]\n",
+      "before": [
+        {
+          "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+          "name": "rei-graph-9247453c-api-1",
+          "service": "api",
+          "started": "2026-11-27T02:38:59.2428418Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "7802bf07424387bce744507e0f7acb0f22b4f625c07a2080b47aa8d2a8941f4b",
+          "name": "rei-graph-9247453c-db-1",
+          "service": "db",
+          "started": "2026-11-27T02:38:59.190400883Z",
+          "restarts": 0,
+          "state": "running"
+        }
+      ],
+      "after": [
+        {
+          "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+          "name": "rei-graph-9247453c-api-1",
+          "service": "api",
+          "started": "2026-11-27T02:38:59.2428418Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "dde47ce372b5d8790e97602634a7aa179fbcdb9c984fa08232a4fd137b5d1695",
+          "name": "rei-graph-9247453c-api-2",
+          "service": "api",
+          "started": "2026-11-27T02:39:03.80249026Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "1f4ae554d6962548219e9dd1af182d9d4bafb4f16a8a7f463e6de0f24dca6ad4",
+          "name": "rei-graph-9247453c-api-3",
+          "service": "api",
+          "started": "2026-11-27T02:39:03.858355468Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "7802bf07424387bce744507e0f7acb0f22b4f625c07a2080b47aa8d2a8941f4b",
+          "name": "rei-graph-9247453c-db-1",
+          "service": "db",
+          "started": "2026-11-27T02:38:59.190400883Z",
+          "restarts": 0,
+          "state": "running"
+        }
+      ],
+      "responses": [
+        {
+          "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+          "port": "60106",
+          "status": 200
+        },
+        {
+          "id": "dde47ce372b5d8790e97602634a7aa179fbcdb9c984fa08232a4fd137b5d1695",
+          "port": "60154",
+          "status": 200
+        },
+        {
+          "id": "1f4ae554d6962548219e9dd1af182d9d4bafb4f16a8a7f463e6de0f24dca6ad4",
+          "port": "60155",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "from": 3,
+      "to": 1,
+      "diff": "@@ -1,7 +1,7 @@\n name: rei-graph-9247453c\n services:\n   api:\n-    scale: 3\n+    scale: 1\n     image: nginx:latest # keep release settings\n     ports: [\"127.0.0.1::80\"]\n     depends_on: [db]\n",
+      "before": [
+        {
+          "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+          "name": "rei-graph-9247453c-api-1",
+          "service": "api",
+          "started": "2026-11-27T02:38:59.2428418Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "dde47ce372b5d8790e97602634a7aa179fbcdb9c984fa08232a4fd137b5d1695",
+          "name": "rei-graph-9247453c-api-2",
+          "service": "api",
+          "started": "2026-11-27T02:39:03.80249026Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "1f4ae554d6962548219e9dd1af182d9d4bafb4f16a8a7f463e6de0f24dca6ad4",
+          "name": "rei-graph-9247453c-api-3",
+          "service": "api",
+          "started": "2026-11-27T02:39:03.858355468Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "7802bf07424387bce744507e0f7acb0f22b4f625c07a2080b47aa8d2a8941f4b",
+          "name": "rei-graph-9247453c-db-1",
+          "service": "db",
+          "started": "2026-11-27T02:38:59.190400883Z",
+          "restarts": 0,
+          "state": "running"
+        }
+      ],
+      "after": [
+        {
+          "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+          "name": "rei-graph-9247453c-api-1",
+          "service": "api",
+          "started": "2026-11-27T02:38:59.2428418Z",
+          "restarts": 0,
+          "state": "running"
+        },
+        {
+          "id": "7802bf07424387bce744507e0f7acb0f22b4f625c07a2080b47aa8d2a8941f4b",
+          "name": "rei-graph-9247453c-db-1",
+          "service": "db",
+          "started": "2026-11-27T02:38:59.190400883Z",
+          "restarts": 0,
+          "state": "running"
+        }
+      ],
+      "responses": [
+        {
+          "id": "be832c895e57e3c401f5fe86ec11bfc56f215dece58f6b8f8210938bd7bab9d8",
+          "port": "60106",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}
