@@ -157,7 +157,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-library-search:focus-within {border-color:var(--primary)}
 .http-library-search input {background:transparent;color:var(--foreground);border:0;outline:0;min-width:0;width:100%;font:inherit;font-size:13px}
 .http-library-list {list-style:none;margin:0;padding:0}
-.http-library-list .http-library-list:not(:empty) {margin-inline-start:8px;padding-inline-start:5px;border-inline-start:1px solid var(--border)}
+.http-library-list .http-library-list:not(:empty) {margin-inline-start:5px;padding-inline-start:4px;border-inline-start:1px solid var(--border)}
 .http-library-row {display:flex;align-items:center;gap:2px;border-radius:6px}
 .http-library-actions {display:flex;align-items:center;gap:2px;margin-inline-start:auto}
 .http-library-actions .btn-sm:not(.btn-icon) {padding-inline:7px}
@@ -422,7 +422,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-address-preview code {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .http-page .page-title {font-size:23px}
 .http-library-switch {color:var(--muted-foreground)}
-.http-layout {grid-template-columns:clamp(198px,19%,256px) minmax(0,1fr);gap:16px}
+.http-layout {grid-template-columns:clamp(258px,24%,340px) minmax(0,1fr);gap:16px}
 .http-layout[data-library=false],.http-page[data-compact=true] .http-layout {grid-template-columns:minmax(0,1fr)}
 .http-library[hidden] {display:none}
 /* Keep the library's dialog above controls in the adjacent request editor. */
@@ -448,7 +448,12 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-method[data-method=POST],.http-address[data-method=POST]>select {color:light-dark(#815517,#edbf75)}
 .http-method:is([data-method=PUT],[data-method=PATCH]),.http-address:is([data-method=PUT],[data-method=PATCH])>select {color:light-dark(#425e91,#a7c4fc)}
 .http-method[data-method=DELETE],.http-address[data-method=DELETE]>select {color:var(--destructive)}
-.http-library .http-method {min-width:3ch}
+.http-library .http-method {flex:none;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+.http-library button.http-item:has(>.http-method) {display:grid;grid-template-columns:auto 1fr;align-items:baseline;column-gap:6px;row-gap:2px;text-align:start}
+.http-library button.http-item>.http-method {grid-row:2;grid-column:1}
+.http-library button.http-item>.http-example-count {grid-row:2;grid-column:2}
+.http-library button.http-item>.http-method+.http-library-title {grid-row:1;grid-column:1/-1}
+.http-library .http-item>.http-method+.http-library-title {flex:1;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
 .http-work,.http-tab-panel {gap:12px}
 .http-tabbar {border-bottom:0;background:var(--http-surface);padding:4px;border:1px solid var(--border);border-radius:10px}
 .http-request-tabs {gap:3px}
