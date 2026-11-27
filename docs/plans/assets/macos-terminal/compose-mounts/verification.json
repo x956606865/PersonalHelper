@@ -1,0 +1,61 @@
+{
+  "project": "rei-graph-22f9aba0",
+  "before": {
+    "api": {
+      "id": "5ab7a70502abbf9be334d3d9d7b4df773486f145d9bccefefd4093abccdcd8d2",
+      "started": "2026-11-27T02:18:05.165581094Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "56fb8ee7b52056850c440f3174d44bc460628d65efcf506b68d9d062a1381a2d",
+      "started": "2026-11-27T02:18:05.103877261Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "after": {
+    "api": {
+      "id": "5ab7a70502abbf9be334d3d9d7b4df773486f145d9bccefefd4093abccdcd8d2",
+      "started": "2026-11-27T02:18:05.165581094Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "58f43f10e2fa4a20d0496ba3c25252e0c047ee9d562834eececb947c63da8195",
+      "started": "2026-11-27T02:18:10.16031843Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "api": {
+    "Type": "bind",
+    "Source": "/private/tmp/rei-compose-graph-wX9E8d/orders/config",
+    "Destination": "/etc/orders",
+    "Mode": "ro",
+    "RW": false,
+    "Propagation": "rprivate"
+  },
+  "db": {
+    "Type": "volume",
+    "Name": "rei-graph-22f9aba0_orders",
+    "Source": "/var/lib/docker/volumes/rei-graph-22f9aba0_orders/_data",
+    "Destination": "/var/lib/postgresql/data",
+    "Driver": "local",
+    "Mode": "rw",
+    "RW": true,
+    "Propagation": ""
+  },
+  "newMount": {
+    "Type": "volume",
+    "Name": "rei-graph-22f9aba0_orders",
+    "Source": "/var/lib/docker/volumes/rei-graph-22f9aba0_orders/_data",
+    "Destination": "/var/lib/postgresql/data",
+    "Driver": "local",
+    "Mode": "rw",
+    "RW": true,
+    "Propagation": ""
+  },
+  "savedRow": "42|persisted",
+  "restoredRow": "42|persisted"
+}

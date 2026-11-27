@@ -93,3 +93,13 @@ button.compose-node-title {width:100%;text-align:left;border:0;border-radius:inh
 .compose-image-config code {overflow-wrap:anywhere;}
 .compose-image-config label {font-size:12px;}
 .compose-image-config input {width:10em;height:28px;font:12px var(--font-mono);}
+.compose-mounts {display:grid;gap:8px;min-width:0;}
+.compose-mounts header {display:flex;gap:8px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;}
+.compose-mounts header span,.compose-mounts p,.compose-mounts caption,.compose-mounts td span {color:var(--muted-foreground);font-size:12px;}
+.compose-mounts p {margin:0;}
+.compose-mounts table {table-layout:fixed;}
+.compose-mounts caption {text-align:left;padding:6px 7px;background:var(--muted);border-radius:6px;overflow-wrap:anywhere;}
+.compose-mounts caption code {color:var(--foreground);margin-inline-start:4px;}
+.compose-mounts th:first-child {width:18%;}
+.compose-mounts th:last-child {width:12%;}
+.compose-mounts td code {display:block;user-select:text;overflow-wrap:anywhere;}

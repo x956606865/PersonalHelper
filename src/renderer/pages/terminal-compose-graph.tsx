@@ -4,6 +4,7 @@ import type {ComposeGraph,ComposeLink,ComposeInstance,DockerRequest,DockerView} 
 import {composeTagPattern,type ComposeImageChange} from '../../contracts/terminal-docker';
 import {Icon} from '../components/icon';
 import {ComposeServiceDetail,conditions,nodeStatus,waitingLinks} from './terminal-compose-health';
+import {ComposeMounts} from './terminal-compose-mounts';
 import {ComposePorts,validPort,type PortDraft} from './terminal-compose-ports';
 import {FileDiff} from '../components/file-diff';
 
@@ -28,7 +29,7 @@ function line(from:Point,to:Point){
   return 'M '+from.x+' '+from.y+' C '+(from.x+bend)+' '+from.y+', '+(to.x-bend)+' '+to.y+', '+to.x+' '+to.y;
 }
 
-export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph;scope:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void}){
+export function ComposeCanvas({initial,scope,host,request,back}:{initial:ComposeGraph;scope:string;host:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void}){
   const [graph,setGraph]=useState(initial);
   const key='reipanel.compose.layout.'+JSON.stringify([scope,graph.project,graph.file]);
   const [positions,setPositions]=useState(()=>{
@@ -198,6 +199,8 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
       </div></div></div><p className="compose-hint" role="status">{notice || hint}</p>
       {selected && <section className="compose-selected">
         {instances && <ComposeServiceDetail name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
+        <ComposeMounts service={selected} host={host} configured={graph.mounts[selected] ?? []}
+          instances={instances?.filter(container=>container.service===selected)} loading={reading}/>
         {selectedImage && <div className="compose-image-config"><strong>配置镜像</strong>
           {selectedImage.editable ? <div><code>{selectedImage.repository}</code>
             <label>标签<input className="input" aria-label={selected+' 镜像标签'} value={tag ?? ''} aria-invalid={!composeTagPattern.test(tag ?? '')}

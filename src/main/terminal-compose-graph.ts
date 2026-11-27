@@ -9,7 +9,7 @@ import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer'
 import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
-interface Model {name:string;services:Record<string,{image?:string;ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
+interface Model {name:string;services:Record<string,{image?:string;volumes?:{type:string;source?:string;target:string;read_only?:boolean}[];ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
 // change unrelated quotes, comments, anchors and scalar formatting.
@@ -89,7 +89,9 @@ export class ComposeEditor {
     const doc=parseDocument(text);
     const images=Object.fromEntries(Object.entries(model.services).flatMap(([name,service])=>
       service.image?[[name,imageField(doc,text,name,service.image).image]]:[]));
-    return {kind:'composeGraph',images,ports,file:name,revision,project:model.name,services:Object.keys(model.services),
+    const mounts=Object.fromEntries(Object.entries(model.services).map(([service,config])=>[service,
+      (config.volumes ?? []).map(({type,source,target,read_only})=>({type,source,target,readOnly:read_only===true}))]));
+    return {kind:'composeGraph',mounts,images,ports,file:name,revision,project:model.name,services:Object.keys(model.services),
       links:Object.entries(model.services).flatMap(([from,service])=>Object.entries(service.depends_on ?? {}).map(([to,rule])=>({from,to,condition:rule.condition,required:rule.required!==false})))};
   }
   async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[],images:ComposeImageChange[]=[]) {

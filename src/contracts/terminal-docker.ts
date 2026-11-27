@@ -15,13 +15,15 @@ export interface ComposePortChange {service:string;index:number;published:number
 export interface ComposeImageChange {service:string;tag:string}
 export const composeTagPattern=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 export interface ComposeImage {reference:string;repository:string;tag?:string;editable:boolean}
+export interface ComposeMount {type:string;source?:string;target:string;readOnly:boolean}
 export interface ComposeInstance {
   service:string;name:string;state:string;exitCode:number;health?:string;
-  bindings:string[];imageRef:string;imageId:string;
+  mounts:ComposeMount[];bindings:string[];imageRef:string;imageId:string;
   check?:{at:string;code:number;output:string};
 }
 export interface ComposeGraph {
   kind:'composeGraph';file:string;revision:string;project:string;services:string[];links:ComposeDependency[];
+  mounts:Record<string,ComposeMount[]>;
   images:Record<string,ComposeImage>;
   ports:Record<string,(ComposePort & {editable:boolean})[]>;
 }

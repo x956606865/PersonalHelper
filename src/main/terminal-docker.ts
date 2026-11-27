@@ -76,17 +76,20 @@ export class PaneDocker {
     const format=[
       '{{json (index .Config.Labels "com.docker.compose.service")}}','{{json .Name}}','{{json .State.Status}}','{{.State.ExitCode}}',
       '{{json (index .Config.Labels "com.docker.compose.oneoff")}}','{{if .State.Health}}{{json .State.Health}}{{else}}null{{end}}',
-      '{{json .NetworkSettings.Ports}}','{{json .Config.Image}}','{{json .Image}}',
+      '{{json .NetworkSettings.Ports}}','{{json .Config.Image}}','{{json .Image}}','{{json .Mounts}}',
     ].join('\t');
     const output=await this.run(['container','inspect','--format',format,...ids.split(/\s+/)]);
     const instances:ComposeInstance[]=[];
     for(const line of output.trim().split('\n')){
-      const [service,name,state,exitCode,oneoff,health,ports,imageRef,imageId]=line.split('\t').map(field=>JSON.parse(field));
+      const [service,name,state,exitCode,oneoff,health,ports,imageRef,imageId,mountPoints]=line.split('\t').map(field=>JSON.parse(field));
       if(String(oneoff).toLowerCase()==='true')continue;
       const last=health?.Log?.at(-1);
       const bindings=Object.entries((ports ?? {}) as Record<string,{HostIp:string;HostPort:string}[]|null>).flatMap(([target,rows])=>
         (rows ?? []).map(row=>(row.HostIp.includes(':')?'['+row.HostIp+']':row.HostIp)+':'+row.HostPort+' → '+target));
-      instances.push({service,bindings,imageRef,imageId,name:name.replace(/^\//,''),state,exitCode,health:health?.Status,
+      const mounts=(mountPoints ?? []).map((mount:{Type:string;Name?:string;Source?:string;Destination:string;RW:boolean})=>({
+        type:mount.Type,source:mount.Type==='volume'?mount.Name:mount.Source,target:mount.Destination,readOnly:!mount.RW
+      }));
+      instances.push({service,mounts,bindings,imageRef,imageId,name:name.replace(/^\//,''),state,exitCode,health:health?.Status,
         check:last && {at:last.End,code:last.ExitCode,output:last.Output}});
     }
     return {kind:'composeRuntime',instances};
