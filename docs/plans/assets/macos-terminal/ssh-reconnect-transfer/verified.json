@@ -1,0 +1,27 @@
+{
+  "taskIds": [
+    "2b71e41f-24c2-48d7-a462-a1d11ac6b141",
+    "836def25-4441-474c-9eca-ea08b7031439"
+  ],
+  "interruptedBytes": 196608,
+  "completedFileBefore": [
+    842665061,
+    1795767789660.0208
+  ],
+  "completedFileAfter": [
+    842665061,
+    1795767789660.0208
+  ],
+  "alias": "02-QA.bin",
+  "qaHash": "1f07906f0e92eb2b8c78525570c1d3624ba3ad6cc924f87995c5a9fea37f7f6d",
+  "prodHash": "520294791300a4428d30748d467b8a6b4eae53b548c3385c06d681330a50e261",
+  "qaAttempts": [
+    "first",
+    "second",
+    "second"
+  ],
+  "prodAttempts": [
+    "first",
+    "second"
+  ]
+}

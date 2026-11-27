@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:net';
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { sshHostSchema, sshLabel, type SshHost } from '../contracts/ssh';
+import { sshEndpoint, sshHostSchema, sshLabel, type SshHost } from '../contracts/ssh';
 
 const run = promisify(execFile);
 const quote = (s:string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -97,6 +97,15 @@ export class SshConnection extends RemoteShell {
     if (this.host.auth?.method==='password') writeFileSync(join(this.dir,'pid'),String(pid),{mode:0o600});
   }
   // The interactive client and background commands share authentication, but own separate channels.
+  get transferEndpoint() {
+    return JSON.stringify([sshEndpoint(this.host),this.host.id,this.host.auth,this.host.jump?.auth]);
+  }
+  async transportAvailable() {
+    try {
+      await run(this.binary,['-F','/dev/null','-S',this.socket,'-O','check','--',this.host.target],{timeout:3000});
+      return true;
+    } catch { return false; }
+  }
   retainTransport() {
     this.channels++;
     return ()=>{this.channels--;if(this.paneClosed && !this.channels)this.dispose();};

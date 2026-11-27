@@ -165,6 +165,14 @@ export class TerminalHost {
     return connection;
   }
 
+  async reconnectedTransfer(owner:number,previous:SshConnection) {
+    for(const session of this.sessions.values()){
+      const connection=session.remote;
+      if(session.owner===owner && !session.stopping && connection && connection!==previous
+        && connection.transferEndpoint===previous.transferEndpoint && await connection.transportAvailable())return connection;
+    }
+  }
+
   agentConnection(owner:number,id:string) {
     const target=this.owned(owner,id).agentTarget;
     if(!target) throw new Error('此执行环境已不可用。');

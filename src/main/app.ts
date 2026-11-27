@@ -135,7 +135,7 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
   }
 }) : undefined;
 
-const transferJobs=new TransferJobs();
+const transferJobs=new TransferJobs((owner,previous)=>terminals?.reconnectedTransfer(owner,previous));
 const uploadSelections=new TransferSelections<UploadEntry>();
 const downloadSelections=new TransferSelections<DownloadEntry>();
 const sshFiles=new SshFileAccess(path.join(userData,'ssh-file-permissions'));
@@ -283,11 +283,11 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const id=owner(event,args,4),[pane,cwd,direction,ids]=args,remote=host.remote(id,pane);
     if(direction==='upload'){
       const items=uploadSelections.take(id,pane,cwd,ids);
-      return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:(ctl,targetName)=>uploadRemote(remote,cwd,{...entry,targetName},ctl)})));
+      return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:(connection,ctl,targetName)=>uploadRemote(connection,cwd,{...entry,targetName},ctl)})));
     }
     if(direction!=='download')throw new Error('无效的传输方向。');
     const items=downloadSelections.take(id,pane,cwd,ids);
-    return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:(ctl,targetName)=>downloadFolderItem(remote,cwd,{...entry,targetName},ctl)})),items[0]!.destination);
+    return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:(connection,ctl,targetName)=>downloadFolderItem(connection,cwd,{...entry,targetName},ctl)})),items[0]!.destination);
   });
   ipcMain.handle('terminal:transfer-copy-name',(event,...args:Parameters<TerminalClient['setTransferCopyName']>)=>{
     const id=owner(event,args,3),[scope,item,leaf]=args;
@@ -311,7 +311,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const picked=await dialog.showSaveDialog(BrowserWindow.fromId(id)!,{title:'下载远端文件',defaultPath:path.join(app.getPath('downloads'),path.basename(name))});
     if (picked.canceled || !picked.filePath) return null;
     const destination=picked.filePath;
-    return transferJobs.start(id,remote,cwd,'download',[{id:randomUUID(),name,kind:'file',send:ctl=>downloadRemote(remote,cwd,name,destination,ctl)}],destination);
+    return transferJobs.start(id,remote,cwd,'download',[{id:randomUUID(),name,kind:'file',send:(connection,ctl)=>downloadRemote(connection,cwd,name,destination,ctl)}],destination);
   });
   ipcMain.handle('terminal:processes',(event,...args:[number,string|undefined])=>{
     const id=owner(event,args,2), [seconds,pane]=args;

@@ -104,7 +104,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
         setBusy(false);
         if(task.status==='succeeded'){toast('success',task.command+'完成');finish.current();return;}
         setPaths(snapshot.pending??[]);setReview(true);setRetry(true);
-        setError(task.status==='stopped'?'传输已停止。':'请处理下列未'+verb+'项后重试。');
+        setError(task.transfer?.disconnected?'SSH 已断开。重新连接此主机后，可在后台任务中心继续未完成项。':task.status==='stopped'?'传输已停止。':'请处理下列未'+verb+'项后重试。');
       }catch(reason){if(active){setBusy(false);setError(message(reason));}}
     }
     void refresh();
@@ -150,7 +150,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     {!review && selected?.kind==='file' && <button className="btn btn-secondary" disabled={busy} onClick={()=>setLog(selected.name)}>查看日志</button>}
     <button className="btn btn-ghost" disabled={busy} onClick={close}>取消</button>
     <button className="btn btn-primary" disabled={busy || (review?!paths.length:!selected)} onClick={()=>void transfer()}>
-      {busy?'处理中…':review?(retry?'重试未'+verb+'项':verb):selected?.kind==='directory'?'打开文件夹':'下载到…'}</button>
+      {busy?'处理中…':review?(progress?.transfer?.disconnected?'继续未完成项':retry?'重试未'+verb+'项':verb):selected?.kind==='directory'?'打开文件夹':'下载到…'}</button>
   </>}>
     <div className="ssh-file-browser">
       <header><Icon name="server"/><strong>{host}</strong>

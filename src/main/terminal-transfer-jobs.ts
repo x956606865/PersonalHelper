@@ -4,7 +4,7 @@ import type {BackgroundSnapshot,BackgroundTask} from '../contracts/terminal-back
 import type {SshConnection} from './terminal-ssh';
 import {setCopyName,type TransferControl} from './terminal-file-transfer';
 
-export type TransferItem=TransferSelection & {send:(control:TransferControl,targetName?:string)=>Promise<void>};
+export type TransferItem=TransferSelection & {send:(remote:SshConnection,control:TransferControl,targetName?:string)=>Promise<void>};
 interface Job {
   owner:number;task:BackgroundTask;pending:Map<string,TransferItem>;remote:SshConnection;
   controller?:AbortController;finished?:Promise<void>;
@@ -12,6 +12,16 @@ interface Job {
 
 export class TransferJobs {
   private jobs=new Map<string,Job>();
+
+  constructor(private readonly reconnect:(owner:number,previous:SshConnection)=>Promise<SshConnection|undefined>|undefined) {}
+
+  private async connection(job:Job) {
+    if(await job.remote.transportAvailable())return job.remote;
+    job.task.transfer!.disconnected=true;
+    const remote=await this.reconnect(job.owner,job.remote);
+    if(!remote)throw new Error('请先重新连接 '+job.task.host+'，然后继续未完成项。');
+    return remote;
+  }
 
   start(owner:number,remote:SshConnection,cwd:string,direction:'upload'|'download',items:TransferItem[],destination?:string) {
     const id=randomUUID(),verb=direction==='upload'?'上传':'下载';
@@ -28,16 +38,21 @@ export class TransferJobs {
     const controller=new AbortController(),release=job.remote.retainTransport();
     job.controller=controller;job.task.status='running';
     const progress=job.task.transfer!;
+    progress.disconnected=false;
     job.finished=(async()=>{
       try{
         for(const item of items){
           if(controller.signal.aborted)break;
           progress.file=item.name;progress.bytes=0;
           try{
-            await item.send({signal:controller.signal,progress:bytes=>{progress.bytes+=bytes;}},item.targetName);
+            await item.send(job.remote,{signal:controller.signal,progress:bytes=>{progress.bytes+=bytes;}},item.targetName);
             job.pending.delete(item.id);progress.done++;
           }catch(error){
             if(controller.signal.aborted)break;
+            if(!await job.remote.transportAvailable()){
+              progress.disconnected=true;
+              break;
+            }
             item.conflict=error instanceof Error?error.message:String(error);
           }
         }
@@ -48,14 +63,19 @@ export class TransferJobs {
     })();
   }
   owns(owner:number,id:string){return this.jobs.get(id)?.owner===owner;}
-  setCopyName(owner:number,id:string,item:string,leaf:string|null){
+  async setCopyName(owner:number,id:string,item:string,leaf:string|null){
     const job=this.jobs.get(id);
     if(!job || job.owner!==owner || job.controller)throw new Error('请选择已暂停或待重试的传输。');
-    return setCopyName(job.pending,item,leaf,job.remote,job.task.cwd,job.task.transfer?.destination);
+    const remote=job.task.transfer?.destination ? job.remote : await this.connection(job);
+    if(job.controller)throw new Error('传输正在运行。');
+    return setCopyName(job.pending,item,leaf,remote,job.task.cwd,job.task.transfer?.destination);
   }
-  retry(owner:number,id:string,item?:string){
+  async retry(owner:number,id:string,item?:string){
     const job=this.jobs.get(id);
     if(!job || job.owner!==owner || job.controller || !job.pending.size)throw new Error('此任务当前无法重试。');
+    const remote=await this.connection(job);
+    if(job.controller || this.jobs.get(id)!==job)throw new Error('此任务当前无法重试。');
+    job.remote=remote;
     if(item===undefined){this.run(job,[...job.pending.values()]);return;}
     const pending=job.pending.get(item);
     if(!pending)throw new Error('此文件已完成。');

@@ -83,15 +83,16 @@ export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,clos
         <button type="button" key={t.id} aria-pressed={t.id===selected} onClick={()=>{follow.current=true;setSelected(t.id);}}>
           <span>{t.batch ? <><strong>{t.host}</strong><small>{group?t.cwd:t.batch.name} · 第 {t.batch.attempt} 次运行</small></> :
             <><code>{t.command}</code><small>{t.host} · {new Date(t.started).toLocaleTimeString()}</small></>}</span>
-          <span className="background-state" data-status={t.status}>{states[t.status]}</span>
+          <span className="background-state" data-status={t.status}>{t.transfer?.disconnected?'等待重连':states[t.status]}</span>
         </button>)}</div> : <p className="muted">{loading?'正在读取…':'当前窗口还没有后台任务。'}</p>}
       {task?.transfer && <section className="background-detail">
         <header><strong>{task.command}</strong>
           {task.status==='running' && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void stop(task.id)}>停止传输</button>}
-          {(task.status==='failed'||task.status==='stopped') && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id)}>重试未完成项</button>}</header>
+          {(task.status==='failed'||task.status==='stopped') && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id)}>{task.transfer.disconnected?'继续未完成项':'重试未完成项'}</button>}</header>
         <small>{task.host} · {task.cwd}</small>
         {task.transfer.destination && <small>本机 · {task.transfer.destination}</small>}
         <TransferProgress task={task}/>
+        {task.transfer.disconnected && <small>重新连接此主机后可继续。中断的文件将从头传输。</small>}
         {(task.status==='failed'||task.status==='stopped') && <div className="ssh-upload-files">{data.pending?.map(item=><div key={item.id}>
           <span>{item.name}{item.targetName && <em>另存为 {item.targetName.split('/').at(-1)}</em>}</span>{item.conflict && <small>{item.conflict}</small>}
           {canKeepBoth(item) && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setCopyFile(item)}>{item.targetName?'改名':'保留两份'}</button>}<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id,item.id)}>重试</button></div>)}</div>}

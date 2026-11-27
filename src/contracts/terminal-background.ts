@@ -7,7 +7,7 @@ export interface BackgroundTask {
   started:number;
   status:'running'|'stopping'|'stopped'|'unconfirmed'|'succeeded'|'failed';
   code?:number;
-  transfer?:{direction:'upload'|'download';total:number;done:number;file:string;bytes:number;destination?:string};
+  transfer?:{direction:'upload'|'download';total:number;done:number;file:string;bytes:number;disconnected?:boolean;destination?:string};
   batch?:{id:string;name:string;attempt:number};
 }
 export interface BackgroundSnapshot {
