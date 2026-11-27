@@ -5,6 +5,7 @@ import {composeTagPattern,type ComposeImageChange} from '../../contracts/termina
 import {Icon} from '../components/icon';
 import {ComposeServiceDetail,conditions,nodeStatus,waitingLinks} from './terminal-compose-health';
 import {ComposeMounts} from './terminal-compose-mounts';
+import {ComposeEnvironment} from './terminal-compose-environment';
 import {ComposePorts,validPort,type PortDraft} from './terminal-compose-ports';
 import {FileDiff} from '../components/file-diff';
 
@@ -224,6 +225,7 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
           <span>实际运行数 <output aria-label={selected+' 实际运行数'}>{runningCount ?? '—'}</output></span>
         </div>}
         {selectedInstances && <ComposeServiceDetail openShell={openShell} showLogs={showLogs} name={selected} instances={selectedInstances} waiting={waiting.filter(l=>l.from===selected)}/>}
+        <ComposeEnvironment key={selected} service={selected} instances={selectedInstances} loading={reading} request={request}/>
         <ComposeMounts service={selected} host={host} configured={graph.mounts[selected] ?? []}
           instances={selectedInstances} loading={reading}/>
         {selectedImage && <div className="compose-image-config"><strong>配置镜像</strong>

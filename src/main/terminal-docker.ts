@@ -1,4 +1,5 @@
 import {ComposeEditor} from './terminal-compose-graph';
+import {compareEnvironment} from './terminal-compose-environment';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -113,6 +114,23 @@ export class PaneDocker {
       }
     }
     switch(req.kind) {
+      case 'composeEnvironment': {
+        if(!this.graphProject)throw new Error('请先打开 Compose 画布。');
+        const config=await this.run([...this.compose(),'config','--format','json',req.service])
+          .catch(()=>{throw new Error('无法解析服务配置，请检查 Compose 文件和环境文件。');});
+        const model=JSON.parse(config);
+        if(model.name!==this.graphProject || !Object.hasOwn(model.services,req.service))throw new Error('项目或服务已变化，请重新打开画布。');
+        let entries:string[]|undefined;
+        if(req.id){
+          const format=['{{json (index .Config.Labels "com.docker.compose.project")}}','{{json (index .Config.Labels "com.docker.compose.service")}}','{{json .Config.Env}}'].join('\t');
+          const result=await this.run(['container','inspect','--format',format,req.id])
+            .catch(()=>{throw new Error('无法读取所选容器，请刷新运行状态。');});
+          const [project,service,env]=result.trim().split('\t').map(field=>JSON.parse(field));
+          if(project!==model.name || service!==req.service)throw new Error('所选容器不属于当前服务，请刷新运行状态。');
+          entries=env ?? [];
+        }
+        return {kind:'composeEnvironment',rows:compareEnvironment(model.services[req.service].environment ?? {},entries)};
+      }
       case 'composeRuntime': return this.composeRuntime();
       case 'logs': {
         const output=await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true});

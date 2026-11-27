@@ -109,3 +109,17 @@ button.compose-node-title {width:100%;text-align:left;border:0;border-radius:inh
 .compose-replicas .input {width:5em;height:28px;}
 .compose-replicas output {font-variant-numeric:tabular-nums;font-weight:600;}
 .docker-confirm > .compose-apply-target {display:grid;gap:4px;}
+.compose-env {display:grid;min-width:0;gap:8px;}
+.compose-env header {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.compose-env header code,.compose-env summary,.compose-env p {color:var(--muted-foreground);font-size:12px;}
+.compose-env header code {overflow-wrap:anywhere;}
+.compose-env select {width:auto;max-width:100%;height:28px;}
+.compose-env table {table-layout:fixed;}
+.compose-env th,.compose-env td {vertical-align:top;}
+.compose-env thead th:last-child {width:4.5em;}
+.compose-env td code {white-space:pre-wrap;user-select:text;}
+.compose-env tr[data-changed=true] {background:var(--muted);}
+.compose-env tr[data-changed=true] td:last-child {font-weight:600;}
+.compose-env summary {cursor:pointer;padding-block:4px;}
+.compose-env p {margin:0;}
+.compose-env .docker-error {color:var(--destructive);}
