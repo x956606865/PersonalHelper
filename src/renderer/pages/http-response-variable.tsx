@@ -4,15 +4,15 @@ import {Dialog,Notice} from '../components/ui';
 import {useHttpProject} from './http-project-context';
 import type {ResponseField} from './http-json-lines';
 
-export function ResponseVariableDialog({field,environment,close,saved}:{
-  field:ResponseField;environment:HttpEnvironment;close:()=>void;saved:(env:HttpEnvironment)=>void;
+export function ResponseVariableDialog({field,environment,credentialKeys,close,saved}:{
+  field:ResponseField;environment:HttpEnvironment;credentialKeys:ReadonlySet<string>;close:()=>void;saved:(env:HttpEnvironment)=>void;
 }){
   const formId=useId();
   const {client}=useHttpProject();
   const [name,setName]=useState(variableKey.safeParse(field.key).success?field.key:'');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const key=name.trim(),existing=environment.variables.find(v=>v.key===key);
-  const secret=!!existing?.secret || sensitiveKey(key) || sensitiveKey(field.key);
+  const secret=credentialKeys.has(key) || !!existing?.secret || sensitiveKey(key) || sensitiveKey(field.key);
   const invalid=!field.value?'该字段为空，无法用于请求变量。'
     :field.value.includes('••••')?'该字段包含已遮罩的内容。'
     :field.value.length>32768?'字段值超过环境变量的长度上限。'

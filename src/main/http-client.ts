@@ -16,7 +16,7 @@ import type {SendContext} from '../contracts/http-history';
 import type {HttpCookies} from './http-cookies';
 import {collectCookieSecret} from './http-cookie-secrets';
 import type {HttpHistory} from './http-history';
-import {httpEnvironment,sensitiveKey,maskHttpText,queryCredentialForms,withoutQueryParameters} from '../contracts/http-environment';
+import {protectEnvironment,httpEnvironment,sensitiveKey,maskHttpText,queryCredentialForms,withoutQueryParameters} from '../contracts/http-environment';
 import {writeJsonFile} from './json-file';
 import {captureInitialRequest,sentRequestSnapshot,type HeaderCapture} from './http-sent-request';
 
@@ -54,6 +54,14 @@ async function saveEntry<T extends {id:string}>(directory:string,input:unknown,s
   await writeJsonFile(file,entry);
 }
 export const saveEnvironment=(directory:string,input:unknown)=>saveEntry(directory,input,httpEnvironment);
+// Promote flags on the latest document without writing values from another window's snapshot.
+export async function markEnvironmentSecrets(directory:string,id:string,keys:string[]){
+  const file=join(directory,id+'.json');
+  const current=await readEntry(file,httpEnvironment);
+  if(!current)return;
+  const protectedEnv=protectEnvironment(current,new Set(keys));
+  if(current!==protectedEnv)await writeJsonFile(file,protectedEnv);
+}
 export const saveRequest=(directory:string,input:unknown)=>saveEntry(directory,input,savedRequest);
 
 export function deleteHttpEntry(directory:string,id:unknown){

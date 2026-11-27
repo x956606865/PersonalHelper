@@ -12,6 +12,11 @@ export const httpEnvironment=z.object({
 }).refine(env=>new Set(env.variables.map(v=>v.key)).size===env.variables.length);
 export type HttpEnvironment=z.infer<typeof httpEnvironment>;
 export const sensitiveKey=(key:string)=>/token|password|secret|api[_-]?key/i.test(key);
+export function protectEnvironment(env:HttpEnvironment,credentialKeys:ReadonlySet<string>):HttpEnvironment{
+  const needsProtection=(v:HttpEnvironment['variables'][number])=>!v.secret && (credentialKeys.has(v.key) || sensitiveKey(v.key));
+  if(!env.variables.some(needsProtection))return env;
+  return {...env,variables:env.variables.map(v=>needsProtection(v)?{...v,secret:true}:v)};
+}
 export const credentialCookieName=(key:string)=>sensitiveKey(key) || /session|sid$|auth|csrf|xsrf|jwt|ticket/i.test(key);
 export const dynamicKeys=['$guid','$timestamp'] as const;
 export type DynamicKey=typeof dynamicKeys[number];

@@ -2,7 +2,7 @@ import type {ProjectPolicy} from '../../contracts/http-client';
 import type {QueryDefault} from '../../contracts/http-query-defaults';
 import {PolicyFields,filledRows,policyDraft,policyPatch,validPolicy,policyNames,type PolicyKind,type PolicyDraft} from './http-policy-fields';
 import {useState} from 'react';
-import {httpEnvironment,type HttpEnvironment} from '../../contracts/http-environment';
+import {httpEnvironment,protectEnvironment,type HttpEnvironment} from '../../contracts/http-environment';
 import {availableEnvironmentName,portableVariables} from '../../contracts/http-postman-environment';
 import {Dialog,Notice} from '../components/ui';
 import {Icon,type IconName} from '../components/icon';
@@ -77,7 +77,8 @@ export function EnvironmentManager({policy,query,variables,baseVariables,policyC
       setError(parsed.error.issues.find(issue=>issue.path[0]==='proxyUrl')?.message??'请检查环境名称和变量名。变量名不能重复，且须以字母或下划线开头。');return;
     }
     setBusy(true);setError('');
-    try{await client.saveEnvironment(parsed.data);saved(parsed.data);edit(parsed.data);if(andClose)close();}
+    const env=protectEnvironment(parsed.data,credentialKeys);
+    try{await client.saveEnvironment(env);saved(env);edit(env);if(andClose)close();}
     catch{setError('环境保存失败，请重试。');}
     finally{setBusy(false);}
   }

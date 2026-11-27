@@ -8,7 +8,7 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const profile=await mkdtemp(path.join(tmpdir(),'rei-environment-manager-'));
-const shots=path.resolve('docs/plans/assets/http-environment-manager');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/http-environment-manager');
 const qaId=randomUUID(),otherId=randomUUID();
 const qaToken='QA-only-fixture',stageToken='stage-only-fixture';
 const servers=[],hits=[];
@@ -95,6 +95,8 @@ try{
   assert.equal(await selected(),'预发布');assert.equal(await picker().inputValue(),stageId);
   assert.equal((await inspect(qaId)).variables[1].value,qaToken);
   assert.equal((await inspect(stageId)).variables[1].value,stageToken);
+  assert.equal((await inspect(qaId)).variables[1].secret,true);
+  assert.equal((await inspect(stageId)).variables[1].secret,true);
   await page.evaluate(async({stageId,otherId})=>{
     await window.reiPanel.httpForProject(otherId).saveEnvironment({id:stageId,name:'预发布',variables:[]});
   },{stageId,otherId});
@@ -118,6 +120,12 @@ try{
   assert.deepEqual(state,{qaCookies:1,stageCookies:0,history:2,other:'预发布'});
   await picker().selectOption(qaId);assert.ok(await button('发送').isEnabled());
   assert.deepEqual(hits,[['QA','/orders','Bearer '+qaToken,null],['STAGE','/orders','Bearer '+stageToken,null]]);
+  await page.evaluate(()=>window.reiPanel.http.saveProjectPolicy({auth:{kind:'none'}}));
+  await app.close();await launch();await button('接口').click();await picker().selectOption(qaId);
+  await url().fill(qa+'/orders?reference={{account}}');await button('复制为 cURL').click();
+  await page.getByText(/已复制/).first().waitFor();
+  const curl=await app.evaluate(({clipboard})=>clipboard.readText());
+  assert.ok(curl.includes('ACCOUNT') && !curl.includes(qaToken));
   console.log('PASS: QA 1 + staging 1; clone cleared credentials, rename retained tab bindings, cancelled deletion, two drafts preserved after deletion and restart, project isolation and cookie cleanup.');
 }finally{
   try{await app?.close();}finally{for(const server of servers){server.closeAllConnections();server.close();}await rm(profile,{recursive:true,force:true});}

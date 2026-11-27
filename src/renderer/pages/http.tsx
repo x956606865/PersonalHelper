@@ -19,7 +19,7 @@ import {isCurl} from '../../contracts/http-import';
 import {httpTemplate,httpTimeout,maxTimeoutSeconds,type ProjectPolicy,type HttpRequest,type HttpFolder,type SavedRequest,type PausedRows,type HttpSendResult,type HttpStreamEvent} from '../../contracts/http-client';
 import type {HttpWorkspace,WorkspaceLayout,WorkspaceTab} from '../../contracts/http-workspace';
 import {httpMethods,allowsHttpBody} from '../../contracts/http-method';
-import {inheritedBaseUrl,isEnvironmentPath,variableKey,dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
+import {protectEnvironment,inheritedBaseUrl,isEnvironmentPath,variableKey,dynamicKeys,requestDynamicValues,encodeHttpPairs,hasVariables,maskHttpText,queryCredentialForms,queryParts,resolveHttpDraft,sensitiveKey,withoutQueryParameters,type HttpEnvironment} from '../../contracts/http-environment';
 import {pairRows,queryRows,splitRows,splitQueryRows,type PairRow,type BlankQueryRow} from './http-pair-rows';
 import {applyAuth,folderAuthChain,httpAuth,type HttpAuth} from '../../contracts/http-auth';
 import {AuthFields} from './http-auth';
@@ -71,6 +71,22 @@ interface RequestTab extends WorkspaceTab {
   socketPhase?:SocketPhase;socketProtocol?:string;socketTarget?:string;socketProxyUrl?:string;socketEnvironment?:string;socketLog?:SocketLog;socketError?:string;
   exampleRequest?:ReturnType<typeof sentExampleRequest>;
   result?:HttpSendResult;transfer?:Transfer;error?:string;events?:HttpStreamEvent[];
+}
+function projectCredentialKeys(projectPolicy:ProjectPolicy,projectQuery:QueryDefault[],folders:HttpFolder[],entries:SavedRequest[],tabs:RequestTab[],imported:Pick<HttpRequest,'url'|'headers'>[]=[]){
+  const httpEntries=entries.filter(e=>e.kind!=='websocket');
+  const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
+  const keys=credentialVariableNames([projectPolicy,...folders,...entries,...tabs,...sources].map(item=>item.auth));
+  // A request may bind a credential directly in a header or a query parameter.
+  const sharedQuery=[...projectQuery,...folders.flatMap(f=>f.query??[])];
+  for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...imported,
+    ...[...entries.flatMap(e=>e.kind==='websocket'?[e.request]:[]),...tabs.flatMap(t=>t.ws?[t.ws]:[])].map(ws=>({url:ws.url,headers:ws.headers?.map(r=>r.pair)??[]})),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
+    const {query}=queryParts(request.url);
+    for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
+      if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
+      for(const match of value.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g))keys.add(match[1]!);
+    }
+  }
+  return keys;
 }
 function createTab(number:number,envId:string,draft:Draft=emptyRequest(),id:string=crypto.randomUUID(),paused:PausedRows={query:[],headers:[]}):RequestTab{
   return {id,number,envId,draft,paused,tab:draft.binary || draft.multipart || draft.body || draft.pausedForm?.length?'请求体':'查询参数',responseTab:'正文'};
@@ -285,9 +301,21 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function setDraft(draft:Draft){update({draft});}
   const [showCookies,setShowCookies]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
-  const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
+  const [storedEnvironments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [field,setField]=useState<ResponseField>();
   const [manageEnvs,setManageEnvs]=useState(false);
+  const credentialKeys=useMemo(()=>projectCredentialKeys(projectPolicy,projectQuery,folders,entries,tabs),[projectPolicy,projectQuery,folders,entries,tabs]);
+  const environments=useMemo(()=>storedEnvironments.map(env=>protectEnvironment(env,credentialKeys)),[storedEnvironments,credentialKeys]);
+  useEffect(()=>{
+    const promoted=environments.filter((env,i)=>env!==storedEnvironments[i]);
+    if(!promoted.length)return;
+    setEnvironments(environments);
+    for(const env of promoted){
+      const before=storedEnvironments.find(row=>row.id===env.id)!;
+      const keys=env.variables.filter((v,i)=>v.secret && !before.variables[i]!.secret).map(v=>v.key);
+      void client.markEnvironmentSecrets(env.id,keys).catch(()=>toast('error','环境「'+env.name+'」的保密标记保存失败，请重新打开环境管理并保存。'));
+    }
+  },[environments,storedEnvironments]);
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
@@ -383,7 +411,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(!active)return;
       setEnvironments(files.environments);setFolders(dirs);setEntries(files.requests);setProjectQuery(query);setProjectPolicy(policy);setLibraryReady(true);
       if(files.unreadable.length)setLoadError('以下文件无法读取：'+files.unreadable.join('、'));
-    },e=>{if(active)setLoadError(errorText(e));});
+    }).catch(e=>{if(active)setLoadError(errorText(e));});
     return ()=>{active=false;};
   },[]);
   const strip=useRef<HTMLDivElement>(null);
@@ -765,20 +793,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const socketBusy=!!active.socketPhase && active.socketPhase!=='closed';
   const handshake=active.ws?resolveSocketHandshake(active.ws,defaults,policy,environment,ancestorPolicies):undefined;
   function environmentCredentialKeys(imported:Pick<HttpRequest,'url'|'headers'>[]=[]){
-    const httpEntries=entries.filter(e=>e.kind!=='websocket');
-    const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
-    const keys=credentialVariableNames([projectPolicy,...folders,...entries,...tabs,...sources].map(item=>item.auth));
-    // A request may bind a credential directly in a header or a query parameter.
-    const sharedQuery=[...projectQuery,...folders.flatMap(f=>f.query??[])];
-    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...imported,
-      ...[...entries.flatMap(e=>e.kind==='websocket'?[e.request]:[]),...tabs.flatMap(t=>t.ws?[t.ws]:[])].map(ws=>({url:ws.url,headers:ws.headers?.map(r=>r.pair)??[]})),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
-      const {query}=queryParts(request.url);
-      for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
-        if(!sensitiveKey(key) && !/^(?:(?:proxy-)?authorization|cookie)$/i.test(key))continue;
-        for(const match of value.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g))keys.add(match[1]!);
-      }
-    }
-    return keys;
+    return imported.length?projectCredentialKeys(projectPolicy,projectQuery,folders,entries,tabs,imported):credentialKeys;
   }
   function completionOptions(){
     const credentials=environment?environmentCredentialKeys():new Set<string>();
@@ -991,13 +1006,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         <ResponseCard item={item} onSaveExample={()=>setModal('responseExample')} saveField={item.id===id && environment && item.result?.sentRequest?.environmentId===environment.id?setField:undefined} select={responseTab=>update({responseTab})}/>
       </Activity>)}/>
     </div></div>
-    {field && environment && <ResponseVariableDialog field={field} environment={environment} close={()=>setField(undefined)} saved={env=>{
+    {field && environment && <ResponseVariableDialog credentialKeys={credentialKeys} field={field} environment={environment} close={()=>setField(undefined)} saved={env=>{
       rememberEnvironment(env);setField(undefined);toast('success','变量已保存到 '+env.name);
     }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} url={resolved.request.url} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
     {manageEnvs && <EnvironmentManager policy={projectPolicy} query={projectQuery} policyChanged={setProjectPolicy} queryChanged={setProjectQuery}
-      variables={variableNames} baseVariables={baseVariables} currentId={envId} exportData={env=>void exportEnvironment(env)} environments={environments} credentialKeys={environmentCredentialKeys()}
+      variables={variableNames} baseVariables={baseVariables} currentId={envId} exportData={env=>void exportEnvironment(env)} environments={environments} credentialKeys={credentialKeys}
       tabNames={env=>tabs.filter(t=>t.envId===env).map(tabTitle)} saved={rememberEnvironment}
       deleted={removed=>{
         setEnvironments(rows=>rows.filter(env=>env.id!==removed));

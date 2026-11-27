@@ -29,7 +29,8 @@ export function standaloneEnvironments(data:unknown){
   const bruno=obj(doc.info).type==='bruno-environment';
   const entries=Array.isArray(data)?rows(data):[doc];
   const hopp=entries.length>0 && entries.every(e=>typeof e.name==='string' && Array.isArray(e.variables) &&
-    (typeof e.v==='number' || rows(e.variables).length>0 && rows(e.variables).every(v=>typeof v.key==='string')));
+    (typeof e.v==='number' || rows(e.variables).every(v=>typeof v.key==='string'))) &&
+    entries.some(e=>typeof e.v==='number' || rows(e.variables).length>0);
   if(!bruno && !hopp)return;
   const preview=new ImportPreview(bruno?'Bruno':'Hoppscotch');
   const environments=bruno && Array.isArray(doc.environments)?rows(doc.environments):entries;
@@ -41,7 +42,7 @@ export function standaloneEnvironments(data:unknown){
       if(bruno && layer.extends && !byName.has(layer.extends))preview.warnings.add('环境「'+str(layer.name)+'」缺少父环境「'+str(layer.extends)+'」，仅导入文件内的变量。');
       for(const v of rows(layer.variables)){
         const key=str(bruno?v.name:v.key);
-        variables.set(key,{key,value:literal(bruno?v.value:(v.currentValue || v.initialValue || v.value)),
+        variables.set(key,{key,value:bruno?literal(v.value):(literal(v.currentValue) || literal(v.initialValue) || literal(v.value)),
           secret:v.secret===true || variables.get(key)?.secret===true,enabled:v.enabled!==false});
       }
     }

@@ -137,6 +137,7 @@ export interface HttpClient {
   listEnvironments():Promise<HttpEnvironment[]>;
   readLibraryFiles():Promise<{requests:SavedRequest[];environments:HttpEnvironment[];unreadable:string[]}>;
   saveEnvironment(entry:HttpEnvironment):Promise<void>;
+  markEnvironmentSecrets(id:string,keys:string[]):Promise<void>;
   loadImportDocument(url:string):Promise<{url:string;text:string}>;
   exportEnvironment(env:HttpEnvironment,credentialKeys:string[]):Promise<boolean>;
   exportOpenApi(id:string):Promise<number>;

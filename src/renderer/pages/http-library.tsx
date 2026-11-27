@@ -89,8 +89,17 @@ function openRowContextMenu(event:MouseEvent<HTMLDivElement>){
     menu.style.top=Math.max(4,y)+'px';
   };
   // On macOS contextmenu precedes mouseup, which would light-dismiss an open auto popover.
-  if(event.buttons)window.addEventListener('mouseup',show,{once:true});
-  else show();
+  if(!event.buttons){show();return;}
+  const pending=new AbortController(),options={signal:pending.signal,capture:true};
+  const cancel=()=>pending.abort();
+  const button=event.button;
+  window.addEventListener('pointerdown',cancel,options);
+  window.addEventListener('blur',cancel,options);
+  window.addEventListener('keydown',cancel,options);
+  window.addEventListener('mouseup',up=>{
+    cancel();
+    if(up.button===button && up.target instanceof Element && row?.contains(up.target))show();
+  },options);
 }
 
 function LibraryMenu({id,label,title,children}:{id:string;label:string;title:string;children:ReactNode}){
@@ -342,14 +351,17 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
         {examples.map(example=><li key={example.id} className="http-library-row" data-selected={activeId===entry.id && exampleId===example.id}>
           <button className="http-item" title={example.name} aria-pressed={activeId===entry.id && exampleId===example.id}
             disabled={running(entry.id)} onClick={()=>open(entry,example)}><Icon name="book" size={14}/><span className="http-library-title">{example.name}</span></button>
-          <LibraryMenu id={projectId+'-example-'+entry.id+'-'+example.id} label={'示例操作 '+example.name} title="示例操作">
-            {example.response && <button role="menuitem" onClick={()=>exampleAction(entry,'response',example)}>查看示例响应</button>}
-            <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'rename',example)}>重命名示例</button>
-            <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'delete',example)}>删除示例</button>
-          </LibraryMenu>
+          {exampleMenu(entry,example)}
         </li>)}
       </ul>}
     </li>;
+  }
+  function exampleMenu(entry:SavedRequest,example:RequestExample){
+    return <LibraryMenu id={projectId+'-example-'+entry.id+'-'+example.id} label={'示例操作 '+example.name} title="示例操作">
+      {example.response && <button role="menuitem" onClick={()=>exampleAction(entry,'response',example)}>查看示例响应</button>}
+      <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'rename',example)}>重命名示例</button>
+      <button role="menuitem" disabled={running(entry.id)} onClick={()=>exampleAction(entry,'delete',example)}>删除示例</button>
+    </LibraryMenu>;
   }
   function exampleResult(entry:SavedRequest,example:RequestExample){
     const path=(paths.get(entry.folderId??'')??'根目录')+' / '+entry.name;
@@ -358,6 +370,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
       <button className="http-item http-example-hit" aria-pressed={selected} title={path+' / '+example.name}
         disabled={running(entry.id)} onClick={()=>open(entry,example)}><Icon name="book" size={14}/>
         <span className="http-library-title">{example.name}<small>{path}</small></span></button>
+      {exampleMenu(entry,example)}
     </li>;
   }
   function tree(parent:string|null):ReactNode{

@@ -206,6 +206,7 @@ function createHttpClient(projectId:string):HttpClient{
     copyCurl:(draft,environment,files)=>invoke('http:copy-curl',draft,environment,files.map(file=>({path:webUtils.getPathForFile(file),type:file.type}))),
     deleteEnvironment:id=>invoke('http:delete-environment',id),
     listEnvironments:()=>invoke('http:environments'),saveEnvironment:entry=>invoke('http:save-environment',entry),
+    markEnvironmentSecrets:(id,keys)=>invoke('http:mark-environment-secrets',id,keys),
     readLibraryFiles:()=>invoke('http:library-files'),
     loadImportDocument:url=>invoke('http:load-import-document',url),
     exportEnvironment:(env,keys)=>invoke('http:export-environment',env,keys),

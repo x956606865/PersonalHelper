@@ -5,7 +5,7 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const profile=await mkdtemp(path.join(tmpdir(),'rei-http-context-menu-'));
-const shots=path.resolve('docs/plans/assets/http-library-context-menu');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/http-library-context-menu');
 const executablePath=path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel');
 let app;
 try{
@@ -64,6 +64,15 @@ try{
   await group.getByRole('button',{name:'示例操作 成功'}).click();
   assert.equal(await menu.getAttribute('data-at-pointer'),null);
   await tree.getByRole('searchbox').click();await menu.waitFor({state:'hidden'});
+  await tree.getByRole('searchbox').fill('成功');
+  const match=tree.getByRole('button',{name:/成功.*库存/}).first();
+  const matchRow=match.locator('xpath=ancestor::li[1]');
+  await compare(match,matchRow.getByRole('button',{name:'示例操作 成功'}));
+  await page.screenshot({path:path.join(shots,'search-example.png'),clip:{x:0,y:0,width:650,height:580}});
+  await page.keyboard.press('Escape');
+  await match.dispatchEvent('contextmenu',{button:2,buttons:2});
+  await tree.getByRole('searchbox').click();
+  assert.equal(await menu.count(),0);
   console.log('PASS: right-click and ellipsis actions match for folders, requests and examples; right-click preserves expansion and selection; only the targeted request renamed.');
 }finally{
   try{await app?.close();}finally{await rm(profile,{recursive:true,force:true});}

@@ -192,7 +192,8 @@ export function readApifox(doc:Fields){
         function requestFor(p:Fields,payload:Fields){
           const route=str(api.path);
           const key=serviceKey(String(api.serverId || server));
-          const request=draft(api.method,appendQuery(route.startsWith('/')?'{{'+key+'}}'+route:route,pairs(p.query)));
+          const request=draft(api.method,appendQuery(route,pairs(p.query)));
+          if(route.startsWith('/'))request.baseUrlVariable=key;
           request.pathParams=pairs(p.path);request.headers=pairs(p.header);
           const mime=payload.type==='json'?'application/json':str(payload.type);
           if(mime==='multipart/form-data' || mime==='application/x-www-form-urlencoded')setForm(request,payload.parameters,mime);

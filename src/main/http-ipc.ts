@@ -13,7 +13,7 @@ import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,saveEnvironment} from './http-client';
+import {httpUploads,listRequests,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,markEnvironmentSecrets,saveEnvironment} from './http-client';
 import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import {randomUUID} from 'node:crypto';
@@ -35,7 +35,7 @@ async function exportJsonFile(window:BrowserWindow,name:string,kind:'环境'|'Co
 function projectStores(root:string,id:string){
   const cookies=new HttpCookies(path.join(root,'http-cookies.sqlite'));
   return {
-    id,requests:path.join(root,'http-requests'),environments:path.join(root,'http-environments'),
+    environmentWrite:Promise.resolve(),id,requests:path.join(root,'http-requests'),environments:path.join(root,'http-environments'),
     drafts:new HttpDraftStore(path.join(root,'http-workspace.sqlite')),
     folders:new HttpFolders(path.join(root,'http-folders.sqlite')),
     cookies,
@@ -84,11 +84,18 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
       throw e;
     }finally{sender.off('destroyed',cancel);s.logins.delete(pending);}
   });
+  function updateEnvironment(s:Stores,write:()=>Promise<void>){
+    const result=s.environmentWrite.then(write);
+    s.environmentWrite=result.catch(()=>{});
+    return result;
+  }
   handle('environments',0,s=>listEnvironments(s.environments));
-  handle('save-environment',1,(s,_,entry)=>saveEnvironment(s.environments,entry));
+  handle('save-environment',1,(s,_,entry)=>updateEnvironment(s,()=>saveEnvironment(s.environments,entry)));
+  handle('mark-environment-secrets',2,(s,_,id,keys)=>updateEnvironment(s,()=>markEnvironmentSecrets(
+    s.environments,httpEnvironment.shape.id.parse(id),variableKey.array().max(128).parse(keys))));
   handle('delete-environment',1,async(s,_,input)=>{
     const id=httpEnvironment.shape.id.parse(input);
-    await deleteHttpEntry(s.environments,id);
+    await updateEnvironment(s,()=>deleteHttpEntry(s.environments,id));
     for(const login of s.logins.values())if(login.environment===id)login.controller.abort();
     clearBrowserSessions(s.id,id);
     clearClientTokens(s.id+':'+id);
