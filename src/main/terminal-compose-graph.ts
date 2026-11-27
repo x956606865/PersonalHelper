@@ -11,7 +11,7 @@ import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
 const overrides=['compose.override.yml','compose.override.yaml','docker-compose.override.yml','docker-compose.override.yaml'];
-interface Model {name:string;services:Record<string,ReplicaSettings & {image?:string;volumes?:{type:string;source?:string;target:string;read_only?:boolean}[];ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
+interface Model {name:string;services:Record<string,ReplicaSettings & {image?:string;environment?:Record<string,string|null>;volumes?:{type:string;source?:string;target:string;read_only?:boolean}[];ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
 // change unrelated quotes, comments, anchors and scalar formatting.
@@ -59,8 +59,9 @@ function imageField(doc:ReturnType<typeof parseDocument>|undefined,text:string,n
 type Run=(args:string[],input?:string)=>Promise<string>;
 export class ComposeEditor {
   private pending?:{ticket:string;name:string;revision:string;after:string};
-  constructor(private cwd:string,private remote:SshConnection|undefined,private run:Run) {}
+  constructor(private cwd:string,private remote:SshConnection|undefined,private run:Run,private deploymentFiles?:string[]) {}
   private async files():Promise<string[]> {
+    if(this.deploymentFiles)return this.deploymentFiles;
     const env=await this.run(['config','--environment']);
     const configured=/^COMPOSE_FILE=(.*)$/m.exec(env)?.[1]?.trim();
     if(configured){
@@ -77,11 +78,18 @@ export class ComposeEditor {
     const names=files ?? await this.files();
     if(names.length!==1)throw new Error('多文件 Compose 画布为只读。');
     const name=names[0]!;
-    if(path.basename(name)!==name)throw new Error('请在 Compose 配置文件所在目录打开画布。');
-    return {name,...await readHostText(this.remote,this.cwd,name)};
+    if(!this.deploymentFiles && path.basename(name)!==name)throw new Error('请在 Compose 配置文件所在目录打开画布。');
+    const file=path.resolve(this.cwd,name);
+    return {name,...await readHostText(this.remote,path.dirname(file),path.basename(file))};
   }
   private async model(file?:string,input?:string):Promise<Model> {
     return JSON.parse(await this.run([...(file?['-f',file]:[]),'config','--format','json'],input));
+  }
+  async environment(project:string,service:string) {
+    const config:Model=JSON.parse(await this.run(['config','--format','json',service])
+      .catch(()=>{throw new Error('无法解析服务配置，请检查 Compose 文件和环境文件。');}));
+    if(config.name!==project || !Object.hasOwn(config.services,service))throw new Error('项目或服务已变化，请重新打开画布。');
+    return config.services[service]!.environment ?? {};
   }
   async graph():Promise<ComposeGraph> {
     const files=await this.files();
@@ -165,7 +173,8 @@ export class ComposeEditor {
     if(!pending || pending.ticket!==ticket)throw new Error('请重新预览修改。');
     this.pending=undefined;
     const source=await this.source();
-    if(source.name!==pending.name || source.revision!==pending.revision || await saveHostText(this.remote,this.cwd,pending.name,pending.revision,pending.after)!=='saved')
+    const file=path.resolve(this.cwd,source.name);
+    if(source.name!==pending.name || source.revision!==pending.revision || await saveHostText(this.remote,path.dirname(file),path.basename(file),pending.revision,pending.after)!=='saved')
       throw new Error('配置已变化，请重新打开画布。');
     return this.graph();
   }

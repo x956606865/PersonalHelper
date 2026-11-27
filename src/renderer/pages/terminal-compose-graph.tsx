@@ -30,7 +30,7 @@ function line(from:Point,to:Point){
   return 'M '+from.x+' '+from.y+' C '+(from.x+bend)+' '+from.y+', '+(to.x-bend)+' '+to.y+', '+to.x+' '+to.y;
 }
 
-export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShell}:{openShell:(id:string,name:string)=>void;showLogs:(id:string,name:string)=>void;initial:ComposeGraph;scope:string;host:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void}){
+export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLogs,openShell}:{openShell:(id:string,name:string)=>void;showLogs:(id:string,name:string)=>void;initial:ComposeGraph;scope:string;host:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void;backLabel:string}){
   const [graph,setGraph]=useState(initial);
   const readOnly=graph.files.length>1;
   const key='reipanel.compose.layout.'+JSON.stringify([scope,graph.project,...graph.files]);
@@ -172,7 +172,7 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
   const source=(name:string)=>({x:positions[name]!.x+nodeWidth,y:positions[name]!.y+nodeHeight/2});
   const dest=(name:string)=>({x:positions[name]!.x,y:positions[name]!.y+nodeHeight/2});
   return <section className="compose-editor" aria-label="Compose 编排">
-    <div className="compose-head"><button className="btn btn-ghost btn-icon btn-sm" aria-label="返回服务列表" disabled={busy} onClick={back}><Icon name="arrowLeft" size={14}/></button>
+    <div className="compose-head"><button className="btn btn-ghost btn-icon btn-sm" aria-label={backLabel} disabled={busy} onClick={back}><Icon name="arrowLeft" size={14}/></button>
       <strong>{graph.project}</strong>{readOnly ? <span className="compose-readonly">只读</span> : <code>{graph.files[0]}</code>}
       {!preview && !applyConfirm && <div className="compose-actions">
         <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>

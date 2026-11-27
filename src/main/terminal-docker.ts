@@ -1,4 +1,5 @@
 import {ComposeEditor} from './terminal-compose-graph';
+import {discoverProjects,type Deployment} from './terminal-compose-projects';
 import {compareEnvironment} from './terminal-compose-environment';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +21,7 @@ export class PaneDocker {
   readonly token=randomUUID();
   private context?:string;
   private editor?:ComposeEditor;
+  private projects=new Map<string,Deployment>();
   private graphProject?:string;
   private names = new Map<string,string>();
   private recentLogs:{id:string;revision:string;output:string}[]=[];
@@ -37,8 +39,8 @@ export class PaneDocker {
     const options=this.context ? ['--context',this.context,...args] : args;
     const script='exec docker "$@"'+(merge?' 2>&1':'');
     if (this.remote) {
-      if(args[0]==='compose' && this.directory)
-        return {file:'/usr/bin/ssh',args:this.remote.transferArgs('cd "$1" || exit 1\nshift\n'+script,[this.directory,...options],tty)};
+      if(args[0]==='compose' && args[1]==='--project-directory')
+        return {file:'/usr/bin/ssh',args:this.remote.transferArgs('cd "$1" || exit 1\nshift\n'+script,[args[2]!,...options],tty)};
       return {file:'/usr/bin/ssh',args:this.remote.transferArgs(script,options,tty)};
     }
     return merge ? {file:'/bin/sh',args:['-c',script,'docker',...options]} : {file:'docker',args:options};
@@ -47,7 +49,7 @@ export class PaneDocker {
     const cmd=this.launch(args,false,options.merge);
     try {
       const env=this.remote ? process.env : await localToolEnvironment();
-      const cwd=!this.remote && args[0]==='compose' ? this.directory : undefined;
+      const cwd=!this.remote && args[0]==='compose' && args[1]==='--project-directory' ? args[2] : undefined;
       const task=exec(cmd.file,cmd.args,{env,cwd,timeout:options.change ? 0 : 30000,maxBuffer:8*1024*1024});
       task.child.stdin?.on('error',()=>{}).end(options.input);
       return (await task).stdout;
@@ -104,15 +106,30 @@ export class PaneDocker {
   }
   async request(input:DockerRequest):Promise<DockerView|null> {
     const req=dockerRequestSchema.parse(input);
-    if(req.kind==='composeGraph' || req.kind==='composePreview' || req.kind==='composeSave' || req.kind==='composeApply') {
-      const base=this.compose();
-      this.editor ??= new ComposeEditor(this.directory!,this.remote,(args,input)=>this.run([...base,...args],{input,change:args[0]==='up'}));
+    if(req.kind==='composeProjects'){
+      const projects=await discoverProjects(args=>this.run(args));
+      this.projects=new Map(projects.map(project=>[project.name,project]));
+      return {kind:'composeProjects',projects:projects.map(({files,...project})=>project)};
+    }
+    if(req.kind==='composeGraph'){
+      const deployment=req.project ? this.projects.get(req.project) : undefined;
+      if(req.project && !deployment?.canOpen)throw new Error('无法定位该部署的 Compose 配置，请刷新项目列表。');
+      const directory=deployment?.directory ?? this.directory;
+      if(!directory)throw new Error('工作目录未知。');
+      const base=['compose','--project-directory',directory];
+      if(deployment)base.push('-p',deployment.name);
+      const files=deployment?.files.map(file=>path.relative(directory,path.resolve(directory,file)));
+      const fileArgs=(files ?? []).flatMap(file=>['-f',file]);
+      const editor=new ComposeEditor(directory,this.remote,(args,input)=>
+        this.run([...base,...(args[0]==='-f'?[]:fileArgs),...args],{input,change:args[0]==='up'}),files);
+      const graph=await editor.graph();
+      this.editor=editor;
+      this.graphProject=graph.project;
+      return graph;
+    }
+    if(req.kind==='composePreview' || req.kind==='composeSave' || req.kind==='composeApply'){
+      if(!this.editor)throw new Error('请先打开 Compose 画布。');
       switch(req.kind){
-        case 'composeGraph': {
-          const graph=await this.editor.graph();
-          this.graphProject=graph.project;
-          return graph;
-        }
         case 'composePreview': return this.editor.preview(req.revision,req.links,req.ports,req.images,req.replicas);
         case 'composeSave': return this.editor.save(req.ticket);
         case 'composeApply': await this.editor.apply(req.revision,req.service);return null;
@@ -120,21 +137,19 @@ export class PaneDocker {
     }
     switch(req.kind) {
       case 'composeEnvironment': {
-        if(!this.graphProject)throw new Error('请先打开 Compose 画布。');
-        const config=await this.run([...this.compose(),'config','--format','json',req.service])
-          .catch(()=>{throw new Error('无法解析服务配置，请检查 Compose 文件和环境文件。');});
-        const model=JSON.parse(config);
-        if(model.name!==this.graphProject || !Object.hasOwn(model.services,req.service))throw new Error('项目或服务已变化，请重新打开画布。');
+        const projectName=this.graphProject;
+        if(!projectName || !this.editor)throw new Error('请先打开 Compose 画布。');
+        const configured=await this.editor.environment(projectName,req.service);
         let entries:string[]|undefined;
         if(req.id){
           const format=['{{json (index .Config.Labels "com.docker.compose.project")}}','{{json (index .Config.Labels "com.docker.compose.service")}}','{{json .Config.Env}}'].join('\t');
           const result=await this.run(['container','inspect','--format',format,req.id])
             .catch(()=>{throw new Error('无法读取所选容器，请刷新运行状态。');});
           const [project,service,env]=result.trim().split('\t').map(field=>JSON.parse(field));
-          if(project!==model.name || service!==req.service)throw new Error('所选容器不属于当前服务，请刷新运行状态。');
+          if(project!==projectName || service!==req.service)throw new Error('所选容器不属于当前服务，请刷新运行状态。');
           entries=env ?? [];
         }
-        return {kind:'composeEnvironment',rows:compareEnvironment(model.services[req.service].environment ?? {},entries)};
+        return {kind:'composeEnvironment',rows:compareEnvironment(configured,entries)};
       }
       case 'composeRuntime': return this.composeRuntime();
       case 'logs': {

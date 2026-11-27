@@ -1,5 +1,5 @@
 import { Activity,useCallback,useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { DockerRequest,DockerTarget,DockerView,DockerSection } from '../../contracts/terminal-docker';
+import type { DockerRequest,DockerTarget,DockerView,DockerSection,ComposeProject } from '../../contracts/terminal-docker';
 import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
@@ -76,6 +76,30 @@ function DockerLogs({pane,token,id,name,back,backLabel,ask,resume}:{backLabel:st
   </>;
 }
 
+function HostComposeProjects({request,reload,open,busy}:{
+  request:(r:DockerRequest)=>Promise<DockerView|null>;reload:number;open:(project:ComposeProject)=>void;busy:boolean;
+}){
+  const [projects,setProjects]=useState<ComposeProject[]>(),[error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    setError('');
+    void request({kind:'composeProjects'}).then(result=>{
+      if(active && result?.kind==='composeProjects')setProjects(result.projects);
+    }).catch(e=>{if(active){setProjects(undefined);setError(message(e));}});
+    return ()=>{active=false;};
+  },[request,reload]);
+  return <section className="docker-projects" aria-label="主机上的 Compose 项目">
+    <h3>主机上的项目</h3>
+    {error ? <p className="docker-error" role="alert">{error}</p> : !projects ? <p className="muted">正在读取项目…</p> :
+      !projects.length ? <p className="muted">没有已部署的 Compose 项目</p> :
+      projects.map(project=><button key={project.name} type="button" className="docker-project"
+        aria-label={'打开项目 '+project.name} disabled={busy || !project.canOpen} onClick={()=>open(project)}>
+        <span><strong>{project.name}</strong><code>{project.directory || '部署目录未知'}</code></span>
+        <span>{project.status}</span>{project.canOpen ? <Icon name="chevronRight" size={14}/> : <small>缺少部署信息</small>}
+      </button>)}
+  </section>;
+}
+
 type Action={label:string;subject:string;request:DockerRequest};
 export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{visible:boolean;openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
   const [logChat,setLogChat]=useState<{selection:LogSelection;conversation:ChatConversation}>();
@@ -84,10 +108,11 @@ export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{
   const [section,setSection]=useState<DockerSection>('containers');
   const graphRequest=useCallback((r:DockerRequest)=>client().dockerRequest(pane,target!.token,r),[pane,target]);
   const [graph,setGraph]=useState<Extract<DockerView,{kind:'composeGraph'}>>();
-  async function openGraph(){
+  const [selectedProject,setSelectedProject]=useState<ComposeProject>();
+  async function openGraph(project?:ComposeProject){
     if(!target || actionLock.current)return;
     actionLock.current=true;setBusy(true);setError('');
-    try{const result=await client().dockerRequest(pane,target.token,{kind:'composeGraph'});if(result?.kind==='composeGraph')setGraph(result);}
+    try{const result=await client().dockerRequest(pane,target.token,{kind:'composeGraph',project:project?.name});if(result?.kind==='composeGraph'){setSelectedProject(project);setGraph(result);}}
     catch(e){setError(message(e));}finally{actionLock.current=false;setBusy(false);}
   }
   const [detail,setDetail]=useState<{id:string;name:string}>();
@@ -135,7 +160,7 @@ export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{
         {!detail && !graph && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {graph && target && <Activity mode={detail?'hidden':'visible'}><ComposeCanvas openShell={(id,name)=>openShell(target,id,name)} showLogs={showLogs} host={host} initial={graph} scope={JSON.stringify([host,target.context,target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
+      {graph && target && <Activity mode={detail?'hidden':'visible'}><ComposeCanvas openShell={(id,name)=>openShell(target,id,name)} showLogs={showLogs} host={host} initial={graph} backLabel={selectedProject?'返回项目列表':'返回服务列表'} scope={JSON.stringify([host,target.context,selectedProject?.directory ?? target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
       {detail && target && !chatOpen && <DockerLogs backLabel={graph?'返回服务画布':'返回容器'} key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
         resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>}
       {!graph && !detail && <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
@@ -173,8 +198,9 @@ export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{
           {view.stats.map(s=><tr key={s.name}><td>{s.name}</td><td>{s.cpu}</td><td>{s.memory}</td><td>{s.network}</td></tr>)}</tbody></table>
           {!view.stats.length && <p className="muted">没有运行中的容器</p>}</>}
         {section==='compose' && target && <>
+          <HostComposeProjects key={target.token} request={graphRequest} reload={reload} open={openGraph} busy={busy}/>
           <div className="docker-path"><Icon name="folder" size={14}/><code>{target.directory||'工作目录未知'}</code></div>
-          {view?.kind==='composeMissing' && <p className="muted" role="status">未找到 Compose 配置。请在终端进入含有 <code>compose.yaml</code> 或 <code>docker-compose.yml</code> 的项目目录，再打开容器工作区。</p>}
+          {view?.kind==='composeMissing' && <p className="muted" role="status">当前目录未找到 Compose 配置。</p>}
           {view?.kind==='compose' && <><div className="docker-detail-head"><strong>{view.project || '当前项目'}</strong>
             {small('可视化编排',()=>void openGraph())}
             {small('启动全部',()=>ask('启动',target.directory!,{kind:'compose',action:'up'}))}

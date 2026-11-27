@@ -1,0 +1,45 @@
+{
+  "host": "tester@fixture:57072",
+  "draft": "printf \"%s\" ",
+  "cwd": "/home/tester",
+  "results": {
+    "orders": {
+      "directory": "/private/tmp/rei-ssh-live-XcNDP9/deploy/orders",
+      "values": [
+        "ORDERS_CONFIG",
+        "ORDERS_CONFIG",
+        "一致"
+      ],
+      "output": "2026-11-27T03:06:03.068203968Z ORDERS_LOG"
+    },
+    "inventory": {
+      "directory": "/private/tmp/rei-ssh-live-XcNDP9/deploy/inventory",
+      "values": [
+        "INVENTORY_CONFIG",
+        "INVENTORY_CONFIG",
+        "一致"
+      ],
+      "output": "2026-11-27T03:06:03.187250426Z INVENTORY_LOG"
+    }
+  },
+  "before": {
+    "orders": {
+      "id": "ae50f696f28bdeef9330430e8b4cb4c813e73d637da0628e7e5c1100dd76df5a",
+      "started": "2026-11-27T03:06:03.034349426Z"
+    },
+    "inventory": {
+      "id": "d2e994e1730ed178609419baf1d43a4e931b7381ea4fbf67ac54ef463a2def63",
+      "started": "2026-11-27T03:06:03.15569501Z"
+    }
+  },
+  "after": {
+    "orders": {
+      "id": "ae50f696f28bdeef9330430e8b4cb4c813e73d637da0628e7e5c1100dd76df5a",
+      "started": "2026-11-27T03:06:03.034349426Z"
+    },
+    "inventory": {
+      "id": "d2e994e1730ed178609419baf1d43a4e931b7381ea4fbf67ac54ef463a2def63",
+      "started": "2026-11-27T03:06:03.15569501Z"
+    }
+  }
+}
