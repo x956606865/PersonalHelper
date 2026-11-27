@@ -76,17 +76,17 @@ export class PaneDocker {
     const format=[
       '{{json (index .Config.Labels "com.docker.compose.service")}}','{{json .Name}}','{{json .State.Status}}','{{.State.ExitCode}}',
       '{{json (index .Config.Labels "com.docker.compose.oneoff")}}','{{if .State.Health}}{{json .State.Health}}{{else}}null{{end}}',
-      '{{json .NetworkSettings.Ports}}',
+      '{{json .NetworkSettings.Ports}}','{{json .Config.Image}}','{{json .Image}}',
     ].join('\t');
     const output=await this.run(['container','inspect','--format',format,...ids.split(/\s+/)]);
     const instances:ComposeInstance[]=[];
     for(const line of output.trim().split('\n')){
-      const [service,name,state,exitCode,oneoff,health,ports]=line.split('\t').map(field=>JSON.parse(field));
+      const [service,name,state,exitCode,oneoff,health,ports,imageRef,imageId]=line.split('\t').map(field=>JSON.parse(field));
       if(String(oneoff).toLowerCase()==='true')continue;
       const last=health?.Log?.at(-1);
       const bindings=Object.entries((ports ?? {}) as Record<string,{HostIp:string;HostPort:string}[]|null>).flatMap(([target,rows])=>
         (rows ?? []).map(row=>(row.HostIp.includes(':')?'['+row.HostIp+']':row.HostIp)+':'+row.HostPort+' → '+target));
-      instances.push({service,bindings,name:name.replace(/^\//,''),state,exitCode,health:health?.Status,
+      instances.push({service,bindings,imageRef,imageId,name:name.replace(/^\//,''),state,exitCode,health:health?.Status,
         check:last && {at:last.End,code:last.ExitCode,output:last.Output}});
     }
     return {kind:'composeRuntime',instances};
@@ -102,7 +102,7 @@ export class PaneDocker {
           this.graphProject=graph.project;
           return graph;
         }
-        case 'composePreview': return this.editor.preview(req.revision,req.links,req.ports);
+        case 'composePreview': return this.editor.preview(req.revision,req.links,req.ports,req.images);
         case 'composeSave': return this.editor.save(req.ticket);
         case 'composeApply': await this.editor.apply(req.revision,req.service);return null;
       }

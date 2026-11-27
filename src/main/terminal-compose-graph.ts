@@ -2,14 +2,14 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {readdir} from 'node:fs/promises';
-import {parseDocument,isMap,isSeq} from 'yaml';
-import type {ComposeGraph,ComposeLink,ComposeDependency,ComposePort,ComposePortChange} from '../contracts/terminal-docker';
+import {parseDocument,isMap,isSeq,isScalar} from 'yaml';
+import type {ComposeGraph,ComposeLink,ComposeDependency,ComposePort,ComposePortChange,ComposeImageChange,ComposeImage} from '../contracts/terminal-docker';
 import {portSpans,sourcePort} from './terminal-compose-ports';
 import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer';
 import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
-interface Model {name:string;services:Record<string,{ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
+interface Model {name:string;services:Record<string,{image?:string;ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
 // change unrelated quotes, comments, anchors and scalar formatting.
@@ -32,6 +32,26 @@ export function addComposeDependency(text:string,{from,to}:ComposeLink) {
   if(!/^ *$/.test(indent))throw new Error('无法独立修改这一段 YAML。');
   const entry=!deps?'depends_on:'+eol+indent+'  - '+token : isSeq(deps)?'- '+token : token+':'+eol+indent+'  condition: service_started';
   return text.slice(0,start)+indent+entry+eol+text.slice(start);
+}
+
+function imageField(doc:ReturnType<typeof parseDocument>,text:string,name:string,reference:string){
+  const colon=reference.lastIndexOf(':');
+  const pinned=reference.includes('@');
+  const hasTag=!pinned && colon>reference.lastIndexOf('/');
+  const repository=hasTag?reference.slice(0,colon):reference;
+  const tag=pinned?undefined:hasTag?reference.slice(colon+1):'latest';
+  const node=doc.getIn(['services',name,'image'],true);
+  let span:{start:number;end:number}|undefined;
+  if(!pinned && isScalar(node) && !node.anchor && node.range && node.value===reference){
+    const raw=text.slice(node.range[0],node.range[1]);
+    const quoted=raw==='"'+reference+'"' || raw==="'"+reference+"'";
+    if(quoted || raw===reference){
+      const start=node.range[0]+Number(quoted)+repository.length;
+      span={start,end:start+reference.length-repository.length};
+    }
+  }
+  const image:ComposeImage={reference,repository,tag,editable:!!span};
+  return {image,span};
 }
 
 type Run=(args:string[],input?:string)=>Promise<string>;
@@ -66,10 +86,13 @@ export class ComposeEditor {
     const ports=Object.fromEntries(Object.entries(model.services).map(([name,service])=>[name,(service.ports ?? []).map(port=>({
       host_ip:port.host_ip,target:port.target,published:port.published,protocol:port.protocol,editable:!!sourcePort(spans[name]!,port)
     }))]));
-    return {kind:'composeGraph',ports,file:name,revision,project:model.name,services:Object.keys(model.services),
+    const doc=parseDocument(text);
+    const images=Object.fromEntries(Object.entries(model.services).flatMap(([name,service])=>
+      service.image?[[name,imageField(doc,text,name,service.image).image]]:[]));
+    return {kind:'composeGraph',images,ports,file:name,revision,project:model.name,services:Object.keys(model.services),
       links:Object.entries(model.services).flatMap(([from,service])=>Object.entries(service.depends_on ?? {}).map(([to,rule])=>({from,to,condition:rule.condition,required:rule.required!==false})))};
   }
-  async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[]) {
+  async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[],images:ComposeImageChange[]=[]) {
     const source=await this.source();
     if(source.revision!==revision)throw new Error('配置已变化，请重新打开画布。');
     const expected=await this.model();
@@ -81,15 +104,26 @@ export class ComposeEditor {
       after=addComposeDependency(after,link);
       (service!.depends_on ??= {})[link.to]={condition:'service_started',required:true};
     }
-    if(!links.length && !ports.length)throw new Error('没有待保存的修改。');
+    if(!links.length && !ports.length && !images.length)throw new Error('没有待保存的修改。');
     const spans=portSpans(after,[...new Set(ports.map(p=>p.service))]);
-    const replacements=ports.map(change=>{
+    const replacements:{start:number;end:number;value:string}[]=ports.map(change=>{
       const port=expected.services[change.service]?.ports?.[change.index];
       const span=port && sourcePort(spans[change.service]!,port);
       if(!port || !span)throw new Error('无法对应到配置中的单个固定端口，请核对源文件。');
       port.published=String(change.published);
       return {...span,value:port.published};
     });
+    if(images.length){
+      const doc=parseDocument(after);
+      for(const change of images){
+        const service=expected.services[change.service];
+        if(!service?.image)throw new Error('该服务没有已配置的镜像。');
+        const {image,span}=imageField(doc,after,change.service,service.image);
+        if(!span)throw new Error('请在源文件中修改此镜像引用。');
+        replacements.push({...span,value:':'+change.tag});
+        service.image=image.repository+':'+change.tag;
+      }
+    }
     for(const edit of replacements.sort((a,b)=>b.start-a.start))after=after.slice(0,edit.start)+edit.value+after.slice(edit.end);
     // Compose validates cycles and resolves includes, merge keys and interpolation.
     // Reject edits whose actual effect differs from the links the user drew.

@@ -49,6 +49,7 @@
 .compose-actions {margin-left:auto;justify-content:flex-end;}
 .compose-viewport {overflow:auto;border:1px solid var(--border);border-radius:10px;background-color:var(--muted);background-image:radial-gradient(circle,var(--border) 1px,transparent 1px);background-size:16px 16px;}
 .compose-scale-frame {position:relative;margin:auto;overflow:clip;}
+.compose-editor:has(.compose-selected) .compose-viewport {min-height:160px;}
 .compose-board {position:absolute;inset:0 auto auto 0;transform-origin:top left;touch-action:none;}
 .compose-editor .ssh-text-diff {box-sizing:border-box;margin:0;padding:12px;border-radius:8px;background:var(--muted);font:12px/1.6 var(--font-mono);overflow:auto;}
 .compose-wires {position:absolute;inset:0;pointer-events:none;overflow:visible;}
@@ -84,3 +85,11 @@ button.compose-node-title {width:100%;text-align:left;border:0;border-radius:inh
 .compose-port-config .input {height:28px;max-width:7em;font:12px var(--font-mono);}
 .compose-port-config .input[aria-invalid=true] {border-color:var(--destructive);}
 .compose-bindings code {overflow-wrap:anywhere;font-size:12px;}
+.compose-running-image {margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;font-size:12px;}
+.compose-running-image dt,.compose-image-config label {color:var(--muted-foreground);}
+.compose-running-image dd {margin:0;overflow-wrap:anywhere;user-select:text;}
+.compose-image-config {display:grid;gap:6px;}
+.compose-image-config > div,.compose-image-config label {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.compose-image-config code {overflow-wrap:anywhere;}
+.compose-image-config label {font-size:12px;}
+.compose-image-config input {width:10em;height:28px;font:12px var(--font-mono);}

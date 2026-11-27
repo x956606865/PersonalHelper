@@ -1,0 +1,86 @@
+{
+  "project": "rei-graph-836e18fd",
+  "port": 62399,
+  "imageIds": {
+    "v1": "sha256:f2f495826c112b48a2e18f3cc505be604a821f6357e73e05ed5824856aef5d9d",
+    "v2": "sha256:c2d9bc3760dc3d87aea7956f12549815ee5775b3dff3b7b090dde8b8185e6de5"
+  },
+  "before": {
+    "api": {
+      "id": "99f9ee50a7ba027149b3a63e40927c35b87f7a983f8d0c7cc5e32741ce3da16d",
+      "started": "2026-11-27T02:11:05.976320178Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "5e24cd8ab0208ea057ab8d57836eca44af621b4363fbfa74a56d016c95da1e58",
+      "started": "2026-11-27T02:11:05.926983094Z",
+      "restarts": 0,
+      "running": true
+    },
+    "web": {
+      "id": "830059bf0d23a7e864a4d607daf93141b2c30fd083459a2ae11a1c1051068ef8",
+      "started": "2026-11-27T02:11:06.030213136Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "steps": [
+    {
+      "from": "v1",
+      "to": "v2",
+      "diff": "@@ -1,7 +1,7 @@\n name: rei-graph-836e18fd\n services:\n   api:\n-    image: \"rei-graph-836e18fd-api:v1\" # release\n+    image: \"rei-graph-836e18fd-api:v2\" # release\n     pull_policy: never\n     ports: [\"127.0.0.1:62399:80\"]\n     depends_on: [db]\n",
+      "savedResponse": "v1",
+      "appliedResponse": "v2",
+      "runningImageId": "sha256:c2d9bc3760dc3d87aea7956f12549815ee5775b3dff3b7b090dde8b8185e6de5",
+      "after": {
+        "api": {
+          "id": "44642254e0519d7d3c718b2cc9c24323a40ffbb346dd773dc902fdaedb4f8481",
+          "started": "2026-11-27T02:11:10.625761513Z",
+          "restarts": 0,
+          "running": true
+        },
+        "db": {
+          "id": "5e24cd8ab0208ea057ab8d57836eca44af621b4363fbfa74a56d016c95da1e58",
+          "started": "2026-11-27T02:11:05.926983094Z",
+          "restarts": 0,
+          "running": true
+        },
+        "web": {
+          "id": "830059bf0d23a7e864a4d607daf93141b2c30fd083459a2ae11a1c1051068ef8",
+          "started": "2026-11-27T02:11:06.030213136Z",
+          "restarts": 0,
+          "running": true
+        }
+      }
+    },
+    {
+      "from": "v2",
+      "to": "v1",
+      "diff": "@@ -1,7 +1,7 @@\n name: rei-graph-836e18fd\n services:\n   api:\n-    image: \"rei-graph-836e18fd-api:v2\" # release\n+    image: \"rei-graph-836e18fd-api:v1\" # release\n     pull_policy: never\n     ports: [\"127.0.0.1:62399:80\"]\n     depends_on: [db]\n",
+      "savedResponse": "v2",
+      "appliedResponse": "v1",
+      "runningImageId": "sha256:f2f495826c112b48a2e18f3cc505be604a821f6357e73e05ed5824856aef5d9d",
+      "after": {
+        "api": {
+          "id": "fc659763e2408f49dad5e3776910e56596d5c087352c675f89330f5f3a5e377c",
+          "started": "2026-11-27T02:11:12.4102655Z",
+          "restarts": 0,
+          "running": true
+        },
+        "db": {
+          "id": "5e24cd8ab0208ea057ab8d57836eca44af621b4363fbfa74a56d016c95da1e58",
+          "started": "2026-11-27T02:11:05.926983094Z",
+          "restarts": 0,
+          "running": true
+        },
+        "web": {
+          "id": "830059bf0d23a7e864a4d607daf93141b2c30fd083459a2ae11a1c1051068ef8",
+          "started": "2026-11-27T02:11:06.030213136Z",
+          "restarts": 0,
+          "running": true
+        }
+      }
+    }
+  ]
+}

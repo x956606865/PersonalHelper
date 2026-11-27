@@ -38,6 +38,8 @@ export function ComposeServiceDetail({name,instances,waiting}:{name:string;insta
     {!instances.length && <p>未创建容器</p>}
     {instances.map(c=><article key={c.name}>
       <div><code>{c.name}</code><span>{stateName(c)}</span></div>
+      <dl className="compose-running-image"><dt>运行镜像</dt><dd><code>{c.imageRef}</code></dd>
+        <dt>镜像 ID</dt><dd><code aria-label="运行镜像 ID">{c.imageId}</code></dd></dl>
       {c.bindings.length>0 && <div className="compose-bindings"><span>当前监听</span>{c.bindings.map(binding=><code key={binding}>{binding}</code>)}</div>}
       {c.check ? <><div className="compose-check-meta"><strong>最近健康检查</strong><time dateTime={c.check.at}>{new Date(c.check.at).toLocaleTimeString()}</time><span>退出码 {c.check.code}</span></div>
         <pre aria-label="健康检查输出">{c.check.output || '（无输出）'}</pre></> :

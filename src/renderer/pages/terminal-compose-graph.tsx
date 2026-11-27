@@ -1,6 +1,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import type {PointerEvent} from 'react';
 import type {ComposeGraph,ComposeLink,ComposeInstance,DockerRequest,DockerView} from '../../contracts/terminal-docker';
+import {composeTagPattern,type ComposeImageChange} from '../../contracts/terminal-docker';
 import {Icon} from '../components/icon';
 import {ComposeServiceDetail,conditions,nodeStatus,waitingLinks} from './terminal-compose-health';
 import {ComposePorts,validPort,type PortDraft} from './terminal-compose-ports';
@@ -43,7 +44,16 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
   });
   const [links,setLinks]=useState<ComposeLink[]>([]);
   const [ports,setPorts]=useState<PortDraft[]>([]);
-  const dirty=links.length>0 || ports.length>0;
+  const [images,setImages]=useState<ComposeImageChange[]>([]);
+  const validTags=images.every(change=>composeTagPattern.test(change.tag));
+  const dirty=links.length>0 || ports.length>0 || images.length>0;
+  function editTag(service:string,tag:string){
+    setImages(previous=>{
+      const rest=previous.filter(change=>change.service!==service);
+      return tag===graph.images[service]?.tag?rest:[...rest,{service,tag}];
+    });
+    setNotice('');setError('');
+  }
   function editPort(draft:PortDraft){
     setPorts(previous=>{
       const rest=previous.filter(p=>p.service!==draft.service || p.index!==draft.index);
@@ -121,11 +131,11 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
     lock.current=true;setBusy(true);setError('');setNotice('');
     try{
       if(action==='preview'){
-        const result=await request({kind:'composePreview',links,revision:graph.revision,ports:ports.map(p=>({service:p.service,index:p.index,published:Number(p.value)}))});
+        const result=await request({kind:'composePreview',links,images,revision:graph.revision,ports:ports.map(p=>({service:p.service,index:p.index,published:Number(p.value)}))});
         if(result?.kind==='composePreview')setPreview(result);
       }else if(action==='save' && preview){
         const result=await request({kind:'composeSave',ticket:preview.ticket});
-        if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPorts([]);setPreview(undefined);setNotice('配置已保存');}
+        if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPorts([]);setImages([]);setPreview(undefined);setNotice('配置已保存');}
       }else if(action==='apply' && applyConfirm){
         await request({kind:'composeApply',revision:graph.revision,service:applyConfirm.service});setApplyConfirm(undefined);setNotice(applyConfirm.service?'已应用到 '+applyConfirm.service:'配置已应用');setRefresh(n=>n+1);
       }
@@ -137,6 +147,9 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
     const services=[...new Set(ports.map(p=>p.service))].join('、');
     hint=ports.every(validPort)?services+' 端口映射 · 待保存':'宿主机端口须为 1 至 65535 的整数。';
   }
+  if(images.length)hint=validTags?images.map(change=>change.service+' 镜像标签').join('、')+' · 待保存':'请输入有效的镜像标签，例如 v2 或 1.2.0。';
+  const selectedImage=selected?graph.images[selected]:undefined;
+  const tag=images.find(change=>change.service===selected)?.tag ?? selectedImage?.tag;
   const source=(name:string)=>({x:positions[name]!.x+nodeWidth,y:positions[name]!.y+nodeHeight/2});
   const dest=(name:string)=>({x:positions[name]!.x,y:positions[name]!.y+nodeHeight/2});
   return <section className="compose-editor" aria-label="Compose 编排">
@@ -145,7 +158,7 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
       {!preview && !applyConfirm && <div className="compose-actions">
         <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>
         {!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
-        <button className="btn btn-secondary btn-sm" disabled={!dirty || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
+        <button className="btn btn-secondary btn-sm" disabled={!dirty || !validTags || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
         <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>setApplyConfirm({})}>{selected?'应用整个项目':'应用'}</button>
       </div>}</div>
     {(error || readError) && <p className="docker-error" role="alert">{error || readError}</p>}
@@ -185,6 +198,11 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
       </div></div></div><p className="compose-hint" role="status">{notice || hint}</p>
       {selected && <section className="compose-selected">
         {instances && <ComposeServiceDetail name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
+        {selectedImage && <div className="compose-image-config"><strong>配置镜像</strong>
+          {selectedImage.editable ? <div><code>{selectedImage.repository}</code>
+            <label>标签<input className="input" aria-label={selected+' 镜像标签'} value={tag ?? ''} aria-invalid={!composeTagPattern.test(tag ?? '')}
+              onChange={e=>editTag(selected,e.target.value)}/></label></div> : <code title="请在源文件中修改此引用">{selectedImage.reference}</code>}
+        </div>}
         <ComposePorts name={selected} ports={graph.ports[selected] ?? []} drafts={ports} edit={editPort}/>
         <div className="compose-actions"><button className="btn btn-primary btn-sm" disabled={dirty || busy} onClick={()=>setApplyConfirm({service:selected})}>应用到 {selected}</button></div>
       </section>}
