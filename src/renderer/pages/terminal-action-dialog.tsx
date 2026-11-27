@@ -6,7 +6,7 @@ import {parameterOptions,prepareAction,validActionValue,validatePromptFields} fr
 import {useLive} from '../lib/live';
 import {listAllProjects} from '../lib/projects';
 import {sshEndpoint,sshLabel,type SshHost} from '../../contracts/ssh';
-import {savedHosts} from './terminal-ssh-hosts';
+import {actionHostKey,savedHosts} from './terminal-ssh-hosts';
 import type {Pane} from './terminal-layout';
 import type {SavedCommand} from './terminal-saved-commands';
 
@@ -24,21 +24,21 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
   const [profiles]=useState(()=>{
     const unique=new Map<string,SshHost>();
     for(const profile of [ssh,...savedHosts(),...sshPanes.map(p=>p.ssh)]) {
-      if(profile && !unique.has(sshEndpoint(profile)))unique.set(sshEndpoint(profile),profile);
+      if(profile && !unique.has(actionHostKey(profile)))unique.set(actionHostKey(profile),profile);
     }
     return [...unique.values()];
   });
-  const [targets,setTargets]=useState<Record<string,{pane:string;cwd?:string}>>(()=>ssh && cwd ? {[sshEndpoint(ssh)]:{pane,cwd}} : {});
+  const [targets,setTargets]=useState<Record<string,{pane:string;cwd?:string}>>(()=>ssh ? {[actionHostKey(ssh)]:{pane,cwd}} : {});
   function targetDirectory(target:{pane:string;cwd?:string}) {
     return target.cwd ?? sshPanes.find(p=>p.id===target.pane)?.remoteDirectory ?? '';
   }
   const selected=Object.values(targets).map(target=>({pane:target.pane,cwd:targetDirectory(target)}));
   const ready=selected.length>0 && selected.every(target=>target.cwd.startsWith('/') && sshPanes.some(p=>p.id===target.pane && p.state==='running' && p.remoteDirectory));
   function toggleTarget(profile:SshHost) {
-    const key=sshEndpoint(profile);
+    const key=actionHostKey(profile);
     if(targets[key]){setTargets(prev=>{const next={...prev};delete next[key];return next;});return;}
-    const existing=sshPanes.find(p=>p.ssh && sshEndpoint(p.ssh)===key && p.state==='running' && p.remoteDirectory)
-      ?? sshPanes.find(p=>p.ssh && sshEndpoint(p.ssh)===key && (p.state==='starting' || p.state==='running'));
+    const existing=sshPanes.find(p=>p.ssh && actionHostKey(p.ssh)===key && sshEndpoint(p.ssh)===sshEndpoint(profile) && p.state==='running' && p.remoteDirectory)
+      ?? sshPanes.find(p=>p.ssh && actionHostKey(p.ssh)===key && sshEndpoint(p.ssh)===sshEndpoint(profile) && (p.state==='starting' || p.state==='running'));
     const id=existing?.id ?? connect(profile);
     setTargets(prev=>({...prev,[key]:{pane:id}}));
   }
@@ -64,18 +64,19 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
   const replyError=validatePromptFields(replies.map(r=>r[0]),replies.map(r=>r[1]));
   const valid=!replyError && fields.every(({parameter},i)=>validActionValue(parameter,values[i] ?? ''));
   const change=(i:number,value:string)=>setValues(previous=>previous.map((v,j)=>i===j?value:v));
+  const canRunBackground=!!command && valid && !replies.length && (batch?ready:!!knownDirectory);
   async function background(){
-    if(!knownDirectory || !directory || !command || !valid || launched.current || replies.length || (batch && !ready))return;
+    if(!canRunBackground || launched.current)return;
     launched.current=true;setStarting(true);setError('');
     try{
-      const id=batch ? await api.terminal!.startBackgroundBatch(entry.name,selected,command) : await api.terminal!.startBackground(pane,directory,command);
+      const id=batch ? await api.terminal!.startBackgroundBatch(entry.name,selected,command) : await api.terminal!.startBackground(pane,directory!,command);
       onBackground(id);
     }
     catch(e){launched.current=false;setStarting(false);setError(String(e));}
   }
   return <Dialog wide={batch} title={entry.name} closeLabel="关闭" onClose={()=>{if(!starting)close();}} footer={<>
     <button className="btn btn-secondary" disabled={starting} onClick={close}>取消</button>
-    {!replies.length&&<button className={batch?'btn btn-primary':'btn btn-secondary'} disabled={starting || !knownDirectory || !command || !valid || (batch && !ready)} onClick={()=>void background()}>{batch?'运行所选主机（'+selected.length+'）':'在后台运行'}</button>}
+    {!replies.length&&<button className={batch?'btn btn-primary':'btn btn-secondary'} disabled={starting || !canRunBackground} onClick={()=>void background()}>{batch?'运行所选主机（'+selected.length+'）':'在后台运行'}</button>}
     {!batch && <button className="btn btn-primary" title={remote && !cwd?'等待集成 shell 报告工作目录':undefined} disabled={starting || (remote && !cwd) || !knownDirectory || !command || !valid} onClick={()=>{
       if(knownDirectory && directory && command && valid && !launched.current){launched.current=true;run(directory,command,replies);}
     }}><Icon name="play" size={14}/>在新窗格运行</button>}
@@ -96,10 +97,12 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
         <input className="input" value={promptValues[i]} onChange={e=>setPromptValues(promptValues.map((v,j)=>j===i?e.target.value:v))}/></label>)}
       {replyError && <p role="alert">{replyError}</p>}
       {batch && <div className="action-host-list" role="group" aria-label="执行目标">{profiles.map(profile=>{
-        const key=sshEndpoint(profile),label=sshLabel(profile),target=targets[key],session=target && sshPanes.find(p=>p.id===target.pane);
+        const key=actionHostKey(profile),endpoint=sshLabel(profile);
+        const label=profile.name?profile.name+' · '+endpoint:endpoint;
+        const target=targets[key],session=target && sshPanes.find(p=>p.id===target.pane);
         return <div key={key} className="action-host-row">
           <label><input type="checkbox" checked={!!target} aria-label={label} disabled={starting} onChange={()=>toggleTarget(profile)}/>
-            <strong>{profile.name || label}</strong>{profile.name && <code>{label}</code>}</label>
+            <strong>{profile.name || endpoint}</strong>{profile.name && <code>{endpoint}</code>}</label>
           {target && <div className="action-host-preview">
             <label>目录<input className="input" aria-label={label+' 工作目录'} value={targetDirectory(target)} disabled={starting}
               onChange={e=>setTargets({...targets,[key]:{...target,cwd:e.target.value}})}/></label>

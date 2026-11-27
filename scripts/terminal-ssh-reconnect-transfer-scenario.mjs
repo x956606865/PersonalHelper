@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
-import {mkdir,readFile,readdir,stat,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,readdir,rename,stat,writeFile} from 'node:fs/promises';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 export async function verifyReconnectTransfer({app,page,panel,root,shots,cwd,connect,openFiles,qa,prod}){
@@ -10,9 +10,12 @@ export async function verifyReconnectTransfer({app,page,panel,root,shots,cwd,con
   const local=root+'/received',alias='02-QA.bin',original='已有本机文件';
   const dirs=new Map([[qa,'release'],[prod,'metrics']]);
   await mkdir(local+'/release',{recursive:true});await writeFile(local+'/release/02.bin',original);
+  const conflict=local+'/release/03.txt';
+  await writeFile(conflict,'保留原文');
   for(const [host,folder] of dirs){
     host.run('mkdir','-p',cwd+'/'+folder);
     host.put(cwd+'/'+folder+'/01.txt',host.alias);host.put(cwd+'/'+folder+'/02.bin',host===qa?blob:prodBlob);
+    if(host===qa)host.put(cwd+'/release/03.txt','单项重试');
     host.put('/usr/local/bin/cat',`#!/bin/sh
 case "$1" in
   ./*/01.txt) echo first >> /tmp/transfers; exec /bin/cat "$@";;
@@ -36,7 +39,7 @@ for i in $(seq 1 64); do head -c 65536 || exit 1; sleep ${host===qa?'.12':'.35'}
     },local);
     await button(panel,'下载到…').click();await panel.getByLabel('下载清单').waitFor();
     if(h===qa){
-      await button(panel,'保留两份').click();
+      await panel.locator('.ssh-upload-files > div').filter({hasText:'02.bin'}).getByRole('button',{name:'保留两份'}).click();
       const edit=page.getByRole('dialog',{name:'保留两份',exact:true});
       await edit.getByRole('textbox',{name:'新文件名'}).fill(alias);await button(edit,'使用此名称').click();
     }
@@ -59,7 +62,8 @@ for i in $(seq 1 64); do head -c 65536 || exit 1; sleep ${host===qa?'.12':'.35'}
   const paused=(await tasks()).find(t=>t.id===a.id);
   assert.ok(paused.transfer.bytes>0 && paused.transfer.bytes<blob.length);
   assert.equal((await tasks()).find(t=>t.id===b.id).status,'running');
-  assert.deepEqual(await readdir(local+'/release'),['01.txt','02.bin']);
+  assert.deepEqual(await readdir(local+'/release'),['01.txt','02.bin','03.txt']);
+  await rename(conflict,conflict+'.original');
   await center.getByText('另存为 '+alias).waitFor();await center.screenshot({path:shots+'/waiting.png',animations:'disabled'});
   await button(center,'继续未完成项').click();await center.getByRole('alert').filter({hasText:'请先重新连接'}).waitFor();
   await button(center,'关闭').click();await page.locator('[id="'+qaTab+'"]').click();
@@ -67,7 +71,15 @@ for i in $(seq 1 64); do head -c 65536 || exit 1; sleep ${host===qa?'.12':'.35'}
   await openCenter();await row('release').click();await center.getByText('另存为 '+alias).waitFor();
   assert.deepEqual(attempts(qa),['first','second']);
   await button(center,'继续未完成项').click();
+  await row('release').getByText('失败').waitFor({timeout:45000});
+  assert.ok(!(await readdir(local+'/release')).includes('03.txt'));
+  assert.equal(await readFile(conflict+'.original','utf8'),'保留原文');
+  const pending=center.locator('.ssh-upload-files > div').filter({hasText:'release/03.txt'});
+  await pending.getByText('本机已有同名项').waitFor();
+  await center.screenshot({path:shots+'/awaiting-conflict.png',animations:'disabled'});
+  await button(pending,'重试').click();
   for(const folder of ['release','metrics'])await row(folder).getByText('成功').waitFor({timeout:45000});
+  assert.equal(await readFile(conflict,'utf8'),'单项重试');
   assert.deepEqual(await stamp(),before);assert.equal(await readFile(local+'/release/02.bin','utf8'),original);
   const qaHash=hash(await readFile(local+'/release/'+alias)),prodHash=hash(await readFile(local+'/metrics/02.bin'));
   assert.equal(qaHash,hash(blob));assert.equal(prodHash,hash(prodBlob));

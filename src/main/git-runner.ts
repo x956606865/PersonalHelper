@@ -170,9 +170,10 @@ export class GitRunner {
       if (status.inProgress === 'merge' && action === 'skip') return rejected('git-failed', status, '合并不能跳过，只能继续或中止。');
       const run = await this.record(target, [status.inProgress, `--${action}`], this.timings.localMs);
       const after = await this.status(target);
+      if (run.code !== 0) return this.failed(target, run, after);
       if (after.state === 'ready' && after.inProgress !== 'none')
         return { kind: 'conflict', operation: after.inProgress, files: after.conflicted, status: after };
-      return run.code === 0 ? { kind: 'done', status: after } : this.failed(target, run, after);
+      return { kind: 'done', status: after };
     }, { branch: false, allowInProgress: true });
   }
 
@@ -197,9 +198,10 @@ export class GitRunner {
   private async failed(target: GitTarget, run: Run, known?: GitStatus): Promise<GitOperationResult> {
     const status = known ?? await this.status(target);
     if (run.timedOut) return rejected('timeout', status);
+    const failure = classifyGitFailure(run.output);
+    if (failure === 'dirty') return rejected('dirty', status);
     if (status.state === 'ready' && status.inProgress !== 'none')
       return { kind: 'conflict', operation: status.inProgress, files: status.conflicted, status };
-    const failure = classifyGitFailure(run.output);
     return rejected(FAILURE_REJECTIONS[failure] ?? 'git-failed', status);
   }
 

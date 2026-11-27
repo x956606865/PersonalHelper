@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {composeContainerImpact} from '../src/main/terminal-compose-impact';
 import { DockerHost } from '../src/main/docker-host';
 import type { DockerExec } from '../src/main/docker-host';
 
@@ -38,4 +39,15 @@ test('lists containers from docker ps, runs an action with fixed arguments, and 
   assert.deepEqual(await host.request('docker.list', {}), { ok: true, value: { state: 'not_installed' } });
   clock += 10_000; outcome = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\nmore' };
   assert.deepEqual(await host.request('docker.list', {}), { ok: true, value: { state: 'unavailable', message: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' } });
+});
+
+test('Compose preview ignores progress without text and preserves final container changes and warnings',()=>{
+  const output=[
+    {level:'info',msg:'preparing'}, {id:'Image api',status:'Working'},
+    {id:'Container orders-api-1',status:'Working'}, {level:'warning',msg:'obsolete version'},
+    {id:'Container orders-api-1',text:'Restarted'}, {id:'Container orders-api-1',text:'Started'},
+  ].map(event=>JSON.stringify(event)).join('\n');
+  assert.deepEqual(composeContainerImpact(output),{containers:[{name:'orders-api-1',action:'重启'}],warnings:['obsolete version']});
+  assert.throws(()=>composeContainerImpact('{"id":"Container orders-api-1","status":"Done"}'),/缺少容器预演结果/);
+  assert.throws(()=>composeContainerImpact('{"level":"error","msg":"invalid project"}'),/invalid project/);
 });

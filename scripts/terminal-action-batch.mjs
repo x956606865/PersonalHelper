@@ -10,7 +10,8 @@ export async function exerciseBatch({page,hosts,config,cwd,shots}){
   const title=await createLogAction(page);
   const service='订单 worker', minutes='7', command="./service-logs '订单 worker' 7";
   const bDir='/srv/qa logs';
-  const hostLabel=h=>'root@'+h.label+':'+h.port;
+  const endpoint=h=>'root@'+h.label+':'+h.port;
+  const hostLabel=h=>h.label+' · '+endpoint(h);
   function append(h,dir,tag){
     h.exec('sh','-c','echo "$(date +%s) $2" >> "$1"','log',dir+'/'+service+'.log',h.label+':'+tag);
   }
@@ -45,7 +46,7 @@ export async function exerciseBatch({page,hosts,config,cwd,shots}){
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(el=>el.textContent==='运行所选主机（2）' && !el.disabled));
   await dialog.screenshot({path:shots+'/preview.png'});
   await launch.click();
-  const row=h=>dialog.locator('.background-list button').filter({hasText:hostLabel(h)});
+  const row=h=>dialog.locator('.background-list button').filter({hasText:endpoint(h)});
   const output=dialog.locator('.background-detail pre');
   await row(b).filter({hasText:'失败'}).click();
   await output.filter({hasText:'service-logs'}).waitFor();
@@ -82,5 +83,35 @@ export async function exerciseBatch({page,hosts,config,cwd,shots}){
     await row(host).click();await button(dialog,'停止任务').click();
     await row(host).filter({hasText:'已停止'}).waitFor();
   }
+  await button(dialog,'关闭').click();
+  const delayed='ops-a（等待目录）';
+  await page.evaluate(({delayed,endpoint,port,config})=>{
+    const records=JSON.parse(localStorage.getItem('reipanel.ssh.hosts'));
+    records.push({id:crypto.randomUUID(),name:delayed,target:endpoint,port,config});
+    localStorage.setItem('reipanel.ssh.hosts',JSON.stringify(records));
+  },{delayed,endpoint:'root@'+a.label,port:Number(a.port),config});
+  a.put('/root/.zshrc','while [ ! -f /tmp/report-cwd ]; do sleep 1; done\n');
+  await openTerminalTool(page,'SSH 主机');await button(page,'连接 '+delayed).click();
+  await page.waitForFunction(()=>document.querySelector('.terminal-pane[data-focused=true] .xterm'));
+  await openTerminalTool(page,title);
+  await dialog.getByPlaceholder('远端绝对路径').waitFor();
+  await button(dialog,'选择多台主机').click();
+  const origin=dialog.getByRole('checkbox',{name:delayed+' · '+endpoint(a),exact:true});
+  assert.ok(await origin.isChecked());
+  assert.equal(await dialog.getByRole('checkbox',{name:hostLabel(a),exact:true}).count(),1);
+  await origin.uncheck();
+  await dialog.getByRole('checkbox',{name:hostLabel(b),exact:true}).check();
+  assert.ok(await button(dialog,'运行所选主机（1）').isEnabled());
+  await dialog.getByLabel(hostLabel(b)+' 工作目录').fill(bDir);
+  await dialog.getByLabel('服务名',{exact:true}).fill(service);
+  await dialog.screenshot({path:shots+'/selected-ready.png'});
+  await button(dialog,'运行所选主机（1）').click();
+  await row(b).filter({hasText:'运行中'}).click();
+  append(b,bDir,'only-b-ready');
+  await output.filter({hasText:'ops-b:only-b-ready'}).waitFor();
+  assert.equal(a.exec('cat',cwd+'/runs'),pid);
+  assert.equal(b.exec('cat',bDir+'/runs').split('\n').length,2);
+  a.exec('touch','/tmp/report-cwd');
+  await button(dialog,'停止任务').click();await row(b).filter({hasText:'已停止'}).waitFor();
   console.log('PASS: two SSH targets, shared parameters, per-host preview, isolated failure and retry, unchanged healthy PID.');
 }

@@ -133,6 +133,7 @@ function RepoView({ repo, entry, onStatus, onReloadStatus, onReloadList }: { rep
   const [choice, setChoice] = useState<Choice>();
   const [dialog, setDialog] = useState<'rename' | 'unregister' | 'abort'>();
   const [outputTick, setOutputTick] = useState(0);
+  const [blockedByChanges,setBlockedByChanges]=useState(false);
   const status = entry && 'status' in entry ? entry.status : undefined;
   const ready = status?.state === 'ready' ? status : undefined;
   const busy = !!pending.write;
@@ -144,10 +145,11 @@ function RepoView({ repo, entry, onStatus, onReloadStatus, onReloadList }: { rep
     setOutputTick((n) => n + 1);
     if (!result) return undefined;
     onStatus(result.status);
+    setBlockedByChanges(result.kind==='rejected' && result.reason==='dirty');
     switch (result.kind) {
       case 'done': toast('success', typeof done === 'string' ? done : done(result)); break;
       case 'needs-choice': setChoice(result); break;
-      case 'conflict': toast('info', result.files.length ? `${opText(result.operation, '遇到冲突，处理方式见上方')}` : `${opText(result.operation, '停下了：当前提交变为空')}`); break;
+      case 'conflict': toast('info', result.files.length ? `${opText(result.operation, '遇到冲突，处理方式见上方')}` : `${opText(result.operation, '已暂停，请查看 Git 输出')}`); break;
       case 'rejected': toast('error', result.message); break;
     }
     return result;
@@ -179,7 +181,7 @@ function RepoView({ repo, entry, onStatus, onReloadStatus, onReloadList }: { rep
         onSwitch={(branch) => void write(() => api.git.switchBranch({ repositoryId, branch }), (r) => `已切换到 ${r.status.state === 'ready' ? r.status.branch ?? branch : branch}`)} />}
     </div>
 
-    {ready && ready.inProgress !== 'none' && <ConflictCard status={ready} busy={busy}
+    {ready && ready.inProgress !== 'none' && <ConflictCard status={ready} busy={busy} blockedByChanges={blockedByChanges}
       onContinue={() => void write(() => api.git.continueOperation(ref), '已完成')}
       onSkip={() => void write(() => api.git.skipOperation(ref), '已跳过这个提交')}
       onAbort={() => setDialog('abort')} />}
@@ -270,16 +272,16 @@ function StatusView({ status: s, busy, onFetch, onPull, onPush, onSwitch }: { st
   </>;
 }
 
-function ConflictCard({ status: s, busy, onContinue, onSkip, onAbort }: { status: Ready; busy: boolean; onContinue: () => void; onSkip: () => void; onAbort: () => void }) {
+function ConflictCard({ status: s, busy, blockedByChanges, onContinue, onSkip, onAbort }: { status: Ready; busy: boolean; blockedByChanges:boolean; onContinue: () => void; onSkip: () => void; onAbort: () => void }) {
   if (s.inProgress === 'none') return null;
   return <div className="card git-conflict" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
     <div className="card-head"><h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="alert" size={16} />{opText(s.inProgress, '进行中')}</h3></div>
     {s.conflicted.length > 0 ? <>
       <p className="caption muted">以下文件有冲突。请在编辑器里解决并暂存（git add，多数编辑器的“标记为已解决”就是暂存），然后点继续。</p>
       <ul className="git-files" data-selectable>{s.conflicted.map((f) => <li key={f} className="mono">{f}</li>)}</ul>
-    </> : <p className="caption muted">{s.inProgress === 'merge' ? '冲突都已解决，可以继续完成合并。' : '没有冲突文件：当前提交的改动可能已经存在，提交变为空，通常选择跳过；如果已经解决并暂存，点继续。'}</p>}
+    </> : <p className="caption muted">{blockedByChanges ? '上次操作因本地改动被阻止。请核对 Git 输出中列出的文件，处理改动后再继续。' : s.inProgress === 'merge' ? '冲突都已解决，可以继续完成合并。' : '当前没有未解决的冲突文件。请核对 Git 输出和工作区，准备好后点继续。跳过将略过当前提交。'}</p>}
     <div className="field-row">
-      <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={onContinue}>{busy && <Spinner />}已在外部解决，继续</button>
+      <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={onContinue}>{busy && <Spinner />}{s.conflicted.length?'已在外部解决，继续':'继续'}</button>
       {s.inProgress !== 'merge' && <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={onSkip}>跳过这一个提交</button>}
       <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onAbort}>中止</button>
     </div>

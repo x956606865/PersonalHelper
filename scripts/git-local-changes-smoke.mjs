@@ -5,7 +5,7 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const root=await mkdtemp('/private/tmp/rei-project-git-');
-const shots=path.resolve('docs/plans/assets/project-git-local-changes');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/project-git-local-changes');
 const repo=root+'/orders',other=root+'/other',remote=root+'/origin.git';
 const env={...process.env,HOME:root,ZDOTDIR:root,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:root+'/.gitconfig'};
 const git=(cwd,...args)=>execFileSync('git',['-C',cwd,...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -22,6 +22,7 @@ try{
   git(root,'clone',remote,other);await commit(other,'deploy.txt','v2','更新部署配置');git(other,'push');
   git(other,'switch','-c','release');await commit(other,'report.txt','report','添加订单报表');git(other,'push','origin','release');
   git(other,'switch','-c','overlap');await commit(other,'order.txt','incoming','修改同一订单');git(other,'push','origin','overlap');
+  git(other,'switch','-c','multi','release');await commit(other,'first.txt','one','先添加清单');await commit(other,'order.txt','blocked','再改订单');git(other,'push','origin','multi');
   git(repo,'fetch');await writeFile(repo+'/order.txt','local draft');await writeFile(repo+'/notes.txt','untracked');
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+root+'/profile','--use-mock-keychain'],env});
@@ -51,5 +52,17 @@ try{
   assert.equal(await readFile(repo+'/order.txt','utf8'),'local draft');assert.equal(await readFile(repo+'/notes.txt','utf8'),'untracked');
   await page.locator('.toast').first().waitFor({state:'hidden'});
   await output.locator('..').screenshot({path:shots+'/protected-file.png'});
+  await page.getByRole('combobox',{name:'来源分支'}).selectOption('origin/multi');
+  await page.getByRole('checkbox',{name:/先添加清单/}).check();await page.getByRole('checkbox',{name:/再改订单/}).check();
+  await button('应用 2 个提交').click();
+  await page.getByText('Git 因本地改动拒绝了这次操作，请查看命令输出。',{exact:true}).waitFor();
+  const card=page.locator('.card').filter({has:button('跳过这一个提交')}).last();
+  await page.getByText(/上次操作因本地改动被阻止/).waitFor();
+  assert.equal(git(repo,'log','-1','--format=%s'),'先添加清单');
+  assert.equal(await readFile(repo+'/order.txt','utf8'),'local draft');
+  await card.screenshot({path:shots+'/cherry-pick-paused.png'});
+  await page.reload();await button('项目').click();await page.getByRole('button',{name:/订单服务/}).first().click();await page.getByRole('tab',{name:'Git',exact:true}).click();
+  await page.getByText(/当前没有未解决的冲突文件/).waitFor();
+  assert.equal(await page.getByText(/通常选择跳过/).count(),0);
   console.log('PASS: packaged Git panel switch, pull, cherry-pick, push, overlapping file and untracked draft.');
 }finally{await app?.close();await rm(root,{recursive:true,force:true});}

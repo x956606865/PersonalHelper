@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import type {TransferSelection} from '../contracts/terminal';
+import {localNameConflict,remoteNameConflict,type TransferSelection} from '../contracts/terminal';
 import type {BackgroundSnapshot,BackgroundTask} from '../contracts/terminal-background';
 import type {SshConnection} from './terminal-ssh';
 import {setCopyName,type TransferControl} from './terminal-file-transfer';
@@ -76,7 +76,14 @@ export class TransferJobs {
     const remote=await this.connection(job);
     if(job.controller || this.jobs.get(id)!==job)throw new Error('此任务当前无法重试。');
     job.remote=remote;
-    if(item===undefined){this.run(job,[...job.pending.values()]);return;}
+    if(item===undefined){
+      const pending=[...job.pending.values()];
+      const eligible=job.task.transfer?.disconnected
+        ? pending.filter(file=>file.conflict!==localNameConflict && file.conflict!==remoteNameConflict)
+        : pending;
+      if(!eligible.length)throw new Error('请先处理同名冲突，再重试对应文件。');
+      this.run(job,eligible);return;
+    }
     const pending=job.pending.get(item);
     if(!pending)throw new Error('此文件已完成。');
     this.run(job,[pending]);
