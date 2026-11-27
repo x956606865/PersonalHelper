@@ -1,4 +1,4 @@
-import {registerRss} from './rss';
+import {registerRss, type RssHost} from './rss';
 import {registerHttpIpc} from './http-ipc';
 import {defaultHttpProjectId} from '../contracts/http-project';
 import {DatabaseHost} from './database';
@@ -105,7 +105,7 @@ const trustedURL = pathToFileURL(htmlPath).href;
 const shelfPath = path.join(__dirname, '../renderer/shelf.html');
 const shelfURL = pathToFileURL(shelfPath).href;
 let core: TaskCore | undefined;
-let closeRss:(()=>void)|undefined;
+let rssHost: RssHost | undefined;
 let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
 let servicesHost: ServicesHost | undefined;
@@ -482,7 +482,7 @@ const quit = new QuitCoordinator({
     gitHost?.close();
     if (gitHost && !await gitHost.runner.drain(QUIT_STOP_DEADLINE_MS)) console.error('Git operations were still running at quit.');
     if (core && !await core.close()) exitCode = 1;
-    closeRss?.();
+    rssHost?.close();
     return exitCode;
   },
   exit: code => {
@@ -515,7 +515,7 @@ function releaseWindow(window: BrowserWindow): void {
   }
   database.release(id);
   void terminals?.stopAll(id);
-  notesHost?.releaseWindow(id); envHost?.releaseWindow(id); servicesHost?.releaseWindow(id); projectDirectoryHost?.releaseWindow(id); gitHost?.releaseWindow(id);
+  notesHost?.releaseWindow(id); rssHost?.releaseWindow(id); envHost?.releaseWindow(id); servicesHost?.releaseWindow(id); projectDirectoryHost?.releaseWindow(id); gitHost?.releaseWindow(id);
   windows.delete(window);
 }
 
@@ -643,9 +643,11 @@ if (!app.requestSingleInstanceLock()) {
     }
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
-    closeRss=registerRss(userData,(event,args,count)=>{
-      if(!mainWindows().includes(verifySender(event,args,count)))throw new Error('RSS 仅可在主窗口使用。');
-    },()=>{for(const window of mainWindows())if(trusted(window))window.webContents.send('rss:changed');});
+    rssHost=registerRss(userData,(event,args,count)=>{
+      const window=verifySender(event,args,count);
+      if(!mainWindows().includes(window))throw new Error('RSS 仅可在主窗口使用。');
+      return window;
+    },()=>{for(const window of mainWindows())if(trusted(window))window.webContents.send('rss:changed');},(id)=>!closing && Boolean(findWindow(id)));
     registerHttpIpc(userData,(event,args,count)=>{
       const window=verifySender(event,args,count);
       if(!mainWindows().includes(window))throw new Error('接口请求仅可在主窗口使用。');
@@ -973,7 +975,12 @@ if (!app.requestSingleInstanceLock()) {
       },
       reveal: (filename) => shell.showItemInFolder(filename), openLink: (url) => shell.openExternal(url),
     }, userData);
-    protocol.handle(ATTACHMENT_SCHEME, (request) => notesHost!.imageResponse(request));
+    protocol.handle(ATTACHMENT_SCHEME, (request) => {
+      if (URL.parse(request.url)?.hostname === 'rss-image') {
+        return rssHost ? rssHost.imageResponse(request) : Promise.resolve(new Response(null, { status: 404 }));
+      }
+      return notesHost!.imageResponse(request);
+    });
     for (const operation of taskNotesOperationSchema.options) {
       ipcMain.handle(taskNotesChannels[operation], (event, ...args: unknown[]) => {
         const window = verifySender(event, args, 1);

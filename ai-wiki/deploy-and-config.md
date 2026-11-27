@@ -24,9 +24,9 @@
 | `npm run typecheck` | 类型检查 | 可直接运行 |
 | `npm run test:contracts` | 契约、Mock、client 测试 | 可直接运行 |
 | `npm run test:core` | 核心测试 | 可直接运行 |
-| `npm run build` | 全量构建 | 按全局规则需用户授权 |
-| `npm run test:smoke` / `test:desktop` | 构建 + 桌面 smoke | 需用户授权 |
-| `npm run package` | 打包 | 发布相关，由用户执行 |
+| `npm run build` | 全量构建 | 本项目已常驻授权，可直接运行 |
+| `npm run package` | 本地桌面打包（供 E2E 验收） | 本项目已常驻授权，可直接运行（正式对外发布仍由用户把关） |
+| `npm run test:smoke` / `test:desktop` / `scripts/*-smoke.mjs` | 构建 + 桌面端 E2E 测试 | 本项目已常驻授权；每次开发需运行针对性 E2E 并输出和检视截图以核验 UI |
 
 ## 环境变量
 

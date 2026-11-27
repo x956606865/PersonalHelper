@@ -1,89 +1,676 @@
-import {randomUUID} from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {ipcMain,shell,type IpcMainInvokeEvent} from 'electron';
-import {z} from 'zod';
-import {downloadFeed,webUrl} from './rss-feed';
-import type {RssItem,RssArticle,RssFeed} from '../contracts/rss';
+import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { z } from 'zod';
+import type { RssArticle, RssFeed, RssFeedMetaInput, RssItem, RssListOptions, RssOpmlImportSummary, RssScope, RssSettings } from '../contracts/rss';
+import { downloadFeed, webUrl } from './rss-feed';
+import { decodeArticleBody, extractArticleSearchText } from './rss-html';
+import { fetchSafe, normalizeFeedUrl, type FetchSafeResult } from './rss-net';
+import { buildOpml, parseOpml } from './rss-opml';
+import { createRssSettingsStore, rssAutoRefreshSchema, rssRetentionSchema, runWithConcurrency } from './rss-settings';
+import { ATTACHMENT_SCHEME } from './task-notes-host';
 
-export function registerRss(directory:string,verify:(event:IpcMainInvokeEvent,args:unknown[],count:number)=>void,notify:()=>void){
-  let store:Database.Database|undefined;
-  function db(){
-    if(store)return store;
-    const connection=new Database(path.join(directory,'rss.sqlite'));
+interface RawFeedRow {
+  id: string;
+  url: string;
+  title: string;
+  refreshed: number;
+  error: string | null;
+  unread: number;
+}
+
+interface RawArticleRow {
+  id: string;
+  feedId: string;
+  title: string;
+  published: number | null;
+  received: number;
+  read: number;
+}
+
+const RASTER_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
+
+function detectRasterMime(contentType: string, bytes: Buffer): string | null {
+  const normalized = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (normalized === 'image/svg+xml') return null;
+  if (RASTER_IMAGE_TYPES.has(normalized)) return normalized === 'image/jpg' ? 'image/jpeg' : normalized;
+  if (!normalized || normalized === 'application/octet-stream' || normalized === 'binary/octet-stream') {
+    if (bytes.byteLength >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+    if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+    if (bytes.byteLength >= 6 && (bytes.subarray(0, 6).toString('ascii') === 'GIF87a' || bytes.subarray(0, 6).toString('ascii') === 'GIF89a')) return 'image/gif';
+    if (bytes.byteLength >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  }
+  return null;
+}
+
+const feedIdSchema = z.uuid();
+const feedMetaInputSchema = z.object({
+  customTitle: z.string().max(200).nullable().optional(),
+  folder: z.string().max(80).nullable().optional(),
+}).nullable();
+const scopeSchema = z.object({
+  feedId: feedIdSchema.nullable().optional(),
+  folder: z.string().trim().max(80).nullable().optional(),
+}).nullable();
+const listOptionsSchema = z.object({
+  folder: z.string().trim().max(80).nullable().optional(),
+  starred: z.boolean().optional(),
+  query: z.string().max(200).optional(),
+}).nullable();
+const settingsPatchSchema = z.object({
+  autoRefreshMinutes: rssAutoRefreshSchema.optional(),
+  retentionDays: rssRetentionSchema.optional(),
+  showImages: z.boolean().optional(),
+});
+
+function errText(error: unknown): string {
+  return error instanceof Error ? error.message : '刷新失败';
+}
+
+export interface RssServicePorts {
+  notify: () => void;
+  download?: typeof downloadFeed;
+  fetchImage?: (url: string) => Promise<FetchSafeResult>;
+  openExternal?: (url: string) => Promise<void>;
+  isWindowAlive?: (windowId: number) => boolean;
+  autoStartTimers?: boolean;
+}
+
+export function createRssService(directory: string, ports: RssServicePorts) {
+  let store: Database.Database | undefined;
+  let disposed = false;
+  const fetchFeed = ports.download ?? downloadFeed;
+  const fetchImage = ports.fetchImage ?? ((url) =>
+    fetchSafe(url, {
+      maxBytes: 10 * 1024 * 1024,
+      timeoutMs: 15_000,
+      headers: { Accept: 'image/avif,image/webp,image/apng,image/png,image/jpeg,image/gif,*/*;q=0.5' },
+    }));
+  const openUrl = ports.openExternal ?? ((url) => shell.openExternal(url));
+  const isWindowAlive = ports.isWindowAlive ?? (() => true);
+  const settingsStore = createRssSettingsStore(directory);
+  const refreshing = new Map<string, Promise<void>>();
+  const lastAttempt = new Map<string, number>();
+  const imageTokens = new Map<number, string>();
+  const columns = 'id,feedId,title,published,received,read';
+
+  function db(): Database.Database {
+    if (store) return store;
+    const connection = new Database(path.join(directory, 'rss.sqlite'));
     connection.pragma('foreign_keys = ON');
     connection.exec(`CREATE TABLE IF NOT EXISTS feeds(id TEXT PRIMARY KEY,url TEXT UNIQUE NOT NULL,title TEXT NOT NULL,refreshed INTEGER NOT NULL,error TEXT);
       CREATE TABLE IF NOT EXISTS articles(id TEXT PRIMARY KEY,feedId TEXT NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
         sourceKey TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,link TEXT,published INTEGER,received INTEGER NOT NULL,read INTEGER NOT NULL DEFAULT 0,
         UNIQUE(feedId,sourceKey));
       CREATE INDEX IF NOT EXISTS rss_article_date ON articles(coalesce(published,received) DESC);`);
-    store=connection;
+    connection.function('rss_match', (title: unknown, body: unknown, needle: unknown) => {
+      const q = String(needle ?? '');
+      if (!q) return 1;
+      const plainBody = extractArticleSearchText(String(body ?? ''));
+      return String(title ?? '').toLowerCase().includes(q) || plainBody.toLowerCase().includes(q) ? 1 : 0;
+    });
+    store = connection;
     return connection;
   }
-  function save(id:string,url:string,feed:Awaited<ReturnType<typeof downloadFeed>>,isNew:boolean){
-    const conn=db(),now=Date.now();
-    return conn.transaction(()=>{
-      if(isNew){
-        const existing=conn.prepare('SELECT id FROM feeds WHERE url=?').get(url) as {id:string}|undefined;
-        if(existing)return existing.id;
-        conn.prepare('INSERT INTO feeds(id,url,title,refreshed) VALUES(?,?,?,?)').run(id,url,feed.title,now);
-      }else if(!conn.prepare('UPDATE feeds SET title=?,refreshed=?,error=NULL WHERE id=?').run(feed.title,now,id).changes)return id;
-      const upsert=conn.prepare(`INSERT INTO articles(id,feedId,sourceKey,title,body,link,published,received) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(feedId,sourceKey) DO UPDATE SET title=excluded.title,body=excluded.body,link=excluded.link,published=excluded.published`);
-      for(const entry of feed.items)upsert.run(randomUUID(),id,entry.key,entry.title,entry.body,entry.link,entry.published,now);
-      return id;
+
+  function tokenForWindow(windowId: number): string {
+    let token = imageTokens.get(windowId);
+    if (!token) {
+      token = randomUUID();
+      imageTokens.set(windowId, token);
+    }
+    return token;
+  }
+
+  function listEnrichedFeeds(): RssFeed[] {
+    const rows = db().prepare(`SELECT f.*,COUNT(a.id) AS unread FROM feeds f LEFT JOIN articles a ON a.feedId=f.id AND a.read=0
+      GROUP BY f.id`).all() as RawFeedRow[];
+    return rows.map((row) => {
+      const meta = settingsStore.getFeedMetaSync(row.id);
+      return {
+        id: row.id,
+        title: meta.customTitle ?? row.title,
+        sourceTitle: row.title,
+        customTitle: meta.customTitle,
+        folder: meta.folder,
+        url: row.url,
+        refreshed: row.refreshed,
+        error: row.error,
+        unread: row.unread,
+      };
+    }).sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  }
+
+  function feedIdsForScope(feeds: ReadonlyArray<RssFeed>, scope: RssScope | null | undefined): string[] | null {
+    if (scope?.feedId) return [scope.feedId];
+    const folder = scope?.folder?.trim();
+    if (folder) return feeds.filter((f) => f.folder === folder).map((f) => f.id);
+    return null;
+  }
+
+  function pruneExpiredArticles(): void {
+    const { retentionDays } = settingsStore.getSettingsSync();
+    if (retentionDays <= 0) return;
+    const cutoff = Date.now() - retentionDays * 86_400_000;
+    const conn = db();
+    const candidates = conn.prepare('SELECT id FROM articles WHERE read=1 AND coalesce(published,received)<?').all(cutoff) as Array<{ id: string }>;
+    const toDelete = candidates.filter((row) => !settingsStore.isStarredSync(row.id));
+    if (!toDelete.length) return;
+    const del = conn.prepare('DELETE FROM articles WHERE id=?');
+    conn.transaction(() => {
+      for (const row of toDelete) del.run(row.id);
     })();
   }
-  function handle(name:string,count:number,run:(...args:unknown[])=>unknown){
-    ipcMain.handle('rss:'+name,(event,...args)=>{verify(event,args,count);return run(...args);});
+
+  function save(id: string, url: string, feed: Awaited<ReturnType<typeof downloadFeed>>, isNew: boolean): string {
+    const conn = db();
+    const now = Date.now();
+    return conn.transaction(() => {
+      let targetId = id;
+      if (isNew) {
+        const existing = conn.prepare('SELECT id FROM feeds WHERE url=?').get(url) as { id: string } | undefined;
+        if (existing) targetId = existing.id;
+        else conn.prepare('INSERT INTO feeds(id,url,title,refreshed) VALUES(?,?,?,?)').run(id, url, feed.title, now);
+      } else if (!conn.prepare('UPDATE feeds SET title=?,refreshed=?,error=NULL WHERE id=?').run(feed.title, now, id).changes) {
+        return id;
+      }
+      const upsert = conn.prepare(`INSERT INTO articles(id,feedId,sourceKey,title,body,link,published,received) VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(feedId,sourceKey) DO UPDATE SET title=excluded.title,body=excluded.body,link=excluded.link,published=excluded.published`);
+      for (const entry of feed.items) {
+        upsert.run(randomUUID(), targetId, entry.key, entry.title, entry.body, entry.link, entry.published, now);
+      }
+      return targetId;
+    })();
   }
-  const feedId=z.uuid();
-  const columns='id,feedId,title,published,received,read';
-  handle('list',3,(feed,unread,count)=>{
-    const id=feedId.nullable().parse(feed),onlyUnread=z.boolean().parse(unread),limit=z.number().int().positive().parse(count);
-    const feeds=db().prepare(`SELECT f.*,COUNT(a.id) AS unread FROM feeds f LEFT JOIN articles a ON a.feedId=f.id AND a.read=0
-      GROUP BY f.id ORDER BY f.title COLLATE NOCASE,f.id`).all() as RssFeed[];
-    const rows=db().prepare(`SELECT ${columns} FROM articles WHERE (? IS NULL OR feedId=?) AND (?=0 OR read=0)
-      ORDER BY coalesce(published,received) DESC,rowid ASC LIMIT ?`).all(id,id,Number(onlyUnread),limit+1) as RssItem[];
-    return {feeds,items:rows.slice(0,limit).map(row=>({...row,read:Boolean(row.read)})),more:rows.length>limit};
+
+  function refreshOne(id: string): Promise<void> {
+    const pending = refreshing.get(id);
+    if (pending) return pending;
+    const feed = db().prepare('SELECT url FROM feeds WHERE id=?').get(id) as { url: string } | undefined;
+    if (!feed) throw new Error('订阅源已移除。');
+    lastAttempt.set(id, Date.now());
+    const job = fetchFeed(feed.url).then(
+      (data) => {
+        if (disposed) return;
+        save(id, feed.url, data, false);
+        pruneExpiredArticles();
+      },
+      (error) => {
+        if (!disposed) {
+          db().prepare('UPDATE feeds SET error=? WHERE id=?').run(errText(error), id);
+        }
+        throw error;
+      },
+    ).finally(() => {
+      refreshing.delete(id);
+      if (!disposed) ports.notify();
+    });
+    refreshing.set(id, job);
+    return job;
+  }
+
+  let autoRefreshBusy = false;
+  async function checkAutoRefresh(): Promise<void> {
+    if (disposed || autoRefreshBusy) return;
+    await settingsStore.ensureLoaded();
+    if (disposed) return;
+    const { autoRefreshMinutes } = settingsStore.getSettingsSync();
+    if (autoRefreshMinutes <= 0) return;
+    const intervalMs = autoRefreshMinutes * 60_000;
+    const now = Date.now();
+    const feeds = listEnrichedFeeds();
+    const due = feeds.filter((feed) => now - Math.max(feed.refreshed, lastAttempt.get(feed.id) ?? 0) >= intervalMs);
+    if (!due.length) return;
+    autoRefreshBusy = true;
+    try {
+      await runWithConcurrency(due, 4, (feed) => refreshOne(feed.id).catch(() => undefined));
+    } finally {
+      autoRefreshBusy = false;
+    }
+  }
+
+  let startupTimer: ReturnType<typeof setTimeout> | undefined;
+  let periodicTimer: ReturnType<typeof setInterval> | undefined;
+  if (ports.autoStartTimers !== false) {
+    startupTimer = setTimeout(() => { void checkAutoRefresh(); }, 1_500);
+    startupTimer.unref?.();
+    periodicTimer = setInterval(() => { void checkAutoRefresh(); }, 60_000);
+    periodicTimer.unref?.();
+  }
+
+  return {
+    async list(rawFeed: unknown, rawUnread: unknown, rawCount: unknown, rawOptions: unknown) {
+      await settingsStore.ensureLoaded();
+      const id = feedIdSchema.nullable().parse(rawFeed);
+      const onlyUnread = z.boolean().parse(rawUnread);
+      const limit = z.number().int().positive().max(2_000).parse(rawCount);
+      const options: RssListOptions | null = listOptionsSchema.parse(rawOptions);
+      const feeds = listEnrichedFeeds();
+      const starredIds = settingsStore.starredIdsSync();
+      let starredCount = 0;
+      if (starredIds.length > 0) {
+        const placeholders = starredIds.map(() => '?').join(',');
+        const row = db().prepare(`SELECT COUNT(*) AS n FROM articles WHERE id IN (${placeholders})`).get(...starredIds) as { n: number };
+        starredCount = row.n;
+      }
+
+      const clauses: string[] = [];
+      const params: unknown[] = [];
+      const targetFeedIds = feedIdsForScope(feeds, { feedId: id, folder: id ? null : options?.folder });
+      if (targetFeedIds !== null) {
+        if (!targetFeedIds.length) {
+          return { feeds, items: [], more: false, starredCount, settings: settingsStore.getSettingsSync() };
+        }
+        clauses.push(`feedId IN (${targetFeedIds.map(() => '?').join(',')})`);
+        params.push(...targetFeedIds);
+      }
+      if (onlyUnread) clauses.push('read=0');
+      if (options?.starred) {
+        if (!starredIds.length) {
+          return { feeds, items: [], more: false, starredCount, settings: settingsStore.getSettingsSync() };
+        }
+        clauses.push(`id IN (${starredIds.map(() => '?').join(',')})`);
+        params.push(...starredIds);
+      }
+      const query = options?.query?.trim().toLowerCase() ?? '';
+      if (query) {
+        clauses.push('rss_match(title,body,?)=1');
+        params.push(query);
+      }
+
+      const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
+      const rows = db().prepare(`SELECT ${columns} FROM articles ${where}
+        ORDER BY coalesce(published,received) DESC,rowid ASC LIMIT ?`).all(...params, limit + 1) as RawArticleRow[];
+      const items: RssItem[] = rows.slice(0, limit).map((row) => ({
+        ...row,
+        read: Boolean(row.read),
+        starred: settingsStore.isStarredSync(row.id),
+      }));
+      return {
+        feeds,
+        items,
+        more: rows.length > limit,
+        starredCount,
+        settings: settingsStore.getSettingsSync(),
+      };
+    },
+
+    async add(rawUrl: unknown, rawMeta: unknown): Promise<string> {
+      await settingsStore.ensureLoaded();
+      const url = normalizeFeedUrl(z.string().trim().max(4096).parse(rawUrl));
+      if (!url) throw new Error('请输入 HTTP 或 HTTPS 订阅地址。');
+      const meta: RssFeedMetaInput | null = feedMetaInputSchema.parse(rawMeta);
+      const existing = db().prepare('SELECT id FROM feeds WHERE url=?').get(url) as { id: string } | undefined;
+      if (existing) {
+        if (meta) {
+          await settingsStore.setFeedMeta(existing.id, meta, true);
+          ports.notify();
+        }
+        return existing.id;
+      }
+      const feed = await fetchFeed(url);
+      const id = save(randomUUID(), url, feed, true);
+      if (meta) await settingsStore.setFeedMeta(id, meta);
+      lastAttempt.set(id, Date.now());
+      pruneExpiredArticles();
+      ports.notify();
+      return id;
+    },
+
+    async updateFeed(rawId: unknown, rawMeta: unknown): Promise<void> {
+      await settingsStore.ensureLoaded();
+      const id = feedIdSchema.parse(rawId);
+      const meta = feedMetaInputSchema.parse(rawMeta);
+      const exists = db().prepare('SELECT id FROM feeds WHERE id=?').get(id) as { id: string } | undefined;
+      if (!exists) throw new Error('订阅源已移除。');
+      await settingsStore.setFeedMeta(id, meta ?? {});
+      ports.notify();
+    },
+
+    async refresh(rawId: unknown): Promise<void> {
+      await settingsStore.ensureLoaded();
+      return refreshOne(feedIdSchema.parse(rawId));
+    },
+
+    async refreshScope(rawScope: unknown) {
+      await settingsStore.ensureLoaded();
+      const scope = scopeSchema.parse(rawScope);
+      const feeds = listEnrichedFeeds();
+      const targetIds = feedIdsForScope(feeds, scope);
+      const targets = targetIds === null ? feeds : feeds.filter((f) => targetIds.includes(f.id));
+      const failures: Array<{ title: string; error: string }> = [];
+      await runWithConcurrency(targets, 4, async (feed) => {
+        try {
+          await refreshOne(feed.id);
+        } catch (error) {
+          failures.push({ title: feed.title, error: errText(error) });
+        }
+      });
+      return { refreshed: targets.length - failures.length, failures };
+    },
+
+    async remove(rawId: unknown): Promise<void> {
+      await settingsStore.ensureLoaded();
+      const id = feedIdSchema.parse(rawId);
+      const articleRows = db().prepare('SELECT id FROM articles WHERE feedId=?').all(id) as Array<{ id: string }>;
+      db().prepare('DELETE FROM feeds WHERE id=?').run(id);
+      lastAttempt.delete(id);
+      await settingsStore.removeFeed(id, articleRows.map((row) => row.id));
+      ports.notify();
+    },
+
+    async article(rawId: unknown, windowId = 0): Promise<RssArticle> {
+      await settingsStore.ensureLoaded();
+      const id = feedIdSchema.parse(rawId);
+      const row = db().prepare('SELECT ' + columns + ',body,link FROM articles WHERE id=?').get(id) as (RawArticleRow & { body: string; link: string | null }) | undefined;
+      if (!row) throw new Error('文章已移除。');
+      const doc = decodeArticleBody(row.body);
+      const token = tokenForWindow(windowId);
+      const imageProxyUrls: Record<string, string> = {};
+      doc.images.forEach((src, index) => {
+        imageProxyUrls[src] = `${ATTACHMENT_SCHEME}://rss-image/${row.id}/${index}?token=${token}`;
+      });
+      return {
+        ...row,
+        body: doc.text,
+        read: Boolean(row.read),
+        starred: settingsStore.isStarredSync(row.id),
+        doc,
+        imageProxyUrls,
+      };
+    },
+
+    markRead(rawId: unknown, rawRead: unknown): void {
+      db().prepare('UPDATE articles SET read=? WHERE id=?').run(Number(z.boolean().parse(rawRead)), feedIdSchema.parse(rawId));
+      ports.notify();
+    },
+
+    async markAllRead(rawScope: unknown): Promise<number> {
+      await settingsStore.ensureLoaded();
+      const scope = scopeSchema.parse(rawScope);
+      const feeds = listEnrichedFeeds();
+      const targetIds = feedIdsForScope(feeds, scope);
+      let changes = 0;
+      if (targetIds === null) {
+        changes = db().prepare('UPDATE articles SET read=1 WHERE read=0').run().changes;
+      } else if (targetIds.length > 0) {
+        const placeholders = targetIds.map(() => '?').join(',');
+        changes = db().prepare(`UPDATE articles SET read=1 WHERE read=0 AND feedId IN (${placeholders})`).run(...targetIds).changes;
+      }
+      if (changes > 0) ports.notify();
+      return changes;
+    },
+
+    async setStarred(rawId: unknown, rawStarred: unknown): Promise<void> {
+      await settingsStore.ensureLoaded();
+      const id = feedIdSchema.parse(rawId);
+      const starred = z.boolean().parse(rawStarred);
+      const exists = db().prepare('SELECT id FROM articles WHERE id=?').get(id) as { id: string } | undefined;
+      if (!exists) throw new Error('文章已移除。');
+      await settingsStore.setStarred(id, starred);
+      ports.notify();
+    },
+
+    getSettings(): Promise<RssSettings> {
+      return settingsStore.getSettings();
+    },
+
+    async setSettings(rawPatch: unknown): Promise<RssSettings> {
+      const patch = settingsPatchSchema.parse(rawPatch);
+      const updated = await settingsStore.updateSettings(patch);
+      pruneExpiredArticles();
+      ports.notify();
+      if (patch.autoRefreshMinutes && patch.autoRefreshMinutes > 0) {
+        void checkAutoRefresh();
+      }
+      return updated;
+    },
+
+    async importOpmlXml(xml: string): Promise<Omit<RssOpmlImportSummary, 'canceled'>> {
+      await settingsStore.ensureLoaded();
+      const entries = parseOpml(xml);
+      if (!entries.length) throw new Error('OPML 文件中没有找到可导入的 HTTP/HTTPS 订阅地址。');
+      if (entries.length > 500) throw new Error('单次最多导入 500 个订阅源。');
+
+      let added = 0;
+      let existingCount = 0;
+      const failed: Array<{ url: string; error: string }> = [];
+      const toFetch: typeof entries = [];
+
+      for (const entry of entries) {
+        const existing = db().prepare('SELECT id FROM feeds WHERE url=?').get(entry.url) as { id: string } | undefined;
+        if (existing) {
+          existingCount++;
+          await settingsStore.setFeedMeta(existing.id, { customTitle: entry.title ?? null, folder: entry.folder ?? null }, true);
+        } else {
+          toFetch.push(entry);
+        }
+      }
+
+      await runWithConcurrency(toFetch, 4, async (entry) => {
+        try {
+          const feed = await fetchFeed(entry.url);
+          const id = save(randomUUID(), entry.url, feed, true);
+          lastAttempt.set(id, Date.now());
+          await settingsStore.setFeedMeta(
+            id,
+            {
+              customTitle: entry.title && entry.title !== feed.title ? entry.title : null,
+              folder: entry.folder ?? null,
+            },
+            true,
+          );
+          added++;
+        } catch (error) {
+          const message = errText(error);
+          failed.push({ url: entry.url, error: message });
+          if (!message.includes('本机或内网')) {
+            const fallbackTitle = entry.title || new URL(entry.url).hostname;
+            const id = randomUUID();
+            const inserted = db().prepare(
+              'INSERT INTO feeds(id,url,title,refreshed,error) VALUES(?,?,?,0,?) ON CONFLICT(url) DO NOTHING',
+            ).run(id, entry.url, fallbackTitle, message);
+            if (inserted.changes > 0) {
+              lastAttempt.set(id, Date.now());
+              await settingsStore.setFeedMeta(id, { customTitle: entry.title ?? null, folder: entry.folder ?? null }, true);
+              added++;
+            }
+          }
+        }
+      });
+
+      pruneExpiredArticles();
+      ports.notify();
+      return { added, existing: existingCount, failed };
+    },
+
+    async buildExportOpml(): Promise<{ xml: string; count: number }> {
+      await settingsStore.ensureLoaded();
+      const feeds = listEnrichedFeeds();
+      if (!feeds.length) throw new Error('当前没有可导出的订阅源。');
+      const xml = buildOpml(feeds.map((feed) => ({ url: feed.url, title: feed.title, folder: feed.folder })));
+      return { xml, count: feeds.length };
+    },
+
+    openOriginal(rawId: unknown): Promise<void> {
+      const row = db().prepare('SELECT link FROM articles WHERE id=?').get(feedIdSchema.parse(rawId)) as { link: string | null } | undefined;
+      const url = row?.link && webUrl(row.link);
+      if (!url) throw new Error('文章没有可打开的原文链接。');
+      return openUrl(url);
+    },
+
+    openLink(rawUrl: unknown): Promise<void> {
+      const url = webUrl(z.string().trim().max(4096).parse(rawUrl));
+      if (!url) throw new Error('仅支持打开 HTTP 或 HTTPS 链接。');
+      return openUrl(url);
+    },
+
+    // RSS-R40: serve allowlisted article raster images over reipanel-asset://rss-image with strict CSP and no-SVG enforcement.
+    async imageResponse(request: Request & { initiatorOrigin?: string }): Promise<Response> {
+      try {
+        if (
+          disposed
+          || request.method !== 'GET'
+          || (request.initiatorOrigin && !['null', 'file://'].includes(request.initiatorOrigin))
+        ) {
+          return new Response(null, { status: 403 });
+        }
+        const url = new URL(request.url);
+        const pieces = url.pathname.split('/');
+        const token = url.searchParams.get('token');
+        if (
+          url.protocol !== ATTACHMENT_SCHEME + ':'
+          || url.hostname !== 'rss-image'
+          || url.port
+          || url.username
+          || url.password
+          || url.hash
+          || pieces.length !== 3
+          || [...url.searchParams.keys()].join(',') !== 'token'
+          || !token
+        ) {
+          return new Response(null, { status: 400 });
+        }
+        const ownerWindow = [...imageTokens.entries()].find(([wid, value]) => value === token && isWindowAlive(wid))?.[0];
+        const articleId = pieces[1] ?? '';
+        const index = Number(pieces[2]);
+        if (
+          ownerWindow === undefined
+          || !feedIdSchema.safeParse(articleId).success
+          || !Number.isInteger(index)
+          || index < 0
+          || index >= 500
+        ) {
+          return new Response(null, { status: 403 });
+        }
+        const row = db().prepare('SELECT body FROM articles WHERE id=?').get(articleId) as { body: string } | undefined;
+        if (!row) return new Response(null, { status: 404 });
+        const doc = decodeArticleBody(row.body);
+        const target = doc.images[index];
+        const safeTarget = target ? webUrl(target) : null;
+        if (!safeTarget) return new Response(null, { status: 404 });
+
+        const fetched = await fetchImage(safeTarget);
+        if (disposed || imageTokens.get(ownerWindow) !== token || !isWindowAlive(ownerWindow)) {
+          return new Response(null, { status: 403 });
+        }
+        const mime = detectRasterMime(fetched.contentType, fetched.bytes);
+        if (!mime) return new Response(null, { status: 415 });
+
+        return new Response(new Uint8Array(fetched.bytes), {
+          status: 200,
+          headers: {
+            'Content-Type': mime,
+            'Content-Length': String(fetched.bytes.byteLength),
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+            'Content-Disposition': 'inline',
+          },
+        });
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    },
+
+    releaseWindow(windowId: number): void {
+      imageTokens.delete(windowId);
+    },
+
+    checkAutoRefresh,
+
+    close(): void {
+      disposed = true;
+      imageTokens.clear();
+      if (startupTimer) clearTimeout(startupTimer);
+      if (periodicTimer) clearInterval(periodicTimer);
+      store?.close();
+    },
+  };
+}
+
+export interface RssHost {
+  close: () => void;
+  releaseWindow: (windowId: number) => void;
+  imageResponse: (request: Request & { initiatorOrigin?: string }) => Promise<Response>;
+}
+
+export function registerRss(
+  directory: string,
+  verify: (event: IpcMainInvokeEvent, args: unknown[], count: number) => BrowserWindow,
+  notify: () => void,
+  isWindowAlive?: (windowId: number) => boolean,
+): RssHost {
+  const service = createRssService(directory, { notify, isWindowAlive });
+
+  function handle(name: string, count: number, run: (window: BrowserWindow, ...args: unknown[]) => unknown) {
+    ipcMain.handle('rss:' + name, (event, ...args) => {
+      const window = verify(event, args, count);
+      return run(window, ...args);
+    });
+  }
+
+  handle('list', 4, (_win, feed, unread, count, options) => service.list(feed, unread, count, options));
+  handle('add', 2, (_win, url, meta) => service.add(url, meta));
+  handle('update-feed', 2, (_win, id, meta) => service.updateFeed(id, meta));
+  handle('refresh', 1, (_win, id) => service.refresh(id));
+  handle('refresh-scope', 1, (_win, scope) => service.refreshScope(scope));
+  handle('remove', 1, (_win, id) => service.remove(id));
+  handle('article', 1, (win, id) => service.article(id, win.id));
+  handle('read', 2, (_win, id, read) => service.markRead(id, read));
+  handle('read-all', 1, (_win, scope) => service.markAllRead(scope));
+  handle('star', 2, (_win, id, starred) => service.setStarred(id, starred));
+  handle('get-settings', 0, () => service.getSettings());
+  handle('set-settings', 1, (_win, patch) => service.setSettings(patch));
+  handle('open', 1, (_win, id) => service.openOriginal(id));
+  handle('open-link', 1, (_win, url) => service.openLink(url));
+
+  handle('import-opml', 0, async (window): Promise<RssOpmlImportSummary> => {
+    const picked = await dialog.showOpenDialog(window, {
+      title: '导入 OPML 订阅列表',
+      properties: ['openFile'],
+      filters: [{ name: 'OPML 订阅文件', extensions: ['opml', 'xml'] }],
+    });
+    if (picked.canceled || !picked.filePaths[0]) {
+      return { canceled: true, added: 0, existing: 0, failed: [] };
+    }
+    const filePath = picked.filePaths[0];
+    const info = await stat(filePath);
+    if (!info.isFile()) throw new Error('请选择有效的 OPML 普通文件。');
+    if (info.size > 5 * 1024 * 1024) throw new Error('OPML 文件超过 5 MB。');
+    const summary = await service.importOpmlXml(await readFile(filePath, 'utf8'));
+    return { canceled: false, ...summary };
   });
-  handle('add',1,async raw=>{
-    const parsed=webUrl(z.string().trim().max(4096).parse(raw));
-    if(!parsed)throw new Error('请输入 HTTP 或 HTTPS 订阅地址。');
-    const normalized=new URL(parsed);normalized.hash='';
-    const url=normalized.href;
-    const existing=db().prepare('SELECT id FROM feeds WHERE url=?').get(url) as {id:string}|undefined;
-    if(existing)return existing.id;
-    const feed=await downloadFeed(url);
-    const id=save(randomUUID(),url,feed,true);notify();return id;
+
+  handle('export-opml', 0, async (window) => {
+    const { xml, count } = await service.buildExportOpml();
+    const picked = await dialog.showSaveDialog(window, {
+      title: '导出 OPML 订阅列表',
+      defaultPath: 'reipanel-subscriptions.opml',
+      filters: [{ name: 'OPML 订阅文件', extensions: ['opml', 'xml'] }],
+    });
+    if (picked.canceled || !picked.filePath) {
+      return { canceled: true, count: 0 };
+    }
+    await writeFile(picked.filePath, xml, 'utf8');
+    return { canceled: false, count };
   });
-  const refreshing=new Map<string,Promise<void>>();
-  handle('refresh',1,raw=>{
-    const id=feedId.parse(raw),pending=refreshing.get(id);
-    if(pending)return pending;
-    const feed=db().prepare('SELECT url FROM feeds WHERE id=?').get(id) as {url:string}|undefined;
-    if(!feed)throw new Error('订阅源已移除。');
-    const job=downloadFeed(feed.url).then(data=>{save(id,feed.url,data,false);},error=>{
-      const message=error instanceof Error?error.message:'刷新失败';
-      db().prepare('UPDATE feeds SET error=? WHERE id=?').run(message,id);
-      throw error;
-    }).finally(()=>{refreshing.delete(id);notify();});
-    refreshing.set(id,job);return job;
-  });
-  handle('remove',1,id=>{db().prepare('DELETE FROM feeds WHERE id=?').run(feedId.parse(id));notify();});
-  handle('article',1,id=>{
-    const row=db().prepare('SELECT '+columns+',body,link FROM articles WHERE id=?').get(feedId.parse(id)) as RssArticle|undefined;
-    if(!row)throw new Error('文章已移除。');
-    return {...row,read:Boolean(row.read)};
-  });
-  handle('read',2,(id,read)=>{
-    db().prepare('UPDATE articles SET read=? WHERE id=?').run(Number(z.boolean().parse(read)),feedId.parse(id));notify();
-  });
-  handle('open',1,id=>{
-    const row=db().prepare('SELECT link FROM articles WHERE id=?').get(feedId.parse(id)) as {link:string|null}|undefined;
-    const url=row?.link && webUrl(row.link);
-    if(!url)throw new Error('文章没有可打开的原文链接。');
-    return shell.openExternal(url);
-  });
-  return ()=>store?.close();
+
+  return {
+    close: () => service.close(),
+    releaseWindow: (windowId) => service.releaseWindow(windowId),
+    imageResponse: (request) => service.imageResponse(request),
+  };
 }

@@ -18,6 +18,9 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [fix/README.md](fix/README.md) | bug 起因与处理目录说明 | 用户要求记录 bug 处理时 |
 | [workstreams/WORKSTREAMS.md](workstreams/WORKSTREAMS.md) | 所有 workstream 的索引 | 新建、完成或归档 workstream 时 |
 | [workstreams/ACTIVE_WORKSTREAM.md](workstreams/ACTIVE_WORKSTREAM.md) | 当前 workstream 指针 | 切换 workstream 时 |
+| [workstreams/active/FTR-2026-11-27-rss-reader/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-27-rss-reader/IMPLEMENTATION_PLAN.md) | 通用 RSS 阅读器增强实施计划（M1 订阅管理/OPML/自动刷新/搜索收藏/重定向防护，M2 富文本与配图阅读） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
+| [workstreams/active/FTR-2026-11-27-rss-reader/WALKTHROUGH.md](workstreams/active/FTR-2026-11-27-rss-reader/WALKTHROUGH.md) | 通用 RSS 阅读器增强 M1–M2 完成说明：关键决策、改动范围、自动化与打包版 E2E 验证记录及回滚说明 | 归档前补充或修正验证结果时 |
+| [workstreams/active/FTR-2026-11-27-rss-reader/NOTES.md](workstreams/active/FTR-2026-11-27-rss-reader/NOTES.md) | RSS 阅读器增强已核对的代码事实（存储、CSP、smoke 测试边界与 Context7 查证记录） | 实施中发现新的相关事实时 |
 | [workstreams/active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-10-23-project-dock/IMPLEMENTATION_PLAN.md) | 项目边缘吸附面板实施计划（M1–M3） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md](workstreams/active/FTR-2026-10-23-project-dock/WALKTHROUGH.md) | 项目边缘吸附面板完成说明：影响范围、回归风险、验证记录与回归自测清单 | 归档前补充或修正验证结果时 |
 | [workstreams/active/FTR-2026-10-23-project-dock/NOTES.md](workstreams/active/FTR-2026-10-23-project-dock/NOTES.md) | 该 workstream 已核对的代码事实与笔记 | 实施中发现新的相关事实时 |

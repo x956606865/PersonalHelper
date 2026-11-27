@@ -56,3 +56,12 @@
 
 - CALENDAR-R29 的农历每年重复用 `Intl.DateTimeFormat('en-u-ca-chinese')` 换算（`src/core/calendar-event-recurrence-dates.ts`）。
 - 不要用 `@js-temporal/polyfill` 0.5.1 的 `chinese` 日历：在 Electron 44（ICU 78.2）下会抛 `Unexpected leap month suffix`（2026-10-23 实测）。Node 下能跑通不代表 Electron 可用，相关测试需同时在 test:core（Electron）中运行。
+
+## `@xmldom/xmldom` 0.9.12 与 `parse5` 8.1.1（通用 RSS 阅读器）
+
+- 2026-11-27 经 Context7 查证（`/xmldom/xmldom` 0.9.12、`/inikulin/parse5` 8.1.1）：
+  - xmldom 文档：https://github.com/xmldom/xmldom/blob/0.9.12/readme.md
+  - parse5 仓库：https://github.com/inikulin/parse5/tree/v8.1.1
+- `@xmldom/xmldom`：`new DOMParser({ onError })` 支持自定义错误回调拦截畸形 XML；`new XMLSerializer().serializeToString(node)` 用于 Atom `xhtml` 子树与 OPML XML 序列化。
+- `parse5`：`parseFragment(html)` 按 WHATWG HTML 标准解析片段为默认树结构（`DefaultTreeAdapterTypes.ChildNode` / `Element`），用于 RSS/Atom 正文 HTML 清洗与文本提取。渲染层 CSP 禁内联 `style` 属性且 `connect-src 'none'`，清洗时不可保留 `style` 属性或外链脚本。
+- 打包注意：`@xmldom/xmldom` 与 `parse5`（含间接依赖 `entities`）随主进程 bundle 内联时，`scripts/build.mjs` 需同步收集其许可证。
