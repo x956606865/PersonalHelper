@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import type {RssFeed} from '../../contracts/rss';
 import {success} from '../../contracts/result';
 import {api} from '../lib/bridge';
@@ -53,10 +53,13 @@ export function RssPage(){
   const [feedId,setFeedId]=useState<string|null>(null),[unread,setUnread]=useState(false),[limit,setLimit]=useState(60);
   const [article,setArticle]=useState<string>(),[adding,setAdding]=useState(false),[removing,setRemoving]=useState<RssFeed>();
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  const view=useLive(async()=>success(await rss().list(feedId,unread,limit)),[rss().subscribe],[feedId,unread,limit]);
+  const view=useLive(async()=>success({...await rss().list(feedId,unread,limit),requestedFeed:feedId}),[rss().subscribe],[feedId,unread,limit]);
   const feeds=view.data?.feeds??[],current=feeds.find(f=>f.id===feedId);
   const items=(view.data?.items??[]).filter(item=>(!feedId || item.feedId===feedId) && (!unread || !item.read));
   function select(id:string|null){setFeedId(id);setArticle(undefined);setLimit(60);setError('');}
+  useEffect(()=>{
+    if(feedId && view.data?.requestedFeed===feedId && !current)select(null);
+  },[feedId,view.data,current]);
   async function refresh(){
     setBusy(true);setError('');
     const failures:string[]=[];

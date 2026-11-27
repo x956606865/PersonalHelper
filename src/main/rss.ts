@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {app,ipcMain,shell,type IpcMainInvokeEvent} from 'electron';
+import {ipcMain,shell,type IpcMainInvokeEvent} from 'electron';
 import {z} from 'zod';
 import {downloadFeed,webUrl} from './rss-feed';
 import type {RssItem,RssArticle,RssFeed} from '../contracts/rss';
@@ -85,5 +85,5 @@ export function registerRss(directory:string,verify:(event:IpcMainInvokeEvent,ar
     if(!url)throw new Error('文章没有可打开的原文链接。');
     return shell.openExternal(url);
   });
-  app.once('will-quit',()=>store?.close());
+  return ()=>store?.close();
 }

@@ -46,7 +46,7 @@ await Promise.all([
   }),
   copyFile('src/web/index.html', 'dist/web/index.html'),
   // These packages are embedded in the MCP and SQL bundles, including in dist-only updates.
-  ...['@hono/node-server/LICENSE','ajv/LICENSE','ajv-formats/LICENSE','content-type/LICENSE',
+  ...['@xmldom/xmldom/LICENSE','parse5/LICENSE','entities/LICENSE','@hono/node-server/LICENSE','ajv/LICENSE','ajv-formats/LICENSE','content-type/LICENSE',
     'fast-deep-equal/LICENSE','fast-uri/LICENSE','hono/LICENSE','json-schema-traverse/LICENSE',
     'moo/LICENSE','nearley/LICENSE.txt','zod/LICENSE','zod-to-json-schema/LICENSE'].map(file=>
     copyFile('node_modules/'+file,'dist/third-party/'+path.dirname(file).replace(/^@/,'').replace('/','-')+'-LICENSE')),

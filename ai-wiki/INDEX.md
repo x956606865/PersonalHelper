@@ -2,6 +2,8 @@
 
 AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/modules/`，工程交付在 `docs/engineering/`）。内容可能滞后，以代码为准。
 
+[RSS 阅读模块](../docs/modules/rss.md) · [打包版验收](../docs/plans/2026-11-27-rss-reader.md)
+
 ## 文件清单
 
 | 文件 | 用途 | 何时更新 |

@@ -105,6 +105,7 @@ const trustedURL = pathToFileURL(htmlPath).href;
 const shelfPath = path.join(__dirname, '../renderer/shelf.html');
 const shelfURL = pathToFileURL(shelfPath).href;
 let core: TaskCore | undefined;
+let closeRss:(()=>void)|undefined;
 let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
 let servicesHost: ServicesHost | undefined;
@@ -481,6 +482,7 @@ const quit = new QuitCoordinator({
     gitHost?.close();
     if (gitHost && !await gitHost.runner.drain(QUIT_STOP_DEADLINE_MS)) console.error('Git operations were still running at quit.');
     if (core && !await core.close()) exitCode = 1;
+    closeRss?.();
     return exitCode;
   },
   exit: code => {
@@ -641,7 +643,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
-    registerRss(userData,(event,args,count)=>{
+    closeRss=registerRss(userData,(event,args,count)=>{
       if(!mainWindows().includes(verifySender(event,args,count)))throw new Error('RSS 仅可在主窗口使用。');
     },()=>{for(const window of mainWindows())if(trusted(window))window.webContents.send('rss:changed');});
     registerHttpIpc(userData,(event,args,count)=>{
