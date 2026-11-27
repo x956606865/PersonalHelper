@@ -4,7 +4,7 @@ import type {ExampleAction} from './http-examples';
 import {inheritedBaseUrl} from '../../contracts/http-environment';
 import {useLibraryDrag} from './http-library-drag';
 import {inheritedQuery,type QueryDefault} from '../../contracts/http-query-defaults';
-import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useLayoutEffect,useMemo,useRef,useState,type MouseEvent,type ReactNode} from 'react';
 import {insideFolder,type ProjectPolicy,type HttpFolder,type SavedRequest,type RequestExample} from '../../contracts/http-client';
 import {folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
 import {folderHeaders} from '../../contracts/http-folder-headers';
@@ -70,13 +70,43 @@ type Operation={kind:'policy';draft:PolicyDraft;folder:HttpFolder}|{kind:'create
 
 interface Deletion {entries:SavedRequest[];folder?:HttpFolder;folderIds:string[];single?:boolean}
 
+function openRowContextMenu(event:MouseEvent<HTMLDivElement>){
+  const target=event.target;
+  if(!(target instanceof Element) || target.closest('[role="menu"]'))return;
+  const row=target.closest('.http-library-row');
+  const trigger=row?.querySelector<HTMLButtonElement>(':scope > button[popovertarget]');
+  const menu=trigger?.popoverTargetElement;
+  if(!trigger || !(menu instanceof HTMLElement))return;
+  event.preventDefault();
+  const {clientX,clientY}=event;
+  const show=()=>{
+    if(!trigger.isConnected || !trigger.checkVisibility())return;
+    menu.dataset.atPointer='';
+    menu.showPopover({source:trigger});
+    const x=Math.min(clientX,window.innerWidth-menu.offsetWidth-4);
+    const y=Math.min(clientY,window.innerHeight-menu.offsetHeight-4);
+    menu.style.left=Math.max(4,x)+'px';
+    menu.style.top=Math.max(4,y)+'px';
+  };
+  // On macOS contextmenu precedes mouseup, which would light-dismiss an open auto popover.
+  if(event.buttons)window.addEventListener('mouseup',show,{once:true});
+  else show();
+}
+
 function LibraryMenu({id,label,title,children}:{id:string;label:string;title:string;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
   return <>
     <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-haspopup="menu" popoverTarget={id}
       aria-label={label} title={title}><Icon name="more" size={14}/></button>
     <div id={id} ref={ref} popover="auto" role="menu" className="http-folder-menu" aria-label={title} onClick={()=>ref.current?.hidePopover()}
-      onToggle={e=>{if(e.newState==='open')ref.current?.querySelector('button')?.focus();}}
+      onBeforeToggle={e=>{
+        if(e.newState==='closed'){
+          const menu=e.currentTarget;
+          delete menu.dataset.atPointer;
+          menu.style.removeProperty('left');menu.style.removeProperty('top');
+        }
+      }}
+      onToggle={e=>{if(e.newState==='open')ref.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus({preventScroll:true});}}
       onKeyDown={e=>{
         const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
         const idx=buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -377,7 +407,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
       <button className="btn btn-ghost btn-icon btn-sm" aria-label="新建文件夹" title="新建文件夹" onClick={()=>begin({kind:'create'})}><Icon name="plus" size={16}/></button>
     </>}</div></header>
     <label className="http-library-search"><Icon name="search" size={14}/><input type="search" aria-label="搜索已保存请求" placeholder={selection?'搜索名称或 URL':'搜索接口、示例或 URL'} value={query} onChange={e=>changeSearch(e.target.value)}/></label>
-    <div className="http-library-scroll" ref={listRef}>
+    <div className="http-library-scroll" ref={listRef} onContextMenu={openRowContextMenu}>
       {searching?<ul className="http-library-list" aria-label="搜索结果">{requestMatches.map(requestRow)}
         {exampleMatches.map(({entry,example})=>exampleResult(entry,example))}</ul>:tree(null)}
       {searching && !requestMatches.length && !exampleMatches.length?<p>没有匹配结果</p>:!searching && !entries.length && !paths.size?<p>暂无已保存请求</p>:null}
