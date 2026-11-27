@@ -14,10 +14,16 @@ function stateName(c:ComposeInstance){
 export function nodeStatus(instances:ComposeInstance[],waiting:ComposeDependency[]){
   if(!instances.length)return '未创建';
   if(waiting.length)return waiting.map(link=>'等待 '+link.to+' '+conditions[link.condition]).join('、');
-  if(instances.length===1)return stateName(instances[0]!);
+  if(instances.length===1){
+    const instance=instances[0]!;
+    return instance.state==='running' && instance.health==='starting' ? '健康检查中' : stateName(instance);
+  }
   const running=instances.filter(c=>c.state==='running').length;
   const unhealthy=instances.filter(c=>c.state==='running' && c.health==='unhealthy').length;
-  return running+'/'+instances.length+' 运行中'+(unhealthy?' · '+unhealthy+' 不健康':'');
+  const checking=instances.filter(c=>c.state==='running' && c.health==='starting').length;
+  const healthy=instances.filter(c=>c.state==='running' && c.health==='healthy').length;
+  const details=[unhealthy && unhealthy+' 不健康',checking && checking+' 检查中',healthy===instances.length && '健康'];
+  return [running+'/'+instances.length+' 运行中',...details].filter(Boolean).join(' · ');
 }
 
 export function waitingLinks(links:ComposeDependency[],instances:ComposeInstance[]){

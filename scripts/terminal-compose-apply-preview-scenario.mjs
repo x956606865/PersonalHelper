@@ -3,6 +3,7 @@ import {execFile} from 'node:child_process';
 import {writeFile} from 'node:fs/promises';
 import {promisify} from 'node:util';
 import {installComposeCli,sshEngine} from './terminal-compose-ssh-engine.mjs';
+import {installReadinessImages,verifyReadiness} from './terminal-compose-readiness-scenario.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const exec=promisify(execFile);
@@ -46,7 +47,8 @@ export async function verify(ctx){
   try{
     assert.equal(docker('ps','-aq','--filter','label=com.docker.compose.project=orders'),'','orders 项目名已被占用');
     installComposeCli(ctx);
-    for(const ref of refs)docker('tag','debian:bookworm-slim',ref);
+    if(ctx.composeReadiness)installReadinessImages(docker,refs);
+    else for(const ref of refs)docker('tag','debian:bookworm-slim',ref);
     const services=Object.fromEntries(serviceNames.map(s=>[s,{image:s==='api'?refs[0]:'debian:bookworm-slim',pull_policy:'never',
       command:['sleep','600'],network_mode:'none',labels:[label]}]));
     put(cwd+'/compose.yaml',JSON.stringify({version:'3.8',name:'orders',services},null,2));remoteExec('chown','-R','tester:tester',cwd);
@@ -58,6 +60,10 @@ export async function verify(ctx){
     await openTerminalTool(page,'容器工作区');
     const panel=page.getByRole('dialog',{name:'容器工作区'}),button=name=>panel.getByRole('button',{name,exact:true});
     await button('Compose').click();await button('打开项目 orders').click();await button('查看 api 运行详情').click();
+    if(ctx.composeReadiness){
+      await verifyReadiness({panel,button,docker,snapshot,initial,refs,shots,writes});
+      assert.deepEqual(engine.denied,[]);return;
+    }
     await panel.getByLabel('api 镜像标签').fill('v2');await button('保存').click();await button('确认保存').click();
     await panel.getByText('配置已保存',{exact:true}).waitFor();
     const saved=JSON.parse(remoteExec('cat',cwd+'/compose.yaml'));services.api.image=refs[1];

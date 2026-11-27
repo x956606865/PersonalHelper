@@ -22,7 +22,8 @@ const toolbar=process.argv.includes('--toolbar');
 const tunnels=process.argv.includes('--tunnels');
 const projectLogChat=process.argv.includes('--compose-project-log-chat');
 const projectLogs=projectLogChat || process.argv.includes('--compose-project-logs');
-const composeImpact=process.argv.includes('--compose-apply-preview');
+const composeReadiness=process.argv.includes('--compose-readiness');
+const composeImpact=composeReadiness || process.argv.includes('--compose-apply-preview');
 const composeProjects=composeImpact || projectLogs || process.argv.includes('--compose-projects');
 const composeMultiple=process.argv.includes('--compose-multifile');
 const composeMounts=process.argv.includes('--compose-mounts');
@@ -44,7 +45,7 @@ const operations=process.argv.includes('--operations');
 const performanceTest=process.argv.includes('--performance');
 const astFallback=process.argv.includes('--ast-fallback');
 const searching=toolDrawer || process.argv.includes('--search');
-const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal',composeImpact ? 'compose-apply-preview' : projectLogChat ? 'compose-project-log-chat' : projectLogs ? 'compose-project-logs' : composeProjects ? 'compose-projects' : composeMultiple ? 'compose-multifile' : composeMounts ? 'compose-mounts' : pm2Actions ? 'pm2-actions' : pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal',composeReadiness ? 'compose-readiness' : composeImpact ? 'compose-apply-preview' : projectLogChat ? 'compose-project-log-chat' : projectLogs ? 'compose-project-logs' : composeProjects ? 'compose-projects' : composeMultiple ? 'compose-multifile' : composeMounts ? 'compose-mounts' : pm2Actions ? 'pm2-actions' : pm2 ? 'terminal-pm2' : toolbar ? 'terminal-toolbar' : backgroundTasks ? 'background-tasks' : tunnels ? 'ssh-tunnels' : dockerWorkspace ? 'container-shell-tabs' : historyLive ? 'runtime-history-live' : hostObservation ? 'host-observation-live' : developmentTools ? 'development-tools-live' : liveWizard ? path.join('ssh-interactive-live',path.basename(root)) : interactive ? 'ssh-interactive' : paneJobs ? 'pane-jobs' : paneAgent ? 'pane-agent' : operations ? 'ssh-operations' : performanceTest ? 'performance' : programInput ? 'program-input' : astFallback ? 'ast-grep-install' : catalog ? 'agent-tool-catalog' : toolDrawer ? 'agent-tools' : searching ? 'ssh-search' : drafting ? 'ssh-draft' : ruleSources ? 'ssh-rules' : repair ? 'ssh-repair' : 'ssh');
 const tag=randomUUID().slice(0,8), local='LOCAL_SOURCE_'+tag, remote='REMOTE_SOURCE_'+tag;
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 let container,app,page;
@@ -156,7 +157,7 @@ async function accept() {
     return;
   }
   if (composeImpact) {
-    await (await import('./terminal-compose-apply-preview-scenario.mjs')).verify({page,root,cwd,port,config,container,docker,put,remoteExec,shots,tag});
+    await (await import('./terminal-compose-apply-preview-scenario.mjs')).verify({composeReadiness,page,root,cwd,port,config,container,docker,put,remoteExec,shots,tag});
     return;
   }
   if (composeProjects) {

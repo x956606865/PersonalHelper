@@ -82,12 +82,29 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
   const [instances,setInstances]=useState<ComposeInstance[]>();
   const [selected,setSelected]=useState<string>();
   const [refresh,setRefresh]=useState(0),[reading,setReading]=useState(true),[readError,setReadError]=useState('');
+  const readinessTargets=useRef(new Set<string>());
   useEffect(()=>{
-    let active=true;setReading(true);setReadError('');
-    void request({kind:'composeRuntime'}).then(result=>{
-      if(active && result?.kind==='composeRuntime')setInstances(result.instances);
-    }).catch(e=>{if(active){setReadError(issue(e));setInstances(undefined);}}).finally(()=>{if(active)setReading(false);});
-    return ()=>{active=false;};
+    let active=true,timer:ReturnType<typeof setTimeout> | undefined;
+    setReading(true);setReadError('');
+    async function readRuntime(){
+      try{
+        const result=await request({kind:'composeRuntime'});
+        if(!active || result?.kind!=='composeRuntime')return;
+        setInstances(result.instances);setReadError('');
+        const pending=result.instances.filter(c=>readinessTargets.current.has(c.name) &&
+          (c.state==='created' || c.state==='restarting' || (c.state==='running' && c.health==='starting')));
+        readinessTargets.current=new Set(pending.map(c=>c.name));
+      }catch(e){
+        if(active){setReadError(issue(e));setInstances(undefined);}
+      }finally{
+        if(active){
+          setReading(false);
+          if(readinessTargets.current.size)timer=setTimeout(readRuntime,2000);
+        }
+      }
+    }
+    void readRuntime();
+    return ()=>{active=false;clearTimeout(timer);};
   },[request,refresh,graph.revision]);
   const waiting=waitingLinks(graph.links,instances ?? []);
   const dragged=useRef(false);
@@ -155,7 +172,13 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
         const result=await request({kind:'composeApplyPreview',revision:graph.revision,service});
         if(result?.kind==='composeApplyPreview')setApplyConfirm({service,containers:result.containers,warnings:result.warnings});
       }else if(action==='apply' && applyConfirm){
-        await request({kind:'composeApply',revision:graph.revision,service:applyConfirm.service});setApplyConfirm(undefined);setNotice(applyConfirm.service?'已应用到 '+applyConfirm.service:'配置已应用');setRefresh(n=>n+1);
+        try{
+          await request({kind:'composeApply',revision:graph.revision,service:applyConfirm.service});
+          setNotice(applyConfirm.service?'已应用到 '+applyConfirm.service:'配置已应用');
+        }finally{
+          for(const container of applyConfirm.containers)readinessTargets.current.add(container.name);
+          setInstances(undefined);setApplyConfirm(undefined);setRefresh(n=>n+1);
+        }
       }
     }catch(e){setError(issue(e));}finally{lock.current=false;setBusy(false);}
   }
