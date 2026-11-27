@@ -29,7 +29,7 @@ export interface ComposeInstance {
   check?:{at:string;code:number;output:string};
 }
 export interface ComposeGraph {
-  kind:'composeGraph';file:string;revision:string;project:string;services:string[];links:ComposeDependency[];
+  kind:'composeGraph';files:string[];revision:string;project:string;services:string[];links:ComposeDependency[];
   replicas:Record<string,{count:number;editable:boolean}>;
   mounts:Record<string,ComposeMount[]>;
   images:Record<string,ComposeImage>;

@@ -32,7 +32,8 @@ function line(from:Point,to:Point){
 
 export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShell}:{openShell:(id:string,name:string)=>void;showLogs:(id:string,name:string)=>void;initial:ComposeGraph;scope:string;host:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void}){
   const [graph,setGraph]=useState(initial);
-  const key='reipanel.compose.layout.'+JSON.stringify([scope,graph.project,graph.file]);
+  const readOnly=graph.files.length>1;
+  const key='reipanel.compose.layout.'+JSON.stringify([scope,graph.project,...graph.files]);
   const [positions,setPositions]=useState(()=>{
     const order=new Set<string>();
     function place(name:string){
@@ -172,15 +173,17 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
   const dest=(name:string)=>({x:positions[name]!.x,y:positions[name]!.y+nodeHeight/2});
   return <section className="compose-editor" aria-label="Compose 编排">
     <div className="compose-head"><button className="btn btn-ghost btn-icon btn-sm" aria-label="返回服务列表" disabled={busy} onClick={back}><Icon name="arrowLeft" size={14}/></button>
-      <strong>{graph.project}</strong><code>{graph.file}</code>
+      <strong>{graph.project}</strong>{readOnly ? <span className="compose-readonly">只读</span> : <code>{graph.files[0]}</code>}
       {!preview && !applyConfirm && <div className="compose-actions">
         <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>
-        {!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
+        {!readOnly && <>{!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
         <button className="btn btn-secondary btn-sm" disabled={!dirty || !validReplicas || !validTags || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
-        <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>setApplyConfirm({})}>{selected?'应用整个项目':'应用'}</button>
+        <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>setApplyConfirm({})}>{selected?'应用整个项目':'应用'}</button></>}
       </div>}</div>
+    {readOnly && <ol className="compose-sources" aria-label="配置文件生效顺序">{graph.files.map((file,index)=>
+      <li key={index}><code>{file}</code></li>)}</ol>}
     {(error || readError) && <p className="docker-error" role="alert">{error || readError}</p>}
-    {preview ? <><strong>保存前核对差异</strong><FileDiff before={preview.before} after={preview.after} beforeLabel={graph.file} afterLabel={graph.file}/>
+    {preview ? <><strong>保存前核对差异</strong><FileDiff before={preview.before} after={preview.after} beforeLabel={graph.files[0]!} afterLabel={graph.files[0]!}/>
       <div className="compose-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setPreview(undefined)}>取消</button>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('save')}>确认保存</button></div></> :
     applyConfirm ? <div className="docker-confirm"><div className="compose-apply-target">
@@ -201,7 +204,7 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
           {wire && <path className="draft" d={line(source(wire.from),wire.end)}/>}
         </svg>
         {graph.services.map(name=><div key={name} data-service-node={name} className="compose-node" style={{left:positions[name]!.x,top:positions[name]!.y,width:nodeWidth,height:nodeHeight}}>
-          <button className="compose-port input-port" aria-label={name+' 依赖目标'} title="作为依赖目标" onClick={()=>{if(wire)add(wire.from,name);}}/>
+          {!readOnly && <button className="compose-port input-port" aria-label={name+' 依赖目标'} title="作为依赖目标" onClick={()=>{if(wire)add(wire.from,name);}}/>}
           <button type="button" className="compose-node-title" aria-label={'查看 '+name+' 运行详情'} aria-pressed={selected===name}
             onClick={e=>{if(e.detail===0 || !dragged.current)setSelected(name);}} onPointerDown={e=>{
             if(e.button!==0)return;
@@ -211,17 +214,17 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
               <small data-problem={waiting.some(l=>l.from===name) || instances?.some(c=>c.service===name && c.state==='running' && c.health==='unhealthy')}>
                 {instances ? nodeStatus(instances.filter(c=>c.service===name),waiting.filter(l=>l.from===name)) : reading?'正在读取…':'状态未知'}
               </small></span></button>
-          <button className="compose-port output-port" aria-label={name+' 添加依赖'} title="拖到所依赖的服务" onPointerDown={e=>{
+          {!readOnly && <button className="compose-port output-port" aria-label={name+' 添加依赖'} title="拖到所依赖的服务" onPointerDown={e=>{
             if(e.button!==0)return;
             setWire({from:name,end:source(name)});e.currentTarget.setPointerCapture(e.pointerId);
-          }} onKeyDown={e=>{if(e.key==='Enter' || e.key===' '){e.preventDefault();setWire({from:name,end:source(name)});}}}/>
+          }} onKeyDown={e=>{if(e.key==='Enter' || e.key===' '){e.preventDefault();setWire({from:name,end:source(name)});}}}/>}
         </div>)}
-      </div></div></div><p className="compose-hint" role="status">{notice || hint}</p>
+      </div></div></div>{!readOnly && <p className="compose-hint" role="status">{notice || hint}</p>}
       {selected && <section className="compose-selected">
         {replicas && <div className="compose-replicas">
-          <label>配置副本数 <input className="input" type="text" inputMode="numeric" aria-label={selected+' 配置副本数'}
+          {readOnly ? <span>配置副本数 <output>{replicas.count}</output></span> : <label>配置副本数 <input className="input" type="text" inputMode="numeric" aria-label={selected+' 配置副本数'}
             readOnly={!replicas.editable} title={replicas.editable?undefined:'请在源文件中修改此配置'}
-            value={replicaDrafts[selected] ?? replicas.count} onChange={event=>editReplicas(selected,event.target.value)}/></label>
+            value={replicaDrafts[selected] ?? replicas.count} onChange={event=>editReplicas(selected,event.target.value)}/></label>}
           <span>实际运行数 <output aria-label={selected+' 实际运行数'}>{runningCount ?? '—'}</output></span>
         </div>}
         {selectedInstances && <ComposeServiceDetail openShell={openShell} showLogs={showLogs} name={selected} instances={selectedInstances} waiting={waiting.filter(l=>l.from===selected)}/>}
@@ -234,7 +237,7 @@ export function ComposeCanvas({initial,scope,host,request,back,showLogs,openShel
               onChange={e=>editTag(selected,e.target.value)}/></label></div> : <code title="请在源文件中修改此引用">{selectedImage.reference}</code>}
         </div>}
         <ComposePorts name={selected} ports={graph.ports[selected] ?? []} drafts={ports} edit={editPort}/>
-        <div className="compose-actions"><button className="btn btn-primary btn-sm" disabled={dirty || busy} onClick={()=>setApplyConfirm({service:selected})}>应用到 {selected}</button></div>
+        {!readOnly && <div className="compose-actions"><button className="btn btn-primary btn-sm" disabled={dirty || busy} onClick={()=>setApplyConfirm({service:selected})}>应用到 {selected}</button></div>}
       </section>}
     </>}
   </section>;

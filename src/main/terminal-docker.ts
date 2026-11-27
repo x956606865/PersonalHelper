@@ -36,14 +36,19 @@ export class PaneDocker {
   private launch(args:string[],tty=false,merge=false) {
     const options=this.context ? ['--context',this.context,...args] : args;
     const script='exec docker "$@"'+(merge?' 2>&1':'');
-    if (this.remote) return {file:'/usr/bin/ssh',args:this.remote.transferArgs(script,options,tty)};
+    if (this.remote) {
+      if(args[0]==='compose' && this.directory)
+        return {file:'/usr/bin/ssh',args:this.remote.transferArgs('cd "$1" || exit 1\nshift\n'+script,[this.directory,...options],tty)};
+      return {file:'/usr/bin/ssh',args:this.remote.transferArgs(script,options,tty)};
+    }
     return merge ? {file:'/bin/sh',args:['-c',script,'docker',...options]} : {file:'docker',args:options};
   }
   private async run(args:string[],options:{merge?:boolean;change?:boolean;input?:string}={}) {
     const cmd=this.launch(args,false,options.merge);
     try {
       const env=this.remote ? process.env : await localToolEnvironment();
-      const task=exec(cmd.file,cmd.args,{env,timeout:options.change ? 0 : 30000,maxBuffer:8*1024*1024});
+      const cwd=!this.remote && args[0]==='compose' ? this.directory : undefined;
+      const task=exec(cmd.file,cmd.args,{env,cwd,timeout:options.change ? 0 : 30000,maxBuffer:8*1024*1024});
       task.child.stdin?.on('error',()=>{}).end(options.input);
       return (await task).stdout;
     } catch (e) {

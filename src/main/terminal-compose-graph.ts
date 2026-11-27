@@ -10,6 +10,7 @@ import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer'
 import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
+const overrides=['compose.override.yml','compose.override.yaml','docker-compose.override.yml','docker-compose.override.yaml'];
 interface Model {name:string;services:Record<string,ReplicaSettings & {image?:string;volumes?:{type:string;source?:string;target:string;read_only?:boolean}[];ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
@@ -35,13 +36,13 @@ export function addComposeDependency(text:string,{from,to}:ComposeLink) {
   return text.slice(0,start)+indent+entry+eol+text.slice(start);
 }
 
-function imageField(doc:ReturnType<typeof parseDocument>,text:string,name:string,reference:string){
+function imageField(doc:ReturnType<typeof parseDocument>|undefined,text:string,name:string,reference:string){
   const colon=reference.lastIndexOf(':');
   const pinned=reference.includes('@');
   const hasTag=!pinned && colon>reference.lastIndexOf('/');
   const repository=hasTag?reference.slice(0,colon):reference;
   const tag=pinned?undefined:hasTag?reference.slice(colon+1):'latest';
-  const node=doc.getIn(['services',name,'image'],true);
+  const node=doc?.getIn(['services',name,'image'],true);
   let span:{start:number;end:number}|undefined;
   if(!pinned && isScalar(node) && !node.anchor && node.range && node.value===reference){
     const raw=text.slice(node.range[0],node.range[1]);
@@ -59,44 +60,48 @@ type Run=(args:string[],input?:string)=>Promise<string>;
 export class ComposeEditor {
   private pending?:{ticket:string;name:string;revision:string;after:string};
   constructor(private cwd:string,private remote:SshConnection|undefined,private run:Run) {}
-  private async source() {
+  private async files():Promise<string[]> {
     const env=await this.run(['config','--environment']);
     const configured=/^COMPOSE_FILE=(.*)$/m.exec(env)?.[1]?.trim();
-    const names=this.remote ? (await remoteEntries(this.remote,this.cwd)).map(entry=>entry.name) : await readdir(this.cwd);
-    let name:string|undefined;
     if(configured){
       const separator=/^COMPOSE_PATH_SEPARATOR=(.+)$/m.exec(env)?.[1]?.trim() || ':';
-      const files=configured.split(separator);
-      const resolved=path.resolve(this.cwd,files[0]!);
-      if(files.length!==1 || path.dirname(resolved)!==this.cwd)throw new Error('画布目前支持工作目录内的单份 Compose 配置。');
-      name=path.basename(resolved);
-    } else {
-      if(names.some(n=>/^(docker-)?compose\.override\.ya?ml$/.test(n)))throw new Error('项目使用多文件覆盖，请在源文件中编辑。');
-      name=defaults.find(n=>names.includes(n));
+      return configured.split(separator).map(file=>path.relative(this.cwd,path.resolve(this.cwd,file)));
     }
-    if(!name)throw new Error('请在 Compose 配置文件所在目录打开画布。');
+    const names=this.remote ? (await remoteEntries(this.remote,this.cwd)).map(entry=>entry.name) : await readdir(this.cwd);
+    const base=defaults.find(name=>names.includes(name));
+    if(!base)throw new Error('请在 Compose 配置文件所在目录打开画布。');
+    const override=overrides.find(name=>names.includes(name));
+    return override?[base,override]:[base];
+  }
+  private async source(files?:string[]) {
+    const names=files ?? await this.files();
+    if(names.length!==1)throw new Error('多文件 Compose 画布为只读。');
+    const name=names[0]!;
+    if(path.basename(name)!==name)throw new Error('请在 Compose 配置文件所在目录打开画布。');
     return {name,...await readHostText(this.remote,this.cwd,name)};
   }
   private async model(file?:string,input?:string):Promise<Model> {
     return JSON.parse(await this.run([...(file?['-f',file]:[]),'config','--format','json'],input));
   }
   async graph():Promise<ComposeGraph> {
-    const {name,revision,text}=await this.source();
+    const files=await this.files();
+    const source=files.length===1 ? await this.source(files) : undefined;
+    const text=source?.text ?? '';
     const model=await this.model();
-    const spans=portSpans(text,Object.keys(model.services));
+    const spans=source ? portSpans(text,Object.keys(model.services)) : {};
     const ports=Object.fromEntries(Object.entries(model.services).map(([name,service])=>[name,(service.ports ?? []).map(port=>({
-      host_ip:port.host_ip,target:port.target,published:port.published,protocol:port.protocol,editable:!!sourcePort(spans[name]!,port)
+      host_ip:port.host_ip,target:port.target,published:port.published,protocol:port.protocol,editable:!!source && !!sourcePort(spans[name]!,port)
     }))]));
-    const doc=parseDocument(text);
+    const doc=source ? parseDocument(text) : undefined;
     const images=Object.fromEntries(Object.entries(model.services).flatMap(([name,service])=>
       service.image?[[name,imageField(doc,text,name,service.image).image]]:[]));
     const mounts=Object.fromEntries(Object.entries(model.services).map(([service,config])=>[service,
       (config.volumes ?? []).map(({type,source,target,read_only})=>({type,source,target,readOnly:read_only===true}))]));
     const replicas=Object.fromEntries(Object.entries(model.services).map(([name,settings])=>{
       const count=settings.scale ?? settings.deploy?.replicas ?? 1;
-      return [name,{count,editable:!!replicaEdits(doc,text,name,settings,count)}];
+      return [name,{count,editable:!!doc && !!replicaEdits(doc,text,name,settings,count)}];
     }));
-    return {kind:'composeGraph',replicas,mounts,images,ports,file:name,revision,project:model.name,services:Object.keys(model.services),
+    return {kind:'composeGraph',replicas,mounts,images,ports,files,revision:source?.revision ?? '',project:model.name,services:Object.keys(model.services),
       links:Object.entries(model.services).flatMap(([from,service])=>Object.entries(service.depends_on ?? {}).map(([to,rule])=>({from,to,condition:rule.condition,required:rule.required!==false})))};
   }
   async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[],images:ComposeImageChange[]=[],replicas:ComposeReplicaChange[]=[]) {

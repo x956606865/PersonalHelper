@@ -1,0 +1,57 @@
+{
+  "project": "rei-multifile-cfb6863d",
+  "sshPort": 51730,
+  "names": [
+    "compose.yaml",
+    "compose.override.yaml"
+  ],
+  "before": {
+    "files": {
+      "compose.yaml": "dff474f3e86f58125fc4c544bde8a9f8d93fbfdd2fa78a09ae613001e19ddb41",
+      "compose.override.yaml": "9bb8db9b10c0ab4ebb102d29071fb6d374fa679a5a7429d5db8243530a9618a1"
+    },
+    "containers": [
+      {
+        "name": "/rei-multifile-cfb6863d-api-1",
+        "id": "ace99b9a9fc97f45f68acd949efdad28e9a266a5663f571e141e47582b8cd5f6",
+        "started": "2026-11-27T02:55:01.280582425Z"
+      },
+      {
+        "name": "/rei-multifile-cfb6863d-worker-1",
+        "id": "161e5d9cb136c5e61e85a4b22a0f6e7a2293f54e34a64a9aab5d38d4a04f8559",
+        "started": "2026-11-27T02:55:01.329416759Z"
+      }
+    ]
+  },
+  "after": {
+    "files": {
+      "compose.yaml": "dff474f3e86f58125fc4c544bde8a9f8d93fbfdd2fa78a09ae613001e19ddb41",
+      "compose.override.yaml": "9bb8db9b10c0ab4ebb102d29071fb6d374fa679a5a7429d5db8243530a9618a1"
+    },
+    "containers": [
+      {
+        "name": "/rei-multifile-cfb6863d-api-1",
+        "id": "ace99b9a9fc97f45f68acd949efdad28e9a266a5663f571e141e47582b8cd5f6",
+        "started": "2026-11-27T02:55:01.280582425Z"
+      },
+      {
+        "name": "/rei-multifile-cfb6863d-worker-1",
+        "id": "161e5d9cb136c5e61e85a4b22a0f6e7a2293f54e34a64a9aab5d38d4a04f8559",
+        "started": "2026-11-27T02:55:01.329416759Z"
+      }
+    ]
+  },
+  "logLevel": {
+    "configured": "debug",
+    "container": "debug"
+  },
+  "explicit": {
+    "order": [
+      "compose.yaml",
+      "z-stage.yaml",
+      "a-region.yaml"
+    ],
+    "configured": "trace",
+    "container": "debug"
+  }
+}
