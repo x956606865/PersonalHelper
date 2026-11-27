@@ -4,6 +4,7 @@ import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 import type {ChatConversation} from '../chat/conversation';
+import {ComposeProjectLogs} from './terminal-compose-project-logs';
 import {ComposeCanvas} from './terminal-compose-graph';
 import {TerminalLogChat,type LogSelection} from './terminal-log-chat';
 import './terminal-docker.css';
@@ -108,6 +109,7 @@ export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{
   const [section,setSection]=useState<DockerSection>('containers');
   const graphRequest=useCallback((r:DockerRequest)=>client().dockerRequest(pane,target!.token,r),[pane,target]);
   const [graph,setGraph]=useState<Extract<DockerView,{kind:'composeGraph'}>>();
+  const [projectLogs,setProjectLogs]=useState(false);
   const [selectedProject,setSelectedProject]=useState<ComposeProject>();
   async function openGraph(project?:ComposeProject){
     if(!target || actionLock.current)return;
@@ -160,7 +162,8 @@ export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{
         {!detail && !graph && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {graph && target && <Activity mode={detail?'hidden':'visible'}><ComposeCanvas openShell={(id,name)=>openShell(target,id,name)} showLogs={showLogs} host={host} initial={graph} backLabel={selectedProject?'返回项目列表':'返回服务列表'} scope={JSON.stringify([host,target.context,selectedProject?.directory ?? target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
+      {graph && target && <Activity mode={detail || projectLogs?'hidden':'visible'}><ComposeCanvas showProjectLogs={()=>setProjectLogs(true)} openShell={(id,name)=>openShell(target,id,name)} showLogs={showLogs} host={host} initial={graph} backLabel={selectedProject?'返回项目列表':'返回服务列表'} scope={JSON.stringify([host,target.context,selectedProject?.directory ?? target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
+      {graph && target && projectLogs && <ComposeProjectLogs key={graph.project} graph={graph} request={graphRequest} back={()=>setProjectLogs(false)}/>}
       {detail && target && !chatOpen && <DockerLogs backLabel={graph?'返回服务画布':'返回容器'} key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
         resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>}
       {!graph && !detail && <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}

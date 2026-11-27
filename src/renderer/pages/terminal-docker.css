@@ -135,3 +135,16 @@ button.docker-project {display:flex;align-items:center;gap:12px;width:100%;paddi
 .docker-project:focus-visible {outline:2px solid var(--primary);outline-offset:-2px;}
 .docker-project > span:first-child {min-width:0;flex:1;display:grid;gap:4px;overflow-wrap:anywhere;}
 .docker-project code,.docker-project > span:nth-child(2) {color:var(--muted-foreground);font-size:12px;}
+.compose-project-logs {display:flex;flex-direction:column;min-height:0;gap:10px;}
+.compose-log-services {display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+.compose-log-services button {padding:5px 9px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);font:inherit;cursor:pointer;}
+.compose-log-services button[aria-pressed=true] {background:var(--accent);color:var(--foreground);font-weight:600;}
+.compose-log-scroll {overflow:auto;min-height:9rem;max-height:48vh;border:1px solid var(--border);border-radius:8px;}
+.compose-log-scroll table {table-layout:fixed;}
+.compose-log-scroll thead {position:sticky;top:0;background:var(--background);}
+.compose-log-scroll th:first-child {width:8.6em;}
+.compose-log-scroll th:nth-child(2) {width:8em;}
+.compose-log-scroll td {vertical-align:top;font:12px/1.55 var(--font-mono,monospace);user-select:text;}
+.compose-log-scroll td:last-child {white-space:pre-wrap;}
+.compose-log-scroll time,.compose-project-logs small,.compose-log-scroll p {color:var(--muted-foreground);}
+.compose-log-scroll p {padding:10px;}

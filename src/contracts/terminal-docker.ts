@@ -9,6 +9,7 @@ export type DockerSection = 'containers'|'images'|'usage'|'compose';
 export interface ComposeProject {
   name:string;directory:string;status:string;canOpen:boolean;
 }
+export interface ComposeLogLine {at:string;service:string;replica:string;text:string}
 export interface ComposeLink {from:string;to:string}
 export interface ComposeDependency extends ComposeLink {
   condition:'service_started'|'service_healthy'|'service_completed_successfully';required:boolean;
@@ -40,6 +41,7 @@ export interface ComposeGraph {
 }
 export type DockerView =
   | ComposeGraph
+  | {kind:'composeLogs';lines:ComposeLogLine[];errors:string[]}
   | {kind:'composeProjects';projects:ComposeProject[]}
   | {kind:'composeEnvironment';rows:ComposeEnvironmentRow[]}
   | {kind:'composeRuntime';instances:ComposeInstance[]}
@@ -58,6 +60,7 @@ export const dockerRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('composeProjects')}),
   z.object({kind:z.literal('composeGraph'),project:service.optional()}),
   z.object({kind:z.literal('composeRuntime')}),
+  z.object({kind:z.literal('composeLogs'),project:service,services:z.array(service)}),
   z.object({kind:z.literal('composeEnvironment'),service,id:dockerContainerIdSchema.optional()}),
   z.object({kind:z.literal('composePreview'),revision:z.string(),replicas:z.array(z.object({service,count:z.number().int().nonnegative()})).optional(),links:z.array(z.object({from:service,to:service})),images:z.array(z.object({service,tag:z.string().regex(composeTagPattern)})).optional(),ports:z.array(z.object({service,index:z.number().int().nonnegative(),published:z.number().int().min(1).max(65535)})).optional()}),
   z.object({kind:z.literal('composeSave'),ticket:z.uuid()}),

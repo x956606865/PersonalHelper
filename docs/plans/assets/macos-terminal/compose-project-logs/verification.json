@@ -1,0 +1,40 @@
+{
+  "requestId": "req-3f8d2067",
+  "host": "tester@fixture:52576",
+  "containers": {
+    "orders/api/1": "401a8193543565062b92f5be66a99b6e0e08b628c6f0519b6ce90b18a73dd9df",
+    "orders/api/2": "c6e911d0cb89622353960606d7818e339d462c7e194b9427db9bc89f8a4a3da4",
+    "orders/web/1": "a9d773201fd62b703351ce8897d91fbf2e4ee20e9f25827845e5d3369de6fb40",
+    "orders/worker/1": "38abace539216545d06ae1e0faec04e3e74e03afe7caa8f9d5b224a2c0e7c270",
+    "inventory/api/1": "67c4df85b402eb6a6be513721eb60cea4a8b5d538a9ef4e571dfff719c2a8bf4"
+  },
+  "expected": [
+    {
+      "at": "2026-11-27T03:30:57.003225423Z",
+      "source": "web #1",
+      "text": "req-3f8d2067 INFO request accepted"
+    },
+    {
+      "at": "2026-11-27T03:30:59.450388799Z",
+      "source": "api #2",
+      "text": "req-3f8d2067 INFO job queued"
+    },
+    {
+      "at": "2026-11-27T03:31:01.321508592Z",
+      "source": "worker #1",
+      "text": "req-3f8d2067 ERROR dispatch failed"
+    }
+  ],
+  "filtered": [
+    {
+      "at": "2026-11-27T03:30:59.450388799Z",
+      "source": "api #2",
+      "text": "req-3f8d2067 INFO job queued"
+    }
+  ],
+  "inventory": {
+    "at": "2026-11-27T03:30:56.497956798Z",
+    "text": "req-3f8d2067 INFO inventory lookup"
+  },
+  "workerExit": 7
+}

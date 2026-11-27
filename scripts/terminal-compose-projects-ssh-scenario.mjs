@@ -10,6 +10,7 @@ const exec=promisify(execFile);
 
 export async function verify(ctx){
   const {page,editor,run,root,port,container,docker,put,remoteExec,shots,tag}=ctx;
+  const logs=ctx.projectLogs ? await import('./terminal-compose-project-logs-scenario.mjs') : undefined;
   const projects=['orders','inventory'];
   const label='rei.acceptance='+tag,ids=new Set();
   const deployment=name=>path.join(root,'deploy',name);
@@ -29,7 +30,7 @@ export async function verify(ctx){
     for(const name of projects){
       assert.equal(docker('ps','-aq','--filter','label=com.docker.compose.project='+name),'','测试需要未占用的项目名 '+name);
       const dir=deployment(name),file=path.join(dir,'service.yaml');
-      const source=`name: source-${name}
+      const source=logs ? logs.fixture(name,label,tag) : `name: source-${name}
 services:
   api:
     image: debian:bookworm-slim
@@ -42,15 +43,16 @@ services:
       remoteExec('mkdir','-p',dir);put(file,source);
       await mkdir(dir,{recursive:true});await writeFile(file,source);
       docker('compose','--project-directory',dir,'-p',name,'-f',file,'create','--pull','never');
-      ids.add(docker('compose','--project-directory',dir,'-p',name,'-f',file,'ps','--all','-q','--no-trunc'));
+      for(const id of docker('compose','--project-directory',dir,'-p',name,'-f',file,'ps','--all','-q','--no-trunc').split('\n'))ids.add(id);
       await rm(file); // Only the SSH host retains configuration during the UI scenario.
     }
-    assert.equal(ids.size,2);
+    assert.equal(ids.size,logs?5:2);
     await engine.start();forwarded=true;
     await engine.startFixtures(async()=>{
       for(const name of projects)await exec('docker',['exec','-u','tester','-w',deployment(name),container,'docker','compose','-p',name,'-f','service.yaml','start']);
     });
     await run('cd ~',0);
+    if(logs){await logs.verify({page,docker,tag,shots,ids,engine});return;}
     const draft='printf "%s" ';
     await editor.fill(draft);
     const before=snapshot();

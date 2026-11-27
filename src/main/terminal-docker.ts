@@ -1,5 +1,6 @@
 import {ComposeEditor} from './terminal-compose-graph';
 import {discoverProjects,type Deployment} from './terminal-compose-projects';
+import {readProjectLogs} from './terminal-compose-logs';
 import {compareEnvironment} from './terminal-compose-environment';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -151,6 +152,9 @@ export class PaneDocker {
         }
         return {kind:'composeEnvironment',rows:compareEnvironment(configured,entries)};
       }
+      case 'composeLogs':
+        if(this.graphProject!==req.project)throw new Error('项目已切换，请重新打开项目日志。');
+        return readProjectLogs(req.project,req.services,(args,merge)=>this.run(args,{merge}));
       case 'composeRuntime': return this.composeRuntime();
       case 'logs': {
         const output=await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true});
