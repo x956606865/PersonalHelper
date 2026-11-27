@@ -541,7 +541,12 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .ssh-directory-list button[aria-pressed=true] {background:var(--muted);font-weight:600}
 .ssh-directory-list button span {flex:1;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .ssh-directory-list p {padding:8px;color:var(--muted-foreground);margin:0}
-.ssh-upload-files {display:grid;justify-items:start;gap:9px}
+.ssh-upload-summary {display:flex;align-items:center;justify-content:space-between}
+.ssh-upload-files {max-height:42vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:4px 8px}
+.ssh-upload-files>div {padding:7px 4px;align-items:baseline}
+.ssh-upload-files svg {align-self:center;color:var(--muted-foreground)}
+.ssh-upload-files span {min-width:0;flex:1;font:12px/1.6 var(--font-mono);white-space:pre-wrap}
+.ssh-upload-files small {color:var(--destructive);text-align:right;max-width:46%}
 .ssh-upload-destination {background:var(--muted);border-radius:8px;padding:9px;overflow-wrap:anywhere}
 .ssh-browse-back {margin-right:auto}
 

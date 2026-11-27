@@ -2,11 +2,11 @@ import {createHash,randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
 import {execFile,spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
-import {mkdtemp,open,rename,rm} from 'node:fs/promises';
+import {lstat,mkdtemp,open,readdir,rename,rm} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {remoteLogLimit,type RemoteLogChunk} from '../contracts/terminal';
-import type {RemoteFileEntry} from '../contracts/terminal';
+import type {RemoteFileEntry,UploadSelection} from '../contracts/terminal';
 import type {SshConnection} from './terminal-ssh';
 
 function directory(cwd:string) {
@@ -17,28 +17,81 @@ function filename(name:string) {
   if (!name || name==='.' || name==='..' || name!==basename(name) || name.includes('\0')) throw new Error('无效的文件名。');
   return name;
 }
+type UploadEntry=Omit<UploadSelection,'id'> & {source:string};
+
+// Both inspection and transfer walk the same relative path. Only transfer creates parents.
+const inspectPath=`inspect_path() {
+  status=ready
+  rest=$1
+  parent=.
+  while [ "$rest" != "\${rest#*/}" ]; do
+    parent="$parent/\${rest%%/*}"
+    rest=\${rest#*/}
+    if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then status=parent; return; fi
+    if [ "$3" = create ] && [ ! -d "$parent" ]; then mkdir -p "$parent" || exit 1; fi
+  done
+  dest="$parent/$rest"
+  if [ -L "$dest" ] || [ -e "$dest" ]; then
+    if [ "$2" != directory ] || [ ! -d "$dest" ] || [ -L "$dest" ]; then status=exists; fi
+  fi
+}`;
+const inspectUploads=`set -eu
+cd "$1"
+shift
+${inspectPath}
+while [ "$#" -gt 0 ]; do inspect_path "$1" "$2" check; printf '%s\\n' "$status"; shift 2; done`;
+async function uploadMetadata(remote:SshConnection,script:string,args:string[]) {
+  try{return await remote.readFileNames(script,args);}
+  catch(reason){throw new Error((reason as {stderr?:string}).stderr?.trim() || '无法访问远端上传目录。');}
+}
+export async function prepareUploads(remote:SshConnection,cwd:string,paths:string[]) {
+  directory(cwd);
+  const entries:UploadEntry[]=[];
+  async function visit(source:string,name:string) {
+    const info=await lstat(source);
+    if(info.isFile()){entries.push({source,name,kind:'file'});return;}
+    if(!info.isDirectory())throw new Error('请选择普通文件或文件夹，无法上传：'+name);
+    const children=(await readdir(source)).sort();
+    if(!children.length)entries.push({source,name,kind:'directory'});
+    for(const child of children)await visit(join(source,child),name+'/'+child);
+  }
+  for(const source of paths){
+    if(!isAbsolute(source) || source.includes('\0'))throw new Error('请选择本机文件或文件夹。');
+    await visit(source,filename(basename(source)));
+  }
+  for(let i=0;i<entries.length;i+=24){
+    const batch=entries.slice(i,i+24);
+    const result=await uploadMetadata(remote,inspectUploads,[cwd,...batch.flatMap(item=>[item.name,item.kind])]);
+    const statuses=result.trimEnd().split('\n');
+    if(statuses.length!==batch.length)throw new Error('未能核对远端文件，请重新选择。');
+    batch.forEach((item,index)=>{
+      switch(statuses[index]){
+        case 'ready':break;
+        case 'exists':item.conflict='远端已有同名项';break;
+        case 'parent':item.conflict='远端上级路径不是普通目录';break;
+        default:throw new Error('未能核对远端文件，请重新选择。');
+      }
+    });
+  }
+  return entries;
+}
+
 // The native picker and the preload's File bridge are the only issuers. Each window
 // has one transfer dialog. A fresh choice replaces its previous selection.
 export class UploadSelections {
-  private batches=new Map<number,{pane:string;cwd:string;files:Map<string,string>}>();
-  select(owner:number,pane:string,cwd:string,paths:string[]) {
-    directory(cwd);
-    const files=new Map<string,string>();
-    for(const path of paths) {
-      if(!isAbsolute(path) || path.includes('\0'))throw new Error('请选择本机文件。');
-      files.set(randomUUID(),path);
-    }
+  private batches=new Map<number,{pane:string;cwd:string;files:Map<string,UploadEntry>}>();
+  select(owner:number,pane:string,cwd:string,entries:UploadEntry[]):UploadSelection[] {
+    const files=new Map<string,UploadEntry>(entries.map(entry=>[randomUUID(),entry]));
     this.batches.set(owner,{pane,cwd,files});
-    return [...files].map(([id,path])=>({id,name:basename(path)}));
+    return [...files].map(([id,{name,kind,conflict}])=>({id,name,kind,conflict}));
   }
-  async upload(owner:number,pane:string,cwd:string,id:string,send:(path:string)=>Promise<void>) {
+  async upload(owner:number,pane:string,cwd:string,id:string,send:(entry:UploadEntry)=>Promise<void>) {
     const batch=this.batches.get(owner);
-    const path=batch?.files.get(id);
-    if(!batch || !path || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请选择要上传到此处的本机文件。');
+    const entry=batch?.files.get(id);
+    if(!batch || !entry || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请选择要上传到此处的本机文件。');
     batch.files.delete(id);
-    // Reserve only during transfer. Restore the same selection on a retriable failure.
-    try { await send(path); }
-    catch(error){batch.files.set(id,path);throw error;}
+    try { await send(entry); }
+    catch(error){batch.files.set(id,entry);throw error;}
   }
   clear(owner:number){this.batches.delete(owner);}
 }
@@ -64,7 +117,7 @@ export async function remoteEntries(remote:SshConnection,cwd:string):Promise<Rem
 }
 
 function channel(remote:SshConnection,script:string,args:string[]) {
-  const child=spawn('/usr/bin/ssh',remote.transferArgs(script,args),{stdio:'pipe'});
+  const child=spawn(remote.binary,remote.transferArgs(script,args),{stdio:'pipe',env:remote.env});
   let error='';
   child.stderr.on('data',data=>{error=(error+data).slice(-2000);});
   const closed=new Promise<void>((resolve,reject)=>{
@@ -111,21 +164,27 @@ export function openRemoteLog(remote:SshConnection,cwd:string,name:string,token:
 
 const uploadScript=`set -eu
 cd "$1"
-dest=./$2
-if [ -e "$dest" ] || [ -L "$dest" ]; then echo '目标已有同名文件或目录' >&2; exit 1; fi
-tmp=$(mktemp .rei-upload.XXXXXXXX)
+${inspectPath}
+inspect_path "$2" "$3" create
+case "$status" in
+  exists) echo '远端已有同名项' >&2; exit 1;;
+  parent) echo '远端上级路径不是普通目录' >&2; exit 1;;
+esac
+if [ "$3" = directory ]; then mkdir -p "$dest"; exit; fi
+tmp=$(mktemp "$parent/.rei-upload.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp"
-[ "$(wc -c < "$tmp" | tr -d ' ')" = "$3" ] || { echo '文件长度不符' >&2; exit 1; }
+[ "$(wc -c < "$tmp" | tr -d ' ')" = "$4" ] || { echo '文件长度不符' >&2; exit 1; }
 ln "$tmp" "$dest"`;
-export async function uploadRemote(remote:SshConnection,cwd:string,source:string) {
+export async function uploadRemote(remote:SshConnection,cwd:string,{source,name,kind}:UploadEntry) {
   directory(cwd);
   if (!isAbsolute(source)) throw new Error('请选择本机文件。');
+  if(kind==='directory'){await uploadMetadata(remote,uploadScript,[cwd,name,kind]);return;}
   const file=await open(source,'r');
   try {
     const stat=await file.stat();
     if (!stat.isFile()) throw new Error('请选择普通文件。');
-    const {child,closed}=channel(remote,uploadScript,[cwd,filename(basename(source)),String(stat.size)]);
+    const {child,closed}=channel(remote,uploadScript,[cwd,name,kind,String(stat.size)]);
     child.stdout.resume();
     const sent=pipeline(file.createReadStream(),child.stdin);
     await Promise.all([closed,sent]).catch(async error=>{child.kill();await Promise.allSettled([closed,sent]);throw error;});

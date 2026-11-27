@@ -24,7 +24,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
-import {UploadSelections,remoteEntries,uploadRemote,downloadRemote,readHostText,saveHostText} from './terminal-file-transfer';
+import {UploadSelections,prepareUploads,remoteEntries,uploadRemote,downloadRemote,readHostText,saveHostText} from './terminal-file-transfer';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
@@ -262,20 +262,18 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:upload-choose',async(event,...args:[string,string])=>{
     const id=owner(event,args,2),[pane,cwd]=args,window=BrowserWindow.fromId(id)!;
     host.remote(id,pane);
-    const result=await dialog.showOpenDialog(window,{title:'选择要上传的文件',properties:['openFile','multiSelections']});
+    const result=await dialog.showOpenDialog(window,{title:'选择要上传的文件',properties:['openFile','openDirectory','multiSelections']});
     if(result.canceled)return [];
-    host.remote(id,pane);
-    return uploadSelections.select(id,pane,cwd,result.filePaths);
+    return uploadSelections.select(id,pane,cwd,await prepareUploads(host.remote(id,pane),cwd,result.filePaths));
   });
-  ipcMain.handle('terminal:upload-drop',(event,...args:[string,string,string[]])=>{
+  ipcMain.handle('terminal:upload-drop',async(event,...args:[string,string,string[]])=>{
     const id=owner(event,args,3),[pane,cwd,files]=args;
-    host.remote(id,pane);
-    return uploadSelections.select(id,pane,cwd,files);
+    return uploadSelections.select(id,pane,cwd,await prepareUploads(host.remote(id,pane),cwd,files));
   });
   ipcMain.handle('terminal:upload',(event,...args:[string,string,string])=>{
     const id=owner(event,args,3),[pane,cwd,selection]=args;
     const remote=host.remote(id,pane);
-    return uploadSelections.upload(id,pane,cwd,selection,path=>uploadRemote(remote,cwd,path));
+    return uploadSelections.upload(id,pane,cwd,selection,entry=>uploadRemote(remote,cwd,entry));
   });
   ipcMain.handle('terminal:download',async(event,...args:[string,string,string])=>{
     const id=owner(event,args,3), [pane,cwd,name]=args;

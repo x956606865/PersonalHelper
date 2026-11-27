@@ -6,9 +6,9 @@ import { promisify } from 'node:util';
 import { waitFor } from './terminal-stream-fixture.mjs';
 
 const run = promisify(execFile);
-const apple = async (script, ...args) => (await run('/usr/bin/osascript', ['-e', script, ...args])).stdout.trim();
+export const apple = async (script, ...args) => (await run('/usr/bin/osascript', ['-e', script, ...args])).stdout.trim();
 
-async function dragFromFinder(windowId, items, target) {
+export async function dragFromFinder(windowId, items, target) {
   await apple(`on run argv
     tell application "Finder"
       set index of Finder window id (item 1 of argv as integer) to 1

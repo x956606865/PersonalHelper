@@ -8,10 +8,11 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-file-browser-');
+const folderTest=process.argv.includes('--folder-upload');
 const editTest=process.argv.includes('--edit-text');
 const rotationTest=process.argv.includes('--log-rotation');
 const logTest=rotationTest || process.argv.includes('--logs');
-const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',editTest?'ssh-text-editor':rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser'));
+const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',folderTest?'ssh-folder-upload':editTest?'ssh-text-editor':rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser'));
 const config=root+'/ssh_config',cwd='/srv/checkout',log=logTest?'app.log':"订单 John's.log",upload='巡检 记录.bin',archive="归档 John's";
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[],payload=randomBytes(65536);
@@ -121,7 +122,10 @@ try{
     await run('echo $$ > /tmp/final.pid');assert.equal(qa.run('cat','/tmp/final.pid'),qa.run('cat','/tmp/start.pid'));
     console.log(JSON.stringify({preview:200,first:'qa 041',last:'qa 240',tailPid:pid,tailExited:true,copy:marker,sshPid:qa.run('cat','/tmp/final.pid')}));
   }
-  if(editTest){
+  if(folderTest){
+    const {verifyFolderUpload}=await import('./terminal-ssh-folder-upload-scenario.mjs');
+    await verifyFolderUpload({app,page,panel,pane,root,shots,cwd,connect,qa,prod});
+  }else if(editTest){
     const {verifyEdit}=await import('./terminal-ssh-text-editor-scenario.mjs');
     await verifyEdit({qa,prod,connect,openFiles,panel,page,editor,shots,docker});
   }else if(rotationTest){
@@ -156,7 +160,7 @@ try{
     assert.equal(qa.run('cat',cwd+'/logs/'+next),'existing');
     await panel.screenshot({path:shots+'/upload-retry.png'});
     qa.run('mv',cwd+'/logs/'+next,cwd+'/logs/existing.txt');
-    await button(panel,'上传').click();await panel.waitFor({state:'hidden'});
+    await button(panel,'重试未上传项').click();await panel.waitFor({state:'hidden'});
     assert.equal(qa.run('cat',cwd+'/logs/'+next),'retry contents');
     assert.deepEqual(execFileSync('docker',['exec',qa.id,'cat',cwd+'/logs/'+upload]),payload);
     assert.ok(missing(prod,cwd+'/logs/'+upload));assert.ok(missing(qa,cwd+'/'+upload));

@@ -126,16 +126,16 @@ test('startup failure can be retried with the same view id', () => {
 
 test('failed SSH uploads can be retried on their original target; successful files are consumed once', async () => {
   const choices=new UploadSelections();
-  const [first,second]=choices.select(1,'pane-a','/remote',['/one/log.txt','/two/log.txt']);
+  const [first,second]=choices.select(1,'pane-a','/remote',['/one/log.txt','/two/log.txt'].map(source=>({source,name:'log.txt',kind:'file'})));
   assert.equal(first!.name,second!.name);
-  const send=async(path:string)=>{ assert.equal(path,'/one/log.txt'); };
+  const send=async({source}:{source:string})=>{ assert.equal(source,'/one/log.txt'); };
   await assert.rejects(choices.upload(2,'pane-a','/remote',first!.id,send));
   await assert.rejects(choices.upload(1,'pane-b','/remote',first!.id,send));
   await assert.rejects(choices.upload(1,'pane-a','/elsewhere',first!.id,send));
   await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,async()=>{throw new Error('collision');}),/collision/);
   let finish!:()=>void;
-  const pending=choices.upload(1,'pane-a','/remote',first!.id,path=>{
-    assert.equal(path,'/one/log.txt');return new Promise<void>(resolve=>{finish=resolve;});
+  const pending=choices.upload(1,'pane-a','/remote',first!.id,({source})=>{
+    assert.equal(source,'/one/log.txt');return new Promise<void>(resolve=>{finish=resolve;});
   });
   await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,send));
   finish();await pending;

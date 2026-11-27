@@ -30,7 +30,7 @@ export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?
 export const remoteLogLimit=256 * 1024;
 export interface RemoteLogChunk {token:string;text:string;truncated:boolean}
 export interface RemoteFileEntry {name:string;kind:'directory'|'file'}
-export interface UploadSelection {id:string;name:string}
+export interface UploadSelection {id:string;name:string;kind:'file'|'directory';conflict?:string}
 
 export interface TerminalClient {
   onReadHistory(pane:string,read:(cwd:string,q:import('./runtime-history').HistoryQuery)=>import('./runtime-history').HistoryRow[]):()=>void;

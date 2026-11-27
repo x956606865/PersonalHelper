@@ -1,0 +1,57 @@
+{
+  "drop": "Finder mouse drag",
+  "cwd": "/srv/checkout",
+  "tree": [
+    "",
+    "/.manifest",
+    "/assets",
+    "/assets/app.js",
+    "/assets/empty",
+    "/assets/静态 文件",
+    "/assets/静态 文件/图'片.bin",
+    "/index.html"
+  ],
+  "pending": [
+    "dist/assets/app.js"
+  ],
+  "originalPreservedSha256": "3a9a6d33583a4df84c1a5d60c4545bd84cede9382864057bf71fca24e7e1b0e1",
+  "unchangedStamps": {
+    "qa": {
+      ".manifest": "3835193:1795757935",
+      "index.html": "3835199:1795757935",
+      "assets/app.js": "3835195:1795757935",
+      "assets/静态 文件/图'片.bin": "3835198:1795757935"
+    },
+    "prod": {
+      ".manifest": "3835205:1795757938",
+      "index.html": "3835209:1795757938",
+      "assets/静态 文件/图'片.bin": "3835208:1795757938"
+    }
+  },
+  "hashes": [
+    {
+      "path": ".manifest",
+      "source": "ab06b32fdf922ebc6e4e4388083c71e514141d4ae8e0ea4cffa1907d0d725d06",
+      "qa": "ab06b32fdf922ebc6e4e4388083c71e514141d4ae8e0ea4cffa1907d0d725d06",
+      "prod": "ab06b32fdf922ebc6e4e4388083c71e514141d4ae8e0ea4cffa1907d0d725d06"
+    },
+    {
+      "path": "index.html",
+      "source": "991edee0b90c3c8b6686cfad4986d20e3d38dfc9ce3f612a19c37caa32efc253",
+      "qa": "991edee0b90c3c8b6686cfad4986d20e3d38dfc9ce3f612a19c37caa32efc253",
+      "prod": "991edee0b90c3c8b6686cfad4986d20e3d38dfc9ce3f612a19c37caa32efc253"
+    },
+    {
+      "path": "assets/app.js",
+      "source": "937204191cbc62a9ca503ea9f06b42d271853b859759fc05cc330299cfa9c580",
+      "qa": "937204191cbc62a9ca503ea9f06b42d271853b859759fc05cc330299cfa9c580",
+      "prod": "937204191cbc62a9ca503ea9f06b42d271853b859759fc05cc330299cfa9c580"
+    },
+    {
+      "path": "assets/静态 文件/图'片.bin",
+      "source": "f23e2d13036d3970e6c634723e8cbe8fa5e21ec59880ff42f1bc9101eb34788e",
+      "qa": "f23e2d13036d3970e6c634723e8cbe8fa5e21ec59880ff42f1bc9101eb34788e",
+      "prod": "f23e2d13036d3970e6c634723e8cbe8fa5e21ec59880ff42f1bc9101eb34788e"
+    }
+  ]
+}

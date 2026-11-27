@@ -28,6 +28,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   const toast=useToast();
   const [cwd,setCwd]=useState(target.cwd);
   const [paths,setPaths]=useState(target.paths);
+  const [retry,setRetry]=useState(false);
   const [review,setReview]=useState(target.paths.length>0);
   const [entries,setEntries]=useState<RemoteFileEntry[]>();
   const [name,setName]=useState('');
@@ -38,6 +39,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   const [revision,setRevision]=useState(0);
   const list=useRef<HTMLDivElement>(null);
   const focusListing=useRef(false);
+  const conflicts=paths.filter(item=>item.conflict).length;
   const selected=entries?.find(entry=>entry.name===name);
   useEffect(()=>{
     if(review)return;
@@ -66,7 +68,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     setBusy(true);setError('');
     try {
       const picked=await client.chooseUploadFiles(pane,cwd);
-      if(picked.length){setPaths(picked);setReview(true);}
+      if(picked.length){setPaths(picked);setRetry(false);setReview(true);}
     }catch(reason){setError(message(reason));}finally{setBusy(false);}
   }
   async function transfer(){
@@ -74,10 +76,19 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     setBusy(true);setError('');
     try{
       if(review){
+        let failed=0;
         for(const file of paths){
-          await client.uploadFile(pane,cwd,file.id);
-          setPaths(rest=>rest.filter(item=>item.id!==file.id));
+          if(!retry && file.conflict){failed++;continue;}
+          try {
+            await client.uploadFile(pane,cwd,file.id);
+            setPaths(rest=>rest.filter(item=>item.id!==file.id));
+          }catch(reason){
+            failed++;
+            const conflict=message(reason);
+            setPaths(rest=>rest.map(item=>item.id===file.id?{...item,conflict}:item));
+          }
         }
+        if(failed){setRetry(true);setError('请处理下列未上传项后重试。');return;}
         toast('success','已上传到 '+host+' · '+cwd);
       }else if(selected){
         if(!await client.downloadFile(pane,cwd,selected.name))return;
@@ -99,7 +110,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     {!review && selected?.kind==='file' && <button className="btn btn-secondary" disabled={busy} onClick={()=>setLog(selected.name)}>查看日志</button>}
     <button className="btn btn-ghost" disabled={busy} onClick={close}>取消</button>
     <button className="btn btn-primary" disabled={busy || (review?!paths.length:!selected)} onClick={()=>void transfer()}>
-      {busy?'处理中…':review?'上传':selected?.kind==='directory'?'打开文件夹':'下载到…'}</button>
+      {busy?'处理中…':review?(retry?'重试未上传项':'上传'):selected?.kind==='directory'?'打开文件夹':'下载到…'}</button>
   </>}>
     <div className="ssh-file-browser">
       <header><Icon name="server"/><strong>{host}</strong>
@@ -107,9 +118,14 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
           onClick={()=>{setEntries(undefined);setRevision(i=>i+1);}}><Icon name="refresh" size={14}/></button>}
       </header>
       {review?<><code className="ssh-upload-destination">{cwd}</code>
-        <div className="ssh-upload-files">{paths.map(file=><div key={file.id}><Icon name="file"/>{file.name}</div>)}
-          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void choose()}>选择本机文件…</button>
-        </div></>:<>
+        <div className="ssh-upload-summary"><strong>{retry?'待重试':'待上传'} · {paths.length} 项{!retry && conflicts>0 && '（将跳过 '+conflicts+' 项冲突）'}</strong>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>void choose()}>重新选择…</button>
+        </div>
+        <div className="ssh-upload-files" aria-label="上传清单">{paths.map(file=><div key={file.id}>
+          <Icon name={file.kind==='directory'?'folder':'file'} size={16}/>
+          <span>{file.name}{file.kind==='directory' && '/'}</span>
+          {file.conflict && <small>{file.conflict}</small>}
+        </div>)}</div></>:<>
         <DirectoryPath cwd={cwd} open={browse} disabled={busy}/>
         <div className="ssh-directory-list" ref={list} role="group" aria-label="远端文件" tabIndex={-1}>
           {!entries?<p role="status">正在读取目录…</p>:entries.length?entries.map(entry=>
