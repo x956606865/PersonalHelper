@@ -31,6 +31,7 @@ export interface ComposeEnvironmentRow {
   actual:string|null;
   status:'changed'|'same'|'containerOnly'|'noContainer';
 }
+export interface ComposeContainerImpact {name:string;action:string}
 export interface ComposeInstance {
   id:string;service:string;name:string;state:string;exitCode:number;health?:string;
   mounts:ComposeMount[];bindings:string[];imageRef:string;imageId:string;
@@ -49,6 +50,7 @@ export type DockerView =
   | {kind:'composeProjects';projects:ComposeProject[]}
   | {kind:'composeEnvironment';rows:ComposeEnvironmentRow[]}
   | {kind:'composeRuntime';instances:ComposeInstance[]}
+  | {kind:'composeApplyPreview';containers:ComposeContainerImpact[];warnings:string[]}
   | {kind:'composePreview';ticket:string;before:string;after:string}
   | {kind:'containers'; containers:DockerContainer[]}
   | {kind:'images'; images:{id:string; name:string; size:string; age:string}[]}
@@ -70,6 +72,7 @@ export const dockerRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('composeEnvironment'),service,id:dockerContainerIdSchema.optional()}),
   z.object({kind:z.literal('composePreview'),revision:z.string(),replicas:z.array(z.object({service,count:z.number().int().nonnegative()})).optional(),links:z.array(z.object({from:service,to:service})),images:z.array(z.object({service,tag:z.string().regex(composeTagPattern)})).optional(),ports:z.array(z.object({service,index:z.number().int().nonnegative(),published:z.number().int().min(1).max(65535)})).optional()}),
   z.object({kind:z.literal('composeSave'),ticket:z.uuid()}),
+  z.object({kind:z.literal('composeApplyPreview'),revision:z.string(),service:service.optional()}),
   z.object({kind:z.literal('composeApply'),revision:z.string(),service:service.optional()}),
   z.object({kind:z.literal('selectLog'),id:dockerContainerIdSchema,revision:z.uuid(),line:z.number().int().positive()}),
   z.object({kind:z.literal('trustLog'),revision:z.uuid()}),

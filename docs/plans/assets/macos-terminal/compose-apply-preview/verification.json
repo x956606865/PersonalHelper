@@ -1,0 +1,106 @@
+{
+  "host": "tester@fixture:56450",
+  "initial": {
+    "db": {
+      "id": "a08cb2d860b30d5f3ef7ca2c536b97a27dd785e5b702c87ccab0e8f5437682d3",
+      "started": "2026-11-27T04:39:10.461617596Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "web": {
+      "id": "624fd9bcb3f35d780d37c3da1fe5a6084cdbd5c3bd898c905bb3b746a81b6f22",
+      "started": "2026-11-27T04:39:10.388990429Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "api": {
+      "id": "7986ab6e89f15867a50d5b68ed18c1c954efbdd4e6ab8701f16c9ba98ceb1ba1",
+      "started": "2026-11-27T04:39:10.529711888Z",
+      "running": true,
+      "image": "rei-orders-46999485:v1"
+    }
+  },
+  "predicted": {
+    "db": {
+      "id": "a08cb2d860b30d5f3ef7ca2c536b97a27dd785e5b702c87ccab0e8f5437682d3",
+      "started": "2026-11-27T04:39:10.461617596Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "web": {
+      "id": "624fd9bcb3f35d780d37c3da1fe5a6084cdbd5c3bd898c905bb3b746a81b6f22",
+      "started": "2026-11-27T04:39:10.388990429Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "api": {
+      "id": "7986ab6e89f15867a50d5b68ed18c1c954efbdd4e6ab8701f16c9ba98ceb1ba1",
+      "started": "2026-11-27T04:39:10.529711888Z",
+      "running": true,
+      "image": "rei-orders-46999485:v1"
+    }
+  },
+  "cancelled": {
+    "db": {
+      "id": "a08cb2d860b30d5f3ef7ca2c536b97a27dd785e5b702c87ccab0e8f5437682d3",
+      "started": "2026-11-27T04:39:10.461617596Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "web": {
+      "id": "624fd9bcb3f35d780d37c3da1fe5a6084cdbd5c3bd898c905bb3b746a81b6f22",
+      "started": "2026-11-27T04:39:10.388990429Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "api": {
+      "id": "7986ab6e89f15867a50d5b68ed18c1c954efbdd4e6ab8701f16c9ba98ceb1ba1",
+      "started": "2026-11-27T04:39:10.529711888Z",
+      "running": true,
+      "image": "rei-orders-46999485:v1"
+    }
+  },
+  "applied": {
+    "api": {
+      "id": "585b873ae5aad74d8dc3e926574eb3210d04a8fc8f3c0120572d0e307c71c12c",
+      "started": "2026-11-27T04:39:15.271885834Z",
+      "running": true,
+      "image": "rei-orders-46999485:v2"
+    },
+    "db": {
+      "id": "a08cb2d860b30d5f3ef7ca2c536b97a27dd785e5b702c87ccab0e8f5437682d3",
+      "started": "2026-11-27T04:39:10.461617596Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    },
+    "web": {
+      "id": "624fd9bcb3f35d780d37c3da1fe5a6084cdbd5c3bd898c905bb3b746a81b6f22",
+      "started": "2026-11-27T04:39:10.388990429Z",
+      "running": true,
+      "image": "debian:bookworm-slim"
+    }
+  },
+  "writes": [
+    [
+      "POST",
+      "/containers/create",
+      "api"
+    ],
+    [
+      "POST",
+      "/containers/7986ab6e89f15867a50d5b68ed18c1c954efbdd4e6ab8701f16c9ba98ceb1ba1/stop"
+    ],
+    [
+      "DELETE",
+      "/containers/7986ab6e89f15867a50d5b68ed18c1c954efbdd4e6ab8701f16c9ba98ceb1ba1"
+    ],
+    [
+      "POST",
+      "/containers/585b873ae5aad74d8dc3e926574eb3210d04a8fc8f3c0120572d0e307c71c12c/rename"
+    ],
+    [
+      "POST",
+      "/containers/585b873ae5aad74d8dc3e926574eb3210d04a8fc8f3c0120572d0e307c71c12c/start"
+    ]
+  ]
+}

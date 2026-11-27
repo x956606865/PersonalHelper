@@ -123,18 +123,19 @@ export class PaneDocker {
       const files=deployment?.files.map(file=>path.relative(directory,path.resolve(directory,file)));
       const fileArgs=(files ?? []).flatMap(file=>['-f',file]);
       const editor=new ComposeEditor(directory,this.remote,(args,input)=>
-        this.run([...base,...(args[0]==='-f'?[]:fileArgs),...args],{input,change:args[0]==='up'}),files);
+        this.run([...base,...(args[0]==='-f'?[]:fileArgs),...args],{input,change:args[0]==='up',merge:args[0]==='--dry-run'}),files);
       const graph=await editor.graph();
       this.editor=editor;
       this.graphProject=graph.project;
       return graph;
     }
-    if(req.kind==='composePreview' || req.kind==='composeSave' || req.kind==='composeApply'){
+    if(req.kind==='composePreview' || req.kind==='composeSave' || req.kind==='composeApplyPreview' || req.kind==='composeApply'){
       if(!this.editor)throw new Error('请先打开 Compose 画布。');
       switch(req.kind){
         case 'composePreview': return this.editor.preview(req.revision,req.links,req.ports,req.images,req.replicas);
         case 'composeSave': return this.editor.save(req.ticket);
-        case 'composeApply': await this.editor.apply(req.revision,req.service);return null;
+        case 'composeApplyPreview': return this.editor.apply(req.revision,req.service,true);
+        case 'composeApply': return this.editor.apply(req.revision,req.service);
       }
     }
     switch(req.kind) {

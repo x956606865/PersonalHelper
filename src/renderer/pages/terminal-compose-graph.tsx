@@ -1,6 +1,6 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import type {PointerEvent} from 'react';
-import type {ComposeGraph,ComposeLink,ComposeInstance,DockerRequest,DockerView} from '../../contracts/terminal-docker';
+import type {ComposeContainerImpact,ComposeGraph,ComposeLink,ComposeInstance,DockerRequest,DockerView} from '../../contracts/terminal-docker';
 import {composeTagPattern,type ComposeImageChange} from '../../contracts/terminal-docker';
 import {Icon} from '../components/icon';
 import {ComposeServiceDetail,conditions,nodeStatus,waitingLinks} from './terminal-compose-health';
@@ -77,7 +77,7 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
     setError('');setNotice('');
   }
   const [preview,setPreview]=useState<Preview>();
-  const [applyConfirm,setApplyConfirm]=useState<{service?:string}>();
+  const [applyConfirm,setApplyConfirm]=useState<{service?:string;containers:ComposeContainerImpact[];warnings:string[]}>();
   const [notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [instances,setInstances]=useState<ComposeInstance[]>();
   const [selected,setSelected]=useState<string>();
@@ -141,7 +141,7 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
       if(name && name!==wire.from)add(wire.from,name);else setWire(undefined);
     }
   }
-  async function change(action:'preview'|'save'|'apply'){
+  async function change(action:'preview'|'save'|'applyPreview'|'apply',service?:string){
     if(lock.current)return;
     lock.current=true;setBusy(true);setError('');setNotice('');
     try{
@@ -151,6 +151,9 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
       }else if(action==='save' && preview){
         const result=await request({kind:'composeSave',ticket:preview.ticket});
         if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPorts([]);setImages([]);setReplicaDrafts({});setPreview(undefined);setNotice('配置已保存');}
+      }else if(action==='applyPreview'){
+        const result=await request({kind:'composeApplyPreview',revision:graph.revision,service});
+        if(result?.kind==='composeApplyPreview')setApplyConfirm({service,containers:result.containers,warnings:result.warnings});
       }else if(action==='apply' && applyConfirm){
         await request({kind:'composeApply',revision:graph.revision,service:applyConfirm.service});setApplyConfirm(undefined);setNotice(applyConfirm.service?'已应用到 '+applyConfirm.service:'配置已应用');setRefresh(n=>n+1);
       }
@@ -179,7 +182,7 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
         <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>
         {!readOnly && <>{!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
         <button className="btn btn-secondary btn-sm" disabled={!dirty || !validReplicas || !validTags || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
-        <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>setApplyConfirm({})}>{selected?'应用整个项目':'应用'}</button></>}
+        <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>void change('applyPreview')}>{selected?'应用整个项目':'应用'}</button></>}
       </div>}</div>
     {readOnly && <ol className="compose-sources" aria-label="配置文件生效顺序">{graph.files.map((file,index)=>
       <li key={index}><code>{file}</code></li>)}</ol>}
@@ -187,12 +190,18 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
     {preview ? <><strong>保存前核对差异</strong><FileDiff before={preview.before} after={preview.after} beforeLabel={graph.files[0]!} afterLabel={graph.files[0]!}/>
       <div className="compose-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setPreview(undefined)}>取消</button>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('save')}>确认保存</button></div></> :
-    applyConfirm ? <div className="docker-confirm"><div className="compose-apply-target">
+    applyConfirm ? <section className="compose-impact" aria-label="应用预览">
+      <header><strong>预计受影响的容器</strong><span>{graph.project} · {applyConfirm.service ?? '整个项目'}</span></header>
+      {applyConfirm.containers.length ? <ul>{applyConfirm.containers.map(c=><li key={c.name}><code>{c.name}</code><strong>{c.action}</strong></li>)}</ul>
+        : <p>没有容器需要变更</p>}
+      {!!applyConfirm.warnings.length && <details className="compose-impact-warnings"><summary>Compose 提示（{applyConfirm.warnings.length}）</summary>
+        {applyConfirm.warnings.map(message=><p key={message}>{message}</p>)}</details>}
+      <div className="compose-apply-target">
       {applyConfirm.service && replicas && runningCount!==undefined && runningCount!==replicas.count &&
         <strong>{applyConfirm.service} 副本数：{runningCount} → {replicas.count}</strong>}
-      <strong>对 {graph.project} 执行 docker compose up -d{applyConfirm.service?' --no-deps '+applyConfirm.service:''}？</strong></div><div>
+      <code>docker compose up -d{applyConfirm.service?' --no-deps '+applyConfirm.service:''}</code></div><div className="compose-actions">
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setApplyConfirm(undefined)}>取消</button>
-      <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('apply')}>确认应用</button></div></div> : <>
+      <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('apply')}>确认应用</button></div></section> : <>
       <div className="compose-viewport" ref={viewport}><div className="compose-scale-frame" style={{width:width*scale,height:height*scale}}><div ref={board} className="compose-board" aria-label="服务画布" style={{width,height,transform:`scale(${scale})`}}
         onPointerMove={drag} onPointerUp={release} onPointerCancel={()=>{moving.current=undefined;setWire(undefined);}}>
         <svg width={width} height={height} className="compose-wires" aria-label="服务依赖"><defs><marker id={marker} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="context-stroke"/></marker></defs>
@@ -238,7 +247,7 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
               onChange={e=>editTag(selected,e.target.value)}/></label></div> : <code title="请在源文件中修改此引用">{selectedImage.reference}</code>}
         </div>}
         <ComposePorts name={selected} ports={graph.ports[selected] ?? []} drafts={ports} edit={editPort}/>
-        {!readOnly && <div className="compose-actions"><button className="btn btn-primary btn-sm" disabled={dirty || busy} onClick={()=>setApplyConfirm({service:selected})}>应用到 {selected}</button></div>}
+        {!readOnly && <div className="compose-actions"><button className="btn btn-primary btn-sm" disabled={dirty || busy} onClick={()=>void change('applyPreview',selected)}>应用到 {selected}</button></div>}
       </section>}
     </>}
   </section>;

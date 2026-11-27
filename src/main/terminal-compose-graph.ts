@@ -4,6 +4,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {readdir} from 'node:fs/promises';
 import {parseDocument,isMap,isSeq,isScalar} from 'yaml';
 import type {ComposeGraph,ComposeReplicaChange,ComposeLink,ComposeDependency,ComposePort,ComposePortChange,ComposeImageChange,ComposeImage} from '../contracts/terminal-docker';
+import {composeContainerImpact} from './terminal-compose-impact';
 import {replicaEdits,type ReplicaSettings} from './terminal-compose-replicas';
 import {portSpans,sourcePort} from './terminal-compose-ports';
 import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer';
@@ -178,8 +179,14 @@ export class ComposeEditor {
       throw new Error('配置已变化，请重新打开画布。');
     return this.graph();
   }
-  async apply(revision:string,service?:string) {
+  async apply(revision:string,service?:string,preview=false) {
     if((await this.source()).revision!==revision)throw new Error('配置已变化，请重新打开画布。');
-    await this.run(service?['up','-d','--no-deps','--',service]:['up','-d']);
+    const args=service?['up','-d','--no-deps','--',service]:['up','-d'];
+    if(preview){
+      const output=await this.run(['--dry-run','--progress','json',...args]);
+      return {kind:'composeApplyPreview' as const,...composeContainerImpact(output)};
+    }
+    await this.run(args);
+    return null;
   }
 }
