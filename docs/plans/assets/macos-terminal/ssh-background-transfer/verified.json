@@ -1,0 +1,17 @@
+{
+  "uploadSha256": "bf0b1bcc2e2acec6e48734767e269a09b283102383c061a1fed7957d0fb74c83",
+  "downloadSha256": "cb0e9b1da02433837f256d89986586dcbb0d9557e103fb0ccb8bbd0a379bd3f8",
+  "pending": [
+    "logs/zz-large.bin",
+    "logs/归档 John's",
+    "logs/订单 John's.log"
+  ],
+  "uploadRuns": 1,
+  "downloadRuns": 2,
+  "completedFileUntouched": true,
+  "partialFileRemoved": true,
+  "pwd": [
+    "/srv/checkout",
+    "/srv/checkout"
+  ]
+}

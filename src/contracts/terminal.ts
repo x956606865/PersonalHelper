@@ -50,10 +50,10 @@ export interface TerminalClient {
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
   chooseUploadFiles(pane:string,cwd:string):Promise<TransferSelection[]>;
   selectDroppedUploads(pane:string,cwd:string,files:File[]):Promise<TransferSelection[]>;
-  uploadFile(pane:string,cwd:string,selection:string):Promise<void>;
+  startFileTransfer(pane:string,cwd:string,direction:'upload'|'download',selections:string[]):Promise<string>;
+  retryFileTransfer(id:string,selection?:string):Promise<void>;
   chooseDownloadDirectory(pane:string,cwd:string,name:string):Promise<{destination:string;paths:TransferSelection[]}|null>;
-  downloadFolderItem(pane:string,cwd:string,selection:string):Promise<void>;
-  downloadFile(pane:string,cwd:string,name:string):Promise<boolean>;
+  downloadFile(pane:string,cwd:string,name:string):Promise<string|null>;
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;

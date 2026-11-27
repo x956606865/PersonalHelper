@@ -24,6 +24,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
+import {TransferJobs} from './terminal-transfer-jobs';
 import {TransferSelections,type UploadEntry,type DownloadEntry,prepareDownloads,downloadFolderItem,prepareUploads,remoteEntries,uploadRemote,downloadRemote,readHostText,saveHostText} from './terminal-file-transfer';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
@@ -134,6 +135,7 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
   }
 }) : undefined;
 
+const transferJobs=new TransferJobs();
 const uploadSelections=new TransferSelections<UploadEntry>();
 const downloadSelections=new TransferSelections<DownloadEntry>();
 const sshFiles=new SshFileAccess(path.join(userData,'ssh-file-permissions'));
@@ -234,11 +236,17 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     if (!refreshSeconds.some(value => value === seconds)) throw new Error('无效的刷新间隔。');
     return host.performance(id,pane,seconds);
   });
-  ipcMain.handle('terminal:background-list',(e,...args:[string|undefined])=>host.backgroundSnapshot(owner(e,args,1),args[0]));
+  ipcMain.handle('terminal:background-list',(e,...args:[string|undefined])=>{
+    const id=owner(e,args,1),commands=host.backgroundSnapshot(id,args[0]),files=transferJobs.snapshot(id,args[0]);
+    return {...commands,pending:files.pending,tasks:[...commands.tasks,...files.tasks].sort((a,b)=>b.started-a.started)};
+  });
   ipcMain.handle('terminal:background-start',(e,...args:[string,string,string])=>host.startBackground(owner(e,args,3),...args));
   ipcMain.handle('terminal:background-batch',(e,...args:Parameters<TerminalClient['startBackgroundBatch']>)=>host.startBackgroundBatch(owner(e,args,3),...args));
   ipcMain.handle('terminal:background-retry',(e,...args:[string])=>host.retryBackground(owner(e,args,1),args[0]));
-  ipcMain.handle('terminal:background-stop',(e,...args:[string])=>host.stopBackground(owner(e,args,1),args[0]));
+  ipcMain.handle('terminal:background-stop',(e,...args:[string])=>{
+    const id=owner(e,args,1);
+    return transferJobs.owns(id,args[0])?transferJobs.stop(id,args[0]):host.stopBackground(id,args[0]);
+  });
   ipcMain.handle('terminal:ssh-tunnels',(event,...args:[string,import('../contracts/ssh-tunnel').TunnelRequest])=>
     host.remote(owner(event,args,2),args[0]).tunnelRequest(args[1]));
   ipcMain.handle('terminal:remote-log',(e,...args:Parameters<TerminalClient['readRemoteLog']>)=>{
@@ -271,11 +279,17 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const id=owner(event,args,3),[pane,cwd,files]=args;
     return uploadSelections.select(id,pane,cwd,await prepareUploads(host.remote(id,pane),cwd,files));
   });
-  ipcMain.handle('terminal:upload',(event,...args:[string,string,string])=>{
-    const id=owner(event,args,3),[pane,cwd,selection]=args;
-    const remote=host.remote(id,pane);
-    return uploadSelections.transfer(id,pane,cwd,selection,entry=>uploadRemote(remote,cwd,entry));
+  ipcMain.handle('terminal:transfer-start',(event,...args:Parameters<TerminalClient['startFileTransfer']>)=>{
+    const id=owner(event,args,4),[pane,cwd,direction,ids]=args,remote=host.remote(id,pane);
+    if(direction==='upload'){
+      const items=uploadSelections.take(id,pane,cwd,ids);
+      return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:ctl=>uploadRemote(remote,cwd,entry,ctl)})));
+    }
+    if(direction!=='download')throw new Error('无效的传输方向。');
+    const items=downloadSelections.take(id,pane,cwd,ids);
+    return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:ctl=>downloadFolderItem(remote,cwd,entry,ctl)})),items[0]!.destination);
   });
+  ipcMain.handle('terminal:transfer-retry',(event,...args:[string,string|undefined])=>transferJobs.retry(owner(event,args,2),...args));
   ipcMain.handle('terminal:download-folder-choose',async(event,...args:[string,string,string])=>{
     const id=owner(event,args,3),[pane,cwd,name]=args;
     host.remote(id,pane);
@@ -285,18 +299,13 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const entries=await prepareDownloads(host.remote(id,pane),cwd,name,destination);
     return {destination,paths:downloadSelections.select(id,pane,cwd,entries)};
   });
-  ipcMain.handle('terminal:download-folder-item',(event,...args:[string,string,string])=>{
-    const id=owner(event,args,3),[pane,cwd,item]=args;
-    const remote=host.remote(id,pane);
-    return downloadSelections.transfer(id,pane,cwd,item,entry=>downloadFolderItem(remote,cwd,entry));
-  });
   ipcMain.handle('terminal:download',async(event,...args:[string,string,string])=>{
     const id=owner(event,args,3), [pane,cwd,name]=args;
     const remote=host.remote(id,pane);
     const picked=await dialog.showSaveDialog(BrowserWindow.fromId(id)!,{title:'下载远端文件',defaultPath:path.join(app.getPath('downloads'),path.basename(name))});
-    if (picked.canceled || !picked.filePath) return false;
-    await downloadRemote(remote,cwd,name,picked.filePath);
-    return true;
+    if (picked.canceled || !picked.filePath) return null;
+    const destination=picked.filePath;
+    return transferJobs.start(id,remote,cwd,'download',[{id:randomUUID(),name,kind:'file',send:ctl=>downloadRemote(remote,cwd,name,destination,ctl)}],destination);
   });
   ipcMain.handle('terminal:processes',(event,...args:[number,string|undefined])=>{
     const id=owner(event,args,2), [seconds,pane]=args;
@@ -419,7 +428,7 @@ let activateUpdate: (() => void) | undefined;
 let tray: Tray | undefined;
 const quit = new QuitCoordinator({
   owned: async () => {
-    const terminalSessions = terminals?.summary() ?? [];
+    const terminalSessions = [...terminals?.summary() ?? [],...transferJobs.summary()];
     if (!servicesHost) return terminalSessions;
     const names = new Map<string, string>();
     const owned = await servicesHost.ownedSummary();
@@ -445,7 +454,7 @@ const quit = new QuitCoordinator({
   setQuitting: quitting => { servicesHost?.runner.setQuitting(quitting); terminals?.setQuitting(quitting); },
   stopAll: async deadlineMs => {
     if (terminals) await terminalWorkspace?.save(terminals).catch(error => console.error('Saving terminal layout failed:', error));
-    await Promise.all([servicesHost?.runner.stopAll(deadlineMs), terminals?.stopAll()]);
+    await Promise.all([servicesHost?.runner.stopAll(deadlineMs),transferJobs.clear(),terminals?.stopAll()]);
   },
   close: async () => {
     closing = true;
@@ -489,6 +498,7 @@ app.on('before-quit', (event) => {
 function releaseWindow(window: BrowserWindow): void {
   const id = window.id;
   terminalActive.delete(id);
+  void transferJobs.clear(id);
   uploadSelections.clear(id);
   downloadSelections.clear(id);
   for (const [notice, owner] of terminalNotices) {

@@ -544,6 +544,9 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .ssh-download-locations {display:grid;grid-template-columns:auto 1fr;gap:7px 14px;align-items:baseline;margin:0;padding:10px 12px;background:var(--muted);border-radius:8px}
 .ssh-download-locations dt {color:var(--muted-foreground)}
 .ssh-download-locations dd {margin:0;overflow-wrap:anywhere;font:12px/1.5 var(--font-mono)}
+.ssh-transfer-progress {display:grid;gap:6px;padding:10px 12px;border-radius:8px;background:var(--muted);font-size:13px}
+.ssh-transfer-progress>div {display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.ssh-transfer-progress code {overflow-wrap:anywhere}
 .ssh-upload-summary {display:flex;align-items:center;justify-content:space-between}
 .ssh-upload-files {max-height:42vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:4px 8px}
 .ssh-upload-files>div {padding:7px 4px;align-items:baseline}

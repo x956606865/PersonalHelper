@@ -1,4 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
+import {TransferProgress} from './terminal-transfer-progress';
+import type {BackgroundTask} from '../../contracts/terminal-background';
 import {TerminalFileEditor} from './terminal-file-editor';
 import {TerminalFileLog} from './terminal-file-log';
 import {Dialog,useToast} from '../components/ui';
@@ -30,6 +32,10 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   const [paths,setPaths]=useState(target.paths);
   const [download,setDownload]=useState<{folder:string;destination:string}>();
   const verb=download?'下载':'上传';
+  const [job,setJob]=useState<string>();
+  const [progress,setProgress]=useState<BackgroundTask>();
+  const [attempt,setAttempt]=useState(0);
+  const finish=useRef(close);finish.current=close;
   const [retry,setRetry]=useState(false);
   const [review,setReview]=useState(target.paths.length>0);
   const [entries,setEntries]=useState<RemoteFileEntry[]>();
@@ -70,7 +76,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     setBusy(true);setError('');
     try {
       const picked=await client.chooseUploadFiles(pane,cwd);
-      if(picked.length){setDownload(undefined);setPaths(picked);setRetry(false);setReview(true);}
+      if(picked.length){setJob(undefined);setProgress(undefined);setDownload(undefined);setPaths(picked);setRetry(false);setReview(true);}
     }catch(reason){setError(message(reason));}finally{setBusy(false);}
   }
   async function chooseDownload(folder:string){
@@ -78,37 +84,46 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     try{
       const picked=await client.chooseDownloadDirectory(pane,cwd,folder);
       if(picked){
-        setDownload({folder,destination:picked.destination});setPaths(picked.paths);setRetry(false);setReview(true);
+        setJob(undefined);setProgress(undefined);setDownload({folder,destination:picked.destination});setPaths(picked.paths);setRetry(false);setReview(true);
       }
     }catch(reason){setError(message(reason));}finally{setBusy(false);}
   }
-  async function transfer(items=paths){
+  useEffect(()=>{
+    if(!job)return;
+    let active=true,timer:number;
+    async function refresh(){
+      try{
+        const snapshot=await client.backgroundSnapshot(job);
+        if(!active)return;
+        const task=snapshot.tasks.find(t=>t.id===job);
+        if(!task)throw new Error('找不到这次传输。');
+        setProgress(task);
+        if(task.status==='running'||task.status==='stopping'){timer=window.setTimeout(refresh,350);return;}
+        setBusy(false);
+        if(task.status==='succeeded'){toast('success',task.command+'完成');finish.current();return;}
+        setPaths(snapshot.pending??[]);setReview(true);setRetry(true);
+        setError(task.status==='stopped'?'传输已停止。':'请处理下列未'+verb+'项后重试。');
+      }catch(reason){if(active){setBusy(false);setError(message(reason));}}
+    }
+    void refresh();
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[job,attempt,client,verb,toast]);
+
+  async function transfer(item?:string){
     if(!review && selected?.kind==='directory'){enter(selected);return;}
     setBusy(true);setError('');
     try{
-      if(review){
-        let failed=0;
-        for(const file of items){
-          if(!retry && file.conflict){failed++;continue;}
-          try {
-            if(download)await client.downloadFolderItem(pane,cwd,file.id);
-            else await client.uploadFile(pane,cwd,file.id);
-            setPaths(rest=>rest.filter(item=>item.id!==file.id));
-          }catch(reason){
-            failed++;
-            const conflict=message(reason);
-            setPaths(rest=>rest.map(item=>item.id===file.id?{...item,conflict}:item));
-          }
-        }
-        if(failed){setRetry(true);setError('请处理下列未'+verb+'项后重试。');return;}
-        if(items.length<paths.length)return;
-        toast('success',download?'已下载到 '+download.destination:'已上传到 '+host+' · '+cwd);
+      if(job){
+        await client.retryFileTransfer(job,item);
+        setProgress(undefined);setAttempt(n=>n+1);
+      }else if(review){
+        setJob(await client.startFileTransfer(pane,cwd,download?'download':'upload',paths.map(file=>file.id)));
       }else if(selected){
-        if(!await client.downloadFile(pane,cwd,selected.name))return;
-        toast('success','已下载 '+selected.name);
+        const id=await client.downloadFile(pane,cwd,selected.name);
+        if(!id){setBusy(false);return;}
+        setDownload({folder:selected.name,destination:''});setReview(true);setJob(id);
       }
-      close();
-    }catch(reason){setError(message(reason));}finally{setBusy(false);}
+    }catch(reason){setBusy(false);setError(message(reason));}
   }
 
   function focusSelected(){requestAnimationFrame(()=>list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus());}
@@ -116,8 +131,14 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   if(log)return <TerminalFileLog pane={pane} cwd={cwd} name={log} host={host} close={close}
     back={()=>{setLog(undefined);focusSelected();}}/>;
 
+  if(job && busy)return <Dialog wide title="SSH 文件传输" closeLabel="收起" onClose={close} footer={<>
+    <button className="btn btn-secondary" disabled={progress?.status==='stopping'} onClick={()=>void client.stopBackground(job).catch(e=>setError(message(e)))}>停止传输</button>
+    <button className="btn btn-primary" onClick={close}>收起到后台</button></>}>
+    <div className="ssh-file-browser"><header><Icon name="server"/><strong>{host}</strong></header><code>{cwd}</code>
+      {progress?<TransferProgress task={progress}/>:<span>正在传输…</span>}{error && <p role="alert">{error}</p>}</div>
+  </Dialog>;
   return <Dialog wide title="SSH 文件传输" closeLabel="关闭" onClose={()=>{if(!busy)close();}} footer={<>
-    {review?<button className="btn btn-ghost ssh-browse-back" disabled={busy} onClick={()=>{setReview(false);setDownload(undefined);setPaths([]);}}>返回目录</button>:
+    {review?<button className="btn btn-ghost ssh-browse-back" disabled={busy} onClick={()=>{setJob(undefined);setProgress(undefined);setReview(false);setDownload(undefined);setPaths([]);}}>返回目录</button>:
       <button className="btn btn-secondary ssh-browse-back" disabled={busy} onClick={()=>void choose()}>上传到此处</button>}
     {!review && selected?.kind==='directory' && <button className="btn btn-secondary" disabled={busy} onClick={()=>void chooseDownload(selected.name)}>下载到…</button>}
     {!review && selected?.kind==='file' && <button className="btn btn-secondary" disabled={busy} onClick={()=>setEditing(selected.name)}>编辑文本</button>}
@@ -132,18 +153,18 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
           onClick={()=>{setEntries(undefined);setRevision(i=>i+1);}}><Icon name="refresh" size={14}/></button>}
       </header>
       {review?<>{download?<dl className="ssh-download-locations">
-        <dt>远端目录</dt><dd>{[cwd.replace(/\/$/,''),download.folder].join('/')}</dd>
-        <dt>保存到本机</dt><dd>{download.destination}</dd>
+        <dt>{download.destination?'远端目录':'远端文件'}</dt><dd>{[cwd.replace(/\/$/,''),download.folder].join('/')}</dd>
+        <dt>保存到本机</dt><dd>{download.destination || progress?.transfer?.destination}</dd>
       </dl>:<code className="ssh-upload-destination">{cwd}</code>}
         <div className="ssh-upload-summary"><strong>{retry?'待重试':'待'+verb} · {paths.length} 项{!retry && conflicts>0 && '（将跳过 '+conflicts+' 项冲突）'}</strong>
-          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>void (download?chooseDownload(download.folder):choose())}>重新选择…</button>
+          {(!download || download.destination) && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>void (download?chooseDownload(download.folder):choose())}>重新选择…</button>}
         </div>
         <div className="ssh-upload-files" aria-label={verb+'清单'}>{paths.map(file=><div key={file.id}>
           <Icon name={file.kind==='directory'?'folder':'file'} size={16}/>
           <span>{file.name}{file.kind==='directory' && '/'}</span>
           {file.conflict && <small>{file.conflict}</small>}
           {download && retry && paths.length>1 && <button className="btn btn-secondary btn-sm" disabled={busy}
-            aria-label={'重试 '+file.name} onClick={()=>void transfer([file])}>重试</button>}
+            aria-label={'重试 '+file.name} onClick={()=>void transfer(file.id)}>重试</button>}
         </div>)}</div></>:<>
         <DirectoryPath cwd={cwd} open={browse} disabled={busy}/>
         <div className="ssh-directory-list" ref={list} role="group" aria-label="远端文件" tabIndex={-1}>

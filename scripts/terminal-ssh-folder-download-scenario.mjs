@@ -54,7 +54,8 @@ export async function verifyFolderDownload({app,panel,root,shots,cwd,connect,ope
   await panel.screenshot({path:shots+'/retry.png',animations:'disabled'});
   // Clear two conflicts at once. Clicking just one row must not transfer the other.
   for(const name of [log,'error.log'])await rename(local+'/'+name,local+'/'+name+'.A');
-  await button('重试 '+label(log)).click();await button('重试 '+label(log)).waitFor({state:'detached'});
+  await button('重试 '+label(log)).click();await button('重试未下载项').waitFor();
+  assert.equal(await button('重试 '+label(log)).count(),0);
   await verifyFiles(local,'prod',[log]);await assert.rejects(lstat(local+'/error.log'),{code:'ENOENT'});
   await verifyFiles(local,'qa',['.rotate',nested]);
   const pending=await panel.locator('.ssh-upload-files>div>span').allTextContents();

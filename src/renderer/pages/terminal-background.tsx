@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {TransferProgress} from './terminal-transfer-progress';
 import {Dialog} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
@@ -58,9 +59,9 @@ export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,clos
     catch(e) {setError(failure(e));}
     finally {setBusy(false);}
   }
-  async function retry(id:string) {
+  async function retry(id:string,item?:string) {
     setBusy(true);setError('');
-    try {await client.retryBackground(id);follow.current=true;setRevision(n=>n+1);}
+    try {if(task?.transfer)await client.retryFileTransfer(id,item);else await client.retryBackground(id);follow.current=true;setRevision(n=>n+1);}
     catch(e) {setError(failure(e));}
     finally {setBusy(false);}
   }
@@ -78,7 +79,17 @@ export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,clos
             <><code>{t.command}</code><small>{t.host} · {new Date(t.started).toLocaleTimeString()}</small></>}</span>
           <span className="background-state" data-status={t.status}>{states[t.status]}</span>
         </button>)}</div> : <p className="muted">{loading?'正在读取…':'当前窗口还没有后台任务。'}</p>}
-      {task && <section className="background-detail">
+      {task?.transfer && <section className="background-detail">
+        <header><strong>{task.command}</strong>
+          {task.status==='running' && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void stop(task.id)}>停止传输</button>}
+          {(task.status==='failed'||task.status==='stopped') && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id)}>重试未完成项</button>}</header>
+        <small>{task.host} · {task.cwd}</small>
+        {task.transfer.destination && <small>本机 · {task.transfer.destination}</small>}
+        <TransferProgress task={task}/>
+        {(task.status==='failed'||task.status==='stopped') && <div className="ssh-upload-files">{data.pending?.map(item=><div key={item.id}>
+          <span>{item.name}</span>{item.conflict && <small>{item.conflict}</small>}<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id,item.id)}>重试</button></div>)}</div>}
+      </section>}
+      {task && !task.transfer && <section className="background-detail">
         <header><strong>任务输出</strong>{task.code!==undefined && <span>退出码 {task.code}</span>}
           {task.batch && task.status==='failed' && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id)}>重试此主机</button>}
           {(task.status==='running'||task.status==='stopping') && <button className="btn btn-secondary btn-sm" disabled={busy||task.status==='stopping'}
