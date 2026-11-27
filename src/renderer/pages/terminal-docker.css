@@ -77,3 +77,10 @@ button.compose-node-title {width:100%;text-align:left;border:0;border-radius:inh
 .compose-service-detail p {margin:0;}
 .compose-check-meta {margin-top:3px;}
 .compose-service-detail pre {margin:0;background:var(--muted);border-radius:6px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;font:12px/1.5 var(--font-mono);}
+.compose-selected {display:grid;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;}
+.compose-selected .compose-service-detail {border:0;padding:0;}
+.compose-port-config {display:grid;gap:6px;}
+.compose-port-config table {margin:0;}
+.compose-port-config .input {height:28px;max-width:7em;font:12px var(--font-mono);}
+.compose-port-config .input[aria-invalid=true] {border-color:var(--destructive);}
+.compose-bindings code {overflow-wrap:anywhere;font-size:12px;}

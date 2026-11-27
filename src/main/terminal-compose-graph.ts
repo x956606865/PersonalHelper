@@ -3,12 +3,13 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {readdir} from 'node:fs/promises';
 import {parseDocument,isMap,isSeq} from 'yaml';
-import type {ComposeGraph,ComposeLink,ComposeDependency} from '../contracts/terminal-docker';
+import type {ComposeGraph,ComposeLink,ComposeDependency,ComposePort,ComposePortChange} from '../contracts/terminal-docker';
+import {portSpans,sourcePort} from './terminal-compose-ports';
 import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer';
 import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
-interface Model {name:string;services:Record<string,{depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
+interface Model {name:string;services:Record<string,{ports?:ComposePort[];depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
 // change unrelated quotes, comments, anchors and scalar formatting.
@@ -49,7 +50,7 @@ export class ComposeEditor {
       if(files.length!==1 || path.dirname(resolved)!==this.cwd)throw new Error('画布目前支持工作目录内的单份 Compose 配置。');
       name=path.basename(resolved);
     } else {
-      if(names.some(n=>/^(docker-)?compose\.override\.ya?ml$/.test(n)))throw new Error('项目使用多文件覆盖，请在源文件中编辑依赖。');
+      if(names.some(n=>/^(docker-)?compose\.override\.ya?ml$/.test(n)))throw new Error('项目使用多文件覆盖，请在源文件中编辑。');
       name=defaults.find(n=>names.includes(n));
     }
     if(!name)throw new Error('请在 Compose 配置文件所在目录打开画布。');
@@ -59,12 +60,16 @@ export class ComposeEditor {
     return JSON.parse(await this.run([...(file?['-f',file]:[]),'config','--format','json'],input));
   }
   async graph():Promise<ComposeGraph> {
-    const {name,revision}=await this.source();
+    const {name,revision,text}=await this.source();
     const model=await this.model();
-    return {kind:'composeGraph',file:name,revision,project:model.name,services:Object.keys(model.services),
+    const spans=portSpans(text,Object.keys(model.services));
+    const ports=Object.fromEntries(Object.entries(model.services).map(([name,service])=>[name,(service.ports ?? []).map(port=>({
+      host_ip:port.host_ip,target:port.target,published:port.published,protocol:port.protocol,editable:!!sourcePort(spans[name]!,port)
+    }))]));
+    return {kind:'composeGraph',ports,file:name,revision,project:model.name,services:Object.keys(model.services),
       links:Object.entries(model.services).flatMap(([from,service])=>Object.entries(service.depends_on ?? {}).map(([to,rule])=>({from,to,condition:rule.condition,required:rule.required!==false})))};
   }
-  async preview(revision:string,links:ComposeLink[]) {
+  async preview(revision:string,links:ComposeLink[],ports:ComposePortChange[]=[]) {
     const source=await this.source();
     if(source.revision!==revision)throw new Error('配置已变化，请重新打开画布。');
     const expected=await this.model();
@@ -76,10 +81,24 @@ export class ComposeEditor {
       after=addComposeDependency(after,link);
       (service!.depends_on ??= {})[link.to]={condition:'service_started',required:true};
     }
+    if(!links.length && !ports.length)throw new Error('没有待保存的修改。');
+    const spans=portSpans(after,[...new Set(ports.map(p=>p.service))]);
+    const replacements=ports.map(change=>{
+      const port=expected.services[change.service]?.ports?.[change.index];
+      const span=port && sourcePort(spans[change.service]!,port);
+      if(!port || !span)throw new Error('无法对应到配置中的单个固定端口，请核对源文件。');
+      port.published=String(change.published);
+      return {...span,value:port.published};
+    });
+    for(const edit of replacements.sort((a,b)=>b.start-a.start))after=after.slice(0,edit.start)+edit.value+after.slice(edit.end);
     // Compose validates cycles and resolves includes, merge keys and interpolation.
     // Reject edits whose actual effect differs from the links the user drew.
     const actual=await this.model('-',after);
-    if(!isDeepStrictEqual(expected,actual))throw new Error('该修改还会影响其他配置，请在源文件中编辑。');
+    // Changing a published port can change Compose's normalized list order.
+    for(const model of [expected,actual])for(const name of new Set(ports.map(p=>p.service))){
+      model.services[name]?.ports?.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    }
+    if(!isDeepStrictEqual(expected,actual))throw new Error('预览与所选修改不一致，请核对源文件。');
     const ticket=randomUUID();
     this.pending={ticket,name:source.name,revision,after};
     return {kind:'composePreview' as const,ticket,before:source.text,after};
@@ -93,8 +112,8 @@ export class ComposeEditor {
       throw new Error('配置已变化，请重新打开画布。');
     return this.graph();
   }
-  async apply(revision:string) {
+  async apply(revision:string,service?:string) {
     if((await this.source()).revision!==revision)throw new Error('配置已变化，请重新打开画布。');
-    await this.run(['up','-d']);
+    await this.run(service?['up','-d','--no-deps','--',service]:['up','-d']);
   }
 }

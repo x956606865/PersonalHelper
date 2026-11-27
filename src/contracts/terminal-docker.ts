@@ -10,12 +10,16 @@ export interface ComposeLink {from:string;to:string}
 export interface ComposeDependency extends ComposeLink {
   condition:'service_started'|'service_healthy'|'service_completed_successfully';required:boolean;
 }
+export interface ComposePort {host_ip?:string;published?:string;target:number;protocol?:string}
+export interface ComposePortChange {service:string;index:number;published:number}
 export interface ComposeInstance {
   service:string;name:string;state:string;exitCode:number;health?:string;
+  bindings:string[];
   check?:{at:string;code:number;output:string};
 }
 export interface ComposeGraph {
   kind:'composeGraph';file:string;revision:string;project:string;services:string[];links:ComposeDependency[];
+  ports:Record<string,(ComposePort & {editable:boolean})[]>;
 }
 export type DockerView =
   | ComposeGraph
@@ -34,9 +38,9 @@ export const dockerRequestSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('read'),section:z.enum(['containers','images','usage','compose'])}),
   z.object({kind:z.literal('composeGraph')}),
   z.object({kind:z.literal('composeRuntime')}),
-  z.object({kind:z.literal('composePreview'),revision:z.string(),links:z.array(z.object({from:service,to:service})).min(1)}),
+  z.object({kind:z.literal('composePreview'),revision:z.string(),links:z.array(z.object({from:service,to:service})),ports:z.array(z.object({service,index:z.number().int().nonnegative(),published:z.number().int().min(1).max(65535)})).optional()}),
   z.object({kind:z.literal('composeSave'),ticket:z.uuid()}),
-  z.object({kind:z.literal('composeApply'),revision:z.string()}),
+  z.object({kind:z.literal('composeApply'),revision:z.string(),service:service.optional()}),
   z.object({kind:z.literal('selectLog'),id:dockerContainerIdSchema,revision:z.uuid(),line:z.number().int().positive()}),
   z.object({kind:z.literal('trustLog'),revision:z.uuid()}),
   z.object({kind:z.literal('logs'),id:dockerContainerIdSchema}),

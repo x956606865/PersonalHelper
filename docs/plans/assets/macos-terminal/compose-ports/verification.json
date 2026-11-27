@@ -1,0 +1,52 @@
+{
+  "project": "rei-graph-2e398e77",
+  "diff": "@@ -11,7 +11,7 @@\n     depends_on: [db]\n     command: [\"sh\", \"-ec\", \"echo 'server { listen 3000; location / { return 200 rei-graph-2e398e77; } }' > /etc/nginx/conf.d/default.conf; exec nginx -g 'daemon off;'\"]\n     ports:\n-      - \"127.0.0.1:3000:3000/tcp\" # API loopback only\n+      - \"127.0.0.1:5173:3000/tcp\" # API loopback only\n   db:\n     image: debian:bookworm-slim\n     pull_policy: never\n",
+  "before": {
+    "api": {
+      "id": "1d9147e04248415e1596351bda142835ab176b054dcbb46e2b8b5e85fb348a04",
+      "started": "2026-11-27T01:41:56.641457423Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "7ccd211a648149ba26eb3ac16cf0f6b48b941fd6cea7e9cd6ee8e603c383d982",
+      "started": "2026-11-27T01:41:56.590210715Z",
+      "restarts": 0,
+      "running": true
+    },
+    "web": {
+      "id": "67306fa128e234a558236aac0b5cbb903b9276c1fe3839e0891101b15d28216c",
+      "started": "2026-11-27T01:41:56.699731965Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "after": {
+    "api": {
+      "id": "403fb2c3f16c8898e1ccee9f79da0804b4b3184015fba650c91010f1bb70eb28",
+      "started": "2026-11-27T01:42:01.416103967Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "7ccd211a648149ba26eb3ac16cf0f6b48b941fd6cea7e9cd6ee8e603c383d982",
+      "started": "2026-11-27T01:41:56.590210715Z",
+      "restarts": 0,
+      "running": true
+    },
+    "web": {
+      "id": "67306fa128e234a558236aac0b5cbb903b9276c1fe3839e0891101b15d28216c",
+      "started": "2026-11-27T01:41:56.699731965Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "afterSave": {
+    "http3000": "rei-graph-2e398e77",
+    "tcp5173": "ECONNREFUSED"
+  },
+  "afterApply": {
+    "tcp3000": "ECONNREFUSED",
+    "http5173": "rei-graph-2e398e77"
+  }
+}

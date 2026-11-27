@@ -3,6 +3,7 @@ import type {PointerEvent} from 'react';
 import type {ComposeGraph,ComposeLink,ComposeInstance,DockerRequest,DockerView} from '../../contracts/terminal-docker';
 import {Icon} from '../components/icon';
 import {ComposeServiceDetail,conditions,nodeStatus,waitingLinks} from './terminal-compose-health';
+import {ComposePorts,validPort,type PortDraft} from './terminal-compose-ports';
 import {FileDiff} from '../components/file-diff';
 
 type Point={x:number;y:number};
@@ -41,8 +42,17 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
     return initialPositions([...order],key);
   });
   const [links,setLinks]=useState<ComposeLink[]>([]);
+  const [ports,setPorts]=useState<PortDraft[]>([]);
+  const dirty=links.length>0 || ports.length>0;
+  function editPort(draft:PortDraft){
+    setPorts(previous=>{
+      const rest=previous.filter(p=>p.service!==draft.service || p.index!==draft.index);
+      return draft.value===graph.ports[draft.service]?.[draft.index]?.published ? rest : [...rest,draft];
+    });
+    setError('');setNotice('');
+  }
   const [preview,setPreview]=useState<Preview>();
-  const [applyConfirm,setApplyConfirm]=useState(false);
+  const [applyConfirm,setApplyConfirm]=useState<{service?:string}>();
   const [notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [instances,setInstances]=useState<ComposeInstance[]>();
   const [selected,setSelected]=useState<string>();
@@ -111,15 +121,21 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
     lock.current=true;setBusy(true);setError('');setNotice('');
     try{
       if(action==='preview'){
-        const result=await request({kind:'composePreview',links,revision:graph.revision});
+        const result=await request({kind:'composePreview',links,revision:graph.revision,ports:ports.map(p=>({service:p.service,index:p.index,published:Number(p.value)}))});
         if(result?.kind==='composePreview')setPreview(result);
       }else if(action==='save' && preview){
         const result=await request({kind:'composeSave',ticket:preview.ticket});
-        if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPreview(undefined);setNotice('配置已保存');}
-      }else if(action==='apply'){
-        await request({kind:'composeApply',revision:graph.revision});setApplyConfirm(false);setNotice('配置已应用');setRefresh(n=>n+1);
+        if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPorts([]);setPreview(undefined);setNotice('配置已保存');}
+      }else if(action==='apply' && applyConfirm){
+        await request({kind:'composeApply',revision:graph.revision,service:applyConfirm.service});setApplyConfirm(undefined);setNotice(applyConfirm.service?'已应用到 '+applyConfirm.service:'配置已应用');setRefresh(n=>n+1);
       }
     }catch(e){setError(issue(e));}finally{lock.current=false;setBusy(false);}
+  }
+  let hint='拖动节点调整布局，从右侧圆点拖到目标服务以添加依赖。';
+  if(links.length)hint=links.map(l=>l.from+' → '+l.to).join('、')+' · 待保存';
+  if(ports.length){
+    const services=[...new Set(ports.map(p=>p.service))].join('、');
+    hint=ports.every(validPort)?services+' 端口映射 · 待保存':'宿主机端口须为 1 至 65535 的整数。';
   }
   const source=(name:string)=>({x:positions[name]!.x+nodeWidth,y:positions[name]!.y+nodeHeight/2});
   const dest=(name:string)=>({x:positions[name]!.x,y:positions[name]!.y+nodeHeight/2});
@@ -129,15 +145,15 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
       {!preview && !applyConfirm && <div className="compose-actions">
         <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>
         {!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
-        <button className="btn btn-secondary btn-sm" disabled={!links.length || busy} onClick={()=>void change('preview')}>保存</button>
-        <button className="btn btn-primary btn-sm" disabled={!!links.length || busy} onClick={()=>setApplyConfirm(true)}>应用</button>
+        <button className="btn btn-secondary btn-sm" disabled={!dirty || !ports.every(validPort) || busy} onClick={()=>void change('preview')}>保存</button>
+        <button className={selected?"btn btn-secondary btn-sm":"btn btn-primary btn-sm"} disabled={dirty || busy} onClick={()=>setApplyConfirm({})}>{selected?'应用整个项目':'应用'}</button>
       </div>}</div>
     {(error || readError) && <p className="docker-error" role="alert">{error || readError}</p>}
     {preview ? <><strong>保存前核对差异</strong><FileDiff before={preview.before} after={preview.after} beforeLabel={graph.file} afterLabel={graph.file}/>
       <div className="compose-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setPreview(undefined)}>取消</button>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('save')}>确认保存</button></div></> :
-    applyConfirm ? <div className="docker-confirm"><strong>对 {graph.project} 执行 docker compose up -d？</strong><div>
-      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setApplyConfirm(false)}>取消</button>
+    applyConfirm ? <div className="docker-confirm"><strong>对 {graph.project} 执行 docker compose up -d{applyConfirm.service?' --no-deps '+applyConfirm.service:''}？</strong><div>
+      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setApplyConfirm(undefined)}>取消</button>
       <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('apply')}>确认应用</button></div></div> : <>
       <div className="compose-viewport" ref={viewport}><div className="compose-scale-frame" style={{width:width*scale,height:height*scale}}><div ref={board} className="compose-board" aria-label="服务画布" style={{width,height,transform:`scale(${scale})`}}
         onPointerMove={drag} onPointerUp={release} onPointerCancel={()=>{moving.current=undefined;setWire(undefined);}}>
@@ -166,8 +182,12 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
             setWire({from:name,end:source(name)});e.currentTarget.setPointerCapture(e.pointerId);
           }} onKeyDown={e=>{if(e.key==='Enter' || e.key===' '){e.preventDefault();setWire({from:name,end:source(name)});}}}/>
         </div>)}
-      </div></div></div><p className="compose-hint" role="status">{notice || (links.length ? links.map(l=>l.from+' → '+l.to).join('、')+' · 待保存' : '拖动节点调整布局，从右侧圆点拖到目标服务以添加依赖。')}</p>
-      {selected && instances && <ComposeServiceDetail name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
+      </div></div></div><p className="compose-hint" role="status">{notice || hint}</p>
+      {selected && <section className="compose-selected">
+        {instances && <ComposeServiceDetail name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
+        <ComposePorts name={selected} ports={graph.ports[selected] ?? []} drafts={ports} edit={editPort}/>
+        <div className="compose-actions"><button className="btn btn-primary btn-sm" disabled={dirty || busy} onClick={()=>setApplyConfirm({service:selected})}>应用到 {selected}</button></div>
+      </section>}
     </>}
   </section>;
 }

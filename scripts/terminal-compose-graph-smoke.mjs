@@ -6,10 +6,11 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
+const ports=process.argv.includes('--ports') ? await import('./terminal-compose-ports-scenario.mjs') : undefined;
 const health=process.argv.includes('--health') ? await import('./terminal-compose-health-scenario.mjs') : undefined;
 const root=await mkdtemp('/private/tmp/rei-compose-graph-'),cwd=path.join(root,'orders');
 const project='rei-graph-'+randomUUID().slice(0,8),file=path.join(cwd,'compose.yaml');
-const shots=process.argv.includes('--check-only') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal',health?'compose-health':'compose-graph');
+const shots=process.argv.includes('--check-only') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal',health?'compose-health':ports?'compose-ports':'compose-graph');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const compose=(...args)=>docker('compose','--project-directory',cwd,'-f',file,...args);
 const image='debian:bookworm-slim';
@@ -30,7 +31,7 @@ async function run(){
   if(health){
     await writeFile(file,health.fixture(project,image));
     assert.throws(()=>compose('up','-d'),/unhealthy/i);
-  }else{await writeFile(file,original);compose('up','-d');}
+  }else{await writeFile(file,ports?ports.fixture(project,image):original);compose('up','-d');}
   const before=inventory();assert.deepEqual(Object.keys(before).sort(),health?['api','db']:['api','db','web']);
   if(!health)assert.ok(Object.values(before).every(c=>c.running));
   const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
@@ -50,6 +51,7 @@ async function run(){
     await button(panel,'可视化编排').click();await panel.getByLabel('服务画布').waitFor();
   }
   await open();
+  if(ports)return ports.verify({panel,button,docker,inventory,before,project,file,shots});
   if(health)return health.verify({panel,button,docker,compose,inventory,before,project,shots});
   const node=name=>panel.locator('[data-service-node="'+name+'"]');
   const xy=async el=>{const r=await el.boundingBox();assert.ok(r);return {x:r.x+r.width/2,y:r.y+r.height/2};};
