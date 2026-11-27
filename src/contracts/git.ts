@@ -63,7 +63,7 @@ export const gitRejectionSchema = z.enum([
 export type GitRejection = z.infer<typeof gitRejectionSchema>;
 /** Shared by the real runner and the Mock so both say the same thing for the same reason. */
 export const GIT_REJECTION_MESSAGES: Record<GitRejection, string> = {
-  'dirty': '工作区有未提交的改动，请先自行提交或暂存。',
+  'dirty': 'Git 因本地改动拒绝了这次操作，请查看命令输出。',
   'auth': '认证失败。请在终端配置 SSH key 或凭据助手后重试。',
   'network': '无法连接远端仓库，请检查网络。',
   'non-fast-forward': '远端有本地没有的提交，请先 pull。',

@@ -4,7 +4,7 @@ import type { TestContext } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { GitRunner } from '../src/main/git-runner';
 import type { GitTarget } from '../src/main/git-runner';
@@ -54,20 +54,63 @@ test('AE1, A5: subdirectories resolve to the work tree root; moved or non-reposi
   assert.ok(!branches.ok && branches.error.code === 'GIT_NOT_A_REPOSITORY');
 });
 
-test('AE2, A1: tracked changes block pull, switch and cherry-pick; untracked files do not; remote-only branches get a tracking branch', async (t) => {
-  const { git, commit, work, other, runner, target } = setup(t);
-  git(other, 'switch', '-qc', 'feature'); const picked = commit(other, 'b.txt', 'b\n', 'feat: b'); git(other, 'push', '-q', 'origin', 'feature');
+test('unrelated tracked and untracked work survives switch, pull, cherry-pick and push', async (t) => {
+  const { git, commit, work, other, remote, runner, target } = setup(t);
+  commit(other, 'pulled.txt', 'remote', 'main advances'); git(other, 'push', '-q');
+  git(other, 'switch', '-qc', 'feature');
+  const picked = commit(other, 'b.txt', 'feature', 'feat: b'); git(other, 'push', '-q', 'origin', 'feature');
+  writeFileSync(path.join(work, 'a.txt'), 'draft');
+  writeFileSync(path.join(work, 'new.txt'), 'untracked');
   assert.equal(kind(await runner.fetch(target)), 'done');
-  assert.equal(runner.lastOutput(target.id)?.command, 'git fetch');
-  writeFileSync(path.join(work, 'a.txt'), 'changed\n');
-  for (const result of [await runner.pull(target, 'ff-only'), await runner.switchBranch(target, 'origin/feature'), await runner.cherryPick(target, [picked], false)])
-    assert.equal(kind(result), 'rejected:dirty');
-  git(work, 'checkout', '--', 'a.txt'); writeFileSync(path.join(work, 'new.txt'), 'untracked\n');
   const switched = await runner.switchBranch(target, 'origin/feature');
   assert.equal(kind(switched), 'done');
-  assert.deepEqual([ready(switched.status).branch, ready(switched.status).upstream, ready(switched.status).untracked], ['feature', 'origin/feature', 1]);
+  assert.equal(ready(switched.status).upstream, 'origin/feature');
   assert.equal(kind(await runner.switchBranch(target, 'main')), 'done');
-  assert.equal(kind(await runner.switchBranch(target, 'nowhere')), 'rejected:git-failed');
+  assert.equal(kind(await runner.pull(target, 'ff-only')), 'done');
+  assert.equal(kind(await runner.cherryPick(target, [picked], false)), 'done');
+  assert.equal(kind(await runner.push(target, false)), 'done');
+  assert.equal(git(remote, 'show', 'main:b.txt'), 'feature');
+  assert.equal(git(remote, 'show', 'main:a.txt'), 'one');
+  assert.equal(git(work, 'ls-files', 'new.txt'), '');
+  assert.equal(readFileSync(path.join(work, 'a.txt'), 'utf8'), 'draft');
+  assert.equal(readFileSync(path.join(work, 'new.txt'), 'utf8'), 'untracked');
+});
+
+test('Git refuses overlapping changes and reports the affected file', async (t) => {
+  const { git, commit, work, other, runner, target } = setup(t);
+  const before = git(work, 'rev-parse', 'HEAD');
+  const picked = commit(other, 'a.txt', 'remote', 'overlap');
+  git(other, 'push', '-q', 'origin', 'HEAD:feature', 'HEAD:main');
+  await runner.fetch(target);
+  writeFileSync(path.join(work, 'a.txt'), 'draft');
+  for (const op of [() => runner.switchBranch(target, 'origin/feature'), () => runner.pull(target, 'ff-only'), () => runner.cherryPick(target, [picked], false)]) {
+    const result = await op();
+    assert.equal(kind(result), 'rejected:dirty');
+    assert.match(JSON.stringify(runner.lastOutput(target.id)), /a\.txt/);
+    assert.equal(git(work, 'rev-parse', 'HEAD'), before);
+    assert.equal(ready(result.status).branch, 'main');
+    assert.equal(readFileSync(path.join(work, 'a.txt'), 'utf8'), 'draft');
+  }
+});
+
+test('staged edits keep their index state and Git protects an overlapping untracked file', async (t) => {
+  const { git, commit, work, other, runner, target } = setup(t);
+  commit(other, 'deploy.txt', 'v2', 'deploy'); git(other, 'push', '-q', 'origin', 'main', 'HEAD:safe');
+  git(other, 'switch', '-qc', 'occupied');
+  commit(other, 'notes.txt', 'incoming', 'add notes'); git(other, 'push', '-q', 'origin', 'occupied');
+  writeFileSync(path.join(work, 'a.txt'), 'staged draft'); git(work, 'add', 'a.txt');
+  writeFileSync(path.join(work, 'a.txt'), 'later edit');
+  writeFileSync(path.join(work, 'notes.txt'), 'untracked draft');
+  await runner.fetch(target);
+  assert.equal(kind(await runner.switchBranch(target, 'origin/safe')), 'done');
+  assert.equal(kind(await runner.switchBranch(target, 'main')), 'done');
+  assert.equal(kind(await runner.pull(target, 'ff-only')), 'done');
+  assert.equal(kind(await runner.push(target, false)), 'done');
+  assert.equal(kind(await runner.switchBranch(target, 'origin/occupied')), 'rejected:dirty');
+  assert.match(JSON.stringify(runner.lastOutput(target.id)), /notes\.txt/);
+  assert.equal(git(work, 'show', ':a.txt'), 'staged draft');
+  assert.equal(readFileSync(path.join(work, 'a.txt'), 'utf8'), 'later edit');
+  assert.equal(readFileSync(path.join(work, 'notes.txt'), 'utf8'), 'untracked draft');
 });
 
 test('AE3, AE4: candidates hide applied patches; picks apply oldest first; conflicts abort, continue after outside resolution, or skip', async (t) => {

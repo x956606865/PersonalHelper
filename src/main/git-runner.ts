@@ -102,7 +102,7 @@ export class GitRunner {
     return this.write(target, async status => {
       const run = await this.record(target, ['fetch'], this.timings.remoteMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
-    }, { clean: false, branch: false });
+    }, { branch: false });
   }
 
   /** GIT-R10: fast-forward only unless this call chose rebase or merge after a divergence. */
@@ -115,7 +115,7 @@ export class GitRunner {
       if (strategy === 'ff-only' && classifyGitFailure(run.output) === 'diverged')
         return { kind: 'needs-choice', choice: 'pull-strategy', status: await this.status(target), remote: null, branch: status.upstream };
       return this.failed(target, run);
-    }, { clean: true, branch: true });
+    }, { branch: true });
   }
 
   /** GIT-R11: to the upstream; without one, asks first, then pushes to the same name and records it. Never forced. */
@@ -131,7 +131,7 @@ export class GitRunner {
       }
       const run = await this.record(target, args, this.timings.remoteMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
-    }, { clean: false, branch: true });
+    }, { branch: true });
   }
 
   /** A1: a remote-only branch becomes a local branch of the same name that tracks it. */
@@ -143,7 +143,7 @@ export class GitRunner {
       if (!args) return rejected('git-failed', status, '找不到这个分支。');
       const run = await this.record(target, args, this.timings.localMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
-    }, { clean: true, branch: false });
+    }, { branch: false });
   }
 
   /** GIT-R6 / KTD4: one sequencer run, parents before children whatever the selection order. */
@@ -156,7 +156,7 @@ export class GitRunner {
       if (ordered.length !== commits.length) return rejected('git-failed', status, '所选的部分提交已在当前分支中。');
       const run = await this.record(target, ['cherry-pick', ...(recordOrigin ? ['-x'] : []), ...ordered], this.timings.localMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
-    }, { clean: true, branch: false });
+    }, { branch: false });
   }
 
   continueOperation(target: GitTarget): Promise<GitOperationResult> { return this.sequencer(target, 'continue'); }
@@ -173,18 +173,17 @@ export class GitRunner {
       if (after.state === 'ready' && after.inProgress !== 'none')
         return { kind: 'conflict', operation: after.inProgress, files: after.conflicted, status: after };
       return run.code === 0 ? { kind: 'done', status: after } : this.failed(target, run, after);
-    }, { clean: false, branch: false, allowInProgress: true });
+    }, { branch: false, allowInProgress: true });
   }
 
   /** Queues the write and applies the GIT-R9 checks against a fresh status first. */
   private write(target: GitTarget, body: (status: Ready) => Promise<GitOperationResult>,
-    checks: { clean: boolean; branch: boolean; allowInProgress?: boolean }): Promise<GitOperationResult> {
+    checks: { branch: boolean; allowInProgress?: boolean }): Promise<GitOperationResult> {
     const previous = this.queues.get(target.id) ?? Promise.resolve();
     const next = previous.then(async (): Promise<GitOperationResult> => {
       const status = await this.status(target);
       if (status.state !== 'ready') return rejected('unavailable', status);
       if (!checks.allowInProgress && status.inProgress !== 'none') return rejected('operation-in-progress', status);
-      if (checks.clean && status.dirty) return rejected('dirty', status);
       if (checks.branch && status.branch === null) return rejected('detached', status);
       return body(status);
     });

@@ -44,13 +44,13 @@
 | --- | --- | --- | --- | --- |
 | 输入 | `{repositoryId}` | `{repositoryId, strategy?}`，`strategy` 为 `ff-only`（默认）／`rebase`／`merge` | `{repositoryId, setUpstream?}`，默认 false | `{repositoryId, branch}`，本地名或 `origin/name` |
 | 执行的命令 | `git fetch` | `git pull --no-rebase --ff-only`／`git pull --rebase`／`git pull --no-rebase --ff` | 有上游：`git push`；建立上游：`git push --set-upstream <远端> HEAD` | 本地分支：`git switch <name>`；只在远端：`git switch --track <origin/name>` |
-| 前置 | 可用；无进行中操作 | 可用；无进行中操作；无未提交改动；在分支上；有上游 | 可用；无进行中操作；在分支上 | 可用；无进行中操作；无未提交改动 |
+| 前置 | 可用；无进行中操作 | 可用；无进行中操作；在分支上；有上游 | 可用；无进行中操作；在分支上 | 可用；无进行中操作 |
 | 成功 | `done` | `done` | `done` | `done`，状态为新分支 |
 | 需要选择 | — | `ff-only` 遇到分叉：`needs-choice`/`pull-strategy` | 没有上游且 `setUpstream` 为 false：`needs-choice`/`set-upstream`，远端取 origin，没有则取第一个 | — |
 | 冲突 | — | `rebase`／`merge` 冲突：`conflict`，继续／中止见 F-G03 | — | — |
 | 超时 | 120 秒 | 120 秒 | 120 秒 | 30 秒 |
 
-**前置检查对应的拒绝**：未提交改动 → `dirty`（只有未跟踪文件时允许，GIT-R9）；有进行中的 cherry-pick／rebase／merge → `operation-in-progress`；分离头指针 → `detached`；没有上游时 pull → `git-failed`，提示先推送并建立关联；远端分支对应的本地分支已存在或找不到分支 → `git-failed`。
+**前置检查对应的拒绝**：有进行中的 cherry-pick／rebase／merge → `operation-in-progress`；分离头指针 → `detached`；没有上游时 pull → `git-failed`，提示先推送并建立关联；远端分支对应的本地分支已存在或找不到分支 → `git-failed`。
 
 **命令失败的分类**：认证失败（含 SSH 拒绝密钥、主机密钥未知）→ `auth`；连不上 → `network`；远端有本地没有的提交 → `non-fast-forward`；超时 → `timeout`；其他 → `git-failed`，原文在 `lastOutput`。
 
@@ -64,7 +64,7 @@
 | 已分叉 | `pull` | `needs-choice`/`pull-strategy` | 弹出选择 rebase 或 merge，用选择的 `strategy` 再调用一次 |
 | 新分支 | `push` | `needs-choice`/`set-upstream` | 提示“推送到 origin 的同名分支并建立关联”，确认后以 `setUpstream: true` 再调用 |
 | 远端领先 | `push` | `rejected`/`non-fast-forward` | 提示先 pull |
-| 工作区有改动 | `pull`／`switchBranch` | `rejected`/`dirty` | 提示先自行处理 |
+| Git 报告本地文件会被覆盖 | `pull`／`switchBranch` | `rejected`/`dirty` | 在最近一次输出查看文件名 |
 | 任意 | 操作进行中 | — | 禁用该仓库的写按钮直到返回（核心本身也会排队） |
 | 任意 | 操作结束 | — | 可提供“查看输出”，读取 `lastOutput` |
 
@@ -96,7 +96,7 @@ if (pushed.ok && pushed.value.kind === 'needs-choice' && await confirm(`推送�
 | 分叉 | `ahead: 1, behind: 2` | `pull` → `needs-choice`；`strategy: 'rebase'` → `done` |
 | 新分支推送 | `upstream: null` | `push` → `needs-choice`；`setUpstream: true` → `done` |
 | 认证失败 | `authFails: true` | fetch／pull／push → `rejected`/`auth` |
-| 未提交改动 | `dirty: true` | pull／switch → `rejected`/`dirty` |
+| 未提交改动 | `dirty: true` | 状态保留，允许 pull／switch，由 Git 判断冲突 |
 | 远端分支切换 | `remoteBranches: ['origin/x']` | `switchBranch('origin/x')` → 本地 `x` 跟踪 `origin/x` |
 
 ## 10. 跨模块影响

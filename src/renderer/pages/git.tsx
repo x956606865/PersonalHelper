@@ -252,7 +252,7 @@ function StatusView({ status: s, busy, onFetch, onPull, onPush, onSwitch }: { st
       <button type="button" className="btn btn-sm btn-secondary" disabled={busy || stuck} title={blockedTitle} onClick={onFetch}>
         <Icon name="refresh" size={14} />fetch</button>
       <button type="button" className="btn btn-sm btn-secondary" disabled={busy || stuck || !s.branch || !s.upstream}
-        title={blockedTitle ?? (!s.branch ? '当前不在分支上' : !s.upstream ? '当前分支没有上游，请先推送' : s.dirty ? '有未提交改动时会被拒绝' : '只快进；分叉时会让你选择')} onClick={onPull}>
+        title={blockedTitle ?? (!s.branch ? '当前不在分支上' : !s.upstream ? '当前分支没有上游，请先推送' : '只快进；分叉时会让你选择')} onClick={onPull}>
         <Icon name="download" size={14} />pull</button>
       <button type="button" className="btn btn-sm btn-secondary" disabled={busy || stuck || !s.branch} title={blockedTitle ?? (!s.branch ? '当前不在分支上' : undefined)} onClick={onPush}>
         <Icon name="upload" size={14} />push</button>
@@ -260,7 +260,7 @@ function StatusView({ status: s, busy, onFetch, onPull, onPush, onSwitch }: { st
       {busy && <span className="caption muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Spinner />执行中</span>}
       <label className="caption muted" htmlFor={`switch-${s.repositoryId}`}>切换分支</label>
       <select id={`switch-${s.repositoryId}`} className="select git-branch-select" disabled={busy || stuck || !branches.data} value={s.branch ?? ''}
-        title={blockedTitle ?? (s.dirty ? '有未提交改动时会被拒绝' : undefined)} onChange={(e) => { if (e.target.value && e.target.value !== s.branch) onSwitch(e.target.value); }}>
+        title={blockedTitle} onChange={(e) => { if (e.target.value && e.target.value !== s.branch) onSwitch(e.target.value); }}>
         {!s.branch && <option value="">分离头指针</option>}
         {locals.length > 0 && <optgroup label="本地">{locals.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}</optgroup>}
         {remotes.length > 0 && <optgroup label="远端（切换时建立本地分支）">{remotes.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}</optgroup>}
@@ -353,7 +353,7 @@ function CherryPickCard({ repositoryId, status: s, busy, onPick }: { repositoryI
         <span className="grow" />
         {picked.size > 0 && <span className="caption muted">按提交顺序从旧到新应用</span>}
         <button type="button" className="btn btn-sm btn-primary" disabled={picked.size === 0 || busy || stuck}
-          title={stuck ? '先处理进行中的操作' : s.dirty ? '有未提交改动时会被拒绝' : undefined} onClick={() => void apply()}>
+          title={stuck ? '先处理进行中的操作' : undefined} onClick={() => void apply()}>
           {busy && <Spinner />}{picked.size ? `应用 ${picked.size} 个提交` : '应用所选提交'}</button>
       </div>
     </>}

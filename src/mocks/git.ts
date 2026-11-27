@@ -100,7 +100,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
     return { kind: 'done', status: status(repositoryId, state) };
   }
 
-  type Checks = { clean: boolean; branch: boolean; allowInProgress?: boolean };
+  type Checks = { branch: boolean; allowInProgress?: boolean };
   function write(repositoryId: string, checks: Checks, body: (state: State, current: Extract<GitStatus, { state: 'ready' }>) => GitOperationResult): Result<GitOperationResult> {
     const repo = repositories.get(repositoryId); if (!repo) return notFound(repositoryId);
     const state = states.get(repo.root);
@@ -108,7 +108,6 @@ export function createMockGitWorkspace(options: MockGitOptions) {
     let result: GitOperationResult;
     if (!state || current.state !== 'ready') result = rejected('unavailable', current);
     else if (!checks.allowInProgress && current.inProgress !== 'none') result = rejected('operation-in-progress', current);
-    else if (checks.clean && current.dirty) result = rejected('dirty', current);
     else if (checks.branch && current.branch === null) result = rejected('detached', current);
     else result = body(state, current);
     emit({ type: 'git.changed', projectId: repo.projectId, repositoryId, reason: 'operation' });
@@ -177,11 +176,11 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       const list = structuredClone(state.candidates[value.source] ?? []);
       return success(needle ? list.filter(item => item.subject.toLowerCase().includes(needle) || item.author.toLowerCase().includes(needle)) : list);
     }),
-    'git.fetch': value => write(value.repositoryId, { clean: false, branch: false }, (state, current) => {
+    'git.fetch': value => write(value.repositoryId, { branch: false }, (state, current) => {
       record(value.repositoryId, ['fetch'], state.authFails ? 128 : 0);
       return state.authFails ? rejected('auth', current) : { kind: 'done', status: status(value.repositoryId, state) };
     }),
-    'git.pull': value => write(value.repositoryId, { clean: true, branch: true }, (state, current) => {
+    'git.pull': value => write(value.repositoryId, { branch: true }, (state, current) => {
       if (!state.upstream) return rejected('git-failed', current, '当前分支没有上游，请先推送并建立关联。');
       const args = value.strategy === 'ff-only' ? ['pull', '--no-rebase', '--ff-only'] : value.strategy === 'rebase' ? ['pull', '--rebase'] : ['pull', '--no-rebase', '--ff'];
       if (state.authFails) { record(value.repositoryId, args, 1); return rejected('auth', current); }
@@ -194,7 +193,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       state.behind = 0; record(value.repositoryId, args, 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
-    'git.push': value => write(value.repositoryId, { clean: false, branch: true }, (state, current) => {
+    'git.push': value => write(value.repositoryId, { branch: true }, (state, current) => {
       let args = ['push'];
       if (!state.upstream) {
         const remote = state.remotes.includes('origin') ? 'origin' : state.remotes[0];
@@ -213,7 +212,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       state.ahead = 0; record(value.repositoryId, args, 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
-    'git.switchBranch': value => write(value.repositoryId, { clean: true, branch: false }, (state, current) => {
+    'git.switchBranch': value => write(value.repositoryId, { branch: false }, (state, current) => {
       const name = value.branch as string;
       let local = state.locals.find(item => item.name === name), args = ['switch', name];
       if (!local && state.remoteBranches.includes(name)) {
@@ -227,7 +226,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       record(value.repositoryId, args, 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
-    'git.cherryPick': value => write(value.repositoryId, { clean: true, branch: false }, (state, current) => {
+    'git.cherryPick': value => write(value.repositoryId, { branch: false }, (state, current) => {
       // Candidates are newest first, so oldest first is their reverse.
       const order = Object.values(state.candidates).flatMap(list => [...list].reverse().map(item => item.hash));
       const commits = value.commits as string[];
@@ -248,7 +247,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
   };
   /** The Mock treats "continue" as resolved outside: the stopped commit is applied, then the rest. */
   function sequencer(repositoryId: string, action: 'continue' | 'abort' | 'skip'): Result<GitOperationResult> {
-    return write(repositoryId, { clean: false, branch: false, allowInProgress: true }, (state, current) => {
+    return write(repositoryId, { branch: false, allowInProgress: true }, (state, current) => {
       const picking = state.picking;
       if (!picking) return rejected('nothing-in-progress', current);
       record(repositoryId, ['cherry-pick', `--${action}`], 0);

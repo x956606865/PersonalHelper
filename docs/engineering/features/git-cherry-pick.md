@@ -44,10 +44,10 @@
 | --- | --- | --- | --- | --- |
 | 输入 | `{repositoryId, commits, recordOrigin?}` | `{repositoryId}` | 同左 | 同左 |
 | 执行的命令 | `git cherry-pick [-x] <按顺序的提交…>` | `git <进行中操作> --continue` | `… --abort` | `… --skip` |
-| 前置 | 可用；无进行中操作；无未提交改动 | 有进行中操作 | 同左 | 同左；merge 不能跳过 |
+| 前置 | 可用；无进行中操作 | 有进行中操作 | 同左 | 同左；merge 不能跳过 |
 | 成功 | 全部应用：`done` | 剩余全部完成：`done` | 回到操作前：`done` | 丢弃当前提交并继续：`done` |
 | 停下 | 某个提交冲突：`conflict`，`files` 为冲突文件 | 仍有未解决的冲突或下一个提交冲突：`conflict` | — | 下一个提交冲突：`conflict` |
-| 拒绝 | `dirty`／`operation-in-progress`；提交不存在或已在当前分支：`git-failed` | 没有进行中操作：`nothing-in-progress` | 同左 | 同左；merge：`git-failed` |
+| 拒绝 | Git 因本地改动拒绝时为 `dirty`，已有操作进行中时为 `operation-in-progress`；提交不存在或已在当前分支：`git-failed` | 没有进行中操作：`nothing-in-progress` | 同左 | 同左；merge：`git-failed` |
 
 - `commits`：1—200 个不重复的完整哈希，顺序不限。核心用 `git rev-list --topo-order --reverse` 求出顺序：父提交总在子提交之前，同一秒内的提交也不会乱序（GIT-R6）。
 - 只要有一个提交找不到或已在当前分支中，整次拒绝，什么都不应用。
