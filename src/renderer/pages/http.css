@@ -406,7 +406,9 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-page .http-environment-picker select.input {width:auto;max-width:clamp(108px,16vw,210px);min-width:78px;height:28px;padding-inline-start:6px;border:0;box-shadow:none;background-color:transparent}
 .http-environment-picker>button {height:26px;width:30px;position:relative;margin-left:4px}
 .http-environment-picker>button::before {content:'';position:absolute;left:-3px;height:16px;width:1px;background:var(--border)}
-.http-example-toggle {display:grid;place-items:center;flex:none;width:18px;height:28px;border:0;border-radius:4px;background:transparent;color:var(--muted-foreground);cursor:pointer}
+.http-example-toggle,.http-example-spacer {flex:none;width:18px}
+.http-example-toggle {display:grid;place-items:center;height:28px;border:0;border-radius:4px;background:transparent;color:var(--muted-foreground);cursor:pointer}
+.http-example-spacer {align-self:stretch;cursor:pointer}
 .http-example-toggle:hover {background:var(--muted);color:var(--foreground)}
 .http-example-count,.http-example-context,.http-example-list .http-item>svg {color:var(--muted-foreground)}
 .http-example-count {font-size:11px;flex:none}

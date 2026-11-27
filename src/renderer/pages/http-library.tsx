@@ -331,8 +331,9 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
         checked={selection.has(entry.id)} onChange={()=>toggle(entry.id)}/>{content}</label>
     </li>;
     const row=<>
-      {showChildren && <button type="button" className="http-example-toggle" aria-label={(expanded?'收起':'展开')+'示例 · '+entry.name}
-        aria-expanded={expanded} onClick={toggleExpansion}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>}
+      {showChildren?<button type="button" className="http-example-toggle" aria-label={(expanded?'收起':'展开')+'示例 · '+entry.name}
+        aria-expanded={expanded} onClick={toggleExpansion}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>
+        :<span aria-hidden="true" className="http-example-spacer" onClick={()=>open(entry)}/>}
       <button className="http-item" {...drag.draggable(entry)} aria-pressed={selectedParent} title={entry.name} onClick={()=>open(entry)}>
         {content}{!!examples?.length && <small aria-hidden="true" className="http-example-count">({examples.length})</small>}</button>
       <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
