@@ -1,6 +1,7 @@
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {writeFile} from 'node:fs/promises';
 
 export async function checkRemoteDocker({page,editor,put,remoteExec,shots}) {
   const button=name=>page.getByRole('button',{name,exact:true});
@@ -18,7 +19,7 @@ case "$1" in
   info) printf 'isolated-engine\\t29.0\\n';;
   ps) echo '{"ID":"0123456789ab","Names":"remote-web","Image":"example/web:fixture","State":"running","Status":"Up 1 minute"}';;
   logs) [ "$5" = 0123456789ab ] || exit 15; echo REMOTE_LOG_ONLY; [ ! -f "$HOME/extra-log" ] || cat "$HOME/extra-log";;
-  exec) [ "$2 $3" = '-it 0123456789ab' ] || exit 16; shift 3; export REI_DOCKER_FIXTURE=remote-web; exec "$@";;
+  exec) case "$2 $3" in '-it 0123456789ab'|'-i 0123456789ab') :;; *) exit 16;; esac; shift 3; export REI_DOCKER_FIXTURE=remote-web; exec "$@";;
   *) exit 12;;
 esac
 `);
@@ -64,5 +65,37 @@ esac
   const calls=remoteExec('cat','/home/tester/docker-calls');
   assert.match(calls,/--context ssh-fixture logs --tail 300 --timestamps 0123456789ab/);
   assert.equal(calls.split('\n').filter(line=>line.includes(' exec -it 0123456789ab ')).length,2);
+  await openTerminalTool(page,'容器工作区');
+  await panel.getByRole('article',{name:'remote-web'}).getByRole('button',{name:'打开 Shell 标签'}).click();
+  await panel.waitFor({state:'hidden'});
+  const containerTab=await page.getByRole('tab',{selected:true}).getAttribute('id');
+  const closeTab=async id=>{
+    const tab=page.locator('[id="'+id+'"]');
+    await tab.locator('..').getByTitle('关闭标签').click();await button('关闭终端').click();
+    await tab.waitFor({state:'detached'});
+  };
+  await closeTab(source);
+  await page.locator('[id="'+containerTab+'"]').click();
+  const verify='echo "$REI_DOCKER_FIXTURE" > ~/after-host-close';
+  await terminal.fill(verify);await terminal.press('Enter');
+  await page.getByRole('group',{name:verify,exact:true}).getByLabel('退出 0').waitFor();
+  assert.equal(remoteExec('cat','/home/tester/after-host-close'),'remote-web');
+
+  await openTerminalTool(page,'后台任务中心');
+  await tasks.getByLabel('后台命令').fill('echo $$ >> ~/starts; echo switch-ready; while [ ! -e ~/released ]; do sleep .1; done; echo "$REI_DOCKER_FIXTURE still running"; exec sleep 60');
+  await tasks.getByRole('button',{name:'在后台运行'}).click();
+  await tasks.locator('.background-detail pre').filter({hasText:'switch-ready'}).waitFor();
+  const pid=remoteExec('cat','/home/tester/starts');assert.match(pid,/^\d+$/);
+  await tasks.getByRole('button',{name:'关闭',exact:true}).click();await closeTab(containerTab);
+  await page.getByRole('tab').first().click();
+  remoteExec('touch','/home/tester/released');await openTerminalTool(page,'后台任务中心');
+  await tasks.locator('.background-detail pre').filter({hasText:'remote-web still running'}).waitFor();
+  assert.equal(remoteExec('cat','/home/tester/starts'),pid);remoteExec('kill','-0',pid);
+  await tasks.screenshot({path:path.join(shots,'after-closing-both.png')});
+  await tasks.getByRole('button',{name:'停止任务'}).click();await tasks.getByText('已停止',{exact:true}).waitFor();
+  remoteExec('test','!','-d','/proc/'+pid);
+  await writeFile(path.join(shots,'verification.json'),JSON.stringify({context:'ssh-fixture',container:'remote-web',
+    sshHostTabClosed:true,containerCommandAfterHostClose:'remote-web',containerTabClosed:true,
+    pid,starts:1,output:'remote-web still running',afterStop:'process absent',dockerCli:'fixture on real SSH host'},null,2)+'\n');
   console.log('PASS: SSH missing CLI, remote listing, logs, container shell and background task via the same remote Docker context, both drafts retained');
 }

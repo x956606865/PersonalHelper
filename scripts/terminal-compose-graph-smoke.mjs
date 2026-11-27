@@ -6,6 +6,7 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
+const review=process.argv.includes('--ops-review') ? await import('./terminal-compose-ops-review-scenario.mjs') : undefined;
 const environment=process.argv.includes('--environment') ? await import('./terminal-compose-environment-scenario.mjs') : undefined;
 const scaling=process.argv.includes('--replicas') ? await import('./terminal-compose-replicas-scenario.mjs') : undefined;
 const shell=process.argv.includes('--shell') ? await import('./terminal-compose-shell-scenario.mjs') : undefined;
@@ -16,7 +17,7 @@ const ports=process.argv.includes('--ports') ? await import('./terminal-compose-
 const health=process.argv.includes('--health') ? await import('./terminal-compose-health-scenario.mjs') : undefined;
 const root=await mkdtemp('/private/tmp/rei-compose-graph-'),cwd=path.join(root,'orders');
 const project='rei-graph-'+randomUUID().slice(0,8),file=path.join(cwd,'compose.yaml');
-const shots=process.argv.includes('--check-only') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal',environment?'compose-environment':scaling?'compose-replicas':shell?'compose-shell':logs?'compose-logs':mounts?'compose-mounts':versions?'compose-images':health?'compose-health':ports?'compose-ports':'compose-graph');
+const shots=review ? path.resolve('docs/plans/assets/review-2026-11-27/ops') : process.argv.includes('--check-only') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal',environment?'compose-environment':scaling?'compose-replicas':shell?'compose-shell':logs?'compose-logs':mounts?'compose-mounts':versions?'compose-images':health?'compose-health':ports?'compose-ports':'compose-graph');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const compose=(...args)=>docker('compose','--project-directory',cwd,'-f',file,...args);
 const image='debian:bookworm-slim';
@@ -34,7 +35,9 @@ let app,page,started=false;
 async function run(){
   await mkdir(shots,{recursive:true});await mkdir(cwd);
   started=true;
-  if(environment){
+  if(review){
+    await review.prepare({docker,compose,project,image,file});
+  }else if(environment){
     await writeFile(file,await environment.fixture(cwd,project,image));compose('up','-d','--scale','api=1');
   }else if(scaling){
     await writeFile(file,scaling.fixture(project,image));compose('up','-d');
@@ -52,8 +55,8 @@ async function run(){
     assert.throws(()=>compose('up','-d'),/unhealthy/i);
   }else{await writeFile(file,ports?ports.fixture(project,image):original);compose('up','-d');}
   const before=shell?inventory('com.docker.compose.container-number'):inventory();
-  assert.deepEqual(Object.keys(before).sort(),shell?['1','2']:health || mounts || logs || scaling || environment?['api','db']:['api','db','web']);
-  if(!health)assert.ok(Object.values(before).every(c=>c.running));
+  assert.deepEqual(Object.keys(before).sort(),review?['api','migration']:shell?['1','2']:health || mounts || logs || scaling || environment?['api','db']:['api','db','web']);
+  if(!health && !review)assert.ok(Object.values(before).every(c=>c.running));
   const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
   const config=path.join(root,'.docker');docker('--config',config,'context','create','graph-qa','--docker','host='+socket);docker('--config',config,'context','use','graph-qa');
   const env={...process.env,HOME:root,ZDOTDIR:root};
@@ -71,6 +74,7 @@ async function run(){
     await button(panel,'可视化编排').click();await panel.getByLabel('服务画布').waitFor();
   }
   await open();
+  if(review)return review.verify({panel,button,shots});
   if(environment)return environment.verify({panel,button,docker,compose,cwd,shots});
   if(scaling)return scaling.verify({panel,button,docker,compose,file,shots});
   if(shell)return shell.verify({page,panel,button,docker,inventory,before,file,shots});

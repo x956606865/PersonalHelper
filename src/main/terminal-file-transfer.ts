@@ -31,13 +31,14 @@ export class UploadSelections {
     this.batches.set(owner,{pane,cwd,files});
     return [...files].map(([id,path])=>({id,name:basename(path)}));
   }
-  take(owner:number,pane:string,cwd:string,id:string) {
+  async upload(owner:number,pane:string,cwd:string,id:string,send:(path:string)=>Promise<void>) {
     const batch=this.batches.get(owner);
     const path=batch?.files.get(id);
     if(!batch || !path || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请选择要上传到此处的本机文件。');
     batch.files.delete(id);
-    if(!batch.files.size)this.clear(owner);
-    return path;
+    // Reserve only during transfer. Restore the same selection on a retriable failure.
+    try { await send(path); }
+    catch(error){batch.files.set(id,path);throw error;}
   }
   clear(owner:number){this.batches.delete(owner);}
 }

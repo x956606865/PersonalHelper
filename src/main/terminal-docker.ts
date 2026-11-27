@@ -73,7 +73,7 @@ export class PaneDocker {
     const command = (script:string,tty=false) => this.launch(['exec',tty ? '-it' : '-i',container,'/bin/sh','-c',script],tty);
     if (!this.context) throw new Error('请先打开容器工作区。');
     const label = containerLabel(this.remote?.label ?? '本机 Mac',this.context,this.names.get(container) ?? container);
-    return new ContainerConnection(label,hook,this.remote ? '/usr/bin/ssh' : 'docker',env,command);
+    return new ContainerConnection(label,hook,this.remote ? '/usr/bin/ssh' : 'docker',env,command,this.remote);
   }
   private compose() {
     if(!this.directory) throw new Error('等待当前窗格报告工作目录后再打开 Compose。');
@@ -230,9 +230,10 @@ export class PaneDocker {
 type ContainerCommand = (script:string,tty?:boolean) => {file:string;args:string[]};
 
 export class ContainerConnection extends RemoteShell {
-  constructor(label:string,hook:string,binary:string,env:NodeJS.ProcessEnv,private command:ContainerCommand) {
+  constructor(label:string,hook:string,binary:string,env:NodeJS.ProcessEnv,private command:ContainerCommand,private readonly host?:SshConnection) {
     super(label,hook,binary,env,'container');
   }
+  retainTransport(){return this.host?.retainTransport();}
   protected channel(command:string,tty=false) { return this.command(command,tty).args; }
   shell(cwd?:string) { return this.command(this.integration(cwd),true); }
 }

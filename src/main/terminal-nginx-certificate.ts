@@ -9,7 +9,8 @@ import type {RemoteShell} from './terminal-remote-shell';
 const run=promisify(execFile);
 const shell=String.raw`
 set -eu
-PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/sbin"
+# Resolve programs from standard installation directories, also when sudo sets secure_path.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin
 export PATH LC_ALL=C
 action=$1
 domain=$2
@@ -19,7 +20,9 @@ lineage="/etc/letsencrypt/live/$domain"
 public_dir=/var/lib/reipanel/certificates
 webroot=/var/lib/reipanel/acme
 admin() {
-  if [ "$(id -u)" = 0 ]; then "$@"; else sudo -- "$@"; fi
+  executable=$(command -v "$1") || { echo "未找到 $1" >&2; return 1; }
+  shift
+  if [ "$(id -u)" = 0 ]; then "$executable" "$@"; else sudo -- "$executable" "$@"; fi
 }
 available=false
 if command -v certbot >/dev/null; then available=true; fi

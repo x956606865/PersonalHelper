@@ -1,3 +1,4 @@
+import {isIPv4} from 'node:net';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {ListeningPort} from '../contracts/listening-port';
@@ -7,8 +8,10 @@ function endpoint(value:string) {
   const split=value.lastIndexOf(':');
   if(split<1)return;
   const port=Number(value.slice(split+1));
-  if(Number.isInteger(port) && port>0 && port<=65535)
-    return {address:value.slice(0,split).replace(/^\[(.*)\]$/,'$1'),port};
+  if(!Number.isInteger(port) || port<1 || port>65535)return;
+  const address=value.slice(0,split).replace(/^\[(.*)\]$/,'$1');
+  const [ip,scope]=address.split('%');
+  return {address:scope && ip && isIPv4(ip)?ip:address,port};
 }
 
 export function parseLsofSockets(output:string) {

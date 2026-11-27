@@ -33,6 +33,8 @@ export async function exerciseBatch({page,hosts,config,cwd,shots}){
   await button(dialog,'选择多台主机').click();
   assert.ok(await dialog.getByRole('checkbox',{name:hostLabel(a),exact:true}).isChecked());
   await dialog.getByRole('checkbox',{name:hostLabel(b),exact:true}).check();
+  await page.waitForFunction(label=>document.querySelector('input[aria-label="'+label+'"]')?.value==='/root',hostLabel(b)+' 工作目录');
+  await dialog.screenshot({path:shots+'/host-directories.png'});
   await dialog.getByLabel(hostLabel(b)+' 工作目录').fill(bDir);
   for(const [host,dir] of [[a,cwd],[b,bDir]]){
     assert.equal(await dialog.getByLabel(hostLabel(host)+' 工作目录').inputValue(),dir);

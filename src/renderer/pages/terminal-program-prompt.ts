@@ -81,7 +81,10 @@ export function screenPrompt(term:Terminal,firstRow:number,replies?:ReadonlyMap<
   for(let i=Math.max(0,firstRow,y-32);i<=Math.min(buffer.length-1,y+32);i++) {
     const row=buffer.getLine(i);
     if (!row) break;
-    const line=row.translateToString(true);
+    const next=buffer.getLine(i+1);
+    // A double-width glyph that doesn't fit leaves an empty padding cell before the wrap.
+    const widePadding=next?.getCell(0)?.getWidth()===2 && row.getCell(row.length-1)?.getCode()===0;
+    const line=row.translateToString(!next?.isWrapped,0,widePadding && next.isWrapped?row.length-1:undefined);
     if (row.isWrapped && rows.length) rows[rows.length-1]+=line;
     else rows.push(line);
     if (i===y) cursor=rows.length-1;

@@ -182,14 +182,16 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
       }
     }catch(e){setError(issue(e));}finally{lock.current=false;setBusy(false);}
   }
-  let hint='拖动节点调整布局，从右侧圆点拖到目标服务以添加依赖。';
-  if(links.length)hint=links.map(l=>l.from+' → '+l.to).join('、')+' · 待保存';
-  if(ports.length){
-    const services=[...new Set(ports.map(p=>p.service))].join('、');
-    hint=ports.every(validPort)?services+' 端口映射 · 待保存':'宿主机端口须为 1 至 65535 的整数。';
-  }
-  if(images.length)hint=validTags?images.map(change=>change.service+' 镜像标签').join('、')+' · 待保存':'请输入有效的镜像标签，例如 v2 或 1.2.0。';
-  if(replicaEntries.length)hint=validReplicas?replicaEntries.map(([service])=>service+' 副本数').join('、')+' · 待保存':'副本数须为非负整数。';
+  const invalidHint=!ports.every(validPort)?'宿主机端口须为 1 至 65535 的整数。'
+    :!validTags?'请输入有效的镜像标签，例如 v2 或 1.2.0。'
+    :!validReplicas?'副本数须为非负整数。':'';
+  const changes=[
+    ...links.map(l=>l.from+' → '+l.to),
+    ...new Set(ports.map(p=>p.service+' 端口映射')),
+    ...images.map(change=>change.service+' 镜像标签'),
+    ...replicaEntries.map(([service])=>service+' 副本数'),
+  ];
+  const hint=invalidHint || notice || (dirty?changes.join('、')+' · 待保存':'拖动节点调整布局，从右侧圆点拖到目标服务以添加依赖。');
   const selectedInstances=instances?.filter(c=>c.service===selected).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
   const runningCount=selectedInstances?.filter(c=>c.state==='running').length;
   const replicas=selected?graph.replicas[selected]:undefined;
@@ -228,11 +230,11 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
       <div className="compose-viewport" ref={viewport}><div className="compose-scale-frame" style={{width:width*scale,height:height*scale}}><div ref={board} className="compose-board" aria-label="服务画布" style={{width,height,transform:`scale(${scale})`}}
         onPointerMove={drag} onPointerUp={release} onPointerCancel={()=>{moving.current=undefined;setWire(undefined);}}>
         <svg width={width} height={height} className="compose-wires" aria-label="服务依赖"><defs><marker id={marker} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="context-stroke"/></marker></defs>
-          {all.filter(l=>positions[l.from] && positions[l.to]).map(l=><path key={l.from+'/'+l.to} aria-label={l.from+' 依赖 '+l.to} className={links.includes(l)?'draft':waiting.some(w=>w===l)?'waiting':''}
+          {all.filter(l=>positions[l.from] && positions[l.to]).map(l=><path key={l.from+'/'+l.to} aria-label={l.from+' 依赖 '+l.to} className={links.includes(l)?'draft':waiting.some(w=>w.from===l.from && w.to===l.to)?'waiting':''}
             d={line(source(l.from),dest(l.to))} markerEnd={'url(#'+marker+')'}/>)}
           {waiting.map(link=>{
             const a=source(link.from),b=dest(link.to);
-            return <text key={link.from+'/'+link.to} x={(a.x+b.x)/2} y={(a.y+b.y)/2-8} textAnchor="middle">等待{conditions[link.condition]}</text>;
+            return <text key={link.from+'/'+link.to} x={(a.x+b.x)/2} y={(a.y+b.y)/2-8} textAnchor="middle">{link.problem?.label || '等待'+conditions[link.condition]}</text>;
           })}
           {wire && <path className="draft" d={line(source(wire.from),wire.end)}/>}
         </svg>
@@ -252,7 +254,7 @@ export function ComposeCanvas({initial,scope,host,request,back,backLabel,showLog
             setWire({from:name,end:source(name)});e.currentTarget.setPointerCapture(e.pointerId);
           }} onKeyDown={e=>{if(e.key==='Enter' || e.key===' '){e.preventDefault();setWire({from:name,end:source(name)});}}}/>}
         </div>)}
-      </div></div></div>{!readOnly && <p className="compose-hint" role="status">{notice || hint}</p>}
+      </div></div></div>{!readOnly && <p className="compose-hint" role="status">{hint}</p>}
       {selected && <section className="compose-selected">
         {replicas && <div className="compose-replicas">
           {readOnly ? <span>配置副本数 <output>{replicas.count}</output></span> : <label>配置副本数 <input className="input" type="text" inputMode="numeric" aria-label={selected+' 配置副本数'}

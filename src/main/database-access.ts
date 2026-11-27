@@ -94,6 +94,7 @@ export class DatabaseAccess {
   private manual=new Map<string,Endpoint>();
   private mcp=new Map<string,Endpoint>();
   private live(ep:Endpoint){return !ep.stopping && (this.mcp.get(ep.profile)===ep || this.manual.get(ep.session)===ep);}
+  private wireUpdateSignals=new WeakMap<UpdateProposal,AbortSignal>();
   private updateWaiters=new Map<string,()=>void>();
   private endpoints(){return [...this.mcp.values(),...this.manual.values()];}
   private grantEndpoint(id:string){return this.manual.get(id)??[...this.mcp.values()].find(ep=>ep.leases.has(id));}
@@ -442,6 +443,11 @@ export class DatabaseAccess {
     lease.provision=grantAccessTables(target.config,grant.id,tables);
     try{await lease.provision;}
     catch(e){
+      // Uncertain outcomes remain visible for manual cleanup.
+      const role=await target.client.query('SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=$1',[grant.role]).catch(()=>undefined);
+      if(role?.rowCount===0){
+        delete grant.role;delete grant.roleTarget;delete grant.roleState;this.store.save(grant);
+      }
       throw new Error('无法签发只读角色。连接账号需要 CREATEROLE、Schema USAGE 和所选表 SELECT 的转授权能力。'
         +(e instanceof Error?e.message:String(e)));
     }finally{lease.provision=undefined;}
@@ -601,6 +607,7 @@ export class DatabaseAccess {
       this.allowUpdate(ep,lease,table,changes);
       wire?.signal.throwIfAborted();
       Object.assign(u,row);if(!lease.grant.account)u.params.push(row.version);
+      if(wire)this.wireUpdateSignals.set(u,wire.signal);
       ep.updates.set(u.id,u);this.logUpdate(u,'等待审批','blocked');this.changed(ep.owner,u.id);
       return {proposal:u.id,...proposalStatus(u)};
     }catch(e){this.closeUpdate(u,e instanceof Error?e.message:String(e));throw e;}
@@ -611,6 +618,10 @@ export class DatabaseAccess {
     if(!approve){this.closeUpdate(u,'用户拒绝');this.changed();return;}
     const lease=ep.leases.get(u.grantId)!;
     this.allowUpdate(ep,lease,u.table,u.changes);
+    const checkApproval=()=>{
+      if(this.wireUpdateSignals.get(u)?.aborted)throw new Error('客户端已取消更新。');
+      this.allowUpdate(ep,lease,u.table,u.changes);
+    };
     u.status='executing';this.logUpdate(u,'已批准 · 等待数据库确认','blocked');this.changed();
     const started=Date.now();
     let committing=false,rolledBack=false;
@@ -625,9 +636,9 @@ export class DatabaseAccess {
             await c.query('SET LOCAL ROLE '+role);
           }
           const row=await inspectUpdate(c,u.table,updateOid(ep,lease,u.table)!,u.key,u.changes,true,!lease.grant.account);
-          this.allowUpdate(ep,lease,u.table,u.changes);
+          checkApproval();
           if(row.version!==u.version || JSON.stringify(row.before)!==JSON.stringify(u.before)){
-            await c.query('ROLLBACK');this.allowUpdate(ep,lease,u.table,u.changes);
+            await c.query('ROLLBACK');checkApproval();
             this.logUpdate(u,'未执行 · 原值已变化','blocked');
             Object.assign(u,row,{status:'pending',revision:u.revision+1,message:'原值已变化，请核对后重新批准。'});
             u.params=[...u.changes,...u.key].map(f=>f.value).concat(lease.grant.account?[]:[row.version]);this.changed(ep.owner,u.id);return;
@@ -635,7 +646,7 @@ export class DatabaseAccess {
           const data=await c.query({text:u.sql,values:u.params,rowMode:'array'});
           if(data.rowCount!==1)throw new Error('目标记录已改变，更新未提交。');
           if(!lease.grant.account){await c.query('RESET ROLE');await c.query('REVOKE UPDATE ('+cols+') ON '+name+' FROM '+role);}
-          this.allowUpdate(ep,lease,u.table,u.changes);committing=true;await c.query('COMMIT');
+          checkApproval();committing=true;await c.query('COMMIT');
           u.status='committed';u.message='已提交';
           this.logUpdate(u,'已提交','success',{columns:u.changes.map(f=>f.column),rows:data.rows,more:false},started);
           this.updateWaiters.get(id)?.();
@@ -912,9 +923,12 @@ export class DatabaseAccess {
             columns=batch.fields.map(f=>f.name);
             archive=this.store.add(lease.grant.id,summary('running'),{columns,rows:[],total:0,more:true});
           }
-          await stream.deliver(batch.fields,batch.rows);
-          if(batch.rows.length)this.store.append(archive,delivered,batch.rows);
-          delivered+=batch.rows.length;
+          try{
+            if(batch.rows.length)await this.store.append(archive,delivered,batch.rows);
+            authorize();
+            await stream.deliver(batch.fields,batch.rows);
+            delivered+=batch.rows.length;
+          }catch(error){await cursor.close().catch(()=>{});throw error;}
           if(batch.rows.length<size)break;
         }
         if(!wire.transaction)await client.query('COMMIT');

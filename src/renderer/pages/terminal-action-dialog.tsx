@@ -11,7 +11,7 @@ import type {Pane} from './terminal-layout';
 import type {SavedCommand} from './terminal-saved-commands';
 
 export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBackground,ssh,sshPanes,connect}:{
-  ssh?:SshHost;sshPanes:Pane[];connect:(host:SshHost,cwd:string)=>string;
+  ssh?:SshHost;sshPanes:Pane[];connect:(host:SshHost)=>string;
   onBackground:(id:string)=>void;entry:SavedCommand;host:string;pane:string;remote:boolean;cwd?:string;close:()=>void;run:(cwd:string,command:string,replies:[string,string][])=>void;
 }) {
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
@@ -26,17 +26,19 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
     }
     return [...unique.values()];
   });
-  const [targets,setTargets]=useState<Record<string,{pane:string;cwd:string}>>(()=>ssh && cwd ? {[sshEndpoint(ssh)]:{pane,cwd}} : {});
-  const selected=Object.values(targets);
+  const [targets,setTargets]=useState<Record<string,{pane:string;cwd?:string}>>(()=>ssh && cwd ? {[sshEndpoint(ssh)]:{pane,cwd}} : {});
+  function targetDirectory(target:{pane:string;cwd?:string}) {
+    return target.cwd ?? sshPanes.find(p=>p.id===target.pane)?.remoteDirectory ?? '';
+  }
+  const selected=Object.values(targets).map(target=>({pane:target.pane,cwd:targetDirectory(target)}));
   const ready=selected.length>0 && selected.every(target=>target.cwd.startsWith('/') && sshPanes.some(p=>p.id===target.pane && p.state==='running' && p.remoteDirectory));
   function toggleTarget(profile:SshHost) {
     const key=sshEndpoint(profile);
     if(targets[key]){setTargets(prev=>{const next={...prev};delete next[key];return next;});return;}
     const existing=sshPanes.find(p=>p.ssh && sshEndpoint(p.ssh)===key && p.state==='running' && p.remoteDirectory)
       ?? sshPanes.find(p=>p.ssh && sshEndpoint(p.ssh)===key && (p.state==='starting' || p.state==='running'));
-    const workdir=existing?.remoteDirectory || directory!;
-    const id=existing?.id ?? connect(profile,workdir);
-    setTargets(prev=>({...prev,[key]:{pane:id,cwd:workdir}}));
+    const id=existing?.id ?? connect(profile);
+    setTargets(prev=>({...prev,[key]:{pane:id}}));
   }
   const [error,setError]=useState('');
   const [prepared]=useState(()=>{try{return prepareAction(entry);}catch(e){return String(e).replace(/^Error: /,'');}});
@@ -95,7 +97,7 @@ export function TerminalActionDialog({entry,host,pane,remote,cwd,close,run,onBac
           <label><input type="checkbox" checked={!!target} aria-label={label} disabled={starting} onChange={()=>toggleTarget(profile)}/>
             <strong>{profile.name || label}</strong>{profile.name && <code>{label}</code>}</label>
           {target && <div className="action-host-preview">
-            <label>目录<input className="input" aria-label={label+' 工作目录'} value={target.cwd} disabled={starting}
+            <label>目录<input className="input" aria-label={label+' 工作目录'} value={targetDirectory(target)} disabled={starting}
               onChange={e=>setTargets({...targets,[key]:{...target,cwd:e.target.value}})}/></label>
             <pre aria-label={label+' 实际命令'} className="terminal-action-preview">{command}</pre>
             {(!session || session.state!=='running' || !session.remoteDirectory) && <small>{session?.message || '等待 SSH 连接就绪…'}</small>}

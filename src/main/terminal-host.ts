@@ -270,6 +270,7 @@ export class TerminalHost {
     const job=remote?.prepareJob(cwd,command,true);
     const args=job?.args ?? ['-lc',command];
     const child=pty.spawn(remote?.binary ?? shell,args,{env,cwd:remote ? homedir() : cwd,cols:100,rows:30,name:'xterm-256color'});
+    const release=remote?.retainTransport?.();
     this.backgroundTasks.set(id,entry);
     const session=this.track(owner,id,child,undefined,data=>{
       entry.output+=data;
@@ -279,6 +280,7 @@ export class TerminalHost {
     session.stopRemoteJob=job?.stop;
     void session.exited.then(async({code,closed})=>{
       await session.stopping;
+      release?.();
       if(!closed || !job)task.code=code;
       task.status=closed ? session.remoteStopConfirmed===false?'unconfirmed':'stopped' : code===0 ? 'succeeded' : 'failed';
       this.trimBackground(owner);
@@ -318,7 +320,8 @@ export class TerminalHost {
     const cmd=connection.shell(cwd);
     this.validateNew(id,cols,rows);
     const pty=require('node-pty') as typeof import('node-pty');
-    const session=this.track(owner,id,pty.spawn(cmd.file,cmd.args,{cols,rows,env,cwd:homedir(),name:'xterm-256color'}));
+    const child=pty.spawn(cmd.file,cmd.args,{cols,rows,env,cwd:homedir(),name:'xterm-256color'});
+    const session=this.track(owner,id,child,connection.retainTransport());
     session.containerShell={target,id:container};
     session.agentTarget=connection;
   }
@@ -447,7 +450,7 @@ export class TerminalHost {
     if (remote && !origin) throw new Error('来源终端会话已关闭。');
     const child = pty.spawn(remote?.binary ?? shell,remote ? remote.commandArgs(cwd,command,true) : ['-c',command],
       {cols,rows,cwd:remote ? homedir() : cwd,env:remote?.env ?? env,name:'xterm-256color'});
-    const session = this.track(owner,id,child);
+    const session = this.track(owner,id,child,remote?.retainTransport?.());
     session.agentTarget = remote;
     session.remote = origin?.remote;
     session.containerShell = origin?.containerShell;

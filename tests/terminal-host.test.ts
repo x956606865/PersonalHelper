@@ -124,17 +124,24 @@ test('startup failure can be retried with the same view id', () => {
   assert.deepEqual(host.summary(), []);
 });
 
-test('SSH uploads consume the selected file once on the original target', () => {
+test('failed SSH uploads can be retried on their original target; successful files are consumed once', async () => {
   const choices=new UploadSelections();
   const [first,second]=choices.select(1,'pane-a','/remote',['/one/log.txt','/two/log.txt']);
   assert.equal(first!.name,second!.name);
-  assert.throws(()=>choices.take(2,'pane-a','/remote',first!.id));
-  assert.throws(()=>choices.take(1,'pane-b','/remote',first!.id));
-  assert.throws(()=>choices.take(1,'pane-a','/elsewhere',first!.id));
-  assert.equal(choices.take(1,'pane-a','/remote',first!.id),'/one/log.txt');
-  assert.throws(()=>choices.take(1,'pane-a','/remote',first!.id));
+  const send=async(path:string)=>{ assert.equal(path,'/one/log.txt'); };
+  await assert.rejects(choices.upload(2,'pane-a','/remote',first!.id,send));
+  await assert.rejects(choices.upload(1,'pane-b','/remote',first!.id,send));
+  await assert.rejects(choices.upload(1,'pane-a','/elsewhere',first!.id,send));
+  await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,async()=>{throw new Error('collision');}),/collision/);
+  let finish!:()=>void;
+  const pending=choices.upload(1,'pane-a','/remote',first!.id,path=>{
+    assert.equal(path,'/one/log.txt');return new Promise<void>(resolve=>{finish=resolve;});
+  });
+  await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,send));
+  finish();await pending;
+  await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,send));
   choices.clear(1);
-  assert.throws(()=>choices.take(1,'pane-a','/remote',second!.id));
+  await assert.rejects(choices.upload(1,'pane-a','/remote',second!.id,send));
 });
 
 test('SSH remembers a selected file for its role across restarts', async () => {

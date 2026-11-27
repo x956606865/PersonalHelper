@@ -60,13 +60,34 @@ export async function record(app,page,psql,remote){
   const partial=queries.find(e=>e.outcome==='cancelled'),complete=queries.find(e=>e.rows===2500);
   assert.equal(partial.rows,600);assert.equal(complete.outcome,'success');
   assert.equal(partial.session.id,queries.find(e=>e.rows===1).session.id);
+  const profile=await app.evaluate(()=>process.argv.find(s=>s.startsWith('--core-user-data=')).slice('--core-user-data='.length));
+  const archive=path.join(profile,'database-agent-access.sqlite');
+  const trigger="CREATE TRIGGER simulate_full BEFORE INSERT ON read_batches WHEN NEW.first_row=64 BEGIN SELECT RAISE(ABORT,'fixture disk full'); END";
+  await cli('/usr/bin/sqlite3',[archive,trigger]);
+  const failureClient=new Client({connectionString:uri,application_name:'留档写入失败模拟'});
+  try{
+    await failureClient.connect();
+    const cursor=failureClient.query(new Cursor('SELECT id FROM ops.batch_orders WHERE id>100 ORDER BY id'));
+    assert.deepEqual((await cursor.read(64)).map(r=>r.id),sequence(101,64));
+    await assert.rejects(cursor.read(64),/结果留档中断，已保存 64 行/);
+    const failed=(await op(page,{action:'history',id:grant})).entries.find(e=>e.session?.application==='留档写入失败模拟' && e.outcome==='failed');
+    assert.equal(failed?.rows,64);
+    assert.deepEqual((await op(page,{action:'result',id:failed.id})).result.rows.map(([id])=>Number(id)),sequence(101,64));
+  }finally{await failureClient.end();await cli('/usr/bin/sqlite3',[archive,'DROP TRIGGER simulate_full']);}
+  const legacySummary={started:Date.now(),elapsed:2,sql:'SELECT legacy_marker',params:[],rows:1};
+  const legacyData={columns:['legacy_marker'],rows:[['旧记录']],more:false};
+  const insert="INSERT INTO reads(grant_id,summary,result) VALUES ('"+grant+"','"+JSON.stringify(legacySummary)+"','"+JSON.stringify(legacyData)+"');SELECT last_insert_rowid();";
+  const legacy=Number((await cli('/usr/bin/sqlite3',[archive,insert])).stdout.trim());
+  assert.ok(legacy>0);
   await button(manager,'关闭').click();
-  return {grant,partial:partial.id,complete:complete.id,first,second};
+  return {grant,legacy,partial:partial.id,complete:complete.id,first,second};
 }
 
 export async function verify(page,psql,remote,record){
   await mkdir(dir,{recursive:true});
   await page.setViewportSize({width:1280,height:1240});
+  const legacy=await op(page,{action:'result',id:record.legacy});
+  assert.deepEqual(legacy.result,{columns:['legacy_marker'],rows:[['旧记录']],more:false});
   for(const [id,total] of [[record.complete,2500],[record.partial,600]]){
     const rows=[];
     for(let offset=0;offset<total;offset+=100){
@@ -96,7 +117,7 @@ export async function verify(page,psql,remote,record){
   await complete.evaluate(el=>el.scrollIntoView({block:'center'}));
   await detail.screenshot({path:path.join(dir,'psql-2500.png')});
   assert.equal(stats(psql,remote),record.second);
-  await writeFile(path.join(dir,'verification.json'),JSON.stringify({sql,psql:{rows:2500,first:1,last:2500},cursor:{
+  await writeFile(path.join(dir,'verification.json'),JSON.stringify({legacyPreBatchResult:legacy.result,archiveFailure:{simulated:true,archivedAndDeliveredRows:64},sql,psql:{rows:2500,first:1,last:2500},cursor:{
     batchSizes:[200,200,200],first:1,last:600,outcome:'cancelled',sameSessionLookup:2499},approvedGrants:1,
     postgresCallsAndRows:[record.first,record.second],afterRestartAndArchiveReview:stats(psql,remote),archivePageSize:100},null,2)+'\n');
   await button(detail,'关闭').click();

@@ -569,7 +569,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(!validated.success || JSON.stringify(validated.data)!==JSON.stringify(prior.request)
           || JSON.stringify(item.paused)!==JSON.stringify(prior.paused??{query:[],headers:[]})
           || JSON.stringify(item.auth)!==JSON.stringify(prior.auth))return item;
-        return {...item,draft:entry.request,paused:entry.paused??{query:[],headers:[]},auth:entry.auth};
+        return {...item,draft:entry.request,blankQueryRows:undefined,paused:entry.paused??{query:[],headers:[]},auth:entry.auth};
       }));
     }
     rememberEntry(entry);
@@ -605,7 +605,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       const headerKeys=new Set([...draft.headers,...t.paused.headers.map(row=>row.pair)].map(([key])=>key.toLowerCase()));
       const blockedHeaders=defaults.filter(row=>row.disabled && row.folderId && !headerKeys.has(row.pair[0].toLowerCase()));
       const headers=[...t.paused.headers,...blockedHeaders.map(({pair},i)=>({index:headerKeys.size+i,pair}))];
-      return {...t,id:newId,draftCopy,exampleId:undefined,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
+      return {...t,id:newId,draftCopy,exampleId:undefined,blankQueryRows:draft.url===t.draft.url && !suppressed.length?t.blankQueryRows:undefined,auth:t.auth??inherited,draft,paused:{headers,query:[...t.paused.query,...suppressed.map(({pair},i)=>({index:offset+i,pair}))]}};
     }));
     setActiveId(current=>replacements.get(current)??current);
   }

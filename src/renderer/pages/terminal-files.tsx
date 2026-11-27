@@ -75,8 +75,8 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
     try{
       if(review){
         for(const file of paths){
-          setPaths(rest=>rest.filter(item=>item.id!==file.id));
           await client.uploadFile(pane,cwd,file.id);
+          setPaths(rest=>rest.filter(item=>item.id!==file.id));
         }
         toast('success','已上传到 '+host+' · '+cwd);
       }else if(selected){

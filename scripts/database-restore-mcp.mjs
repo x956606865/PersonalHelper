@@ -40,7 +40,15 @@ export async function prepare(app,page){
   });
   await button(panel,'关闭').click();
   await button(page,'今日').click();
-  console.log('PASS: original temporary connection read the order database before quit.');
+  const existing=new Pg({connectionString:fixture.uri});
+  existing.on('error',()=>{});
+  try{
+    await existing.connect();const before=(await existing.query('SELECT origin FROM ops."Service checks" LIMIT 1')).rows;
+    await page.reload();await button(page,'数据库').waitFor();
+    assert.deepEqual((await existing.query('SELECT origin FROM ops."Service checks" LIMIT 1')).rows,before);
+    await withClient(config,async data=>assert.equal((await data('access_status',{id:fixture.id})).status,'active'));
+  }finally{await existing.end();}
+  console.log('PASS: the live temporary connection and its grant survived the main window reload.');
   return fixture;
 }
 export async function verifyRestored(page,f,before,sessions){
@@ -61,7 +69,7 @@ export async function verifyRestored(page,f,before,sessions){
     const stale=new Pg({connectionString:f.uri,connectionTimeoutMillis:2000});
     try{await assert.rejects(stale.connect());}finally{await stale.end();}
     const after=sessions();assert.deepEqual(after,before);
-    f.report={inventory:{before:before[0],after:after[0]},orders:{before:before[1],after:after[1]},discovered:connections.map(c=>c.projectName)};
+    f.report={reloadPreservedOriginalConnection:true,inventory:{before:before[0],after:after[0]},orders:{before:before[1],after:after[1]},discovered:connections.map(c=>c.projectName)};
     const grant=await data('request_access',{purpose:'重开后再次访问订单',connectionId:f.connectionId});
     assert.equal(grant.status,'pending');assert.ok((await call('get_readonly_connection',{id:grant.id})).isError);
   });

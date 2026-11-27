@@ -11,7 +11,7 @@ const root=await mkdtemp('/private/tmp/rei-file-browser-');
 const editTest=process.argv.includes('--edit-text');
 const rotationTest=process.argv.includes('--log-rotation');
 const logTest=rotationTest || process.argv.includes('--logs');
-const shots=process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',editTest?'ssh-text-editor':rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',editTest?'ssh-text-editor':rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser'));
 const config=root+'/ssh_config',cwd='/srv/checkout',log=logTest?'app.log':"订单 John's.log",upload='巡检 记录.bin',archive="归档 John's";
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[],payload=randomBytes(65536);
@@ -140,14 +140,24 @@ try{
     await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},root+'/qa.log');
     await button(panel,'下载到…').click();await panel.waitFor({state:'hidden'});assert.equal(await readFile(root+'/qa.log','utf8'),'qa only\n');
     await logs();
-    await app.evaluate(({dialog},file)=>{const original=dialog.showOpenDialog;dialog.showOpenDialog=async(win,options)=>{
+    const next='retry-after-conflict.txt';
+    await writeFile(root+'/'+next,'retry contents');
+    qa.put(cwd+'/logs/'+next,'existing');
+    await app.evaluate(({dialog},files)=>{const original=dialog.showOpenDialog;dialog.showOpenDialog=async(win,options)=>{
       if(options.title!=='选择要上传的文件')return original.call(dialog,win,options);
-      dialog.showOpenDialog=original;return {canceled:false,filePaths:[file]};
-    };},root+'/'+upload);
+      dialog.showOpenDialog=original;return {canceled:false,filePaths:files};
+    };},[root+'/'+upload,root+'/'+next]);
     await button(panel,'上传到此处').click();await panel.getByText(cwd+'/logs',{exact:true}).waitFor();await panel.getByText(upload,{exact:true}).waitFor();
     await panel.screenshot({path:shots+'/upload.png',animations:'disabled'});
     const missing=(h,file)=>h.run('sh','-c','test ! -e "$1" && echo absent','--',file)==='absent';
-    assert.ok(missing(qa,cwd+'/logs/'+upload));await button(panel,'上传').click();await panel.waitFor({state:'hidden'});
+    assert.ok(missing(qa,cwd+'/logs/'+upload));await button(panel,'上传').click();await panel.getByRole('alert').waitFor();
+    assert.equal(await panel.getByText(upload,{exact:true}).count(),0);
+    await panel.getByText(next,{exact:true}).waitFor();
+    assert.equal(qa.run('cat',cwd+'/logs/'+next),'existing');
+    await panel.screenshot({path:shots+'/upload-retry.png'});
+    qa.run('mv',cwd+'/logs/'+next,cwd+'/logs/existing.txt');
+    await button(panel,'上传').click();await panel.waitFor({state:'hidden'});
+    assert.equal(qa.run('cat',cwd+'/logs/'+next),'retry contents');
     assert.deepEqual(execFileSync('docker',['exec',qa.id,'cat',cwd+'/logs/'+upload]),payload);
     assert.ok(missing(prod,cwd+'/logs/'+upload));assert.ok(missing(qa,cwd+'/'+upload));
     await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='命令编辑器');

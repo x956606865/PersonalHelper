@@ -15,7 +15,7 @@ const image=integrated && !install ? 'reipanel-ssh-smoke:local' : 'debian:bookwo
 const root=await mkdtemp('/private/tmp/rei-docker-ui-');
 const project='reiworkspace'+randomUUID().slice(0,8), container=project+'-web';
 const ref=project+':fixture', cwd=path.join(root,'compose'), shots=logs || integrated || process.argv.includes('--shell-tabs') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal/container-workspace');
-const shellShots=path.resolve('docs/plans/assets/macos-terminal', integrated ? 'container-agent' : 'container-shell-tabs');
+const shellShots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal', integrated ? 'container-agent' : 'container-shell-tabs');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
 assert.ok(socket.startsWith('unix://'),'This fixture expects a local Docker socket');

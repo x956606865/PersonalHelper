@@ -88,7 +88,7 @@ export function withQuery(value:string,pairs:[string,string][]){
 }
 
 export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
-  format?:(variable:HttpEnvironment['variables'][number],encoded:boolean)=>string|undefined,
+  format?:(variable:HttpEnvironment['variables'][number],encoded:boolean,identity?:string)=>string|undefined,
   dynamic?:(key:DynamicKey)=>string){
   const variables=new Map(env?.variables.filter(v=>v.enabled!==false).map(v=>[v.key,v]));
   const missing=new Set<string>();
@@ -126,11 +126,26 @@ export function resolveHttpDraft(draft:AuthDraft,env?:HttpEnvironment,
       }
       // Encode the complete segment after expanding its parts. cURL references
       // must apply URL encoding at execution time, when their value is available.
+      const secret=sensitiveKey(key);
+      if(secret && format){
+        // Keep named credentials and generated values independent. A literal credential
+        // fragment needs its own shell variable so it never travels in the clipboard.
+        const parts=value.split(placeholder);
+        if(parts.length===1)return format({key,value,secret},true,'path:'+key+':'+value)??encodeURIComponent(value);
+        return parts.map((part,index)=>{
+          if(index%2){
+            if(variables.get(part)?.value==='')return '';
+            return encodeURIComponent(expand('{{'+part+'}}',false,true,true));
+          }
+          if(/^(?:[-._~]|v\d+(?:\.\d+)*)*$/.test(part))return encodeURIComponent(part);
+          const suffix=index===0?'prefix':index===parts.length-1?'suffix':'part_'+(index/2);
+          return format({key:key+'_'+suffix,value:part,secret},true,'path:'+key+':'+index+':'+part)??encodeURIComponent(part);
+        }).join('');
+      }
       const materialized=expand(value,false,false,true);
       if(!materialized && !missing.size)pathError ||= '请填写路径参数 '+key+'。';
       const encoded=encodeURIComponent(materialized);
-      const secret=sensitiveKey(key);
-      if(secret){secrets.add(materialized);secrets.add(encoded);}
+      if(secret){secrets.add(materialized);secrets.add(encoded);return encoded;}
       return format?.({key,value:materialized,secret},true)??encoded;
     });
     if(filled!==segment && (filled==='.' || filled==='..'))pathError='路径参数不能形成单独的 . 或 .. 路径段。';

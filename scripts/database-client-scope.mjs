@@ -1,3 +1,4 @@
+import {focusCheck} from './database-review-focus.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {mkdir,writeFile} from 'node:fs/promises';
@@ -21,6 +22,7 @@ export async function exercise(app,page){
     assert.equal(await mode.inputValue(),'shared');
     await mode.selectOption('selected');
     await form.getByRole('checkbox',{name:qaLabel}).check();
+    await focusCheck(page,form.getByRole('checkbox',{name:qaLabel}),panel,'credential');
     assert.equal(await form.getByRole('checkbox',{name:prodLabel}).isChecked(),false);
   });
   assert.equal(desktopConfig.url,base.url);assert.equal(scriptConfig.url,base.url);

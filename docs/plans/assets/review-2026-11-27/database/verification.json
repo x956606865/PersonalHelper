@@ -1,0 +1,325 @@
+{
+  "mcp-update-connection": {
+    "executingDisconnect": "已回滚",
+    "afterDisconnect": "已取消",
+    "failedRoleCreated": false,
+    "failedRolePendingCleanup": false,
+    "purpose": "把 QA 订单 42 改为已取消",
+    "account": "browser",
+    "approved": [
+      "status"
+    ],
+    "beforeScopeApproval": 0,
+    "afterScopeApproval": 0,
+    "beforeRowApproval": 0,
+    "serverUpdates": 1,
+    "rowCount": 1,
+    "order42": "已取消",
+    "deniedColumn": "phone",
+    "deniedCode": "42501",
+    "outcomes": [
+      {
+        "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+        "outcome": "failed",
+        "rows": 0
+      },
+      {
+        "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+        "outcome": "blocked",
+        "rows": 0
+      },
+      {
+        "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+        "outcome": "blocked",
+        "rows": 0
+      },
+      {
+        "sql": "UPDATE ops.orders SET phone=$1 WHERE id=$2",
+        "outcome": "blocked",
+        "rows": 0
+      },
+      {
+        "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+        "outcome": "success",
+        "rows": 1
+      },
+      {
+        "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+        "outcome": "blocked",
+        "rows": 0
+      },
+      {
+        "sql": "UPDATE ops.orders SET status=$1 WHERE id=$2",
+        "outcome": "blocked",
+        "rows": 0
+      }
+    ],
+    "calls": [
+      {
+        "name": "request_update_connection",
+        "success": false
+      },
+      {
+        "name": "list_tables",
+        "success": true
+      },
+      {
+        "name": "request_update_connection",
+        "success": true
+      },
+      {
+        "name": "get_reviewed_connection",
+        "success": false
+      },
+      {
+        "name": "access_status",
+        "success": true
+      },
+      {
+        "name": "get_reviewed_connection",
+        "success": true
+      },
+      {
+        "name": "get_reviewed_connection",
+        "success": false
+      },
+      {
+        "name": "request_access",
+        "success": true
+      }
+    ]
+  },
+  "restore-mcp": {
+    "reloadPreservedOriginalConnection": true,
+    "inventory": {
+      "before": 3,
+      "after": 3
+    },
+    "orders": {
+      "before": 7,
+      "after": 7
+    },
+    "discovered": [
+      "订单"
+    ],
+    "oldGrantRevoked": true,
+    "oldUriRejected": true,
+    "newRequest": "pending",
+    "stoppedAfterRestart": true
+  },
+  "saved-qa-update": {
+    "account": "browser",
+    "superuser": false,
+    "createRole": false,
+    "grantOptions": false,
+    "selected": "ops.orders.status",
+    "affectedRows": 1,
+    "serverUpdates": 1,
+    "denied": "ops.orders.phone",
+    "deniedCode": "42501",
+    "rolesAndColumnGrantsUnchanged": true,
+    "directPidBeforeAndAfter": "143",
+    "newAndExistingGatewayConnectionsRejected": true
+  },
+  "stream-results": {
+    "legacyPreBatchResult": {
+      "columns": [
+        "legacy_marker"
+      ],
+      "rows": [
+        [
+          "旧记录"
+        ]
+      ],
+      "more": false
+    },
+    "archiveFailure": {
+      "simulated": true,
+      "archivedAndDeliveredRows": 64
+    },
+    "sql": "SELECT id FROM ops.batch_orders ORDER BY id",
+    "psql": {
+      "rows": 2500,
+      "first": 1,
+      "last": 2500
+    },
+    "cursor": {
+      "batchSizes": [
+        200,
+        200,
+        200
+      ],
+      "first": 1,
+      "last": 600,
+      "outcome": "cancelled",
+      "sameSessionLookup": 2499
+    },
+    "approvedGrants": 1,
+    "postgresCallsAndRows": [
+      "1|2500",
+      "2|3100"
+    ],
+    "afterRestartAndArchiveReview": "2|3100",
+    "archivePageSize": 100
+  },
+  "script-stop": {
+    "detachedPipeHolderWasAliveAtStop": true,
+    "launches": [
+      {
+        "order": "42",
+        "pid": 50680
+      },
+      {
+        "order": "43",
+        "pid": 50696
+      }
+    ],
+    "agentStatus": "用户已停止此次脚本运行。",
+    "stoppedPidExited": true,
+    "peerAliveAfterStop": true,
+    "peerDatabasePidWhileWaiting": 136,
+    "separatelyStoppedWaitingBackend": 158,
+    "grantAfterStop": "active",
+    "queryParams": [
+      "42",
+      "43"
+    ],
+    "followup44Executed": false,
+    "archivedRow": [
+      "42",
+      "held",
+      "仓库复核发现冷链温度记录缺失",
+      "QA-4abc1f94"
+    ],
+    "peerExitCode": 0
+  },
+  "script-review": {
+    "first": "06e529462ab9b525a4afdba21414de9fe2c4ac43b4d91b921350817068dd842d",
+    "approved": "0b20a3738fa519e267f97432c818bf2c41a38e421bfb3a5b10e0c0a99af3a2c3",
+    "oldCard": {
+      "status": "pending",
+      "starts": 0,
+      "queries": 0
+    },
+    "approvedCard": {
+      "starts": 1,
+      "exitCode": 0,
+      "queries": [
+        {
+          "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+          "params": [
+            "42"
+          ]
+        },
+        {
+          "sql": "SELECT o.id, o.status, h.reason, h.ticket FROM ops.orders o JOIN ops.shipment_holds h ON h.order_id=o.id WHERE o.id=$1",
+          "params": [
+            "43"
+          ]
+        }
+      ],
+      "tickets": [
+        "QA-ca60062d",
+        "QA-ADDRESS-43"
+      ]
+    }
+  },
+  "tls": {
+    "sni": [
+      "tls-db",
+      "wrong-db",
+      "auth-db"
+    ],
+    "certificateNameMismatchRejected": true,
+    "authError": "28000",
+    "plaintextRetries": 0
+  },
+  "keyboard": {
+    "focus-field": {
+      "focused": true,
+      "visible": true,
+      "ring": 3,
+      "shadow": "none",
+      "border": "oklch(0.18 0 0)",
+      "outline": "oklch(0.58 0.2 8 / 0.28) solid 2px",
+      "clips": [
+        {
+          "box": "",
+          "space": 3.5
+        },
+        {
+          "box": "db-task-scope",
+          "space": 12.5
+        },
+        {
+          "box": "db-access-body",
+          "space": 20
+        },
+        {
+          "box": "dialog wide",
+          "space": 44
+        },
+        {
+          "box": "page db-page",
+          "space": 201
+        },
+        {
+          "box": "rp-app",
+          "space": 201
+        }
+      ]
+    },
+    "focus-manual": {
+      "focused": true,
+      "visible": true,
+      "ring": 2,
+      "shadow": "oklch(0.58 0.2 8 / 0.28) 0px 0px 0px 2px",
+      "border": "oklch(0.58 0.2 8)",
+      "outline": "oklch(0.18 0 0) none 3px",
+      "clips": [
+        {
+          "box": "db-access-body",
+          "space": 4
+        },
+        {
+          "box": "dialog wide",
+          "space": 28
+        },
+        {
+          "box": "page db-page",
+          "space": 264
+        },
+        {
+          "box": "rp-app",
+          "space": 270.5
+        }
+      ]
+    },
+    "focus-credential": {
+      "focused": true,
+      "visible": true,
+      "ring": 3,
+      "shadow": "none",
+      "border": "oklch(0.18 0 0)",
+      "outline": "oklch(0.58 0.2 8 / 0.28) solid 2px",
+      "clips": [
+        {
+          "box": "db-credential-options",
+          "space": 4
+        },
+        {
+          "box": "db-access-body",
+          "space": 23
+        },
+        {
+          "box": "dialog wide",
+          "space": 47
+        },
+        {
+          "box": "rp-app",
+          "space": 292.09375
+        }
+      ]
+    }
+  }
+}

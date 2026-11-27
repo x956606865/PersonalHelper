@@ -1,6 +1,7 @@
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {writeFile} from 'node:fs/promises';
 
 export async function checkBackground({page,editor,shots,localId,remoteExec,cwd}) {
   const button=name=>page.getByRole('button',{name,exact:true});
@@ -12,7 +13,7 @@ export async function checkBackground({page,editor,shots,localId,remoteExec,cwd}
   const selectedOutput=dialog.locator('.background-detail pre');
   const sshTab=await page.getByRole('tab',{selected:true}).getAttribute('id');
   await editor.fill('echo remote-draft');
-  await open();await start('echo $$ > ~/task.pid; echo 1 >> ~/starts; pwd; echo remote-ready; exec sleep 120');
+  await open();await start('echo $$ > ~/task.pid; echo 1 >> ~/starts; pwd; echo remote-ready; while [ ! -e ~/after-tab-close ]; do sleep 0.1; done; echo still-running; exec sleep 120');
   await selectedOutput.filter({hasText:'remote-ready'}).waitFor();assert.match(await selectedOutput.innerText(),new RegExp(cwd));
   const pid=remoteExec('cat','/home/tester/task.pid');assert.match(pid,/^\d+$/);
   await close();assert.equal(await editor.inputValue(),'echo remote-draft');
@@ -33,10 +34,20 @@ export async function checkBackground({page,editor,shots,localId,remoteExec,cwd}
   const list=dialog.locator('.background-list');
   assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Task status should fit beside a long command');
   await dialog.screenshot({path:path.join(shots,'tasks.png')});
+  await close();await page.locator('[id="'+sshTab+'"]').click();
+  assert.equal(await editor.inputValue(),'echo remote-draft');
+  await page.locator('[id="'+sshTab+'"]').locator('..').getByTitle('关闭标签').click();
+  await button('关闭终端').click();await page.locator('[id="'+sshTab+'"]').waitFor({state:'detached'});
+  remoteExec('touch','/home/tester/after-tab-close');
+  await open();await dialog.locator('.background-list button').filter({hasText:'remote-ready'}).click();
+  await selectedOutput.filter({hasText:'still-running'}).waitFor();
+  const after=remoteExec('cat','/home/tester/task.pid');assert.equal(after,pid);remoteExec('kill','-0',pid);
+  assert.equal(remoteExec('wc','-l','/home/tester/starts').split(/\s/)[0],'1');
+  await dialog.screenshot({path:path.join(shots,'after-tab-close.png')});
   await dialog.getByRole('button',{name:'停止任务'}).click();
   await dialog.getByText('已停止',{exact:true}).waitFor();
   assert.equal(remoteExec('sh','-c','if kill -0 "$1" 2>/dev/null; then echo live; else echo stopped; fi','sh',pid),'stopped');
-  await close();await page.locator('[id="'+sshTab+'"]').click();
-  assert.equal(await editor.inputValue(),'echo remote-draft');
-  console.log('PASS: SSH and Mac background commands, PID and single launch across modules, retained outputs, exit codes 0/7, explicit stop and preserved draft');
+  await writeFile(path.join(shots,'verification.json'),JSON.stringify({pid,afterClosingSource:after,starts:1,newOutput:'still-running',afterStop:'process absent'},null,2)+'\n');
+  await close();
+  console.log('PASS: SSH and Mac background commands, PID and single launch across modules, retained outputs, exit codes 0/7, unchanged PID and new output after closing the source tab, confirmed remote stop');
 }

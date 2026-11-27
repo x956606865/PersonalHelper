@@ -76,7 +76,7 @@ function SavedAccountWrites({tables,busy,valid,issue,cancel,request=false}:{requ
       <select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={cancel}>{request?'拒绝':'取消'}</button>
-      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>{request?'批准所选字段':'签发审批更新连接'}</button>
+      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>{request?'授权账号读取并批准更新范围':'签发审批更新连接'}</button>
     </div>
   </>;
 }
@@ -189,9 +189,9 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
   </article>;
 }
 const valueText=(value:unknown)=>value===null?'NULL':JSON.stringify(value);
-function UpdateCard({u,grant,busy,act}:{u:UpdateProposal;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
+function UpdateCard({u,grant,busy,act,manual}:{manual?:boolean;u:UpdateProposal;grant:AccessGrant;busy:boolean;act:(a:AccessAction)=>void}){
   const disabled=busy||u.status!=='pending';
-  return <article id={'db-approval-'+u.id} tabIndex={-1} className="db-access-card db-update-card">
+  return <article id={(manual?'db-manual-update-':'db-approval-')+u.id} tabIndex={-1} className="db-access-card db-update-card">
     <header><strong>审批单行更新</strong><span className="db-access-status">{u.status==='pending'?'待确认':'提交中'}</span></header>
     <div>{grant.purpose}{u.client?.application && " · "+u.client.application}</div><GrantTarget grant={grant}/>
     <div><code>{u.table.schema}.{u.table.name}</code> · {u.key.map(k=>k.column+' = '+valueText(k.value)).join('，')}</div>
@@ -219,6 +219,7 @@ function ScriptCard({run,grant,busy,act}:{run:ScriptRunCard;grant:AccessGrant;bu
         <strong role="status">入口脚本已更改，请确认新版</strong>
         <FileDiff before={review.previousSource} after={review.source} beforeLabel="上一版" afterLabel="当前版本"/>
       </>}
+      <small>脚本以本机用户身份运行，可加载其他文件。本次校验仅覆盖入口脚本。</small>
       <details><summary>查看入口脚本源码</summary><pre tabIndex={0} aria-label="入口脚本源码">{review.source}</pre></details>
     </div>}
     {run.status==='pending'&&review&&<div className="db-access-actions">
@@ -432,8 +433,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
         <strong>{selectedGrant.purpose}</strong>{selectedGrant.credential&&<small><GrantClient grant={selectedGrant}/></small>}<small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]}{selectedGrant.status!=='released'&&' · '+date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
       {overview&&state&&<div hidden={!!history}><GrantOverview grants={state.grants} busy={busy} open={g=>void act({action:'history',id:g.id},g)}/></div>}
-      {!history&&!overview&&!manualProfile&&state?.updates.map(u=>
-        <UpdateCard key={u.id} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
+      {!history&&!overview&&state?.updates.filter(u=>!manualProfile || grants?.some(g=>g.id===u.grantId)).map(u=>
+        <UpdateCard key={u.id} manual={!!manualProfile} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
       {history?<>
         {overview&&selectedGrant&&<section className="db-access-card">
           <header><strong>{grantSource(selectedGrant)}</strong><small>{selectedGrant.destination}</small></header>

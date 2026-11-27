@@ -40,9 +40,9 @@ export function copyableCurl(draft:AuthDraft,env?:HttpEnvironment,uploads:Upload
     return marker;
   }
   const {basicAuth,oauthAuth,pkceAuth,...template}=draft;
-  const {request}=resolveHttpDraft(template,env,(v,encoded)=>{
+  const {request}=resolveHttpDraft(template,env,(v,encoded,identity)=>{
     if(!v.secret && !sensitiveKey(v.key) && v.key!==basicAuth?.passwordVariable && v.key!==oauthAuth?.clientSecretVariable)return;
-    return reference(v.key,encoded?'url':'');
+    return reference(v.key,encoded?'url':'',identity);
   },dynamicMarker);
   if(oauthAuth || pkceAuth)request.headers.push(['Authorization','Bearer '+reference('ACCESS_TOKEN')]);
   function credential(value:string,key:string){

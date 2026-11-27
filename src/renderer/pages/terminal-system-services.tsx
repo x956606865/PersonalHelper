@@ -92,7 +92,8 @@ export function TerminalSystemServices({pane,host,close}:{pane:string;host:strin
     </form>
   </Dialog>;
   const currentRow=rows.find(row=>row.unit===selected);
-  const active=currentRow?.active==='active';
+  const actions:ServiceAction[]=currentRow?.active==='active'?['restart','stop']
+    :currentRow && ['activating','reloading'].includes(currentRow.active)?['stop']:['start'];
   const needle=query.trim().toLowerCase();
   const visible=rows.filter(row=>(row.unit+' '+row.description).toLowerCase().includes(needle));
   return <Dialog key="list" wide title="系统服务" closeLabel="关闭" onClose={close}>
@@ -107,8 +108,8 @@ export function TerminalSystemServices({pane,host,close}:{pane:string;host:strin
           </button></li>)}</ul>:<p role="status">{busy?'读取服务中…':query?'没有匹配的服务':'没有可显示的系统服务'}</p>}
         {currentRow && !busy && <Journal key={selected} pane={pane} unit={selected} revision={revision} ask={selection=>setChat({selection,conversation:{turns:[]}})}>
           {outcome && <span role="status">{outcome}</span>}
-          {(active?(['restart','stop'] as const):(['start'] as const)).map(action=>
-            <button key={action} className="btn btn-secondary btn-sm" disabled={busy || ['activating','deactivating','reloading'].includes(currentRow.active)}
+          {actions.map(action=>
+            <button key={action} className="btn btn-secondary btn-sm" disabled={busy || currentRow.active==='deactivating'}
               onClick={()=>{setOutcome('');setActionError('');setReview(action);}}>{actionLabels[action]}</button>)}
         </Journal>}
       </>}

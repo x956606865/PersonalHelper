@@ -3,6 +3,7 @@ export interface DiskMount {
   total:number;
   available:number;
 }
+export interface DiskMountList {mounts:DiskMount[];partial:boolean}
 export interface DirectoryUsage {
   name:string;
   bytes:number;

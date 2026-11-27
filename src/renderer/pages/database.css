@@ -337,7 +337,7 @@
 .db-credential-form > label {display:grid;gap:6px}
 .db-credential-form > .db-access-actions {justify-content:flex-end}
 .db-credential-options {display:grid;gap:4px;max-height:180px;overflow:auto}
-.db-credential-options label {display:flex;align-items:center;gap:10px;padding:5px 2px;overflow-wrap:anywhere}
+.db-credential-options label {display:flex;align-items:center;gap:10px;padding:5px 4px;overflow-wrap:anywhere}
 .db-credential-options input {flex:none;width:16px;height:16px;margin:0}
 .db-mcp-credential { border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; }
 .db-mcp-credential-row strong { overflow-wrap: anywhere; }

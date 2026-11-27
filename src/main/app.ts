@@ -275,7 +275,7 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:upload',(event,...args:[string,string,string])=>{
     const id=owner(event,args,3),[pane,cwd,selection]=args;
     const remote=host.remote(id,pane);
-    return uploadRemote(remote,cwd,uploadSelections.take(id,pane,cwd,selection));
+    return uploadSelections.upload(id,pane,cwd,selection,path=>uploadRemote(remote,cwd,path));
   });
   ipcMain.handle('terminal:download',async(event,...args:[string,string,string])=>{
     const id=owner(event,args,3), [pane,cwd,name]=args;
@@ -527,7 +527,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
       terminalActive.delete(window.id);
-      database.release(window.id);
+      database.releaseViews(window.id);
       void terminals?.stopAll(window.id);
     }
   });
@@ -539,7 +539,7 @@ async function createWindow(role: 'driver' | 'observer'): Promise<void> {
   window.on('closed', () => releaseWindow(window));
   window.on('focus', () => { if (core) void core.request('env.refresh', {}); });
   await window.loadFile(htmlPath);
-  if(role==='driver' && !window.isDestroyed())await database.restoreAccess(window.id);
+  if(terminals && role==='driver' && !window.isDestroyed())await database.restoreAccess(window.id);
 }
 
 /** Tray, re-launch, Dock click and the edge dock all bring up the same main window, recreating it if needed. */

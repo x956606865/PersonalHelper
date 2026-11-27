@@ -1,22 +1,26 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import type {DiskMount,DiskScan,DirectoryUsage} from '../contracts/terminal-disk';
+import type {DiskMount,DiskMountList,DiskScan,DirectoryUsage} from '../contracts/terminal-disk';
 import type {RemoteShell} from './terminal-remote-shell';
 
 const run=promisify(execFile);
 const options={env:{LC_ALL:'C',PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},maxBuffer:8*1024*1024};
-export async function diskMounts(remote?:RemoteShell):Promise<DiskMount[]> {
-  let output:string;
+export async function diskMounts(remote?:RemoteShell):Promise<DiskMountList> {
+  let output:string,partial=false;
   try {
     output=remote ? await remote.readFileNames('LC_ALL=C exec df -Pk',[]) : (await run('/bin/df',['-Pk'],{...options,timeout:15000})).stdout;
-  } catch {throw new Error('读取挂载点失败，请检查当前主机。');}
+  } catch(reason){
+    const error=reason as {code?:number;stdout?:string;stderr?:string};
+    if(error.code!==1 || !error.stdout?.trim())throw new Error(error.stderr?.trim().slice(-400) || '读取挂载点失败，请检查当前主机。');
+    output=error.stdout;partial=true;
+  }
   const mounts:DiskMount[]=[];
   for(const line of output.split('\n')){
     const match=/\s+(\d+)\s+\d+\s+(-?\d+)\s+\d+%\s+(\/.*)$/.exec(line);
     if(match)mounts.push({path:match[3]!,total:Number(match[1])*1024,available:Number(match[2])*1024});
   }
   if(!mounts.length)throw new Error('主机没有返回可识别的挂载点。');
-  return mounts;
+  return {mounts,partial};
 }
 
 // Closing this private channel's stdin cancels du on its own host, including over SSH.

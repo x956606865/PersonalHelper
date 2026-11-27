@@ -592,7 +592,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {action && actionSource && actionPane?.state==='running' && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id}
       ssh={actionPane.container ? undefined : actionPane.ssh}
       sshPanes={tabs.flatMap(tab=>placeLayout(tab.layout).panes.map(item=>item.pane)).filter(p=>p.ssh && !p.container && !p.approvalTicket)}
-      connect={(profile,directory)=>connectSsh(profile,directory,false)}
+      connect={profile=>connectSsh(profile,undefined,false)}
       remote={!!(actionPane.ssh || actionPane.container)} cwd={actionPane.remoteDirectory}
       host={actionPane.container?containerLabel(actionPane.container.host,actionPane.container.context,actionPane.container.name):actionPane.ssh?sshLabel(actionPane.ssh):'本机 Mac'}
       onBackground={id=>{setAction(undefined);setBackgroundOpen(id);}} close={()=>setAction(undefined)} run={(cwd,command,replies)=>{

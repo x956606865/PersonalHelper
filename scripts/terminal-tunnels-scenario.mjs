@@ -4,7 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import {once} from 'node:events';
 
-async function banner(port) {
+export async function banner(port) {
   const socket=net.connect(port,'127.0.0.1');
   socket.once('end',()=>socket.destroy(new Error('Connection closed before the banner')));
   socket.setTimeout(5000,()=>socket.destroy(new Error('SSH banner timeout')));

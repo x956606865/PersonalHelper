@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import {chmodSync,openSync,closeSync,existsSync} from 'node:fs';
+import {statfs} from 'node:fs/promises';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {defaultMcpCredentialId,type McpCredential} from '../contracts/database-access';
 import type {AccessAudit,AccessGrant,AccessResult,ScriptRun,ScriptRunAudit} from '../contracts/database-access';
@@ -108,15 +109,28 @@ export class AccessStore {
     const inserted=this.db.prepare('INSERT INTO reads(grant_id,summary,result) VALUES (?,?,?)').run(id,JSON.stringify(entry),result?JSON.stringify(result):null);
     return Number(inserted.lastInsertRowid);
   }
-  append(id:number,first:number,rows:AccessResult['rows']){
-    this.db.transaction(()=>{
-      this.db.prepare('INSERT INTO read_batches VALUES (?,?,?,?)').run(id,first,first+rows.length,JSON.stringify(rows));
-      this.db.prepare("UPDATE reads SET summary=json_set(summary,'$.rows',?) WHERE id=?").run(first+rows.length,id);
-    })();
+  async append(id:number,first:number,rows:AccessResult['rows']){
+    const data=JSON.stringify(rows);
+    try{
+      const disk=await statfs(this.file);
+      // Leave room for SQLite's journal and the final audit status.
+      if(disk.bavail*disk.bsize < Buffer.byteLength(data)+16*1024*1024)
+        throw new Error('可用磁盘空间不足。');
+      this.db.transaction(()=>{
+        this.db.prepare('INSERT INTO read_batches VALUES (?,?,?,?)').run(id,first,first+rows.length,data);
+        this.db.prepare("UPDATE reads SET summary=json_set(summary,'$.rows',?) WHERE id=?").run(first+rows.length,id);
+      })();
+    }catch(error){
+      throw new Error('结果留档中断，已保存 '+first+' 行。'+(error instanceof Error?error.message:String(error)));
+    }
   }
   finish(id:number,entry:Omit<AccessAudit,'id'>){
-    this.db.prepare("UPDATE reads SET summary=?,result=json_set(result,'$.more',json(?)) WHERE id=?")
-      .run(JSON.stringify(entry),JSON.stringify(entry.outcome!=='success'),id);
+    this.db.transaction(()=>{
+      // A socket write can fail after the batch was archived. Keep completed deliveries.
+      if(entry.outcome!=='success')this.db.prepare('DELETE FROM read_batches WHERE read_id=? AND first_row>=?').run(id,entry.rows);
+      this.db.prepare("UPDATE reads SET summary=?,result=json_set(result,'$.more',json(?)) WHERE id=?")
+        .run(JSON.stringify(entry),JSON.stringify(entry.outcome!=='success'),id);
+    })();
   }
   history(grant:string):AccessAudit[]{
     return this.db.prepare<[string],{id:number;summary:string}>('SELECT id,summary FROM reads WHERE grant_id=? ORDER BY id DESC').all(grant)

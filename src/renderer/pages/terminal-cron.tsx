@@ -10,6 +10,7 @@ const diagnostic=(reason:unknown)=>String(reason instanceof Error?reason.message
 function preview(schedule:string,zone:string,now:number){
   try{
     const times=nextCronRuns(schedule,zone,now);
+    if(times===null)return {notice:'无法识别服务器时区，无法预览执行时间。'};
     if(!times.length)return {times:[]};
     const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
     return {times:times.map(time=>formatter.format(time))};
@@ -57,7 +58,7 @@ export function TerminalCron({pane,host,close}:{pane:string;host:string;close:()
         <label><span>执行计划 <small aria-hidden="true" className="cron-fields-hint">分 · 时 · 日 · 月 · 星期</small></span><input aria-label="执行计划" autoFocus className="input" value={draft.schedule} placeholder="0 2 * * *" onChange={e=>setDraft({...draft,schedule:e.target.value})}/></label>
         <label>命令<input required className="input" value={draft.command} onChange={e=>setDraft({...draft,command:e.target.value})}/></label>
         <section className="cron-preview" aria-label="执行时间预览"><h3>接下来三次 <small>{draft.zone}</small></h3>
-          {next?.error?<p>{next.error}</p>:next?.times?.length?<ol>{next.times.map(time=><li key={time}>{time}</li>)}</ol>:<p>随 cron 启动执行。</p>}
+          {next?.error || next?.notice?<p>{next.error || next.notice}</p>:next?.times?.length?<ol>{next.times.map(time=><li key={time}>{time}</li>)}</ol>:<p>随 cron 启动执行。</p>}
         </section>
       </form>:table?<><div className="cron-heading"><h3>当前账号的任务</h3>
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>{setError('');setDraft({schedule:'0 2 * * *',command:'',zone:table.appendZone});}}><Icon name="plus" size={14}/>新增任务</button></div>

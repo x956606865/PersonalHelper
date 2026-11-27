@@ -27,6 +27,7 @@ export async function beforeRestart(app,page,psql,local,remote,root){
   const starts=path.join(root,'starts.jsonl'),ready=path.join(root,'ready-42'),release=path.join(root,'release-42');
   await writeFile(path.join(repo,'check-order.mjs'),`import pg from 'pg';
 import {appendFileSync,writeFileSync,existsSync} from 'node:fs';
+import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 const order=process.argv[2];
 appendFileSync(${JSON.stringify(starts)},JSON.stringify({order,pid:process.pid})+'\\n');
@@ -34,7 +35,8 @@ const client=new pg.Client({connectionString:process.env.DATABASE_URL});await cl
 try{
   console.log(JSON.stringify((await client.query(${JSON.stringify(sql)},[order])).rows));
   if(order==='42'){
-    writeFileSync(${JSON.stringify(ready)},'ready');
+    const observer=spawn(process.execPath,['-e','setTimeout(()=>{},14000)'],{detached:true,stdio:['ignore',1,2]});observer.unref();
+    writeFileSync(${JSON.stringify(ready)},String(observer.pid));
     while(!existsSync(${JSON.stringify(release)}))await delay(50);
     await client.query(${JSON.stringify(sql)},['44']);
   }
@@ -70,9 +72,11 @@ try{
     const [pidA,pidB]=launches.map(r=>r.pid);
     assert.ok(alive(pidA)&&alive(pidB));
     await card(a).screenshot({path:path.join(dir,'running.png')});
+    const detachedPid=Number(await readFile(ready,'utf8'));assert.ok(alive(detachedPid));
     await button(card(a),'停止脚本').click();await card(a).getByText('用户已停止',{exact:true}).waitFor();
     const stopped=await tool('script_run_status',{id,run:a});
     assert.equal(stopped.status,'stopped');assert.equal(stopped.summary,'用户已停止此次脚本运行。');
+    assert.ok(alive(detachedPid),'script stop must return while the detached pipe holder still exists');
     assert.equal(alive(pidA),false);assert.equal(alive(pidB),true);
     assert.equal((await tool('script_run_status',{id,run:b})).status,'running');
     assert.equal((await tool('access_status',{id})).status,'active');
@@ -125,7 +129,7 @@ export async function afterRestart(page,{id,a,b,ticket,starts,pidA,pidB,bBackend
   await finished.evaluate(el=>el.scrollIntoView({block:'center'}));await finished.screenshot({path:path.join(dir,'finished-history.png')});
   const launches=(await readFile(starts,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   assert.deepEqual(launches,[{order:'42',pid:pidA},{order:'43',pid:pidB}]);
-  await writeFile(path.join(dir,'verification.json'),JSON.stringify({launches,agentStatus,stoppedPidExited:true,peerAliveAfterStop:true,
+  await writeFile(path.join(dir,'verification.json'),JSON.stringify({detachedPipeHolderWasAliveAtStop:true,launches,agentStatus,stoppedPidExited:true,peerAliveAfterStop:true,
     peerDatabasePidWhileWaiting:Number(bBackend),separatelyStoppedWaitingBackend:Number(stoppedBackend),grantAfterStop:'active',queryParams:['42','43'],followup44Executed:false,archivedRow:row,peerExitCode:0},null,2)+'\n');
   await button(history,'关闭').click();
   console.log('PASS: stopped A alone; MCP reported user stop, A exited, B kept its original waiting backend, finished once; original QA row restored after restart.');

@@ -1,7 +1,7 @@
 import { RemoteShell } from './terminal-remote-shell';
 import { tunnelRequestSchema, type SshTunnel, type TunnelRequest } from '../contracts/ssh-tunnel';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
@@ -28,6 +28,8 @@ export class SshConnection extends RemoteShell {
   private readonly tunnels=new Map<number,SshTunnel>();
   private readonly changingPorts=new Set<number>();
   private readonly passwordServers:Server[]=[];
+  private paneClosed=false;
+  private channels=0;
   constructor(private readonly host:SshHost, hook:string) {
     super(sshLabel(host),hook,'/usr/bin/ssh',process.env,'ssh');
     sshHostSchema.parse(host);
@@ -53,12 +55,17 @@ export class SshConnection extends RemoteShell {
     const execProxy=quote('printf "%s\\n" "$$" > '+quote(join(directory,'pid'))+'; exec "$@"');
     const script=[
       '#!/bin/sh',
+      // The proxy carries the master's transport. Closing the original PTY sends HUP to its
+      // process group; the master closes the protocol pipes itself when the last channel ends.
+      "trap '' HUP",
       'unset REIPANEL_SSH_AUTH_DIR SSH_ASKPASS_REQUIRE SSH_ASKPASS',
       ...Object.entries(env ?? {}).map(([k,v])=>'export '+k+'='+quote(v)),
-      'LC_ALL=C /bin/sh -c '+execProxy+' -- /usr/bin/ssh -S none -o ConnectTimeout=10 '+args+' -W "[$1]:$2" -- '+target+' 2>'+log,
+      'destination=$1; case "$destination" in "["*"]") destination=${destination#?}; destination=${destination%?};; esac',
+      'LC_ALL=C /bin/sh -c '+execProxy+' -- /usr/bin/ssh -S none -o ConnectTimeout=10 '+args+' -W "[$destination]:$2" -- '+target+' 2>'+log,
       'status=$?',
       'if [ "$status" != 0 ]; then',
-      '  if /usr/bin/grep -Eq "stdio forwarding failed|open failed:" '+log+'; then echo target > '+stage+'; else echo jump > '+stage+'; fi',
+      '  if /usr/bin/grep -q "Bad stdio forwarding specification" '+log+'; then echo address > '+stage,
+      '  elif /usr/bin/grep -Eq "stdio forwarding failed|open failed:" '+log+'; then echo target > '+stage+'; else echo jump > '+stage+'; fi',
       'fi',
       'cat '+log+' >&2',
       'exit "$status"',
@@ -70,6 +77,7 @@ export class SshConnection extends RemoteShell {
     try{
       const stage=readFileSync(join(this.dir,'hop','failure'),'utf8').trim();
       const via=sshLabel(this.host.jump);
+      if(stage==='address')return '目标地址或端口格式无效 · '+sshLabel(this.host);
       return stage==='jump'?'无法连接跳板机 · '+via:'跳板机 '+via+' 无法连接目标 · '+sshLabel(this.host);
     }catch{return;}
   }
@@ -88,10 +96,28 @@ export class SshConnection extends RemoteShell {
   bindPasswordProcess(pid:number) {
     if (this.host.auth?.method==='password') writeFileSync(join(this.dir,'pid'),String(pid),{mode:0o600});
   }
-  close() { for(const server of this.passwordServers)if(server.listening)server.close(); rmSync(this.dir,{force:true,recursive:true}); }
+  // The interactive client and background commands share authentication, but own separate channels.
+  retainTransport() {
+    this.channels++;
+    return ()=>{this.channels--;if(this.paneClosed && !this.channels)this.dispose();};
+  }
+  private dispose() {
+    const remove=()=>rmSync(this.dir,{force:true,recursive:true});
+    if(existsSync(this.socket)) {
+      execFile('/usr/bin/ssh',['-F','/dev/null','-S',this.socket,'-O','exit','--',this.host.target],{timeout:3000},remove);
+    }else remove();
+  }
+  close() {
+    for(const server of this.passwordServers)if(server.listening)server.close();
+    if(this.paneClosed)return;
+    this.paneClosed=true;
+    if(!this.channels){this.dispose();return;}
+    // Port forwards belong to the pane even while an independent job is still running.
+    for(const rule of this.tunnels.values())if(rule.running)void this.tunnelRequest({action:'stop',localPort:rule.localPort}).catch(()=>{});
+  }
   args(cwd?:string) {
     const script=this.integration(cwd);
-    return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=no','-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3','-tt','--',this.host.target,'sh -c '+quote(script)];
+    return [...this.options,'-M','-S',this.socket,'-o','ControlPersist=15s','-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3','-tt','--',this.host.target,'sh -c '+quote(script)];
   }
   databaseForward(host:string,port:number) {
     const destination=host.includes(':') ? '['+host+']' : host;

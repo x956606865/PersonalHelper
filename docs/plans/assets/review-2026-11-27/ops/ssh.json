@@ -1,0 +1,10 @@
+{
+  "prompt": "Ready to continue?",
+  "widePrompt": "A确认?",
+  "cron": "# do daily/weekly/monthly maintenance\n# min\thour\tday\tmonth\tweekday\tcommand\n*/15\t*\t*\t*\t*\trun-parts /etc/periodic/15min\n0\t*\t*\t*\t*\trun-parts /etc/periodic/hourly\n0\t2\t*\t*\t*\trun-parts /etc/periodic/daily\n0\t3\t*\t*\t6\trun-parts /etc/periodic/weekly\n0\t5\t1\t*\t*\trun-parts /etc/periodic/monthly\n\n3 2 * * * echo review-ops",
+  "disk": "/\t58.4 GiB\t12.5 GiB",
+  "ipv4": "127.0.0.53",
+  "forwarded": "remote-scope-check",
+  "ipv6": "fe80::53%lo",
+  "forwardedIpv6": "ipv6-scope-check"
+}

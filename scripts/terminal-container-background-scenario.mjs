@@ -5,7 +5,7 @@ import path from 'node:path';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 export async function checkContainerBackground({page,editor,sourceTab,containerTab,container,cwd,docker}) {
-  const shots=path.resolve('docs/plans/assets/macos-terminal/container-background');
+  const shots=process.env.REI_TEST_SCREENSHOTS ?? path.resolve('docs/plans/assets/macos-terminal/container-background');
   await mkdir(shots,{recursive:true});
   const inside=(...args)=>docker('exec',container,...args);
   // The same path exists on both machines. A misrouted launch leaves distinct evidence.

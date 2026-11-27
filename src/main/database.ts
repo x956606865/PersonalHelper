@@ -2,7 +2,7 @@ import {spawn,type ChildProcess} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {mkdir,readdir,readFile} from 'node:fs/promises';
-import {isIP} from 'node:net';
+import {isIP,Socket} from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {BrowserWindow,safeStorage} from 'electron';
@@ -35,7 +35,7 @@ function sslOptions(profile:DatabaseProfile):ClientConfig['ssl'][] {
   return [mode===false?false:tls];
 }
 interface Session {
-  config?:ClientConfig;owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
+  accessSession:boolean;config?:ClientConfig;owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
 }
 export class DatabaseHost {
   private sessions=new Map<string,Session>();
@@ -49,7 +49,7 @@ export class DatabaseHost {
     private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number,requestId?:string)=>void, projectName:(id:string)=>Promise<string>) {
     this.access=new DatabaseAccess(join(root,'database-agent-access.sqlite'),async(owner,id,session)=>{
       const profile=await this.load(id);if(!profile)throw new Error('连接已删除。');
-      await this.open(owner,session,async()=>({profile,password:await this.password(profile)}));
+      await this.open(owner,session,async()=>({profile,password:await this.password(profile)}),true);
       const s=this.sessions.get(session);
       if(!s?.client || !s.config)throw new Error('数据库已断连。');
       const destination=profile.host+':'+profile.port+(profile.ssh?' · SSH '+sshLabel(profile.ssh):'');
@@ -90,20 +90,24 @@ export class DatabaseHost {
   }
   restoreAccess(owner:number){return this.access.restore(owner);}
   shutdownAccess(){return this.access.shutdown();}
+  releaseViews(owner:number){
+    this.observations.delete(owner);
+    for(const [id,s] of this.sessions)if(s.owner===owner && !s.accessSession)this.close(id);
+  }
   async release(owner:number){
     const sessions=[...this.sessions].filter(([,s])=>s.owner===owner);
     this.observations.delete(owner);await this.access.release(owner);
     for(const [id] of sessions)this.close(id);
   }
-  private async open(owner:number,id:string,credentials:()=>Promise<{profile:DatabaseProfile;password:string}>):Promise<Extract<DbReply,{kind:'catalog'}>> {
+  private async open(owner:number,id:string,credentials:()=>Promise<{profile:DatabaseProfile;password:string}>,accessSession=false):Promise<Extract<DbReply,{kind:'catalog'}>> {
     if(this.sessions.has(id))throw new Error('连接正在使用。');
-    const s:Session={owner};this.sessions.set(id,s);
+    const s:Session={owner,accessSession};this.sessions.set(id,s);
     const active=()=>this.sessions.get(id)===s;
     const check=()=>{if(!active())throw new Error('连接已关闭。');};
     const lost=()=>{if(active()){const ready=!!s.catalog;this.close(id);this.access.disconnected(id);if(ready)this.disconnected(owner,id);}};
     try {
       const {profile,password}=await credentials();check();
-      let host=profile.host;
+      let stream:ClientConfig['stream'];
       if(profile.ssh) {
         await this.authorizeSshFiles(owner,profile.ssh);check();
         const ssh=s.ssh=new SshConnection(profile.ssh,integrationHook());
@@ -124,9 +128,16 @@ export class DatabaseHost {
           if(!active() || Date.now()>deadline)throw new Error('SSH 隧道未连接。'+(diagnostic.trim() || '请检查 SSH 主机及已信任的主机密钥。'));
           await delay(50);
         }
-        check();host=forward.directory;
+        check();
+        // pg uses its host for TLS identity. Route only the underlying socket through SSH.
+        stream=()=>{
+          const socket=new Socket();
+          const connect=socket.connect.bind(socket);
+          socket.connect=()=>connect({path:forward.socket});
+          return socket;
+        };
       }
-      const config:ClientConfig={host,port:profile.port,user:profile.user,database:profile.database,password:()=>password,
+      const config:ClientConfig={host:profile.host,stream,port:profile.port,user:profile.user,database:profile.database,password:()=>password,
         application_name:'reiPanel database browser',connectionTimeoutMillis:8000,
         options:'-c default_transaction_read_only=on'};
       const transports=sslOptions(profile);
@@ -138,7 +149,7 @@ export class DatabaseHost {
           await attempt.end().catch(()=>{});
           check();
           const refused=error instanceof Error && (error.message==='The server does not support SSL connections' ||
-            (error as NodeJS.ErrnoException).code==='28000');
+            (!ssl && (error as NodeJS.ErrnoException).code==='28000'));
           if(!refused || index+1===transports.length)throw error;
           continue;
         }

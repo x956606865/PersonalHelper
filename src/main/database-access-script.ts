@@ -54,9 +54,13 @@ export async function runDatabaseScript(run:ScriptRun,uri:string,signal:AbortSig
   });
   child.once('spawn',onStarted);
   const kill=()=>{
-    if(!child.pid)return;
-    if(grouped)signalProcessGroup(child.pid,'SIGKILL');
-    else child.kill('SIGKILL');
+    if(child.pid){
+      if(grouped)signalProcessGroup(child.pid,'SIGKILL');
+      else child.kill('SIGKILL');
+    }
+    // Detached descendants may still own their copies of these pipe descriptors.
+    child.stdout.destroy();
+    child.stderr.destroy();
   };
   signal.addEventListener('abort',kill,{once:true});
   let overflow=false;

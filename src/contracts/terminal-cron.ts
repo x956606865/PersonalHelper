@@ -14,7 +14,8 @@ export interface CronJob {line:number;schedule:string;command:string;enabled:boo
 export interface CronTable {user:string;zone:string;appendZone:string;now:number;revision:string;jobs:CronJob[]}
 
 const aliases:Record<string,string>={'@yearly':'0 0 1 1 *','@annually':'0 0 1 1 *','@monthly':'0 0 1 * *','@weekly':'0 0 * * 0','@daily':'0 0 * * *','@midnight':'0 0 * * *','@hourly':'0 * * * *'};
-export function nextCronRuns(schedule:string,zone:string,now:number):number[] {
+export function nextCronRuns(schedule:string,zone:string,now:number):number[]|null {
+  schedule=schedule.trim();
   if(schedule==='@reboot')return [];
   const fields=(Object.hasOwn(aliases,schedule)?aliases[schedule]!:schedule.trim()).split(/\s+/);
   const normalized=fields.map((part,index)=>{
@@ -24,12 +25,13 @@ export function nextCronRuns(schedule:string,zone:string,now:number):number[] {
   });
   const range=/^(?:\d+|(?:\*|\d+-\d+)(?:\/[1-9]\d*)?)$/;
   if(fields.length!==5 || !normalized.every(field=>field.split(',').every(part=>range.test(part))))throw new Error('请输入五段 cron 表达式，例如 0 2 * * *。');
-  if(!zone)throw new Error('无法识别服务器时区，无法预览执行时间。');
+  let knownZone=!!zone;
+  if(knownZone){
+    try {new Intl.DateTimeFormat('en',{timeZone:zone});} catch {knownZone=false;}
+  }
   try {
-    new Intl.DateTimeFormat('en',{timeZone:zone});
-  } catch {throw new Error('无法识别时区 '+zone+'。');}
-  try {
-    const expression=CronExpressionParser.parse(fields.join(' '),{tz:zone,currentDate:now});
-    return Array.from({length:3},()=>expression.next().getTime());
+    const expression=CronExpressionParser.parse(fields.join(' '),{tz:knownZone?zone:'UTC',currentDate:now});
+    const times=Array.from({length:3},()=>expression.next().getTime());
+    return knownZone?times:null;
   } catch {throw new Error('执行计划无效，请检查取值范围和日期。');}
 }

@@ -8,6 +8,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {_electron} from 'playwright-core';
 
 const root=await mkdtemp('/private/tmp/rei-db-'),profile=path.join(root,'profile');
+const reviewTls=process.argv.includes('--review-tls')?await import('./database-review-tls.mjs'):undefined;
+let tlsFixture;
 const connectionImport=process.argv.includes('--connection-import');
 const filterSort=process.argv.includes('--filter-sort');
 const sqlQueries=process.argv.includes('--sql');
@@ -85,7 +87,7 @@ const projectFixtures=projectRouting || restoreMcp || waitApproval || clientCred
 const localProject=clientScope?'订单':'库存';
 const multiMcp=process.argv.includes('--multi-mcp');
 const localName=clientScope?'生产':projectFixtures||multiMcp?'QA':'本机开发库',remoteName=projectFixtures?'QA':multiMcp?'生产（测试库）':'远端预发布库';
-const shots=projectFixtures || projectBinding || multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
+const shots=reviewTls || projectFixtures || projectBinding || multiMcp || mcpUpdateConnection || savedQaUpdate || reviewedUpdate || accountPreview || manualAccount || savedAccount || psycopg || readCompatibility || streamResults || sessionArchive || clientSessions || grantOverview || manualReadonly || externalClients || queryEvidence || shippingBlind || columnScope || scriptReview || scriptEvidence || scriptStop || scriptHistory || managedScript || scriptBlind || readonlyWire || upgradeBlind || scopeUpgrade || extensionBlind || scopeBlind || taskPermissions || agentUpdateBlind || agentReminder || agentUpdate || agentQuery || agentAccess || connectionImport || statementScope || fullCsv || restoreTabs || csvExport || sqlTabs || lockChain || history || space || layout || rankedPlan || observation || compare || foreignKeys || completion || metadata || explain || statementStats || filterSort || sqlQueries || savedSql || activity ? path.join(root,'baseline-screenshots') : path.resolve('docs/plans/assets/database-postgres');
 const tag='rei-db-'+randomUUID().slice(0,8),network=tag+'-net',password=randomUUID()+(connectionImport?'@:/中文':''),database='inventory';
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const fixtures=[];
@@ -104,7 +106,7 @@ async function initialize(id,marker) {
 let app,page;
 async function launch(openDatabase=true){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
-    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root}});
+    args:['--core-user-data='+profile,'--use-mock-keychain'],env:{...process.env,HOME:root,ZDOTDIR:root,...(tlsFixture?{NODE_EXTRA_CA_CERTS:tlsFixture.pem}:{})}});
   await permitFixtureSshFiles(app,[path.join(root,'ssh_config'),path.join(root,'key')]);
   page=await app.firstWindow();page.setDefaultTimeout(18000);await page.emulateMedia({reducedMotion:'reduce'});
   if(openDatabase)await page.getByRole('button',{name:'数据库',exact:true}).click();
@@ -201,8 +203,9 @@ try{
       INSERT INTO ops.deployments VALUES (42,'east'); GRANT SELECT ON ops.deployments TO browser`);
   }
   assert.equal(docker('port',remote),'');
+  if(reviewTls)tlsFixture=reviewTls.start(root,network,container,docker);
   const jump=container('jump',['--network',network,'-p','127.0.0.1::22','reipanel-ssh-smoke:local','sh','-ec',
-    'ssh-keygen -A && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=local -o PermitOpen=db-internal:5432']);
+    'ssh-keygen -A && exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=local -o '+(reviewTls?'"PermitOpen=db-internal:5432 tls-db:5432 wrong-db:5432 auth-db:5432"':'PermitOpen=db-internal:5432')]);
   execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',path.join(root,'key')]);
   execFileSync('docker',['exec','-i',jump,'sh','-c','cat >/home/tester/.ssh/authorized_keys'],{input:await readFile(path.join(root,'key.pub'))});
   const sshPort=port(jump,'22/tcp');
@@ -252,6 +255,7 @@ try{
   if(readCompatibility)await (await import('./database-read-compatibility.mjs')).exercise(app,page,psql,remote);
   const sharedMcp=multiMcp?await import('./database-multi-mcp.mjs'):undefined;
   const savedMcp=await sharedMcp?.exercise(app,page,psql,local,remote,localName,remoteName);
+  if(reviewTls)await reviewTls.exercise(page,tlsFixture.proxy,docker,password);
   if(mcpUpdateConnection)await (await import('./database-mcp-update-connection.mjs')).exercise(app,page,psql,remote,password);
   if(savedQaUpdate)await (await import('./database-saved-qa-update.mjs')).exercise(app,page,psql,remote,password);
   if(reviewedUpdate)await (await import('./database-external-reviewed-update.mjs')).exercise(app,page,psql,local,remote);

@@ -22,7 +22,7 @@ await Promise.all([
     },
     outdir: 'dist', outExtension: { '.js': '.cjs' },
     bundle: true, platform: 'node', format: 'cjs', target: 'node24',
-    external: ['@modelcontextprotocol/sdk/*', 'electron', 'better-sqlite3', 'better-sqlite3/package.json', 'node-pty'],
+    external: ['electron', 'better-sqlite3', 'better-sqlite3/package.json', 'node-pty'],
     sourcemap: true, loader: { '.sql': 'text' },
   }),
   build({
@@ -45,6 +45,15 @@ await Promise.all([
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
   copyFile('src/web/index.html', 'dist/web/index.html'),
+  // These packages are embedded in the MCP and SQL bundles, including in dist-only updates.
+  ...['@hono/node-server/LICENSE','ajv/LICENSE','ajv-formats/LICENSE','content-type/LICENSE',
+    'fast-deep-equal/LICENSE','fast-uri/LICENSE','hono/LICENSE','json-schema-traverse/LICENSE',
+    'moo/LICENSE','nearley/LICENSE.txt','zod/LICENSE','zod-to-json-schema/LICENSE'].map(file=>
+    copyFile('node_modules/'+file,'dist/third-party/'+path.dirname(file).replace(/^@/,'').replace('/','-')+'-LICENSE')),
+  copyFile('node_modules/@modelcontextprotocol/sdk/LICENSE', 'dist/third-party/mcp-sdk-LICENSE'),
+  copyFile('node_modules/diff/LICENSE', 'dist/third-party/diff-LICENSE'),
+  copyFile('build/licenses/pg-gateway-LICENSE', 'dist/third-party/pg-gateway-LICENSE'),
+  copyFile('build/licenses/pgsql-ast-parser-LICENSE', 'dist/third-party/pgsql-ast-parser-LICENSE'),
   copyFile('node_modules/cron-parser/LICENSE', 'dist/third-party/cron-parser-LICENSE'),
   copyFile('node_modules/luxon/LICENSE.md', 'dist/third-party/luxon-LICENSE'),
   copyFile('LICENSE', 'dist/LICENSE'),

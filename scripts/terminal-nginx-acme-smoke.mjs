@@ -12,6 +12,8 @@ export async function runAcme({existingApp,pebble}) {
   assert.ok(pebble,'Set REI_TEST_PEBBLE_BIN to a Linux Pebble binary matching the SSH fixture architecture.');
   const tmp=await mkdtemp('/private/tmp/rei-nginx-acme-');
   const shots=process.env.REI_TEST_SCREENSHOTS || path.resolve('docs/plans/assets/macos-terminal/nginx-https');
+  const restrictPath=process.argv.includes('--sudo-path');
+  const user=restrictPath?'tester':'root';
   const domain='cert.reipanel.test';
   const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
   let container,app;
@@ -38,6 +40,14 @@ export async function runAcme({existingApp,pebble}) {
     const config=path.join(tmp,'ssh_config');
     await writeFile(config,'Host acme-fixture\n HostName 127.0.0.1\n IdentityFile '+tmp+'/key\n IdentitiesOnly yes\n StrictHostKeyChecking yes\n UserKnownHostsFile '+tmp+'/known_hosts\n');
     host('apk','add','--no-cache','nginx','openssl','curl','ca-certificates');
+    if(restrictPath){
+      host('apk','add','--no-cache','sudo');
+      host('mkdir','-p','/home/tester/.ssh');
+      host('cp','/root/.ssh/authorized_keys','/home/tester/.ssh/authorized_keys');
+      host('chown','-R','tester:tester','/home/tester/.ssh');
+      put('/etc/sudoers.d/qa-certbot','Defaults:tester secure_path="/usr/sbin:/usr/bin:/sbin:/bin"\ntester ALL=(root) NOPASSWD: ALL\n');
+      host('chmod','440','/etc/sudoers.d/qa-certbot');
+    }
     host('mkdir','-p','/etc/letsencrypt','/srv/site');
     put('/srv/site/index.html','ACME FIXTURE');
     put('/etc/letsencrypt/cli.ini','server = https://localhost:14000/dir\n');
@@ -63,9 +73,9 @@ export async function runAcme({existingApp,pebble}) {
     if(!await page.getByRole('tab').count())await button(page,'新建终端').first().click();
     await openTerminalTool(page,'SSH 主机');await button(page,'新增连接').click();
     await page.getByRole('radio',{name:'SSH 配置'}).check();
-    await page.getByLabel('主机地址或 SSH 别名').fill('root@acme-fixture');
+    await page.getByLabel('主机地址或 SSH 别名').fill(user+'@acme-fixture');
     await page.getByLabel('端口',{exact:true}).fill(port);await page.getByLabel('配置文件路径',{exact:true}).fill(config);
-    await button(page,'保存连接').click();await button(page,'连接 root@acme-fixture:'+port).click();
+    await button(page,'保存连接').click();await button(page,'连接 '+user+'@acme-fixture:'+port).click();
     const editor=page.locator('.terminal-pane[data-focused=true]:visible').getByRole('textbox',{name:'命令编辑器'});
     await editor.fill('pwd');await editor.press('Enter');await page.locator('.terminal-pane[data-focused=true]:visible').getByRole('group',{name:'pwd',exact:true}).getByLabel('退出 0').waitFor();
     await openTerminalTool(page,'Nginx 管理');
@@ -78,6 +88,10 @@ export async function runAcme({existingApp,pebble}) {
     await applySite();
     await button(panel,'证书').click();await button(panel,'安装 Certbot').click();
     await panel.getByLabel('联系邮箱').waitFor({timeout:360000});
+    if(restrictPath){
+      host('mv','/usr/bin/certbot','/usr/local/bin/certbot');
+      assert.equal(host('su','-s','/bin/sh','tester','-c','sudo -n sh -c \'command -v certbot || true\''),'');
+    }
     await panel.getByLabel('联系邮箱').fill('qa@example.test');
     assert.equal(await button(panel,'申请证书').isDisabled(),true);
     await panel.getByRole('checkbox',{name:/同意/}).check();

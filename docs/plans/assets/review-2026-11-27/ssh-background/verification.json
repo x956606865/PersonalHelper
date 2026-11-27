@@ -1,0 +1,7 @@
+{
+  "pid": "95",
+  "afterClosingSource": "95",
+  "starts": 1,
+  "newOutput": "still-running",
+  "afterStop": "process absent"
+}

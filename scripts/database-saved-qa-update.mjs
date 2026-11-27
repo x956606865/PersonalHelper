@@ -1,3 +1,4 @@
+import {focusCheck} from './database-review-focus.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -50,6 +51,8 @@ export async function exercise(app,page,psql,remote,password){
     assert.equal(await button(draft,'签发审批更新连接').isDisabled(),true);
     await fields.getByLabel('status',{exact:true}).check();
     await draft.getByText('表写入策略',{exact:true}).click();
+    await focusCheck(page,fields.getByLabel('status',{exact:true}),draft,'field');
+    await focusCheck(page,draft.getByLabel('用途'),draft,'manual');
     await draft.screenshot({path:path.join(dir,'scope.png')});
     await button(draft,'签发审批更新连接').click();
     const manager=page.getByRole('dialog',{name:'临时只读连接',exact:true});
@@ -64,11 +67,12 @@ export async function exercise(app,page,psql,remote,password){
     const running=external.query(sql,['已取消',42]);running.catch(()=>{});
     await button(card,'批准此次更新').waitFor();await card.getByText('"待重试"',{exact:true}).waitFor();
     assert.equal(count(),0);assert.equal(await directQuery(read),'42|待重试');
-    await card.screenshot({path:path.join(dir,'approval.png')});
-    await button(card,'批准此次更新').click();
+    await button(ai,'关闭').click();
+    const manualReview=manager.getByRole('article').filter({hasText:'审批单行更新'});
+    await manualReview.screenshot({path:path.join(dir,'approval.png')});
+    await button(manualReview,'批准此次更新').click();
     const result=await running;assert.equal(result.command,'UPDATE');assert.equal(result.rowCount,1);
     assert.deepEqual((await external.query(read)).rows,[{id:42,status:'已取消'}]);
-    await button(ai,'关闭').click();
     const deniedSql='UPDATE ops.orders SET phone=$1 WHERE id=$2';
     await assert.rejects(external.query(deniedSql,['未获授权',42]),{code:'42501'});
     const state=await op({action:'state'}),grant=state.grants.find(g=>g.purpose==='QA 订单状态校正');

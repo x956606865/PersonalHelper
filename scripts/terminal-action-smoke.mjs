@@ -11,7 +11,7 @@ const root=await mkdtemp('/private/tmp/rei-action-');
 const batch=process.argv.includes('--batch');
 const liveLogs=batch || process.argv.includes('--live-logs')?await import('./terminal-action-live-logs.mjs'):undefined;
 const promptInput=process.argv.includes('--prompt-input');
-const shots=process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',batch?'action-batch':liveLogs?'action-live-logs':promptInput?'action-prompt-input':'actions');
+const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',batch?'action-batch':liveLogs?'action-live-logs':promptInput?'action-prompt-input':'actions'));
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[];
 const cwd='/srv/services', name='查看服务日志';

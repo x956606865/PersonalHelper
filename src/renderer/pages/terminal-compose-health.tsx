@@ -11,9 +11,11 @@ function stateName(c:ComposeInstance){
   return state;
 }
 
-export function nodeStatus(instances:ComposeInstance[],waiting:ComposeDependency[]){
+type WaitingLink=ComposeDependency & {problem?:{label:string;message:string}};
+
+export function nodeStatus(instances:ComposeInstance[],waiting:WaitingLink[]){
   if(!instances.length)return '未创建';
-  if(waiting.length)return waiting.map(link=>'等待 '+link.to+' '+conditions[link.condition]).join('、');
+  if(waiting.length)return waiting.map(link=>link.problem?.message || '等待 '+link.to+' '+conditions[link.condition]).join('、');
   if(instances.length===1){
     const instance=instances[0]!;
     return instance.state==='running' && instance.health==='starting' ? '健康检查中' : stateName(instance);
@@ -27,17 +29,29 @@ export function nodeStatus(instances:ComposeInstance[],waiting:ComposeDependency
 }
 
 export function waitingLinks(links:ComposeDependency[],instances:ComposeInstance[]){
-  return links.filter(link=>{
-    if(!link.required)return false;
+  const waiting:WaitingLink[]=[];
+  for(const link of links){
+    if(!link.required)continue;
     const children=instances.filter(c=>c.service===link.from);
-    if(!children.length || !children.every(c=>c.state==='created'))return false;
+    if(!children.length || !children.every(c=>c.state==='created'))continue;
     const parents=instances.filter(c=>c.service===link.to);
-    if(link.condition==='service_completed_successfully')return !parents.some(c=>c.state==='exited' && c.exitCode===0);
-    return !parents.length || !parents.every(c=>c.state==='running' && (link.condition!=='service_healthy' || c.health==='healthy'));
-  });
+    if(link.condition==='service_completed_successfully'){
+      const exited=parents.filter(c=>c.state==='exited');
+      const failed=exited.find(c=>c.exitCode!==0);
+      if(failed){
+        // Compose inspects exited containers in its own order. A snapshot with mixed
+        // results can identify the failed replica, but cannot prove which exit it saw.
+        const mixed=exited.some(c=>c.exitCode===0);
+        const label=mixed?'退出不同':'依赖失败';
+        waiting.push({...link,problem:{label,message:link.to+' · '+(mixed?'副本结果不一致':label)+' · '+failed.name+' 退出码 '+failed.exitCode}});
+      }
+      else if(!exited.length)waiting.push(link);
+    }else if(!parents.length || !parents.every(c=>c.state==='running' && (link.condition!=='service_healthy' || c.health==='healthy')))waiting.push(link);
+  }
+  return waiting;
 }
 
-export function ComposeServiceDetail({name,instances,waiting,showLogs,openShell}:{openShell:(id:string,name:string)=>void;showLogs:(id:string,name:string)=>void;name:string;instances:ComposeInstance[];waiting:ComposeDependency[]}){
+export function ComposeServiceDetail({name,instances,waiting,showLogs,openShell}:{openShell:(id:string,name:string)=>void;showLogs:(id:string,name:string)=>void;name:string;instances:ComposeInstance[];waiting:WaitingLink[]}){
   return <section className="compose-service-detail" aria-label={name+' 运行详情'}>
     <header><strong>{name}</strong><span>运行详情</span></header>
     {waiting.length>0 && <p>{nodeStatus(instances,waiting)}</p>}

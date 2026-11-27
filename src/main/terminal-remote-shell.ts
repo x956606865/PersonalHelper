@@ -23,6 +23,7 @@ export abstract class RemoteShell {
   protected constructor(readonly label:string, protected readonly hook:string, readonly binary:string, readonly env:NodeJS.ProcessEnv, readonly kind:'ssh'|'container') {
     this.readScript = readFileSync(join(dirname(hook),'read-project.zsh'),'utf8');
   }
+  retainTransport?(): (()=>void) | undefined;
   protected abstract channel(command:string,tty?:boolean): string[];
   protected integration(cwd?:string) {
     return [

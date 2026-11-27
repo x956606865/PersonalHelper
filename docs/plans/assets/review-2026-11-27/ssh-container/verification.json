@@ -1,0 +1,12 @@
+{
+  "context": "ssh-fixture",
+  "container": "remote-web",
+  "sshHostTabClosed": true,
+  "containerCommandAfterHostClose": "remote-web",
+  "containerTabClosed": true,
+  "pid": "248",
+  "starts": 1,
+  "output": "remote-web still running",
+  "afterStop": "process absent",
+  "dockerCli": "fixture on real SSH host"
+}
