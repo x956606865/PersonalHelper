@@ -17,7 +17,7 @@ export const composeTagPattern=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 export interface ComposeImage {reference:string;repository:string;tag?:string;editable:boolean}
 export interface ComposeMount {type:string;source?:string;target:string;readOnly:boolean}
 export interface ComposeInstance {
-  service:string;name:string;state:string;exitCode:number;health?:string;
+  id:string;service:string;name:string;state:string;exitCode:number;health?:string;
   mounts:ComposeMount[];bindings:string[];imageRef:string;imageId:string;
   check?:{at:string;code:number;output:string};
 }

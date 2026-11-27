@@ -1,0 +1,39 @@
+{
+  "before": {
+    "api": {
+      "id": "34002482e398b7d8148231ac87ab7c194f571a72f1c8a8c708975e9f6067bfff",
+      "started": "2026-11-27T02:25:28.188508382Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "ebfa3a2fafad8926f0599a2bdddb914db0c1dabebe4cde21c23592aa6fddff83",
+      "started": "2026-11-27T02:25:28.137508007Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "after": {
+    "api": {
+      "id": "34002482e398b7d8148231ac87ab7c194f571a72f1c8a8c708975e9f6067bfff",
+      "started": "2026-11-27T02:25:28.188508382Z",
+      "restarts": 0,
+      "running": false
+    },
+    "db": {
+      "id": "ebfa3a2fafad8926f0599a2bdddb914db0c1dabebe4cde21c23592aa6fddff83",
+      "started": "2026-11-27T02:25:28.137508007Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "apiExit": 7,
+  "dbLog": "DB_HEARTBEAT\nDB_HEARTBEAT\nDB_HEARTBEAT\nDB_HEARTBEAT\nDB_HEARTBEAT",
+  "selectedLine": "2026-11-27T02:25:30.236305383Z CONFIG_MISSING",
+  "agent": {
+    "requests": 1,
+    "container": "34002482e398b7d8148231ac87ab7c194f571a72f1c8a8c708975e9f6067bfff",
+    "environment": "容器 rei-graph-92cebb0f-api-1 · graph-qa · 本机 Mac"
+  },
+  "draft": "next-rc"
+}

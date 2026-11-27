@@ -5,7 +5,7 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 export async function verify({page,put,remoteExec,cwd,port,shots}){
   const service={image:'debian:bookworm-slim',volumes:[{type:'bind',source:'/srv/qa/config',target:'/etc/orders',read_only:true}]};
   put(cwd+'/compose.yaml','name: mount-ssh\nservices:\n  api:\n    image: debian:bookworm-slim\n    volumes: ["/srv/qa/config:/etc/orders:ro"]\n');
-  const inspected=['api','/mount-ssh-api-1','running',0,'False',null,{},service.image,'sha256:'+'a'.repeat(64),
+  const inspected=['0123456789ab','api','/mount-ssh-api-1','running',0,'False',null,{},service.image,'sha256:'+'a'.repeat(64),
     [{Type:'bind',Source:'/srv/qa/previous',Destination:'/etc/orders',RW:true}]].map(v=>JSON.stringify(v)).join('\t');
   put('/usr/local/bin/docker',`#!/bin/sh
 if [ "$*" = "context show" ]; then echo ssh-fixture; exit; fi

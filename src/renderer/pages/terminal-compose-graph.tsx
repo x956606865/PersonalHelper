@@ -29,7 +29,7 @@ function line(from:Point,to:Point){
   return 'M '+from.x+' '+from.y+' C '+(from.x+bend)+' '+from.y+', '+(to.x-bend)+' '+to.y+', '+to.x+' '+to.y;
 }
 
-export function ComposeCanvas({initial,scope,host,request,back}:{initial:ComposeGraph;scope:string;host:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void}){
+export function ComposeCanvas({initial,scope,host,request,back,showLogs}:{showLogs:(id:string,name:string)=>void;initial:ComposeGraph;scope:string;host:string;request:(r:DockerRequest)=>Promise<DockerView|null>;back:()=>void}){
   const [graph,setGraph]=useState(initial);
   const key='reipanel.compose.layout.'+JSON.stringify([scope,graph.project,graph.file]);
   const [positions,setPositions]=useState(()=>{
@@ -198,7 +198,7 @@ export function ComposeCanvas({initial,scope,host,request,back}:{initial:Compose
         </div>)}
       </div></div></div><p className="compose-hint" role="status">{notice || hint}</p>
       {selected && <section className="compose-selected">
-        {instances && <ComposeServiceDetail name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
+        {instances && <ComposeServiceDetail showLogs={showLogs} name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
         <ComposeMounts service={selected} host={host} configured={graph.mounts[selected] ?? []}
           instances={instances?.filter(container=>container.service===selected)} loading={reading}/>
         {selectedImage && <div className="compose-image-config"><strong>配置镜像</strong>
