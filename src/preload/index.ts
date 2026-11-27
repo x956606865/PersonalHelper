@@ -139,6 +139,8 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   chooseUploadFiles:(pane,cwd)=>ipcRenderer.invoke('terminal:upload-choose',pane,cwd),
   selectDroppedUploads:(pane,cwd,files)=>ipcRenderer.invoke('terminal:upload-drop',pane,cwd,Array.from(files,file=>webUtils.getPathForFile(file))),
   uploadFile:(pane,cwd,file)=>ipcRenderer.invoke('terminal:upload',pane,cwd,file),
+  chooseDownloadDirectory:(pane,cwd,name)=>ipcRenderer.invoke('terminal:download-folder-choose',pane,cwd,name),
+  downloadFolderItem:(pane,cwd,item)=>ipcRenderer.invoke('terminal:download-folder-item',pane,cwd,item),
   downloadFile:(pane,cwd,name)=>ipcRenderer.invoke('terminal:download',pane,cwd,name),
   processSample:(seconds,pane)=>ipcRenderer.invoke('terminal:processes',seconds,pane),
   performanceSample:(seconds,pane) => ipcRenderer.invoke('terminal:performance', seconds, pane),

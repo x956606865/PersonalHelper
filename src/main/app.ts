@@ -24,7 +24,7 @@ import { inboxDestination, pinboardChannels, wallContentChanged } from '../contr
 import { todayOrderingChannels, todayOrderingOperationSchema } from '../contracts/today-ordering-wire';
 import { PRODUCT_NAME } from '../contracts/product';
 import { envChannels, envOperationNames, ENV_CHANGED_CHANNEL } from '../contracts/env-wire';
-import {UploadSelections,prepareUploads,remoteEntries,uploadRemote,downloadRemote,readHostText,saveHostText} from './terminal-file-transfer';
+import {TransferSelections,type UploadEntry,type DownloadEntry,prepareDownloads,downloadFolderItem,prepareUploads,remoteEntries,uploadRemote,downloadRemote,readHostText,saveHostText} from './terminal-file-transfer';
 import { refreshSeconds } from '../contracts/terminal-performance';
 import { TerminalHost } from './terminal-host';
 import { openTerminalWorkspace } from './terminal-workspace';
@@ -134,7 +134,8 @@ const terminals = process.platform === 'darwin' ? new TerminalHost((owner, event
   }
 }) : undefined;
 
-const uploadSelections=new UploadSelections();
+const uploadSelections=new TransferSelections<UploadEntry>();
+const downloadSelections=new TransferSelections<DownloadEntry>();
 const sshFiles=new SshFileAccess(path.join(userData,'ssh-file-permissions'));
 async function authorizeSshFiles(owner:number,host:SshHost):Promise<void> {
   if(host.jump)await authorizeSshFiles(owner,host.jump);
@@ -273,7 +274,21 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
   ipcMain.handle('terminal:upload',(event,...args:[string,string,string])=>{
     const id=owner(event,args,3),[pane,cwd,selection]=args;
     const remote=host.remote(id,pane);
-    return uploadSelections.upload(id,pane,cwd,selection,entry=>uploadRemote(remote,cwd,entry));
+    return uploadSelections.transfer(id,pane,cwd,selection,entry=>uploadRemote(remote,cwd,entry));
+  });
+  ipcMain.handle('terminal:download-folder-choose',async(event,...args:[string,string,string])=>{
+    const id=owner(event,args,3),[pane,cwd,name]=args;
+    host.remote(id,pane);
+    const picked=await dialog.showOpenDialog(BrowserWindow.fromId(id)!,{title:'选择本机保存目录',properties:['openDirectory','createDirectory']});
+    const destination=picked.filePaths[0];
+    if(picked.canceled || !destination)return null;
+    const entries=await prepareDownloads(host.remote(id,pane),cwd,name,destination);
+    return {destination,paths:downloadSelections.select(id,pane,cwd,entries)};
+  });
+  ipcMain.handle('terminal:download-folder-item',(event,...args:[string,string,string])=>{
+    const id=owner(event,args,3),[pane,cwd,item]=args;
+    const remote=host.remote(id,pane);
+    return downloadSelections.transfer(id,pane,cwd,item,entry=>downloadFolderItem(remote,cwd,entry));
   });
   ipcMain.handle('terminal:download',async(event,...args:[string,string,string])=>{
     const id=owner(event,args,3), [pane,cwd,name]=args;
@@ -475,6 +490,7 @@ function releaseWindow(window: BrowserWindow): void {
   const id = window.id;
   terminalActive.delete(id);
   uploadSelections.clear(id);
+  downloadSelections.clear(id);
   for (const [notice, owner] of terminalNotices) {
     if (owner === id) { notice.close(); terminalNotices.delete(notice); }
   }

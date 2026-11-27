@@ -1,0 +1,54 @@
+{
+  "remote": "/srv/checkout/logs",
+  "hashes": {
+    "qa": {
+      ".rotate": "fa53981bd6598c641a3955fed1cc74f9fd735e3d9b617c97e2975a3103d7f2ae",
+      "订单 John's.log": "e0b725372b18cd88168482e7b1a9c4a455c8fe76eb1dd828bba6378988b59a8d",
+      "error.log": "81359326b19c7ea07f29747ae9c34a212fdf5c32e77874d28eb155223ff67a42",
+      "轮转 文件/片'段.bin": "63a79a70be7661560374125000a9b8b13a6f880659741800f16bd9289fdac935"
+    },
+    "prod": {
+      ".rotate": "af9b75816489070c92fe5c94e4959898976abce80a527e362814ba5cd8f694a9",
+      "订单 John's.log": "d05f2d070dbef53d30c42732b065725248f5d2de9a34cc9205a54096b07b0e0c",
+      "error.log": "fdc8f1152564dbdb9f00485a85916e0573069b3e9438a1249a31f9f939eb4974",
+      "轮转 文件/片'段.bin": "3678c7f0133f99034b2f18f06eec72b27a8145ca43007b8e2f77717e2ba612e9",
+      "worker.log": "ade95dc2d95b1217780623972b17abd3a0d4213d2b5a2b35cc0452863800e3c7"
+    }
+  },
+  "verified": [
+    {
+      "name": ".rotate",
+      "localA": "fa53981bd6598c641a3955fed1cc74f9fd735e3d9b617c97e2975a3103d7f2ae",
+      "localB": "af9b75816489070c92fe5c94e4959898976abce80a527e362814ba5cd8f694a9"
+    },
+    {
+      "name": "订单 John's.log",
+      "localA": "e0b725372b18cd88168482e7b1a9c4a455c8fe76eb1dd828bba6378988b59a8d",
+      "localB": "d05f2d070dbef53d30c42732b065725248f5d2de9a34cc9205a54096b07b0e0c"
+    },
+    {
+      "name": "error.log",
+      "localA": "81359326b19c7ea07f29747ae9c34a212fdf5c32e77874d28eb155223ff67a42",
+      "localB": "fdc8f1152564dbdb9f00485a85916e0573069b3e9438a1249a31f9f939eb4974"
+    },
+    {
+      "name": "轮转 文件/片'段.bin",
+      "localA": "63a79a70be7661560374125000a9b8b13a6f880659741800f16bd9289fdac935",
+      "localB": "3678c7f0133f99034b2f18f06eec72b27a8145ca43007b8e2f77717e2ba612e9"
+    }
+  ],
+  "conflicts": [
+    "logs/.rotate",
+    "logs/error.log",
+    "logs/订单 John's.log",
+    "logs/轮转 文件/片'段.bin"
+  ],
+  "singleRetry": "logs/订单 John's.log",
+  "pendingAfterSingleRetry": [
+    "logs/.rotate",
+    "logs/error.log",
+    "logs/轮转 文件/片'段.bin"
+  ],
+  "extraUntouched": true,
+  "emptyDirectory": "归档 John's"
+}

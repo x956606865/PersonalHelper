@@ -30,7 +30,7 @@ export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?
 export const remoteLogLimit=256 * 1024;
 export interface RemoteLogChunk {token:string;text:string;truncated:boolean}
 export interface RemoteFileEntry {name:string;kind:'directory'|'file'}
-export interface UploadSelection {id:string;name:string;kind:'file'|'directory';conflict?:string}
+export interface TransferSelection {id:string;name:string;kind:'file'|'directory';conflict?:string}
 
 export interface TerminalClient {
   onReadHistory(pane:string,read:(cwd:string,q:import('./runtime-history').HistoryQuery)=>import('./runtime-history').HistoryRow[]):()=>void;
@@ -48,9 +48,11 @@ export interface TerminalClient {
   saveRemoteText(pane:string,cwd:string,name:string,revision:string,text:string):Promise<'saved'|'conflict'>;
   listRemoteEntries(pane:string,cwd:string):Promise<RemoteFileEntry[]>;
   listRemoteFiles(pane:string,cwd:string):Promise<string[]>;
-  chooseUploadFiles(pane:string,cwd:string):Promise<UploadSelection[]>;
-  selectDroppedUploads(pane:string,cwd:string,files:File[]):Promise<UploadSelection[]>;
+  chooseUploadFiles(pane:string,cwd:string):Promise<TransferSelection[]>;
+  selectDroppedUploads(pane:string,cwd:string,files:File[]):Promise<TransferSelection[]>;
   uploadFile(pane:string,cwd:string,selection:string):Promise<void>;
+  chooseDownloadDirectory(pane:string,cwd:string,name:string):Promise<{destination:string;paths:TransferSelection[]}|null>;
+  downloadFolderItem(pane:string,cwd:string,selection:string):Promise<void>;
   downloadFile(pane:string,cwd:string,name:string):Promise<boolean>;
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;

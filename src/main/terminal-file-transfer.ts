@@ -2,11 +2,11 @@ import {createHash,randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
 import {execFile,spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
-import {lstat,mkdtemp,open,readdir,rename,rm} from 'node:fs/promises';
+import {link,lstat,mkdir,mkdtemp,open,readdir,rename,rm} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {remoteLogLimit,type RemoteLogChunk} from '../contracts/terminal';
-import type {RemoteFileEntry,UploadSelection} from '../contracts/terminal';
+import type {RemoteFileEntry,TransferSelection} from '../contracts/terminal';
 import type {SshConnection} from './terminal-ssh';
 
 function directory(cwd:string) {
@@ -17,7 +17,9 @@ function filename(name:string) {
   if (!name || name==='.' || name==='..' || name!==basename(name) || name.includes('\0')) throw new Error('无效的文件名。');
   return name;
 }
-type UploadEntry=Omit<UploadSelection,'id'> & {source:string};
+type TransferEntry=Omit<TransferSelection,'id'>;
+export type UploadEntry=TransferEntry & {source:string};
+export type DownloadEntry=TransferEntry & {destination:string};
 
 // Both inspection and transfer walk the same relative path. Only transfer creates parents.
 const inspectPath=`inspect_path() {
@@ -78,17 +80,17 @@ export async function prepareUploads(remote:SshConnection,cwd:string,paths:strin
 
 // The native picker and the preload's File bridge are the only issuers. Each window
 // has one transfer dialog. A fresh choice replaces its previous selection.
-export class UploadSelections {
-  private batches=new Map<number,{pane:string;cwd:string;files:Map<string,UploadEntry>}>();
-  select(owner:number,pane:string,cwd:string,entries:UploadEntry[]):UploadSelection[] {
-    const files=new Map<string,UploadEntry>(entries.map(entry=>[randomUUID(),entry]));
+export class TransferSelections<T extends TransferEntry> {
+  private batches=new Map<number,{pane:string;cwd:string;files:Map<string,T>}>();
+  select(owner:number,pane:string,cwd:string,entries:T[]):TransferSelection[] {
+    const files=new Map<string,T>(entries.map(entry=>[randomUUID(),entry]));
     this.batches.set(owner,{pane,cwd,files});
     return [...files].map(([id,{name,kind,conflict}])=>({id,name,kind,conflict}));
   }
-  async upload(owner:number,pane:string,cwd:string,id:string,send:(entry:UploadEntry)=>Promise<void>) {
+  async transfer(owner:number,pane:string,cwd:string,id:string,send:(entry:T)=>Promise<void>) {
     const batch=this.batches.get(owner);
     const entry=batch?.files.get(id);
-    if(!batch || !entry || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请选择要上传到此处的本机文件。');
+    if(!batch || !entry || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请重新选择此窗格要传输的文件。');
     batch.files.delete(id);
     try { await send(entry); }
     catch(error){batch.files.set(id,entry);throw error;}
@@ -193,15 +195,89 @@ export async function uploadRemote(remote:SshConnection,cwd:string,{source,name,
 
 export async function downloadRemote(remote:SshConnection,cwd:string,name:string,destination:string) {
   directory(cwd);filename(name);
+  await receiveFile(remote,'cd "$1" && [ -f "./$2" ] && exec cat "./$2"',[cwd,name],destination,true);
+}
+
+async function receiveFile(remote:SshConnection,script:string,args:string[],destination:string,replace:boolean) {
   const tmp=await mkdtemp(join(dirname(destination),'.rei-download-'));
   const staged=join(tmp,'file');
   try {
-    const {child,closed}=channel(remote,'cd "$1" && [ -f "./$2" ] && exec cat "./$2"',[cwd,name]);
+    const {child,closed}=channel(remote,script,args);
     child.stdin.end();
     const written=pipeline(child.stdout,createWriteStream(staged,{flags:'wx',mode:0o600}));
     await Promise.all([closed,written]).catch(async error=>{child.kill();await Promise.allSettled([closed,written]);throw error;});
-    await rename(staged,destination);
+    if(replace)await rename(staged,destination);
+    else await link(staged,destination);
   } finally {await rm(tmp,{recursive:true,force:true});}
+}
+
+const folderListing=`set -eu
+cd "$1"
+[ ! -L "./$2" ] && [ -d "./$2" ] || { echo '请选择普通文件夹。' >&2; exit 1; }
+find "./$2" -exec sh -c 'for p do
+  if [ -L "$p" ]; then type=x
+  elif [ -d "$p" ]; then type=d
+  elif [ -f "$p" ]; then type=f
+  else type=x; fi
+  printf "%s%s\\0" "$type" "$p"
+done' sh {} +`;
+
+async function localTarget({destination,name,kind}:DownloadEntry,create:boolean) {
+  const parts=name.split('/');
+  let target=destination;
+  for(const [i,part] of parts.entries()){
+    target=join(target,part);
+    const directoryNeeded=i<parts.length-1 || kind==='directory';
+    const info=await lstat(target).catch((error:NodeJS.ErrnoException)=>{
+      if(error.code!=='ENOENT')throw error;
+      return undefined;
+    });
+    if(info && (!directoryNeeded || !info.isDirectory())){
+      return i<parts.length-1?'本机上级路径不是普通目录':'本机已有同名项';
+    }
+    if(!info && directoryNeeded && create)await mkdir(target);
+  }
+}
+
+export async function prepareDownloads(remote:SshConnection,cwd:string,folder:string,destination:string) {
+  let listing:string;
+  directory(cwd);filename(folder);directory(destination);
+  try{listing=await remote.readFileNames(folderListing,[cwd,folder]);}
+  catch(reason){throw new Error((reason as {stderr?:string}).stderr?.trim() || '读取远端文件夹失败。');}
+  const directoriesWithChildren=new Set<string>();
+  const entries=listing.split('\0').filter(Boolean).map(record=>{
+    const name=record.slice(3);
+    if(record.slice(1,3)!=='./' || (name!==folder && !name.startsWith(folder+'/')))throw new Error('无效的远端文件路径。');
+    name.split('/').forEach(filename);
+    if(record[0]!=='f' && record[0]!=='d')throw new Error('文件夹中包含符号链接或特殊文件：'+name);
+    directoriesWithChildren.add(dirname(name));
+    const entry:DownloadEntry={destination,name,kind:record[0]==='d'?'directory':'file'};
+    return entry;
+  });
+  const leaves=entries.filter(item=>!directoriesWithChildren.has(item.name)).sort((a,b)=>a.name.localeCompare(b.name));
+  if(!leaves.length)throw new Error('未取得远端文件清单。');
+  for(const entry of leaves)entry.conflict=await localTarget(entry,false);
+  return leaves;
+}
+
+const readFolderItem=`set -eu
+cd "$1"
+${inspectPath}
+inspect_path "$2" "$3" check
+[ "$status" != parent ] && [ ! -L "$dest" ] || { echo '远端路径已改变。' >&2; exit 1; }
+if [ "$3" = directory ]; then [ -d "$dest" ] || { echo '远端目录已改变。' >&2; exit 1; }
+else [ -f "$dest" ] || { echo '远端文件已改变。' >&2; exit 1; }; exec cat "$dest"; fi`;
+export async function downloadFolderItem(remote:SshConnection,cwd:string,entry:DownloadEntry) {
+  const args=[directory(cwd),entry.name,entry.kind];
+  if(entry.kind==='directory'){
+    try{await remote.readFileNames(readFolderItem,args);}
+    catch(reason){throw new Error((reason as {stderr?:string}).stderr?.trim() || '读取远端目录失败。');}
+  }
+  const conflict=await localTarget(entry,true);
+  if(conflict)throw new Error(conflict);
+  if(entry.kind==='file'){
+    await receiveFile(remote,readFolderItem,args,join(entry.destination,entry.name),false);
+  }
 }
 
 const execute=promisify(execFile);

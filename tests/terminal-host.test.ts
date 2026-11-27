@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { homedir, tmpdir } from 'node:os';
 import {mkdtemp,rm} from 'node:fs/promises';
-import {UploadSelections} from '../src/main/terminal-file-transfer';
+import {TransferSelections,type UploadEntry} from '../src/main/terminal-file-transfer';
 import {SshFileAccess} from '../src/main/ssh-file-access';
 import path from 'node:path';
 import type { TerminalEvent } from '../src/contracts/terminal';
@@ -125,23 +125,23 @@ test('startup failure can be retried with the same view id', () => {
 });
 
 test('failed SSH uploads can be retried on their original target; successful files are consumed once', async () => {
-  const choices=new UploadSelections();
+  const choices=new TransferSelections<UploadEntry>();
   const [first,second]=choices.select(1,'pane-a','/remote',['/one/log.txt','/two/log.txt'].map(source=>({source,name:'log.txt',kind:'file'})));
   assert.equal(first!.name,second!.name);
   const send=async({source}:{source:string})=>{ assert.equal(source,'/one/log.txt'); };
-  await assert.rejects(choices.upload(2,'pane-a','/remote',first!.id,send));
-  await assert.rejects(choices.upload(1,'pane-b','/remote',first!.id,send));
-  await assert.rejects(choices.upload(1,'pane-a','/elsewhere',first!.id,send));
-  await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,async()=>{throw new Error('collision');}),/collision/);
+  await assert.rejects(choices.transfer(2,'pane-a','/remote',first!.id,send));
+  await assert.rejects(choices.transfer(1,'pane-b','/remote',first!.id,send));
+  await assert.rejects(choices.transfer(1,'pane-a','/elsewhere',first!.id,send));
+  await assert.rejects(choices.transfer(1,'pane-a','/remote',first!.id,async()=>{throw new Error('collision');}),/collision/);
   let finish!:()=>void;
-  const pending=choices.upload(1,'pane-a','/remote',first!.id,({source})=>{
+  const pending=choices.transfer(1,'pane-a','/remote',first!.id,({source})=>{
     assert.equal(source,'/one/log.txt');return new Promise<void>(resolve=>{finish=resolve;});
   });
-  await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,send));
+  await assert.rejects(choices.transfer(1,'pane-a','/remote',first!.id,send));
   finish();await pending;
-  await assert.rejects(choices.upload(1,'pane-a','/remote',first!.id,send));
+  await assert.rejects(choices.transfer(1,'pane-a','/remote',first!.id,send));
   choices.clear(1);
-  await assert.rejects(choices.upload(1,'pane-a','/remote',second!.id,send));
+  await assert.rejects(choices.transfer(1,'pane-a','/remote',second!.id,send));
 });
 
 test('SSH remembers a selected file for its role across restarts', async () => {
