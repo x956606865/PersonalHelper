@@ -849,7 +849,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(action==='create')openLibraryEntry(entry,undefined,true);
         setExampleDialog({entryId:entry.id,action,example});
       }}
-      manageEnvironments={()=>setManageEnvs(true)} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} foldersChanged={changed=>{
+      libraryReady={libraryReady} projectPolicy={projectPolicy} projectQuery={projectQuery} foldersChanged={changed=>{
         const ids=new Set(changed.map(folder=>folder.id));
         setFolders(rows=>[...rows.filter(folder=>!ids.has(folder.id)),...changed]);
       }} entriesChanged={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
@@ -996,7 +996,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} url={resolved.request.url} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
-    {manageEnvs && <EnvironmentManager currentId={envId} exportData={env=>void exportEnvironment(env)} environments={environments} credentialKeys={environmentCredentialKeys()}
+    {manageEnvs && <EnvironmentManager policy={projectPolicy} query={projectQuery} policyChanged={setProjectPolicy} queryChanged={setProjectQuery}
+      variables={variableNames} baseVariables={baseVariables} currentId={envId} exportData={env=>void exportEnvironment(env)} environments={environments} credentialKeys={environmentCredentialKeys()}
       tabNames={env=>tabs.filter(t=>t.envId===env).map(tabTitle)} saved={rememberEnvironment}
       deleted={removed=>{
         setEnvironments(rows=>rows.filter(env=>env.id!==removed));

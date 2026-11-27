@@ -11,7 +11,7 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 
 const temp=await mkdtemp(path.join(tmpdir(),'rei-http-env-proxy-'));
-const shots=path.resolve('docs/plans/assets/http-environment-proxy');
+const shots=path.resolve('docs/plans/assets/http-environment-proxy-fields');
 const cert=path.join(temp,'test.pem'),servers=[],hits=[],forwarded=[],tunnels=[];
 let app,page;
 async function listen(server,protocol='http'){
@@ -71,14 +71,26 @@ try{
     const api=window.reiPanel.http;
     for(const [name,value] of Object.entries(urls))await api.saveEnvironment({id:crypto.randomUUID(),name,
       variables:[{key:'baseUrl',value,secret:false},{key:'env',value:name==='本机'?'local':'qa',secret:false}]});
+    await api.saveEnvironment({id:crypto.randomUUID(),name:'已有环境',proxyUrl:'https://proxy.example.test:8443',variables:[]});
     await api.save({id:crypto.randomUUID(),name:'查订单',request:{method:'POST',url:'/orders',headers:[['X-Env','{{env}}']],body:'订单 42'}});
   },{'本机':local,QA:qa});
   await button('接口').click();await button('POST 查订单').click();await env().selectOption({label:'QA'});
-  await editCurrentEnvironment(page);const field=()=>dialog().getByLabel('HTTP 代理');
-  await field().fill('localhost/bad');await button('保存环境').click();await dialog().getByRole('alert').waitFor();
-  await field().fill(proxyUrl);await saveAndSelectEnvironment(page);await dialog().waitFor({state:'hidden'});
+  await editCurrentEnvironment(page);
+  const protocol=()=>dialog().getByLabel('代理协议',{exact:true}),host=()=>dialog().getByLabel('IP / 主机名'),port=()=>dialog().getByLabel('端口',{exact:true});
+  assert.equal(await protocol().inputValue(),'direct');assert.equal(await host().inputValue(),'127.0.0.1');
+  assert.ok(await host().isDisabled());assert.ok(await port().isDisabled());
+  await button('已有环境').click();assert.equal(await protocol().inputValue(),'https');
+  assert.equal(await host().inputValue(),'proxy.example.test');assert.equal(await port().inputValue(),'8443');
+  await protocol().selectOption('direct');await button('保存环境').click();
+  await page.waitForFunction(async()=>(await window.reiPanel.http.listEnvironments()).find(e=>e.name==='已有环境').proxyUrl===undefined);
+  await button('QA').click();await protocol().selectOption('http');assert.equal(await host().inputValue(),'127.0.0.1');
+  await port().fill('65536');await button('保存环境').click();await dialog().getByRole('alert').getByText(/1 到 65535/).waitFor();
+  await port().fill(new URL(proxyUrl).port);await host().fill('localhost/bad');
+  await button('保存环境').click();await dialog().getByRole('alert').getByText(/代理 IP/).waitFor();
+  await host().fill('127.0.0.1');await saveAndSelectEnvironment(page);
   await app.close();app=undefined;await launch();await button('接口').click();await editCurrentEnvironment(page);
-  assert.equal(await field().inputValue(),proxyUrl);await shot('settings',dialog());await button('关闭').click();
+  assert.equal(await protocol().inputValue(),'http');assert.equal(await host().inputValue(),'127.0.0.1');
+  assert.equal(await port().inputValue(),new URL(proxyUrl).port);await shot('settings',dialog());await button('关闭').click();
   await env().selectOption({label:'本机'});await preview('直连',local);await button('返回编辑').click();
   assert.deepEqual(hits,[]);assert.deepEqual(forwarded,[]);
   await button('发送').click();await page.getByText('LOCAL OK',{exact:true}).waitFor();

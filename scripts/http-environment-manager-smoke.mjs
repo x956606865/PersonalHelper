@@ -59,7 +59,19 @@ try{
     }
   },{qaId,otherId,qa,qaToken});
   await button('接口').click();await button('GET QA 订单').click();await picker().selectOption(qaId);
-  await button('项目请求设置').click();await page.getByRole('menuitem',{name:'管理环境'}).click();
+  assert.equal(await button('项目请求设置').count(),0);await manage();
+  await dialog().getByRole('button',{name:'服务基址',exact:true}).click();
+  await dialog().getByLabel('服务基址变量').fill('unsaved');
+  await dialog().getByRole('button',{name:'公共请求头',exact:true}).click();
+  await button('继续编辑').click();
+  assert.equal(await dialog().getByLabel('服务基址变量').inputValue(),'unsaved');
+  await dialog().getByRole('button',{name:'QA',exact:true}).click();
+  await button('放弃修改').click();
+  await dialog().getByLabel('环境名称').fill('临时草稿');
+  await dialog().getByRole('button',{name:'公共查询参数',exact:true}).click();
+  await button('继续编辑').click();
+  assert.equal(await dialog().getByLabel('环境名称').inputValue(),'临时草稿');
+  await dialog().getByLabel('环境名称').fill('QA');
   await button('复制 QA').click();
   const expectedNames=['baseUrl','account','region','privateValue'];
   for(const [i,key] of expectedNames.entries())assert.equal(await dialog().getByLabel('变量名 '+(i+1),{exact:true}).inputValue(),key);

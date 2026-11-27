@@ -69,7 +69,7 @@
 .db-scroll th[aria-sort=ascending] button,.db-scroll th[aria-sort=descending] button {color:var(--accent-foreground)}
 .db-sql {padding:16px}
 .db-sql-input {display:block;box-sizing:border-box;width:100%;min-height:148px;padding:12px 14px;resize:vertical;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:7px;font:13px/1.6 var(--font-mono);tab-size:2}
-.db-sql-input:focus-visible {outline:2px solid var(--primary);outline-offset:1px}
+.db-sql-input:focus {border-color:var(--field-focus-border);outline:none}
 .db-sql-tools,.db-sql-tools>label {display:flex;align-items:center;gap:8px}
 .db-sql-tools {justify-content:space-between;margin:10px 0 14px}
 .db-sql-tools>label,.db-browser .db-sql-status {font-size:12px;color:var(--muted-foreground)}
@@ -288,7 +288,7 @@
 .db-grant-overview {display:grid;gap:14px}
 .db-grant-tools {display:flex;gap:10px;align-items:center}
 .db-grant-tools label {display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:7px 10px;border:1px solid var(--border);border-radius:8px;color:var(--muted-foreground)}
-.db-grant-tools label:focus-within {outline:2px solid var(--ring);outline-offset:-1px}
+.db-grant-tools label:focus-within {border-color:var(--field-focus-border)}
 .db-grant-tools input {flex:1;min-width:0;padding:0;border:0;background:transparent;font:inherit;color:var(--foreground);outline:0}
 .db-grant-tools button[aria-pressed=true] {background:var(--primary);color:var(--primary-foreground)}
 .db-grant-table {overflow:auto;border-radius:10px;border:1px solid var(--border)}

@@ -1,16 +1,12 @@
+import {PolicyFields,policyDraft,filledRows,policyPatch,validPolicy,policyNames,type PolicyDraft,type PolicyKind} from './http-policy-fields';
 import type {ExampleAction} from './http-examples';
-import {BaseUrlField} from './http-base-url-field';
-import {inheritedBaseUrl,variableKey} from '../../contracts/http-environment';
+import {inheritedBaseUrl} from '../../contracts/http-environment';
 import {useLibraryDrag} from './http-library-drag';
-import {InheritedQueryEditor} from './http-inherited-query';
-import {inheritedQuery,queryDefaults,type QueryDefault} from '../../contracts/http-query-defaults';
+import {inheritedQuery,type QueryDefault} from '../../contracts/http-query-defaults';
 import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {folderHeaderList,insideFolder,type ProjectPolicy,type HttpFolder,type SavedRequest,type RequestExample} from '../../contracts/http-client';
-import {httpAuth,folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
-import {InheritedHeaders} from './http-inherited-headers';
+import {insideFolder,type ProjectPolicy,type HttpFolder,type SavedRequest,type RequestExample} from '../../contracts/http-client';
+import {folderAuthChain,type HttpAuth} from '../../contracts/http-auth';
 import {folderHeaders} from '../../contracts/http-folder-headers';
-import {type PairRow} from './http-pair-rows';
-import {AuthFields} from './http-auth';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
 import {useHttpProject} from './http-project-context';
@@ -60,15 +56,15 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
-type Operation={kind:'query'|'headers'|'auth'|'baseUrl';folder?:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder'|'copyFolder';folder:HttpFolder};
+type Operation={kind:'policy';draft:PolicyDraft;folder:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder'|'copyFolder';folder:HttpFolder};
 
 interface Deletion {entries:SavedRequest[];folder?:HttpFolder;folderIds:string[];single?:boolean}
 
-function LibraryMenu({id,label,title,children,project=false,disabled=false}:{project?:boolean;disabled?:boolean;id:string;label:string;title:string;children:ReactNode}){
+function LibraryMenu({id,label,title,children}:{id:string;label:string;title:string;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
   return <>
-    <button disabled={disabled} className={'btn btn-ghost btn-icon btn-sm'+(project?'':' http-row-action')} aria-haspopup="menu" popoverTarget={id}
-      aria-label={label} title={title}><Icon name={project?'settings':'more'} size={project?16:14}/></button>
+    <button className="btn btn-ghost btn-icon btn-sm http-row-action" aria-haspopup="menu" popoverTarget={id}
+      aria-label={label} title={title}><Icon name="more" size={14}/></button>
     <div id={id} ref={ref} popover="auto" role="menu" className="http-folder-menu" aria-label={title} onClick={()=>ref.current?.hidePopover()}
       onToggle={e=>{if(e.newState==='open')ref.current?.querySelector('button')?.focus();}}
       onKeyDown={e=>{
@@ -84,8 +80,8 @@ function LibraryMenu({id,label,title,children,project=false,disabled=false}:{pro
 }
 function methodLabel(entry:SavedRequest){return entry.kind==='websocket'?'WS':entry.request.method;}
 
-export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,open,exampleAction,manageEnvironments,libraryReady,projectPolicy,projectPolicyChanged,projectQuery,projectQueryChanged,foldersChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
-  manageEnvironments:()=>void;libraryReady:boolean;projectPolicy:ProjectPolicy;projectPolicyChanged:(value:ProjectPolicy)=>void;projectQuery:QueryDefault[];projectQueryChanged:(rows:QueryDefault[])=>void;
+export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,open,exampleAction,libraryReady,projectPolicy,projectQuery,foldersChanged,entriesChanged,variables,baseVariables,copy,deleted,running}:{
+  libraryReady:boolean;projectPolicy:ProjectPolicy;projectQuery:QueryDefault[];
   libraryId:string;hidden:boolean;entries:SavedRequest[];index:ReturnType<typeof indexFolders>;activeId:string;exampleId?:string;open:(entry:SavedRequest,example?:RequestExample)=>void;
   exampleAction:(entry:SavedRequest,action:ExampleAction,example?:RequestExample)=>void;
   copy:(entry:SavedRequest)=>void;deleted:(requestIds:string[],folderIds:string[])=>void;running:(id:string)=>boolean;
@@ -110,14 +106,6 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     });
   }
   const [deletion,setDeletion]=useState<Deletion>();
-  const [headerRows,setHeaderRows]=useState<PairRow[]>([]);
-  const [queryRows,setQueryRows]=useState<PairRow[]>([]);
-  const queryConfig=queryRows.filter(r=>r.pair[0] || r.pair[1]).map(({pair,enabled})=>({pair,enabled}));
-  const filledHeaders=headerRows.filter(row=>row.pair[0] || row.pair[1]);
-  const headers=filledHeaders.map(row=>row.pair);
-  const disabledHeaders=filledHeaders.filter(row=>!row.enabled).map(row=>row.pair[0]);
-  const [baseVariable,setBaseVariable]=useState('');
-  const [auth,setAuth]=useState<HttpAuth>();
   const [operation,setOperation]=useState<Operation>(),[destination,setDestination]=useState(''),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const {children,paths}=index;
@@ -164,21 +152,15 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
       else entriesChanged([await client.moveRequest(item.id,parent)]);
     },reveal,message=>toast('error',message));
   function begin(action:Operation,folderId=''){
-    if(action.kind==='query')setQueryRows(action.folder?(action.folder.query??[]):projectQuery);
-    if(action.kind==='headers'){
-      const settings=action.folder??projectPolicy;
-      const disabled=new Set(settings.disabledHeaders?.map(key=>key.toLowerCase()));
-      const rows=(settings.headers??[]).map(pair=>({pair,enabled:!disabled.has(pair[0].toLowerCase())}));
-      const inherited=action.folder && folderHeaders(action.folder.parentId,index.byId,projectPolicy);
-      setHeaderRows(rows.length || inherited?.length?rows:[{pair:['',''],enabled:true}]);
-    }
-    if(action.kind==='baseUrl')setBaseVariable((action.folder??projectPolicy).baseUrlVariable??'');
-    if(action.kind==='auth')setAuth((action.folder??projectPolicy).auth);
     let initialName=action.kind==='renameRequest'?action.entry.name:action.kind==='rename'?action.folder.name:'';
     if(action.kind==='copyFolder'){
       initialName=libraryCopyName(action.folder.name,children.get(action.folder.parentId)??[]);
     }
     setOperation(action);setName(initialName);setDestination(folderId);setError('');
+  }
+  function configure(kind:PolicyKind,folder:HttpFolder){
+    const inheritedHeaders=kind==='headers' && folderHeaders(folder.parentId,index.byId,projectPolicy).length>0;
+    begin({kind:'policy',folder,draft:policyDraft(kind,folder,folder.query??[],inheritedHeaders)});
   }
   async function submit(){
     if(!operation || busy)return;
@@ -186,16 +168,10 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     try{
       switch(operation.kind){
         case 'create':foldersChanged([await client.createFolder(destination||null,name)]);break;
-        case 'query':
-          if(operation.folder)foldersChanged([await client.updateFolder(operation.folder.id,{query:queryConfig})]);
-          else projectQueryChanged(await client.saveProjectQuery(queryConfig));
-          break;
-        case 'baseUrl':
-        case 'headers':
-        case 'auth':{
-          const change=operation.kind==='baseUrl'?{baseUrlVariable:baseVariable||null}:operation.kind==='headers'?{headers,disabledHeaders}:{auth:auth??null};
-          if(operation.folder)foldersChanged([await client.updateFolder(operation.folder.id,change)]);
-          else projectPolicyChanged(await client.saveProjectPolicy(change));
+        case 'policy':{
+          const draft=operation.draft;
+          const patch=draft.kind==='query'?{query:filledRows(draft.rows)}:policyPatch(draft);
+          foldersChanged([await client.updateFolder(operation.folder.id,patch)]);
           break;
         }
         case 'renameRequest':entriesChanged([await client.renameRequest(operation.entry.id,name)]);break;
@@ -341,10 +317,10 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
           })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
           <LibraryMenu id={projectId+'-folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
             <button role="menuitem" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
-            <button role="menuitem" onClick={()=>begin({kind:'baseUrl',folder})}><Icon name="link" size={14}/>服务基址</button>
-            <button role="menuitem" onClick={()=>begin({kind:'auth',folder})}><Icon name="key" size={14}/>设置鉴权</button>
-            <button role="menuitem" onClick={()=>begin({kind:'query',folder})}><Icon name="listChecks" size={14}/>公共查询参数</button>
-            <button role="menuitem" onClick={()=>begin({kind:'headers',folder})}><Icon name="listChecks" size={14}/>公共请求头</button>
+            <button role="menuitem" onClick={()=>configure('baseUrl',folder)}><Icon name="link" size={14}/>服务基址</button>
+            <button role="menuitem" onClick={()=>configure('auth',folder)}><Icon name="key" size={14}/>设置鉴权</button>
+            <button role="menuitem" onClick={()=>configure('query',folder)}><Icon name="listChecks" size={14}/>公共查询参数</button>
+            <button role="menuitem" onClick={()=>configure('headers',folder)}><Icon name="listChecks" size={14}/>公共请求头</button>
             <button role="menuitem" onClick={()=>begin({kind:'rename',folder},folder.parentId??'')}><Icon name="pencil" size={14}/>重命名</button>
             <button role="menuitem" onClick={()=>begin({kind:'copyFolder',folder},folder.parentId??'')}><Icon name="copy" size={14}/>复制文件夹…</button>
             <button role="menuitem" onClick={()=>begin({kind:'moveFolder',folder},folder.parentId??'')}><Icon name="folderInput" size={14}/>移动到…</button>
@@ -357,22 +333,16 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
   }
   const originalName=operation?.kind==='renameRequest'?operation.entry.name:operation?.kind==='rename'?operation.folder.name:undefined;
   const editingName=operation?.kind==='create' || operation?.kind==='copyFolder' || originalName!==undefined;
-  const actionLabel=operation?.kind==='copyFolder'?'复制':operation?.kind==='create'?'创建':editingName || operation?.kind==='baseUrl' || operation?.kind==='auth' || operation?.kind==='headers' || operation?.kind==='query'?'保存':'移动';
-  const title=operation?.kind==='copyFolder'?'复制「'+operation.folder.name+'」':operation?.kind==='baseUrl'?'服务基址 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='query'?'公共查询参数 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='headers'?'公共请求头 · '+(operation.folder?paths.get(operation.folder.id):'项目'):operation?.kind==='auth'?(operation.folder?'文件夹鉴权 · '+paths.get(operation.folder.id):'项目鉴权'):operation?.kind==='create'?'新建文件夹':operation?.kind==='renameRequest'?'重命名请求':operation?.kind==='rename'?'重命名文件夹':
+  const actionLabel=operation?.kind==='copyFolder'?'复制':operation?.kind==='create'?'创建':editingName || operation?.kind==='policy'?'保存':'移动';
+  const title=operation?.kind==='copyFolder'?'复制「'+operation.folder.name+'」':operation?.kind==='policy'?(operation.draft.kind==='auth'?'文件夹鉴权':policyNames[operation.draft.kind])+' · '+paths.get(operation.folder.id):operation?.kind==='create'?'新建文件夹':operation?.kind==='renameRequest'?'重命名请求':operation?.kind==='rename'?'重命名文件夹':
     operation?.kind==='move'?(selection?'移动 '+operation.entries.length+' 个请求':'移动「'+operation.entries[0]!.name+'」'):operation?.kind==='moveFolder'?'移动「'+operation.folder.name+'」':'';
   const destinations=operation?.kind==='moveFolder'
     ?new Map([...paths].filter(([id])=>!insideFolder(id,operation.folder.id,index.parents))):paths;
   const unchanged=originalName!==undefined?name.trim()===originalName:
     operation?.kind==='moveFolder'?destination===(operation.folder.parentId??''):
     operation?.kind==='move' && (destination==='choose-folder' || operation.entries.every(entry=>destination===(entry.folderId??'')));
-  return <aside id={libraryId} hidden={hidden} className="http-library" aria-label="已保存请求"><div className="http-project-config">{picker}
-    <LibraryMenu id={projectId+'-settings'} project disabled={!libraryReady} label="项目请求设置" title="项目请求设置">
-      <button role="menuitem" onClick={manageEnvironments}><Icon name="settings" size={14}/>管理环境</button>
-      <button role="menuitem" onClick={()=>begin({kind:'query'})}><Icon name="listChecks" size={14}/>公共查询参数</button>
-      <button role="menuitem" onClick={()=>begin({kind:'headers'})}><Icon name="listChecks" size={14}/>公共请求头</button>
-      <button role="menuitem" onClick={()=>begin({kind:'baseUrl'})}><Icon name="link" size={14}/>服务基址</button>
-      <button role="menuitem" onClick={()=>begin({kind:'auth'})}><Icon name="key" size={14}/>设置鉴权</button>
-    </LibraryMenu></div><header className="http-library-root" {...drag.dropTarget()}><h2>{drag.dragging?'根目录':selection?'已选 '+selected.length+' 项':'已保存请求'}</h2>
+  return <aside id={libraryId} hidden={hidden} className="http-library" aria-label="已保存请求">{picker}
+    <header className="http-library-root" {...drag.dropTarget()}><h2>{drag.dragging?'根目录':selection?'已选 '+selected.length+' 项':'已保存请求'}</h2>
     <div className="http-library-actions">{selection?<>
       <button className="btn btn-ghost btn-sm" onClick={()=>setSelection(undefined)}>取消</button>
       <button className="btn btn-ghost btn-icon btn-sm" aria-label="删除所选请求" title="删除所选请求" disabled={!selected.length}
@@ -403,9 +373,9 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
       {runningTarget && <Notice tone="error">请先结束「{runningTarget.name}」的{runningTarget.kind==='websocket'?'连接':'请求'}。</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>}
-    {operation && <Dialog wide={operation.kind==='headers' || operation.kind==='query'} title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
+    {operation && <Dialog wide={operation.kind==='policy' && (operation.draft.kind==='headers' || operation.draft.kind==='query')} title={title} closeLabel="关闭" onClose={()=>{if(!busy)setOperation(undefined);}}
       footer={<><button className="btn btn-secondary" disabled={busy} onClick={()=>setOperation(undefined)}>取消</button>
-      <button className="btn btn-primary" disabled={busy || (operation.kind==='baseUrl' && !!baseVariable && !variableKey.safeParse(baseVariable).success) || (operation.kind==='query' && !queryDefaults.safeParse(queryConfig).success) || (operation.kind==='headers' && !folderHeaderList.safeParse(headers).success) || (operation.kind==='auth' && !!auth && !httpAuth.safeParse(auth).success) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
+      <button className="btn btn-primary" disabled={busy || (operation.kind==='policy' && !validPolicy(operation.draft)) || unchanged || (editingName && !name.trim())} onClick={()=>void submit()}>{actionLabel}</button></>}>
       <div className="http-folder-fields">
         {operation.kind==='move' && selection && <ul className="http-move-items">{operation.entries.map(entry=>
           <li key={entry.id}><strong>{entry.name}</strong><span>{paths.get(entry.folderId??'')??'根目录'}</span></li>)}</ul>}
@@ -416,14 +386,12 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
                 e.preventDefault();void submit();
               }
             }}/></label>}
-        {operation.kind==='baseUrl' && <BaseUrlField value={baseVariable} variables={baseVariables} change={setBaseVariable}
-          inherited={operation.folder?inheritedBaseUrl(operation.folder.parentId,index.byId,projectPolicy.baseUrlVariable).variable:'baseUrl'}/>}
-        {operation.kind==='auth' && <AuthFields auth={auth} change={setAuth} variables={variables} inherit={operation.folder?'继承上级':'未设置'} source={operation.folder?folderAuthSource(folderAuthChain(operation.folder.parentId,index.byId)[0],paths,projectPolicy.auth):undefined}/>}
-        {operation.kind==='query' && <InheritedQueryEditor defaults={operation.folder?inheritedQuery(projectQuery,operation.folder.parentId,index.byId):[]} paths={paths} rows={queryRows} update={setQueryRows}/>}
-        {operation.kind==='headers' && <>
-          <InheritedHeaders defaults={operation.folder?folderHeaders(operation.folder.parentId,index.byId,projectPolicy):[]} paths={paths} rows={headerRows} update={setHeaderRows} label="公共请求头"/>
-          {headers.some(([key])=>key) && !folderHeaderList.safeParse(headers).success && <p className="http-missing">请检查请求头名称、值及重复项。</p>}
-        </>}
+        {operation.kind==='policy' && <PolicyFields draft={operation.draft} change={draft=>setOperation({...operation,draft})}
+          variables={variables} baseVariables={baseVariables} paths={paths}
+          baseUrl={inheritedBaseUrl(operation.folder.parentId,index.byId,projectPolicy.baseUrlVariable).variable}
+          authSource={folderAuthSource(folderAuthChain(operation.folder.parentId,index.byId)[0],paths,projectPolicy.auth)}
+          query={inheritedQuery(projectQuery,operation.folder.parentId,index.byId)}
+          headers={folderHeaders(operation.folder.parentId,index.byId,projectPolicy)}/>}
         {(operation.kind==='create' || operation.kind==='move' || operation.kind==='moveFolder') && <FolderSelect paths={destinations} value={destination} onChange={setDestination} label={operation.kind==='create'?'上级文件夹':'目标文件夹'}/>}
       </div>{error && <Notice tone="error">{error}</Notice>}
     </Dialog>}

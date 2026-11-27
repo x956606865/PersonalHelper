@@ -1,5 +1,5 @@
 .ai-composer { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px 8px; }
-.ai-composer:focus-within { border-color: color-mix(in srgb, var(--primary) 60%, var(--border)); }
+.ai-composer:focus-within { border-color: var(--field-focus-border); }
 .ai-composer textarea { display: block; width: 100%; field-sizing: content; min-height: 38px; max-height: min(24vh, 180px); padding: 0; border: 0; resize: none; outline: none; background: transparent; color: inherit; font: inherit; line-height: 1.55; }
 .ai-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ai-composer-actions > span { font-size: 11px; color: var(--muted-foreground); }

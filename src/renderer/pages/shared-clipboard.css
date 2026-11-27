@@ -22,7 +22,7 @@
 .clip-types button[aria-pressed=true] {background:var(--card);color:var(--foreground);box-shadow:0 1px 3px #0002}
 .clip-search {border:1px solid var(--border);border-radius:8px;padding:6px 9px;color:var(--muted-foreground);max-width:100%}
 .clip-search input {min-width:0;width:175px;color:var(--foreground);background:transparent;border:0;font:inherit;font-size:13px}
-.clip-search:focus-within {outline:2px solid var(--ring)}
+.clip-search:focus-within {border-color:var(--field-focus-border)}
 .clip-search input:focus {outline:none}
 .clip-pager {justify-content:flex-end;margin-top:12px}
 .clip-copy {flex-shrink:0}

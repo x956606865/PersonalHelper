@@ -145,7 +145,7 @@ textarea.http-code {padding:10px 12px;min-height:114px;resize:vertical}
 .http-redirect-trace code {overflow-wrap:anywhere}
 
 .http-library-search {display:flex;align-items:center;gap:7px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;color:var(--muted-foreground);margin-bottom:8px}
-.http-library-search:focus-within {border-color:var(--primary)}
+.http-library-search:focus-within {border-color:var(--field-focus-border)}
 .http-library-search input {background:transparent;color:var(--foreground);border:0;outline:0;min-width:0;width:100%;font:inherit;font-size:13px}
 .http-library-list {list-style:none;margin:0;padding:0}
 .http-library-list .http-library-list:not(:empty) {margin-inline-start:5px;padding-inline-start:4px;border-inline-start:1px solid var(--border)}
@@ -400,6 +400,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-page-tools {display:flex;align-items:center;gap:8px}
 .http-page-tools {margin-inline-start:auto;flex-wrap:wrap;justify-content:flex-end}
 .http-environment-picker {display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:8px;background:var(--card);padding:2px 3px 2px 8px}
+.http-environment-picker:has(select:focus) {border-color:var(--field-focus-border)}
 .http-environment-picker label {min-width:0;display:flex;align-items:center}
 .http-page .http-environment-picker select.input {width:auto;max-width:clamp(108px,16vw,210px);min-width:78px;height:28px;padding-inline-start:6px;border:0;box-shadow:none;background-color:transparent}
 .http-environment-picker>button {height:26px;width:30px;position:relative;margin-left:4px}
@@ -465,11 +466,11 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-controls {margin-top:14px}
 .http-address,.http-ws-address {padding:4px;align-items:center;border:1px solid var(--input);border-radius:10px;background:var(--card)}
 .http-address {grid-template-columns:94px minmax(0,1fr) auto;gap:5px}
-.http-address:focus-within,.http-ws-address:focus-within {border-color:var(--ring)}
+.http-address:has(input:focus),.http-ws-address:has(input:focus) {border-color:var(--field-focus-border)}
 .http-address>select.input,.http-address .http-variable-field>.input,.http-ws-address .http-variable-field>.input {border:0;border-radius:6px;box-shadow:none}
 .http-address>select.input {font:600 12px var(--font-mono);background-color:var(--http-surface)}
 .http-address .http-variable-field>.input,.http-ws-address .http-variable-field>.input {font:13px var(--font-mono)}
-.http-address :is(input,select):focus-visible,.http-ws-address input:focus-visible {outline:2px solid var(--ring);outline-offset:-2px}
+.http-address>select.input:focus-visible {outline:1px solid var(--field-focus-border);outline-offset:-1px}
 .http-send-actions {gap:1px;border-radius:7px;overflow:hidden}
 .http-send-actions>.btn {border-radius:0}
 .http-send-actions>.btn:last-child {background:var(--accent);color:var(--accent-foreground);width:32px;padding-inline:0}
@@ -592,9 +593,6 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-history-empty {display:grid;justify-items:center;gap:8px;padding:24px 12px;color:var(--muted-foreground)}
 .http-history-empty p {margin:0}
 
-.http-project-config {display:flex;align-items:flex-end;gap:4px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border)}
-.http-project-config .http-project-picker {margin:0;padding:0;border:0;flex:1;min-width:0}
-.http-project-config>button {flex:none}
 
 .http-request-preview {display:grid;gap:18px;min-width:0;font-size:13px;user-select:text}
 .http-request-preview h3 {font-size:13px;font-weight:600;margin:0 0 7px}
@@ -649,6 +647,8 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-env-workspace aside header {justify-content:space-between;padding:0 6px 7px 9px;color:var(--muted-foreground)}
 .http-env-workspace h3 {font-size:13px;font-weight:600;margin:0}
 .http-env-list {overflow:auto;min-height:0;display:flex;flex-direction:column;gap:3px}
+.http-env-list.http-policy-nav {flex:none;margin-bottom:16px}
+.http-env-editor>header h2 {margin:0;font-size:16px;font-weight:600}
 .http-env-list button {display:flex;align-items:center;gap:9px;min-height:37px;padding:6px 9px;color:var(--foreground);background:none;border:0;border-radius:7px;text-align:left;font:inherit;cursor:pointer}
 .http-env-list button>span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .http-env-list button:hover {background:var(--secondary)}
@@ -660,7 +660,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-env-editor>header {margin-bottom:26px}
 .http-env-editor>header>.http-env-badge {width:30px;height:30px}
 .http-env-editor .input.http-env-name {flex:1;min-width:0;font-size:16px;font-weight:600;border-color:transparent;background:transparent}
-.http-env-editor .input.http-env-name:is(:hover,:focus-visible) {border-color:var(--border)}
+.http-env-editor .input.http-env-name:hover {border-color:var(--border)}
 .http-env-actions {gap:2px}
 .http-env-section {display:grid;gap:9px;margin:0 0 22px}
 .http-env-table {border:1px solid var(--border);border-radius:8px;overflow:hidden}
@@ -668,15 +668,17 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-env-row:last-child {border-bottom:0}
 .http-env-row input[type=checkbox] {justify-self:center;accent-color:var(--primary)}
 .http-env-row .input {height:30px;min-width:0;width:100%;background:transparent;border-color:transparent;box-shadow:none}
-.http-env-row .input:is(:hover,:focus-visible) {border-color:var(--border)}
-.http-env-row .input:focus-visible,.http-env-name:focus-visible {outline:2px solid var(--ring);outline-offset:-2px}
+.http-env-row .input:hover {border-color:var(--border)}
+.http-env-row .input:focus,.http-env-editor .input.http-env-name:focus {border-color:var(--field-focus-border)}
 .http-env-labels {background:var(--http-surface);padding-block:8px;color:var(--muted-foreground);font-size:12px}
 .http-env-labels>span {padding-left:9px}
 .http-env-labels>span:is(:first-child,:nth-child(4)) {text-align:center;padding:0}
 .http-env-table>button {margin:3px 8px}
-.http-env-proxy {display:flex;align-items:center;gap:12px;font-size:13px;margin-bottom:14px}
-.http-env-proxy .input {width:min(320px,70%);min-width:0}
-.http-env-detail footer {display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding:12px 24px}
+.http-env-proxy {display:grid;grid-template-columns:minmax(78px,112px) minmax(100px,250px) minmax(60px,96px);gap:12px}
+.http-env-proxy label {display:grid;min-width:0;gap:6px;color:var(--muted-foreground);font-size:12px}
+.http-env-proxy .input {min-width:0;width:100%;color:var(--foreground);font-size:13px}
+.http-env-proxy .input:disabled {color:var(--muted-foreground);background:var(--muted)}
+.http-env-detail>footer {display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding:12px 24px}
 .http-env-empty {display:grid;align-content:center;justify-items:center;gap:12px;color:var(--muted-foreground)}
 @media (max-width:780px){
   .http-env-workspace {grid-template-columns:134px minmax(0,1fr)}

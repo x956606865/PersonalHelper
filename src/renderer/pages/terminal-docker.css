@@ -10,7 +10,7 @@
 .docker-workspace nav button[aria-pressed=true] {color:var(--foreground);background:var(--muted);font-weight:600;}
 .docker-filter {background:var(--muted);border-radius:8px;padding:7px 10px;color:var(--muted-foreground);}
 .docker-filter input {background:none;border:0;color:var(--foreground);font:inherit;flex:1;outline:0;min-width:0;}
-.docker-filter:focus-within {outline:1px solid var(--primary);}
+.docker-filter:focus-within {outline:1px solid var(--field-focus-border);outline-offset:-1px;}
 .docker-content {overflow:auto;min-height:110px;scrollbar-gutter:stable;padding-right:8px;}
 .docker-row,.docker-line {padding:12px 0;border-bottom:1px solid var(--border);}
 .docker-row-title {flex-wrap:wrap;}

@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {httpProxyUrl} from '../../contracts/http-proxy';
 import {sensitiveKey,type HttpEnvironment} from '../../contracts/http-environment';
 import {Icon} from '../components/icon';
 
@@ -40,8 +41,41 @@ export function EnvironmentFields({env,change,credentialKeys}:{env:HttpEnvironme
       </div>
     </section>;
   }
-  return <>{table(true)}{table(false)}
-    <label className="http-env-proxy">HTTP 代理<input className="input" placeholder="直连" spellCheck={false}
-      value={env.proxyUrl??''} onChange={e=>change({...env,proxyUrl:e.target.value||undefined})}/></label>
-  </>;
+  return <>{table(true)}{table(false)}</>;
+}
+
+type ProxyProtocol='direct'|'http'|'https';
+type ProxyFields={protocol:ProxyProtocol;host:string;port:string};
+
+export function proxyFields(value?:string):ProxyFields {
+  if(!value)return {protocol:'direct',host:'127.0.0.1',port:''};
+  const url=new URL(value);
+  return {protocol:url.protocol==='https:'?'https':'http',host:url.hostname,port:url.port};
+}
+
+export function proxyAddress({protocol,host,port}:ProxyFields):{url?:string;error?:string} {
+  if(protocol==='direct')return {};
+  const address=host.trim();
+  if(!address || /[\s/?#@\\]/.test(address))return {error:'请填写代理 IP 或主机名。'};
+  if(port && (!/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535))return {error:'端口须为 1 到 65535 之间的整数。'};
+  const hostname=address.includes(':') && !address.startsWith('[')?'['+address+']':address;
+  if(hostname.startsWith('[') && !hostname.endsWith(']'))return {error:'请将代理 IP 和端口分开填写。'};
+  const parsed=httpProxyUrl.safeParse(protocol+'://'+hostname+(port?':'+port:''));
+  return parsed.success?{url:parsed.data}:{error:'请检查代理 IP 或主机名，并将端口单独填写。'};
+}
+
+export function EnvironmentProxy({value,change}:{value:ProxyFields;change:(fields:ProxyFields)=>void}){
+  const direct=value.protocol==='direct';
+  return <section className="http-env-section" aria-label="HTTP 代理">
+    <h3>HTTP 代理</h3>
+    <div className="http-env-proxy">
+      <label>协议<select className="input" aria-label="代理协议" value={value.protocol} onChange={e=>change({...value,protocol:e.target.value as ProxyProtocol})}>
+        <option value="direct">直连</option><option value="http">HTTP</option><option value="https">HTTPS</option>
+      </select></label>
+      <label>IP / 主机名<input className="input" value={value.host} disabled={direct} spellCheck={false} autoComplete="off"
+        onChange={e=>change({...value,host:e.target.value})}/></label>
+      <label>端口<input className="input" value={value.port} disabled={direct} inputMode="numeric" placeholder={direct?'':value.protocol==='https'?'443':'80'}
+        onChange={e=>change({...value,port:e.target.value})}/></label>
+    </div>
+  </section>;
 }

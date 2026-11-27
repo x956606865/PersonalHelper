@@ -1,3 +1,4 @@
+import {openProjectDefaults,saveSettingsAndClose} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -27,13 +28,12 @@ async function launch(){
   await page.emulateMedia({reducedMotion:'reduce'});
 }
 async function settings(name,folder){
-  await button(folder?'管理文件夹 '+folder:'项目请求设置').click();
-  await page.getByRole('menuitem',{name,exact:true}).click();
+  if(folder){await button('管理文件夹 '+folder).click();await page.getByRole('menuitem',{name,exact:true}).click();}
+  else await openProjectDefaults(page,name);
   await dialog().waitFor();
 }
 async function save(){
-  await dialog().getByRole('button',{name:'保存',exact:true}).click();
-  await dialog().waitFor({state:'hidden'});
+  await saveSettingsAndClose(page);
 }
 async function screenshot(area,name){
   await page.mouse.move(1,1);

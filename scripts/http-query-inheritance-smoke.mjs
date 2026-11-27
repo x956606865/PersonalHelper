@@ -1,3 +1,4 @@
+import {openProjectDefaults,saveSettingsAndClose} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -36,10 +37,10 @@ async function add(scope,i,key,value){
 }
 async function settings(folder){
   if(folder){await button('管理文件夹 '+folder).click();await option('公共查询参数').click();}
-  else {await button('项目请求设置').click();await option('公共查询参数').click();}
+  else await openProjectDefaults(page,'公共查询参数');
   await dlg().waitFor();
 }
-async function save(){await dlg().getByRole('button',{name:'保存',exact:true}).click();await dlg().waitFor({state:'hidden'});}
+async function save(){await saveSettingsAndClose(page);}
 async function override(scope,key,value){
   await scope.getByRole('button',{name:'覆盖 '+key,exact:true}).click();
   const row=scope.locator('.http-pairs > div').filter({has:page.getByRole('button',{name:'恢复继承 '+key,exact:true})});

@@ -1,3 +1,4 @@
+import {openProjectDefaults,saveSettingsAndClose} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -25,10 +26,11 @@ const dialog=()=>page.getByRole('dialog');
 const selectEnv=name=>page.getByLabel('当前环境',{exact:true}).selectOption({label:name});
 async function shot(name,area){await page.mouse.move(5,5);await area.screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});}
 async function configure(folder,key){
-  await button(folder?'管理文件夹 '+folder:'项目请求设置').click();
-  await page.getByRole('menuitem',{name:'服务基址',exact:true}).click();await dialog().getByLabel('服务基址变量').fill(key);
+  if(folder){await button('管理文件夹 '+folder).click();await page.getByRole('menuitem',{name:'服务基址',exact:true}).click();}
+  else await openProjectDefaults(page,'服务基址');
+  await dialog().getByLabel('服务基址变量').fill(key);
   if(folder==='订单')await shot('settings',dialog());
-  await dialog().getByRole('button',{name:'保存',exact:true}).click();await dialog().waitFor({state:'hidden'});
+  await saveSettingsAndClose(page);
 }
 async function preview(url,source,shotName){
   assert.equal(await page.getByLabel('请求 URL',{exact:true}).inputValue(),'/health');

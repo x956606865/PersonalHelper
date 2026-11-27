@@ -85,7 +85,7 @@
 .terminal-new-tab { display: flex; flex: none; align-items: center; }
 .terminal-location { position: relative; width: 20px; height: 30px; }
 .terminal-location select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.terminal-location:focus-within { outline: 2px solid var(--ring); }
+.terminal-location:focus-within { outline: 1px solid var(--field-focus-border); outline-offset: -1px; }
 .terminal-pane {
   flex: 1;
   min-height: 0;
@@ -146,7 +146,7 @@
 .terminal-search > svg { flex: none; color: var(--muted-foreground); }
 .terminal-search input { flex: 1; min-width: 0; background: transparent; padding: 2px 3px; border: 0; }
 .terminal-search input:focus { outline: 0; }
-.terminal-search:focus-within { border-color: var(--ring); }
+.terminal-search:focus-within { border-color: var(--field-focus-border); }
 .terminal-search output { color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
 .terminal-search button { width: 24px; height: 24px; }
 
@@ -203,7 +203,7 @@
   border: 1px solid var(--border); border-radius: 9px; background: var(--card);
   min-height: 0; overflow: auto; padding: 9px 12px; box-shadow: 0 1px 3px #0001; cursor: text;
 }
-.terminal-command-editor:focus-within { border-color: color-mix(in srgb, var(--primary) 48%, var(--border)); }
+.terminal-command-editor:focus-within { border-color: var(--field-focus-border); }
 .entry-directory, .entry-line, .entry-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .entry-directory { color: var(--muted-foreground); font: 11px/16px Menlo, monospace; margin-bottom: 5px; }
 .entry-directory span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; unicode-bidi: plaintext; }
@@ -291,7 +291,7 @@
   display: flex; align-items: center; gap: 8px; flex: none; margin: 0 12px 6px 0; padding: 4px 8px;
   border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground);
 }
-.block-filter-bar:focus-within { border-color: var(--ring); }
+.block-filter-bar:focus-within { border-color: var(--field-focus-border); }
 .block-filter-bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--foreground); }
 .block-filter-bar button { width: 24px; height: 24px; }
 .block-filter-output {
@@ -397,7 +397,7 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
 .ssh-advanced summary { cursor:pointer; }
 .ssh-advanced[open] summary { margin-bottom:8px; }
 .ssh-search { flex:1; border:1px solid var(--border); border-radius:9px; padding:0 9px; height:34px; min-width:0; color:var(--muted-foreground); }
-.ssh-search:focus-within { border-color:var(--ring); }
+.ssh-search:focus-within { border-color:var(--field-focus-border); }
 .ssh-search input { border:0; outline:none; background:transparent; color:var(--foreground); width:100%; min-width:0; }
 .ssh-host-list { list-style:none; padding:0; margin:0; overflow-y:auto; max-height:48vh; }
 .ssh-host-list li { display:flex; align-items:center; gap:4px; border-bottom:1px solid var(--border); padding:5px 0; }
@@ -477,7 +477,7 @@ textarea.saved-command-preview { width: 100%; field-sizing: content; resize: non
   flex:1; min-width:0; height:32px; padding:0 8px; border-radius:5px;
   border:1px solid var(--border); background:var(--background); color:var(--foreground); font:inherit;
 }
-.terminal-program-input input:focus { outline:none; border-color:var(--muted-foreground); }
+.terminal-program-input input:focus { outline:none; border-color:var(--field-focus-border); }
 .program-options { min-height:32px; overflow:auto; }
 .program-options:focus { outline:none; }
 .program-options [role=option] {

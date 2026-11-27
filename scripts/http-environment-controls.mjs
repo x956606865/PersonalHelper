@@ -28,3 +28,15 @@ export async function openCookies(page){
   await button(page,'请求设置').click();
   await button(page,'管理 Cookie').click();
 }
+
+export async function openProjectDefaults(page,name){
+  await editCurrentEnvironment(page);
+  await page.getByRole('dialog').getByRole('button',{name,exact:true}).click();
+}
+
+export async function saveSettingsAndClose(page){
+  const dialog=page.getByRole('dialog');
+  const save=dialog.getByRole('button',{name:'保存并关闭',exact:true});
+  await (await save.count()?save:dialog.getByRole('button',{name:'保存',exact:true})).click();
+  await dialog.waitFor({state:'hidden'});
+}
