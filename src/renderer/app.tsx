@@ -18,6 +18,7 @@ import { ProjectsPage } from './pages/projects';
 import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
+import {RssPage} from './pages/rss';
 import {HttpPage} from './pages/http-projects';
 import {DatabaseAccessDialog} from './pages/database-access';
 import {DatabasePage} from './pages/database';
@@ -33,6 +34,7 @@ export type Route =
   | { page: 'pinboard' }
   | { page: 'settings'; section?:'ai' }
   | { page: 'tools' }
+  | { page: 'rss' }
   | { page: 'http'; projectId?:string }
   | { page: 'database' }
   | { page: 'terminal' };
@@ -47,6 +49,7 @@ const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key?: st
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
+  ...(api.rss ? [{page:'rss',label:'RSS',icon:'rss'}] as const : []),
   ...(api.http ? [{page:'http',label:'接口',icon:'link'}] as const : []),
   ...(api.database ? [{ page:'database',label:'数据库',icon:'database',key:'9' }] as const : []),
   ...(api.terminal ? [{ page: 'terminal', label: '终端', icon: 'terminal', key: '8' }] as const : []),
@@ -122,6 +125,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible} requestedId={route.page==='http'?route.projectId:undefined} navigate={navigate}/>}
+      {route.page === 'rss' && <RssPage/>}
       {route.page === 'database' && <DatabasePage openAccess={setAccessProfile}/>}
       {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
       {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}

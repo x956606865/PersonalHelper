@@ -1,3 +1,4 @@
+import {registerRss} from './rss';
 import {registerHttpIpc} from './http-ipc';
 import {defaultHttpProjectId} from '../contracts/http-project';
 import {DatabaseHost} from './database';
@@ -640,6 +641,9 @@ if (!app.requestSingleInstanceLock()) {
     }
     await mkdir(userData, { recursive: true });
     const navigation = await openNavigationSettings(userData);
+    registerRss(userData,(event,args,count)=>{
+      if(!mainWindows().includes(verifySender(event,args,count)))throw new Error('RSS 仅可在主窗口使用。');
+    },()=>{for(const window of mainWindows())if(trusted(window))window.webContents.send('rss:changed');});
     registerHttpIpc(userData,(event,args,count)=>{
       const window=verifySender(event,args,count);
       if(!mainWindows().includes(window))throw new Error('接口请求仅可在主窗口使用。');

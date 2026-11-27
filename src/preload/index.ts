@@ -237,6 +237,13 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
       return () => ipcRenderer.removeListener('ai:sample-text', handler);
     },
   }, ...(terminal && { terminal, database:{onAccessChanged:handler=>onChanged('database:access-changed',id=>handler(typeof id==='string'?id:undefined)),request:request=>ipcRenderer.invoke('database:request',request),onDisconnect:handler=>onChanged('database:disconnect',session=>handler(session as string))} }),
+  rss:{
+    list:(id,unread,limit)=>ipcRenderer.invoke('rss:list',id,unread,limit),
+    add:url=>ipcRenderer.invoke('rss:add',url),refresh:id=>ipcRenderer.invoke('rss:refresh',id),
+    remove:id=>ipcRenderer.invoke('rss:remove',id),article:id=>ipcRenderer.invoke('rss:article',id),
+    markRead:(id,read)=>ipcRenderer.invoke('rss:read',id,read),openOriginal:id=>ipcRenderer.invoke('rss:open',id),
+    subscribe:listener=>onChanged('rss:changed',listener)
+  },
   http:createHttpClient(defaultHttpProjectId),httpForProject:createHttpClient,
   shelf: {
     getEnabled: () => ipcRenderer.invoke('shelf:get-enabled'),
