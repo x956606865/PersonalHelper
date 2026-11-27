@@ -1,4 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
+import {canKeepBoth,type TransferSelection} from '../../contracts/terminal';
+import {TransferCopyName} from './terminal-transfer-copy-name';
 import {TransferProgress} from './terminal-transfer-progress';
 import {Dialog} from '../components/ui';
 import {Icon} from '../components/icon';
@@ -11,6 +13,7 @@ export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,clos
   const client=api.terminal!;
   const [cwd,setCwd]=useState<string>();
   const [command,setCommand]=useState('');
+  const [copyFile,setCopyFile]=useState<TransferSelection>();
   const [selected,setSelected]=useState<string|undefined>(initialTaskId);
   const [data,setData]=useState<BackgroundSnapshot>({tasks:[]});
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
@@ -65,6 +68,9 @@ export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,clos
     catch(e) {setError(failure(e));}
     finally {setBusy(false);}
   }
+  if(copyFile && task?.transfer)return <TransferCopyName file={copyFile} scope={{job:task.id}}
+    destination={task.transfer.destination?'本机 · '+task.transfer.destination:task.host+' · '+task.cwd}
+    close={()=>setCopyFile(undefined)} onSave={()=>{setCopyFile(undefined);setRevision(n=>n+1);}}/>;
   return <Dialog wide title={group?.name ?? '后台任务中心'} closeLabel="关闭" onClose={close}>
     <div className="terminal-background">
       {pane && !group && <form onSubmit={e=>{e.preventDefault();void start();}}>
@@ -87,7 +93,8 @@ export function TerminalBackground({pane,host,remoteDirectory,initialTaskId,clos
         {task.transfer.destination && <small>本机 · {task.transfer.destination}</small>}
         <TransferProgress task={task}/>
         {(task.status==='failed'||task.status==='stopped') && <div className="ssh-upload-files">{data.pending?.map(item=><div key={item.id}>
-          <span>{item.name}</span>{item.conflict && <small>{item.conflict}</small>}<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id,item.id)}>重试</button></div>)}</div>}
+          <span>{item.name}{item.targetName && <em>另存为 {item.targetName.split('/').at(-1)}</em>}</span>{item.conflict && <small>{item.conflict}</small>}
+          {canKeepBoth(item) && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setCopyFile(item)}>{item.targetName?'改名':'保留两份'}</button>}<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void retry(task.id,item.id)}>重试</button></div>)}</div>}
       </section>}
       {task && !task.transfer && <section className="background-detail">
         <header><strong>任务输出</strong>{task.code!==undefined && <span>退出码 {task.code}</span>}

@@ -30,7 +30,13 @@ export interface AgentToolStatus { id:AgentToolId; release?:string; recommended?
 export const remoteLogLimit=256 * 1024;
 export interface RemoteLogChunk {token:string;text:string;truncated:boolean}
 export interface RemoteFileEntry {name:string;kind:'directory'|'file'}
-export interface TransferSelection {id:string;name:string;kind:'file'|'directory';conflict?:string}
+export interface TransferSelection {id:string;name:string;kind:'file'|'directory';conflict?:string;targetName?:string}
+
+export type TransferScope={job:string}|{pane:string;cwd:string;direction:'upload'|'download'};
+export const localNameConflict='本机已有同名项',remoteNameConflict='远端已有同名项';
+export function canKeepBoth(item:Omit<TransferSelection,'id'>){
+  return item.kind==='file' && Boolean(item.targetName || item.conflict===localNameConflict || item.conflict===remoteNameConflict);
+}
 
 export interface TerminalClient {
   onReadHistory(pane:string,read:(cwd:string,q:import('./runtime-history').HistoryQuery)=>import('./runtime-history').HistoryRow[]):()=>void;
@@ -51,6 +57,7 @@ export interface TerminalClient {
   chooseUploadFiles(pane:string,cwd:string):Promise<TransferSelection[]>;
   selectDroppedUploads(pane:string,cwd:string,files:File[]):Promise<TransferSelection[]>;
   startFileTransfer(pane:string,cwd:string,direction:'upload'|'download',selections:string[]):Promise<string>;
+  setTransferCopyName(scope:TransferScope,item:string,leaf:string|null):Promise<TransferSelection>;
   retryFileTransfer(id:string,selection?:string):Promise<void>;
   chooseDownloadDirectory(pane:string,cwd:string,name:string):Promise<{destination:string;paths:TransferSelection[]}|null>;
   downloadFile(pane:string,cwd:string,name:string):Promise<string|null>;

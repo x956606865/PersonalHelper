@@ -283,11 +283,17 @@ function registerTerminalIpc(host: TerminalHost, workspace: Awaited<ReturnType<t
     const id=owner(event,args,4),[pane,cwd,direction,ids]=args,remote=host.remote(id,pane);
     if(direction==='upload'){
       const items=uploadSelections.take(id,pane,cwd,ids);
-      return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:ctl=>uploadRemote(remote,cwd,entry,ctl)})));
+      return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:(ctl,targetName)=>uploadRemote(remote,cwd,{...entry,targetName},ctl)})));
     }
     if(direction!=='download')throw new Error('无效的传输方向。');
     const items=downloadSelections.take(id,pane,cwd,ids);
-    return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:ctl=>downloadFolderItem(remote,cwd,entry,ctl)})),items[0]!.destination);
+    return transferJobs.start(id,remote,cwd,direction,items.map(entry=>({...entry,send:(ctl,targetName)=>downloadFolderItem(remote,cwd,{...entry,targetName},ctl)})),items[0]!.destination);
+  });
+  ipcMain.handle('terminal:transfer-copy-name',(event,...args:Parameters<TerminalClient['setTransferCopyName']>)=>{
+    const id=owner(event,args,3),[scope,item,leaf]=args;
+    if('job' in scope)return transferJobs.setCopyName(id,scope.job,item,leaf);
+    const selections=scope.direction==='upload'?uploadSelections:downloadSelections;
+    return selections.setCopyName(id,scope.pane,scope.cwd,item,leaf,host.remote(id,scope.pane));
   });
   ipcMain.handle('terminal:transfer-retry',(event,...args:[string,string|undefined])=>transferJobs.retry(owner(event,args,2),...args));
   ipcMain.handle('terminal:download-folder-choose',async(event,...args:[string,string,string])=>{

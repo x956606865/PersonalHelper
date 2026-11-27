@@ -1,0 +1,15 @@
+{
+  "download": {
+    "sourceA": "82670e35eea868165026d8b863dd4749a4ed8de0662a0ef5aefbf53e1267dbb5",
+    "sourceB": "3c71a2aad27327087c797796bae4c75bfea1f2278d6b7034eaefa631e2d1e996",
+    "original": "82670e35eea868165026d8b863dd4749a4ed8de0662a0ef5aefbf53e1267dbb5",
+    "copy": "3c71a2aad27327087c797796bae4c75bfea1f2278d6b7034eaefa631e2d1e996",
+    "originalUnchanged": true
+  },
+  "upload": {
+    "original": "3c71a2aad27327087c797796bae4c75bfea1f2278d6b7034eaefa631e2d1e996",
+    "copy": "927087ed7d2f6a0702e12f71be57bf6d60bde59de0e8fe030007cb5aa1d557bb",
+    "source": "927087ed7d2f6a0702e12f71be57bf6d60bde59de0e8fe030007cb5aa1d557bb",
+    "completedSiblingUnchanged": true
+  }
+}

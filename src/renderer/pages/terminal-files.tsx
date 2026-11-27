@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {TransferCopyName} from './terminal-transfer-copy-name';
 import {TransferProgress} from './terminal-transfer-progress';
 import type {BackgroundTask} from '../../contracts/terminal-background';
 import {TerminalFileEditor} from './terminal-file-editor';
@@ -6,7 +7,7 @@ import {TerminalFileLog} from './terminal-file-log';
 import {Dialog,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
-import type {RemoteFileEntry,TransferSelection} from '../../contracts/terminal';
+import {canKeepBoth,type RemoteFileEntry,type TransferSelection} from '../../contracts/terminal';
 
 export interface TransferTarget {pane:string; host:string; cwd:string; paths:TransferSelection[]}
 const message=(error:unknown)=>String(error instanceof Error?error.message:error).replace(/^Error invoking remote method .*?: Error: /,'');
@@ -29,6 +30,7 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   const {pane,host}=target,client=api.terminal!;
   const toast=useToast();
   const [cwd,setCwd]=useState(target.cwd);
+  const [copyFile,setCopyFile]=useState<TransferSelection>();
   const [paths,setPaths]=useState(target.paths);
   const [download,setDownload]=useState<{folder:string;destination:string}>();
   const verb=download?'下载':'上传';
@@ -127,6 +129,9 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
   }
 
   function focusSelected(){requestAnimationFrame(()=>list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus());}
+  if(copyFile)return <TransferCopyName file={copyFile} scope={job?{job}:{pane,cwd,direction:download?'download':'upload'}}
+    destination={download?'本机 · '+download.destination:host+' · '+cwd} close={()=>setCopyFile(undefined)}
+    onSave={updated=>{setPaths(rest=>rest.map(item=>item.id===updated.id?updated:item));setCopyFile(undefined);}}/>;
   if(editing)return <TerminalFileEditor pane={pane} cwd={cwd} name={editing} host={host} back={()=>{setEditing(undefined);focusSelected();}}/>;
   if(log)return <TerminalFileLog pane={pane} cwd={cwd} name={log} host={host} close={close}
     back={()=>{setLog(undefined);focusSelected();}}/>;
@@ -161,9 +166,10 @@ export function TerminalFiles({target,close}:{target:TransferTarget;close:()=>vo
         </div>
         <div className="ssh-upload-files" aria-label={verb+'清单'}>{paths.map(file=><div key={file.id}>
           <Icon name={file.kind==='directory'?'folder':'file'} size={16}/>
-          <span>{file.name}{file.kind==='directory' && '/'}</span>
+          <span>{file.name}{file.kind==='directory' && '/'}{file.targetName && <em>另存为 {file.targetName.split('/').at(-1)}</em>}</span>
           {file.conflict && <small>{file.conflict}</small>}
-          {download && retry && paths.length>1 && <button className="btn btn-secondary btn-sm" disabled={busy}
+          {canKeepBoth(file) && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setCopyFile(file)}>{file.targetName?'改名':'保留两份'}</button>}
+          {retry && paths.length>1 && <button className="btn btn-secondary btn-sm" disabled={busy}
             aria-label={'重试 '+file.name} onClick={()=>void transfer(file.id)}>重试</button>}
         </div>)}</div></>:<>
         <DirectoryPath cwd={cwd} open={browse} disabled={busy}/>

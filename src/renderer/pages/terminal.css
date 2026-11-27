@@ -550,6 +550,11 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .ssh-upload-summary {display:flex;align-items:center;justify-content:space-between}
 .ssh-upload-files {max-height:42vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:4px 8px}
 .ssh-upload-files>div {padding:7px 4px;align-items:baseline}
+.ssh-copy-name,.ssh-copy-name label {display:grid;gap:8px;min-width:0}
+.ssh-copy-name {gap:14px;font-size:13px;overflow-wrap:anywhere}
+.ssh-copy-name small,.ssh-upload-files em {color:var(--muted-foreground)}
+.ssh-copy-name code {margin-inline-start:6px}
+.ssh-upload-files em {display:block;font-style:normal}
 .ssh-upload-files svg {align-self:center;color:var(--muted-foreground)}
 .ssh-upload-files span {min-width:0;flex:1;font:12px/1.6 var(--font-mono);white-space:pre-wrap}
 .ssh-upload-files small {color:var(--destructive);text-align:right;max-width:46%}

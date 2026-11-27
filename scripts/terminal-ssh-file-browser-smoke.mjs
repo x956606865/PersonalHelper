@@ -8,13 +8,14 @@ import {openTerminalTool} from './terminal-tool-picker.mjs';
 import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-file-browser-');
+const keepBoth=process.argv.includes('--keep-both');
 const backgroundTransfer=process.argv.includes('--background-transfer');
 const folderDownload=process.argv.includes('--folder-download');
 const folderTest=process.argv.includes('--folder-upload');
 const editTest=process.argv.includes('--edit-text');
 const rotationTest=process.argv.includes('--log-rotation');
 const logTest=rotationTest || process.argv.includes('--logs');
-const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',backgroundTransfer?'ssh-background-transfer':folderDownload?'ssh-folder-download':folderTest?'ssh-folder-upload':editTest?'ssh-text-editor':rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser'));
+const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/screenshots':path.resolve('docs/plans/assets/macos-terminal',keepBoth?'ssh-keep-both':backgroundTransfer?'ssh-background-transfer':folderDownload?'ssh-folder-download':folderTest?'ssh-folder-upload':editTest?'ssh-text-editor':rotationTest?'ssh-log-rotation':logTest?'ssh-file-log':'ssh-file-browser'));
 const config=root+'/ssh_config',cwd='/srv/checkout',log=logTest?'app.log':"订单 John's.log",upload='巡检 记录.bin',archive="归档 John's";
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[],payload=randomBytes(65536);
@@ -124,7 +125,10 @@ try{
     await run('echo $$ > /tmp/final.pid');assert.equal(qa.run('cat','/tmp/final.pid'),qa.run('cat','/tmp/start.pid'));
     console.log(JSON.stringify({preview:200,first:'qa 041',last:'qa 240',tailPid:pid,tailExited:true,copy:marker,sshPid:qa.run('cat','/tmp/final.pid')}));
   }
-  if(backgroundTransfer){
+  if(keepBoth){
+    const {verifyKeepBoth}=await import('./terminal-ssh-keep-both-scenario.mjs');
+    await verifyKeepBoth({app,page,panel,root,shots,cwd,connect,openFiles,qa,prod});
+  }else if(backgroundTransfer){
     const {verifyBackgroundTransfer}=await import('./terminal-ssh-background-transfer-scenario.mjs');
     await verifyBackgroundTransfer({app,page,panel,editor,root,shots,cwd,connect,openFiles,run,qa,prod});
   }else if(folderDownload){

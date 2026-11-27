@@ -5,7 +5,7 @@ import {createWriteStream} from 'node:fs';
 import {link,lstat,mkdir,mkdtemp,open,readdir,rename,rm} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
-import {remoteLogLimit,type RemoteLogChunk} from '../contracts/terminal';
+import {canKeepBoth,localNameConflict,remoteNameConflict,remoteLogLimit,type RemoteLogChunk} from '../contracts/terminal';
 import type {RemoteFileEntry,TransferSelection} from '../contracts/terminal';
 import type {SshConnection} from './terminal-ssh';
 
@@ -14,7 +14,7 @@ function directory(cwd:string) {
   return cwd;
 }
 function filename(name:string) {
-  if (!name || name==='.' || name==='..' || name!==basename(name) || name.includes('\0')) throw new Error('无效的文件名。');
+  if (typeof name!=='string' || !name || name==='.' || name==='..' || name!==basename(name) || name.includes('\0')) throw new Error('无效的文件名。');
   return name;
 }
 type TransferEntry=Omit<TransferSelection,'id'>;
@@ -69,13 +69,34 @@ export async function prepareUploads(remote:SshConnection,cwd:string,paths:strin
     batch.forEach((item,index)=>{
       switch(statuses[index]){
         case 'ready':break;
-        case 'exists':item.conflict='远端已有同名项';break;
+        case 'exists':item.conflict=remoteNameConflict;break;
         case 'parent':item.conflict='远端上级路径不是普通目录';break;
         default:throw new Error('未能核对远端文件，请重新选择。');
       }
     });
   }
   return entries;
+}
+
+export async function setCopyName(entries:Map<string,TransferEntry>,id:string,leaf:string|null,remote:SshConnection,cwd:string,destination?:string):Promise<TransferSelection>{
+  const entry=entries.get(id);
+  if(!entry || !canKeepBoth(entry))throw new Error('请选择存在同名冲突的普通文件。');
+  let targetName:string|undefined;
+  if(leaf!==null){
+    if(!filename(leaf).trim() || leaf===basename(entry.name))throw new Error('请输入其他文件名。');
+    targetName=join(dirname(entry.name),leaf);
+    for(const [otherId,other] of entries){
+      const otherPath=other.targetName ?? other.name;
+      if(otherId!==id && (otherPath===targetName || otherPath.startsWith(targetName+'/')))throw new Error('清单中已有这个目标名称。');
+    }
+    const conflict=destination===undefined
+      ? (await uploadMetadata(remote,inspectUploads,[cwd,targetName,'file'])).trim()!=='ready'
+      : await localTarget({destination,name:targetName,kind:'file'},false);
+    if(conflict)throw new Error('这个目标名称不可用，请换一个文件名。');
+  }
+  entry.targetName=targetName;
+  entry.conflict=targetName?undefined:destination===undefined?remoteNameConflict:localNameConflict;
+  return {id,name:entry.name,kind:entry.kind,targetName,conflict:entry.conflict};
 }
 
 // The native picker and the preload's File bridge are the only issuers. Each window
@@ -86,6 +107,13 @@ export class TransferSelections<T extends TransferEntry> {
     const files=new Map<string,T>(entries.map(entry=>[randomUUID(),entry]));
     this.batches.set(owner,{pane,cwd,files});
     return [...files].map(([id,{name,kind,conflict}])=>({id,name,kind,conflict}));
+  }
+  setCopyName(owner:number,pane:string,cwd:string,id:string,leaf:string|null,remote:SshConnection){
+    const batch=this.batches.get(owner);
+    if(!batch || batch.pane!==pane || batch.cwd!==cwd)throw new Error('请重新选择此窗格要传输的文件。');
+    const entry=batch.files.get(id);
+    const destination=entry && 'destination' in entry && typeof entry.destination==='string'?entry.destination:undefined;
+    return setCopyName(batch.files,id,leaf,remote,cwd,destination);
   }
   take(owner:number,pane:string,cwd:string,ids:string[]) {
     const batch=this.batches.get(owner);
@@ -180,7 +208,7 @@ cat > "$tmp"
 [ "$(wc -c < "$tmp" | tr -d ' ')" = "$4" ] || { echo '文件长度不符' >&2; exit 1; }
 ln "$tmp" "$dest"`;
 export interface TransferControl {signal:AbortSignal;progress:(bytes:number)=>void}
-export async function uploadRemote(remote:SshConnection,cwd:string,{source,name,kind}:UploadEntry,control:TransferControl) {
+export async function uploadRemote(remote:SshConnection,cwd:string,{source,name,kind,targetName}:UploadEntry,control:TransferControl) {
   directory(cwd);
   if (!isAbsolute(source)) throw new Error('请选择本机文件。');
   if(kind==='directory'){await uploadMetadata(remote,uploadScript,[cwd,name,kind]);return;}
@@ -188,7 +216,7 @@ export async function uploadRemote(remote:SshConnection,cwd:string,{source,name,
   try {
     const stat=await file.stat();
     if (!stat.isFile()) throw new Error('请选择普通文件。');
-    const {child,closed}=channel(remote,uploadScript,[cwd,name,kind,String(stat.size)],control.signal);
+    const {child,closed}=channel(remote,uploadScript,[cwd,targetName ?? name,kind,String(stat.size)],control.signal);
     child.stdout.resume();
     const input=file.createReadStream();
     input.on('data',chunk=>control.progress(chunk.length));
@@ -213,7 +241,10 @@ async function receiveFile(remote:SshConnection,script:string,args:string[],dest
     await Promise.all([closed,written]).catch(async error=>{child.kill();await Promise.allSettled([closed,written]);throw error;});
     control.signal.throwIfAborted();
     if(replace)await rename(staged,destination);
-    else await link(staged,destination);
+    else await link(staged,destination).catch((reason:NodeJS.ErrnoException)=>{
+      if(reason.code==='EEXIST')throw new Error(localNameConflict);
+      throw reason;
+    });
   } finally {await rm(tmp,{recursive:true,force:true});}
 }
 
@@ -239,7 +270,7 @@ async function localTarget({destination,name,kind}:DownloadEntry,create:boolean)
       return undefined;
     });
     if(info && (!directoryNeeded || !info.isDirectory())){
-      return i<parts.length-1?'本机上级路径不是普通目录':'本机已有同名项';
+      return i<parts.length-1?'本机上级路径不是普通目录':localNameConflict;
     }
     if(!info && directoryNeeded && create)await mkdir(target);
   }
@@ -280,10 +311,11 @@ export async function downloadFolderItem(remote:SshConnection,cwd:string,entry:D
     catch(reason){throw new Error((reason as {stderr?:string}).stderr?.trim() || '读取远端目录失败。');}
   }
   control.signal.throwIfAborted();
-  const conflict=await localTarget(entry,true);
+  const name=entry.targetName ?? entry.name;
+  const conflict=await localTarget({...entry,name},true);
   if(conflict)throw new Error(conflict);
   if(entry.kind==='file'){
-    await receiveFile(remote,readFolderItem,args,join(entry.destination,entry.name),false,control);
+    await receiveFile(remote,readFolderItem,args,join(entry.destination,name),false,control);
   }
 }
 

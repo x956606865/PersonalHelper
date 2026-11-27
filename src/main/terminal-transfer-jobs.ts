@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import type {TransferSelection} from '../contracts/terminal';
 import type {BackgroundSnapshot,BackgroundTask} from '../contracts/terminal-background';
 import type {SshConnection} from './terminal-ssh';
-import type {TransferControl} from './terminal-file-transfer';
+import {setCopyName,type TransferControl} from './terminal-file-transfer';
 
-export type TransferItem=TransferSelection & {send:(control:TransferControl)=>Promise<void>};
+export type TransferItem=TransferSelection & {send:(control:TransferControl,targetName?:string)=>Promise<void>};
 interface Job {
   owner:number;task:BackgroundTask;pending:Map<string,TransferItem>;remote:SshConnection;
   controller?:AbortController;finished?:Promise<void>;
@@ -34,7 +34,7 @@ export class TransferJobs {
           if(controller.signal.aborted)break;
           progress.file=item.name;progress.bytes=0;
           try{
-            await item.send({signal:controller.signal,progress:bytes=>{progress.bytes+=bytes;}});
+            await item.send({signal:controller.signal,progress:bytes=>{progress.bytes+=bytes;}},item.targetName);
             job.pending.delete(item.id);progress.done++;
           }catch(error){
             if(controller.signal.aborted)break;
@@ -48,6 +48,11 @@ export class TransferJobs {
     })();
   }
   owns(owner:number,id:string){return this.jobs.get(id)?.owner===owner;}
+  setCopyName(owner:number,id:string,item:string,leaf:string|null){
+    const job=this.jobs.get(id);
+    if(!job || job.owner!==owner || job.controller)throw new Error('请选择已暂停或待重试的传输。');
+    return setCopyName(job.pending,item,leaf,job.remote,job.task.cwd,job.task.transfer?.destination);
+  }
   retry(owner:number,id:string,item?:string){
     const job=this.jobs.get(id);
     if(!job || job.owner!==owner || job.controller || !job.pending.size)throw new Error('此任务当前无法重试。');
@@ -65,7 +70,7 @@ export class TransferJobs {
   snapshot(owner:number,id?:string):BackgroundSnapshot {
     const jobs=[...this.jobs.values()].filter(job=>job.owner===owner);
     const selected=jobs.find(job=>job.task.id===id);
-    return {tasks:jobs.map(job=>job.task),pending:selected && !selected.controller ? [...selected.pending.values()].map(({id,name,kind,conflict})=>({id,name,kind,conflict})):undefined};
+    return {tasks:jobs.map(job=>job.task),pending:selected && !selected.controller ? [...selected.pending.values()].map(({id,name,kind,conflict,targetName})=>({id,name,kind,conflict,targetName})):undefined};
   }
   summary(){return [...this.jobs.values()].filter(job=>job.controller).map(({task})=>({projectName:task.host,name:task.command,orphan:false}));}
   async clear(owner?:number){
