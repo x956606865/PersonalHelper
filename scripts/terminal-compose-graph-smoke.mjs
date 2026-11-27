@@ -6,9 +6,10 @@ import path from 'node:path';
 import {_electron} from 'playwright-core';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
+const health=process.argv.includes('--health') ? await import('./terminal-compose-health-scenario.mjs') : undefined;
 const root=await mkdtemp('/private/tmp/rei-compose-graph-'),cwd=path.join(root,'orders');
 const project='rei-graph-'+randomUUID().slice(0,8),file=path.join(cwd,'compose.yaml');
-const shots=path.resolve('docs/plans/assets/macos-terminal/compose-graph');
+const shots=process.argv.includes('--check-only') ? path.join(root,'screenshots') : path.resolve('docs/plans/assets/macos-terminal',health?'compose-health':'compose-graph');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const compose=(...args)=>docker('compose','--project-directory',cwd,'-f',file,...args);
 const image='debian:bookworm-slim';
@@ -23,11 +24,15 @@ function inventory(){
     {id:c.Id,started:c.State.StartedAt,restarts:c.RestartCount,running:c.State.Running}]));
 }
 let app,page,started=false;
-try{
+async function run(){
   await mkdir(shots,{recursive:true});await mkdir(cwd);
-  await writeFile(file,original);compose('up','-d');started=true;
-  const before=inventory();assert.deepEqual(Object.keys(before).sort(),['api','db','web']);
-  assert.ok(Object.values(before).every(c=>c.running));
+  started=true;
+  if(health){
+    await writeFile(file,health.fixture(project,image));
+    assert.throws(()=>compose('up','-d'),/unhealthy/i);
+  }else{await writeFile(file,original);compose('up','-d');}
+  const before=inventory();assert.deepEqual(Object.keys(before).sort(),health?['api','db']:['api','db','web']);
+  if(!health)assert.ok(Object.values(before).every(c=>c.running));
   const socket=docker('context','inspect','--format','{{.Endpoints.docker.Host}}');
   const config=path.join(root,'.docker');docker('--config',config,'context','create','graph-qa','--docker','host='+socket);docker('--config',config,'context','use','graph-qa');
   const env={...process.env,HOME:root,ZDOTDIR:root};
@@ -45,6 +50,7 @@ try{
     await button(panel,'可视化编排').click();await panel.getByLabel('服务画布').waitFor();
   }
   await open();
+  if(health)return health.verify({panel,button,docker,compose,inventory,before,project,shots});
   const node=name=>panel.locator('[data-service-node="'+name+'"]');
   const xy=async el=>{const r=await el.boundingBox();assert.ok(r);return {x:r.x+r.width/2,y:r.y+r.height/2};};
   const pos=el=>el.evaluate(n=>[n.style.left,n.style.top]);
@@ -86,7 +92,8 @@ try{
   assert.ok(Object.values(inventory()).every(c=>c.running));
   await writeFile(shots+'/verification.json',JSON.stringify({project,diff,webPosition:{old,moved},before,beforeApply,applied:true},null,2)+'\n');
   console.log('PASS: drag layout, dependency diff, cancel and save, reopen, three unchanged container IDs/start times/restart counts before Apply; explicit Apply starts stopped service.');
-}catch(e){if(page)console.error((await page.locator('body').innerText()).slice(-2400));throw e;}
+}
+try{await run();}catch(e){if(page)console.error((await page.locator('body').innerText()).slice(-2400));throw e;}
 finally{
   try{if(app){const closing=app.close();await page?.getByRole('button',{name:'停止并退出',exact:true}).click({timeout:1500}).catch(()=>{});await closing;}}
   finally{if(started)compose('down','-t','0');await rm(root,{recursive:true,force:true});}

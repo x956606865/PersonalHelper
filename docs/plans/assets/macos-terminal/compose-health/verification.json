@@ -1,0 +1,71 @@
+{
+  "project": "rei-graph-bb62388d",
+  "before": {
+    "api": {
+      "id": "beb622ca178532febe371c1be725fce22ef1a0371504582308b743613a9a2382",
+      "started": "0001-01-01T00:00:00Z",
+      "restarts": 0,
+      "running": false
+    },
+    "db": {
+      "id": "85a73897a8063520b9c27c59d6ca526179ce95bf4abc65087ac1def927892530",
+      "started": "2026-11-26T18:59:05.978699847Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "failure": {
+    "Start": "2026-11-26T18:59:09.076975834Z",
+    "End": "2026-11-26T18:59:09.097073501Z",
+    "ExitCode": 7,
+    "Output": "database not ready\n"
+  },
+  "afterRepair": {
+    "api": {
+      "id": "beb622ca178532febe371c1be725fce22ef1a0371504582308b743613a9a2382",
+      "started": "0001-01-01T00:00:00Z",
+      "restarts": 0,
+      "running": false
+    },
+    "db": {
+      "id": "85a73897a8063520b9c27c59d6ca526179ce95bf4abc65087ac1def927892530",
+      "started": "2026-11-26T18:59:05.978699847Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "success": {
+    "Start": "2026-11-26T18:59:10.098562418Z",
+    "End": "2026-11-26T18:59:10.128480126Z",
+    "ExitCode": 0,
+    "Output": "database ready\n"
+  },
+  "resumed": {
+    "api": {
+      "id": "beb622ca178532febe371c1be725fce22ef1a0371504582308b743613a9a2382",
+      "started": "2026-11-26T18:59:10.530798335Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "85a73897a8063520b9c27c59d6ca526179ce95bf4abc65087ac1def927892530",
+      "started": "2026-11-26T18:59:05.978699847Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "afterFinalRefresh": {
+    "api": {
+      "id": "beb622ca178532febe371c1be725fce22ef1a0371504582308b743613a9a2382",
+      "started": "2026-11-26T18:59:10.530798335Z",
+      "restarts": 0,
+      "running": true
+    },
+    "db": {
+      "id": "85a73897a8063520b9c27c59d6ca526179ce95bf4abc65087ac1def927892530",
+      "started": "2026-11-26T18:59:05.978699847Z",
+      "restarts": 0,
+      "running": true
+    }
+  }
+}

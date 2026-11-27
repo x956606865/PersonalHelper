@@ -1,7 +1,8 @@
-import {useId,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import type {PointerEvent} from 'react';
-import type {ComposeGraph,ComposeLink,DockerRequest,DockerView} from '../../contracts/terminal-docker';
+import type {ComposeGraph,ComposeLink,ComposeInstance,DockerRequest,DockerView} from '../../contracts/terminal-docker';
 import {Icon} from '../components/icon';
+import {ComposeServiceDetail,conditions,nodeStatus,waitingLinks} from './terminal-compose-health';
 import {FileDiff} from '../components/file-diff';
 
 type Point={x:number;y:number};
@@ -43,6 +44,18 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
   const [preview,setPreview]=useState<Preview>();
   const [applyConfirm,setApplyConfirm]=useState(false);
   const [notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [instances,setInstances]=useState<ComposeInstance[]>();
+  const [selected,setSelected]=useState<string>();
+  const [refresh,setRefresh]=useState(0),[reading,setReading]=useState(true),[readError,setReadError]=useState('');
+  useEffect(()=>{
+    let active=true;setReading(true);setReadError('');
+    void request({kind:'composeRuntime'}).then(result=>{
+      if(active && result?.kind==='composeRuntime')setInstances(result.instances);
+    }).catch(e=>{if(active){setReadError(issue(e));setInstances(undefined);}}).finally(()=>{if(active)setReading(false);});
+    return ()=>{active=false;};
+  },[request,refresh,graph.revision]);
+  const waiting=waitingLinks(graph.links,instances ?? []);
+  const dragged=useRef(false);
   const [wire,setWire]=useState<{from:string;end:Point}>();
   const board=useRef<HTMLDivElement>(null),viewport=useRef<HTMLDivElement>(null);
   const [scale,setScale]=useState(1);
@@ -78,13 +91,15 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
   }
   function drag(e:PointerEvent){
     const end=localPoint(e),move=moving.current;
-    if(move){setPositions(prev=>({...prev,[move.name]:{
+    if(move){
+      if(!dragged.current && Math.hypot(end.x-move.offset.x-positions[move.name]!.x,end.y-move.offset.y-positions[move.name]!.y)<3)return;
+      dragged.current=true;setPositions(prev=>({...prev,[move.name]:{
       x:Math.max(12,Math.min(width-nodeWidth-12,end.x-move.offset.x)),
       y:Math.max(12,Math.min(height-nodeHeight-12,end.y-move.offset.y))}}));}
     else if(wire)setWire({...wire,end});
   }
   function release(e:PointerEvent){
-    if(moving.current)localStorage.setItem(key,JSON.stringify(positions));
+    if(moving.current && dragged.current)localStorage.setItem(key,JSON.stringify(positions));
     moving.current=undefined;
     if(wire){
       const name=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-service-node]')?.dataset.serviceNode;
@@ -102,7 +117,7 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
         const result=await request({kind:'composeSave',ticket:preview.ticket});
         if(result?.kind==='composeGraph'){setGraph(result);setLinks([]);setPreview(undefined);setNotice('配置已保存');}
       }else if(action==='apply'){
-        await request({kind:'composeApply',revision:graph.revision});setApplyConfirm(false);setNotice('配置已应用');
+        await request({kind:'composeApply',revision:graph.revision});setApplyConfirm(false);setNotice('配置已应用');setRefresh(n=>n+1);
       }
     }catch(e){setError(issue(e));}finally{lock.current=false;setBusy(false);}
   }
@@ -112,11 +127,12 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
     <div className="compose-head"><button className="btn btn-ghost btn-icon btn-sm" aria-label="返回服务列表" disabled={busy} onClick={back}><Icon name="arrowLeft" size={14}/></button>
       <strong>{graph.project}</strong><code>{graph.file}</code>
       {!preview && !applyConfirm && <div className="compose-actions">
+        <button className="btn btn-ghost btn-icon btn-sm" title="刷新运行状态" aria-label="刷新运行状态" disabled={busy || reading} onClick={()=>setRefresh(n=>n+1)}><Icon name="refresh" size={14}/></button>
         {!!links.length && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setLinks(links.slice(0,-1));setError('');}}>撤销连线</button>}
         <button className="btn btn-secondary btn-sm" disabled={!links.length || busy} onClick={()=>void change('preview')}>保存</button>
         <button className="btn btn-primary btn-sm" disabled={!!links.length || busy} onClick={()=>setApplyConfirm(true)}>应用</button>
       </div>}</div>
-    {error && <p className="docker-error" role="alert">{error}</p>}
+    {(error || readError) && <p className="docker-error" role="alert">{error || readError}</p>}
     {preview ? <><strong>保存前核对差异</strong><FileDiff before={preview.before} after={preview.after} beforeLabel={graph.file} afterLabel={graph.file}/>
       <div className="compose-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setPreview(undefined)}>取消</button>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>void change('save')}>确认保存</button></div></> :
@@ -126,23 +142,32 @@ export function ComposeCanvas({initial,scope,request,back}:{initial:ComposeGraph
       <div className="compose-viewport" ref={viewport}><div className="compose-scale-frame" style={{width:width*scale,height:height*scale}}><div ref={board} className="compose-board" aria-label="服务画布" style={{width,height,transform:`scale(${scale})`}}
         onPointerMove={drag} onPointerUp={release} onPointerCancel={()=>{moving.current=undefined;setWire(undefined);}}>
         <svg width={width} height={height} className="compose-wires" aria-label="服务依赖"><defs><marker id={marker} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="context-stroke"/></marker></defs>
-          {all.filter(l=>positions[l.from] && positions[l.to]).map(l=><path key={l.from+'/'+l.to} aria-label={l.from+' 依赖 '+l.to} className={links.includes(l)?'draft':''}
+          {all.filter(l=>positions[l.from] && positions[l.to]).map(l=><path key={l.from+'/'+l.to} aria-label={l.from+' 依赖 '+l.to} className={links.includes(l)?'draft':waiting.some(w=>w===l)?'waiting':''}
             d={line(source(l.from),dest(l.to))} markerEnd={'url(#'+marker+')'}/>)}
+          {waiting.map(link=>{
+            const a=source(link.from),b=dest(link.to);
+            return <text key={link.from+'/'+link.to} x={(a.x+b.x)/2} y={(a.y+b.y)/2-8} textAnchor="middle">等待{conditions[link.condition]}</text>;
+          })}
           {wire && <path className="draft" d={line(source(wire.from),wire.end)}/>}
         </svg>
         {graph.services.map(name=><div key={name} data-service-node={name} className="compose-node" style={{left:positions[name]!.x,top:positions[name]!.y,width:nodeWidth,height:nodeHeight}}>
           <button className="compose-port input-port" aria-label={name+' 依赖目标'} title="作为依赖目标" onClick={()=>{if(wire)add(wire.from,name);}}/>
-          <div className="compose-node-title" onPointerDown={e=>{
+          <button type="button" className="compose-node-title" aria-label={'查看 '+name+' 运行详情'} aria-pressed={selected===name}
+            onClick={e=>{if(e.detail===0 || !dragged.current)setSelected(name);}} onPointerDown={e=>{
             if(e.button!==0)return;
-            const pos=localPoint(e);moving.current={name,offset:{x:pos.x-positions[name]!.x,y:pos.y-positions[name]!.y}};
+            dragged.current=false;const pos=localPoint(e);moving.current={name,offset:{x:pos.x-positions[name]!.x,y:pos.y-positions[name]!.y}};
             setWire(undefined);e.currentTarget.setPointerCapture(e.pointerId);
-          }}><Icon name="box" size={16}/><strong>{name}</strong></div>
+          }}><Icon name="box" size={16}/><span className="compose-node-copy"><strong>{name}</strong>
+              <small data-problem={waiting.some(l=>l.from===name) || instances?.some(c=>c.service===name && c.state==='running' && c.health==='unhealthy')}>
+                {instances ? nodeStatus(instances.filter(c=>c.service===name),waiting.filter(l=>l.from===name)) : reading?'正在读取…':'状态未知'}
+              </small></span></button>
           <button className="compose-port output-port" aria-label={name+' 添加依赖'} title="拖到所依赖的服务" onPointerDown={e=>{
             if(e.button!==0)return;
             setWire({from:name,end:source(name)});e.currentTarget.setPointerCapture(e.pointerId);
           }} onKeyDown={e=>{if(e.key==='Enter' || e.key===' '){e.preventDefault();setWire({from:name,end:source(name)});}}}/>
         </div>)}
       </div></div></div><p className="compose-hint" role="status">{notice || (links.length ? links.map(l=>l.from+' → '+l.to).join('、')+' · 待保存' : '拖动节点调整布局，从右侧圆点拖到目标服务以添加依赖。')}</p>
+      {selected && instances && <ComposeServiceDetail name={selected} instances={instances.filter(c=>c.service===selected)} waiting={waiting.filter(l=>l.from===selected)}/>}
     </>}
   </section>;
 }

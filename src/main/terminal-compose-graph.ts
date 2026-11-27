@@ -3,12 +3,12 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {readdir} from 'node:fs/promises';
 import {parseDocument,isMap,isSeq} from 'yaml';
-import type {ComposeGraph,ComposeLink} from '../contracts/terminal-docker';
+import type {ComposeGraph,ComposeLink,ComposeDependency} from '../contracts/terminal-docker';
 import {readHostText,saveHostText,remoteEntries} from './terminal-file-transfer';
 import type {SshConnection} from './terminal-ssh';
 
 const defaults=['compose.yaml','compose.yml','docker-compose.yml','docker-compose.yaml'];
-interface Model {name:string;services:Record<string,{depends_on?:Record<string,unknown>}>}
+interface Model {name:string;services:Record<string,{depends_on?:Record<string,Pick<ComposeDependency,'condition'|'required'>>}>}
 
 // Insert only at a collection boundary. Serializing the whole document would also
 // change unrelated quotes, comments, anchors and scalar formatting.
@@ -62,7 +62,7 @@ export class ComposeEditor {
     const {name,revision}=await this.source();
     const model=await this.model();
     return {kind:'composeGraph',file:name,revision,project:model.name,services:Object.keys(model.services),
-      links:Object.entries(model.services).flatMap(([from,service])=>Object.keys(service.depends_on ?? {}).map(to=>({from,to})))};
+      links:Object.entries(model.services).flatMap(([from,service])=>Object.entries(service.depends_on ?? {}).map(([to,rule])=>({from,to,condition:rule.condition,required:rule.required!==false})))};
   }
   async preview(revision:string,links:ComposeLink[]) {
     const source=await this.source();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback,useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DockerRequest,DockerTarget,DockerView,DockerSection } from '../../contracts/terminal-docker';
 import { api } from '../lib/bridge';
 import { Icon } from '../components/icon';
@@ -82,6 +82,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
   const [chatOpen,setChatOpen]=useState(false);
   const [target,setTarget]=useState<DockerTarget>();
   const [section,setSection]=useState<DockerSection>('containers');
+  const graphRequest=useCallback((r:DockerRequest)=>client().dockerRequest(pane,target!.token,r),[pane,target]);
   const [graph,setGraph]=useState<Extract<DockerView,{kind:'composeGraph'}>>();
   async function openGraph(){
     if(!target || actionLock.current)return;
@@ -135,7 +136,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
         {!detail && !graph && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {graph && target ? <ComposeCanvas initial={graph} scope={JSON.stringify([host,target.context,target.directory])} request={r=>client().dockerRequest(pane,target.token,r)} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/> : detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
+      {graph && target ? <ComposeCanvas initial={graph} scope={JSON.stringify([host,target.context,target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/> : detail && target ? <DockerLogs key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
         resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>
         : <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
           disabled={busy} onClick={()=>navigate(s)}>{sections[s]}</button>)}</nav>}

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { dockerContainerIdSchema } from '../contracts/docker';
-import { containerLabel, dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView } from '../contracts/terminal-docker';
+import { containerLabel, dockerRequestSchema, type DockerRequest, type DockerTarget, type DockerView,type ComposeInstance } from '../contracts/terminal-docker';
 import { parseDockerPs } from './docker-host';
 import { localToolEnvironment } from './terminal-agent-tools';
 import { RemoteShell } from './terminal-remote-shell';
@@ -19,6 +19,7 @@ export class PaneDocker {
   readonly token=randomUUID();
   private context?:string;
   private editor?:ComposeEditor;
+  private graphProject?:string;
   private names = new Map<string,string>();
   private recentLogs:{id:string;revision:string;output:string}[]=[];
   private selectedLog?:{id:string;revision:string;label:string;line:number;lines:string[]};
@@ -68,19 +69,43 @@ export class PaneDocker {
     if(!this.directory) throw new Error('等待当前窗格报告工作目录后再打开 Compose。');
     return ['compose','--project-directory',this.directory];
   }
+  private async composeRuntime():Promise<DockerView> {
+    if(!this.graphProject)throw new Error('请先打开 Compose 画布。');
+    const ids=(await this.run(['ps','--all','--quiet','--no-trunc','--filter','label=com.docker.compose.project='+this.graphProject])).trim();
+    if(!ids)return {kind:'composeRuntime',instances:[]};
+    const format=[
+      '{{json (index .Config.Labels "com.docker.compose.service")}}','{{json .Name}}','{{json .State.Status}}','{{.State.ExitCode}}',
+      '{{json (index .Config.Labels "com.docker.compose.oneoff")}}','{{if .State.Health}}{{json .State.Health}}{{else}}null{{end}}',
+    ].join('\t');
+    const output=await this.run(['container','inspect','--format',format,...ids.split(/\s+/)]);
+    const instances:ComposeInstance[]=[];
+    for(const line of output.trim().split('\n')){
+      const [service,name,state,exitCode,oneoff,health]=line.split('\t').map(field=>JSON.parse(field));
+      if(String(oneoff).toLowerCase()==='true')continue;
+      const last=health?.Log?.at(-1);
+      instances.push({service,name:name.replace(/^\//,''),state,exitCode,health:health?.Status,
+        check:last && {at:last.End,code:last.ExitCode,output:last.Output}});
+    }
+    return {kind:'composeRuntime',instances};
+  }
   async request(input:DockerRequest):Promise<DockerView|null> {
     const req=dockerRequestSchema.parse(input);
     if(req.kind==='composeGraph' || req.kind==='composePreview' || req.kind==='composeSave' || req.kind==='composeApply') {
       const base=this.compose();
       this.editor ??= new ComposeEditor(this.directory!,this.remote,(args,input)=>this.run([...base,...args],{input,change:args[0]==='up'}));
       switch(req.kind){
-        case 'composeGraph': return this.editor.graph();
+        case 'composeGraph': {
+          const graph=await this.editor.graph();
+          this.graphProject=graph.project;
+          return graph;
+        }
         case 'composePreview': return this.editor.preview(req.revision,req.links);
         case 'composeSave': return this.editor.save(req.ticket);
         case 'composeApply': await this.editor.apply(req.revision);return null;
       }
     }
     switch(req.kind) {
+      case 'composeRuntime': return this.composeRuntime();
       case 'logs': {
         const output=await this.run(['logs','--tail','300','--timestamps',req.id],{merge:true});
         const revision=randomUUID();
