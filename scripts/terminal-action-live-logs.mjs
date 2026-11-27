@@ -24,6 +24,7 @@ export async function createLogAction(page){
   });
   await openTerminalTool(page,'新增运维按钮');
   const form=page.getByRole('dialog',{name:'新增运维按钮',exact:true});
+  await form.getByLabel('执行目标').selectOption('current');
   await form.getByLabel('名称',{exact:true}).fill(title);
   assert.equal(await form.getByLabel('项目（可选）').inputValue(),'');
   assert.equal(await form.getByLabel('环境（可选）').inputValue(),'');

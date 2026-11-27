@@ -120,7 +120,9 @@
 .terminal-tool-row {display:flex; align-items:center; gap:2px;}
 .terminal-tool-launch,.terminal-pin {height:32px; border:0; border-radius:5px; cursor:pointer;}
 .terminal-tool-launch {display:flex; flex:1; align-items:center; gap:9px; padding:0 8px; font:inherit; font-size:13px; color:inherit; background:transparent;}
-.terminal-tool-launch svg {color:var(--muted-foreground);}
+.terminal-tool-row > .terminal-icon {flex:none;}
+.terminal-tool-row .terminal-tool-launch {min-width:0;overflow-wrap:anywhere;text-align:left;}
+.terminal-tool-launch svg {flex:none;color:var(--muted-foreground);}
 .terminal-tool-launch:enabled:hover,.terminal-pin:hover {background:var(--secondary-hover);}
 .terminal-tool-launch:disabled {opacity:.5;cursor:default;}
 .terminal-tool-menu .terminal-pin {width:30px; background:transparent;}
@@ -304,6 +306,7 @@
   padding: 10px; border-radius: 5px; background: var(--secondary); font: 12px/1.5 Menlo, monospace;
 }
 .saved-command-form { display: grid; gap: 10px; }
+.saved-action-delete {margin-right:auto;}
 .saved-command-form > button { justify-self: start; }
 .saved-command-form .saved-command-preview { margin: 0; }
 textarea.saved-command-preview { width: 100%; field-sizing: content; resize: none; border: 0; color: inherit; }

@@ -1,6 +1,8 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, useToast } from '../components/ui';
 import { Icon } from '../components/icon';
+import {actionHostKey,findActionHost,savedHosts} from './terminal-ssh-hosts';
+import {sshLabel,type SshHost} from '../../contracts/ssh';
 import {api} from '../lib/bridge';
 import {useLive} from '../lib/live';
 import {listAllProjects} from '../lib/projects';
@@ -12,15 +14,15 @@ export const savedCommandsChanged='terminal-saved-commands-changed';
 export const savedCommandPrefix = 'reipanel.terminal.savedCommand.';
 export interface CommandParameter { label: string; start: number; end: number; type?: "text"|"number"|"choice"; options?:string; replyPrompt?:string }
 export interface PromptField {prompt:string; value:string}
-export interface SavedCommand { name: string; command: string; parameters: CommandParameter[]; prompts?: PromptField[]; projectId?:string; environment?:string }
+export interface SavedCommand { actionTarget?:string; name: string; command: string; parameters: CommandParameter[]; prompts?: PromptField[]; projectId?:string; environment?:string }
 
 // Older entries are literal shell text. A NUL tag distinguishes a parameter record
 // even when a previously saved command itself looks like JSON.
 const parameterTag = '\0parameter:';
 function readEntry(name: string, value: string): SavedCommand {
   if (!value.startsWith(parameterTag)) return { name, command: value, parameters: [] };
-  const { command, parameter, parameters, prompts, projectId, environment } = JSON.parse(value.slice(parameterTag.length));
-  return { name, command, prompts, projectId, environment, parameters: parameters ?? (parameter ? [parameter] : []) };
+  const { command, parameter, parameters, prompts, projectId, environment, actionTarget } = JSON.parse(value.slice(parameterTag.length));
+  return { name, command, prompts, projectId, environment, actionTarget, parameters: parameters ?? (parameter ? [parameter] : []) };
 }
 
 function CommandPreview({ command, parameters }: Pick<SavedCommand, 'command' | 'parameters'>) {
@@ -64,9 +66,20 @@ function parametersAfterEdit(previous: string, next: string, parameters: Command
   });
 }
 
-export function SaveCommandDialog({ source, close, createAction=false }: { createAction?:boolean; source: string | SavedCommand; close: () => void }) {
+export function SaveCommandDialog({ source, close, createAction=false, currentSsh }: { currentSsh?:SshHost; createAction?:boolean; source: string | SavedCommand; close: () => void }) {
   const original = typeof source === 'string' ? undefined : source;
-  const [pinned,setPinned]=useState(createAction || (!!original && isActionPinned(original.name)));
+  const [pinned,setPinned]=useState(original ? isActionPinned(original.name) : createAction);
+  const [hosts]=useState(savedHosts);
+  const [target,setTarget]=useState(()=>{
+    if(original){
+      const host=original.actionTarget && findActionHost(original.actionTarget,hosts);
+      return host ? actionHostKey(host) : original.actionTarget ?? '';
+    }
+    const current=currentSsh && findActionHost(actionHostKey(currentSsh),hosts);
+    return current ? actionHostKey(current) : '';
+  });
+  const [deleting,setDeleting]=useState(false);
+  const editingAction=createAction || pinned || !!original?.actionTarget;
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const [projectId,setProjectId]=useState(original?.projectId??'');
   const [environment,setEnvironment]=useState(original?.environment??'');
@@ -84,10 +97,20 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
   }, [parameters]);
   const canMark = selection[1] > selection[0] && selection[1] <= command.length &&
     parameters.every(p => selection[1] <= p.start || selection[0] >= p.end);
-  const canSave = !!name.trim() && !!command.trim() && parameters.every(p=>p.label.trim() && p.end>p.start);
+  const canSave = (!editingAction || target==='current' || hosts.some(h=>actionHostKey(h)===target)) && !!name.trim() && !!command.trim() && parameters.every(p=>p.label.trim() && p.end>p.start);
   const toast = useToast();
   const id = useId();
-  return <Dialog title={createAction ? '新增运维按钮' : original ? '编辑常用命令' : '存为常用命令'} onClose={close} footer={<>
+  if(deleting && original)return <Dialog title={'删除「'+original.name+'」？'} onClose={()=>setDeleting(false)} footer={<>
+    <button className="btn btn-secondary" autoFocus onClick={()=>setDeleting(false)}>取消</button>
+    <button className="btn btn-primary" onClick={()=>{
+      localStorage.removeItem(savedCommandPrefix+original.name);
+      setActionPin(original.name,false);
+      window.dispatchEvent(new Event(savedCommandsChanged));close();
+    }}>确认删除</button></>}>
+    <p>将从终端工具栏和常用命令中移除。</p>
+  </Dialog>;
+  return <Dialog title={createAction ? (original?'编辑运维按钮':'新增运维按钮') : original ? '编辑常用命令' : '存为常用命令'} onClose={close} footer={<>
+    {original && editingAction && <button className="btn btn-ghost danger-text saved-action-delete" onClick={()=>setDeleting(true)}>删除按钮</button>}
     <button type="button" className="btn btn-secondary" onClick={close}>取消</button>
     <button type="submit" form={id} className="btn btn-primary" disabled={!canSave}>保存</button>
   </>}>
@@ -98,7 +121,7 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
       const bindings=parameters.filter(p=>p.replyPrompt!==undefined).map(p=>p.replyPrompt!.trim()).concat(prompts.map(p=>p.prompt.trim()));
       const invalid=validatePromptFields(bindings,prompts.map(p=>p.value));
       if(invalid){setError(invalid);return;}
-      if(pinned || parameters.some(p=>p.replyPrompt!==undefined || (p.type && p.type!=='text'))){
+      if(editingAction || parameters.some(p=>p.replyPrompt!==undefined || (p.type && p.type!=='text'))){
         try {
           const {fields}=prepareAction({name:label,command,parameters});
           const invalidDefault=validatePromptFields([],fields.filter(f=>f.parameter.replyPrompt!==undefined).map(f=>f.value));
@@ -115,9 +138,9 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
         if (original && localStorage.getItem(savedCommandPrefix + original.name) === null) {
           setError('这条命令已被移走，请重新打开常用命令'); return;
         }
-        if (existing !== null && (original ? label !== original.name : createAction || readEntry(label, existing).command !== command)) { setError('名称已被其他命令使用'); return; }
-        localStorage.setItem(key, parameters.length || prompts.length || projectId || environment.trim() ? parameterTag + JSON.stringify({
-          command, projectId:projectId || undefined, environment:environment.trim() || undefined, parameters: parameters.map(p => ({ ...p, label: p.label.trim(),replyPrompt:p.replyPrompt?.trim() })),
+        if (existing !== null && (original ? label !== original.name : createAction || readEntry(label, existing).actionTarget || readEntry(label, existing).command !== command)) { setError('名称已被其他命令使用'); return; }
+        localStorage.setItem(key, editingAction || parameters.length || prompts.length || projectId || environment.trim() ? parameterTag + JSON.stringify({
+          command, actionTarget:editingAction?target:undefined, projectId:projectId || undefined, environment:environment.trim() || undefined, parameters: parameters.map(p => ({ ...p, label: p.label.trim(),replyPrompt:p.replyPrompt?.trim() })),
           prompts: prompts.map(p=>({...p,prompt:p.prompt.trim()})),
         }) : command);
         setActionPin(label,pinned,original?.name);
@@ -128,7 +151,13 @@ export function SaveCommandDialog({ source, close, createAction=false }: { creat
       close();
     }}>
       <label className="mark-field">名称<input className="input" value={name} onChange={e => { setName(e.target.value); setError(''); }}/></label>
-      {(createAction || pinned || original?.projectId || original?.environment) && <div className="action-classification">
+      {editingAction && <label className="mark-field">执行目标<select className="input" value={target} onChange={e=>setTarget(e.target.value)}>
+        <option value="" disabled>选择 SSH 主机或当前窗格</option>
+        {target && target!=='current' && !hosts.some(h=>actionHostKey(h)===target) && <option value={target} disabled>原 SSH 主机已移除，请重新选择</option>}
+        {hosts.map(h=><option key={actionHostKey(h)} value={actionHostKey(h)}>{h.name ? h.name+' · '+sshLabel(h) : sshLabel(h)}</option>)}
+        <option value="current">跟随当前窗格（通用命令）</option>
+      </select></label>}
+      {(editingAction || original?.projectId || original?.environment) && <div className="action-classification">
         <label className="mark-field">项目（可选）<select className="input" value={projectId} onChange={e=>setProjectId(e.target.value)}>
           <option value="">不关联项目</option>
           {projectId && !projects.data?.some(project=>project.id===projectId) && <option value={projectId}>原关联项目</option>}

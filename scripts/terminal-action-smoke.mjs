@@ -8,10 +8,11 @@ import {permitFixtureSshFiles} from './ssh-fixture-files.mjs';
 import {openTerminalTool} from './terminal-tool-picker.mjs';
 
 const root=await mkdtemp('/private/tmp/rei-action-');
+const bound=process.argv.includes('--bound-host');
 const batch=process.argv.includes('--batch');
 const liveLogs=batch || process.argv.includes('--live-logs')?await import('./terminal-action-live-logs.mjs'):undefined;
 const promptInput=process.argv.includes('--prompt-input');
-const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',batch?'action-batch':liveLogs?'action-live-logs':promptInput?'action-prompt-input':'actions'));
+const shots=process.env.REI_TEST_SCREENSHOTS ?? (process.argv.includes('--check-only')?root+'/shots':path.resolve('docs/plans/assets/macos-terminal',bound?'action-bound-host':batch?'action-batch':liveLogs?'action-live-logs':promptInput?'action-prompt-input':'actions'));
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
 const containers=[];
 const cwd='/srv/services', name='查看服务日志';
@@ -74,7 +75,8 @@ try {
   await writeFile(root+'/known_hosts',[a.key,target.key].join('\n')+'\n');
   await writeFile(config,'Host ops-a ops-b\n HostName 127.0.0.1\n IdentityFile '+root+'/key\n IdentitiesOnly yes\n StrictHostKeyChecking yes\n UserKnownHostsFile '+root+'/known_hosts\n');
   await launch(config);
-  if(batch)await (await import('./terminal-action-batch.mjs')).exerciseBatch({page,hosts:[a,target],config,cwd,shots});
+  if(bound)await (await import('./terminal-action-bound-host.mjs')).verifyBoundAction({app,page,hosts:[a,target],config,shots,relaunch:async()=>{await closeApp();await launch(config);return page;}});
+  else if(batch)await (await import('./terminal-action-batch.mjs')).exerciseBatch({page,hosts:[a,target],config,cwd,shots});
   else if(liveLogs)await liveLogs.exercise({page,hosts:[a,target],config,cwd,shots,relaunch:async()=>{await closeApp();await launch(config);return page;}});
   else if(promptInput)await verifyPromptInput(a,target,config);
   else await verifyArguments(a,target,config);
@@ -84,6 +86,7 @@ finally {try{await closeApp();}finally{for(const id of containers)docker('stop',
 async function verifyArguments(a,target,config){
   await openTerminalTool(page,'新增运维按钮');
   const creation=page.getByRole('dialog',{name:'新增运维按钮',exact:true});
+  await creation.getByLabel('执行目标').selectOption('current');
   await creation.getByLabel('名称',{exact:true}).fill(name);const source=creation.getByLabel('命令原文');await source.fill(command);
   async function mark(literal,label,type) {
     await source.press('Meta+a');await source.press('ArrowLeft');
@@ -148,6 +151,7 @@ async function verifyArguments(a,target,config){
 async function verifyPromptInput(a,target,config){
   await openTerminalTool(page,'新增运维按钮');
   const form=page.getByRole('dialog',{name:'新增运维按钮'}), title='读取服务日志';
+  await form.getByLabel('执行目标').selectOption('current');
   await form.getByLabel('名称',{exact:true}).fill(title);
   const source=form.getByLabel('命令原文');
   await source.fill('./service-logs api');await source.press('End');

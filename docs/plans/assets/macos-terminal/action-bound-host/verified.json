@@ -1,0 +1,15 @@
+{
+  "builtinIcons": 14,
+  "sshA": [
+    "edited",
+    "edited",
+    "edited"
+  ],
+  "sshB": [
+    "edited",
+    "edited"
+  ],
+  "nativeBackground": true,
+  "legacyCommandPreserved": true,
+  "missingHostBlocked": true
+}

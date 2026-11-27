@@ -9,6 +9,7 @@ export interface TerminalTool {
   disabled?:boolean;
   pressed?:boolean;
   title?:string;
+  edit?:()=>void;
   open:()=>void;
 }
 const preference='reipanel.terminal.pinnedTools';
@@ -59,7 +60,8 @@ export function TerminalToolPicker({tools}:{tools:TerminalTool[]}) {
     {pins.map(id=>{
       const tool=tools.find(item=>item.id===id);
       return tool && <button type="button" key={id} className={'terminal-icon terminal-pinned-tool'+(tool.showName?' terminal-action-pin':'')} title={tool.title ?? tool.name} aria-label={tool.name}
-        aria-pressed={tool.pressed} disabled={tool.disabled} onClick={()=>launch(tool)}><Icon name={tool.icon}/>{tool.showName && <span>{tool.name}</span>}</button>;
+        aria-pressed={tool.pressed} disabled={tool.disabled} onContextMenu={tool.edit ? event=>{event.preventDefault();tool.edit?.();}:undefined}
+        onClick={()=>launch(tool)}><Icon name={tool.icon}/>{tool.showName && <span>{tool.name}</span>}</button>;
     })}
     <button type="button" className="terminal-icon terminal-labeled terminal-picker-trigger" popoverTarget={id}
       aria-haspopup="dialog" aria-label="终端工具" title="终端工具"><Icon name="grid"/>工具<Icon name="chevronDown" size={12}/></button>
@@ -70,6 +72,8 @@ export function TerminalToolPicker({tools}:{tools:TerminalTool[]}) {
         return <div className="terminal-tool-row" key={tool.id}>
           <button type="button" className="terminal-tool-launch" title={tool.title} disabled={tool.disabled} aria-pressed={tool.pressed}
             onClick={()=>launch(tool)}><Icon name={tool.icon}/>{tool.name}</button>
+          {tool.edit && <button type="button" className="terminal-icon" aria-label={'编辑 '+tool.name} title="编辑运维按钮"
+            onClick={()=>{menu.current?.hidePopover();tool.edit?.();}}><Icon name="pencil" size={14}/></button>}
           <button type="button" className="terminal-icon terminal-pin" aria-label={pinLabel} title={pinLabel} aria-pressed={pinned}
             onClick={()=>togglePin(tool.id)}><Icon name="pin" size={14}/></button>
         </div>;

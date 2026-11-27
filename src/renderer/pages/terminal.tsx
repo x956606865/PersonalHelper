@@ -14,8 +14,8 @@ import {TerminalNginx} from './terminal-nginx';
 import {TerminalDisk} from './terminal-disk';
 import {TerminalPerformance} from './terminal-performance';
 import {AgentToolsDrawer} from './terminal-agent-tools';
-import {SshHostsDialog} from './terminal-ssh-hosts';
-import {sshLabel,type SshHost} from '../../contracts/ssh';
+import {actionHostKey,findActionHost,SshHostsDialog} from './terminal-ssh-hosts';
+import {sshEndpoint,sshLabel,type SshHost} from '../../contracts/ssh';
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
@@ -125,7 +125,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [approvalTicket,setApprovalTicket] = useState<string>();
   const closeQuestion = useCallback(() => { setApprovalTicket(undefined); setAsking(undefined); }, []);
   const [savingCommand, setSavingCommand] = useState<string | SavedCommand>();
-  const [createAction,setCreateAction]=useState(false);
+  const [createAction,setCreateAction]=useState<false|true|SavedCommand>(false);
   const [actions,setActions]=useState(readSavedCommands);
   const [action,setAction]=useState<{entry:SavedCommand;pane:string;tab:string}>();
   useEffect(()=>{
@@ -487,23 +487,47 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       }},
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
-    {id:'pm2',name:'PM2 进程',icon:'activity',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
+    {id:'pm2',name:'PM2 进程',icon:'listProcesses',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
     {id:'cron',name:'定时任务',icon:'clock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setCronOpen(true)},
-    {id:'listening-ports',name:'监听端口',icon:'link',disabled:!directorySource,open:()=>setPortsOpen(true)},
-    {id:'system-services',name:'系统服务',icon:'server',disabled:!directorySource || !focusedPane?.ssh,open:()=>setServicesOpen(true)},
+    {id:'listening-ports',name:'监听端口',icon:'network',disabled:!directorySource,open:()=>setPortsOpen(true)},
+    {id:'system-services',name:'系统服务',icon:'cog',disabled:!directorySource || !focusedPane?.ssh,open:()=>setServicesOpen(true)},
     {id:'firewall',name:'防火墙',icon:'lock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setFirewallOpen(true)},
-    {id:'nginx',name:'Nginx 管理',icon:'server',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
+    {id:'nginx',name:'Nginx 管理',icon:'globe',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
     {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
   );
   terminalTools.push({id:'new-action',name:'新增运维按钮',icon:'plus',open:()=>setCreateAction(true)});
+  function openAction(entry:SavedCommand) {
+    const binding=entry.actionTarget;
+    if(!binding){setCreateAction(entry);return;}
+    if(binding==='current'){
+      if(!activeTab || !focusedPane || focusedPane.state!=='running' || focusedPane.approvalTicket){
+        toast('info','请先打开可用的终端窗格。');return;
+      }
+      setAction({entry,pane:focusedPane.id,tab:activeTab.id});
+      return;
+    }
+    const host=findActionHost(binding);
+    if(!host){toast('info','原 SSH 主机已移除，请重新选择执行目标。');setCreateAction(entry);return;}
+    const matches=(p:Pane)=>p.ssh && !p.container && !p.approvalTicket && (p.state==='running' || p.state==='starting')
+      && (!p.ssh.id || actionHostKey(p.ssh)===actionHostKey(host)) && sshEndpoint(p.ssh)===sshEndpoint(host)
+      && JSON.stringify(p.ssh.auth)===JSON.stringify(host.auth) && JSON.stringify(p.ssh.jump?.auth)===JSON.stringify(host.jump?.auth);
+    if(activeTab && focusedPane && matches(focusedPane)){setAction({entry,pane:focusedPane.id,tab:activeTab.id});return;}
+    for(const tab of tabs){
+      const match=placeLayout(tab.layout).panes.find(({pane})=>matches(pane));
+      if(match){setAction({entry,pane:match.pane.id,tab:tab.id});return;}
+    }
+    const pane=connectSsh(host);
+    setAction({entry,pane,tab:pane});
+  }
   for(const entry of actions) terminalTools.push({
     id:actionToolId(entry.name),name:entry.name,icon:'play',showName:true,
-    disabled:!focusedPane || focusedPane.state!=='running' || !!focusedPane.approvalTicket || (!!backgroundHost && !focusedPane.remoteDirectory),
-    open:()=>{if(focusedPane && activeTab)setAction({entry,pane:focusedPane.id,tab:activeTab.id});},
+    title:entry.name+'（右键编辑）',edit:()=>setCreateAction(entry),open:()=>openAction(entry),
   });
   const actionSource=action && tabs.find(tab=>tab.id===action.tab);
   const actionPane=actionSource && placeLayout(actionSource.layout).panes.find(p=>p.pane.id===action?.pane)?.pane;
-  useEffect(()=>{if(action && (!actionPane || actionPane.state!=='running'))setAction(undefined);},[action,actionPane]);
+  useEffect(()=>{if(action && (!actionPane || actionPane.state==='exited' || actionPane.state==='failed')){
+    setAction(undefined);toast('info',actionPane?.message || '目标窗格已关闭。');
+  }},[action,actionPane,toast]);
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
     <div className="terminal-bar">
       <div className="terminal-tablist" role="tablist" aria-label="终端标签">
@@ -588,8 +612,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         </>}
       </div>
     </div>
-    {createAction && <SaveCommandDialog source="" createAction close={()=>setCreateAction(false)}/>}
-    {action && actionSource && actionPane?.state==='running' && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id}
+    {createAction && <SaveCommandDialog source={createAction===true?'':createAction} currentSsh={focusedPane?.container?undefined:focusedPane?.ssh} createAction close={()=>setCreateAction(false)}/>}
+    {action && actionSource && actionPane && <TerminalActionDialog key={actionPane.id} entry={action.entry} pane={actionPane.id} running={actionPane.state==='running'}
+      showConnection={()=>{setAction(undefined);revealPane(actionSource,actionPane.id);}}
       ssh={actionPane.container ? undefined : actionPane.ssh}
       sshPanes={tabs.flatMap(tab=>placeLayout(tab.layout).panes.map(item=>item.pane)).filter(p=>p.ssh && !p.container && !p.approvalTicket)}
       connect={profile=>connectSsh(profile,undefined,false)}
@@ -597,6 +622,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       host={actionPane.container?containerLabel(actionPane.container.host,actionPane.container.context,actionPane.container.name):actionPane.ssh?sshLabel(actionPane.ssh):'本机 Mac'}
       onBackground={id=>{setAction(undefined);setBackgroundOpen(id);}} close={()=>setAction(undefined)} run={(cwd,command,replies)=>{
         setAction(undefined);
+        setCurrent(actionSource.id);
         splitPane('row',actionSource,actionPane.id,{...newPane(),ssh:actionPane.ssh,
           container:actionPane.container && {...actionPane.container,source:actionPane.id},cwd,initialCommand:{command,replies}});
       }}/>}
@@ -667,7 +693,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         setCurrent(agentTab.id);
       }} collapse={collapseAgent} reportStatus={setAgentStatus} reportTicket={setApprovalTicket}/>}
     {visible && transferTarget && <TerminalFiles key={'files:'+transferTarget.pane} target={transferTarget} close={()=>{setTransferTarget(undefined);focusMovedPane(transferTarget.pane);}}/>}
-    {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} close={closeSaveCommand}/>}
+    {visible && savingCommand !== undefined && <SaveCommandDialog source={savingCommand} currentSsh={focusedPane?.container?undefined:focusedPane?.ssh} close={closeSaveCommand}/>}
     {visible && backgroundOpen && <TerminalBackground initialTaskId={typeof backgroundOpen==='string'?backgroundOpen:undefined} pane={backgroundPane} host={backgroundHost}
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
     {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} listener={tunnelPane.listener}

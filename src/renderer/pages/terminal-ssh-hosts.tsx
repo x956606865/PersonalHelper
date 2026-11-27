@@ -19,6 +19,10 @@ export function savedHosts():SshHost[] {
   } catch { /* Older profiles may have an incomplete local storage entry. */ }
   return [];
 }
+export const actionHostKey=(host:SshHost)=>host.id ?? sshEndpoint(host);
+export function findActionHost(key:string,hosts=savedHosts()) {
+  return hosts.find(host=>actionHostKey(host)===key) ?? hosts.find(host=>sshEndpoint(host)===key);
+}
 function initialForm(host?:SshHost,hosts:SshHost[]=[]) {
   const [first='',second] = (host?.target ?? '').split('@');
   const method:Method = host?.auth?.method ?? (host ? 'config' : 'password');
