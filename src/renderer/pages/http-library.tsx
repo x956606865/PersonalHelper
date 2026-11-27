@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {PolicyFields,policyDraft,filledRows,policyPatch,validPolicy,policyNames,type PolicyDraft,type PolicyKind} from './http-policy-fields';
 import type {ExampleAction} from './http-examples';
 import {inheritedBaseUrl} from '../../contracts/http-environment';
@@ -56,6 +57,15 @@ export function FolderSelect({paths,value,onChange,label}:{paths:Map<string,stri
   </select></label>;
 }
 
+const treePreference=z.object({collapsed:z.array(z.string()),examples:z.record(z.string(),z.boolean())});
+function readTreePreference(key:string):z.infer<typeof treePreference>{
+  try{
+    const stored=localStorage.getItem(key);
+    if(stored)return treePreference.parse(JSON.parse(stored));
+  }catch{/* Use the initial tree layout if the preference is unavailable. */}
+  return {collapsed:[],examples:{}};
+}
+
 type Operation={kind:'policy';draft:PolicyDraft;folder:HttpFolder}|{kind:'create'}|{kind:'renameRequest';entry:SavedRequest}|{kind:'move';entries:SavedRequest[]}|{kind:'rename'|'moveFolder'|'copyFolder';folder:HttpFolder};
 
 interface Deletion {entries:SavedRequest[];folder?:HttpFolder;folderIds:string[];single?:boolean}
@@ -95,7 +105,17 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
       if(result)toast('success','已导出 '+result.count+' 条 HTTP 请求'+(result.skipped?'，跳过 '+result.skipped+' 条 WebSocket 请求':''));
     }catch(e){toast('error',String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''));}
   }
-  const [query,setQuery]=useState(''),[collapsed,setCollapsed]=useState(new Set<string>());
+  const [query,setQuery]=useState('');
+  const treeKey='http-library-tree:'+projectId;
+  const [treeState,setTreeState]=useState(()=>readTreePreference(treeKey));
+  const collapsed=useMemo(()=>new Set(treeState.collapsed),[treeState.collapsed]);
+  const lastTree=useRef(treeState);
+  useLayoutEffect(()=>{
+    if(lastTree.current===treeState)return;
+    lastTree.current=treeState;
+    try{localStorage.setItem(treeKey,JSON.stringify(treeState));}
+    catch{/* Keep the tree usable when local storage is unavailable. */}
+  },[treeKey,treeState]);
   const [selection,setSelection]=useState<Set<string>>();
   const selected=selection?entries.filter(entry=>selection.has(entry.id)):[];
   function toggle(id:string){
@@ -121,7 +141,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
   const searching=!!needle;
   const listRef=useRef<HTMLDivElement>(null);
   const beforeSearch=useRef({scrollTop:0,activeId});
-  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
+  const [beforeSearchExpansion,setBeforeSearchExpansion]=useState<Record<string,boolean>>({});
   const requestMatches=useMemo(()=>needle?entries.filter(entry=>entry.name.toLocaleLowerCase().includes(needle) || entry.request.url.toLocaleLowerCase().includes(needle)):[],[entries,needle]);
   const [searchExpansion,setSearchExpansion]=useState<Record<string,boolean>>({});
   const exampleMatches=useMemo(()=>needle && !selection?entries.flatMap(entry=>entry.kind==='websocket'?[]:
@@ -131,7 +151,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     if(searching && !value.trim() && activeId!==beforeSearch.current.activeId){
       // Preserve the tree's implicit expansion of the previously active request.
       const previousId=beforeSearch.current.activeId;
-      setExpansion(old=>({[previousId]:true,[activeId]:false,...old}));
+      setBeforeSearchExpansion(old=>({[previousId]:true,[activeId]:false,...old}));
     }
     setSearchExpansion({});setQuery(value);
   }
@@ -139,10 +159,11 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     if(listRef.current)listRef.current.scrollTop=searching?0:beforeSearch.current.scrollTop;
   },[searching]);
   function reveal(parent:string|null){
-    setCollapsed(existing=>{
-      const next=new Set(existing);
-      for(let id=parent;id;id=index.parents.get(id)??null)next.delete(id);
-      return next;
+    if(!parent)return;
+    setTreeState(current=>{
+      const next=new Set(current.collapsed);
+      for(let id:string|null=parent;id;id=index.parents.get(id)??null)next.delete(id);
+      return next.size===current.collapsed.length?current:{...current,collapsed:[...next]};
     });
   }
   const drag=useLibraryDrag(projectId,libraryReady && !selection && !needle,index.parents,
@@ -257,8 +278,11 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
   function requestRow(entry:SavedRequest){
     const examples=entry.kind==='websocket'?undefined:entry.examples;
     const showChildren=!!examples?.length && !(searching && parentsWithExampleHits.has(entry.id));
-    const expanded=(searching?searchExpansion:expansion)[entry.id]??(activeId===entry.id);
-    const toggleExpansion=searching?setSearchExpansion:setExpansion;
+    const expanded=(searching?searchExpansion[entry.id]:treeState.examples[entry.id]??beforeSearchExpansion[entry.id])??(activeId===entry.id);
+    function toggleExpansion(){
+      if(searching)setSearchExpansion(old=>({...old,[entry.id]:!expanded}));
+      else setTreeState(old=>({...old,examples:{...old.examples,[entry.id]:!expanded}}));
+    }
     const selectedParent=activeId===entry.id && !exampleId;
     const path=paths.get(entry.folderId??'')??'根目录';
     const content=<><span className="http-method" data-method={methodLabel(entry)}>{methodLabel(entry)}</span>
@@ -269,7 +293,7 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
     </li>;
     const row=<>
       {showChildren && <button type="button" className="http-example-toggle" aria-label={(expanded?'收起':'展开')+'示例 · '+entry.name}
-        aria-expanded={expanded} onClick={()=>toggleExpansion(old=>({...old,[entry.id]:!expanded}))}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>}
+        aria-expanded={expanded} onClick={toggleExpansion}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/></button>}
       <button className="http-item" {...drag.draggable(entry)} aria-pressed={selectedParent} title={entry.name} onClick={()=>open(entry)}>
         {content}{!!examples?.length && <small aria-hidden="true" className="http-example-count">({examples.length})</small>}</button>
       <LibraryMenu id={projectId+'-request-'+entry.id} label={'管理请求 '+entry.name+'（'+path+'）'} title="请求操作">
@@ -312,9 +336,9 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
         if(!('parentId' in folder))return requestRow(folder);
         const expanded=!collapsed.has(folder.id);
         return <li key={folder.id}><div className="http-library-row" {...drag.dropTarget(folder)}>
-          <button className="http-folder-toggle" {...drag.draggable(folder)} aria-expanded={expanded} onClick={()=>setCollapsed(previous=>{
-            const next=new Set(previous);if(expanded)next.add(folder.id);else next.delete(folder.id);return next;
-          })}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
+          <button className="http-folder-toggle" {...drag.draggable(folder)} aria-expanded={expanded} onClick={()=>setTreeState(old=>({
+            ...old,collapsed:expanded?[...old.collapsed,folder.id]:old.collapsed.filter(id=>id!==folder.id)
+          }))}><Icon name={expanded?'chevronDown':'chevronRight'} size={12}/><Icon name="folder" size={16}/><span>{folder.name}</span></button>
           <LibraryMenu id={projectId+'-folder-'+folder.id} label={'管理文件夹 '+paths.get(folder.id)} title="文件夹操作">
             <button role="menuitem" onClick={()=>begin({kind:'create'},folder.id)}><Icon name="plus" size={14}/>新建子文件夹</button>
             <button role="menuitem" onClick={()=>configure('baseUrl',folder)}><Icon name="link" size={14}/>服务基址</button>
