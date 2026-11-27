@@ -77,7 +77,7 @@ function DockerLogs({pane,token,id,name,back,backLabel,ask,resume}:{backLabel:st
 }
 
 type Action={label:string;subject:string;request:DockerRequest};
-export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
+export function TerminalDocker({pane,host,cwd,context,visible,close,openShell}:{visible:boolean;openShell:(target:DockerTarget,id:string,name:string)=>void;pane:string;host:string;cwd?:string;context?:string;close:()=>void}) {
   const [logChat,setLogChat]=useState<{selection:LogSelection;conversation:ChatConversation}>();
   const [chatOpen,setChatOpen]=useState(false);
   const [target,setTarget]=useState<DockerTarget>();
@@ -128,14 +128,14 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
   }
   const showLogs=(id:string,name:string)=>{setDetail({id,name});setView(null);setError('');};
   const small=(label:string,run:()=>void,disabled=false)=><button type="button" className="btn btn-secondary btn-sm" disabled={disabled||busy} onClick={run}>{label}</button>;
-  return <><Activity mode={chatOpen?'hidden':'visible'}><Dialog wide title="容器工作区" closeLabel="关闭" onClose={close}>
+  return <><Activity mode={visible && !chatOpen?'visible':'hidden'}><Dialog wide title="容器工作区" closeLabel="关闭" onClose={close}>
     <div className="docker-workspace">
       <header className="docker-environment"><Icon name="server" size={16}/><strong>{host}</strong>
         {target && <><code>{target.context}</code><span title={target.engine}>Docker {target.version}</span></>}
         {!detail && !graph && <button className="btn btn-ghost btn-icon btn-sm" aria-label="刷新 Docker 状态" title="刷新" disabled={busy||loading}
           onClick={()=>target ? setReload(n=>n+1) : setReconnect(n=>n+1)}><Icon name="refresh" size={14}/></button>}
       </header>
-      {graph && target && <Activity mode={detail?'hidden':'visible'}><ComposeCanvas showLogs={showLogs} host={host} initial={graph} scope={JSON.stringify([host,target.context,target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
+      {graph && target && <Activity mode={detail?'hidden':'visible'}><ComposeCanvas openShell={(id,name)=>openShell(target,id,name)} showLogs={showLogs} host={host} initial={graph} scope={JSON.stringify([host,target.context,target.directory])} request={graphRequest} back={()=>{setGraph(undefined);setReload(n=>n+1);}}/></Activity>}
       {detail && target && !chatOpen && <DockerLogs backLabel={graph?'返回服务画布':'返回容器'} key={detail.id} pane={pane} token={target.token} id={detail.id} name={detail.name} ask={selection=>{setLogChat({selection,conversation:{turns:[]}});setChatOpen(true);}}
         resume={logChat?.selection.id===detail.id ? ()=>setChatOpen(true) : undefined} back={()=>setDetail(undefined)}/>}
       {!graph && !detail && <nav aria-label="Docker 视图">{(Object.keys(sections) as DockerSection[]).map(s=><button key={s} aria-pressed={s===section}
@@ -152,7 +152,7 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
           {view.containers.filter(c=>match(c.name+' '+c.image)).map(c=><article className="docker-row" key={c.id} aria-label={c.name}>
             <div className="docker-row-title"><i data-running={c.state==='running'}/><strong>{c.name}</strong><span>{c.status}</span></div>
             <code>{c.image}{c.composeProject && ' · '+c.composeProject+'/'+c.composeService}</code>{c.ports && <small>{c.ports}</small>}
-            <div className="docker-actions">{small('日志',()=>showLogs(c.id,c.name))}{small('打开 Shell 标签',()=>{if(target)openShell(target,c.id,c.name);},c.state!=='running')}
+            <div className="docker-actions">{small('日志',()=>showLogs(c.id,c.name))}{small('打开 Shell 标签',()=>{if(target){openShell(target,c.id,c.name);close();}},c.state!=='running')}
               {c.state==='running' ? <>{small('重启',()=>ask('重启',c.name,{kind:'container',action:'restart',id:c.id}))}
                 {small('停止',()=>ask('停止',c.name,{kind:'container',action:'stop',id:c.id}))}</> : <>
                 {small('启动',()=>ask('启动',c.name,{kind:'container',action:'start',id:c.id}))}
@@ -186,6 +186,6 @@ export function TerminalDocker({pane,host,cwd,context,close,openShell}:{openShel
       </div>}
     </div>
   </Dialog></Activity>
-    {chatOpen && logChat && target && <TerminalLogChat pane={pane} source={{kind:'docker',token:target.token}} {...logChat} close={()=>setChatOpen(false)}/>}
+    {visible && chatOpen && logChat && target && <TerminalLogChat pane={pane} source={{kind:'docker',token:target.token}} {...logChat} close={()=>setChatOpen(false)}/>}
   </>;
 }

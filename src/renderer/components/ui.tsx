@@ -65,6 +65,10 @@ export function useAction() {
   return { run, pending };
 }
 
+export function topDialogBackdrop() {
+  return Array.from(document.querySelectorAll<HTMLElement>('.dialog-backdrop:not(.leaving)')).reverse().find(node=>node.checkVisibility());
+}
+
 export function Dialog({ title, description, children, footer, closeLabel, onClose, onDismiss = onClose, headerAction, wide, escapeCloses=true }: {
   title: string; description?: string; children?: ReactNode; footer?: ReactNode; closeLabel?: string; onClose: () => void; onDismiss?: () => void; headerAction?: ReactNode; wide?: boolean; escapeCloses?: boolean;
 }) {
@@ -96,8 +100,7 @@ export function Dialog({ title, description, children, footer, closeLabel, onClo
     const onKey = (event: KeyboardEvent) => {
       if (!escapeRef.current || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       // Dialogs can stack (the env dialog opens its own confirmations); Esc closes only the topmost.
-      const open = document.querySelectorAll('.dialog-backdrop:not(.leaving)');
-      if (open[open.length - 1] !== backdrop.current) return;
+      if (topDialogBackdrop() !== backdrop.current) return;
       event.stopPropagation(); dismiss.current();
     };
     window.addEventListener('keydown', onKey, true);

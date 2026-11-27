@@ -31,14 +31,17 @@ export function waitingLinks(links:ComposeDependency[],instances:ComposeInstance
   });
 }
 
-export function ComposeServiceDetail({name,instances,waiting,showLogs}:{showLogs:(id:string,name:string)=>void;name:string;instances:ComposeInstance[];waiting:ComposeDependency[]}){
+export function ComposeServiceDetail({name,instances,waiting,showLogs,openShell}:{openShell:(id:string,name:string)=>void;showLogs:(id:string,name:string)=>void;name:string;instances:ComposeInstance[];waiting:ComposeDependency[]}){
   return <section className="compose-service-detail" aria-label={name+' 运行详情'}>
     <header><strong>{name}</strong><span>运行详情</span></header>
     {waiting.length>0 && <p>{nodeStatus(instances,waiting)}</p>}
     {!instances.length && <p>未创建容器</p>}
-    {instances.map(c=><article key={c.id}>
+    {instances.map(c=><article key={c.id} aria-label={c.name}>
       <div><code>{c.name}</code><span>{stateName(c)}</span>
-        <button type="button" className="btn btn-secondary btn-sm compose-instance-logs" onClick={()=>showLogs(c.id,c.name)}>查看日志</button></div>
+        <div className="compose-instance-actions">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={()=>showLogs(c.id,c.name)}>查看日志</button>
+          {c.state==='running' && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>openShell(c.id,c.name)}>打开 Shell 标签</button>}
+        </div></div>
       <dl className="compose-running-image"><dt>运行镜像</dt><dd><code>{c.imageRef}</code></dd>
         <dt>镜像 ID</dt><dd><code aria-label="运行镜像 ID">{c.imageId}</code></dd></dl>
       {c.bindings.length>0 && <div className="compose-bindings"><span>当前监听</span>{c.bindings.map(binding=><code key={binding}>{binding}</code>)}</div>}

@@ -1,0 +1,42 @@
+{
+  "names": {
+    "1": "rei-graph-2331bfe3-api-1",
+    "2": "rei-graph-2331bfe3-api-2"
+  },
+  "markers": {
+    "1": "REPLICA_1_cd092df6",
+    "2": "REPLICA_2_47f0a419"
+  },
+  "command": "cat /tmp/instance",
+  "actual": "REPLICA_2_47f0a419",
+  "opened": "rei-graph-2331bfe3-api-2",
+  "draft": "next-rc",
+  "before": {
+    "1": {
+      "id": "cd092df6cbc37e3ac29b3c913bd1023b5ef84a50e2d3bf1e7109a566250072eb",
+      "started": "2026-11-27T02:32:48.411930294Z",
+      "restarts": 0,
+      "running": true
+    },
+    "2": {
+      "id": "47f0a419f694820231ae58f2fa806b97fd740820fc12d6f005a1a49dfaf91bef",
+      "started": "2026-11-27T02:32:48.461909336Z",
+      "restarts": 0,
+      "running": true
+    }
+  },
+  "after": {
+    "1": {
+      "id": "cd092df6cbc37e3ac29b3c913bd1023b5ef84a50e2d3bf1e7109a566250072eb",
+      "started": "2026-11-27T02:32:48.411930294Z",
+      "restarts": 0,
+      "running": true
+    },
+    "2": {
+      "id": "47f0a419f694820231ae58f2fa806b97fd740820fc12d6f005a1a49dfaf91bef",
+      "started": "2026-11-27T02:32:48.461909336Z",
+      "restarts": 0,
+      "running": true
+    }
+  }
+}

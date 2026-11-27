@@ -19,7 +19,7 @@ import {sshLabel,type SshHost} from '../../contracts/ssh';
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icon';
-import { Dialog, useToast } from '../components/ui';
+import { Dialog, topDialogBackdrop, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import { completionText, terminalFontShortcut, type TerminalBlockTarget } from '../../contracts/terminal';
 import { terminalWorkspaceSchema, type TerminalWorkspace, type SavedLayout } from '../../contracts/terminal-workspace';
@@ -137,7 +137,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const closeSaveCommand = useCallback(() => setSavingCommand(undefined), []);
   const [backgroundOpen,setBackgroundOpen]=useState<boolean|string>(false);
   const [tunnelPane,setTunnelPane]=useState<{id:string;host:string;listener?:ListeningPort}>();
-  const [dockerPane,setDockerPane]=useState<{id:string;host:string;cwd?:string;context?:string}>();
+  const [dockerPanels,setDockerPanels]=useState<{id:string;host:string;cwd?:string;context?:string}[]>([]);
+  function closeDockerPanel(id:string) {
+    setDockerPanels(panels=>panels.filter(panel=>panel.id!==id));
+  }
   const [toolsPane,setToolsPane]=useState<{id:string;host?:string;cwd?:string;environmentOpen?:boolean}>();
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
@@ -184,6 +187,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   }, [workspace, toast]);
   const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
+  const dockerOpen=dockerPanels.some(panel=>panel.id===focusedPane?.id);
   const directorySource = focusedPane?.state === 'running' && !focusedPane.container ? focusedPane.id : undefined;
   useEffect(()=>{if(!directorySource){setPortsOpen(false);setDiskOpen(false);}},[directorySource]);
   const container = focusedPane?.container;
@@ -191,7 +195,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     ? focusedPane.id : directorySource;
   useEffect(()=>{if(!directorySource || !focusedPane?.ssh){setFirewallOpen(false);setServicesOpen(false);setCronOpen(false);}},[directorySource,focusedPane?.ssh]);
   const backgroundHost = container ? containerLabel(container.host,container.context,container.name) : focusedPane?.ssh && sshLabel(focusedPane.ssh);
-  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerPane && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !portsOpen && !diskOpen && !servicesOpen && !cronOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
+  const acceptsKeys = visible && shortcutsEnabled && confirm === null && !sshList && !transferTarget && !toolsPane && !dockerOpen && !tunnelPane && !backgroundOpen && !nginxPane && !firewallOpen && !portsOpen && !diskOpen && !servicesOpen && !cronOpen && !preferencesOpen && !action && !createAction && savingCommand === undefined && (!asking || agentCollapsed);
   useEffect(() => {
     if (visible && activeTab) document.getElementById('tab-' + activeTab.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [visible, activeTab?.id]);
@@ -357,6 +361,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     setCurrent(detached.id);setSearchPane(null);focusMovedPane(pane.id);
   }
   const restart = (tabId: string, previous: Pane) => {
+    closeDockerPanel(previous.id);
     if (asking?.paneId === previous.id) closeQuestion();
     const pane = previous.ssh ? {...newPane(),ssh:previous.ssh,cwd:previous.remoteDirectory} : newPane(previous.state === 'failed' ? previous.directoryFrom : undefined);
     editTab(tabId, tab => ({ ...tab, focused: pane.id, layout: replaceNode(tab.layout, previous.id, () => pane)! }));
@@ -373,6 +378,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         setCurrent(selected=>selected===activeTab?.id ? parent.id : selected);
       }
     }
+    closeDockerPanel(id);
     if (asking?.paneId === id) closeQuestion();
     setTabs(previous => previous.flatMap(tab => {
       const layout = replaceNode(tab.layout, id, () => null);
@@ -456,7 +462,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
-      if (pm2Open && document.querySelector('.dialog-backdrop:not(.leaving)')) return;
+      if (pm2Open && topDialogBackdrop()) return;
       if (acceptsKeys && !renaming && !e.repeat) action();
     };
     window.addEventListener('keydown', onKey, true);
@@ -474,7 +480,11 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   terminalTools.push(
     {id:'tasks',name:'后台任务中心',icon:'listChecks',open:()=>setBackgroundOpen(true)},
     {id:'docker',name:'容器工作区',icon:'box',disabled:!directorySource,
-      open:()=>{if(focusedPane)setDockerPane({id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext});}},
+      open:()=>{
+        if(!focusedPane || dockerOpen)return;
+        const panel={id:focusedPane.id,host:focusedPane.ssh?sshLabel(focusedPane.ssh):'本机 Mac',cwd:focusedPane.remoteDirectory,context:focusedPane.dockerContext};
+        setDockerPanels(panels=>[...panels,panel]);
+      }},
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
     {id:'pm2',name:'PM2 进程',icon:'activity',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
@@ -662,11 +672,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       remoteDirectory={focusedPane?.remoteDirectory} close={()=>setBackgroundOpen(false)}/>}
     {visible && tunnelPane && <TerminalTunnels pane={tunnelPane.id} host={tunnelPane.host} listener={tunnelPane.listener}
       close={()=>{setTunnelPane(undefined);focusMovedPane(tunnelPane.id);}}/>}
-    {visible && dockerPane && <TerminalDocker pane={dockerPane.id} host={dockerPane.host} cwd={dockerPane.cwd} context={dockerPane.context} close={()=>setDockerPane(undefined)}
-      openShell={(target,id,name)=>{
-        addContainerTab({source:dockerPane.id,token:target.token,id,name,host:dockerPane.host,context:target.context});
-        setDockerPane(undefined);
-      }}/>}
+    {dockerPanels.map(panel=><TerminalDocker key={panel.id} visible={visible && panel.id===focusedPane?.id}
+      pane={panel.id} host={panel.host} cwd={panel.cwd} context={panel.context} close={()=>closeDockerPanel(panel.id)}
+      openShell={(target,id,name)=>addContainerTab({source:panel.id,token:target.token,id,name,host:panel.host,context:target.context})}/>)}
     {toolsPane && <AgentToolsDrawer key={toolsPane.id} pane={toolsPane.id} environmentOpen={toolsPane.environmentOpen} host={toolsPane.host} cwd={toolsPane.cwd} close={()=>setToolsPane(undefined)}/>}
     {visible && preferencesOpen && <Dialog title="终端设置" onClose={closePreferences} footer={
       <button className="btn btn-primary" onClick={closePreferences}>完成</button>

@@ -16,7 +16,7 @@ import { WallPopover, type DecorAction } from './pinboard-menu';
 import { PinboardCanvas } from './pinboard-canvas';
 import type { Craft, CraftRect, WallPalette, TaskTypography, PhotoStyle, PinPosition, ViewRect, Wall, WallPanel, WallPin } from '../../contracts/pinboard';
 import { Icon } from '../components/icon';
-import { Dialog, Spinner, useToast } from '../components/ui';
+import { Dialog, Spinner, topDialogBackdrop, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import './pinboard.css';
 import './pinboard-stationery.css';
@@ -166,7 +166,7 @@ function WallPage({ wallId, wallName, children, navigate, clipboard, inboxOpen, 
   useEffect(() => {
     if (!loaded) return;
     const onPaste = (event: ClipboardEvent) => {
-      if (document.querySelector('.dialog-backdrop:not(.leaving) [role="dialog"], dialog[open]') || (event.target instanceof Element && event.target.closest('textarea,input,[contenteditable="true"]'))) return;
+      if (topDialogBackdrop() || document.querySelector('dialog[open]') || (event.target instanceof Element && event.target.closest('textarea,input,[contenteditable="true"]'))) return;
       event.preventDefault();
       void paste(null, event.clipboardData);
     };

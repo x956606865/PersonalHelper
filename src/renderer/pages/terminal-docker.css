@@ -103,4 +103,4 @@ button.compose-node-title {width:100%;text-align:left;border:0;border-radius:inh
 .compose-mounts th:first-child {width:18%;}
 .compose-mounts th:last-child {width:12%;}
 .compose-mounts td code {display:block;user-select:text;overflow-wrap:anywhere;}
-.compose-service-detail .compose-instance-logs {margin-inline-start:auto;align-self:center;}
+.compose-instance-actions {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-inline-start:auto;}
