@@ -1,3 +1,4 @@
+import {exportCurrentEnvironment,newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -47,8 +48,8 @@ try{
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain']});
   page=await app.firstWindow();page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:'reduce'});
-  await button('接口').click();await button('导入请求').click();
-  await field('接口文件').setInputFiles({name:collectionName,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(collection))});
+  await button('接口').click();await button('导入').click();
+  await field('导入文件').setInputFiles({name:collectionName,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(collection))});
   await button('导入 1 条请求').click();await dialog().waitFor({state:'hidden'});
   await button('管理文件夹 订单').click();await page.getByRole('menuitem',{name:'设置鉴权'}).click();
   assert.equal(await dialog().getByLabel('鉴权方式').inputValue(),'queryApiKey');
@@ -59,11 +60,11 @@ try{
   await page.getByText('订单 · 查询参数 access_key={{orderKey}}',{exact:true}).waitFor();
   assert.ok(await button('发送').isDisabled());
   for(const env of endpoints){
-    await selectEnv('new');await field('环境名称').fill(env.name);await field('变量值 1').fill(env.url);
+    await newEnvironment(page);await field('环境名称').fill(env.name);await field('变量值 1').fill(env.url);
     await field('变量名 2').fill('orderKey');
     assert.ok(await field('保密 2').isChecked());assert.ok(await field('保密 2').isDisabled());
     await field('变量值 2').fill(env.key);
-    await button('保存环境').click();await dialog().waitFor({state:'hidden'});env.id=await field('当前环境').inputValue();
+    await saveAndSelectEnvironment(page);await dialog().waitFor({state:'hidden'});env.id=await field('当前环境').inputValue();
   }
   assert.deepEqual(counts(),[0,0]);
   const response=page.getByRole('region',{name:'响应',exact:true});
@@ -79,7 +80,7 @@ try{
       await shot(response,'qa-snapshot');
     }
     await chooseDestination(app,path.join(profile,env.name+'.json'),env.name+'.postman_environment.json');
-    await selectEnv('export');await page.getByText('已导出环境「'+env.name+'」，凭据值已留空',{exact:true}).waitFor();
+    await exportCurrentEnvironment(page);await page.getByText('已导出环境「'+env.name+'」，凭据值已留空',{exact:true}).waitFor();
     const raw=await readFile(path.join(profile,env.name+'.json'),'utf8');redacted(raw);
     const exported=JSON.parse(raw).values.find(v=>v.key==='orderKey');
     assert.equal(exported.type,'secret');assert.equal(exported.value,'');

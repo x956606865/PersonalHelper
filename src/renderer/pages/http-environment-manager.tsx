@@ -1,52 +1,94 @@
 import {useState} from 'react';
-import type {HttpEnvironment} from '../../contracts/http-environment';
+import {httpEnvironment,type HttpEnvironment} from '../../contracts/http-environment';
 import {availableEnvironmentName,portableVariables} from '../../contracts/http-postman-environment';
 import {Dialog,Notice} from '../components/ui';
 import {Icon} from '../components/icon';
-import {EnvironmentDialog} from './http-environment';
+import {EnvironmentBadge,EnvironmentFields} from './http-environment';
 import {useHttpProject} from './http-project-context';
 
-type Operation={kind:'new'}|{kind:'edit'|'copy'|'delete';env:HttpEnvironment};
 interface ManagerProps {
-  environments:HttpEnvironment[];credentialKeys:ReadonlySet<string>;tabNames:(envId:string)=>string[];
-  saved:(env:HttpEnvironment)=>void;deleted:(id:string)=>void;close:()=>void;
+  environments:HttpEnvironment[];currentId:string;credentialKeys:ReadonlySet<string>;tabNames:(envId:string)=>string[];
+  saved:(env:HttpEnvironment)=>void;deleted:(id:string)=>void;exportData:(env:HttpEnvironment)=>void;close:()=>void;
 }
-export function EnvironmentManager({environments,credentialKeys,tabNames,saved,deleted,close}:ManagerProps){
+export function EnvironmentManager({environments,currentId,credentialKeys,tabNames,saved,deleted,exportData,close}:ManagerProps){
   const {client}=useHttpProject();
-  const [operation,setOperation]=useState<Operation>();
+  const [original,setOriginal]=useState(()=>environments.find(env=>env.id===currentId)??environments[0]);
+  const [draft,setDraft]=useState(original);
+  const [discard,setDiscard]=useState<()=>void>();
+  const [deleting,setDeleting]=useState(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  const names=environments.map(env=>env.name);
-  function back(){setError('');setOperation(undefined);}
+  const stored=environments.find(env=>env.id===draft?.id);
+  const dirty=JSON.stringify(original)!==JSON.stringify(draft);
+  const list=draft && !stored?[...environments,draft]:environments;
+  function edit(env:HttpEnvironment|undefined){
+    setOriginal(env);setDraft(env);setError('');
+  }
+  function leave(action:()=>void){
+    if(busy)return;
+    if(dirty)setDiscard(()=>action);
+    else action();
+  }
+  function create(){
+    leave(()=>edit({id:crypto.randomUUID(),name:'',variables:[{key:'baseUrl',value:'',secret:false},{key:'token',value:'',secret:true}]}));
+  }
   function copy(env:HttpEnvironment){
-    const name=availableEnvironmentName(env.name.slice(0,117)+' 副本',names);
-    setOperation({kind:'copy',env:{id:crypto.randomUUID(),name,proxyUrl:env.proxyUrl,variables:portableVariables(env.variables,credentialKeys)}});
+    const name=availableEnvironmentName(env.name.slice(0,117)+' 副本',environments.map(e=>e.name));
+    leave(()=>edit({...env,id:crypto.randomUUID(),name,variables:portableVariables(env.variables,credentialKeys)}));
+  }
+  async function save(andClose:boolean){
+    const parsed=httpEnvironment.safeParse(draft);
+    if(!parsed.success){
+      setError(parsed.error.issues.find(issue=>issue.path[0]==='proxyUrl')?.message??'请检查环境名称和变量名。变量名不能重复，且须以字母或下划线开头。');return;
+    }
+    setBusy(true);setError('');
+    try{await client.saveEnvironment(parsed.data);saved(parsed.data);edit(parsed.data);if(andClose)close();}
+    catch{setError('环境保存失败，请重试。');}
+    finally{setBusy(false);}
   }
   async function remove(env:HttpEnvironment){
     setBusy(true);setError('');
-    try{await client.deleteEnvironment(env.id);deleted(env.id);back();}
+    try{await client.deleteEnvironment(env.id);deleted(env.id);edit(environments.find(e=>e.id!==env.id));setDeleting(false);}
     catch{setError('环境删除失败，请重试。');}
     finally{setBusy(false);}
   }
-  if(operation?.kind==='delete'){
-    const env=operation.env,affected=tabNames(env.id);
-    return <Dialog key="delete" title={'删除环境「'+env.name+'」？'} closeLabel="关闭" onClose={()=>{if(!busy)back();}} footer={<>
+  if(discard)return <Dialog key="discard" title="放弃未保存的环境修改？" onClose={()=>setDiscard(undefined)} footer={<>
+    <button className="btn btn-secondary" onClick={()=>setDiscard(undefined)}>继续编辑</button>
+    <button className="btn btn-danger" onClick={()=>{setDiscard(undefined);discard();}}>放弃修改</button></>}/>;
+  if(deleting && stored){
+    const affected=tabNames(stored.id);
+    const back=()=>{if(!busy){setError('');setDeleting(false);}};
+    return <Dialog key="delete" title={'删除环境「'+stored.name+'」？'} closeLabel="关闭" onClose={back} footer={<>
       <button className="btn btn-secondary" disabled={busy} onClick={back}>取消</button>
-      <button className="btn btn-danger" disabled={busy} onClick={()=>void remove(env)}>删除环境</button></>}>
+      <button className="btn btn-danger" disabled={busy} onClick={()=>void remove(stored)}>删除环境</button></>}>
       <p>将删除此环境的变量和 Cookie，清除 OAuth 凭据，并取消正在进行的登录。</p>
       {affected.length>0 && <section className="http-env-affected"><h3>需要重新选择环境的标签</h3>
         <ul>{affected.map((name,i)=><li key={i}>{name}</li>)}</ul><p>标签中的草稿会保留。</p></section>}
       {error && <Notice tone="error">{error}</Notice>}
     </Dialog>;
   }
-  if(operation)return <EnvironmentDialog mode={operation.kind} initial={operation.kind==='new'?undefined:operation.env}
-    existingNames={names} credentialKeys={credentialKeys} close={back} saved={env=>{saved(env);back();}}/>;
-  return <Dialog key="list" title="管理环境" closeLabel="关闭" onClose={close} footer={
-    <button className="btn btn-secondary" onClick={()=>setOperation({kind:'new'})}><Icon name="plus" size={14}/>新建环境</button>}>
-    {environments.length?<ul className="http-manager-list">{environments.map(env=><li key={env.id}>
-      <strong>{env.name}</strong>
-      <button className="btn btn-ghost btn-sm" aria-label={'编辑或重命名 '+env.name} title="编辑或重命名"  onClick={()=>setOperation({kind:'edit',env})}>编辑</button>
-      <button className="btn btn-ghost btn-sm" aria-label={'复制 '+env.name} onClick={()=>copy(env)}>复制</button>
-      <button className="btn btn-ghost btn-sm" aria-label={'删除 '+env.name} onClick={()=>setOperation({kind:'delete',env})}>删除</button>
-    </li>)}</ul>:<p className="http-muted">当前项目还没有环境。</p>}
+  return <Dialog key="workspace" wide title="管理环境" closeLabel="关闭" onClose={()=>leave(close)}>
+    <div className="http-env-workspace">
+      <aside><header><h3>环境</h3><button className="btn btn-ghost btn-icon btn-sm" aria-label="新建环境" title="新建环境" disabled={busy} onClick={create}><Icon name="plus" size={16}/></button></header>
+        <div className="http-env-list">{list.map(env=><button key={env.id} type="button" disabled={busy}
+          title={env.name || '新建环境'} aria-pressed={draft?.id===env.id} onClick={()=>{if(draft?.id!==env.id)leave(()=>edit(env));}}>
+          <EnvironmentBadge name={env.name}/><span>{env.name || '新建环境'}</span>
+        </button>)}</div>
+      </aside>
+      {draft?<div className="http-env-detail">
+        <fieldset className="http-env-editor" disabled={busy} key={draft.id}>
+          <header><EnvironmentBadge name={draft.name}/><input className="input http-env-name" aria-label="环境名称" placeholder="环境名称" maxLength={120} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/>
+            {stored && <div className="http-env-actions">
+              <button className="btn btn-ghost btn-icon btn-sm" aria-label={'复制 '+stored.name} title="复制环境" onClick={()=>copy(stored)}><Icon name="copy" size={16}/></button>
+              <button className="btn btn-ghost btn-icon btn-sm" aria-label={'导出 '+stored.name} title="导出已保存的环境" onClick={()=>exportData(stored)}><Icon name="download" size={16}/></button>
+              <button className="btn btn-ghost btn-icon btn-sm" aria-label={'删除 '+stored.name} title="删除环境" onClick={()=>{setError('');setDeleting(true);}}><Icon name="trash" size={16}/></button>
+            </div>}
+          </header>
+          <EnvironmentFields key={JSON.stringify(original?.variables.map(v=>v.key))} env={draft} change={setDraft} credentialKeys={credentialKeys}/>
+          {error && <Notice tone="error">{error}</Notice>}
+        </fieldset>
+        <footer><button className="btn btn-secondary" disabled={busy || !draft.name.trim()} onClick={()=>void save(true)}>保存并关闭</button>
+          <button className="btn btn-primary" aria-label="保存环境" disabled={busy || !draft.name.trim() || (!!stored && !dirty)} onClick={()=>void save(false)}>保存</button></footer>
+      </div>:<div className="http-env-empty"><Icon name="globe" size={20}/><p>当前项目还没有环境</p><button className="btn btn-secondary" onClick={create}>创建第一个环境</button></div>}
+    </div>
   </Dialog>;
 }

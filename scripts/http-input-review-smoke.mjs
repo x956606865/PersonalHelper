@@ -41,7 +41,7 @@ try{
   await button('发送').click();await page.getByText('received GET',{exact:true}).waitFor();
   assert.deepEqual(hits,[{url:'/orders?q=&tag=1&tag=2&page=3',method:'GET',body:''}]);
   await page.locator('main.http-page:visible').screenshot({path:path.join(shots,'query-rows.png')});
-  await button('导入请求').click();const dialog=page.getByRole('dialog');
+  await button('导入').click();const dialog=page.getByRole('dialog');
   const command="curl -sX POST -v --verbose -H 'Content-Type: text/plain' --data-raw $'\\xe4\\xb8\\xad\\u6587' '"+base+"'";
   await dialog.getByLabel('导入内容').fill(command);
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});

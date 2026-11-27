@@ -1,3 +1,4 @@
+import {exportCurrentEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -129,7 +130,7 @@ try{
   for(const value of [manual,gateway,sid])assert.ok(!raw.includes(value));
 
   const environmentFile=path.join(root,'QA.postman_environment.json');
-  await chooseDestination(app,environmentFile,path.basename(environmentFile));await field('当前环境').selectOption('export');
+  await chooseDestination(app,environmentFile,path.basename(environmentFile));await exportCurrentEnvironment(page);
   await page.getByText('已导出环境「QA」，凭据值已留空',{exact:true}).waitFor();
   const exported=JSON.parse(await readFile(environmentFile,'utf8'));
   assert.deepEqual(exported.values.slice(0,3).map(v=>[v.key,v.value,v.type]),[
@@ -142,13 +143,13 @@ try{
   exported.values=exported.values.slice(0,3);
   exported.values[1].value='dev';Object.assign(exported.values[2],{value:publicUrl+'/login?access_token=dev',type:'default'});
   exported.values.push({key:'apiKey',value:'v1',type:'secret',enabled:true});
-  await field('当前环境').selectOption('import');await field('Postman 环境文件').setInputFiles({
+  await button('导入').click();await field('导入文件').setInputFiles({
     name:'foreign.postman_environment.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(exported))});
-  assert.equal(await field('变量值 1').inputValue(),publicUrl);assert.ok(!await field('保密 1').isChecked());
-  for(const i of [2,3]){assert.equal(await field('变量值 '+i).inputValue(),'');assert.ok(await field('保密 '+i).isChecked());}
+  await dialog().locator('.http-import-variables summary').click();
+  assert.deepEqual(await dialog().locator('dd').allTextContents(),[publicUrl,'凭据留空','凭据留空','凭据留空']);
   await page.getByText('已导出环境「QA」，凭据值已留空',{exact:true}).waitFor({state:'hidden'});
   await shot('environment-import',dialog());
-  await button('导入环境').click();await dialog().waitFor({state:'hidden'});
+  await button('导入 1 个环境').click();await dialog().waitFor({state:'hidden'});
   assert.deepEqual(await page.evaluate(async()=>{
     const imported=(await window.reiPanel.http.listEnvironments()).find(e=>e.name==='QA (2)');
     return imported.variables.slice(0,3).map(v=>v.value);

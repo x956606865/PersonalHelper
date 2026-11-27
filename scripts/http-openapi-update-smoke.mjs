@@ -42,11 +42,11 @@ async function quit(){
   const closed=app.waitForEvent('close');await app.evaluate(({app})=>app.quit()).catch(()=>{});await closed;app=undefined;
 }
 async function preview(filePath=file){
-  await button('导入请求').click();await dialog().getByLabel('接口文件').setInputFiles(filePath);
+  await button('导入').click();await dialog().getByLabel('导入文件').setInputFiles(filePath);
   await check('查详情').waitFor();
 }
 async function online(){
-  await button('导入请求').click();await button('文档 URL').click();await dialog().getByLabel('文档地址').fill(base+'/docs');
+  await button('导入').click();await button('文档 URL').click();await dialog().getByLabel('文档地址').fill(base+'/docs');
   await button('读取并预览').click();await check('查详情').waitFor();
 }
 async function confirm(n){
@@ -93,7 +93,7 @@ try{
   await button('关闭').first().click();await preview();assert.equal(await button('导入 0 条请求').isDisabled(),true);
   assert.equal(await status('查详情'),'跳过');await button('取消').click();
   await writeFile(other,JSON.stringify(doc(2)));await preview(other);assert.equal(await status('查详情'),'新增');await button('取消').click();
-  await button('导入请求').click();await dialog().getByLabel('导入内容').fill(JSON.stringify(doc(2)));await button('预览').click();
+  await button('导入').click();await dialog().getByLabel('导入内容').fill(JSON.stringify(doc(2)));await button('预览').click();
   await check('查详情').waitFor();assert.equal(await status('查详情'),'新增');
   await dialog().getByLabel('来源文档').selectOption(updated.openApi.documentId);assert.equal(await status('查详情'),'跳过');await button('取消').click();
 

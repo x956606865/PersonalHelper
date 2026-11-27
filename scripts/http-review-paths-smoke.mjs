@@ -52,9 +52,9 @@ try{
   assert.deepEqual(await rowNames.evaluateAll(els=>els.map(el=>el.value)),['region']);
   async function importOpenApi(version){
     const spec={openapi:'3.0.3',info:{title:'订单接口',version:'1.0'},servers:[{url:origin+'/'+version}],paths:{'/orders':{get:{summary:'订单列表',operationId:'orders',responses:{200:{description:'OK'}}}}}};
-    await button('导入请求').click();
+    await button('导入').click();
     const file=path.join(root,'orders.json');await writeFile(file,JSON.stringify(spec));
-    await page.getByLabel('接口文件').setInputFiles(file);
+    await page.getByLabel('导入文件').setInputFiles(file);
     await button('导入 1 条请求').click();await page.getByRole('dialog').waitFor({state:'hidden'});
   }
   await importOpenApi('v1');

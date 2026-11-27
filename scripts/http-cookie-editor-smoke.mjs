@@ -1,3 +1,4 @@
+import {newEnvironment,openCookies,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -26,8 +27,8 @@ const dialog=()=>page.getByRole('dialog');
 const field=name=>dialog().getByLabel(name,{exact:true});
 const environment=()=>page.getByLabel('当前环境',{exact:true});
 async function createEnv(name,base){
-  await environment().selectOption('new');await field('环境名称').fill(name);await field('变量值 1').fill(base);
-  await button('保存环境').click();await dialog().waitFor({state:'hidden'});return environment().inputValue();
+  await newEnvironment(page);await field('环境名称').fill(name);await field('变量值 1').fill(base);
+  await saveAndSelectEnvironment(page);await dialog().waitFor({state:'hidden'});return environment().inputValue();
 }
 async function shot(name){await page.mouse.move(4,10);await dialog().screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});}
 async function add(name,value,scope){
@@ -42,8 +43,8 @@ try{
   await launch();
   const local=await createEnv('本机',base),qa=await createEnv('QA',base);
   await page.getByLabel('请求 URL').fill('{{baseUrl}}/api/me');
-  await environment().selectOption(local);await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await add('sid',localValue,'/api');await button('关闭').click();
-  await environment().selectOption(qa);await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await add('sid',oldQA,'/draft');
+  await environment().selectOption(local);await openCookies(page);await add('sid',localValue,'/api');await button('关闭').click();
+  await environment().selectOption(qa);await openCookies(page);await add('sid',oldQA,'/draft');
   await button('新增 Cookie').click();await field('名称').fill('sid');await field('值').fill('duplicate');await field('路径').fill('/draft');
   await button('保存 Cookie').click();await dialog().getByText('该域名和路径已存在同名 Cookie，请编辑原条目。',{exact:true}).waitFor();
   await button('取消').click();
@@ -55,7 +56,7 @@ try{
   assert.deepEqual(await cookies(qa),[{...before,value:newQA,path:'/api'}]);
   const matches=url=>page.evaluate(([env,url])=>window.reiPanel.http.previewCookies(env,url),[qa,url]);
   assert.ok(await matches(base+'/api/me'));assert.ok(!await matches(base+'/draft'));
-  await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await button('新增 Cookie').click();
+  await openCookies(page);await button('新增 Cookie').click();
   await field('名称').fill('scope');await field('值').fill('temporary');await field('域名').fill('example.com');
   await field('有效期').selectOption('session');await field('Secure').check();
   await button('保存 Cookie').click();await button('编辑 scope').waitFor();

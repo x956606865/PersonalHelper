@@ -1,3 +1,4 @@
+import {newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import {selectExample,viewExampleResponse} from './http-example-tree.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -91,8 +92,8 @@ try{
   const initial=await page.evaluate(async()=>{
     const http=window.reiPanel.http;return [(await http.list()).length,(await http.listFolders()).length,(await http.listEnvironments()).length,(await http.history({page:0})).items.length];
   });
-  assert.deepEqual(initial,[0,0,0,0]);await button('接口').click();await button('导入请求').click();
-  await field('接口文件').setInputFiles(file);await dialog().getByText('· 2 个示例',{exact:false}).waitFor();
+  assert.deepEqual(initial,[0,0,0,0]);await button('接口').click();await button('导入').click();
+  await field('导入文件').setInputFiles(file);await dialog().getByText('· 2 个示例',{exact:false}).waitFor();
   await shot('import-preview',dialog());await button('导入 2 条请求').click();await dialog().waitFor({state:'hidden'});
   const {folders,entries}=await page.evaluate(async()=>({folders:await window.reiPanel.http.listFolders(),entries:await window.reiPanel.http.list()}));
   function folderPath(id){const f=folders.find(f=>f.id===id);return f.parentId?folderPath(f.parentId)+' / '+f.name:f.name;}
@@ -114,9 +115,9 @@ try{
   await dialog().getByText('archive',{exact:true}).waitFor();await shot('static-response',dialog());await dialog().getByRole('button',{name:'关闭'}).click();
   assert.equal((await page.evaluate(()=>window.reiPanel.http.history({page:0}))).items.length,0);
   assert.equal(hits.length,0);
-  await field('当前环境').selectOption('new');
+  await newEnvironment(page);
   await field('环境名称').fill('本地验收');await field('变量值 1').fill(base);await field('变量名 2').fill('orderToken');
-  await field('变量值 2').fill(freshToken);await button('保存环境').click();await dialog().waitFor({state:'hidden'});
+  await field('变量值 2').fill(freshToken);await saveAndSelectEnvironment(page);await dialog().waitFor({state:'hidden'});
   assert.equal(hits.length,0);await button('发送').click();
   await page.getByRole('region',{name:'响应',exact:true}).getByText('200 OK',{exact:true}).waitFor();
   assert.deepEqual(hits,[{authorized:true,method:'POST',url:'/orders/42?status=completed&tag=one&tag=two',body:completedBody,team:'archive'}]);

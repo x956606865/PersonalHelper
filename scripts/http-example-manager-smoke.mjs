@@ -35,8 +35,8 @@ try{
   const collection={info:{name:'库存',schema:'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},item:[{
     name:'订单校验',request:request('default'),response:cases.map(([name,mode,code,status])=>({
       name,code,status,originalRequest:request(mode),header:[{key:'X-Result',value:mode}],body:JSON.stringify({result:mode})}))}]};
-  await launch();await button('导入请求').click();
-  await field('接口文件').setInputFiles({name:'orders.postman_collection.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(collection))});
+  await launch();await button('导入').click();
+  await field('导入文件').setInputFiles({name:'orders.postman_collection.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(collection))});
   await dialog().getByText('· 3 个示例',{exact:false}).waitFor();
   await button('导入 1 条请求').click();await button('POST 订单校验').click();
   const original=await saved();assert.equal(original.examples.length,3);

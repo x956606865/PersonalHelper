@@ -263,9 +263,9 @@ export function HttpLibrary({hidden,libraryId,entries,index,activeId,exampleId,o
             foldersChanged(restored.folders);entriesChanged(restored.entries,positions);
             try{restoreOrder(new Set([...restored.folders,...restored.entries].map(item=>item.id)));}
             catch{toast('error','内容已恢复，请求库排序未能保存。');}
-          }catch(e){toast('error',String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''),{label:'重试撤销',run:undo});}
+          }catch(e){toast('error',String(e).replace(/^Error: (Error invoking remote method '[^']+': Error: )?/,''),{label:'重试撤销',run:undo,durationMs:8000});}
         }
-        toast('success','已删除'+target,{label:'撤销',run:undo});
+        toast('success','已删除'+target,{label:'撤销',run:undo,durationMs:8000});
       }
       if(result.error){
         const done=new Set(result.removed),remaining=deletion.entries.filter(r=>!done.has(r.id));

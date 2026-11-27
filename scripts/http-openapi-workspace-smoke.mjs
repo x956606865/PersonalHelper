@@ -64,7 +64,7 @@ async function launch(profile){
   await button('接口').click();
 }
 async function quit(){const closed=app.waitForEvent('close');await app.evaluate(({app})=>app.quit()).catch(()=>{});await closed;app=undefined;}
-async function load(f,n,previewShot){await button('导入请求').click();await dlg().getByLabel('接口文件').setInputFiles(f);
+async function load(f,n,previewShot){await button('导入').click();await dlg().getByLabel('导入文件').setInputFiles(f);
   if(previewShot){await button('导入 '+n+' 条请求').waitFor();await shot('import');}
   if(n)await button('导入 '+n+' 条请求').click();else{await button('导入 0 条请求').waitFor();await button('取消').click();}
   await dlg().waitFor({state:'hidden'});}
@@ -149,7 +149,7 @@ try{
     schemes:['http'],paths:{'/legacy':{post:{summary:'旧版附件',consumes:['multipart/form-data'],
       parameters:[{in:'formData',name:'file',type:'file',required:true}],
       responses:{200:{description:'ok',schema:{$ref:'./schemas/receipt.yaml#/Order'}}}}}}}));
-  await button('导入请求').click();await pick('input[aria-label="接口文件"]',[schema,legacy]);
+  await button('导入').click();await pick('input[aria-label="导入文件"]',[schema,legacy]);
   await button('导入 1 条请求').click();await dlg().waitFor({state:'hidden'});
   await button('POST 旧版附件').click();assert.equal(await page.getByLabel('字段名称 1').inputValue(),'file');
   await button('接口文档').click();await button('响应定义').click();await button('查看 ref1').click();

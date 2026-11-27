@@ -1,3 +1,4 @@
+import type {HttpEnvironment} from '../http-environment';
 import type {BodyDefinition} from '../http-body-definition';
 import type {HttpAuth} from '../http-auth';
 import {exampleValues} from '../http-examples';
@@ -53,10 +54,11 @@ export interface Candidate {reference?:ApiReference;bodyDefinition?:BodyDefiniti
 export class ImportPreview {
   openApiTitle?:string;
   items:Candidate[]=[];
+  environments:HttpEnvironment[]=[];
   warnings=new Set<string>();
   emptyFolders:string[][]=[];
   folderAuth=new Map<string,HttpAuth>();
-  constructor(readonly format:string){}
+  constructor(public format:string){}
   add(name:string,groups:string[],read:()=>HttpRequest){
     try{
       const request=read();

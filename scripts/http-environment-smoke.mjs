@@ -1,3 +1,4 @@
+import {editCurrentEnvironment,newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -32,8 +33,8 @@ async function launch(){
   await page.emulateMedia({reducedMotion:'reduce'});await button('接口').click();
 }
 async function createEnv(env,token){
-  await envSelect().selectOption('new');
-  const dlg=page.getByRole('dialog',{name:'新建环境'});
+  await newEnvironment(page);
+  const dlg=page.getByRole('dialog',{name:'管理环境'});
   await dlg.getByLabel('环境名称').fill(env.name);
   await dlg.getByLabel('变量值 1').fill(env.base);
   await dlg.getByLabel('变量值 2').fill(token);
@@ -41,7 +42,7 @@ async function createEnv(env,token){
   await dlg.getByRole('button',{name:'添加变量'}).click();
   await dlg.getByLabel('变量名 3').fill('service');
   await dlg.getByLabel('变量值 3').fill('库存 & API');
-  await dlg.getByRole('button',{name:'保存环境'}).click();await dlg.waitFor({state:'hidden'});
+  await saveAndSelectEnvironment(page);await dlg.waitFor({state:'hidden'});
 }
 async function verifyResponse(env){
   const response=page.getByRole('region',{name:'响应'});
@@ -54,7 +55,7 @@ try{
   const local=await endpoint('本机'),qa=await endpoint('QA');
   const counts=()=>[local.requests.length,qa.requests.length];
   await mkdir(shots,{recursive:true});await launch();
-  await button('导入请求').click();
+  await button('导入').click();
   const url='{{baseUrl}}/health?service={{service}}';
   await page.getByRole('textbox',{name:'导入内容'}).fill("curl '"+url+"' -H 'Authorization: Bearer {{token}}'");
   await button('填入请求').click();
@@ -70,11 +71,11 @@ try{
   await page.getByText('缺少变量：token',{exact:true}).waitFor();assert.equal(await button('发送').isDisabled(),true);
   assert.equal(await page.getByLabel('目标主机').innerText(),qa.host);
   assert.deepEqual(counts(),[1,0]);
-  await button('编辑环境').click();
-  const edit=page.getByRole('dialog',{name:'编辑环境'});
+  await editCurrentEnvironment(page);
+  const edit=page.getByRole('dialog',{name:'管理环境'});
   await edit.getByLabel('变量值 2').fill(qa.token);
   await edit.screenshot({path:path.join(shots,'edit.png')});
-  await button('保存环境').click();await edit.waitFor({state:'hidden'});
+  await saveAndSelectEnvironment(page);await edit.waitFor({state:'hidden'});
   await envSelect().selectOption({label:'本机'});await envSelect().selectOption({label:'QA'});
   await button('请求头').click();assert.equal(await page.getByLabel('请求头值 1').inputValue(),'Bearer {{token}}');
   assert.equal(await page.getByLabel('目标主机').innerText(),qa.host);

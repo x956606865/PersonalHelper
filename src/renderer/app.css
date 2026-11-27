@@ -674,3 +674,9 @@ select.compact-select:not(:where([multiple], [size]:not([size="1"]))) { --arrow-
 .comfy-large { flex: 1; gap: 10px; padding-bottom: 8px; }
 .comfy-device { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
 .comfy-history { display: grid; gap: 4px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+
+.icon-button-hint {
+  position:fixed;inset:auto;margin:0;max-width:min(32ch,calc(100vw - 12px));overflow-wrap:anywhere;
+  padding:5px 9px;border:0;border-radius:6px;pointer-events:none;
+  background:var(--foreground);color:var(--background);font:500 12px/1.45 system-ui;
+}

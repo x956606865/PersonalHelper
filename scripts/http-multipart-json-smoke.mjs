@@ -43,7 +43,7 @@ try{
   const page=await app.firstWindow();page.setDefaultTimeout(10000);await page.emulateMedia({reducedMotion:'reduce'});
   const button=name=>page.getByRole('button',{name,exact:true});
   async function importCurl(curl){
-    await button('导入请求').click();await page.getByLabel('导入内容').fill(curl);
+    await button('导入').click();await page.getByLabel('导入内容').fill(curl);
     await button('填入请求').click();await page.getByRole('dialog').waitFor({state:'hidden'});
   }
   async function chooseFile(){

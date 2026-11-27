@@ -66,7 +66,7 @@ try{
   await app.evaluate(({clipboard})=>{clipboard.writeText=async text=>{globalThis.timeoutCurl=text;};});
   await button('复制为 cURL').click();await page.getByText('已复制 cURL',{exact:true}).waitFor();
   const curl=await app.evaluate(()=>globalThis.timeoutCurl);assert.match(curl,/--max-time 1\b/);
-  await button('导入请求').click();await dialog().getByLabel('导入内容').fill(curl);
+  await button('导入').click();await dialog().getByLabel('导入内容').fill(curl);
   await dialog().getByRole('button',{name:'填入请求',exact:true}).click();await dialog().waitFor({state:'hidden'});
   assert.equal(await seconds().inputValue(),'1');assert.equal(hits.length,3);
 

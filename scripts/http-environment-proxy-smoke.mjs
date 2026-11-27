@@ -1,3 +1,4 @@
+import {editCurrentEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -73,11 +74,11 @@ try{
     await api.save({id:crypto.randomUUID(),name:'查订单',request:{method:'POST',url:'/orders',headers:[['X-Env','{{env}}']],body:'订单 42'}});
   },{'本机':local,QA:qa});
   await button('接口').click();await button('POST 查订单').click();await env().selectOption({label:'QA'});
-  await button('编辑环境').click();const field=()=>dialog().getByLabel('HTTP 代理');
+  await editCurrentEnvironment(page);const field=()=>dialog().getByLabel('HTTP 代理');
   await field().fill('localhost/bad');await button('保存环境').click();await dialog().getByRole('alert').waitFor();
-  await field().fill(proxyUrl);await button('保存环境').click();await dialog().waitFor({state:'hidden'});
-  await app.close();app=undefined;await launch();await button('接口').click();await button('编辑环境').click();
-  assert.equal(await field().inputValue(),proxyUrl);await shot('settings',dialog());await button('取消').click();
+  await field().fill(proxyUrl);await saveAndSelectEnvironment(page);await dialog().waitFor({state:'hidden'});
+  await app.close();app=undefined;await launch();await button('接口').click();await editCurrentEnvironment(page);
+  assert.equal(await field().inputValue(),proxyUrl);await shot('settings',dialog());await button('关闭').click();
   await env().selectOption({label:'本机'});await preview('直连',local);await button('返回编辑').click();
   assert.deepEqual(hits,[]);assert.deepEqual(forwarded,[]);
   await button('发送').click();await page.getByText('LOCAL OK',{exact:true}).waitFor();

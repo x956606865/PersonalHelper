@@ -29,7 +29,7 @@ async function launch(){
   await page.emulateMedia({reducedMotion:'reduce'});await button('接口').click();
 }
 async function load(expected){
-  await button('导入请求').click();await dialog().getByLabel('接口文件').setInputFiles(file);
+  await button('导入').click();await dialog().getByLabel('导入文件').setInputFiles(file);
   await dialog().getByText(expected,{exact:true}).waitFor();
   if(expected==='跳过')await button('取消').click();
   else await button('导入 1 条请求').click();

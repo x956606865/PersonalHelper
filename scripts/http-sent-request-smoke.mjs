@@ -1,3 +1,4 @@
+import {editCurrentEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -114,8 +115,8 @@ try{
     assert.equal(await page.getByLabel('鉴权方式').inputValue(),'bearer');
     assert.equal(await page.getByLabel('环境变量名').inputValue(),'token');
     const rotated='private-token-'+randomUUID();
-    await button('编辑环境').click();
-    await dialog.getByLabel('变量值 2').fill(rotated);await button('保存环境').click();await dialog.waitFor({state:'hidden'});
+    await editCurrentEnvironment(page);
+    await dialog.getByLabel('变量值 2').fill(rotated);await saveAndSelectEnvironment(page);await dialog.waitFor({state:'hidden'});
     await url.fill(qa+'/orders/43?tag=one&tag=two');
     await button('请求体').click();
     assert.equal(hits.QA.length,1);assert.equal(hits.本机.length,0);

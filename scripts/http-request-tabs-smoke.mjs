@@ -1,3 +1,4 @@
+import {newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
@@ -44,8 +45,8 @@ try{
   const env=page.getByLabel('当前环境'),url=page.getByLabel('请求 URL'),dialog=page.getByRole('dialog');
   const screenshot=name=>page.locator('main.http-page').screenshot({path:path.join(shots,name+'.png')});
   async function createEnv(name,base){
-    await env.selectOption('new');await dialog.getByLabel('环境名称').fill(name);
-    await dialog.getByLabel('变量值 1').fill(base);await button('保存环境').click();await dialog.waitFor({state:'hidden'});
+    await newEnvironment(page);await dialog.getByLabel('环境名称').fill(name);
+    await dialog.getByLabel('变量值 1').fill(base);await saveAndSelectEnvironment(page);await dialog.waitFor({state:'hidden'});
   }
   async function save(name){
     await button('保存请求').click();await dialog.getByLabel('请求名称').fill(name);
@@ -53,7 +54,7 @@ try{
   }
   await button('接口').click();
   await createEnv('QA',qaUrl);
-  await button('导入请求').click();await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/upload?batch=qa73' -F 'note="+note+"' -F 'files=@manifest.txt'");
+  await button('导入').click();await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/upload?batch=qa73' -F 'note="+note+"' -F 'files=@manifest.txt'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   const session=await page.context().newCDPSession(page);
   try{

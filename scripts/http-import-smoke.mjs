@@ -20,7 +20,7 @@ const server=createServer((req,res)=>{
 const button=name=>page.getByRole('button',{name,exact:true});
 const dialog=()=>page.getByRole('dialog');
 const list=()=>page.evaluate(()=>window.reiPanel.http.list());
-const open=()=>button('导入请求').click();
+const open=()=>button('导入').click();
 async function launch(){
   app=await _electron.launch({executablePath:path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'),
     args:['--core-user-data='+profile,'--use-mock-keychain']});
@@ -67,7 +67,7 @@ paths:
   await launch();
   await button('新建文件夹').click();await dialog().getByLabel('文件夹名称').fill('业务接口');
   await button('创建').click();await dialog().waitFor({state:'hidden'});
-  await paste('{"unexpected":true}');await dialog().getByText(/未识别接口格式/).waitFor();
+  await paste('{"unexpected":true}');await dialog().getByText(/未识别文件内容/).waitFor();
   await button('取消').click();assert.equal((await list()).length,0);
   await open();await button('文档 URL').click();await dialog().getByLabel('文档地址').fill(base+'/docs/openapi.yaml');
   assert.equal(documentReads,0);
@@ -104,7 +104,7 @@ paths:
     const text=typeof item.source==='string'?item.source:JSON.stringify(item.source);
     const before=await list();
     if(index===0){
-      await open();await dialog().getByLabel('接口文件').setInputFiles({name:'swagger.json',mimeType:'application/json',buffer:Buffer.from(text)});
+      await open();await dialog().getByLabel('导入文件').setInputFiles({name:'swagger.json',mimeType:'application/json',buffer:Buffer.from(text)});
     }else await paste(text);
     await dialog().getByText(item.format,{exact:true}).waitFor();
     assert.equal((await list()).length,before.length);

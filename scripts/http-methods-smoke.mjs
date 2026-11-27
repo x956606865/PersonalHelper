@@ -27,7 +27,7 @@ async function launch(){
   await button('接口').click();
 }
 async function fillCurl(command){
-  await button('导入请求').click();await page.getByLabel('导入内容').fill(command);
+  await button('导入').click();await page.getByLabel('导入内容').fill(command);
   await button('填入请求').click();await page.getByRole('dialog').waitFor({state:'hidden'});
 }
 async function send(expected){

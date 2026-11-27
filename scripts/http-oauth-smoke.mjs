@@ -1,3 +1,4 @@
+import {editCurrentEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -116,7 +117,7 @@ try{
     grant_type:'client_credentials',accessTokenUrl:'{{baseUrl}}/oauth/token',clientId:'{{clientId}}',clientSecret:'{{orderCredential}}',scope:'orders.read orders.list',client_authentication:'header'});
   assert.deepEqual(counts(),[2,3,1,1]);
   // Rotate the local secret after caching. The old grant must no longer authorize a send.
-  await button('编辑环境').click();await field('变量值 3').fill('wrong-fixture');await button('保存环境').click();
+  await editCurrentEnvironment(page);await field('变量值 3').fill('wrong-fixture');await saveAndSelectEnvironment(page);
   await button('发送').click();await page.getByText(/OAuth Token 服务返回 HTTP 401/).first().waitFor();
   assert.deepEqual(counts(),[2,3,2,1]);
   await app.close();app=undefined;

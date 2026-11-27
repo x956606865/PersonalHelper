@@ -69,7 +69,7 @@ try{
   await launch();
   await page.evaluate(async envs=>{for(const e of envs)await window.reiPanel.http.saveEnvironment({id:e.id,name:e.name,
     variables:[{key:'baseUrl',value:e.base,secret:false},{key:'clientId',value:e.clientId,secret:false}]});},clients.map(({token,...env})=>env));
-  await button('接口').click();await button('导入请求').click();await field('接口文件').setInputFiles(source);await button('导入 1 条请求').click();await button('GET 我的账号').click();
+  await button('接口').click();await button('导入').click();await field('导入文件').setInputFiles(source);await button('导入 1 条请求').click();await button('GET 我的账号').click();
   await field('当前环境').selectOption(clients[0].id);await field('请求 URL').fill('{{baseUrl}}/me?view=detail');
   await button('鉴权').click();assert.equal(await field('鉴权方式').inputValue(),'pkce');assert.equal(await field('授权 URL').inputValue(),issuer+'/authorize');
   assert.equal(await field('Token URL').inputValue(),issuer+'/token');assert.equal(await field('Scope（可选）').inputValue(),'profile.read');

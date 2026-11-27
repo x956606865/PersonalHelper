@@ -1,3 +1,4 @@
+import {newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -33,10 +34,10 @@ try{
   const template='{{baseUrl}}/orders/{orderId}/items/{itemId}?view=detail';
   const raw='/orders/42/items/%E4%B8%AD%E6%96%87%20A%2FB?view=detail';
   await mkdir(shots,{recursive:true});await launch();
-  await page.getByLabel('当前环境').selectOption('new');
+  await newEnvironment(page);
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('环境名称').fill('本机');await dialog.getByLabel('变量值 1').fill(base);
-  await button('保存环境').click();await dialog.waitFor({state:'hidden'});
+  await saveAndSelectEnvironment(page);await dialog.waitFor({state:'hidden'});
   // Only single braces in the path introduce fields; repeated names share one input.
   await url().fill('{{baseUrl}}/{id}/{id}?q={other}#fragment-{ignored}');
   assert.equal(await page.getByRole('group',{name:'路径参数'}).getByRole('textbox').count(),1);

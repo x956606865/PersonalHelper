@@ -1,8 +1,9 @@
+import {insomniaEnvironments} from './environments';
 import {defaultOAuthCallback} from '../http-oauth';
 import {httpAuth,type HttpAuth} from '../http-auth';
 import type {HttpRequest,RequestExample} from '../http-client';
 import {allowsHttpBody} from '../http-method';
-import {queryParts} from '../http-environment';
+import {httpEnvironment,variableKey,queryParts,type HttpEnvironment} from '../http-environment';
 import {active,appendQuery,draft,ImportPreview,literal,obj,pairs,pausedQueryRows,rows,setForm,setHeader,str,type Fields} from './common';
 
 function colonParams(url:string){
@@ -130,6 +131,7 @@ export function readHar(doc:Fields){
 const insomniaVars=(value:string)=>value.replace(/\{\{\s*_\.([\w]+)\s*\}\}/g,'{{$1}}');
 export function readInsomnia(doc:Fields){
   const preview=new ImportPreview('Insomnia');
+  insomniaEnvironments(preview,doc);
   function add(item:Fields,path:string[]){
     preview.add(str(item.name),path,()=>{
       if(item.method===undefined)throw new Error('仅支持 HTTP 请求');
@@ -168,13 +170,29 @@ export function readInsomnia(doc:Fields){
 
 export function readApifox(doc:Fields){
   const preview=new ImportPreview('Apifox');
-  function visit(items:unknown,path:string[]){
+  const environments=rows(doc.environments);
+  const serviceKeys=new Map<string,string>();
+  const names=new Set(environments.flatMap(env=>rows(env.variables).map(v=>str(v.name??v.key))));
+  function serviceKey(id:string){
+    if(!id || id==='default')return 'baseUrl';
+    let key=serviceKeys.get(id);
+    if(!key){
+      key='baseUrl_'+id.replace(/[^A-Za-z0-9_]/g,'_');
+      while(names.has(key))key+='_';
+      names.add(key);serviceKeys.set(id,key);
+    }
+    return key;
+  }
+  const servers=rows(obj(doc.projectSetting).servers);
+  function visit(items:unknown,path:string[],parentServer=''){
     for(const item of rows(items)){
+      const server=String(item.serverId || parentServer);
       if(item.api){
         const api=obj(item.api),params=obj(api.parameters),body=obj(api.requestBody);
         function requestFor(p:Fields,payload:Fields){
           const route=str(api.path);
-          const request=draft(api.method,appendQuery(route.startsWith('/')?'{{baseUrl}}'+route:route,pairs(p.query)));
+          const key=serviceKey(String(api.serverId || server));
+          const request=draft(api.method,appendQuery(route.startsWith('/')?'{{'+key+'}}'+route:route,pairs(p.query)));
           request.pathParams=pairs(p.path);request.headers=pairs(p.header);
           const mime=payload.type==='json'?'application/json':str(payload.type);
           if(mime==='multipart/form-data' || mime==='application/x-www-form-urlencoded')setForm(request,payload.parameters,mime);
@@ -202,10 +220,39 @@ export function readApifox(doc:Fields){
           }
         }
       }
-      if(Array.isArray(item.items))visit(item.items,[...path,str(item.name)]);
+      if(Array.isArray(item.items))visit(item.items,[...path,str(item.name)],server);
     }
   }
   visit(doc.apiCollection,[]);
+  const defaultModule=String(servers.find(s=>s.id==='default')?.moduleId??'');
+  for(const env of environments){
+    const urls=obj(env.baseUrls);
+    for(const [id,url] of Object.entries(urls)){
+      if(id!==defaultModule && !(url===env.baseUrl && !servers.length))serviceKey(id);
+    }
+  }
+  for(const env of environments){
+    const name=str(env.name).trim();
+    const urls=obj(env.baseUrls);
+    const address=str(env.baseUrl)||str(urls.default)||str(urls[defaultModule])||(Object.keys(urls).length===1?str(Object.values(urls)[0]):'');
+    const variables=new Map<string,HttpEnvironment['variables'][number]>();
+    for(const row of rows(env.variables)){
+      const key=str(row.name??row.key);
+      if(!variableKey.safeParse(key).success){
+        preview.warnings.add('环境「'+name+'」含有不支持的变量名，已跳过该变量。');continue;
+      }
+      const value=literal(row.value??'') || literal(row.initialValue);
+      variables.set(key,{key,value,secret:[row.securityType,row.type].some(type=>str(type).toLowerCase()==='secret'),enabled:row.enabled!==false});
+    }
+    if(address || !variables.has('baseUrl'))variables.set('baseUrl',{key:'baseUrl',value:address,secret:false});
+    for(const [id,key] of serviceKeys){
+      variables.set(key,{key,value:str(urls[id]),secret:false});
+      if(!urls[id])preview.warnings.add('环境「'+name+'」缺少服务 '+id+' 的地址，请补充 '+key+'。');
+    }
+    const result=httpEnvironment.safeParse({id:crypto.randomUUID(),name,variables:[...variables.values()]});
+    if(result.success)preview.environments.push(result.data);
+    else preview.warnings.add('环境「'+name+'」未导入，请检查环境名称、变量数量和长度。');
+  }
   return preview;
 }
 

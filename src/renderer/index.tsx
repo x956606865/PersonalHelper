@@ -1,3 +1,4 @@
+import { installIconButtonHints } from './components/icon-button-hints';
 import { NavigationContext } from './lib/navigation';
 import { api, errorText } from './lib/bridge';
 import { useLive } from './lib/live';
@@ -26,4 +27,5 @@ function Desktop() {
   if (workspace === undefined) return <Spinner />;
   return <NavigationContext.Provider value={prefs.data}>{dock ? <DockApp /> : <App initialWorkspace={workspace} />}</NavigationContext.Provider>;
 }
+installIconButtonHints();
 createRoot(document.getElementById('root')!).render(testing ? <CoreDiagnostics /> : <Desktop />);

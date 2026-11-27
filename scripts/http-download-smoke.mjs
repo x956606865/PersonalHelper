@@ -1,3 +1,4 @@
+import {newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -50,11 +51,11 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
   const dialog=page.getByRole('dialog'),env=page.getByLabel('当前环境'),url=page.getByLabel('请求 URL');
   const response=page.getByRole('region',{name:'响应'});
   async function environment(name,base,token){
-    await env.selectOption('new');await dialog.getByLabel('环境名称').fill(name);await dialog.getByLabel('变量值 1').fill(base);
-    await dialog.getByLabel('变量值 2').fill(token);await button('保存环境').click();await dialog.waitFor({state:'hidden'});
+    await newEnvironment(page);await dialog.getByLabel('环境名称').fill(name);await dialog.getByLabel('变量值 1').fill(base);
+    await dialog.getByLabel('变量值 2').fill(token);await saveAndSelectEnvironment(page);await dialog.waitFor({state:'hidden'});
   }
   await button('接口').click();await environment('本机',localUrl,'unused-local');await environment('QA',qaUrl,secret);
-  await button('导入请求').click();await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/report.zip?kind=weekly' -H 'Authorization: Bearer {{token}}'");
+  await button('导入').click();await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/report.zip?kind=weekly' -H 'Authorization: Bearer {{token}}'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   const history=()=>page.evaluate(()=>window.reiPanel.http.history({page:0}));
   await chooseDestination(app,undefined,'report.zip');await button('发送并下载').click();await button('发送并下载').waitFor();

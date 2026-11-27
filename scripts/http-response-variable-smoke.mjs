@@ -1,3 +1,4 @@
+import {newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -36,11 +37,11 @@ try{
   const response=page.getByRole('region',{name:'响应'});
   const shot=name=>page.screenshot({path:path.join(shots,name+'.png')});
   async function environment(name,base,value){
-    await env.selectOption('new');await dialog.getByLabel('环境名称').fill(name);await dialog.getByLabel('变量值 1').fill(base);
+    await newEnvironment(page);await dialog.getByLabel('环境名称').fill(name);await dialog.getByLabel('变量值 1').fill(base);
     if(value){
       await button('添加变量').click();await dialog.getByLabel('变量名 3').fill('deploymentId');await dialog.getByLabel('变量值 3').fill(value);
     }
-    await button('保存环境').click();await dialog.waitFor({state:'hidden'});return env.inputValue();
+    await saveAndSelectEnvironment(page);await dialog.waitFor({state:'hidden'});return env.inputValue();
   }
   async function nameTab(name){
     await button('保存请求').click();await dialog.getByLabel('请求名称').fill(name);await button('保存').click();await dialog.waitFor({state:'hidden'});

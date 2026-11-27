@@ -99,7 +99,7 @@ try{
   const otherPending=login('start',otherHeld);await waitForLogin(otherHeld.grant.redirectUri);
   await button('接口').click();await button('GET 检查账号').click();
   const picker=page.getByLabel('当前环境',{exact:true});
-  await picker.selectOption(qa.id);await picker.selectOption('manage');await button('删除 QA').click();
+  await picker.selectOption(qa.id);await button('管理环境').click();await button('删除 QA').click();
   const confirmation=page.getByRole('dialog',{name:'删除环境「QA」？'});
   await confirmation.getByText(/清除 OAuth 凭据/).waitFor();
   await page.mouse.move(0,0);await confirmation.screenshot({path:path.join(shots,'delete-environment.png'),animations:'disabled'});

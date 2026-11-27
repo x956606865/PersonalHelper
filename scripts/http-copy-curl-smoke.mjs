@@ -1,3 +1,4 @@
+import {newEnvironment,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -35,13 +36,13 @@ try{
   const button=name=>page.getByRole('button',{name,exact:true});
   const dialog=page.getByRole('dialog'),url=page.getByLabel('请求 URL'),env=page.getByLabel('当前环境');
   async function environment(name,address,credential){
-    await env.selectOption('new');await dialog.getByLabel('环境名称').fill(name);await dialog.getByLabel('变量值 1').fill(address);
-    await dialog.getByLabel('变量值 2').fill(credential);await button('保存环境').click();await dialog.waitFor({state:'hidden'});
+    await newEnvironment(page);await dialog.getByLabel('环境名称').fill(name);await dialog.getByLabel('变量值 1').fill(address);
+    await dialog.getByLabel('变量值 2').fill(credential);await saveAndSelectEnvironment(page);await dialog.waitFor({state:'hidden'});
   }
   await button('接口').click();
   await environment('本机',localUrl,'unused-local');await url.fill('{{baseUrl}}/local');
   await button('新建请求').click();await environment('QA',qaUrl,token);
-  await button('导入请求').click();
+  await button('导入').click();
   await dialog.getByLabel('导入内容').fill("curl '{{baseUrl}}/old' -H 'Authorization: Bearer {{token}}' --json '{}'");
   await button('填入请求').click();await dialog.waitFor({state:'hidden'});
   await button('保存请求').click();await dialog.getByLabel('请求名称').fill('发布检查');await button('保存').click();

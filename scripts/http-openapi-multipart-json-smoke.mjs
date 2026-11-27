@@ -56,7 +56,7 @@ try{
   const page=await app.firstWindow();page.setDefaultTimeout(9000);await page.emulateMedia({reducedMotion:'reduce'});
   const button=name=>page.getByRole('button',{name,exact:true});
   const dialog=page.getByRole('dialog');
-  await button('接口').click();await button('导入请求').click();await dialog.getByLabel('接口文件').setInputFiles(spec);
+  await button('接口').click();await button('导入').click();await dialog.getByLabel('导入文件').setInputFiles(spec);
   await button('导入 1 条请求').click();await dialog.waitFor({state:'hidden'});
   await button('POST 导入库存清单').click();await button('请求体').click();
   const json=async n=>JSON.parse(await page.getByLabel('JSON 值 '+n,{exact:true}).inputValue());

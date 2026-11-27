@@ -30,7 +30,7 @@ async function launch(){
 const btn=name=>page.getByRole('button',{name,exact:true});
 const shot=name=>page.locator('main.http-page').screenshot({path:path.join(shots,name+'.png')});
 async function fillCurl(command){
-  await btn('导入请求').click();
+  await btn('导入').click();
   await page.getByRole('textbox',{name:'导入内容'}).fill(command);
   await btn('填入请求').click();
 }

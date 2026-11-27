@@ -28,7 +28,7 @@ async function quit(){
   const closed=app.waitForEvent('close');await app.evaluate(({app})=>app.quit()).catch(()=>{});await closed;app=undefined;
 }
 async function preview(){
-  await button('导入请求').click();await dialog().getByLabel('接口文件').setInputFiles(file);
+  await button('导入').click();await dialog().getByLabel('导入文件').setInputFiles(file);
   await dialog().getByRole('checkbox',{name:'查订单'}).waitFor();
 }
 async function confirm(){await button('导入 1 条请求').click();await dialog().waitFor({state:'hidden'});}

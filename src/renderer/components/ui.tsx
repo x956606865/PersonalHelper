@@ -5,7 +5,7 @@ import { errorText } from '../lib/error-text';
 import { Icon } from './icon';
 import type { IconName } from './icon';
 
-type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string; action?: { label: string; run: () => void }; leaving?: boolean };
+type Toast = { id: number; tone: 'error' | 'success' | 'info'; text: string; action?: { label: string; run: () => void; durationMs?: number }; leaving?: boolean };
 const TOAST_EXIT_MS = 220;
 const ToastContext = createContext<(tone: Toast['tone'], text: string, action?: Toast['action']) => () => void>(() => () => {});
 export const useToast = () => useContext(ToastContext);
@@ -17,12 +17,12 @@ export function ToastHost({ children }: { children: ReactNode }) {
     const id = next.current++;
     setToasts((list) => [...list.slice(-3), { id, tone, text, action }]);
     const dismiss = () => setToasts(list => list.filter(item => item.id !== id));
-    if (action) return dismiss;
+    if (action && action.durationMs === undefined) return dismiss;
     // Mark first so the exit animation can play, then drop it.
     setTimeout(() => {
       setToasts((list) => list.map((t) => t.id === id ? { ...t, leaving: true } : t));
       setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), TOAST_EXIT_MS);
-    }, tone === 'error' ? 7000 : 3500);
+    }, action?.durationMs ?? (tone === 'error' ? 7000 : 3500));
     return dismiss;
   }, []);
   const icon: Record<Toast['tone'], IconName> = { error: 'octagonX', success: 'circleCheck', info: 'info' };

@@ -29,7 +29,7 @@ async function saveExample(name){
   await requestMenu(page,'保存为新示例');await field('示例名称').fill(name);await button('保存示例').click();await dialog().waitFor({state:'hidden'});
 }
 async function importFile(name,content,count){
-  await button('导入请求').click();await field('接口文件').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(content))});
+  await button('导入').click();await field('导入文件').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(content))});
   await dialog().getByText('· '+count+' 个示例',{exact:false}).waitFor();
   await button('导入 1 条请求').click();await dialog().waitFor({state:'hidden'});
 }

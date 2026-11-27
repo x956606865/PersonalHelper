@@ -88,7 +88,7 @@ try{
   const json=await readFile(filePath,'utf8');assert.ok(!json.includes(token) && !json.includes(session));
   const [archived]=JSON.parse(json).item[0].item[0].response;
   assert.equal(archived.originalRequest.body.raw,body(0));assert.equal(archived.body,example.response.body);
-  await button('导入请求').click();await field('接口文件').setInputFiles(filePath);
+  await button('导入').click();await field('导入文件').setInputFiles(filePath);
   await button('导入 1 条请求').click();await dialog().waitFor({state:'hidden'});
   const imported=await page.evaluate(async id=>(await window.reiPanel.http.list()).find(item=>item.id!==id),entry.id);
   assert.deepEqual(imported.examples[0].response,example.response);assert.equal(imported.examples[0].body,body(0));

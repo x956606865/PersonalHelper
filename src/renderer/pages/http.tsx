@@ -42,8 +42,8 @@ import {SentRequestView} from './http-sent-request';
 import {HttpHistoryDialog} from './http-history';
 import {ResponseVariableDialog} from './http-response-variable';
 import type {ResponseField} from './http-json-lines';
+import {EnvironmentBadge} from './http-environment';
 import {EnvironmentManager} from './http-environment-manager';
-import {EnvironmentDialog} from './http-environment';
 import {HttpImportDialog} from './http-import';
 import {Icon} from '../components/icon';
 import {Dialog,Notice,useToast} from '../components/ui';
@@ -287,7 +287,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const [showHistory,setShowHistory]=useState(false);
   const [environments,setEnvironments]=useState<HttpEnvironment[]>([]);
   const [field,setField]=useState<ResponseField>();
-  const [envDialog,setEnvDialog]=useState<'new'|'edit'|'import'|'manage'>();
+  const [manageEnvs,setManageEnvs]=useState(false);
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
@@ -764,13 +764,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
 
   const socketBusy=!!active.socketPhase && active.socketPhase!=='closed';
   const handshake=active.ws?resolveSocketHandshake(active.ws,defaults,policy,environment,ancestorPolicies):undefined;
-  function environmentCredentialKeys(){
+  function environmentCredentialKeys(imported:Pick<HttpRequest,'url'|'headers'>[]=[]){
     const httpEntries=entries.filter(e=>e.kind!=='websocket');
     const sources=httpEntries.flatMap(e=>e.examples?.flatMap(x=>x.source?[x.source]:[])??[]);
     const keys=credentialVariableNames([projectPolicy,...folders,...entries,...tabs,...sources].map(item=>item.auth));
     // A request may bind a credential directly in a header or a query parameter.
     const sharedQuery=[...projectQuery,...folders.flatMap(f=>f.query??[])];
-    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),
+    for(const request of [{url:'?'+encodeHttpPairs(sharedQuery.map(r=>r.pair)),headers:projectPolicy.headers??[]},...httpEntries.map(e=>e.request),...tabs.map(t=>t.draft),...imported,
       ...[...entries.flatMap(e=>e.kind==='websocket'?[e.request]:[]),...tabs.flatMap(t=>t.ws?[t.ws]:[])].map(ws=>({url:ws.url,headers:ws.headers?.map(r=>r.pair)??[]})),...sources,...folders.map(f=>({url:'',headers:f.headers??[]}))]){
       const {query}=queryParts(request.url);
       for(const [key,value] of [...request.headers,...new URLSearchParams(query)]){
@@ -798,24 +798,13 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     return entries.find(e=>e.id===item.id)?.name??(item.draftCopy?item.draftCopy.name+' · 副本 '+item.number:(item.ws?'WebSocket ':'新请求 ')+item.number);
   }
   const environmentControls=<>
-    <label>环境<select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>{
-      const value=e.target.value;
-      if(value==='new' || value==='import' || value==='manage')setEnvDialog(value);
-      else if(value==='cookies')setShowCookies(true);
-      else if(value==='export' && environment)void exportEnvironment(environment);
-      else selectEnvironment(value);
-    }}>
+    <label><EnvironmentBadge name={environment?.name??''}/><select disabled={busy || socketBusy} aria-label="当前环境" className="input" value={envId} onChange={e=>selectEnvironment(e.target.value)}>
       <option value="">无环境</option>
       {envId && !environment && <option value={envId} disabled>{libraryReady?'请选择环境':'读取环境中…'}</option>}
       {environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}
-      {!active.ws && <option value="cookies" disabled={!!envId && !environment}>管理 Cookie…</option>}
-      <option value="manage" disabled={!libraryReady}>管理环境…</option>
-      <option value="new">＋ 新建环境…</option>
-      <option value="import" disabled={!libraryReady}>导入 Postman 环境…</option>
-      {environment && <option value="export" disabled={!libraryReady}>导出当前环境…</option>}
     </select></label>
-    {environment && <button className="btn btn-ghost btn-icon btn-sm" disabled={busy || socketBusy} title="编辑环境"
-      aria-label="编辑环境" onClick={()=>setEnvDialog('edit')}><Icon name="settings" size={14}/></button>}
+    <button className="btn btn-ghost btn-icon btn-sm" disabled={!libraryReady} title="管理环境"
+      aria-label="管理环境" onClick={()=>setManageEnvs(true)}><Icon name="menu" size={14}/></button>
   </>;
   const authFields=<AuthFields http={!active.ws} auth={active.auth} change={auth=>update({auth})} variables={variableNames}
     inherit="继承上级" source={folderAuthSource(chain[0],folderIndex.paths,projectPolicy.auth)}/>;
@@ -847,7 +836,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     <header className="page-head"><div className="http-page-heading"><h1 className="page-title">接口管理</h1>
       <button className="btn btn-ghost btn-sm http-library-switch" aria-expanded={libraryOpen} aria-controls={panelId+'-library'}
         onClick={()=>setLibraryOverride(!libraryOpen)}><Icon name="folder" size={14}/>请求库</button></div>
-      <div className="http-page-tools"><button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入请求</button>
+      <div className="http-page-tools"><button className="btn btn-secondary" onClick={()=>dialog('import')}><Icon name="download"/>导入</button>
         <div className="http-environment-picker">{environmentControls}</div></div></header>
     {draftError && <Notice tone="error">草稿未能保存到此设备，退出前请复制需要保留的内容。</Notice>}
     {showRecovery && initial && <Notice tone="warning" actions={<button className="btn btn-ghost btn-sm" onClick={()=>setShowRecovery(false)}>知道了</button>}>
@@ -860,7 +849,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(action==='create')openLibraryEntry(entry,undefined,true);
         setExampleDialog({entryId:entry.id,action,example});
       }}
-      manageEnvironments={()=>setEnvDialog('manage')} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} foldersChanged={changed=>{
+      manageEnvironments={()=>setManageEnvs(true)} libraryReady={libraryReady} projectPolicy={projectPolicy} projectPolicyChanged={setProjectPolicy} projectQuery={projectQuery} projectQueryChanged={setProjectQuery} foldersChanged={changed=>{
         const ids=new Set(changed.map(folder=>folder.id));
         setFolders(rows=>[...rows.filter(folder=>!ids.has(folder.id)),...changed]);
       }} entriesChanged={rememberEntries} copy={duplicate} deleted={forgetEntries} running={key=>tabs.some(t=>t.id===key && (!!t.transfer || (!!t.socketPhase && t.socketPhase!=='closed')))}/><div className="http-work">
@@ -961,6 +950,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
             disabled={name==='请求体' && !allowsHttpBody(draft.method)} onClick={()=>update({tab:name})}>{name}</button>)}
             <button type="button" className="http-config-trigger" aria-label="请求设置" title="请求设置" popoverTarget={panelId+'-settings'}><Icon name="settings" size={14}/>设置</button>
             <div id={panelId+'-settings'} popover="auto" className="http-transport-options http-config-panel" role="group" aria-label="请求设置">
+              <button className="btn btn-ghost btn-sm" disabled={!!envId && !environment} onClick={e=>{e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();setShowCookies(true);}}>管理 Cookie</button>
               {(isEnvironmentPath(draft.url) || !!draft.baseUrlVariable) && <BaseUrlField value={draft.baseUrlVariable} inherited={baseDefault.variable} variables={baseVariables}
                 change={value=>setDraft({...draft,baseUrlVariable:value||undefined})}/>}
               <label className="http-timeout-option" title="留空使用默认值：普通请求 60 秒，下载不限时">超时
@@ -1006,16 +996,12 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     }}/>}
     {showCookies && <HttpCookieDialog key={environment?.id} environment={environment} url={resolved.request.url} close={()=>setShowCookies(false)}/>}
     {showHistory && <HttpHistoryDialog edit={openHistory} requestId={selected?.id} name={selected?.name} close={()=>setShowHistory(false)}/>}
-    {envDialog==='manage' && <EnvironmentManager environments={environments} credentialKeys={environmentCredentialKeys()}
+    {manageEnvs && <EnvironmentManager currentId={envId} exportData={env=>void exportEnvironment(env)} environments={environments} credentialKeys={environmentCredentialKeys()}
       tabNames={env=>tabs.filter(t=>t.envId===env).map(tabTitle)} saved={rememberEnvironment}
       deleted={removed=>{
         setEnvironments(rows=>rows.filter(env=>env.id!==removed));
         if(localStorage.getItem(environmentKey)===removed)localStorage.removeItem(environmentKey);
-      }} close={()=>setEnvDialog(undefined)}/>}
-    {envDialog && envDialog!=='manage' && <EnvironmentDialog mode={envDialog} initial={envDialog==='edit'?environment:undefined} existingNames={environments.map(e=>e.name)} credentialKeys={environmentCredentialKeys()} close={()=>setEnvDialog(undefined)} saved={env=>{
-      rememberEnvironment(env);
-      selectEnvironment(env.id);setEnvDialog(undefined);
-    }}/>}
+      }} close={()=>setManageEnvs(false)}/>}
     {modal==='preview' && resolved.target && <RequestPreview baseSource={isEnvironmentPath(draft.url)?(effectiveDraft.baseUrlVariable+' · '+baseSource):undefined} proxyUrl={environment?.proxyUrl} request={resolved.request} templateUrl={withAuth.url}
       envName={environment?.name??'无环境'} envId={environment?.id??null} auth={policy}
       authSource={active.auth?'接口':chain[0]?folderIndex.paths.get(chain[0].id)??chain[0].name:projectPolicy.auth?'项目':'—'}
@@ -1044,8 +1030,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       close={()=>setExampleDialog(undefined)}/>}
     {modal==='responseExample' && <ExampleNameDialog examples={selectedHttp?.examples??[]} requestName={selectedHttp?undefined:active.exampleRequest?.source.url.slice(0,120)}
       save={saveResponseExample} close={()=>setModal(undefined)}/>}
-    {modal==='import' && <HttpImportDialog projectAuth={projectPolicy.auth} folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
-      saved={importedEntry} open={open} close={()=>setModal(undefined)} done={count=>{setModal(undefined);toast('success','已导入 '+count+' 条请求');}}/>}
+    {modal==='import' && <HttpImportDialog environments={environments} environmentSaved={rememberEnvironment} credentialKeys={environmentCredentialKeys} projectAuth={projectPolicy.auth} folders={folders} paths={folderIndex.paths} folderCreated={folder=>setFolders(rows=>[...rows,folder])}
+      saved={importedEntry} open={open} close={()=>setModal(undefined)} done={(count,envCount)=>{setModal(undefined);toast('success','已导入 '+[(count || !envCount) && count+' 条请求',envCount && envCount+' 个环境'].filter(Boolean).join('、'));}}/>}
     {closingTab && <Dialog title={'关闭「'+tabTitle(closingTab)+'」？'} closeLabel="关闭" description={
       (closingEntry?(folderIndex.paths.get(closingEntry.folderId??'')??'根目录')+' / '+closingEntry.name+' · ':'')+'有未保存的修改。'}
       onClose={()=>{if(!saving)setClosingId(undefined);}} footer={<>

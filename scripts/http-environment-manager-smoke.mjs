@@ -34,7 +34,7 @@ const tab=name=>page.getByRole('tab',{name,exact:true});
 const picker=()=>page.getByLabel('当前环境',{exact:true});
 const url=()=>page.getByLabel('请求 URL',{exact:true});
 const selected=()=>picker().locator('option:checked').innerText();
-const manage=()=>picker().selectOption('manage');
+const manage=()=>page.getByRole('button',{name:'管理环境',exact:true}).click();
 const inspect=pageEnv=>page.evaluate(async id=>(await window.reiPanel.http.listEnvironments()).find(env=>env.id===id),pageEnv);
 async function shot(name){
   await page.mouse.move(0,0);await dialog().screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
@@ -77,7 +77,7 @@ try{
   await button('发送').click();await page.getByText('STAGE accepted',{exact:true}).waitFor();
   await button('GET 草稿').click();await picker().selectOption(stageId);
   const draft=stage+'/orders?draft=keep';await url().fill(draft);
-  await manage();await button('编辑或重命名 Staging').click();await dialog().getByLabel('环境名称').fill('预发布');
+  await manage();await dialog().getByLabel('环境名称').fill('预发布');
   await button('保存环境').click();await button('删除 预发布').waitFor();
   await shot('manager');await button('关闭').click();
   assert.equal(await selected(),'预发布');assert.equal(await picker().inputValue(),stageId);

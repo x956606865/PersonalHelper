@@ -1,3 +1,4 @@
+import {newEnvironment,openCookies,saveAndSelectEnvironment} from './http-environment-controls.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -38,8 +39,8 @@ const button=name=>page.getByRole('button',{name,exact:true});
 const dialog=()=>page.getByRole('dialog');
 const env=()=>page.getByLabel('当前环境'),url=()=>page.getByLabel('请求 URL');
 async function createEnv(name,base){
-  await env().selectOption('new');await dialog().getByLabel('环境名称').fill(name);
-  await dialog().getByLabel('变量值 1').fill(base);await button('保存环境').click();await dialog().waitFor({state:'hidden'});
+  await newEnvironment(page);await dialog().getByLabel('环境名称').fill(name);
+  await dialog().getByLabel('变量值 1').fill(base);await saveAndSelectEnvironment(page);await dialog().waitFor({state:'hidden'});
   return env().inputValue();
 }
 async function send(status,body){
@@ -58,8 +59,8 @@ try{
   assert.equal(hits[1].header,'sid='+sid);await shot('qa-session');
   await env().selectOption(localId);await send('401 Unauthorized','需要登录');
   assert.equal(hits[2].name,'本机');assert.equal(hits[2].header,'');await shot('local-isolated');
-  await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await dialog().getByText('当前环境没有 Cookie。').waitFor();await button('关闭').click();
-  await env().selectOption(qaId);await page.getByLabel('当前环境',{exact:true}).selectOption('cookies');await dialog().getByText('sid',{exact:true}).waitFor();
+  await openCookies(page);await dialog().getByText('当前环境没有 Cookie。').waitFor();await button('关闭').click();
+  await env().selectOption(qaId);await openCookies(page);await dialog().getByText('sid',{exact:true}).waitFor();
   assert.equal(await dialog().getByRole('listitem').count(),3);
   assert.ok(!(await dialog().innerText()).includes(sid));await shot('qa-cookies');
   const sidRow=dialog().getByRole('listitem').filter({has:page.getByText('sid',{exact:true})});
