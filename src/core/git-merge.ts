@@ -216,7 +216,7 @@ function buildStageBaseIndexMap(
   baseLines: readonly string[],
   sideLines: readonly string[],
 ): StageBaseIndexMap | null {
-  const maxEditLength = baseLines.length + sideLines.length > 6000 ? 128 : 1024;
+  const maxEditLength = baseLines.length + sideLines.length > 8000 ? 64 : 1024;
   const parts = diffArrays(baseLines as string[], sideLines as string[], { maxEditLength });
   if (!parts) return null;
 
@@ -305,6 +305,8 @@ function tryResyncCleanHunk(
   tPos: number,
 ): { wStep: number; bStep: number; oStep: number; tStep: number } | null {
   const MAX_CLEAN_HUNK = Math.max(2048, wtLines.length, oursLines.length, theirsLines.length);
+  const windowCaps = [16, 256, MAX_CLEAN_HUNK];
+
   const tryOneSide = (
     changedRef: readonly string[],
     cStart: number,
@@ -313,73 +315,94 @@ function tryResyncCleanHunk(
     theirsChanged: boolean,
   ): { wStep: number; bStep: number; oStep: number; tStep: number } | null => {
     let maxKept = 0;
-    if (baseLines) {
-      while (
-        maxKept < MAX_CLEAN_HUNK &&
-        bPos + maxKept < baseLines.length &&
-        kStart + maxKept < keptRef.length &&
-        keptRef[kStart + maxKept] === baseLines[bPos + maxKept]
-      ) {
-        maxKept++;
-      }
-    } else {
-      maxKept = Math.min(MAX_CLEAN_HUNK, keptRef.length - kStart);
-    }
-
-    // #2: Allow one-sided auto-merged clean additions/edits of any size (including >512 lines and literal `<<<<<<<` tutorials)
-    // as long as `wtLines` matches `changedRef` line-for-line!
     let maxChanged = 0;
-    while (
-      maxChanged < MAX_CLEAN_HUNK &&
-      wIdx + maxChanged < wtLines.length &&
-      cStart + maxChanged < changedRef.length &&
-      wtLines[wIdx + maxChanged] === changedRef[cStart + maxChanged]
-    ) {
-      maxChanged++;
-    }
-
+    let insertedKeptUpTo = -1;
+    let scannedMFrom = 0;
     const keptAfterMap = new Map<string, number>();
-    for (let k = 0; k <= maxKept; k++) {
-      const key = kStart + k < keptRef.length ? keptRef[kStart + k]! : '\0EOF';
-      if (!keptAfterMap.has(key)) keptAfterMap.set(key, k);
-    }
 
-    for (let m = 0; m <= maxChanged; m++) {
-      if (m === 0 && maxKept === 0) continue;
-      const wAfter = wIdx + m < wtLines.length ? wtLines[wIdx + m]! : '\0EOF';
-      if (wAfter !== '\0EOF' && /^<{4,}(?:[ \t]|$)/.test(wAfter)) {
-        // Verify whether `wIdx + m` is the start of a genuine stage-anchored conflict block!
-        for (let k = 0; k <= maxKept; k++) {
-          if (m === 0 && k === 0) continue;
-          const candOPos = theirsChanged ? oPos + k : oPos + m;
-          const candTPos = theirsChanged ? tPos + m : tPos + k;
-          const probed = scanAnchoredConflictsAt(wtLines, wIdx + m, oursLines, candOPos, theirsLines, candTPos);
-          if (probed && probed.tuples.length === 1) {
-            return theirsChanged
-              ? { wStep: m, bStep: k, oStep: k, tStep: m }
-              : { wStep: m, bStep: k, oStep: m, tStep: k };
+    // #6: Expand search window exponentially (`16 -> 256 -> full`) so 8,000 1-line clean edits in a 24,000-line file
+    // each resync in O(1) instead of scanning all remaining lines into `keptAfterMap` on every hunk!
+    for (const rawCap of windowCaps) {
+      const cap = Math.min(rawCap, MAX_CLEAN_HUNK);
+      if (baseLines) {
+        while (
+          maxKept < cap &&
+          bPos + maxKept < baseLines.length &&
+          kStart + maxKept < keptRef.length &&
+          keptRef[kStart + maxKept] === baseLines[bPos + maxKept]
+        ) {
+          maxKept++;
+        }
+      } else {
+        maxKept = Math.min(cap, keptRef.length - kStart);
+      }
+
+      while (
+        maxChanged < cap &&
+        wIdx + maxChanged < wtLines.length &&
+        cStart + maxChanged < changedRef.length &&
+        wtLines[wIdx + maxChanged] === changedRef[cStart + maxChanged]
+      ) {
+        maxChanged++;
+      }
+
+      for (let k = insertedKeptUpTo + 1; k <= maxKept; k++) {
+        const key = kStart + k < keptRef.length ? keptRef[kStart + k]! : '\0EOF';
+        if (!keptAfterMap.has(key)) keptAfterMap.set(key, k);
+      }
+
+      // Notice: when `maxKept` grew in this window, earlier `m < scannedMFrom` might now match a newly added `k` in `keptAfterMap`!
+      const startM = insertedKeptUpTo < maxKept ? 0 : scannedMFrom;
+      insertedKeptUpTo = maxKept;
+
+      for (let m = startM; m <= maxChanged; m++) {
+        if (m === 0 && maxKept === 0) continue;
+        const wAfter = wIdx + m < wtLines.length ? wtLines[wIdx + m]! : '\0EOF';
+        if (wAfter !== '\0EOF' && /^<{4,}(?:[ \t]|$)/.test(wAfter)) {
+          for (let k = 0; k <= maxKept; k++) {
+            if (m === 0 && k === 0) continue;
+            const candOPos = theirsChanged ? oPos + k : oPos + m;
+            const candTPos = theirsChanged ? tPos + m : tPos + k;
+            const probed = scanAnchoredConflictsAt(wtLines, wIdx + m, oursLines, candOPos, theirsLines, candTPos);
+            if (probed && probed.tuples.length === 1) {
+              return theirsChanged
+                ? { wStep: m, bStep: k, oStep: k, tStep: m }
+                : { wStep: m, bStep: k, oStep: m, tStep: k };
+            }
           }
         }
-        // If `wAfter` is NOT a real conflict, DO NOT `continue` blindly — fall through so shared literal `<<<<<<<`
-        // tutorials right after a one-sided clean hunk (e.g. 520-line edit + shared tutorial #2) can resync via `keptAfterMap`!
+        const cAfter = cStart + m < changedRef.length ? changedRef[cStart + m]! : '\0EOF';
+        if (cAfter !== wAfter) continue;
+        const k = keptAfterMap.get(wAfter);
+        if (k === undefined || (m === 0 && k === 0)) continue;
+        if (wAfter !== '\0EOF' && wIdx + m + 1 < wtLines.length && !/^<{4,}(?:[ \t]|$)/.test(wtLines[wIdx + m + 1]!)) {
+          const w2 = wtLines[wIdx + m + 1]!;
+          const c2 = cStart + m + 1 < changedRef.length ? changedRef[cStart + m + 1] : undefined;
+          const k2 = kStart + k + 1 < keptRef.length ? keptRef[kStart + k + 1] : undefined;
+          if (c2 !== w2 && k2 !== w2) continue;
+        }
+        return theirsChanged
+          ? { wStep: m, bStep: k, oStep: k, tStep: m }
+          : { wStep: m, bStep: k, oStep: m, tStep: k };
       }
-      const cAfter = cStart + m < changedRef.length ? changedRef[cStart + m]! : '\0EOF';
-      if (cAfter !== wAfter) continue;
-      const k = keptAfterMap.get(wAfter);
-      if (k === undefined || (m === 0 && k === 0)) continue;
-      if (wAfter !== '\0EOF' && wIdx + m + 1 < wtLines.length && !/^<{4,}(?:[ \t]|$)/.test(wtLines[wIdx + m + 1]!)) {
-        const w2 = wtLines[wIdx + m + 1]!;
-        const c2 = cStart + m + 1 < changedRef.length ? changedRef[cStart + m + 1] : undefined;
-        const k2 = kStart + k + 1 < keptRef.length ? keptRef[kStart + k + 1] : undefined;
-        if (c2 !== w2 && k2 !== w2) continue;
-      }
-      return theirsChanged
-        ? { wStep: m, bStep: k, oStep: k, tStep: m }
-        : { wStep: m, bStep: k, oStep: m, tStep: k };
+
+      scannedMFrom = maxChanged + 1;
+      if (maxKept < cap && maxChanged < cap) break;
+      if (cap >= MAX_CLEAN_HUNK) break;
     }
     return null;
   };
 
+  // Prefer the side whose current line matches `wtLines[wIdx]` first!
+  const wtCur = wIdx < wtLines.length ? wtLines[wIdx] : undefined;
+  const oursMatchesFirst = wtCur !== undefined && oPos < oursLines.length && oursLines[oPos] === wtCur;
+  const theirsMatchesFirst = wtCur !== undefined && tPos < theirsLines.length && theirsLines[tPos] === wtCur;
+  if (oursMatchesFirst && !theirsMatchesFirst) {
+    return (
+      tryOneSide(oursLines, oPos, theirsLines, tPos, false) ??
+      tryOneSide(theirsLines, tPos, oursLines, oPos, true)
+    );
+  }
   return (
     tryOneSide(theirsLines, tPos, oursLines, oPos, true) ??
     tryOneSide(oursLines, oPos, theirsLines, tPos, false)

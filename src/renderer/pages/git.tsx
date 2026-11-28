@@ -781,7 +781,7 @@ function RepoWorkbench({
       locallyIgnoredPaths.size > 0
         ? `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`
         : '已全部暂存';
-    return write(() => api.git.stage({ repositoryId, paths, excludeConflicted: true }), doneMsg);
+    return write(() => api.git.stage({ repositoryId, paths, excludeConflicted: true, respectLocalIgnore: true }), doneMsg);
   };
 
   const toggleLocalIgnorePath = async (targetPath: string, currentlyIgnored: boolean) => {
@@ -1080,7 +1080,7 @@ function RepoWorkbench({
                       api.git.stage({
                         repositoryId,
                         paths,
-                        ...(opts?.allowConflicted ? {} : { excludeConflicted: true }),
+                        ...(opts?.allowConflicted ? { allowConflicted: true } : { excludeConflicted: true }),
                       }),
                     )
                   }

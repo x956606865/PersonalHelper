@@ -44,7 +44,44 @@ function escapeCharClassItem(ch: string): string {
   return ch === '\\' || ch === ']' || ch === '-' || ch === '^' ? `\\${ch}` : ch;
 }
 
-function tryParseBracketClass(glob: string, startIdx: number): { regex: string; nextIdx: number } | null {
+function isAsciiLetter(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function toAsciiLower(text: string): string {
+  return text.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
+function expandCharClassSingle(ch: string, ignoreCase: boolean): string {
+  if (ignoreCase && isAsciiLetter(ch)) {
+    return ch.toLowerCase() + ch.toUpperCase();
+  }
+  return escapeCharClassItem(ch);
+}
+
+function expandCharClassRange(startCh: string, endCh: string, ignoreCase: boolean): string {
+  const sCode = startCh.codePointAt(0)!;
+  const eCode = endCh.codePointAt(0)!;
+  if (!ignoreCase) {
+    return `${escapeCharClassItem(startCh)}-${escapeCharClassItem(endCh)}`;
+  }
+  // #5: Under Git's ASCII-only `WM_CASEFOLD`, fold only ASCII `A-Z` <-> `a-z` inside bracket ranges without touching non-ASCII chars!
+  let expanded = `${escapeCharClassItem(startCh)}-${escapeCharClassItem(endCh)}`;
+  for (let code = Math.max(0x41, sCode); code <= Math.min(0x5a, eCode); code++) {
+    expanded += String.fromCharCode(code + 32);
+  }
+  for (let code = Math.max(0x61, sCode); code <= Math.min(0x7a, eCode); code++) {
+    expanded += String.fromCharCode(code - 32);
+  }
+  return expanded;
+}
+
+function tryParseBracketClass(
+  glob: string,
+  startIdx: number,
+  ignoreCase = false,
+): { regex: string; nextIdx: number } | null {
   let j = startIdx + 1;
   if (j >= glob.length) return null;
   let negated = false;
@@ -62,7 +99,10 @@ function tryParseBracketClass(glob: string, startIdx: number): { regex: string; 
       const endPosix = glob.indexOf(':]', j + 2);
       if (endPosix > j + 2) {
         const posixName = glob.slice(j + 2, endPosix);
-        const mapped = POSIX_CHAR_CLASSES[posixName];
+        const mapped =
+          ignoreCase && (posixName === 'lower' || posixName === 'upper')
+            ? 'A-Za-z'
+            : POSIX_CHAR_CLASSES[posixName];
         if (!mapped) return null;
         body += mapped;
         j = endPosix + 2;
@@ -73,7 +113,7 @@ function tryParseBracketClass(glob: string, startIdx: number): { regex: string; 
     if (c === '/') return null;
     if (c === '\\' && j + 1 < glob.length) {
       if (glob[j + 1] === '/') return null;
-      body += escapeCharClassItem(glob[j + 1]!);
+      body += expandCharClassSingle(glob[j + 1]!, ignoreCase);
       j += 2;
       continue;
     }
@@ -86,12 +126,12 @@ function tryParseBracketClass(glob: string, startIdx: number): { regex: string; 
         step = 4;
       }
       if (startCh.codePointAt(0)! <= endCh.codePointAt(0)!) {
-        body += `${escapeCharClassItem(startCh)}-${escapeCharClassItem(endCh)}`;
+        body += expandCharClassRange(startCh, endCh, ignoreCase);
         j += step;
         continue;
       }
     }
-    body += escapeCharClassItem(c);
+    body += expandCharClassSingle(c, ignoreCase);
     j++;
   }
   if (j >= glob.length || glob[j] !== ']' || body.length === 0) return null;
@@ -101,9 +141,12 @@ function tryParseBracketClass(glob: string, startIdx: number): { regex: string; 
   };
 }
 
-function globBodyToRegexSource(glob: string): string {
+function globBodyToRegexSource(glob: string, ignoreCase = false): string {
   let out = '';
   let i = 0;
+  const emitLiteral = (ch: string): string =>
+    ignoreCase && isAsciiLetter(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : escapeRegexChar(ch);
+
   while (i < glob.length) {
     if (glob.startsWith('/**/', i)) {
       out += '(?:/|/.+/)';
@@ -131,10 +174,10 @@ function globBodyToRegexSource(glob: string): string {
     } else if (ch === '?') {
       out += '[^/]';
     } else if (ch === '\\' && i + 1 < glob.length) {
-      out += escapeRegexChar(glob[i + 1]!);
+      out += emitLiteral(glob[i + 1]!);
       i++;
     } else if (ch === '[') {
-      const parsedClass = tryParseBracketClass(glob, i);
+      const parsedClass = tryParseBracketClass(glob, i, ignoreCase);
       if (parsedClass) {
         out += parsedClass.regex;
         i = parsedClass.nextIdx;
@@ -142,7 +185,7 @@ function globBodyToRegexSource(glob: string): string {
       }
       out += '\\[';
     } else {
-      out += escapeRegexChar(ch);
+      out += emitLiteral(ch);
     }
     i++;
   }
@@ -184,14 +227,15 @@ function compileSingleLine(rawLine: string, ignoreCase = false): CompiledIgnoreR
   if (dirOnly) body = body.replace(/\/+$/, '');
   if (!body) return null;
 
-  const core = globBodyToRegexSource(body);
+  const core = globBodyToRegexSource(body, ignoreCase);
   const pattern = anchored ? `^${core}$` : `^(?:.+/)?${core}$`;
 
   return {
     raw: line,
     negated,
     dirOnly,
-    entryRegex: new RegExp(pattern, ignoreCase ? 'i' : ''),
+    // #5: Never attach JS `'i'` flag (which folds non-ASCII `É` <-> `é` unlike Git's ASCII-only `WM_CASEFOLD`)!
+    entryRegex: new RegExp(pattern),
   };
 }
 
@@ -257,7 +301,7 @@ export function canRepresentInLocalIgnore(targetPath: string): boolean {
 
 function normalizeRuleLineForCompare(line: string, ignoreCase = false): string {
   const trimmed = line.replace(/\r$/, '').replace(/^[ \t]+/, '');
-  return ignoreCase ? trimmed.toLowerCase() : trimmed;
+  return ignoreCase ? toAsciiLower(trimmed) : trimmed;
 }
 
 function normalizeTargetRule(targetPath: string): {
@@ -291,7 +335,7 @@ export function addPathToIgnoreRules(
   if (!anchoredRule) return rulesText;
 
   const ignoreCase = Boolean(options?.ignoreCase);
-  const normCmp = (s: string) => (ignoreCase ? s.toLowerCase() : s);
+  const normCmp = (s: string) => (ignoreCase ? toAsciiLower(s) : s);
   const cleanTarget = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
   const hasSlash = cleanTarget.includes('/');
   const hasGlobMeta = /[\\*?[\]]/.test(cleanTarget);
@@ -328,7 +372,7 @@ export function removePathFromIgnoreRules(
   if (!anchoredRule) return rulesText;
 
   const ignoreCase = Boolean(options?.ignoreCase);
-  const normCmp = (s: string) => (ignoreCase ? s.toLowerCase() : s);
+  const normCmp = (s: string) => (ignoreCase ? toAsciiLower(s) : s);
   const cleanTarget = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
   const hasSlash = cleanTarget.includes('/');
   const hasGlobMeta = /[\\*?[\]]/.test(cleanTarget);

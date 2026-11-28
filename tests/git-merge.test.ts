@@ -647,4 +647,48 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
     );
     assert.equal(composeConflictResult(doc10Code, { 0: { choice: 'current' } }), ours10Code);
   });
+
+  it('R9-#6: parses 12,000-line and 24,000-line merges (one side editing every 3rd line, other side editing last line) in linear time (< 200ms) with byte-exact output', () => {
+    const runLargeEvery3rdBench = (totalLines: number) => {
+      const baseArr: string[] = [];
+      const oursArr: string[] = [];
+      const theirsArr: string[] = [];
+      const wtArr: string[] = [];
+      for (let i = 0; i < totalLines - 1; i++) {
+        const bLine = `line_${i}=base`;
+        const oLine = i % 3 === 1 ? `line_${i}=ours_mod` : bLine;
+        baseArr.push(bLine);
+        oursArr.push(oLine);
+        theirsArr.push(bLine);
+        wtArr.push(oLine);
+      }
+      baseArr.push('last=base');
+      oursArr.push('last=ours');
+      theirsArr.push('last=theirs');
+      wtArr.push('<<<<<<< HEAD', 'last=ours', '=======', 'last=theirs', '>>>>>>> side');
+
+      const baseStr = baseArr.join('\n') + '\n';
+      const oursStr = oursArr.join('\n') + '\n';
+      const theirsStr = theirsArr.join('\n') + '\n';
+      const wtStr = wtArr.join('\n') + '\n';
+
+      const t0 = performance.now();
+      const doc = parseConflictDocument({
+        code: 'UU',
+        baseText: baseStr,
+        oursText: oursStr,
+        theirsText: theirsStr,
+        worktreeText: wtStr,
+      });
+      const elapsedMs = performance.now() - t0;
+      assert.equal(doc.conflicts.length, 1);
+      assert.equal(composeConflictResult(doc, { 0: { choice: 'current' } }), oursStr);
+      return elapsedMs;
+    };
+
+    const ms12k = runLargeEvery3rdBench(12_000);
+    const ms24k = runLargeEvery3rdBench(24_000);
+    assert.ok(ms12k < 150, `#6: expected 12,000-line parse < 150ms, took ${ms12k.toFixed(1)}ms`);
+    assert.ok(ms24k < 250, `#6: expected 24,000-line parse < 250ms, took ${ms24k.toFixed(1)}ms`);
+  });
 });

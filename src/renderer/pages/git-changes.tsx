@@ -109,11 +109,32 @@ const CONFLICT_LABELS: Record<GitConflictEntry['code'], string> = {
   UU: '双方均已修改 (Both Modified)',
   AA: '双方均已新增 (Both Added)',
   DD: '双方均已删除 (Both Deleted)',
-  AU: '当前新增 · 传入修改',
-  UA: '传入新增 · 当前修改',
+  AU: '当前分支新增',
+  UA: '传入分支新增',
   UD: '当前修改 · 传入删除',
   DU: '当前删除 · 传入修改',
 };
+
+export function describeConflictEntryLabel(
+  entry: Pick<GitConflictEntry, 'code' | 'baseMode' | 'oursMode' | 'theirsMode'>,
+): string {
+  const hasBase = entry.baseMode !== '000000';
+  const hasOurs = entry.oursMode !== '000000';
+  const hasTheirs = entry.theirsMode !== '000000';
+  if (entry.code === 'AU' || (!hasBase && hasOurs && !hasTheirs)) {
+    return hasTheirs ? '当前分支新增 · 双方路径冲突 (AU)' : '当前分支新增 · 传入无此路径 (AU)';
+  }
+  if (entry.code === 'UA' || (!hasBase && !hasOurs && hasTheirs)) {
+    return hasOurs ? '传入分支新增 · 双方路径冲突 (UA)' : '传入分支新增 · 当前无此路径 (UA)';
+  }
+  if (entry.code === 'UD' || (hasBase && hasOurs && !hasTheirs)) {
+    return '当前修改 · 传入删除 (UD)';
+  }
+  if (entry.code === 'DU' || (hasBase && !hasOurs && hasTheirs)) {
+    return '当前删除 · 传入修改 (DU)';
+  }
+  return `${CONFLICT_LABELS[entry.code]} (${entry.code})`;
+}
 
 const clampDepth = (d: number) => Math.min(7, Math.max(0, d));
 
@@ -515,7 +536,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
   const renderConflictRow = (entry: GitConflictEntry, displayName: string, dirHint: string, depth: number) => {
     const isSelected = selectedFile?.section === 'conflicted' && selectedFile.path === entry.path;
     const isIgnoredBreakthrough = Boolean(locallyIgnoredPaths?.has(entry.path));
-    const conflictDesc = `${CONFLICT_LABELS[entry.code]} (${entry.code})`;
+    const conflictDesc = describeConflictEntryLabel(entry);
     return (
       <div
         key={`conflicted:${entry.path}`}

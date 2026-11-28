@@ -428,8 +428,9 @@ try {
   await page.getByRole('button', { name: '过滤格式', exact: true }).click();
 
   // ==================== Scenario 3: Local Ignore (`本地忽略`) + Stage-All Protection ====================
-  await page.locator('.git-change-row', { hasText: 'local-debug.sh' }).hover();
-  await page.getByRole('button', { name: '本地忽略 scripts/local-debug.sh', exact: true }).click();
+  const s3IgnoreBtn = page.getByRole('button', { name: '本地忽略 scripts/local-debug.sh', exact: true });
+  await s3IgnoreBtn.focus();
+  await s3IgnoreBtn.click();
   await page.locator('.git-ignored-group', { hasText: '已本地忽略' }).waitFor();
   // Expand `已本地忽略` to showcase clean grouping, and verify `.gitignore` in worktree was NOT modified!
   assert.equal(existsSync(path.join(workDir, '.gitignore')), false, 'local ignore must not create .gitignore');
@@ -784,7 +785,7 @@ try {
 
   // G01: Click `全部暂存` during active merge -> only `extra-feature.ts` stages; conflicts remain unmerged!
   await page.getByRole('button', { name: '全部暂存', exact: true }).click();
-  await page.getByText('已全部暂存').waitFor();
+  await page.getByText(/已全部暂存|已暂存 1 项更改/).waitFor();
   assert.match(git(workDir, 'ls-files', '-u'), /merge-guard\.ts/, 'G01: merge-guard.ts must remain unmerged in stages 1/2/3');
   assert.match(git(workDir, 'ls-files', '-u'), /driver-nomarker\.txt/, 'G01: driver-nomarker.txt must remain unmerged');
   await assertZeroSingleSideBorders();
@@ -841,13 +842,14 @@ try {
   await page.locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
 
   // G22: Ignore `#local.env` and root `notes.md` via per-file action
-  await page.locator('.git-change-row', { hasText: '#local.env' }).hover();
-  await page.getByRole('button', { name: '本地忽略 #local.env', exact: true }).click();
+  const ignoreHashEnvBtn = page.getByRole('button', { name: '本地忽略 #local.env', exact: true });
+  await ignoreHashEnvBtn.focus();
+  await ignoreHashEnvBtn.click();
   await page.getByText('已加入本地忽略 #local.env').waitFor();
 
-  const rootNotesRow = page.locator('.git-change-row').filter({ hasText: 'notes.md' }).filter({ hasNotText: 'docs' });
-  await rootNotesRow.hover();
-  await page.getByRole('button', { name: '本地忽略 notes.md', exact: true }).click();
+  const ignoreNotesBtn = page.getByRole('button', { name: '本地忽略 notes.md', exact: true });
+  await ignoreNotesBtn.focus();
+  await ignoreNotesBtn.click();
   await page.getByText('已加入本地忽略 notes.md').waitFor();
 
   // G04: Click `放弃全部纯格式更改` -> `reformat-only.ts` is reverted, while `regex-guard.ts` (`/a  b/g`) survives!
@@ -1158,7 +1160,7 @@ try {
   await page.locator('.git-change-select', { hasText: 'public.txt' }).waitFor();
   writeFileSync(path.join(workDir, 'private.local'), 'secret-bg\n');
   await page.getByRole('button', { name: '全部暂存', exact: true }).click();
-  await page.getByText('已全部暂存').waitFor();
+  await page.getByText(/已全部暂存|已暂存 1 项更改/).waitFor();
   assert.deepEqual(
     git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
     ['public.txt'],
@@ -1916,9 +1918,151 @@ try {
   await takeCleanScreenshot('34-r8-manual-tutorial-and-diff3-base.png');
   git(workDir, 'merge', '--abort');
 
+  // ==================== Scenario 21 (Round 9): Mark-Resolved Conflict Row (#4), AU List Hint (#14), Multiline JSX Attr (#1), Local-Ignore Single Stage (#13) & Hidden Child Guard (#12) ====================
+  // 21A (#4 & #14): Manual UU conflict row `标记已解决并暂存` + real `AU` conflict list hint (`当前分支新增 · 传入无此路径`)
+  writeFileSync(path.join(workDir, 'r9-uu.md'), 'line=base\n');
+  writeFileSync(path.join(workDir, 'r9-sibling.md'), 'sib=base\n');
+  git(workDir, 'add', 'r9-uu.md', 'r9-sibling.md');
+  git(workDir, 'commit', '-qm', 'chore: seed r9 21A base');
+
+  git(workDir, 'switch', '-qc', 'feature/r9-21a');
+  writeFileSync(path.join(workDir, 'r9-uu.md'), 'line=theirs\n');
+  writeFileSync(path.join(workDir, 'r9-sibling.md'), 'sib=theirs\n');
+  mkdirSync(path.join(workDir, 'r9-df'), { recursive: true });
+  writeFileSync(path.join(workDir, 'r9-df/child.txt'), 'theirs-child\n');
+  git(workDir, 'add', 'r9-uu.md', 'r9-sibling.md', 'r9-df/child.txt');
+  git(workDir, 'commit', '-qm', 'feat: r9 21a incoming');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'r9-uu.md'), 'line=ours\n');
+  writeFileSync(path.join(workDir, 'r9-sibling.md'), 'sib=ours\n');
+  writeFileSync(path.join(workDir, 'r9-df'), 'ours-df-file\n');
+  git(workDir, 'add', 'r9-uu.md', 'r9-sibling.md', 'r9-df');
+  git(workDir, 'commit', '-qm', 'feat: r9 21a current');
+
+  try {
+    git(workDir, 'merge', 'feature/r9-21a');
+  } catch {
+    // Expected UU on r9-uu.md & r9-sibling.md, plus AU on r9-df
+  }
+  const r9SiblingStagesBefore = git(workDir, 'ls-files', '-u', '--', 'r9-sibling.md');
+  writeFileSync(path.join(workDir, 'r9-uu.md'), 'line=manual-resolved-final\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  const auRow = page.locator('.git-change-group', { hasText: '合并冲突' }).locator('.git-change-row', { hasText: 'r9-df' });
+  await auRow.waitFor();
+  const auSelectTitle = (await auRow.locator('.git-change-select').getAttribute('title')) ?? '';
+  const auBadgeHint = (await auRow.locator('.git-status-badge').getAttribute('data-hint')) ?? '';
+  assert.match(auSelectTitle, /当前分支新增.*传入无此路径/, `R9 #14: AU row title must show ours-only stage, got: ${auSelectTitle}`);
+  assert.doesNotMatch(auSelectTitle, /传入修改/, `R9 #14: AU row title must NEVER claim incoming modification: ${auSelectTitle}`);
+  assert.match(auBadgeHint, /当前分支新增.*传入无此路径/, `R9 #14: AU badge hint must show ours-only stage, got: ${auBadgeHint}`);
+  assert.doesNotMatch(auBadgeHint, /传入修改/, `R9 #14: AU badge hint must NEVER claim incoming modification: ${auBadgeHint}`);
+
+  const markResolvedBtn = page.getByRole('button', { name: '标记已解决并暂存 r9-uu.md', exact: true });
+  await markResolvedBtn.focus();
+  await markResolvedBtn.click();
+  await page
+    .locator('.git-change-group', { hasText: '暂存的更改' })
+    .locator('.git-change-row', { hasText: 'r9-uu.md' })
+    .waitFor();
+  assert.equal(git(workDir, 'ls-files', '-u', '--', 'r9-uu.md'), '', 'R9 #4: conflict stages cleared for r9-uu.md');
+  assert.equal(git(workDir, 'show', ':0:r9-uu.md') + '\n', 'line=manual-resolved-final\n', 'R9 #4: stage 0 equals exact manual body');
+  assert.equal(git(workDir, 'ls-files', '-u', '--', 'r9-sibling.md'), r9SiblingStagesBefore, 'R9 #4: sibling conflict stages preserved');
+
+  await auRow.locator('.git-change-select').click();
+  await page.getByText('AU · 当前分支新增').waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('35-r9-mark-resolved-and-au-list-hint.png');
+  git(workDir, 'merge', '--abort');
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+  git(workDir, 'clean', '-fd', '-q');
+
+  // 21B (#1, #12, #13): Multiline JSX `title` attribute excluded from format-only discard + Local-Ignore single stage & hidden child guard
+  const jsxMultilineBase = 'export function Notice() {\n  return <p title="first line\nsecond line">Copyright &copy; [end,]</p>;\n}\n';
+  const jsxMultilineEdited = 'export function Notice() {\n  return <p title="first line\nsecond line">Copyright &copy [end]</p>;\n}\n';
+  writeFileSync(path.join(workDir, 'src/MultilineTitle.tsx'), jsxMultilineBase);
+  writeFileSync(path.join(workDir, 'src/fmt-r9-clean.ts'), 'export const fmtR9=1\n');
+  mkdirSync(path.join(workDir, 'r9-repo'), { recursive: true });
+  writeFileSync(path.join(workDir, 'r9-repo/settings.local'), 'precious-hidden-local\n');
+  git(workDir, 'add', 'src/MultilineTitle.tsx', 'src/fmt-r9-clean.ts', 'r9-repo/settings.local');
+  git(workDir, 'commit', '-qm', 'chore: seed r9 21B fixtures');
+  const origR9SettingsSha = git(workDir, 'rev-parse', ':0:r9-repo/settings.local');
+
+  writeFileSync(path.join(workDir, 'src/MultilineTitle.tsx'), jsxMultilineEdited);
+  writeFileSync(path.join(workDir, 'src/fmt-r9-clean.ts'), 'export const fmtR9 = 1;\n');
+  writeFileSync(path.join(workDir, 'local.cfg'), 'explicit-local-cfg-content\n');
+  writeFileSync(path.join(workDir, 'r9-repo/settings.local'), 'edited-hidden-local\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'fmt-r9-clean.ts' }).locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
+  assert.equal(
+    await page.locator('.git-change-row', { hasText: 'MultilineTitle.tsx' }).locator('.git-fmt-only-pill').count(),
+    0,
+    'R9 #1: multiline JSX attribute file with visible text change must NEVER be marked formatting-only',
+  );
+
+  // Locally ignore `local.cfg` and `r9-repo/settings.local`
+  const ignoreLocalCfgBtn = page.getByRole('button', { name: '本地忽略 local.cfg', exact: true });
+  await ignoreLocalCfgBtn.focus();
+  await ignoreLocalCfgBtn.click();
+  await page.getByText('已加入本地忽略 local.cfg').waitFor();
+
+  const ignoreSettingsLocalBtn = page.getByRole('button', { name: '本地忽略 r9-repo/settings.local', exact: true });
+  await ignoreSettingsLocalBtn.focus();
+  await ignoreSettingsLocalBtn.click();
+  await page.getByText('已加入本地忽略 r9-repo/settings.local').waitFor();
+
+  // #1: Click `放弃全部纯格式更改` -> only `fmt-r9-clean.ts` is discarded; `MultilineTitle.tsx` keeps `[end]` and `&copy`!
+  await page.getByRole('button', { name: '放弃全部纯格式更改', exact: true }).click();
+  const r9FmtDialog = page.getByRole('dialog');
+  await r9FmtDialog.getByText('放弃 1 个仅包含格式化修改的文件？').waitFor();
+  await r9FmtDialog.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await r9FmtDialog.waitFor({ state: 'hidden' });
+  await page.getByText('已放弃更改').waitFor();
+  assert.equal(readFileSync(path.join(workDir, 'src/MultilineTitle.tsx'), 'utf8'), jsxMultilineEdited, 'R9 #1: visible JSX text preserved');
+  assert.equal(readFileSync(path.join(workDir, 'src/fmt-r9-clean.ts'), 'utf8'), 'export const fmtR9=1\n');
+
+  // #13: Expand `已本地忽略` and click single-item `暂存 local.cfg` -> `local.cfg` MUST enter index!
+  const ignoredToggle = page.locator('.git-ignored-group .git-group-toggle');
+  if ((await ignoredToggle.getAttribute('aria-expanded')) === 'false') {
+    await ignoredToggle.click();
+  }
+  const localCfgIgnoredRow = page.locator('.git-ignored-group .git-change-row', { hasText: 'local.cfg' });
+  await localCfgIgnoredRow.waitFor();
+  const stageLocalCfgBtn = page.getByRole('button', { name: '暂存 local.cfg', exact: true });
+  await stageLocalCfgBtn.focus();
+  await stageLocalCfgBtn.click();
+  await page
+    .locator('.git-change-group', { hasText: '暂存的更改' })
+    .locator('.git-change-row', { hasText: 'local.cfg' })
+    .waitFor();
+  assert.equal(git(workDir, 'ls-files', '--', 'local.cfg'), 'local.cfg', 'R9 #13: local.cfg staged into index');
+
+  // #12: Replace `r9-repo/` directory with regular file `r9-repo` -> Stage-All MUST stop and protect `:0:r9-repo/settings.local`!
+  rmSync(path.join(workDir, 'r9-repo'), { recursive: true, force: true });
+  writeFileSync(path.join(workDir, 'r9-repo'), 'replacement-regular-file\n');
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'r9-repo' }).first().waitFor();
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText(/连带从索引中删除已本地忽略的跟踪项 r9-repo\/settings\.local/).first().waitFor();
+  assert.equal(
+    git(workDir, 'rev-parse', ':0:r9-repo/settings.local'),
+    origR9SettingsSha,
+    'R9 #12: hidden ignored child blob SHA in index must remain untouched',
+  );
+
+  await page.locator('.git-change-select', { hasText: 'MultilineTitle.tsx' }).click();
+  await page.locator('.git-diff-path', { hasText: 'MultilineTitle.tsx' }).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('36-r9-jsx-multiline-attr-and-local-ignore-stage.png');
+
+  rmSync(path.join(workDir, 'r9-repo'), { force: true });
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+  rmSync(path.join(workDir, 'local.cfg'), { force: true });
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 20-scenario packaged E2E passed with 0 CSP violations and 34 screenshots.');
+  console.log('Git Workbench V2 21-scenario packaged E2E passed with 0 CSP violations and 36 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

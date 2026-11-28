@@ -214,4 +214,19 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     assert.equal(isPathLocallyIgnored('Private/token.env', afterCi), false, '#9: UI un-ignore with ignoreCase=true surfaces Private/token.env');
     assert.equal(isPathLocallyIgnored('Private/other.env', afterCi), true, '#9: sibling Private/other.env stays ignored');
   });
+
+  it('R9-#5: folds only ASCII letters under `ignoreCase: true` like Git wildmatch so `*.env` + `!Équipe.env` still ignores `équipe.env`', () => {
+    const matcher = compileLocalIgnoreRules('*.env\n!Équipe.env\n/private/\n', { ignoreCase: true });
+    assert.equal(
+      isPathLocallyIgnored('équipe.env', matcher),
+      true,
+      '#5: non-ASCII `!Équipe.env` must NOT un-ignore lowercase `équipe.env` under Git ASCII-only ignorecase',
+    );
+    assert.equal(
+      isPathLocallyIgnored('ÉQUIPE.ENV', matcher),
+      false,
+      '#5: exact `É` + ASCII uppercase `QUIPE.ENV` matches `!Équipe.env` under ASCII-only ignorecase',
+    );
+    assert.equal(isPathLocallyIgnored('Private/token.env', matcher), true, '#5: ASCII `/private/` still matches `Private/token.env`');
+  });
 });

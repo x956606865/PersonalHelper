@@ -316,7 +316,7 @@ function probeJsxOpenTag(text: string, ltIdx: number): { tagName: string } | nul
           q += 2;
           continue;
         }
-        if (c !== '`' && text[q] === '\n') return null;
+        // #1: JSX `JSXStringLiteral` (`title="line1\nline2"`) legally spans newlines inside `<Tag ...>` attributes!
         if (text[q] === c) break;
         q++;
       }
@@ -390,8 +390,9 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     | { kind: 'openTag'; tag: string }
     | { kind: 'tag'; tag: string }
     | { kind: 'expr'; braceDepth: number }
-    | { kind: 'closeTag' };
+    | { kind: 'closeTag'; tag: string };
   const lexJsxStack: LexJsxFrame[] = [];
+  let jsxAmbiguous = false;
 
   const rawTokens: SemanticToken[] = [];
   const sqlComment = SQL_EXTS.has(ext);
@@ -592,14 +593,15 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       }
     }
 
-    // String / char / template literals
+    // String / char / template literals (including multiline JSX attribute string literals #1!)
     if (ch === '"' || ch === "'" || ch === '`') {
+      const inJsxAttrString = mayContainJsx && topJsxLex?.kind === 'openTag' && (ch === '"' || ch === "'");
       let j = i + 1;
       let endLine = startLine;
       let endLineOffset = lineStartOffset;
       let closed = false;
       while (j < normalized.length) {
-        if (normalized[j] === '\\') {
+        if (!inJsxAttrString && normalized[j] === '\\') {
           if (normalized[j + 1] === '\n') {
             endLine++;
             endLineOffset = j + 2;
@@ -608,8 +610,8 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
           continue;
         }
         if (normalized[j] === '\n') {
-          // Single/double quotes in JS/JSX cannot span an unescaped newline; an unmatched quote on a JSX text line (`It's`) is literal punctuation!
-          if (profile === 'js-like' && ch !== '`') {
+          // Single/double quotes in JS cannot span an unescaped newline, EXCEPT JSX attribute strings (`<p title="a\nb">`)!
+          if (profile === 'js-like' && ch !== '`' && !inJsxAttrString) {
             break;
           }
           endLine++;
@@ -623,6 +625,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
         j++;
       }
       if (!closed && profile === 'js-like' && ch !== '`') {
+        if (inJsxAttrString) jsxAmbiguous = true;
         pushRaw({
           kind: 'punct',
           raw: ch,
@@ -637,9 +640,10 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       }
       const raw = normalized.slice(i, j);
       const inner = raw.length >= 2 && raw.endsWith(ch) ? raw.slice(1, -1) : raw.slice(1);
-      // Only canonicalize single- vs double-quoted string literals (`'x'` <-> `"x"`); template literals (`\`x\``) are distinct AST nodes and break directive prologues like `"use strict"`!
-      const canonical =
-        profile === 'js-like' && (ch === '"' || ch === "'") && endLine === startLine
+      // Only canonicalize single- vs double-quoted string literals (`'x'` <-> `"x"`); template literals (`\`x\``) are distinct AST nodes!
+      const canonical = inJsxAttrString
+        ? `str:${inner}`
+        : profile === 'js-like' && (ch === '"' || ch === "'") && endLine === startLine
           ? `str:${normalizeJsStringValue(ch, inner)}`
           : `str:${ch}:${inner}`;
       pushRaw({
@@ -682,8 +686,14 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     // JSX tag delimiters (`<Tag`, `/>`, `>`, `</Tag>`, `{`, `}`) when `mayContainJsx` is active (#1)
     if (mayContainJsx) {
       if (topJsxLex?.kind === 'closeTag' && ch === '>') {
+        const expectedCloseTag = topJsxLex.tag;
         lexJsxStack.pop();
-        if (lexJsxStack.at(-1)?.kind === 'tag') lexJsxStack.pop();
+        const matchingOpen = lexJsxStack.at(-1);
+        if (matchingOpen?.kind === 'tag' && matchingOpen.tag === expectedCloseTag) {
+          lexJsxStack.pop();
+        } else {
+          jsxAmbiguous = true;
+        }
         pushRaw({
           kind: 'punct',
           raw: '>',
@@ -738,8 +748,9 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
           lexJsxStack.push({ kind: 'expr', braceDepth: 1 });
         }
       } else if (ch === '<' && next !== '=' && next !== '<') {
-        if (/^\s*\/\s*(?:[A-Za-z_$][\w$.:-]*\s*)?>/.test(normalized.slice(i + 1))) {
-          lexJsxStack.push({ kind: 'closeTag' });
+        const closeTagMatch = /^\s*\/\s*([A-Za-z_$][\w$.:-]*)?\s*>/.exec(normalized.slice(i + 1));
+        if (closeTagMatch) {
+          lexJsxStack.push({ kind: 'closeTag', tag: closeTagMatch[1] ?? '' });
           pushRaw({
             kind: 'punct',
             raw: '<',
@@ -812,6 +823,20 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       colEnd: colStart + 1,
     });
     i++;
+  }
+
+  if (mayContainJsx && (jsxAmbiguous || lexJsxStack.length > 0)) {
+    // #1: If JSX tag structure could not be reliably balanced, mark every line as raw-exact so it exits formatting-only candidates!
+    const exactLines = normalized.split('\n');
+    return exactLines.map((rawLine, idx) => ({
+      kind: 'line',
+      raw: rawLine,
+      canonical: `jsx-unreliable:${idx + 1}:${rawLine}`,
+      line: idx + 1,
+      endLine: idx + 1,
+      colStart: 0,
+      colEnd: rawLine.length,
+    }));
   }
 
   if (profile === 'css') {

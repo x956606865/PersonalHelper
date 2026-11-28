@@ -408,4 +408,54 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
       { kind: 'theirs' },
     );
   });
+
+  it('R9-#14: describes AU (`theirsMode=000000`) and UA (`oursMode=000000`) conflict list rows by actual present stages without mentioning missing side modification', () => {
+    const auUaChanges: GitChanges = {
+      repositoryId: '5ed00000-0000-4000-8000-000000000001',
+      conflicted: [
+        { path: 'dir~HEAD', code: 'AU', baseMode: '000000', oursMode: '100644', theirsMode: '000000', worktreeMode: '100644' },
+        { path: 'incoming~side', code: 'UA', baseMode: '000000', oursMode: '000000', theirsMode: '100644', worktreeMode: '100644' },
+      ],
+      staged: [],
+      unstaged: [],
+    };
+    const sidebarHtml = renderToStaticMarkup(
+      <GitChangesSidebar
+        status={sampleStatus}
+        changes={auUaChanges}
+        viewMode="list"
+        filter=""
+        commitMessage=""
+        amend={false}
+        busy={false}
+        selectedFile={{ section: 'conflicted', path: 'dir~HEAD' }}
+        locallyIgnoredPaths={new Set()}
+        blockedIgnoredPaths={new Set()}
+        formattingOnlyPaths={new Set()}
+        onFilterChange={() => {}}
+        onViewModeChange={() => {}}
+        onCommitMessageChange={() => {}}
+        onToggleAmend={() => {}}
+        onCommit={() => {}}
+        onCommitAndPush={() => {}}
+        onSelectFile={() => {}}
+        onStagePaths={() => {}}
+        onStageAll={() => {}}
+        onUnstagePaths={() => {}}
+        onUnstageAll={() => {}}
+        onRequestDiscardPaths={() => {}}
+        onRequestDiscardAll={() => {}}
+        onCopyPath={() => {}}
+        onToggleLocalIgnorePath={() => {}}
+        onOpenLocalIgnoreDialog={() => {}}
+        onContinueOperation={() => {}}
+        onSkipOperation={() => {}}
+        onAbortOperation={() => {}}
+      />,
+    );
+    assert.doesNotMatch(sidebarHtml, /传入修改/, '#14: AU without stage 3 must NEVER hint incoming modification');
+    assert.doesNotMatch(sidebarHtml, /当前修改/, '#14: UA without stage 2 must NEVER hint current modification');
+    assert.match(sidebarHtml, /当前分支新增/, '#14: AU list row must describe current branch addition');
+    assert.match(sidebarHtml, /传入分支新增/, '#14: UA list row must describe incoming branch addition');
+  });
 });

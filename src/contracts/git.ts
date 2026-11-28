@@ -175,6 +175,8 @@ export const gitStageSchema = z.strictObject({
   paths: z.array(gitRelPathSchema).min(1).max(50_000).optional(),
   all: z.boolean().default(false),
   excludeConflicted: z.boolean().optional(),
+  allowConflicted: z.boolean().optional(),
+  respectLocalIgnore: z.boolean().optional(),
 }).refine(value => value.all ? value.paths === undefined : (value.paths !== undefined && value.paths.length > 0), '请指定要操作的文件或选择全部。');
 
 export const gitDiscardSchema = z.strictObject({

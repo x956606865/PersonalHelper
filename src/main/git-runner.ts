@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFile as execFileCb, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { success } from '../contracts/result';
@@ -676,7 +676,14 @@ export class GitRunner {
   /** GIT-R16: stages specific paths or all non-conflicted, non-locally-ignored changes atomically. */
   stage(
     target: GitTarget,
-    input: { paths?: readonly string[]; all?: boolean; localIgnoreRules?: string; excludeConflicted?: boolean },
+    input: {
+      paths?: readonly string[];
+      all?: boolean;
+      localIgnoreRules?: string;
+      excludeConflicted?: boolean;
+      allowConflicted?: boolean;
+      respectLocalIgnore?: boolean;
+    },
   ): Promise<GitOperationResult> {
     return this.write(target, async status => {
       const stagePathsSafely = async (
@@ -739,6 +746,31 @@ export class GitRunner {
       const conflictPaths = currentChanges.conflicted.map(c => c.path);
       const touchesConflict = (rel: string) => conflictPaths.some(cp => touchesPathHierarchy(rel, cp));
 
+      // #12 (Round 9): Prevent Stage-All / visible-only stage from implicitly deleting locally-ignored tracked descendants/ancestors!
+      const findClobberedLocallyIgnoredTracked = async (
+        pathsToCheck: readonly string[],
+      ): Promise<{ stagePath: string; hiddenPath: string } | null> => {
+        if (!hasLocalIgnore || pathsToCheck.length === 0) return null;
+        const lsFilesRun = await this.run(target.root, ['ls-files', '-z'], this.timings.localMs);
+        const trackedSet = new Set<string>(
+          lsFilesRun.code === 0 ? lsFilesRun.stdout.split('\0').filter(Boolean) : [],
+        );
+        for (const u of currentChanges.unstaged) {
+          if (!u.untracked) trackedSet.add(u.path);
+        }
+        if (trackedSet.size === 0) return null;
+        const ignoredTracked = filterLocallyIgnoredPaths([...trackedSet], input.localIgnoreRules!, { ignoreCase });
+        if (ignoredTracked.size === 0) return null;
+        for (const p of pathsToCheck) {
+          for (const ig of ignoredTracked) {
+            if (ig !== p && touchesPathHierarchy(p, ig)) {
+              return { stagePath: p, hiddenPath: ig };
+            }
+          }
+        }
+        return null;
+      };
+
       if (input.all) {
         if (conflictPaths.length > 0 || hasLocalIgnore) {
           const candidatePaths: string[] = [];
@@ -772,6 +804,14 @@ export class GitRunner {
             }
             return { kind: 'done', status: await this.status(target) };
           }
+          const hiddenHit = await findClobberedLocallyIgnoredTracked(safePaths);
+          if (hiddenHit) {
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `暂存路径 ${hiddenHit.stagePath} 会连带从索引中删除已本地忽略的跟踪项 ${hiddenHit.hiddenPath}，为保护隐藏项已停止全部暂存。`,
+            );
+          }
           const outcome = await stagePathsSafely(safePaths, chgRun.stdout, true);
           if (outcome.kind === 'rejected') return rejected('git-failed', await this.status(target), outcome.message);
           if (outcome.kind === 'run-failed') return this.failed(target, outcome.run);
@@ -785,10 +825,11 @@ export class GitRunner {
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要暂存的文件。');
 
-      // #6: Always check ancestor & descendant conflicts on BOTH batch (`excludeConflicted`) and single-path `stage`!
+      // #4, #12, #13 (Round 9): Distinguish Stage-All (`respectLocalIgnore`), explicit single-item local-ignore stage, and conflict-row mark-resolved (`allowConflicted`)!
       let pathsToStage: string[];
       if (input.excludeConflicted) {
-        const ignoredSet = hasLocalIgnore
+        const shouldFilterLocalIgnore = hasLocalIgnore && Boolean(input.respectLocalIgnore);
+        const ignoredSet = shouldFilterLocalIgnore
           ? filterLocallyIgnoredPaths(checked.value, input.localIgnoreRules!, { ignoreCase })
           : new Set<string>();
         pathsToStage = checked.value.filter(p => !touchesConflict(p) && !ignoredSet.has(p));
@@ -802,6 +843,50 @@ export class GitRunner {
           }
           return { kind: 'done', status: await this.status(target) };
         }
+        if (shouldFilterLocalIgnore) {
+          const hiddenHit = await findClobberedLocallyIgnoredTracked(pathsToStage);
+          if (hiddenHit) {
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `暂存路径 ${hiddenHit.stagePath} 会连带从索引中删除已本地忽略的跟踪项 ${hiddenHit.hiddenPath}，为保护隐藏项已停止全部暂存。`,
+            );
+          }
+        }
+      } else if (input.allowConflicted) {
+        for (const p of checked.value) {
+          const coupledOther = conflictPaths.find(cp => cp !== p && touchesPathHierarchy(p, cp));
+          if (coupledOther) {
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `路径 ${p} 与关联冲突路径 ${coupledOther} 存在父子层级耦合，无法单独暂存覆盖冲突阶段，请先在合并解决器中处理。`,
+            );
+          }
+          const confEntry = currentChanges.conflicted.find(c => c.path === p);
+          if (confEntry) {
+            if (
+              confEntry.baseMode === '160000' ||
+              confEntry.oursMode === '160000' ||
+              confEntry.theirsMode === '160000'
+            ) {
+              return rejected(
+                'git-failed',
+                await this.status(target),
+                `子模块冲突 ${p} 请在合并解决器中选择保留侧提交版本或移除。`,
+              );
+            }
+            const diskStat = await lstat(path.join(target.root, ...p.split('/'))).catch(() => null);
+            if (diskStat?.isDirectory()) {
+              return rejected(
+                'git-failed',
+                await this.status(target),
+                `路径 ${p} 当前在磁盘上是目录，存在目录/文件冲突，请在合并解决器中处理。`,
+              );
+            }
+          }
+        }
+        pathsToStage = checked.value;
       } else {
         const hitConflict = checked.value.find(p => touchesConflict(p));
         if (hitConflict) {
@@ -1217,6 +1302,7 @@ export class GitRunner {
         if (st?.isDirectory()) {
           return rejected('git-failed', await this.status(target), `目标路径 ${primaryPath} 当前在磁盘上是目录，已停止按块放弃。`);
         }
+        let cleanNormalizedCrlf = false;
         if (st?.isFile()) {
           const gitDir = await this.locate(target);
           if (typeof gitDir !== 'string') return rejected('unavailable', await this.status(target));
@@ -1234,6 +1320,7 @@ export class GitRunner {
               `文件 ${primaryPath} 配置了改写或隐藏内容的 Git clean 过滤器，为保护工作区中未展示的原始行已停止按块放弃。`,
             );
           }
+          cleanNormalizedCrlf = Boolean(cleanSnap.cleanNormalizedCrlf);
         }
 
         let deletedCheckoutInfo: {
@@ -1243,29 +1330,59 @@ export class GitRunner {
           checkoutUsesCrlf: boolean;
         } | null = null;
         if (!st) {
-          const [idxBlob, filteredBlob] = await Promise.all([
-            this.runRaw(target.root, ['cat-file', 'blob', `:0:${primaryPath}`], this.timings.localMs, GIT_DIFF_MAX_BYTES * 2),
-            this.runRaw(target.root, ['cat-file', '--filters', `:0:${primaryPath}`], this.timings.localMs, GIT_DIFF_MAX_BYTES * 2),
-          ]);
-          if (idxBlob.code === 0 && filteredBlob.code === 0 && !idxBlob.exceeded && !filteredBlob.exceeded) {
-            const idxText = decodeStrictUtf8(idxBlob.stdout);
-            const coText = decodeStrictUtf8(filteredBlob.stdout);
-            const hasContentSmudge =
-              idxText === null || coText === null || coText.replace(/\r\n/g, '\n') !== idxText.replace(/\r\n/g, '\n');
-            const checkoutUsesCrlf = coText !== null && coText.includes('\r\n') && !(idxText?.includes('\r\n'));
-            deletedCheckoutInfo = {
-              indexRawBuf: idxBlob.stdout,
-              checkoutBuf: filteredBlob.stdout,
-              hasContentSmudge,
-              checkoutUsesCrlf,
-            };
+          const patchMeta = parsePatchForReverseWorktreeDiscard(input.patch);
+          if (!patchMeta) {
+            return rejected('git-failed', await this.status(target), '补丁格式无效，无法执行精确按块放弃。');
           }
+          if (!patchMeta.newDevNull) {
+            return rejected('git-failed', await this.status(target), '工作区文件已不存在，无法执行按块放弃。');
+          }
+          const maxCheckoutBytes =
+            (this as unknown as { maxCheckoutFilterBytesForTest?: number }).maxCheckoutFilterBytesForTest ??
+            64 * 1024 * 1024;
+          const [idxBlob, filteredBlob] = await Promise.all([
+            this.runRaw(target.root, ['cat-file', 'blob', `:0:${primaryPath}`], this.timings.localMs, maxCheckoutBytes),
+            this.runRaw(target.root, ['cat-file', '--filters', `:0:${primaryPath}`], this.timings.localMs, maxCheckoutBytes),
+          ]);
+          // #7 (Round 9): Never fall back to raw template bytes when `smudge` fails or exceeds the capture cap!
+          if (idxBlob.code !== 0 || filteredBlob.code !== 0 || idxBlob.exceeded || filteredBlob.exceeded) {
+            const exceeded = idxBlob.exceeded || filteredBlob.exceeded;
+            const exitCode = filteredBlob.code !== 0 ? filteredBlob.code : idxBlob.code;
+            this.outputs.set(target.id, {
+              command: `git cat-file --filters :0:${primaryPath}`,
+              output: exceeded
+                ? `fatal: checkout filter output for '${primaryPath}' exceeded ${maxCheckoutBytes} bytes\n`
+                : `fatal: checkout/smudge filter failed for '${primaryPath}' (exit ${exitCode ?? 'null'})\n`,
+              truncated: exceeded,
+              exitCode,
+              at: this.ports.now(),
+            });
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              exceeded
+                ? `恢复已删除文件 ${primaryPath} 失败：检出过滤器输出超过安全上限，已取消写入并保持路径缺失。`
+                : `恢复已删除文件 ${primaryPath} 失败：检出（smudge）过滤器执行失败，已取消写入并保持路径缺失。`,
+            );
+          }
+          const idxText = decodeStrictUtf8(idxBlob.stdout);
+          const coText = decodeStrictUtf8(filteredBlob.stdout);
+          const hasContentSmudge =
+            idxText === null || coText === null || coText.replace(/\r\n/g, '\n') !== idxText.replace(/\r\n/g, '\n');
+          const checkoutUsesCrlf = coText !== null && coText.includes('\r\n') && !(idxText?.includes('\r\n'));
+          deletedCheckoutInfo = {
+            indexRawBuf: idxBlob.stdout,
+            checkoutBuf: filteredBlob.stdout,
+            hasContentSmudge,
+            checkoutUsesCrlf,
+          };
         }
 
         const maxDiscardWriteBytesForTest = (
           this as unknown as { maxDiscardWriteBytesForTest?: number }
         ).maxDiscardWriteBytesForTest;
         const exactRes = await applyReversePatchToWorktreeFile(safePrimary.value.absPath, input.patch, {
+          cleanNormalizedCrlf,
           ...(deletedCheckoutInfo ? { deletedCheckoutInfo } : {}),
           ...(maxDiscardWriteBytesForTest !== undefined ? { maxWriteBytesForTest: maxDiscardWriteBytesForTest } : {}),
         });
@@ -1362,32 +1479,32 @@ export class GitRunner {
           const rmRun = await this.record(target, ['--literal-pathspecs', 'rm', '-f', '--', relPath], this.timings.localMs);
           return rmRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, rmRun);
         }
-        // Gitlink submodule (`160000`): verify no untracked/ignored local files collide (including case-insensitive volumes #5), check out target SHA FIRST, then update parent stage 0!
+        // Gitlink submodule (`160000`): verify no untracked/ignored local files collide AND no tracked file modified/deleted by target commit has unrecoverable raw bytes (#2)!
         if (targetEntry.mode === '160000' || isSubmoduleConflict) {
           if (await this.isInitializedGitSubrepo(absPath)) {
-            const [othersRun, targetTreeRun, caseInsensitive] = await Promise.all([
+            const [othersRun, stageRun, targetTreeRun, caseInsensitive] = await Promise.all([
               this.run(absPath, ['ls-files', '--others', '-z'], this.timings.localMs),
-              this.run(absPath, ['ls-tree', '-r', '-z', '--name-only', targetEntry.sha], this.timings.localMs),
+              this.run(absPath, ['ls-files', '--stage', '-z'], this.timings.localMs),
+              this.run(absPath, ['ls-tree', '-r', '-z', targetEntry.sha], this.timings.localMs),
               this.isSubrepoCaseInsensitive(absPath),
             ]);
-            if (othersRun.code !== 0 || targetTreeRun.code !== 0) {
+            if (othersRun.code !== 0 || stageRun.code !== 0 || targetTreeRun.code !== 0) {
               return rejected(
                 'git-failed',
                 await this.status(target),
                 `子模块 ${relPath} 无法校验目标提交 ${targetEntry.sha.slice(0, 7)}（可能缺少提交对象），已保留子模块文件与父仓库冲突状态。`,
               );
             }
+            const targetTreeMap = parseLsTreeEntries(targetTreeRun.stdout);
+            const targetPaths = [...targetTreeMap.keys()];
+            const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
+            const trackedNormList = targetPaths.map(norm);
+            const trackedNormSet = new Set(trackedNormList);
             const otherPaths = othersRun.stdout
               .split('\0')
               .map(p => p.replace(/\/+$/, ''))
               .filter(Boolean);
             if (otherPaths.length > 0) {
-              const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
-              const trackedNormList = targetTreeRun.stdout
-                .split('\0')
-                .filter(Boolean)
-                .map(norm);
-              const trackedNormSet = new Set(trackedNormList);
               const colliding = otherPaths.find(op => {
                 const nop = norm(op);
                 return (
@@ -1400,6 +1517,36 @@ export class GitRunner {
                   'git-failed',
                   await this.status(target),
                   `子模块 ${relPath} 内的本地文件 ${colliding} 会被目标提交 ${targetEntry.sha.slice(0, 7)} 覆盖，已停止检出以保护本地文件与父仓库冲突状态。`,
+                );
+              }
+            }
+            // #2 (Round 9): For every tracked path in the submodule that `targetEntry.sha` will rewrite, delete, or D/F-collide with,
+            // verify that Git can reconstruct the exact raw worktree bytes (catches lossy `clean` filters like `ours@personal draft`)!
+            const currentStageMap = this.parseStageShas(stageRun.stdout);
+            for (const [subRel, cur] of currentStageMap) {
+              if (cur.mode === '160000') continue;
+              const tgt = targetTreeMap.get(subRel);
+              const nSubRel = norm(subRel);
+              const collidesHierarchy = targetPaths.some(tp => {
+                if (tp === subRel) return false;
+                const ntp = norm(tp);
+                return ntp === nSubRel || ntp.startsWith(nSubRel + '/') || nSubRel.startsWith(ntp + '/');
+              });
+              const willRewriteOrDelete = !tgt || tgt.mode !== cur.mode || tgt.sha !== cur.sha || collidesHierarchy;
+              if (!willRewriteOrDelete) continue;
+              const absSubFile = path.join(absPath, ...subRel.split('/'));
+              const recoverable = await this.isSubrepoFileRecoverableFromIndex(
+                absPath,
+                subRel,
+                absSubFile,
+                cur.mode,
+                cur.sha,
+              );
+              if (!recoverable) {
+                return rejected(
+                  'git-failed',
+                  await this.status(target),
+                  `子模块 ${relPath} 内的文件 ${relPath}/${subRel} 含有 Git 无法还原的本地内容（如过滤器剥离的本地配置或未提交修改），已停止切换提交以保护本地文件与父仓库冲突状态。`,
                 );
               }
             }
@@ -1444,7 +1591,7 @@ export class GitRunner {
         return addRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, addRun);
       }
 
-      // strategy.kind === 'content': guard against target symlinks or directories/submodules, write UTF-8 content, then stage via `git add --`
+      // strategy.kind === 'content': guard against target symlinks or directories/submodules, atomically replace via sibling temp file (#8), then stage via `git add --`
       const existingStat = await lstat(absPath).catch(() => null);
       if (existingStat?.isSymbolicLink()) {
         return rejected('git-failed', status, '禁止通过符号链接写回合并结果。');
@@ -1452,8 +1599,17 @@ export class GitRunner {
       if (existingStat?.isDirectory() || isSubmoduleConflict) {
         return rejected('git-failed', status, '目录或子模块冲突不支持按普通文件文本覆盖，请选择保留侧提交版本。');
       }
-      await mkdir(path.dirname(absPath), { recursive: true });
-      await writeFile(absPath, input.strategy.content, 'utf8');
+      const anyExecStage = [...stageEntries.values()].some(s => s.mode === '100755');
+      const writeRes = await writeWorktreeFileAtomically(
+        absPath,
+        Buffer.from(input.strategy.content, 'utf8'),
+        existingStat
+          ? { existingMode: existingStat.mode & 0o777, preserveDarwinMetadata: true }
+          : { createMode: anyExecStage ? 0o777 : 0o666 },
+      );
+      if (!writeRes.ok) {
+        return rejected('git-failed', await this.status(target), writeRes.message);
+      }
       const addRun = await this.record(target, ['--literal-pathspecs', 'add', '--', relPath], this.timings.localMs);
       return addRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, addRun);
     }, { branch: false, allowInProgress: true });
@@ -1849,6 +2005,7 @@ export class GitRunner {
       if (decoded === null) return { size: catRaw.stdout.byteLength, tooLarge: false, binary: true, text: '', mode: rawSnap.mode };
       // #6: Detect lossy/content-altering clean filters (excluding pure CRLF<->LF EOL normalization)
       const cleanFiltered = rawSnap.binary || decoded.replace(/\r\n/g, '\n') !== rawSnap.text.replace(/\r\n/g, '\n');
+      const cleanNormalizedCrlf = !rawSnap.binary && rawSnap.text.includes('\r\n') && !decoded.includes('\r\n');
       return {
         size: catRaw.stdout.byteLength,
         tooLarge: false,
@@ -1856,6 +2013,7 @@ export class GitRunner {
         text: decoded,
         mode: rawSnap.mode,
         ...(cleanFiltered ? { cleanFiltered: true } : {}),
+        ...(cleanNormalizedCrlf ? { cleanNormalizedCrlf: true } : {}),
       };
     } finally {
       await rm(tmpObjDir, { recursive: true, force: true }).catch(() => undefined);
@@ -2029,9 +2187,13 @@ export class GitRunner {
       this.run(absSubRoot, ['ls-files', '--stage', '-z'], this.timings.localMs),
       this.run(absSubRoot, ['ls-files', '-v', '-z'], this.timings.localMs),
     ]);
+    const hasNonStatDirtyStatus = subStatus.stdout
+      .split('\0')
+      .filter(Boolean)
+      .some(rec => !rec.startsWith(' M '));
     if (
       subStatus.code !== 0 ||
-      subStatus.stdout.length > 0 ||
+      hasNonStatDirtyStatus ||
       subOthers.code !== 0 ||
       subOthers.stdout.length > 0 ||
       subStage.code !== 0 ||
@@ -2040,50 +2202,14 @@ export class GitRunner {
       return { dirty: true };
     }
 
-    // #6 & #3 (Round 8): Verify EVERY tracked stage-0 file's raw worktree bytes can actually be recovered from Git
-    // (catches `assume-unchanged`, `skip-worktree`, AND lossy `clean` filters on unmarked files where `git status` looks clean)!
+    // #6, #3 (Round 8) & #9 (Round 9): Verify EVERY tracked stage-0 file's raw worktree bytes can actually be recovered from Git
+    // via streaming SHA-1 + `cat-file --filters` SHA-256 comparison (works for any size including > 8 MiB CRLF files)!
     const stageMap = this.parseStageShas(subStage.stdout);
     for (const [rel, expected] of stageMap) {
       if (expected.mode === '160000') continue;
       const absFile = path.join(absSubRoot, ...rel.split('/'));
-      const st = await lstat(absFile).catch(() => null);
-      if (!st) {
-        // Missing file under `skip-worktree` / `assume-unchanged` has no local bytes to lose; if unmarked, `subStatus` already caught it.
-        continue;
-      }
-      if (st.isDirectory()) return { dirty: true, reasonPath: rel };
-      const diskMode = st.isSymbolicLink() ? '120000' : (st.mode & 0o111) !== 0 ? '100755' : '100644';
-      if (diskMode !== expected.mode) return { dirty: true, reasonPath: rel };
-
-      if (st.isSymbolicLink()) {
-        const linkBuf = await readlink(absFile, 'buffer').catch(() => null);
-        if (!linkBuf) return { dirty: true, reasonPath: rel };
-        const rawSha = createHash('sha1').update(`blob ${linkBuf.byteLength}\0`).update(linkBuf).digest('hex');
-        if (rawSha !== expected.sha) return { dirty: true, reasonPath: rel };
-        continue;
-      }
-
-      if (st.size > GIT_DIFF_MAX_BYTES * 8) {
-        const rawHashRun = await this.run(absSubRoot, ['hash-object', '--no-filters', '--', absFile], this.timings.localMs);
-        if (rawHashRun.code !== 0 || rawHashRun.stdout.trim() !== expected.sha) {
-          return { dirty: true, reasonPath: rel };
-        }
-        continue;
-      }
-
-      const rawBuf = await readFile(absFile).catch(() => null);
-      if (!rawBuf) return { dirty: true, reasonPath: rel };
-      const rawSha = createHash('sha1').update(`blob ${rawBuf.byteLength}\0`).update(rawBuf).digest('hex');
-      if (rawSha === expected.sha) continue;
-
-      // Raw bytes differ from `:0:<rel>` — confirm whether Git checkout (`cat-file --filters`) reproduces exact raw bytes!
-      const checkoutRaw = await this.runRaw(
-        absSubRoot,
-        ['cat-file', '--filters', `:0:${rel}`],
-        this.timings.localMs,
-        rawBuf.byteLength + 65_536,
-      );
-      if (checkoutRaw.code !== 0 || checkoutRaw.exceeded || !checkoutRaw.stdout.equals(rawBuf)) {
+      const ok = await this.isSubrepoFileRecoverableFromIndex(absSubRoot, rel, absFile, expected.mode, expected.sha);
+      if (!ok) {
         return { dirty: true, reasonPath: rel };
       }
     }
@@ -2259,6 +2385,98 @@ export class GitRunner {
       child.on('close', code => finish(code));
     });
   }
+
+  /**
+   * Streams `absFile` in constant memory to verify whether its raw worktree bytes match `:0:<rel>` directly
+   * or match `git cat-file --filters :0:<rel>` byte-for-byte (#2 & #9).
+   */
+  private async isSubrepoFileRecoverableFromIndex(
+    absSubRoot: string,
+    rel: string,
+    absFile: string,
+    expectedMode: string,
+    expectedSha: string,
+  ): Promise<boolean> {
+    const st = await lstat(absFile).catch(() => null);
+    if (!st) return true;
+    if (st.isDirectory()) return false;
+    const diskMode = st.isSymbolicLink() ? '120000' : (st.mode & 0o111) !== 0 ? '100755' : '100644';
+    if (diskMode !== expectedMode) return false;
+
+    if (st.isSymbolicLink()) {
+      const linkBuf = await readlink(absFile, 'buffer').catch(() => null);
+      if (!linkBuf) return false;
+      const rawSha = createHash('sha1').update(`blob ${linkBuf.byteLength}\0`).update(linkBuf).digest('hex');
+      return rawSha === expectedSha;
+    }
+    if (!st.isFile()) return false;
+
+    const diskDigest = await new Promise<{ len: number; blobSha1: string; sha256: string } | null>(resolve => {
+      const blobHash = createHash('sha1').update(`blob ${st.size}\0`);
+      const sha256Hash = createHash('sha256');
+      let len = 0;
+      const rs = createReadStream(absFile);
+      rs.on('data', (chunk: Buffer | string) => {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        len += buf.byteLength;
+        blobHash.update(buf);
+        sha256Hash.update(buf);
+      });
+      rs.on('error', () => resolve(null));
+      rs.on('end', () => {
+        resolve({ len, blobSha1: blobHash.digest('hex'), sha256: sha256Hash.digest('hex') });
+      });
+    });
+    if (!diskDigest || diskDigest.len !== st.size) return false;
+    if (diskDigest.blobSha1 === expectedSha) return true;
+
+    const env = { ...gitEnvironment(await this.ports.environment()), GIT_OPTIONAL_LOCKS: '0' };
+    return new Promise<boolean>(resolve => {
+      const child = spawn('git', ['-C', absSubRoot, 'cat-file', '--filters', `:0:${rel}`], {
+        env,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const coHash = createHash('sha256');
+      let coLen = 0;
+      let exceeded = false;
+      let timedOut = false;
+      const signal = (name: NodeJS.Signals) => {
+        try {
+          process.kill(-child.pid!, name);
+        } catch {
+          /* Already gone. */
+        }
+      };
+      child.stdout!.on('data', (chunk: Buffer) => {
+        if (exceeded) return;
+        coLen += chunk.byteLength;
+        if (coLen > diskDigest.len) {
+          exceeded = true;
+          signal('SIGTERM');
+          return;
+        }
+        coHash.update(chunk);
+      });
+      let kill: NodeJS.Timeout | undefined;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        signal('SIGTERM');
+        kill = setTimeout(() => signal('SIGKILL'), this.timings.killMs);
+      }, this.timings.localMs);
+      const finish = (code: number | null) => {
+        clearTimeout(timer);
+        clearTimeout(kill);
+        if (timedOut || exceeded || code !== 0 || coLen !== diskDigest.len) {
+          resolve(false);
+          return;
+        }
+        resolve(coHash.digest('hex') === diskDigest.sha256);
+      };
+      child.on('error', () => finish(null));
+      child.on('close', code => finish(code));
+    });
+  }
 }
 
 interface SnapshotResult {
@@ -2269,6 +2487,7 @@ interface SnapshotResult {
   mode?: string;
   cleanError?: string;
   cleanFiltered?: boolean;
+  cleanNormalizedCrlf?: boolean;
 }
 
 interface RawDiffFileEntry extends GitCommitFileEntry {
@@ -2506,19 +2725,67 @@ function splitRawWorktreeLines(text: string): RawWorktreeLine[] {
   return out;
 }
 
+function parseLsTreeEntries(treeStdout: string): Map<string, { mode: string; sha: string }> {
+  const map = new Map<string, { mode: string; sha: string }>();
+  for (const rec of treeStdout.split('\0')) {
+    if (!rec) continue;
+    const tabIdx = rec.indexOf('\t');
+    if (tabIdx <= 0) continue;
+    const [mode = '', , sha = ''] = rec.slice(0, tabIdx).trim().split(/\s+/);
+    const rel = rec.slice(tabIdx + 1);
+    if (mode && sha && rel) {
+      map.set(rel, { mode, sha });
+    }
+  }
+  return map;
+}
+
+async function copyDarwinFileWithMetadata(srcPath: string, dstPath: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    execFileCb('/bin/cp', ['-p', '--', srcPath, dstPath], err => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}
+
 async function writeWorktreeFileAtomically(
   absPath: string,
   finalBuf: Buffer,
-  mode: number,
-  maxWriteBytesForTest?: number,
+  options: {
+    existingMode?: number;
+    createMode?: number;
+    preserveDarwinMetadata?: boolean;
+    maxWriteBytesForTest?: number;
+  },
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  await mkdir(path.dirname(absPath), { recursive: true });
+  const parentDir = path.dirname(absPath);
+  await mkdir(parentDir, { recursive: true });
   const rand = Math.random().toString(36).slice(2, 10);
-  const tmpPath = path.join(path.dirname(absPath), `.reipanel-discard-${process.pid}-${Date.now()}-${rand}.tmp`);
+  let tmpDir: string | null = null;
+  let tmpPath = path.join(parentDir, `.reipanel-discard-${process.pid}-${Date.now()}-${rand}.tmp`);
   let fh: Awaited<ReturnType<typeof open>> | null = null;
   let renamed = false;
   try {
-    fh = await open(tmpPath, 'wx', mode);
+    if (options.existingMode !== undefined && process.platform === 'darwin' && options.preserveDarwinMetadata !== false) {
+      // #3 (Round 9): Clone onto an independent sibling inode via `/bin/cp -p` (`COPYFILE_ALL`) so extended attributes
+      // and macOS Resource Fork (`..namedfork/rsrc`) survive atomic replacement while keeping hardlinks untouched!
+      tmpDir = await mkdtemp(path.join(parentDir, `.reipanel-atomic-${process.pid}-`));
+      tmpPath = path.join(tmpDir, 'target');
+      await copyDarwinFileWithMetadata(absPath, tmpPath);
+      if ((options.existingMode & 0o200) === 0) {
+        await chmod(tmpPath, options.existingMode | 0o200);
+      }
+      fh = await open(tmpPath, 'r+');
+      await fh.truncate(0);
+    } else if (options.existingMode !== undefined) {
+      fh = await open(tmpPath, 'wx', options.existingMode);
+    } else {
+      // #10 (Round 9): Respect process `umask` (`0o666` / `0o777` & ~umask) when creating/restoring a file!
+      fh = await open(tmpPath, 'wx', options.createMode ?? 0o666);
+    }
+
+    const maxWriteBytesForTest = options.maxWriteBytesForTest;
     let offset = 0;
     while (offset < finalBuf.byteLength) {
       if (maxWriteBytesForTest !== undefined && offset >= maxWriteBytesForTest) {
@@ -2537,7 +2804,9 @@ async function writeWorktreeFileAtomically(
         throw Object.assign(new Error('EFBIG: file too large'), { code: 'EFBIG' });
       }
     }
-    await fh.chmod(mode);
+    if (options.existingMode !== undefined) {
+      await fh.chmod(options.existingMode);
+    }
     await fh.close();
     fh = null;
     await rename(tmpPath, absPath);
@@ -2548,6 +2817,7 @@ async function writeWorktreeFileAtomically(
   } finally {
     if (fh) await fh.close().catch(() => undefined);
     if (!renamed) await unlink(tmpPath).catch(() => undefined);
+    if (tmpDir) await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -2555,6 +2825,7 @@ async function applyReversePatchToWorktreeFile(
   absPath: string,
   patchText: string,
   options?: {
+    cleanNormalizedCrlf?: boolean;
     deletedCheckoutInfo?: {
       indexRawBuf: Buffer;
       checkoutBuf: Buffer;
@@ -2591,6 +2862,9 @@ async function applyReversePatchToWorktreeFile(
   }
   const restoreUsesCrlf = !st && Boolean(options?.deletedCheckoutInfo?.checkoutUsesCrlf);
   const defaultEol: '\r\n' | '\n' = restoreUsesCrlf || crlfTotal > lfTotal ? '\r\n' : '\n';
+  // #11 (Round 9): Only infer `localEol` across LF/CRLF when Git clean/checkout EOL conversion is active;
+  // when `core.autocrlf=false` without text normalization (or `-text`), patch lines carry exact `\r` markers!
+  const inferNormalizedEol = st ? Boolean(options?.cleanNormalizedCrlf) : restoreUsesCrlf;
 
   const outPieces: string[] = [];
   let wtCursor = 0;
@@ -2618,19 +2892,31 @@ async function applyReversePatchToWorktreeFile(
       const opContent = opHadCr ? op.body.slice(0, -1) : op.body;
       if (op.kind === ' ') {
         const curWt = rawLines[p];
-        if (!curWt || curWt.content !== opContent || (!op.hasNewline && curWt.eol !== '')) {
+        const eolMismatch =
+          !op.hasNewline
+            ? curWt?.eol !== ''
+            : inferNormalizedEol
+              ? curWt?.eol === ''
+              : curWt?.eol !== (opHadCr ? '\r\n' : '\n');
+        if (!curWt || curWt.content !== opContent || eolMismatch) {
           return { ok: false, message: '文件上下文与预览不一致，为保护未选内容已中止按块放弃，请刷新后重试。' };
         }
         outPieces.push(curWt.content + curWt.eol);
         p++;
       } else if (op.kind === '+') {
         const curWt = rawLines[p];
-        if (!curWt || curWt.content !== opContent || (!op.hasNewline && curWt.eol !== '')) {
+        const eolMismatch =
+          !op.hasNewline
+            ? curWt?.eol !== ''
+            : inferNormalizedEol
+              ? curWt?.eol === ''
+              : curWt?.eol !== (opHadCr ? '\r\n' : '\n');
+        if (!curWt || curWt.content !== opContent || eolMismatch) {
           return { ok: false, message: '选中行与当前工作区字节不匹配，为保护未选内容已中止按块放弃，请刷新后重试。' };
         }
         p++;
       } else {
-        const chosenEol = !op.hasNewline ? '' : opHadCr ? '\r\n' : localEol;
+        const chosenEol = !op.hasNewline ? '' : opHadCr ? '\r\n' : inferNormalizedEol ? localEol : '\n';
         outPieces.push(opContent + chosenEol);
       }
     }
@@ -2674,8 +2960,20 @@ async function applyReversePatchToWorktreeFile(
     }
   }
 
-  const targetMode = st ? st.mode & 0o777 : parsed.deletedMode === '100755' ? 0o755 : 0o644;
-  return writeWorktreeFileAtomically(absPath, finalBuf, targetMode, options?.maxWriteBytesForTest);
+  return writeWorktreeFileAtomically(
+    absPath,
+    finalBuf,
+    st
+      ? {
+          existingMode: st.mode & 0o777,
+          preserveDarwinMetadata: true,
+          ...(options?.maxWriteBytesForTest !== undefined ? { maxWriteBytesForTest: options.maxWriteBytesForTest } : {}),
+        }
+      : {
+          createMode: parsed.deletedMode === '100755' ? 0o777 : 0o666,
+          ...(options?.maxWriteBytesForTest !== undefined ? { maxWriteBytesForTest: options.maxWriteBytesForTest } : {}),
+        },
+  );
 }
 
 function extractPatchPaths(patchText: string): string[] | null {

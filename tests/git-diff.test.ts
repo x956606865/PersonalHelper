@@ -676,4 +676,30 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     const jsExprNew = 'export default <p title="hint">{[one]}</p>\n';
     assert.equal(isFormattingOnlyChange(jsExprOld, jsExprNew, 'src/ExprOk.tsx'), true);
   });
+
+  it('R9-#1: excludes JSX child text edits (`[end,]`->`[end]`, `&copy;`->`&copy`) inside elements with multiline string attributes and rejects unparsed/ambiguous JSX', () => {
+    // 1) Multiline double-quoted `title` attribute + `[end,]` -> `[end]` in JSX child text
+    const mlCommaOld = 'export const Settings = () => (\n  <p title="first line\nsecond line">[end,]</p>\n);\n';
+    const mlCommaNew = 'export const Settings = () => (\n  <p title="first line\nsecond line">[end]</p>\n);\n';
+    assert.equal(isFormattingOnlyChange(mlCommaOld, mlCommaNew, 'src/Settings.tsx'), false);
+    const mlCommaModel = buildDiffModel(mlCommaOld, mlCommaNew, { filePath: 'src/Settings.tsx', filterFormattingNoise: true });
+    assert.equal(mlCommaModel.formattingOnlyFile, false);
+    assert.equal(mlCommaModel.hunks.every((h) => !h.formattingOnly), true);
+
+    // 2) Multiline attribute + `&copy;` -> `&copy` in JSX child text
+    const mlEntityOld = 'export default (\n  <p\n    title="line A\nline B"\n  >\n    Copyright &copy;\n  </p>\n);\n';
+    const mlEntityNew = 'export default (\n  <p\n    title="line A\nline B"\n  >\n    Copyright &copy\n  </p>\n);\n';
+    assert.equal(isFormattingOnlyChange(mlEntityOld, mlEntityNew, 'src/Copyright.tsx'), false);
+    const mlEntityModel = buildDiffModel(mlEntityOld, mlEntityNew, {
+      filePath: 'src/Copyright.tsx',
+      filterFormattingNoise: true,
+    });
+    assert.equal(mlEntityModel.formattingOnlyFile, false);
+    assert.equal(mlEntityModel.hunks.every((h) => !h.formattingOnly), true);
+
+    // 3) Ambiguous / unrecognised JSX structure must exit formatting-only candidates rather than stripping visible text
+    const unclosedJsxOld = 'export const Broken = () => <Widget prop="a\nb">[end,]</Other>;\n';
+    const unclosedJsxNew = 'export const Broken = () => <Widget prop="a\nb">[end]</Other>;\n';
+    assert.equal(isFormattingOnlyChange(unclosedJsxOld, unclosedJsxNew, 'src/Broken.tsx'), false);
+  });
 });

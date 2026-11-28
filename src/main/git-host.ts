@@ -167,6 +167,8 @@ export class GitHost {
           paths: value.paths as string[] | undefined,
           all: value.all as boolean | undefined,
           excludeConflicted: value.excludeConflicted as boolean | undefined,
+          allowConflicted: value.allowConflicted as boolean | undefined,
+          respectLocalIgnore: value.respectLocalIgnore as boolean | undefined,
           ...(localIgnoreRules ? { localIgnoreRules } : {}),
         });
       });

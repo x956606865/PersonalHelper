@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildHunkPatch, buildSelectedLinesPatch } from '../src/core/git-diff';
 import { GitRunner } from '../src/main/git-runner';
@@ -2646,4 +2646,440 @@ test('R8: batch stage/unstage descendant conflict guard (#6), copy-target unstag
     'lineA=1\r\nlineB=2\r\n',
     '#13c: full hunk restore on deleted win.cfg must write CRLF matching native checkout',
   );
+  git(work, 'config', '--unset', 'filter.epfilter.clean');
+  git(work, 'config', '--unset', 'filter.epfilter.smudge');
+  writeFileSync(path.join(work, '.gitattributes'), '');
+  git(work, 'add', '.gitattributes', 'config.cfg', 'win.cfg');
+  git(work, 'commit', '-qm', 'cleanup #13 attributes');
+});
+
+test('R9: submodule checkout lossy-clean draft guard (#2), macOS xattr & resource-fork hunk discard (#3), conflict-row mark-resolved stage (#4), ASCII-only ignoreCase negation (#5), deleted-file smudge failure & 3MB expansion (#7), merge-save hardlink guard (#8), 9MB CRLF submodule delete (#9), umask 077 deleted-file restore (#10), autocrlf=false & -text CRLF hunk discard (#11), Stage-All hidden ignored child deletion guard (#12), and explicit single-item local-ignore stage (#13)', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) #4: Manually resolved `UU` text conflict staged via conflict-row `allowConflicted: true` button while preserving sibling conflict stages!
+  writeFileSync(path.join(work, 'uu-manual.txt'), 'base-u1\n');
+  writeFileSync(path.join(work, 'uu-other.txt'), 'base-u2\n');
+  git(work, 'add', 'uu-manual.txt', 'uu-other.txt');
+  git(work, 'commit', '-qm', 'seed uu files for #4');
+
+  git(work, 'switch', '-qc', 'r9-uu-side');
+  writeFileSync(path.join(work, 'uu-manual.txt'), 'theirs-u1\n');
+  writeFileSync(path.join(work, 'uu-other.txt'), 'theirs-u2\n');
+  git(work, 'add', 'uu-manual.txt', 'uu-other.txt');
+  git(work, 'commit', '-qm', 'theirs uu');
+
+  git(work, 'switch', '-q', 'main');
+  writeFileSync(path.join(work, 'uu-manual.txt'), 'ours-u1\n');
+  writeFileSync(path.join(work, 'uu-other.txt'), 'ours-u2\n');
+  git(work, 'add', 'uu-manual.txt', 'uu-other.txt');
+  git(work, 'commit', '-qm', 'ours uu');
+
+  assert.throws(() => git(work, 'merge', 'r9-uu-side'));
+  const otherUnmergedBefore = git(work, 'ls-files', '-u', '--', 'uu-other.txt');
+  assert.equal(otherUnmergedBefore.split('\n').filter(Boolean).length, 3);
+
+  const manualBody = 'hand-merged-final-line\n';
+  writeFileSync(path.join(work, 'uu-manual.txt'), manualBody);
+  assert.equal(
+    kind(
+      await runner.stage(target, {
+        paths: ['uu-manual.txt'],
+        allowConflicted: true,
+      } as Parameters<typeof runner.stage>[1] & { allowConflicted?: boolean }),
+    ),
+    'done',
+    '#4: conflict-row mark-resolved (`allowConflicted: true`) must stage manually resolved UU file',
+  );
+  assert.equal(git(work, 'ls-files', '-u', '--', 'uu-manual.txt'), '', '#4: uu-manual.txt conflict stages cleared');
+  assert.equal(git(work, 'show', ':0:uu-manual.txt') + '\n', manualBody, '#4: stage 0 equals manual body byte-for-byte');
+  assert.equal(git(work, 'ls-files', '-u', '--', 'uu-other.txt'), otherUnmergedBefore, '#4: sibling conflict stages & SHAs preserved');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 2) #2 & #9: Submodule checkout (`theirs`) protecting lossy-clean draft `sub/f` (`ours@personal draft`) (#2)
+  // AND submodule delete allowing recoverable 9,010,000-byte `text eol=crlf` file while blocking unrecoverable edit (#9)!
+  const sub9Origin = path.join(directory, 'r9-sub-origin');
+  mkdirSync(sub9Origin, { recursive: true });
+  git(sub9Origin, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(sub9Origin, '.gitattributes'), 'f filter=stripdraft\nlarge.txt text eol=crlf\n');
+  writeFileSync(path.join(sub9Origin, 'f'), 'ours\n');
+  git(sub9Origin, 'add', '.gitattributes', 'f');
+  git(sub9Origin, 'commit', '-qm', 'sub c1 ours');
+  const subC1 = git(sub9Origin, 'rev-parse', 'HEAD');
+
+  writeFileSync(path.join(sub9Origin, 'f'), 'side\n');
+  git(sub9Origin, 'add', 'f');
+  git(sub9Origin, 'commit', '-qm', 'sub c2 side');
+  const subC2 = git(sub9Origin, 'rev-parse', 'HEAD');
+
+  execFileSync('git', ['-C', work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub9Origin, 'sub9'], { env });
+  git(work, 'commit', '-qm', 'add sub9');
+
+  const absSub9 = path.join(work, 'sub9');
+  git(absSub9, 'checkout', '-q', '--detach', subC1);
+  git(absSub9, 'config', 'filter.stripdraft.clean', "sed 's/@.*//'");
+  git(absSub9, 'config', 'filter.stripdraft.smudge', 'cat');
+  writeFileSync(path.join(absSub9, 'f'), 'ours@personal draft\n');
+  git(absSub9, 'add', 'f'); // Clean status in submodule, index stores only `ours\n` while disk has `ours@personal draft\n`!
+  assert.equal(git(absSub9, 'status', '--porcelain=v1'), '', '#2: submodule git status is completely clean');
+
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tsub9\n160000 ${subC1} 1\tsub9\n160000 ${subC1} 2\tsub9\n160000 ${subC2} 3\tsub9\n`,
+  });
+  const sub2Snap = take(await runner.readConflict(target, { path: 'sub9' }));
+  const sub2TheirsRes = await runner.resolveConflict(target, {
+    path: 'sub9',
+    strategy: { kind: 'theirs' },
+    expectedSnapshotToken: sub2Snap.snapshotToken,
+  });
+  assert.equal(kind(sub2TheirsRes), 'rejected:git-failed', '#2: checkout of theirs must reject when sub9/f has unrecoverable @personal draft');
+  assert.equal(readFileSync(path.join(absSub9, 'f'), 'utf8'), 'ours@personal draft\n', '#2: sub9/f draft bytes preserved');
+  assert.equal(git(absSub9, 'rev-parse', 'HEAD'), subC1, '#2: submodule HEAD unchanged');
+  assert.equal(git(work, 'ls-files', '-u', '--', 'sub9').split('\n').filter(Boolean).length, 3, '#2: parent conflict stages preserved');
+
+  // #9: Restore `sub9/f` to recoverable `ours\n` and commit a 9,010,000-byte `text eol=crlf` `large.txt` (> 8 MiB)!
+  writeFileSync(path.join(absSub9, 'f'), 'ours\n');
+  git(absSub9, 'add', 'f');
+  const chunk901 = ('0123456789'.repeat(9) + 'abcdefgh\r\n').repeat(1000); // 100,000 bytes per block with CRLF
+  const largeCrlfBuf = Buffer.alloc(9_010_000);
+  const srcChunkBuf = Buffer.from(chunk901, 'utf8');
+  for (let off = 0; off < 9_000_000; off += srcChunkBuf.byteLength) {
+    srcChunkBuf.copy(largeCrlfBuf, off);
+  }
+  Buffer.from('tailLine\r\n'.repeat(1000), 'utf8').copy(largeCrlfBuf, 9_000_000);
+  writeFileSync(path.join(absSub9, 'large.txt'), largeCrlfBuf);
+  git(absSub9, 'add', 'large.txt');
+  git(absSub9, 'commit', '-qm', 'add 9MB CRLF large.txt');
+  const subC3Large = git(absSub9, 'rev-parse', 'HEAD');
+
+  // First append local-only unrecoverable draft to 9MB file -> delete MUST reject!
+  writeFileSync(path.join(absSub9, 'large.txt'), Buffer.concat([largeCrlfBuf, Buffer.from('LOCAL-ONLY-TAIL\r\n')]));
+  git(absSub9, 'update-index', '--assume-unchanged', 'large.txt');
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tsub9\n160000 ${subC1} 1\tsub9\n160000 ${subC3Large} 2\tsub9\n`,
+  });
+  const snap9Dirty = take(await runner.readConflict(target, { path: 'sub9' }));
+  assert.equal(
+    kind(await runner.resolveConflict(target, { path: 'sub9', strategy: { kind: 'remove' }, expectedSnapshotToken: snap9Dirty.snapshotToken })),
+    'rejected:git-failed',
+    '#9a: 9MB file with local-only unrecoverable bytes must still block submodule deletion',
+  );
+
+  // Restore clean 9,010,000-byte CRLF file -> recoverable from Git via checkout filters -> delete MUST succeed!
+  git(absSub9, 'update-index', '--no-assume-unchanged', 'large.txt');
+  writeFileSync(path.join(absSub9, 'large.txt'), largeCrlfBuf);
+  const snap9Clean = take(await runner.readConflict(target, { path: 'sub9' }));
+  assert.equal(
+    kind(await runner.resolveConflict(target, { path: 'sub9', strategy: { kind: 'remove' }, expectedSnapshotToken: snap9Clean.snapshotToken })),
+    'done',
+    '#9b: clean recoverable 9MB CRLF file in submodule must allow deletion',
+  );
+  git(work, 'rm', '-f', '-q', '.gitmodules');
+  git(work, 'commit', '-qm', 'remove sub9');
+
+  // 3) #3: macOS extended attribute (`com.example.review-label=BLUE`) & Resource Fork (`..namedfork/rsrc` = `local attachment`) preserved on hunk discard!
+  if (process.platform === 'darwin') {
+    const macLines = Array.from({ length: 16 }, (_, idx) => (idx === 15 ? 'keep=draft' : `line_${idx}=base`));
+    writeFileSync(path.join(work, 'mac-meta.txt'), macLines.map((l) => l.replace('keep=draft', 'keep=base')).join('\n') + '\n');
+    git(work, 'add', 'mac-meta.txt');
+    git(work, 'commit', '-qm', 'seed mac-meta.txt');
+
+    const editedMacLines = [...macLines];
+    editedMacLines[0] = 'line_0=revert-me';
+    const absMac = path.join(work, 'mac-meta.txt');
+    writeFileSync(absMac, editedMacLines.join('\n') + '\n');
+    execFileSync('/usr/bin/xattr', ['-w', 'com.example.review-label', 'BLUE', absMac]);
+    writeFileSync(`${absMac}/..namedfork/rsrc`, 'local attachment');
+
+    const macDiff = take(await runner.diff(target, { path: 'mac-meta.txt', scope: 'unstaged' }));
+    assert.equal(macDiff.kind, 'text');
+    const macHunk0 = buildHunkPatch({
+      oldPath: macDiff.oldPath,
+      newPath: macDiff.newPath,
+      oldText: macDiff.oldText,
+      newText: macDiff.newText,
+      hunkIndex: 0,
+      target: 'discard',
+      status: macDiff.status,
+    })!;
+    assert.equal(
+      kind(await runner.applyPatch(target, { patch: macHunk0, target: 'discard', expectedSnapshotToken: macDiff.worktreeToken })),
+      'done',
+    );
+    assert.equal(readFileSync(absMac, 'utf8'), macLines.join('\n') + '\n', '#3: hunk 0 reverted while hunk 1 keep=draft preserved');
+    assert.equal(
+      execFileSync('/usr/bin/xattr', ['-p', 'com.example.review-label', absMac], { encoding: 'utf8' }).trim(),
+      'BLUE',
+      '#3: extended attribute com.example.review-label=BLUE must survive hunk discard!',
+    );
+    assert.equal(
+      readFileSync(`${absMac}/..namedfork/rsrc`, 'utf8'),
+      'local attachment',
+      '#3: macOS Resource Fork (`..namedfork/rsrc`) must survive hunk discard!',
+    );
+    git(work, 'checkout', '-f', '--', 'mac-meta.txt');
+  }
+
+  // 4) #7 & #10: Deleted-file restore rejecting failed/exceeded `smudge` (#7) + respecting `umask(0o077)` -> `0600` / `0700` (#10)!
+  writeFileSync(path.join(work, '.gitattributes'), 'fail-smudge.cfg filter=failsm\nbig-smudge.cfg filter=bigsm\n');
+  git(work, 'config', 'filter.failsm.clean', 'cat');
+  git(work, 'config', 'filter.failsm.smudge', 'cat');
+  git(work, 'config', 'filter.bigsm.clean', "sed 's/.*/SOURCE TEMPLATE/'");
+  git(work, 'config', 'filter.bigsm.smudge', 'cat');
+  writeFileSync(path.join(work, 'fail-smudge.cfg'), 'SOURCE TEMPLATE\n');
+  writeFileSync(path.join(work, 'big-smudge.cfg'), 'SOURCE TEMPLATE\n');
+  writeFileSync(path.join(work, 'plain-perm.txt'), 'perm-body\n');
+  writeFileSync(path.join(work, 'exec-perm.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+  chmodSync(path.join(work, 'exec-perm.sh'), 0o755);
+  git(work, 'add', '.gitattributes', 'fail-smudge.cfg', 'big-smudge.cfg', 'plain-perm.txt', 'exec-perm.sh');
+  git(work, 'commit', '-qm', 'seed #7 and #10 files');
+
+  // Configure required failing smudge on `fail-smudge.cfg` and 3,000,000-byte smudge on `big-smudge.cfg`
+  git(work, 'config', 'filter.failsm.required', 'true');
+  git(work, 'config', 'filter.failsm.smudge', 'false');
+  git(work, 'config', 'filter.bigsm.smudge', "perl -e 'print \"X\" x 2999999 . \"\\n\"'");
+  rmSync(path.join(work, 'fail-smudge.cfg'));
+  rmSync(path.join(work, 'big-smudge.cfg'));
+  rmSync(path.join(work, 'plain-perm.txt'));
+  rmSync(path.join(work, 'exec-perm.sh'));
+
+  // #7a: Required smudge exits non-zero -> MUST reject and keep `fail-smudge.cfg` missing!
+  const failSmDiff = take(await runner.diff(target, { path: 'fail-smudge.cfg', scope: 'unstaged' }));
+  assert.equal(failSmDiff.kind, 'text');
+  const failSmPatch = buildHunkPatch({
+    oldPath: failSmDiff.oldPath,
+    newPath: failSmDiff.newPath,
+    oldText: failSmDiff.oldText,
+    newText: failSmDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: failSmDiff.status,
+  })!;
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: failSmPatch, target: 'discard', expectedSnapshotToken: failSmDiff.worktreeToken })),
+    'rejected:git-failed',
+    '#7a: failing smudge filter must reject deleted-file restore',
+  );
+  assert.equal(existsSync(path.join(work, 'fail-smudge.cfg')), false, '#7a: fail-smudge.cfg must remain absent on disk');
+
+  // #7b: 3,000,000-byte smudge output -> full 3,000,000 bytes written when within limit, and rejected (kept absent) if limit exceeded!
+  const bigSmDiff = take(await runner.diff(target, { path: 'big-smudge.cfg', scope: 'unstaged' }));
+  assert.equal(bigSmDiff.kind, 'text');
+  const bigSmPatch = buildHunkPatch({
+    oldPath: bigSmDiff.oldPath,
+    newPath: bigSmDiff.newPath,
+    oldText: bigSmDiff.oldText,
+    newText: bigSmDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: bigSmDiff.status,
+  })!;
+  (runner as unknown as { maxCheckoutFilterBytesForTest?: number }).maxCheckoutFilterBytesForTest = 1_000_000;
+  try {
+    assert.equal(
+      kind(await runner.applyPatch(target, { patch: bigSmPatch, target: 'discard', expectedSnapshotToken: bigSmDiff.worktreeToken })),
+      'rejected:git-failed',
+      '#7b-exceeded: exceeded smudge output must reject and never write 16B SOURCE TEMPLATE',
+    );
+    assert.equal(existsSync(path.join(work, 'big-smudge.cfg')), false, '#7b-exceeded: path remains missing');
+  } finally {
+    delete (runner as unknown as { maxCheckoutFilterBytesForTest?: number }).maxCheckoutFilterBytesForTest;
+  }
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: bigSmPatch, target: 'discard', expectedSnapshotToken: bigSmDiff.worktreeToken })),
+    'done',
+    '#7b-full: 3,000,000-byte smudge output succeeds with full converted bytes',
+  );
+  assert.equal(statSync(path.join(work, 'big-smudge.cfg')).size, 3_000_000, '#7b-full: must write full 3,000,000 bytes, not 16B template');
+
+  // #10: `umask(0o077)` when restoring deleted `plain-perm.txt` (`100644` -> `0600`) and `exec-perm.sh` (`100755` -> `0700`)!
+  const plainDiff10 = take(await runner.diff(target, { path: 'plain-perm.txt', scope: 'unstaged' }));
+  const execDiff10 = take(await runner.diff(target, { path: 'exec-perm.sh', scope: 'unstaged' }));
+  assert.equal(plainDiff10.kind, 'text');
+  assert.equal(execDiff10.kind, 'text');
+  const plainPatch10 = buildHunkPatch({
+    oldPath: plainDiff10.oldPath,
+    newPath: plainDiff10.newPath,
+    oldText: plainDiff10.oldText,
+    newText: plainDiff10.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: plainDiff10.status,
+    oldMode: plainDiff10.oldMode,
+  })!;
+  const execPatch10 = buildHunkPatch({
+    oldPath: execDiff10.oldPath,
+    newPath: execDiff10.newPath,
+    oldText: execDiff10.oldText,
+    newText: execDiff10.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: execDiff10.status,
+    oldMode: execDiff10.oldMode,
+  })!;
+  const prevUmask = process.umask(0o077);
+  try {
+    assert.equal(kind(await runner.applyPatch(target, { patch: plainPatch10, target: 'discard', expectedSnapshotToken: plainDiff10.worktreeToken })), 'done');
+    assert.equal(kind(await runner.applyPatch(target, { patch: execPatch10, target: 'discard', expectedSnapshotToken: execDiff10.worktreeToken })), 'done');
+  } finally {
+    process.umask(prevUmask);
+  }
+  assert.equal(statSync(path.join(work, 'plain-perm.txt')).mode & 0o777, 0o600, '#10: 100644 under umask 077 must be 0600');
+  assert.equal(statSync(path.join(work, 'exec-perm.sh')).mode & 0o777, 0o700, '#10: 100755 under umask 077 must be 0700');
+
+  git(work, 'config', '--unset', 'filter.failsm.required');
+  git(work, 'config', '--unset', 'filter.failsm.smudge');
+  git(work, 'config', '--unset', 'filter.bigsm.clean');
+  git(work, 'config', '--unset', 'filter.bigsm.smudge');
+  writeFileSync(path.join(work, '.gitattributes'), '');
+  git(work, 'add', '.gitattributes');
+  git(work, 'commit', '-qm', 'reset filters after #7/#10');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 5) #8: Saving merged content (`resolveConflict` `strategy.kind === 'content'`) preserves hardlinked `auto-saved.backup`!
+  writeFileSync(path.join(work, 'merge-hl.txt'), 'h1=base\nctx\nh2=base\n');
+  git(work, 'add', 'merge-hl.txt');
+  git(work, 'commit', '-qm', 'seed merge-hl.txt');
+  const hlBaseSha = git(work, 'rev-parse', ':0:merge-hl.txt');
+  writeFileSync(path.join(work, 'merge-hl.txt'), 'h1=ours\nctx\nh2=ours\n');
+  const hlOursSha = git(work, 'hash-object', '-w', path.join(work, 'merge-hl.txt'));
+  writeFileSync(path.join(work, 'merge-hl.txt'), 'h1=theirs\nctx\nh2=theirs\n');
+  const hlTheirsSha = git(work, 'hash-object', '-w', path.join(work, 'merge-hl.txt'));
+  const preSaveBackupText = 'h1=manual-first\nctx\n<<<<<<< HEAD\nh2=ours\n=======\nh2=theirs\n>>>>>>> side\n';
+  writeFileSync(path.join(work, 'merge-hl.txt'), preSaveBackupText);
+  linkSync(path.join(work, 'merge-hl.txt'), path.join(work, 'auto-saved.backup'));
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tmerge-hl.txt\n100644 ${hlBaseSha} 1\tmerge-hl.txt\n100644 ${hlOursSha} 2\tmerge-hl.txt\n100644 ${hlTheirsSha} 3\tmerge-hl.txt\n`,
+  });
+  const hlConflictSnap = take(await runner.readConflict(target, { path: 'merge-hl.txt' }));
+  assert.equal(
+    kind(
+      await runner.resolveConflict(target, {
+        path: 'merge-hl.txt',
+        strategy: { kind: 'content', content: 'h1=manual-first\nctx\nh2=ours\n' },
+        expectedSnapshotToken: hlConflictSnap.snapshotToken,
+      }),
+    ),
+    'done',
+  );
+  assert.equal(readFileSync(path.join(work, 'merge-hl.txt'), 'utf8'), 'h1=manual-first\nctx\nh2=ours\n');
+  assert.equal(git(work, 'show', ':0:merge-hl.txt') + '\n', 'h1=manual-first\nctx\nh2=ours\n');
+  assert.equal(
+    readFileSync(path.join(work, 'auto-saved.backup'), 'utf8'),
+    preSaveBackupText,
+    '#8: hardlinked auto-saved.backup must retain exact pre-save conflict text!',
+  );
+  rmSync(path.join(work, 'auto-saved.backup'), { force: true });
+  git(work, 'commit', '-qm', 'commit merge-hl');
+
+  // 6) #11: `core.autocrlf=false` (no attrs AND `-text`) — discarding LF->CRLF hunk restores exact LF so `git status` is clean!
+  git(work, 'config', 'core.autocrlf', 'false');
+  writeFileSync(path.join(work, '.gitattributes'), 'raw-bin.cfg -text\n');
+  writeFileSync(path.join(work, 'plain-lf.cfg'), 'k1=base\nk2=base\n');
+  writeFileSync(path.join(work, 'raw-bin.cfg'), 'r1=base\nr2=base\n');
+  git(work, 'add', '.gitattributes', 'plain-lf.cfg', 'raw-bin.cfg');
+  git(work, 'commit', '-qm', 'seed #11 LF files');
+
+  // Case 11a: `core.autocrlf=false`, convert to CRLF + edit first line -> discard hunk restores LF and clean status!
+  writeFileSync(path.join(work, 'plain-lf.cfg'), 'k1=edited\r\nk2=base\r\n');
+  const lfDiff1 = take(await runner.diff(target, { path: 'plain-lf.cfg', scope: 'unstaged' }));
+  assert.equal(lfDiff1.kind, 'text');
+  const lfPatch1 = buildHunkPatch({
+    oldPath: lfDiff1.oldPath,
+    newPath: lfDiff1.newPath,
+    oldText: lfDiff1.oldText,
+    newText: lfDiff1.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: lfDiff1.status,
+  })!;
+  assert.equal(kind(await runner.applyPatch(target, { patch: lfPatch1, target: 'discard', expectedSnapshotToken: lfDiff1.worktreeToken })), 'done');
+  assert.equal(readFileSync(path.join(work, 'plain-lf.cfg'), 'utf8'), 'k1=base\nk2=base\n', '#11a: must restore LF');
+  assert.equal(git(work, 'status', '--porcelain=v1', '--', 'plain-lf.cfg'), '', '#11a: git status must be clean');
+
+  // Case 11b: `-text` attribute, ONLY change EOL from LF to CRLF -> discard hunk restores LF and clean status!
+  writeFileSync(path.join(work, 'raw-bin.cfg'), 'r1=base\r\nr2=base\r\n');
+  const lfDiff2 = take(await runner.diff(target, { path: 'raw-bin.cfg', scope: 'unstaged' }));
+  assert.equal(lfDiff2.kind, 'text');
+  const lfPatch2 = buildHunkPatch({
+    oldPath: lfDiff2.oldPath,
+    newPath: lfDiff2.newPath,
+    oldText: lfDiff2.oldText,
+    newText: lfDiff2.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: lfDiff2.status,
+  })!;
+  assert.equal(kind(await runner.applyPatch(target, { patch: lfPatch2, target: 'discard', expectedSnapshotToken: lfDiff2.worktreeToken })), 'done');
+  assert.equal(readFileSync(path.join(work, 'raw-bin.cfg'), 'utf8'), 'r1=base\nr2=base\n', '#11b: -text must restore LF');
+  assert.equal(git(work, 'status', '--porcelain=v1', '--', 'raw-bin.cfg'), '', '#11b: git status must be clean');
+
+  // 7) #5, #12, #13: Non-ASCII `!Équipe.env` under `core.ignorecase=true` (#5), Stage-All hidden child deletion guard (#12),
+  // and explicit single-item stage from Local Ignore list (#13)!
+  git(work, 'config', 'core.ignorecase', 'true');
+  writeFileSync(path.join(work, 'équipe.env'), 'still-ignored-by-git\n');
+  writeFileSync(path.join(work, 'public-ok.txt'), 'ok\n');
+  assert.equal(
+    kind(await runner.stage(target, { all: true, localIgnoreRules: '*.env\n!Équipe.env\n' })),
+    'done',
+  );
+  assert.deepEqual(
+    git(work, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
+    ['public-ok.txt'],
+    '#5: lowercase équipe.env must stay ignored under *.env + !Équipe.env when core.ignorecase=true',
+  );
+  rmSync(path.join(work, 'équipe.env'), { force: true });
+  rmSync(path.join(work, 'public-ok.txt'), { force: true });
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // #12: Tracked `repo/settings.local` ignored locally, `repo/` replaced on disk by regular file `repo` -> Stage-All must NOT delete `:0:repo/settings.local`!
+  mkdirSync(path.join(work, 'repo'), { recursive: true });
+  writeFileSync(path.join(work, 'repo/settings.local'), 'precious-tracked-local\n');
+  git(work, 'add', 'repo/settings.local');
+  git(work, 'commit', '-qm', 'seed repo/settings.local');
+  const settingsOrigSha = git(work, 'rev-parse', ':0:repo/settings.local');
+
+  rmSync(path.join(work, 'repo'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'repo'), 'replacement-file\n');
+
+  const stageAllHiddenChild = await runner.stage(target, {
+    paths: ['repo'],
+    excludeConflicted: true,
+    respectLocalIgnore: true,
+    localIgnoreRules: 'repo/settings.local\n',
+  } as Parameters<typeof runner.stage>[1] & { localIgnoreRules?: string; respectLocalIgnore?: boolean });
+  assert.equal(kind(stageAllHiddenChild), 'rejected:git-failed', '#12: Stage-All visible-only must stop before deleting hidden ignored child');
+  if (stageAllHiddenChild.kind === 'rejected') {
+    assert.match(stageAllHiddenChild.message, /repo\/settings\.local/, '#12: message must name hidden child repo/settings.local');
+  }
+  assert.equal(git(work, 'rev-parse', ':0:repo/settings.local'), settingsOrigSha, '#12: :0:repo/settings.local SHA untouched');
+  assert.equal(
+    kind(await runner.stage(target, { all: true, localIgnoreRules: 'repo/settings.local\n' })),
+    'rejected:git-failed',
+    '#12: stage({ all: true }) must also protect hidden ignored child',
+  );
+  assert.equal(git(work, 'rev-parse', ':0:repo/settings.local'), settingsOrigSha);
+  rmSync(path.join(work, 'repo'), { force: true });
+  git(work, 'checkout', '--', 'repo/settings.local');
+
+  // #13: Explicit single-item `stage` from expanded Local Ignore list (`paths: ['local.cfg']`, `excludeConflicted: true`, NO `respectLocalIgnore`)
+  writeFileSync(path.join(work, 'local.cfg'), 'explicitly-staged-ignored-file\n');
+  assert.equal(
+    kind(
+      await runner.stage(target, {
+        paths: ['local.cfg'],
+        excludeConflicted: true,
+        localIgnoreRules: '/local.cfg\n',
+      }),
+    ),
+    'done',
+    '#13: explicit single-file stage from Local Ignore list must succeed',
+  );
+  assert.equal(git(work, 'ls-files', '--', 'local.cfg'), 'local.cfg', '#13: local.cfg must enter index');
+  git(work, 'reset', '-q', 'HEAD', '--', 'local.cfg');
+  assert.equal(kind(await runner.stage(target, { all: true, localIgnoreRules: '/local.cfg\n' })), 'done');
+  assert.equal(git(work, 'ls-files', '--', 'local.cfg'), '', '#13: Stage-All continues skipping local.cfg');
+  rmSync(path.join(work, 'local.cfg'), { force: true });
 });
