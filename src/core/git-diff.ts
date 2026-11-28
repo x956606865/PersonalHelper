@@ -235,6 +235,121 @@ function stripUnescapedLineTrailingSpace(line: string): string {
   return line.slice(0, end);
 }
 
+const JSX_EXPR_PREFIX_KEYWORDS = new Set([
+  'return',
+  'default',
+  'yield',
+  'await',
+  'throw',
+  'case',
+  'void',
+  'typeof',
+  'delete',
+  'in',
+  'of',
+  'instanceof',
+  'as',
+  'satisfies',
+]);
+
+const JSX_EXPR_PREFIX_OPS = new Set([
+  '=',
+  '=>',
+  '(',
+  '[',
+  '{',
+  '?',
+  ':',
+  ',',
+  '&&',
+  '||',
+  '??',
+  '!',
+  '+',
+  '-',
+  '~',
+  ';',
+]);
+
+function cleanJsxLiteralText(rawText: string): string {
+  const lines = rawText.split('\n');
+  if (lines.length === 1) return lines[0]!;
+  const cleaned: string[] = [];
+  for (let k = 0; k < lines.length; k++) {
+    let piece = lines[k]!;
+    if (k > 0) piece = piece.replace(/^[ \t]+/, '');
+    if (k < lines.length - 1) piece = piece.replace(/[ \t]+$/, '');
+    if (piece.length > 0) cleaned.push(piece);
+  }
+  return cleaned.join(' ');
+}
+
+/** Verifies whether `<` at `ltIdx` starts a syntactically valid JSX opening tag (`<Tag ...>` / `<Tag ... />` / `<>`). */
+function probeJsxOpenTag(text: string, ltIdx: number): { tagName: string } | null {
+  if (text[ltIdx + 1] === '>') {
+    return text.indexOf('</>', ltIdx + 2) >= 0 ? { tagName: '' } : null;
+  }
+  const tagMatch = /^([A-Za-z_$][\w$.:-]*)/.exec(text.slice(ltIdx + 1));
+  if (!tagMatch) return null;
+  const tagName = tagMatch[1]!;
+  let k = ltIdx + 1 + tagName.length;
+  let braceDepth = 0;
+
+  while (k < text.length) {
+    const c = text[k]!;
+    if (c === '/' && text[k + 1] === '/') {
+      const nl = text.indexOf('\n', k + 2);
+      if (nl < 0) return null;
+      k = nl + 1;
+      continue;
+    }
+    if (c === '/' && text[k + 1] === '*') {
+      const endCmt = text.indexOf('*/', k + 2);
+      if (endCmt < 0) return null;
+      k = endCmt + 2;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      let q = k + 1;
+      while (q < text.length) {
+        if (text[q] === '\\') {
+          q += 2;
+          continue;
+        }
+        if (c !== '`' && text[q] === '\n') return null;
+        if (text[q] === c) break;
+        q++;
+      }
+      if (q >= text.length) return null;
+      k = q + 1;
+      continue;
+    }
+    if (c === '{') {
+      braceDepth++;
+      k++;
+      continue;
+    }
+    if (c === '}') {
+      if (braceDepth <= 0) return null;
+      braceDepth--;
+      k++;
+      continue;
+    }
+    if (braceDepth === 0) {
+      if (c === '/' && text[k + 1] === '>') return { tagName };
+      if (c === '>') {
+        // Non-self-closing `<Tag ...>` must have a matching `</Tag` closing tag in the file (rejects TS `<T>(x: T) => ...`!)
+        return text.indexOf(`</${tagName}`, k + 1) >= 0 ? { tagName } : null;
+      }
+      if (c === ',' || c === ';' || c === '(' || c === ')' || c === '[' || c === ']' || c === '<') {
+        return null;
+      }
+    }
+    k++;
+  }
+  return null;
+}
+
 /** Tokenizes source text into semantic tokens with exact 1-based line & 0-based column coordinates. */
 export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] {
   const ext = detectExt(filePath);
@@ -267,6 +382,17 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     return out;
   }
 
+  const mayContainJsx =
+    profile === 'js-like' &&
+    (JSX_EXTS.has(ext) ||
+      ((ext === 'js' || ext === 'mjs' || ext === 'cjs') && (normalized.includes('</') || normalized.includes('/>'))));
+  type LexJsxFrame =
+    | { kind: 'openTag'; tag: string }
+    | { kind: 'tag'; tag: string }
+    | { kind: 'expr'; braceDepth: number }
+    | { kind: 'closeTag' };
+  const lexJsxStack: LexJsxFrame[] = [];
+
   const rawTokens: SemanticToken[] = [];
   const sqlComment = SQL_EXTS.has(ext);
   const parenConditionStack: boolean[] = [];
@@ -294,6 +420,72 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
 
   while (i < normalized.length) {
     const ch = normalized[i]!;
+
+    // #1: Inside JSX element children (`<Tag>...JSXText...</Tag>`), scan the entire JSX text node up to `<` or `{`
+    // as literal JSX text rather than JS tokens (preserving `&copy;`, `[one,]`, `"Settings"`, `'hello'`, etc.)!
+    const topJsxLex = mayContainJsx ? lexJsxStack.at(-1) : undefined;
+    if (topJsxLex?.kind === 'tag' && ch !== '<' && ch !== '{') {
+      let j = i;
+      let endLine = line;
+      let endLineOffset = lineStartOffset;
+      let firstVisibleLine = 0;
+      let firstVisibleCol = 0;
+      let lastVisibleLine = 0;
+      let lastVisibleColEnd = 0;
+      let curLine = line;
+      let curLineOffset = lineStartOffset;
+
+      while (j < normalized.length && normalized[j] !== '<' && normalized[j] !== '{') {
+        const jc = normalized[j]!;
+        if (jc === '\n') {
+          curLine++;
+          endLine = curLine;
+          curLineOffset = j + 1;
+          endLineOffset = curLineOffset;
+        } else if (jc !== ' ' && jc !== '\t' && jc !== '\r') {
+          if (firstVisibleLine === 0) {
+            firstVisibleLine = curLine;
+            firstVisibleCol = j - curLineOffset;
+          }
+          lastVisibleLine = curLine;
+          lastVisibleColEnd = j + 1 - curLineOffset;
+        }
+        j++;
+      }
+
+      const rawJsxText = normalized.slice(i, j);
+      const inPreformatted = lexJsxStack.some(
+        (f) => f.kind === 'tag' && (f.tag === 'pre' || f.tag === 'code' || f.tag === 'textarea'),
+      );
+      if (inPreformatted) {
+        pushRaw({
+          kind: 'string',
+          raw: rawJsxText,
+          canonical: `jsxraw:${rawJsxText}`,
+          line,
+          endLine,
+          colStart: i - lineStartOffset,
+          colEnd: endLine === line ? j - lineStartOffset : j - endLineOffset,
+        });
+      } else {
+        const cleaned = cleanJsxLiteralText(rawJsxText);
+        if (cleaned.length > 0) {
+          pushRaw({
+            kind: 'string',
+            raw: rawJsxText,
+            canonical: `jsxtxt:${cleaned}`,
+            line: firstVisibleLine || line,
+            endLine: lastVisibleLine || endLine,
+            colStart: firstVisibleLine ? firstVisibleCol : i - lineStartOffset,
+            colEnd: lastVisibleLine ? lastVisibleColEnd : endLine === line ? j - lineStartOffset : j - endLineOffset,
+          });
+        }
+      }
+      line = endLine;
+      lineStartOffset = endLineOffset;
+      i = j;
+      continue;
+    }
     if (ch === '\n') {
       line++;
       i++;
@@ -361,7 +553,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     }
 
     // JS/TS RegExp literals (`/pattern/flags`): interior whitespace is always pattern-significant
-    if (profile === 'js-like' && ch === '/') {
+    if (profile === 'js-like' && ch === '/' && topJsxLex?.kind !== 'openTag' && topJsxLex?.kind !== 'closeTag') {
       const canStartRegex = (() => {
         if (!lastNonComment) return true;
         if (lastNonComment.kind === 'word') return REGEX_PREFIX_KEYWORDS.has(lastNonComment.raw);
@@ -487,6 +679,112 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       continue;
     }
 
+    // JSX tag delimiters (`<Tag`, `/>`, `>`, `</Tag>`, `{`, `}`) when `mayContainJsx` is active (#1)
+    if (mayContainJsx) {
+      if (topJsxLex?.kind === 'closeTag' && ch === '>') {
+        lexJsxStack.pop();
+        if (lexJsxStack.at(-1)?.kind === 'tag') lexJsxStack.pop();
+        pushRaw({
+          kind: 'punct',
+          raw: '>',
+          canonical: 'p:>',
+          line: startLine,
+          endLine: startLine,
+          colStart,
+          colEnd: colStart + 1,
+        });
+        i++;
+        continue;
+      }
+      if (topJsxLex?.kind === 'openTag') {
+        if (ch === '/' && next === '>') {
+          lexJsxStack.pop();
+          pushRaw({
+            kind: 'punct',
+            raw: '/',
+            canonical: 'p:/',
+            line: startLine,
+            endLine: startLine,
+            colStart,
+            colEnd: colStart + 1,
+          });
+          pushRaw({
+            kind: 'punct',
+            raw: '>',
+            canonical: 'p:>',
+            line: startLine,
+            endLine: startLine,
+            colStart: colStart + 1,
+            colEnd: colStart + 2,
+          });
+          i += 2;
+          continue;
+        }
+        if (ch === '>') {
+          lexJsxStack[lexJsxStack.length - 1] = { kind: 'tag', tag: topJsxLex.tag };
+          pushRaw({
+            kind: 'punct',
+            raw: '>',
+            canonical: 'p:>',
+            line: startLine,
+            endLine: startLine,
+            colStart,
+            colEnd: colStart + 1,
+          });
+          i++;
+          continue;
+        }
+        if (ch === '{') {
+          lexJsxStack.push({ kind: 'expr', braceDepth: 1 });
+        }
+      } else if (ch === '<' && next !== '=' && next !== '<') {
+        if (/^\s*\/\s*(?:[A-Za-z_$][\w$.:-]*\s*)?>/.test(normalized.slice(i + 1))) {
+          lexJsxStack.push({ kind: 'closeTag' });
+          pushRaw({
+            kind: 'punct',
+            raw: '<',
+            canonical: 'p:<',
+            line: startLine,
+            endLine: startLine,
+            colStart,
+            colEnd: colStart + 1,
+          });
+          i++;
+          continue;
+        }
+        const canOpenJsx =
+          topJsxLex?.kind === 'tag' ||
+          !lastNonComment ||
+          JSX_EXPR_PREFIX_OPS.has(lastNonComment.raw) ||
+          (lastNonComment.kind === 'word' && JSX_EXPR_PREFIX_KEYWORDS.has(lastNonComment.raw));
+        if (canOpenJsx) {
+          const probed = probeJsxOpenTag(normalized, i);
+          if (probed) {
+            lexJsxStack.push({ kind: 'openTag', tag: probed.tagName });
+            pushRaw({
+              kind: 'punct',
+              raw: '<',
+              canonical: 'p:<',
+              line: startLine,
+              endLine: startLine,
+              colStart,
+              colEnd: colStart + 1,
+            });
+            i++;
+            continue;
+          }
+        }
+      } else if (topJsxLex?.kind === 'tag' && ch === '{') {
+        lexJsxStack.push({ kind: 'expr', braceDepth: 1 });
+      } else if (topJsxLex?.kind === 'expr') {
+        if (ch === '{') topJsxLex.braceDepth++;
+        else if (ch === '}') {
+          topJsxLex.braceDepth--;
+          if (topJsxLex.braceDepth <= 0) lexJsxStack.pop();
+        }
+      }
+    }
+
     // Multi-char operators
     const matchedOp = MULTI_CHAR_OPS.find((op) => normalized.startsWith(op, i));
     if (matchedOp) {
@@ -588,14 +886,8 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
   }
 
   // Normalize JS/TS/JSONC formatting-only punctuation (safe ASI semicolons, trailing commas, single-arg arrow parens)
-  const mayContainJsx = profile === 'js-like' && (JSX_EXTS.has(ext) || normalized.includes('</') || normalized.includes('/>'));
   const filtered: SemanticToken[] = [];
   const parenStack: ('(' | 'control(' | '{' | '[')[] = [];
-  type JsxModeFrame = { kind: 'tag'; tag: string } | { kind: 'expr'; braceDepth: number };
-  const jsxStack: JsxModeFrame[] = [];
-  let pendingJsxOpenTag: string | null = null;
-  let pendingJsxOpenBraceDepth = 0;
-  let pendingJsxCloseTag = false;
   let prevWasRestrictedAsi = false;
   let prevClosedControlHeader = false;
   let prevNonCommentRaw: SemanticToken | undefined;
@@ -609,121 +901,6 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
 
   for (let idx = 0; idx < rawTokens.length; idx++) {
     const tok = rawTokens[idx]!;
-    const prevRaw = idx > 0 ? rawTokens[idx - 1] : undefined;
-    const topJsx = jsxStack.at(-1);
-    const inJsxChildren = mayContainJsx && topJsx?.kind === 'tag';
-    const inPreformattedJsx =
-      inJsxChildren &&
-      jsxStack.some((f) => f.kind === 'tag' && (f.tag === 'pre' || f.tag === 'code' || f.tag === 'textarea'));
-
-    // Preserve JSX text whitespace: inside `<pre>`/`<code>`/`<textarea>` preserve newlines & indentation too;
-    // inside any JSX child text (including nested `{ ok ? <pre>...</pre> : null }`) preserve exact same-line spacing!
-    if (mayContainJsx && prevRaw && prevRaw.kind !== 'comment' && tok.kind !== 'comment') {
-      if (inPreformattedJsx && tok.line > prevRaw.endLine) {
-        filtered.push({
-          kind: 'punct',
-          raw: '\n',
-          canonical: `jsxnl:${tok.line - prevRaw.endLine}:${tok.colStart}`,
-          line: prevRaw.endLine,
-          endLine: tok.line,
-          colStart: prevRaw.colEnd,
-          colEnd: tok.colStart,
-        });
-      } else if (
-        inJsxChildren &&
-        tok.line > prevRaw.endLine &&
-        prevRaw.raw !== '>' &&
-        prevRaw.raw !== '}' &&
-        tok.raw !== '<' &&
-        tok.raw !== '{'
-      ) {
-        // #1: JSX collapses a newline + indentation between two adjacent child text tokens into a single rendered `' '`!
-        // Removing that newline (`Hello,\n  world` -> `Hello,world`) deletes the rendered space and changes React output.
-        filtered.push({
-          kind: 'punct',
-          raw: ' ',
-          canonical: 'jsxws:1',
-          line: prevRaw.endLine,
-          endLine: tok.line,
-          colStart: prevRaw.colEnd,
-          colEnd: tok.colStart,
-        });
-      } else if (
-        (inJsxChildren || prevRaw.raw === '>' || tok.raw === '<') &&
-        tok.line === prevRaw.endLine &&
-        tok.colStart > prevRaw.colEnd
-      ) {
-        filtered.push({
-          kind: 'punct',
-          raw: ' ',
-          canonical: `jsxws:${tok.colStart - prevRaw.colEnd}`,
-          line: prevRaw.endLine,
-          endLine: prevRaw.endLine,
-          colStart: prevRaw.colEnd,
-          colEnd: tok.colStart,
-        });
-      }
-    }
-
-    // Track recursive JSX `<Tag ...> ... </Tag>` and `{ ... }` expression frames (supporting JSX nested inside `{ ... }`!)
-    if (mayContainJsx && tok.kind !== 'comment') {
-      if (pendingJsxCloseTag) {
-        if (tok.raw === '>') {
-          if (jsxStack.at(-1)?.kind === 'tag') jsxStack.pop();
-          pendingJsxCloseTag = false;
-        }
-      } else if (pendingJsxOpenTag !== null) {
-        if (tok.raw === '{') {
-          pendingJsxOpenBraceDepth++;
-        } else if (tok.raw === '}' && pendingJsxOpenBraceDepth > 0) {
-          pendingJsxOpenBraceDepth--;
-        } else if (pendingJsxOpenBraceDepth === 0) {
-          if (tok.raw === '/' && rawTokens[idx + 1]?.raw === '>') {
-            pendingJsxOpenTag = null;
-          } else if (tok.raw === '>') {
-            jsxStack.push({ kind: 'tag', tag: pendingJsxOpenTag });
-            pendingJsxOpenTag = null;
-          }
-        }
-      } else if (tok.raw === '<') {
-        const nxt1 = rawTokens[idx + 1];
-        const nxt2 = rawTokens[idx + 2];
-        if (nxt1?.raw === '/' && (nxt2?.kind === 'word' || nxt2?.raw === '>')) {
-          pendingJsxCloseTag = true;
-        } else if (nxt1?.kind === 'word') {
-          const canOpenJsx =
-            topJsx?.kind === 'tag' ||
-            !prevNonCommentRaw ||
-            prevNonCommentRaw.raw === '=>' ||
-            prevNonCommentRaw.raw === '(' ||
-            prevNonCommentRaw.raw === '[' ||
-            prevNonCommentRaw.raw === '{' ||
-            prevNonCommentRaw.raw === '?' ||
-            prevNonCommentRaw.raw === ':' ||
-            prevNonCommentRaw.raw === ',' ||
-            prevNonCommentRaw.raw === '=' ||
-            prevNonCommentRaw.raw === '&&' ||
-            prevNonCommentRaw.raw === '||' ||
-            prevNonCommentRaw.raw === '??' ||
-            (prevNonCommentRaw.kind === 'word' && prevNonCommentRaw.raw === 'return');
-          if (canOpenJsx) {
-            pendingJsxOpenTag = nxt1.raw;
-            pendingJsxOpenBraceDepth = 0;
-          }
-        } else if (nxt1?.raw === '>') {
-          pendingJsxOpenTag = '';
-          pendingJsxOpenBraceDepth = 0;
-        }
-      } else if (topJsx?.kind === 'tag' && tok.raw === '{') {
-        jsxStack.push({ kind: 'expr', braceDepth: 1 });
-      } else if (topJsx?.kind === 'expr') {
-        if (tok.raw === '{') topJsx.braceDepth++;
-        else if (tok.raw === '}') {
-          topJsx.braceDepth--;
-          if (topJsx.braceDepth <= 0) jsxStack.pop();
-        }
-      }
-    }
 
     // `(ident) =>` -> `ident =>` in JS/TS
     if (
@@ -792,21 +969,9 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       }
     }
 
-    // ECMAScript `[no LineTerminator here]` before postfix `++` / `--` and after `async`,
-    // plus preserving literal quotes inside visible JSX child text (`<div>'hello'</div>` vs `<div>"hello"</div>` #1)!
+    // ECMAScript `[no LineTerminator here]` before postfix `++` / `--` and after `async`
     let emittedTok = tok;
-    const isJsxChildLiteralText =
-      mayContainJsx &&
-      jsxStack.at(-1)?.kind === 'tag' &&
-      pendingJsxOpenTag === null &&
-      !pendingJsxCloseTag &&
-      tok.raw !== '>' &&
-      tok.raw !== '<' &&
-      tok.raw !== '{' &&
-      tok.raw !== '}';
-    if (isJsxChildLiteralText && tok.kind === 'string') {
-      emittedTok = { ...tok, canonical: `jsxtxt:${tok.raw}` };
-    } else if (profile === 'js-like') {
+    if (profile === 'js-like') {
       if (tok.raw === '++' || tok.raw === '--') {
         const canBePostfix =
           Boolean(

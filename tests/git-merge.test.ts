@@ -553,4 +553,98 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
       '#11: composed result must keep both L1-ours header and L9-theirs footer',
     );
   });
+
+  it('R8-#2 & #10: preserves 48-byte shared conflict-marker tutorial after manual first-conflict edit and 520-line one-sided auto-merge, and keeps repeated blank/`}` lines in Base preview', () => {
+    // 48-byte shared conflict-marker tutorial (`10 + 10 + 8 + 10 + 10 = 48` bytes)
+    const tutorial48 = '<<<<<<< A\nleft-dem!\n=======\nright-dem\n>>>>>>> B\n';
+    assert.equal(Buffer.byteLength(tutorial48, 'utf8'), 48);
+
+    // #2a: Two real conflicts with identical 48B tutorial in the middle; user manually resolved the 1st conflict in worktree
+    const base2a = `TOP: base\nMID\n${tutorial48}END: base\n`;
+    const ours2a = `TOP: ours\nMID\n${tutorial48}END: ours\n`;
+    const theirs2a = `TOP: theirs\nMID\n${tutorial48}END: theirs\n`;
+    const wtAfterManualFirst = `TOP: manual-merged-choice\nMID\n${tutorial48}<<<<<<< HEAD\nEND: ours\n=======\nEND: theirs\n>>>>>>> incoming\n`;
+
+    const doc2a = parseConflictDocument({
+      code: 'UU',
+      baseText: base2a,
+      oursText: ours2a,
+      theirsText: theirs2a,
+      worktreeText: wtAfterManualFirst,
+    });
+    assert.equal(doc2a.unparsedConflict, false, '#2a: must align remaining conflict cleanly');
+    assert.equal(doc2a.conflicts.length, 1, '#2a: middle 48B tutorial must NEVER be parsed as a conflict');
+    const saved2a = composeConflictResult(doc2a, { 0: { choice: 'current' } });
+    const expected2a = `TOP: manual-merged-choice\nMID\n${tutorial48}END: ours\n`;
+    assert.equal(saved2a, expected2a, '#2a: must preserve manual first block + full 48B tutorial + resolved second conflict');
+
+    // #2b: 520-line one-sided auto-merged edit (> old 512 limit) + 48B shared tutorial + real conflict at bottom
+    const baseHeader520 = Array.from({ length: 520 }, (_, i) => `row_${i}=base`).join('\n');
+    const oursHeader520 = Array.from({ length: 520 }, (_, i) => `row_${i}=ours`).join('\n');
+    const base2b = `${baseHeader520}\n${tutorial48}TAIL=base\n`;
+    const ours2b = `${oursHeader520}\n${tutorial48}TAIL=ours\n`;
+    const theirs2b = `${baseHeader520}\n${tutorial48}TAIL=theirs\n`;
+    const wt2b = `${oursHeader520}\n${tutorial48}<<<<<<< HEAD\nTAIL=ours\n=======\nTAIL=theirs\n>>>>>>> incoming\n`;
+
+    const doc2b = parseConflictDocument({
+      code: 'UU',
+      baseText: base2b,
+      oursText: ours2b,
+      theirsText: theirs2b,
+      worktreeText: wt2b,
+    });
+    assert.equal(doc2b.unparsedConflict, false, '#2b: >512-line one-sided hunk must not break stage alignment');
+    assert.equal(doc2b.conflicts.length, 1, '#2b: shared 48B tutorial after 520-line hunk must stay clean');
+    assert.equal(
+      composeConflictResult(doc2b, { 0: { choice: 'current' } }),
+      ours2b,
+      '#2b: composed output must preserve full 520 lines + 48B tutorial + TAIL=ours',
+    );
+
+    // #10a: Config conflict containing an empty line inside base conflict block when line right after conflict is ALSO empty
+    const base10Cfg = ['[section]', 'a=1', 'b=1', '', 'extra=2', '', 'keep=true'].join('\n') + '\n';
+    const ours10Cfg = ['[section]', 'a=ours', '', 'keep=true'].join('\n') + '\n';
+    const theirs10Cfg = ['[section]', 'a=theirs', '', 'keep=true'].join('\n') + '\n';
+    const wt10Cfg = ['[section]', '<<<<<<< HEAD', 'a=ours', '=======', 'a=theirs', '>>>>>>> side', '', 'keep=true'].join('\n') + '\n';
+    const doc10Cfg = parseConflictDocument({
+      code: 'UU',
+      baseText: base10Cfg,
+      oursText: ours10Cfg,
+      theirsText: theirs10Cfg,
+      worktreeText: wt10Cfg,
+    });
+    assert.deepEqual(
+      doc10Cfg.conflicts[0]!.baseLines,
+      ['a=1', 'b=1', '', 'extra=2'],
+      '#10a: Base panel must show all 4 diff3 base lines including empty line and extra=2',
+    );
+    assert.equal(composeConflictResult(doc10Cfg, { 0: { choice: 'current' } }), ours10Cfg);
+
+    // #10b: Code conflict containing `}` inside base conflict block when line right after conflict is ALSO `}`
+    const base10Code = ['function run() {', '  if (old) {', '    step1()', '  }', '  fallback()', '}'].join('\n') + '\n';
+    const ours10Code = ['function run() {', '  modernOurs()', '}'].join('\n') + '\n';
+    const theirs10Code = ['function run() {', '  modernTheirs()', '}'].join('\n') + '\n';
+    const wt10Code = [
+      'function run() {',
+      '<<<<<<< HEAD',
+      '  modernOurs()',
+      '=======',
+      '  modernTheirs()',
+      '>>>>>>> side',
+      '}',
+    ].join('\n') + '\n';
+    const doc10Code = parseConflictDocument({
+      code: 'UU',
+      baseText: base10Code,
+      oursText: ours10Code,
+      theirsText: theirs10Code,
+      worktreeText: wt10Code,
+    });
+    assert.deepEqual(
+      doc10Code.conflicts[0]!.baseLines,
+      ['  if (old) {', '    step1()', '  }', '  fallback()'],
+      '#10b: Base panel must show all 4 diff3 base lines including `}` and `fallback()`',
+    );
+    assert.equal(composeConflictResult(doc10Code, { 0: { choice: 'current' } }), ours10Code);
+  });
 });

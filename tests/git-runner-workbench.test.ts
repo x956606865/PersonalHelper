@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildHunkPatch, buildSelectedLinesPatch } from '../src/core/git-diff';
 import { GitRunner } from '../src/main/git-runner';
@@ -2135,5 +2135,515 @@ test('R7: discard parent-file guard (#4), smudge & mixed-EOL hunk-discard byte p
   assert.deepEqual(
     git(work, 'diff', '--cached', '--name-status').split('\n').filter(Boolean).sort(),
     ['A\thandoff-external.txt', 'A\tsplitfile/visible.txt', 'D\tsplitfile'],
+  );
+});
+
+test('R8: batch stage/unstage descendant conflict guard (#6), copy-target unstage source preservation (#7), parent/child independent staged version guard (#8), hardlink & EFBIG atomic hunk discard (#5), uninitialized/deinit nested submodule guard (#4), lossy-clean submodule delete guard (#3), core.ignorecase local ignore (#9), index-only delete hunk stage over parent file (#11), UTF-8 BOM hunk/line discard (#12), and deleted-file checkout conversion (#13)', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) #6a: Normal merge where base had `dir/old`, HEAD replaced `dir` with regular file `dir`, incoming modified `dir/old`
+  mkdirSync(path.join(work, 'dir'), { recursive: true });
+  writeFileSync(path.join(work, 'dir/old'), 'base-v1\n');
+  git(work, 'add', 'dir/old');
+  git(work, 'commit', '-qm', 'r8 #6a base');
+
+  git(work, 'switch', '-qc', 'r8-incoming');
+  writeFileSync(path.join(work, 'dir/old'), 'incoming-v2\n');
+  git(work, 'add', 'dir/old');
+  git(work, 'commit', '-qm', 'r8 #6a incoming modifies dir/old');
+
+  git(work, 'switch', '-q', 'main');
+  rmSync(path.join(work, 'dir'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'dir'), 'ours-file\n');
+  git(work, 'add', '-A');
+  git(work, 'commit', '-qm', 'r8 #6a ours replaces dir with file');
+
+  assert.throws(() => git(work, 'merge', 'r8-incoming'));
+  // Also stage an unrelated file `unrelated-staged.txt` to verify unrelated files CAN still unstage during `unstage({ all: true })`
+  writeFileSync(path.join(work, 'unrelated-staged.txt'), 'unstage-me\n');
+  git(work, 'add', 'unrelated-staged.txt');
+  const unmergedBefore6a = git(work, 'ls-files', '-u');
+  assert.match(unmergedBefore6a, /dir\/old/, '#6a: dir/old must have conflict stages before unstage-all');
+
+  assert.equal(kind(await runner.unstage(target, { all: true })), 'done', '#6a: unrelated staged file unstages cleanly');
+  assert.equal(git(work, 'ls-files', '--', 'unrelated-staged.txt'), '', '#6a: unrelated file exited index');
+  assert.equal(git(work, 'ls-files', '-u'), unmergedBefore6a, '#6a: dir/old & dir~HEAD conflict stages and SHAs must stay identical!');
+
+  // Calling `unstage({ all: true })` again when ONLY `D dir` (blocked by `dir/old` conflict) remains must reject and preserve stages!
+  const unstageBlocked6a = await runner.unstage(target, { all: true });
+  assert.equal(kind(unstageBlocked6a), 'rejected:git-failed', '#6a: unstage-all when only conflict-coupled dir remains must reject');
+  assert.equal(git(work, 'ls-files', '-u'), unmergedBefore6a, '#6a: conflict stages still untouched');
+  rmSync(path.join(work, 'unrelated-staged.txt'), { force: true });
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+  git(work, 'clean', '-fd', '-q');
+
+  // #6b: `dir/old` has 3 conflict stages (1/2/3), worktree replaces `dir/` with regular file `dir` + untracked `public.txt`
+  git(work, 'reset', '--hard', '-q', 'HEAD~1');
+  const s1Sha = git(work, 'rev-parse', ':0:dir/old');
+  writeFileSync(path.join(work, 'dir/old'), 'ours-6b\n');
+  const s2Sha = git(work, 'hash-object', '-w', path.join(work, 'dir/old'));
+  writeFileSync(path.join(work, 'dir/old'), 'theirs-6b\n');
+  const s3Sha = git(work, 'hash-object', '-w', path.join(work, 'dir/old'));
+  rmSync(path.join(work, 'dir'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'dir'), 'parent-regular-file\n');
+  writeFileSync(path.join(work, 'public.txt'), 'safe-public\n');
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tdir/old\n100644 ${s1Sha} 1\tdir/old\n100644 ${s2Sha} 2\tdir/old\n100644 ${s3Sha} 3\tdir/old\n`,
+  });
+  const unmergedBefore6b = git(work, 'ls-files', '-u');
+  assert.equal(unmergedBefore6b.split('\n').filter(Boolean).length, 3);
+
+  // Single-item stage of `dir` must reject and keep all 3 conflict stages
+  assert.equal(kind(await runner.stage(target, { paths: ['dir'] })), 'rejected:git-failed', '#6b: single stage of parent file dir must reject');
+  assert.equal(git(work, 'ls-files', '-u'), unmergedBefore6b);
+
+  // Batch stage (`excludeConflicted: true` & `all: true`) stages `public.txt` while preserving `dir/old` 3 conflict stages!
+  assert.equal(kind(await runner.stage(target, { paths: ['dir', 'public.txt'], excludeConflicted: true })), 'done');
+  assert.equal(git(work, 'ls-files', '--', 'public.txt'), 'public.txt', '#6b: unrelated public.txt stages');
+  assert.equal(git(work, 'ls-files', '-u'), unmergedBefore6b, '#6b: all 3 conflict stages & SHAs of dir/old preserved');
+  git(work, 'reset', '-q', 'HEAD', '--', 'public.txt');
+  assert.equal(kind(await runner.stage(target, { all: true })), 'done');
+  assert.equal(git(work, 'ls-files', '--', 'public.txt'), 'public.txt');
+  assert.equal(git(work, 'ls-files', '-u'), unmergedBefore6b, '#6b: stage({ all: true }) also preserves dir/old 3 conflict stages');
+  rmSync(path.join(work, 'dir'), { force: true });
+  rmSync(path.join(work, 'public.txt'), { force: true });
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 2) #7: `status.renames=copies` — unstaging `C100` copy target `newfile` must NEVER reset `srcfile`'s independent staged version!
+  git(work, 'config', 'status.renames', 'copies');
+  writeFileSync(path.join(work, 'srcfile'), 'head-version-content-for-copy-detection\n');
+  git(work, 'add', 'srcfile');
+  git(work, 'commit', '-qm', 'seed srcfile for #7');
+
+  writeFileSync(path.join(work, 'newfile'), 'head-version-content-for-copy-detection\n');
+  writeFileSync(path.join(work, 'srcfile'), 'only staged version\n');
+  git(work, 'add', 'newfile', 'srcfile');
+  const srcStagedSha = git(work, 'rev-parse', ':0:srcfile');
+  writeFileSync(path.join(work, 'srcfile'), 'worktree draft version\n');
+
+  assert.equal(kind(await runner.unstage(target, { paths: ['newfile'] })), 'done');
+  assert.equal(git(work, 'ls-files', '--', 'newfile'), '', '#7: copy target newfile exited index');
+  assert.equal(git(work, 'rev-parse', ':0:srcfile'), srcStagedSha, '#7: srcfile staged SHA must stay `only staged version`');
+  assert.equal(git(work, 'show', ':0:srcfile'), 'only staged version', '#7: :0:srcfile text intact');
+  assert.equal(readFileSync(path.join(work, 'srcfile'), 'utf8'), 'worktree draft version\n', '#7: srcfile worktree text intact');
+  rmSync(path.join(work, 'newfile'), { force: true });
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 3) #8: Parent/child swap without merge conflicts must protect unselected independent staged versions
+  // #8a: Tracked `swapfile` -> `swapfile/child` staged, then `swapfile/child` edited in worktree -> unstaging ONLY `swapfile` must reject!
+  writeFileSync(path.join(work, 'swapfile'), 'orig-file\n');
+  git(work, 'add', 'swapfile');
+  git(work, 'commit', '-qm', 'seed swapfile for #8a');
+  rmSync(path.join(work, 'swapfile'));
+  mkdirSync(path.join(work, 'swapfile'), { recursive: true });
+  writeFileSync(path.join(work, 'swapfile/child'), 'unique-staged-child-v1\n');
+  git(work, 'add', '-A', 'swapfile');
+  const childStagedSha8a = git(work, 'rev-parse', ':0:swapfile/child');
+  writeFileSync(path.join(work, 'swapfile/child'), 'edited-in-worktree-v2\n');
+
+  const partialUnstage8a = await runner.unstage(target, { paths: ['swapfile'] });
+  assert.equal(kind(partialUnstage8a), 'rejected:git-failed', '#8a: unstaging only parent D swapfile must reject to protect swapfile/child');
+  if (partialUnstage8a.kind === 'rejected') {
+    assert.match(partialUnstage8a.message, /swapfile\/child/, '#8a: error must name affected child swapfile/child');
+  }
+  assert.equal(git(work, 'rev-parse', ':0:swapfile/child'), childStagedSha8a, '#8a: :0:swapfile/child SHA preserved');
+  // Complete selection unstages cleanly
+  assert.equal(kind(await runner.unstage(target, { paths: ['swapfile', 'swapfile/child'] })), 'done');
+  rmSync(path.join(work, 'swapfile'), { recursive: true, force: true });
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // #8b: Reverse — stage `swapdir/child` edit first, then replace `swapdir/` with regular file `swapdir` -> staging ONLY `swapdir` must reject!
+  mkdirSync(path.join(work, 'swapdir'), { recursive: true });
+  writeFileSync(path.join(work, 'swapdir/child'), 'base-child\n');
+  git(work, 'add', 'swapdir/child');
+  git(work, 'commit', '-qm', 'seed swapdir/child for #8b');
+  writeFileSync(path.join(work, 'swapdir/child'), 'unique-staged-child-8b\n');
+  git(work, 'add', 'swapdir/child');
+  const childStagedSha8b = git(work, 'rev-parse', ':0:swapdir/child');
+  rmSync(path.join(work, 'swapdir'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'swapdir'), 'replacement-regular-file\n');
+
+  const partialStage8b = await runner.stage(target, { paths: ['swapdir'] });
+  assert.equal(kind(partialStage8b), 'rejected:git-failed', '#8b: staging only parent swapdir must reject to protect :0:swapdir/child');
+  if (partialStage8b.kind === 'rejected') {
+    assert.match(partialStage8b.message, /swapdir\/child/, '#8b: error must name affected child swapdir/child');
+  }
+  assert.equal(git(work, 'rev-parse', ':0:swapdir/child'), childStagedSha8b, '#8b: :0:swapdir/child SHA preserved');
+  // Complete selection (`['swapdir', 'swapdir/child']`) stages cleanly!
+  assert.equal(kind(await runner.stage(target, { paths: ['swapdir', 'swapdir/child'] })), 'done');
+  assert.deepEqual(git(work, 'diff', '--cached', '--name-status').split('\n').filter(Boolean).sort(), ['A\tswapdir', 'D\tswapdir/child']);
+  git(work, 'commit', '-qm', 'commit swapdir replacement');
+
+  // 4) #5a (Hardlink backup preservation) & #5b (Simulated EFBIG partial-write failure keeps original file intact)
+  const settingsBase = Array.from({ length: 20 }, (_, i) => (i === 19 ? 'mode=base' : `opt_${i + 1}=v1`)).join('\n') + '\n';
+  writeFileSync(path.join(work, 'settings.conf'), settingsBase);
+  git(work, 'add', 'settings.conf');
+  git(work, 'commit', '-qm', 'seed settings.conf');
+
+  const settingsDraft = settingsBase.replace('opt_1=v1', 'opt_1=v2-revert').replace('mode=base', 'mode=personal-draft');
+  writeFileSync(path.join(work, 'settings.conf'), settingsDraft);
+  linkSync(path.join(work, 'settings.conf'), path.join(work, 'settings.bak'));
+
+  const hlDiff = take(await runner.diff(target, { path: 'settings.conf', scope: 'unstaged' }));
+  assert.equal(hlDiff.kind, 'text');
+  const hlHunk0 = buildHunkPatch({
+    oldPath: hlDiff.oldPath,
+    newPath: hlDiff.newPath,
+    oldText: hlDiff.oldText,
+    newText: hlDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: hlDiff.status,
+  });
+  assert.ok(hlHunk0);
+  assert.equal(kind(await runner.applyPatch(target, { patch: hlHunk0, target: 'discard', expectedSnapshotToken: hlDiff.worktreeToken })), 'done');
+  assert.equal(
+    readFileSync(path.join(work, 'settings.conf'), 'utf8'),
+    settingsBase.replace('mode=base', 'mode=personal-draft'),
+    '#5a: settings.conf reverts hunk 0 and preserves hunk 1',
+  );
+  assert.equal(
+    readFileSync(path.join(work, 'settings.bak'), 'utf8'),
+    settingsDraft,
+    '#5a: hardlinked backup settings.bak MUST retain exact original bytes (`opt_1=v2-revert` + `mode=personal-draft`)!',
+  );
+  rmSync(path.join(work, 'settings.bak'), { force: true });
+  git(work, 'checkout', '--', 'settings.conf');
+
+  // #5b: ~100 KB file failing mid-write at 16,384 bytes (`EFBIG`) must keep original file 100% intact!
+  const bigLinesBase = Array.from({ length: 2500 }, (_, i) => `entry_${String(i).padStart(4, '0')}=${'x'.repeat(28)}`);
+  bigLinesBase.push('owner=base');
+  const bigBaseStr = bigLinesBase.join('\n') + '\n';
+  writeFileSync(path.join(work, 'big-draft.conf'), bigBaseStr);
+  git(work, 'add', 'big-draft.conf');
+  git(work, 'commit', '-qm', 'seed big-draft.conf');
+
+  const bigEditedStr = bigBaseStr
+    .replace('entry_0000=' + 'x'.repeat(28), 'entry_0000=discard-this-top-edit')
+    .replace('owner=base', 'owner=never-staged');
+  writeFileSync(path.join(work, 'big-draft.conf'), bigEditedStr);
+  const bigDiff = take(await runner.diff(target, { path: 'big-draft.conf', scope: 'unstaged' }));
+  assert.equal(bigDiff.kind, 'text');
+  const bigHunk0 = buildHunkPatch({
+    oldPath: bigDiff.oldPath,
+    newPath: bigDiff.newPath,
+    oldText: bigDiff.oldText,
+    newText: bigDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: bigDiff.status,
+  });
+  assert.ok(bigHunk0);
+
+  (runner as unknown as { maxDiscardWriteBytesForTest?: number }).maxDiscardWriteBytesForTest = 16_384;
+  try {
+    const efbigRes = await runner.applyPatch(target, {
+      patch: bigHunk0,
+      target: 'discard',
+      expectedSnapshotToken: bigDiff.worktreeToken,
+    });
+    assert.equal(kind(efbigRes), 'rejected:git-failed', '#5b: EFBIG write failure must return rejected');
+  } finally {
+    delete (runner as unknown as { maxDiscardWriteBytesForTest?: number }).maxDiscardWriteBytesForTest;
+  }
+  assert.equal(
+    readFileSync(path.join(work, 'big-draft.conf'), 'utf8'),
+    bigEditedStr,
+    '#5b: original file must stay 100% byte-for-byte intact including owner=never-staged after partial write failure!',
+  );
+  git(work, 'checkout', '--', 'big-draft.conf');
+
+  // 5) #4 (Uninitialized & deinit nested submodule non-empty guard) & #3 (Lossy clean filter in submodule with & without assume-unchanged)
+  const r8InnerOrigin = path.join(directory, 'r8-inner-origin');
+  mkdirSync(r8InnerOrigin, { recursive: true });
+  git(r8InnerOrigin, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(r8InnerOrigin, 'readme.txt'), 'inner\n');
+  git(r8InnerOrigin, 'add', 'readme.txt');
+  git(r8InnerOrigin, 'commit', '-qm', 'inner init');
+
+  const r8OuterOrigin = path.join(directory, 'r8-outer-origin');
+  mkdirSync(r8OuterOrigin, { recursive: true });
+  git(r8OuterOrigin, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(r8OuterOrigin, '.gitattributes'), 'f filter=stripmeta\n');
+  writeFileSync(path.join(r8OuterOrigin, 'f'), 'ours\n');
+  git(r8OuterOrigin, 'add', '.gitattributes', 'f');
+  execFileSync('git', ['-C', r8OuterOrigin, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', r8InnerOrigin, 'inner'], { env });
+  git(r8OuterOrigin, 'commit', '-qm', 'outer c1');
+  const r8OuterC1 = git(r8OuterOrigin, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(r8OuterOrigin, 'f'), 'ours-v2\n');
+  git(r8OuterOrigin, 'add', 'f');
+  git(r8OuterOrigin, 'commit', '-qm', 'outer c2');
+  const r8OuterC2 = git(r8OuterOrigin, 'rev-parse', 'HEAD');
+
+  // #4 History 1: Normal non-recursive submodule add (`sub4/sub` initialized, nested `sub4/sub/inner` NEVER initialized) with `secret.private`
+  execFileSync('git', ['-C', work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', r8OuterOrigin, 'sub4/sub'], { env });
+  git(work, 'commit', '-qm', 'seed outer submodule sub4/sub');
+  writeFileSync(path.join(work, 'sub4/sub/inner/secret.private'), 'UNINITIALIZED-INNER-SECRET\n');
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tsub4/sub\n160000 ${r8OuterC1} 1\tsub4/sub\n160000 ${r8OuterC2} 2\tsub4/sub\n`,
+  });
+  const snap4a = take(await runner.readConflict(target, { path: 'sub4/sub' }));
+  const del4a = await runner.resolveConflict(target, {
+    path: 'sub4/sub',
+    strategy: { kind: 'remove' },
+    expectedSnapshotToken: snap4a.snapshotToken,
+  });
+  assert.equal(kind(del4a), 'rejected:git-failed', '#4a: uninitialized non-empty sub/inner must block deletion');
+  if (del4a.kind === 'rejected') assert.match(del4a.message, /inner/, '#4a: message must point out inner path');
+  assert.equal(readFileSync(path.join(work, 'sub4/sub/inner/secret.private'), 'utf8'), 'UNINITIALIZED-INNER-SECRET\n');
+  assert.equal(git(work, 'ls-files', '-u', '--', 'sub4/sub').split('\n').filter(Boolean).length, 2);
+
+  // #4 History 2: Initialize `sub/inner`, then `git submodule deinit -f inner`, then place `secret.private`
+  rmSync(path.join(work, 'sub4/sub/inner/secret.private'), { force: true });
+  execFileSync('git', ['-C', path.join(work, 'sub4/sub'), '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q'], { env });
+  git(path.join(work, 'sub4/sub'), 'submodule', 'deinit', '-f', 'inner');
+  writeFileSync(path.join(work, 'sub4/sub/inner/secret.private'), 'DEINIT-INNER-SECRET\n');
+  const snap4b = take(await runner.readConflict(target, { path: 'sub4/sub' }));
+  const del4b = await runner.resolveConflict(target, {
+    path: 'sub4/sub',
+    strategy: { kind: 'remove' },
+    expectedSnapshotToken: snap4b.snapshotToken,
+  });
+  assert.equal(kind(del4b), 'rejected:git-failed', '#4b: deinitialized non-empty sub/inner must also block deletion');
+  assert.equal(readFileSync(path.join(work, 'sub4/sub/inner/secret.private'), 'utf8'), 'DEINIT-INNER-SECRET\n');
+  assert.equal(git(work, 'ls-files', '-u', '--', 'sub4/sub').split('\n').filter(Boolean).length, 2);
+
+  // #3: Lossy clean filter (`sed 's/@.*//'`) on `sub4/sub/f` — test BOTH with `--assume-unchanged` AND unmarked!
+  rmSync(path.join(work, 'sub4/sub/inner/secret.private'), { force: true });
+  git(path.join(work, 'sub4/sub'), 'checkout', '-q', r8OuterC1);
+  git(path.join(work, 'sub4/sub'), 'config', 'filter.stripmeta.clean', "sed 's/@.*//'");
+  git(path.join(work, 'sub4/sub'), 'config', 'filter.stripmeta.smudge', 'cat');
+
+  for (const useAssumeUnchanged of [true, false]) {
+    writeFileSync(path.join(work, 'sub4/sub/f'), 'ours@personal draft\n');
+    if (useAssumeUnchanged) {
+      git(path.join(work, 'sub4/sub'), 'update-index', '--assume-unchanged', 'f');
+    } else {
+      git(path.join(work, 'sub4/sub'), 'update-index', '--no-assume-unchanged', 'f');
+      // Refresh index stat so `git status` sees clean-filtered `ours\n` == `:0:f` (`ours\n`) and reports clean!
+      git(path.join(work, 'sub4/sub'), 'status', '--porcelain=v1');
+    }
+    const snap3 = take(await runner.readConflict(target, { path: 'sub4/sub' }));
+    const del3 = await runner.resolveConflict(target, {
+      path: 'sub4/sub',
+      strategy: { kind: 'remove' },
+      expectedSnapshotToken: snap3.snapshotToken,
+    });
+    assert.equal(
+      kind(del3),
+      'rejected:git-failed',
+      `#3 (assumeUnchanged=${useAssumeUnchanged}): unrecoverable raw draft masked by clean filter must block deletion`,
+    );
+    assert.equal(readFileSync(path.join(work, 'sub4/sub/f'), 'utf8'), 'ours@personal draft\n');
+    assert.equal(git(work, 'ls-files', '-u', '--', 'sub4/sub').split('\n').filter(Boolean).length, 2);
+  }
+
+  // Restore `f` to clean recoverable bytes AND keep `sub/inner` as an EMPTY uninitialized directory -> deletion MUST now succeed (#4)!
+  git(path.join(work, 'sub4/sub'), 'update-index', '--no-assume-unchanged', 'f');
+  writeFileSync(path.join(work, 'sub4/sub/f'), 'ours\n');
+  const snap4Clean = take(await runner.readConflict(target, { path: 'sub4/sub' }));
+  assert.equal(
+    kind(await runner.resolveConflict(target, { path: 'sub4/sub', strategy: { kind: 'remove' }, expectedSnapshotToken: snap4Clean.snapshotToken })),
+    'done',
+    '#4c: clean submodule with empty uninitialized inner directory must delete cleanly',
+  );
+  git(work, 'commit', '-qm', 'commit sub4/sub removal');
+  rmSync(path.join(work, 'sub4'), { recursive: true, force: true });
+  if (existsSync(path.join(work, '.gitmodules'))) {
+    git(work, 'rm', '-f', '-q', '.gitmodules');
+    git(work, 'commit', '-qm', 'cleanup .gitmodules');
+  }
+
+  // 6) #9: `core.ignorecase=true` vs `core.ignorecase=false` parity with native `git check-ignore`
+  for (const ignoreCaseSetting of [true, false]) {
+    const icDir = path.join(directory, `ic-${ignoreCaseSetting}`);
+    mkdirSync(icDir, { recursive: true });
+    git(icDir, 'init', '-q', '-b', 'main');
+    git(icDir, 'config', 'core.ignorecase', String(ignoreCaseSetting));
+    writeFileSync(path.join(icDir, 'seed.txt'), '1\n');
+    git(icDir, 'add', 'seed.txt');
+    git(icDir, 'commit', '-qm', 'init');
+    mkdirSync(path.join(icDir, 'Private'), { recursive: true });
+    writeFileSync(path.join(icDir, 'Private/token.env'), 'secret\n');
+    writeFileSync(path.join(icDir, 'public.txt'), 'pub\n');
+
+    const icTarget: GitTarget = { id: id(ignoreCaseSetting ? 91 : 92), root: icDir };
+    const chgs = take(await runner.changes(icTarget));
+    assert.equal(chgs.ignoreCase, ignoreCaseSetting, `#9: changes.ignoreCase must match repo core.ignorecase=${ignoreCaseSetting}`);
+    assert.equal(kind(await runner.stage(icTarget, { all: true, localIgnoreRules: '/private/\n' })), 'done');
+    const stagedNames = git(icDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean).sort();
+    assert.deepEqual(
+      stagedNames,
+      ignoreCaseSetting ? ['public.txt'] : ['Private/token.env', 'public.txt'],
+      `#9: staged files for core.ignorecase=${ignoreCaseSetting} must match native Git`,
+    );
+  }
+
+  // 7) #11: Index-only hunk stage (`target: 'stage'`) of deleted `pdir/old.txt` when `pdir` is now a regular file on disk
+  mkdirSync(path.join(work, 'pdir'), { recursive: true });
+  writeFileSync(path.join(work, 'pdir/old.txt'), 'alpha\nbeta\n');
+  git(work, 'add', 'pdir/old.txt');
+  git(work, 'commit', '-qm', 'seed pdir/old.txt');
+  rmSync(path.join(work, 'pdir'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'pdir'), 'PARENT-FILE-ON-DISK\n');
+
+  const pdirDiff = take(await runner.diff(target, { path: 'pdir/old.txt', scope: 'unstaged' }));
+  assert.equal(pdirDiff.kind, 'text');
+  const pdirStagePatch = buildHunkPatch({
+    oldPath: pdirDiff.oldPath,
+    newPath: pdirDiff.newPath,
+    oldText: pdirDiff.oldText,
+    newText: pdirDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: pdirDiff.status,
+  });
+  assert.ok(pdirStagePatch);
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: pdirStagePatch, target: 'stage' })),
+    'done',
+    '#11: index-only hunk stage on deleted child must succeed when parent is a regular file on disk',
+  );
+  assert.equal(git(work, 'diff', '--cached', '--name-status').trim(), 'D\tpdir/old.txt');
+  assert.equal(readFileSync(path.join(work, 'pdir'), 'utf8'), 'PARENT-FILE-ON-DISK\n', '#11: parent file bytes untouched');
+  rmSync(path.join(work, 'pdir'), { force: true });
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 8) #12: UTF-8 BOM (`\uFEFF`) hunk & line discard (keep BOM, discard added BOM, discard removed BOM) preserving hunk 1 draft
+  const bomBodyLines = Array.from({ length: 18 }, (_, i) => `mid_${i}=1`);
+  const withBomBase = `\uFEFFhead=base\n${bomBodyLines.join('\n')}\ndraft=base\n`;
+  writeFileSync(path.join(work, 'bom.txt'), withBomBase, 'utf8');
+  git(work, 'add', 'bom.txt');
+  git(work, 'commit', '-qm', 'seed bom.txt with BOM');
+
+  // Case 12a: Existing BOM + edit line 1, discard hunk 0 -> keeps BOM + reverts line 1 + keeps `draft=keep`
+  writeFileSync(path.join(work, 'bom.txt'), `\uFEFFhead=edited\n${bomBodyLines.join('\n')}\ndraft=keep\n`, 'utf8');
+  const bomDiff1 = take(await runner.diff(target, { path: 'bom.txt', scope: 'unstaged' }));
+  assert.equal(bomDiff1.kind, 'text');
+  const bomPatch1 = buildHunkPatch({
+    oldPath: bomDiff1.oldPath,
+    newPath: bomDiff1.newPath,
+    oldText: bomDiff1.oldText,
+    newText: bomDiff1.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: bomDiff1.status,
+  })!;
+  assert.equal(kind(await runner.applyPatch(target, { patch: bomPatch1, target: 'discard', expectedSnapshotToken: bomDiff1.worktreeToken })), 'done');
+  assert.equal(readFileSync(path.join(work, 'bom.txt')).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), true, '#12a: UTF-8 BOM preserved');
+  assert.equal(readFileSync(path.join(work, 'bom.txt'), 'utf8'), `\uFEFFhead=base\n${bomBodyLines.join('\n')}\ndraft=keep\n`);
+
+  // Case 12b: Removed BOM on line 1, discard selected line -> restores BOM while keeping `draft=keep2`
+  writeFileSync(path.join(work, 'bom.txt'), `head=base\n${bomBodyLines.join('\n')}\ndraft=keep2\n`, 'utf8');
+  const bomDiff2 = take(await runner.diff(target, { path: 'bom.txt', scope: 'unstaged' }));
+  assert.equal(bomDiff2.kind, 'text');
+  const bomPatch2 = buildSelectedLinesPatch({
+    oldPath: bomDiff2.oldPath,
+    newPath: bomDiff2.newPath,
+    oldText: bomDiff2.oldText,
+    newText: bomDiff2.newText,
+    selectedOldLines: new Set([1]),
+    selectedNewLines: new Set([1]),
+    target: 'discard',
+    status: bomDiff2.status,
+  })!;
+  assert.equal(kind(await runner.applyPatch(target, { patch: bomPatch2, target: 'discard', expectedSnapshotToken: bomDiff2.worktreeToken })), 'done');
+  assert.equal(readFileSync(path.join(work, 'bom.txt'), 'utf8'), `\uFEFFhead=base\n${bomBodyLines.join('\n')}\ndraft=keep2\n`, '#12b: BOM restored');
+
+  // Case 12c: File originally WITHOUT BOM, user added BOM on line 1 -> discarding hunk 0 removes added BOM while keeping `draft=keep3`
+  writeFileSync(path.join(work, 'nobom.txt'), `head=base\n${bomBodyLines.join('\n')}\ndraft=base\n`, 'utf8');
+  git(work, 'add', 'nobom.txt');
+  git(work, 'commit', '-qm', 'seed nobom.txt');
+  writeFileSync(path.join(work, 'nobom.txt'), `\uFEFFhead=base\n${bomBodyLines.join('\n')}\ndraft=keep3\n`, 'utf8');
+  const bomDiff3 = take(await runner.diff(target, { path: 'nobom.txt', scope: 'unstaged' }));
+  assert.equal(bomDiff3.kind, 'text');
+  const bomPatch3 = buildHunkPatch({
+    oldPath: bomDiff3.oldPath,
+    newPath: bomDiff3.newPath,
+    oldText: bomDiff3.oldText,
+    newText: bomDiff3.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: bomDiff3.status,
+  })!;
+  assert.equal(kind(await runner.applyPatch(target, { patch: bomPatch3, target: 'discard', expectedSnapshotToken: bomDiff3.worktreeToken })), 'done');
+  assert.equal(readFileSync(path.join(work, 'nobom.txt')).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), false, '#12c: added BOM removed');
+  assert.equal(readFileSync(path.join(work, 'nobom.txt'), 'utf8'), `head=base\n${bomBodyLines.join('\n')}\ndraft=keep3\n`);
+  git(work, 'checkout', '--', 'bom.txt', 'nobom.txt');
+
+  // 9) #13: Restoring deleted file via hunk discard applies checkout conversions (`smudge` & `text eol=crlf`)
+  writeFileSync(path.join(work, '.gitattributes'), 'config.cfg filter=epfilter\nwin.cfg text eol=crlf\n');
+  git(work, 'config', 'filter.epfilter.clean', "sed 's/^endpoint=.*/endpoint=TEMPLATE/'");
+  git(work, 'config', 'filter.epfilter.smudge', "sed 's/^endpoint=TEMPLATE$/endpoint=workstation/'");
+  writeFileSync(path.join(work, 'config.cfg'), 'endpoint=workstation\nport=8080\n');
+  writeFileSync(path.join(work, 'win.cfg'), 'lineA=1\r\nlineB=2\r\n');
+  git(work, 'add', '.gitattributes', 'config.cfg', 'win.cfg');
+  git(work, 'commit', '-qm', 'seed #13 checkout conversion files');
+
+  rmSync(path.join(work, 'config.cfg'));
+  rmSync(path.join(work, 'win.cfg'));
+
+  // Partial-line restore on deleted `config.cfg` (with content-altering smudge filter) must reject before writing!
+  const cfgDelDiff = take(await runner.diff(target, { path: 'config.cfg', scope: 'unstaged' }));
+  assert.equal(cfgDelDiff.kind, 'text');
+  const cfgPartialRestore = buildSelectedLinesPatch({
+    oldPath: cfgDelDiff.oldPath,
+    newPath: cfgDelDiff.newPath,
+    oldText: cfgDelDiff.oldText,
+    newText: cfgDelDiff.newText,
+    selectedOldLines: new Set([1]),
+    selectedNewLines: new Set<number>(),
+    target: 'discard',
+    status: cfgDelDiff.status,
+  })!;
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: cfgPartialRestore, target: 'discard', expectedSnapshotToken: cfgDelDiff.worktreeToken })),
+    'rejected:git-failed',
+    '#13a: partial line restore on deleted file with smudge filter must reject before writing',
+  );
+  assert.equal(existsSync(path.join(work, 'config.cfg')), false);
+
+  // Full hunk restore on deleted `config.cfg` must write `endpoint=workstation\nport=8080\n` matching native checkout!
+  const cfgFullRestore = buildHunkPatch({
+    oldPath: cfgDelDiff.oldPath,
+    newPath: cfgDelDiff.newPath,
+    oldText: cfgDelDiff.oldText,
+    newText: cfgDelDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: cfgDelDiff.status,
+  })!;
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: cfgFullRestore, target: 'discard', expectedSnapshotToken: cfgDelDiff.worktreeToken })),
+    'done',
+  );
+  assert.equal(
+    readFileSync(path.join(work, 'config.cfg'), 'utf8'),
+    'endpoint=workstation\nport=8080\n',
+    '#13b: full hunk restore on deleted config.cfg must match native checkout (`endpoint=workstation`)',
+  );
+
+  // Full hunk restore on deleted `win.cfg` (`text eol=crlf`) must write CRLF matching native checkout!
+  const winDelDiff = take(await runner.diff(target, { path: 'win.cfg', scope: 'unstaged' }));
+  assert.equal(winDelDiff.kind, 'text');
+  const winFullRestore = buildHunkPatch({
+    oldPath: winDelDiff.oldPath,
+    newPath: winDelDiff.newPath,
+    oldText: winDelDiff.oldText,
+    newText: winDelDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: winDelDiff.status,
+  })!;
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: winFullRestore, target: 'discard', expectedSnapshotToken: winDelDiff.worktreeToken })),
+    'done',
+  );
+  assert.equal(
+    readFileSync(path.join(work, 'win.cfg'), 'utf8'),
+    'lineA=1\r\nlineB=2\r\n',
+    '#13c: full hunk restore on deleted win.cfg must write CRLF matching native checkout',
   );
 });

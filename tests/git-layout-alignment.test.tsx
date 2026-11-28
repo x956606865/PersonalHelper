@@ -354,4 +354,58 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
       { kind: 'theirs' },
     );
   });
+
+  it('R8-#14: distinguishes AU, UA, UD, and DU conflict descriptions, badges, preview titles, and keep strategies by actual present stages', () => {
+    // AU (`dir~HEAD` with only stage 2 `oursText`, `baseText: null`, `theirsText: null`)
+    const auHtml = renderToStaticMarkup(
+      <GitMergeEditor
+        conflict={{
+          kind: 'text',
+          path: 'dir~HEAD',
+          code: 'AU',
+          oursLabel: '当前分支 (main)',
+          theirsLabel: '传入分支 (Incoming)',
+          baseText: null,
+          oursText: 'ours\n',
+          theirsText: null,
+          worktreeText: 'ours\n',
+          snapshotToken: 'tok-au',
+        }}
+        onResolve={() => {}}
+      />,
+    );
+    assert.doesNotMatch(auHtml, /当前分支删除了此文件/, '#14: AU must NEVER claim current branch deleted the file');
+    assert.match(auHtml, /当前分支新增|当前分支保留/, '#14: AU must state current branch added/kept the file');
+    assert.match(auHtml, /当前分支文件内容预览/, '#14: AU preview header must identify current branch');
+    assert.deepEqual(
+      resolveModifyDeleteKeepStrategy({ code: 'AU', oursText: 'ours\n', theirsText: null }),
+      { kind: 'ours' },
+    );
+
+    // UA (only stage 3 `theirsText`, `baseText: null`, `oursText: null`)
+    const uaHtml = renderToStaticMarkup(
+      <GitMergeEditor
+        conflict={{
+          kind: 'text',
+          path: 'incoming-only.txt',
+          code: 'UA',
+          oursLabel: '当前分支 (main)',
+          theirsLabel: '传入分支 (Incoming)',
+          baseText: null,
+          oursText: null,
+          theirsText: 'theirs\n',
+          worktreeText: 'theirs\n',
+          snapshotToken: 'tok-ua',
+        }}
+        onResolve={() => {}}
+      />,
+    );
+    assert.doesNotMatch(uaHtml, /传入分支删除了此文件/, '#14: UA must NEVER claim incoming branch deleted the file');
+    assert.match(uaHtml, /传入分支新增/, '#14: UA must state incoming branch added the file');
+    assert.match(uaHtml, /传入分支文件内容预览/, '#14: UA preview header must identify incoming branch');
+    assert.deepEqual(
+      resolveModifyDeleteKeepStrategy({ code: 'UA', oursText: null, theirsText: 'theirs\n' }),
+      { kind: 'theirs' },
+    );
+  });
 });

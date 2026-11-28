@@ -382,6 +382,8 @@ function RepoWorkbench({
     });
   }, [repositoryId, refreshTick]);
 
+  const repoIgnoreCase = Boolean(changes?.ignoreCase);
+
   const locallyIgnoredPaths = useMemo(() => {
     if (!changes || !localIgnoreRules.trim()) return new Set<string>();
     const allPaths = [
@@ -389,8 +391,8 @@ function RepoWorkbench({
       ...changes.staged.map((c) => c.path),
       ...changes.unstaged.map((c) => c.path),
     ];
-    return filterLocallyIgnoredPaths(allPaths, localIgnoreRules);
-  }, [changes, localIgnoreRules]);
+    return filterLocallyIgnoredPaths(allPaths, localIgnoreRules, { ignoreCase: repoIgnoreCase });
+  }, [changes, localIgnoreRules, repoIgnoreCase]);
 
   const visibleUnstagedEntries = useMemo(
     () => (changes?.unstaged ?? []).filter((c) => !locallyIgnoredPaths.has(c.path)),
@@ -788,8 +790,8 @@ function RepoWorkbench({
       return;
     }
     const nextRules = currentlyIgnored
-      ? removePathFromIgnoreRules(localIgnoreRules, targetPath)
-      : addPathToIgnoreRules(localIgnoreRules, targetPath);
+      ? removePathFromIgnoreRules(localIgnoreRules, targetPath, { ignoreCase: repoIgnoreCase })
+      : addPathToIgnoreRules(localIgnoreRules, targetPath, { ignoreCase: repoIgnoreCase });
     const res = await api.git.setLocalIgnore({ repositoryId, rulesText: nextRules });
     if (res.ok) {
       setLocalIgnoreRules(res.value.rulesText);

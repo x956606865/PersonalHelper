@@ -26,8 +26,8 @@ const CODE_BADGES: Record<GitConflictDetail['code'], string> = {
   UU: 'UU · 双方修改',
   AA: 'AA · 双方新增',
   DD: 'DD · 双方删除',
-  AU: 'AU · 当前新增·传入修改',
-  UA: 'UA · 传入新增·当前修改',
+  AU: 'AU · 当前新增',
+  UA: 'UA · 传入新增',
   UD: 'UD · 当前修改·传入删除',
   DU: 'DU · 当前删除·传入修改',
 };
@@ -316,11 +316,48 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
     );
   }
 
-  // Modify/Delete (`UD` / `DU` / `DD`) specialized resolution view
+  // Single-side or Modify/Delete (`AU` / `UA` / `UD` / `DU` / `DD`) specialized resolution view (#14)
   if (doc?.isModifyDelete) {
+    const hasBase = conflict.baseText !== null;
+    const hasOurs = conflict.oursText !== null;
+    const hasTheirs = conflict.theirsText !== null;
     const survivingText = conflict.oursText ?? conflict.theirsText ?? '';
     const keepStrategy: GitResolveStrategy = resolveModifyDeleteKeepStrategy(conflict);
-    const modifiedSide = conflict.code === 'UD' ? '当前分支修改了此文件，而传入分支删除了此文件' : '当前分支删除了此文件，而传入分支修改了此文件';
+    const canKeep = hasOurs || hasTheirs;
+
+    let badgeText = CODE_BADGES[conflict.code];
+    let noticeText: string;
+    let previewTitle: string;
+    let keepLabel = '保留修改版本并暂存';
+
+    if (hasOurs && !hasTheirs) {
+      if (!hasBase || conflict.code === 'AU') {
+        badgeText = `${conflict.code} · 当前分支新增`;
+        noticeText = '当前分支新增（或保留）了此文件，而传入分支未包含此路径（通常由目录与文件同名冲突引起）。你可以预览下方当前分支内容，选择保留文件或确认删除。';
+        previewTitle = '当前分支文件内容预览';
+        keepLabel = '保留当前文件并暂存';
+      } else {
+        badgeText = 'UD · 当前修改·传入删除';
+        noticeText = '当前分支修改了此文件，而传入分支删除了此文件。你可以预览下方保留的修改内容，选择保留文件或确认删除。';
+        previewTitle = '当前分支修改内容预览';
+      }
+    } else if (!hasOurs && hasTheirs) {
+      if (!hasBase || conflict.code === 'UA') {
+        badgeText = `${conflict.code} · 传入分支新增`;
+        noticeText = '传入分支新增了此文件，而当前分支未包含此路径（通常由目录与文件同名冲突引起）。你可以预览下方传入分支内容，选择采用传入文件或确认删除。';
+        previewTitle = '传入分支文件内容预览';
+        keepLabel = '采用传入文件并暂存';
+      } else {
+        badgeText = 'DU · 当前删除·传入修改';
+        noticeText = '当前分支删除了此文件，而传入分支修改了此文件。你可以预览下方保留的修改内容，选择保留文件或确认删除。';
+        previewTitle = '传入分支修改内容预览';
+      }
+    } else {
+      badgeText = 'DD · 双方删除';
+      noticeText = '当前分支与传入分支均已删除此文件。请确认删除此文件以完成冲突处理。';
+      previewTitle = '已删除文件（无保留内容）';
+    }
+
     return (
       <section className="git-merge-card" aria-label={`冲突解决器 ${conflict.path}`}>
         <header className="git-merge-header">
@@ -329,18 +366,20 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
             <span className="git-diff-path mono" data-selectable>
               {conflict.path}
             </span>
-            <span className="badge badge-warning">{CODE_BADGES[conflict.code]}</span>
+            <span className="badge badge-warning">{badgeText}</span>
           </div>
           <div className="git-merge-toolbar">
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={busy}
-              onClick={() => onResolve(keepStrategy, conflict.path, loadedToken ?? conflict.snapshotToken)}
-            >
-              <Icon name="check" size={14} />
-              保留修改版本并暂存
-            </button>
+            {canKeep && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={busy}
+                onClick={() => onResolve(keepStrategy, conflict.path, loadedToken ?? conflict.snapshotToken)}
+              >
+                <Icon name="check" size={14} />
+                {keepLabel}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm btn-danger"
@@ -354,11 +393,11 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
         </header>
         <div className="git-merge-md-notice">
           <Icon name="alert" size={16} />
-          <span>{modifiedSide}。你可以预览下方保留的修改内容，选择保留文件或确认删除。</span>
+          <span>{noticeText}</span>
         </div>
         <div className="git-merge-lower">
           <div className="git-merge-pane-head">
-            <span className="git-merge-pane-title">修改侧文件内容预览</span>
+            <span className="git-merge-pane-title">{previewTitle}</span>
           </div>
           <pre className="git-merge-md-preview mono" data-selectable>
             {survivingText || '（空文件）'}

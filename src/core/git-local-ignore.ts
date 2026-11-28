@@ -10,8 +10,13 @@ export interface CompiledIgnoreRule {
   entryRegex: RegExp;
 }
 
+export interface LocalIgnoreOptions {
+  ignoreCase?: boolean;
+}
+
 export interface LocalIgnoreMatcher {
   readonly rules: readonly CompiledIgnoreRule[];
+  readonly ignoreCase?: boolean;
 }
 
 const POSIX_CHAR_CLASSES: Readonly<Record<string, string>> = {
@@ -159,7 +164,7 @@ function stripUnescapedTrailingWhitespace(line: string): string {
   return line.slice(0, end);
 }
 
-function compileSingleLine(rawLine: string): CompiledIgnoreRule | null {
+function compileSingleLine(rawLine: string, ignoreCase = false): CompiledIgnoreRule | null {
   let line = rawLine.replace(/\r$/, '');
   // Trim only unescaped trailing spaces and tabs
   line = stripUnescapedTrailingWhitespace(line);
@@ -186,18 +191,19 @@ function compileSingleLine(rawLine: string): CompiledIgnoreRule | null {
     raw: line,
     negated,
     dirOnly,
-    entryRegex: new RegExp(pattern),
+    entryRegex: new RegExp(pattern, ignoreCase ? 'i' : ''),
   };
 }
 
-export function compileLocalIgnoreRules(rulesText: string): LocalIgnoreMatcher {
-  if (!rulesText.trim()) return { rules: [] };
+export function compileLocalIgnoreRules(rulesText: string, options?: LocalIgnoreOptions): LocalIgnoreMatcher {
+  const ignoreCase = Boolean(options?.ignoreCase);
+  if (!rulesText.trim()) return { rules: [], ignoreCase };
   const rules: CompiledIgnoreRule[] = [];
   for (const line of rulesText.split('\n')) {
-    const compiled = compileSingleLine(line);
+    const compiled = compileSingleLine(line, ignoreCase);
     if (compiled) rules.push(compiled);
   }
-  return { rules };
+  return { rules, ignoreCase };
 }
 
 function evaluateSingleEntry(entryPath: string, isDir: boolean, matcher: LocalIgnoreMatcher): boolean {
@@ -231,8 +237,12 @@ export function isPathLocallyIgnored(relPath: string, matcher: LocalIgnoreMatche
   return evaluateSingleEntry(clean, explicitDir, matcher);
 }
 
-export function filterLocallyIgnoredPaths(paths: readonly string[], rulesText: string): Set<string> {
-  const matcher = compileLocalIgnoreRules(rulesText);
+export function filterLocallyIgnoredPaths(
+  paths: readonly string[],
+  rulesText: string,
+  options?: LocalIgnoreOptions,
+): Set<string> {
+  const matcher = compileLocalIgnoreRules(rulesText, options);
   const result = new Set<string>();
   if (matcher.rules.length === 0) return result;
   for (const p of paths) {
@@ -245,8 +255,9 @@ export function canRepresentInLocalIgnore(targetPath: string): boolean {
   return Boolean(targetPath) && !/[\r\n]/.test(targetPath);
 }
 
-function normalizeRuleLineForCompare(line: string): string {
-  return line.replace(/\r$/, '').replace(/^[ \t]+/, '');
+function normalizeRuleLineForCompare(line: string, ignoreCase = false): string {
+  const trimmed = line.replace(/\r$/, '').replace(/^[ \t]+/, '');
+  return ignoreCase ? trimmed.toLowerCase() : trimmed;
 }
 
 function normalizeTargetRule(targetPath: string): {
@@ -271,30 +282,36 @@ function normalizeTargetRule(targetPath: string): {
   };
 }
 
-export function addPathToIgnoreRules(rulesText: string, targetPath: string): string {
+export function addPathToIgnoreRules(
+  rulesText: string,
+  targetPath: string,
+  options?: LocalIgnoreOptions,
+): string {
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
+  const ignoreCase = Boolean(options?.ignoreCase);
+  const normCmp = (s: string) => (ignoreCase ? s.toLowerCase() : s);
   const cleanTarget = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
   const hasSlash = cleanTarget.includes('/');
   const hasGlobMeta = /[\\*?[\]]/.test(cleanTarget);
-  const candidates = new Set<string>([`!${anchoredRule}`]);
+  const candidates = new Set<string>([normCmp(`!${anchoredRule}`)]);
   if (!hasGlobMeta) {
-    candidates.add(`!/${legacyRule}`);
-    candidates.add(`!/${probePath}`);
+    candidates.add(normCmp(`!/${legacyRule}`));
+    candidates.add(normCmp(`!/${probePath}`));
   }
   if (hasSlash) {
-    candidates.add(`!${anchoredRule.slice(1)}`);
+    candidates.add(normCmp(`!${anchoredRule.slice(1)}`));
     if (!hasGlobMeta) {
-      candidates.add(`!${legacyRule}`);
-      candidates.add(`!${probePath}`);
+      candidates.add(normCmp(`!${legacyRule}`));
+      candidates.add(normCmp(`!${probePath}`));
     }
   }
   const lines = rulesText.split(/\r?\n/);
-  const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
+  const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln, ignoreCase)));
   const cleanedText = filtered.join('\n');
 
-  if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(cleanedText))) {
+  if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(cleanedText, options))) {
     return cleanedText;
   }
 
@@ -302,29 +319,35 @@ export function addPathToIgnoreRules(rulesText: string, targetPath: string): str
   return base ? `${base}\n${anchoredRule}\n` : `${anchoredRule}\n`;
 }
 
-export function removePathFromIgnoreRules(rulesText: string, targetPath: string): string {
+export function removePathFromIgnoreRules(
+  rulesText: string,
+  targetPath: string,
+  options?: LocalIgnoreOptions,
+): string {
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
+  const ignoreCase = Boolean(options?.ignoreCase);
+  const normCmp = (s: string) => (ignoreCase ? s.toLowerCase() : s);
   const cleanTarget = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
   const hasSlash = cleanTarget.includes('/');
   const hasGlobMeta = /[\\*?[\]]/.test(cleanTarget);
-  const candidates = new Set<string>([anchoredRule]);
+  const candidates = new Set<string>([normCmp(anchoredRule)]);
   // Never delete unescaped `/cache*.json` when `targetPath` is literal `cache*.json` (#14)!
   if (!hasGlobMeta) {
-    candidates.add(`/${legacyRule}`);
-    candidates.add(`/${probePath}`);
+    candidates.add(normCmp(`/${legacyRule}`));
+    candidates.add(normCmp(`/${probePath}`));
   }
   // Only delete un-prefixed rule lines when they contain `/` (root-anchored); keep unanchored basename rules (`.env.local`) intact!
   if (hasSlash) {
-    candidates.add(anchoredRule.slice(1));
+    candidates.add(normCmp(anchoredRule.slice(1)));
     if (!hasGlobMeta) {
-      candidates.add(legacyRule);
-      candidates.add(probePath);
+      candidates.add(normCmp(legacyRule));
+      candidates.add(normCmp(probePath));
     }
   }
   const lines = rulesText.split(/\r?\n/);
-  const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
+  const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln, ignoreCase)));
   let nextText = filtered.join('\n').replace(/(?:\r?\n)+$/, '');
   if (nextText) nextText += '\n';
 
@@ -334,7 +357,7 @@ export function removePathFromIgnoreRules(rulesText: string, targetPath: string)
   let ancPrefix = '';
   for (let i = 0; i < targetSegments.length - 1; i++) {
     ancPrefix = ancPrefix ? `${ancPrefix}/${targetSegments[i]!}` : targetSegments[i]!;
-    if (isPathLocallyIgnored(`${ancPrefix}/`, compileLocalIgnoreRules(nextText))) {
+    if (isPathLocallyIgnored(`${ancPrefix}/`, compileLocalIgnoreRules(nextText, options))) {
       const escapedAnc = ancPrefix
         .replace(/[\\*?[\]]/g, '\\$&')
         .replace(/[ \t]+$/, (m) => m.replace(/[ \t]/g, '\\$&'));
@@ -345,7 +368,7 @@ export function removePathFromIgnoreRules(rulesText: string, targetPath: string)
   }
 
   // If a broader rule (e.g. `*.sh`, `/private/*`, or unanchored `.env.local`) still matches this path, append an anchored `!/escaped` negation
-  if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(nextText))) {
+  if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(nextText, options))) {
     const base = nextText.replace(/(?:\r?\n)+$/, '');
     nextText = base ? `${base}\n!${anchoredRule}\n` : `!${anchoredRule}\n`;
   }

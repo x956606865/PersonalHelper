@@ -642,4 +642,38 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
       false,
     );
   });
+
+  it('R8-#1: excludes JSX visible text entity semicolon (`&copy;`), punctuation (`[one,]`), and `export default <p>` quotes from formatting-only while keeping JSX `{...}` expression formatting', () => {
+    // 1) Deleting `;` from `&copy;` in JSX text changes React rendered text from `©` to `&copy`
+    const entityOld = 'export const Footer = () => <footer>&copy; 2026</footer>;\n';
+    const entityNew = 'export const Footer = () => <footer>&copy 2026</footer>;\n';
+    assert.equal(isFormattingOnlyChange(entityOld, entityNew, 'src/Footer.tsx'), false);
+    const entityModel = buildDiffModel(entityOld, entityNew, { filePath: 'src/Footer.tsx', filterFormattingNoise: true });
+    assert.equal(entityModel.formattingOnlyFile, false);
+    assert.equal(entityModel.hunks.every((h) => !h.formattingOnly), true);
+
+    // 2) Deleting `,` from `[one,]` in JSX text changes visible rendered text from `[one,]` to `[one]`
+    const commaOld = 'export const ListHint = () => <span>[one,]</span>;\n';
+    const commaNew = 'export const ListHint = () => <span>[one]</span>;\n';
+    assert.equal(isFormattingOnlyChange(commaOld, commaNew, 'src/ListHint.tsx'), false);
+    const commaModel = buildDiffModel(commaOld, commaNew, { filePath: 'src/ListHint.tsx', filterFormattingNoise: true });
+    assert.equal(commaModel.formattingOnlyFile, false);
+    assert.equal(commaModel.hunks.every((h) => !h.formattingOnly), true);
+
+    // 3) `export default <p>Open "Settings"</p>` -> `'Settings'` changes visible quotes in React output
+    const exportDefaultOld = 'export default <p>Open "Settings"</p>;\n';
+    const exportDefaultNew = "export default <p>Open 'Settings'</p>;\n";
+    assert.equal(isFormattingOnlyChange(exportDefaultOld, exportDefaultNew, 'src/Prompt.tsx'), false);
+    const exportDefaultModel = buildDiffModel(exportDefaultOld, exportDefaultNew, {
+      filePath: 'src/Prompt.tsx',
+      filterFormattingNoise: true,
+    });
+    assert.equal(exportDefaultModel.formattingOnlyFile, false);
+    assert.equal(exportDefaultModel.hunks.every((h) => !h.formattingOnly), true);
+
+    // 4) Normal JS expression inside JSX `{...}` and JSX attribute quotes still classify as formatting-only
+    const jsExprOld = "export default <p title='hint'>{[one,]}</p>;\n";
+    const jsExprNew = 'export default <p title="hint">{[one]}</p>\n';
+    assert.equal(isFormattingOnlyChange(jsExprOld, jsExprNew, 'src/ExprOk.tsx'), true);
+  });
 });

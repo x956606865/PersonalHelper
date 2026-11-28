@@ -199,4 +199,19 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     assert.equal(isPathLocallyIgnored('logs/a.log', posixMatcher), true, '#10: [![:digit:]] must match logs/a.log');
     assert.equal(isPathLocallyIgnored('logs/3.log', posixMatcher), false, '#10: [![:digit:]] must not match logs/3.log');
   });
+
+  it('R8-#9: respects repository `ignoreCase` (`core.ignorecase`) for case-variant paths like `Private/token.env` under `/private/`', () => {
+    const ciMatcher = compileLocalIgnoreRules('/private/\n', { ignoreCase: true });
+    const csMatcher = compileLocalIgnoreRules('/private/\n', { ignoreCase: false });
+
+    assert.equal(isPathLocallyIgnored('Private/token.env', ciMatcher), true, '#9: ignoreCase=true must match Private/token.env');
+    assert.equal(isPathLocallyIgnored('PRIVATE/Sub/Key.pem', ciMatcher), true, '#9: ignoreCase=true must match PRIVATE/Sub/Key.pem');
+    assert.equal(isPathLocallyIgnored('Private/token.env', csMatcher), false, '#9: ignoreCase=false must NOT match Private/token.env');
+    assert.equal(isPathLocallyIgnored('private/token.env', csMatcher), true, '#9: ignoreCase=false still matches exact case');
+
+    const unignoredCi = removePathFromIgnoreRules('/private/\n', 'Private/token.env', { ignoreCase: true });
+    const afterCi = compileLocalIgnoreRules(unignoredCi, { ignoreCase: true });
+    assert.equal(isPathLocallyIgnored('Private/token.env', afterCi), false, '#9: UI un-ignore with ignoreCase=true surfaces Private/token.env');
+    assert.equal(isPathLocallyIgnored('Private/other.env', afterCi), true, '#9: sibling Private/other.env stays ignored');
+  });
 });

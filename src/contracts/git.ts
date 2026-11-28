@@ -160,6 +160,7 @@ export const gitChangesSchema = z.strictObject({
   conflicted: z.array(gitConflictEntrySchema),
   staged: z.array(gitChangeEntrySchema),
   unstaged: z.array(gitChangeEntrySchema),
+  ignoreCase: z.boolean().optional(),
 });
 export type GitChanges = z.infer<typeof gitChangesSchema>;
 

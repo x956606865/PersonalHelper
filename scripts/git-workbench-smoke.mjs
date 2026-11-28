@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -1709,10 +1710,215 @@ try {
     ['keys/a.local'],
     'R7 #9/#10: Stage-All must exclude both private/key.env and keys/7.local',
   );
+  git(workDir, 'reset', '-q', 'HEAD', '--', 'keys/a.local');
+  rmSync(path.join(workDir, 'private'), { recursive: true, force: true });
+  rmSync(path.join(workDir, 'keys'), { recursive: true, force: true });
+
+  // ==================== Scenario 20 (Round 8): #6/#14/#9 D/F Merge AU & Unstage-All, #5/#12/#1/#7 Hardlink/BOM/JSX/Copy, #2/#10 ====================
+  // 20A (#6, #14 & #9): Normal D/F merge (`dfdir` file vs `dfdir/old` modified) + `core.ignorecase=true` `Private/token.env`
+  git(workDir, 'config', 'core.ignorecase', 'true');
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  await page.getByLabel('本地忽略规则内容').fill('/private/\n');
+  await page.getByRole('button', { name: '保存规则', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  mkdirSync(path.join(workDir, 'dfdir'), { recursive: true });
+  writeFileSync(path.join(workDir, 'dfdir/old'), 'base-df\n');
+  git(workDir, 'add', 'dfdir/old');
+  git(workDir, 'commit', '-qm', 'chore: seed dfdir/old for r8');
+
+  git(workDir, 'switch', '-qc', 'feature/r8-df-incoming');
+  writeFileSync(path.join(workDir, 'dfdir/old'), 'incoming-df\n');
+  git(workDir, 'add', 'dfdir/old');
+  git(workDir, 'commit', '-qm', 'feat: incoming modifies dfdir/old');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  rmSync(path.join(workDir, 'dfdir'), { recursive: true, force: true });
+  writeFileSync(path.join(workDir, 'dfdir'), 'ours\n');
+  git(workDir, 'add', '-A');
+  git(workDir, 'commit', '-qm', 'feat: ours replaces dfdir with regular file');
+
+  try {
+    git(workDir, 'merge', 'feature/r8-df-incoming');
+  } catch {
+    // Expected D/F merge conflict (`AU` on `dfdir~feat/workbench-v2` + `UD`/`DU` on `dfdir/old`, plus `D dfdir` in staged)
+  }
+  const unmergedBefore20A = git(workDir, 'ls-files', '-u');
+  assert.match(unmergedBefore20A, /dfdir\/old/, 'R8 #6: dfdir/old must be conflicted before unstage-all');
+
+  mkdirSync(path.join(workDir, 'Private'), { recursive: true });
+  writeFileSync(path.join(workDir, 'Private/token.env'), 'case-variant-secret\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-group', { hasText: '合并冲突' }).locator('.git-change-row', { hasText: 'old' }).waitFor();
+  assert.equal(
+    await page.locator('.git-change-row', { hasText: 'token.env' }).count(),
+    0,
+    'R8 #9: Private/token.env must be hidden by /private/ when core.ignorecase=true',
+  );
+
+  // Clicking `全部取消暂存` must NOT wipe `dfdir/old` conflict stages 1 & 3!
+  await page.getByRole('button', { name: '全部取消暂存', exact: true }).click();
+  await page.getByText(/与未解决的合并冲突存在父子路径耦合/).waitFor();
+  assert.equal(git(workDir, 'ls-files', '-u'), unmergedBefore20A, 'R8 #6: unstage-all must preserve dfdir/old conflict stages');
+
+  // Select `AU` entry (`dfdir~...`) and verify `#14` badge, notice, preview title, and keep button!
+  await page.locator('.git-change-group', { hasText: '合并冲突' }).locator('.git-change-select', { hasText: 'dfdir~' }).click();
+  await page.getByText('AU · 当前分支新增').waitFor();
+  await page.getByText(/当前分支新增（或保留）了此文件/).waitFor();
+  await page.getByText('当前分支文件内容预览').waitFor();
+  assert.equal(await page.getByText(/当前分支删除了此文件/).count(), 0, 'R8 #14: AU must never claim current branch deleted the file');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('32-r8-df-merge-au-and-unstage-guard.png');
+  rmSync(path.join(workDir, 'Private'), { recursive: true, force: true });
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+  git(workDir, 'clean', '-fd', '-q');
+
+  // 20B (#5 Hardlink, #12 UTF-8 BOM, #1 JSX entity/comma/export-default, #7 Copy C100 unstage)
+  const settingsBase20 = Array.from({ length: 20 }, (_, idx) => (idx === 19 ? 'mode=base' : `cfg_${idx + 1}=v1`)).join('\n') + '\n';
+  const bomMidLines = Array.from({ length: 18 }, (_, idx) => `ctx_${idx + 1}=ok`).join('\n');
+  writeFileSync(path.join(workDir, 'settings.conf'), settingsBase20);
+  writeFileSync(path.join(workDir, 'bom-note.txt'), `\uFEFFtitle=base\n${bomMidLines}\ndraft=base\n`, 'utf8');
+  writeFileSync(path.join(workDir, 'src/EntityFooter.tsx'), 'export const EntityFooter = () => <footer>&copy; 2026 [one,]</footer>;\n');
+  writeFileSync(path.join(workDir, 'src/DefaultPrompt.tsx'), 'export default <p>Open "Settings"</p>;\n');
+  writeFileSync(path.join(workDir, 'copy-src.txt'), 'identical-copy-source-content-line\n');
+  git(workDir, 'add', 'settings.conf', 'bom-note.txt', 'src/EntityFooter.tsx', 'src/DefaultPrompt.tsx', 'copy-src.txt');
+  git(workDir, 'commit', '-qm', 'chore: seed r8 20B fixtures');
+
+  git(workDir, 'config', 'status.renames', 'copies');
+  writeFileSync(path.join(workDir, 'copy-dst.txt'), 'identical-copy-source-content-line\n');
+  writeFileSync(path.join(workDir, 'copy-src.txt'), 'only staged version\n');
+  git(workDir, 'add', 'copy-dst.txt', 'copy-src.txt');
+  writeFileSync(path.join(workDir, 'copy-src.txt'), 'worktree version\n');
+
+  const settingsDraft20 = settingsBase20.replace('cfg_1=v1', 'cfg_1=v2-revert-hunk0').replace('mode=base', 'mode=personal-draft');
+  writeFileSync(path.join(workDir, 'settings.conf'), settingsDraft20);
+  linkSync(path.join(workDir, 'settings.conf'), path.join(workDir, 'settings.bak'));
+  writeFileSync(path.join(workDir, 'bom-note.txt'), `\uFEFFtitle=edited\n${bomMidLines}\ndraft=keep-bom-draft\n`, 'utf8');
+  writeFileSync(path.join(workDir, 'src/EntityFooter.tsx'), 'export const EntityFooter = () => <footer>&copy 2026 [one]</footer>;\n');
+  writeFileSync(path.join(workDir, 'src/DefaultPrompt.tsx'), "export default <p>Open 'Settings'</p>;\n");
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'EntityFooter.tsx' }).waitFor();
+  for (const jsxFile of ['EntityFooter.tsx', 'DefaultPrompt.tsx']) {
+    assert.equal(
+      await page.locator('.git-change-row', { hasText: jsxFile }).locator('.git-fmt-only-pill').count(),
+      0,
+      `R8 #1: ${jsxFile} must NOT be classified as formatting-only`,
+    );
+  }
+
+  // #7: Unstage copy target `copy-dst.txt` without resetting `copy-src.txt`'s independent staged version!
+  await page
+    .locator('.git-change-group', { hasText: '暂存的更改' })
+    .locator('.git-change-select', { hasText: 'copy-dst.txt' })
+    .click();
+  await page.locator('.git-diff-toolbar').getByRole('button', { name: '取消暂存', exact: true }).click();
+  await page.waitForFunction(() => {
+    const groups = [...document.querySelectorAll('.git-change-group')];
+    const stagedGroup = groups.find((g) => g.textContent?.includes('暂存的更改'));
+    if (!stagedGroup) return true;
+    const names = [...stagedGroup.querySelectorAll('.git-change-name')].map((e) => e.textContent?.trim());
+    return !names.includes('copy-dst.txt');
+  });
+  assert.equal(git(workDir, 'show', ':0:copy-src.txt'), 'only staged version', 'R8 #7: copy-src.txt staged content must remain intact');
+
+  // #5: Discard hunk 0 of `settings.conf` while keeping hardlink `settings.bak` untouched!
+  await page.locator('.git-change-select', { hasText: 'settings.conf' }).click();
+  await page.locator('.git-diff-path', { hasText: 'settings.conf' }).waitFor();
+  await page.locator('.git-diff-hunk-bar').first().getByRole('button', { name: '放弃此块', exact: true }).click();
+  await page.getByRole('dialog').getByText('settings.conf').waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !document.body.innerText.includes('cfg_1=v2-revert-hunk0'));
+  assert.equal(readFileSync(path.join(workDir, 'settings.bak'), 'utf8'), settingsDraft20, 'R8 #5: hardlink settings.bak must keep original bytes');
+
+  // #12: Discard hunk 0 of UTF-8 BOM `bom-note.txt` while keeping BOM and `draft=keep-bom-draft`!
+  await page.locator('.git-change-select', { hasText: 'bom-note.txt' }).click();
+  await page.locator('.git-diff-path', { hasText: 'bom-note.txt' }).waitFor();
+  await page.locator('.git-diff-hunk-bar').first().getByRole('button', { name: '放弃此块', exact: true }).click();
+  await page.getByRole('dialog').getByText('bom-note.txt').waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.waitForFunction(
+    () =>
+      document.body.innerText.includes('draft=keep-bom-draft') &&
+      !document.body.innerText.includes('title=edited'),
+  );
+  assert.equal(
+    readFileSync(path.join(workDir, 'bom-note.txt')).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])),
+    true,
+    'R8 #12: UTF-8 BOM preserved after hunk 0 discard',
+  );
+  assert.equal(
+    readFileSync(path.join(workDir, 'bom-note.txt'), 'utf8'),
+    `\uFEFFtitle=base\n${bomMidLines}\ndraft=keep-bom-draft\n`,
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('33-r8-hardlink-bom-discard-and-jsx-semantic.png');
+  rmSync(path.join(workDir, 'settings.bak'), { force: true });
+  rmSync(path.join(workDir, 'copy-dst.txt'), { force: true });
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+
+  // 20C (#2 Manual 1st conflict edit + 48B tutorial & #10 4-line repeated-anchor Base preview)
+  const tutorial48 = '<<<<<<< A\nleft-dem!\n=======\nright-dem\n>>>>>>> B\n';
+  writeFileSync(path.join(workDir, 'docs/manual-tutorial.md'), `TOP: base\nMID\n${tutorial48}END: base\n`);
+  writeFileSync(
+    path.join(workDir, 'src/repeat-brace.ts'),
+    ['function run() {', '  if (old) {', '    step1()', '  }', '  fallback()', '}'].join('\n') + '\n',
+  );
+  git(workDir, 'add', 'docs/manual-tutorial.md', 'src/repeat-brace.ts');
+  git(workDir, 'commit', '-qm', 'chore: seed r8 20C merge fixtures');
+
+  git(workDir, 'switch', '-qc', 'feature/r8-20c');
+  writeFileSync(path.join(workDir, 'docs/manual-tutorial.md'), `TOP: theirs\nMID\n${tutorial48}END: theirs\n`);
+  writeFileSync(path.join(workDir, 'src/repeat-brace.ts'), ['function run() {', '  modernTheirs()', '}'].join('\n') + '\n');
+  git(workDir, 'add', 'docs/manual-tutorial.md', 'src/repeat-brace.ts');
+  git(workDir, 'commit', '-qm', 'feat: r8 20c incoming');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'docs/manual-tutorial.md'), `TOP: ours\nMID\n${tutorial48}END: ours\n`);
+  writeFileSync(path.join(workDir, 'src/repeat-brace.ts'), ['function run() {', '  modernOurs()', '}'].join('\n') + '\n');
+  git(workDir, 'add', 'docs/manual-tutorial.md', 'src/repeat-brace.ts');
+  git(workDir, 'commit', '-qm', 'feat: r8 20c current');
+
+  try {
+    git(workDir, 'merge', 'feature/r8-20c');
+  } catch {
+    // Expected conflicts on docs/manual-tutorial.md and src/repeat-brace.ts
+  }
+  // Simulate user manually resolving the 1st conflict in worktree before opening the merge editor
+  writeFileSync(
+    path.join(workDir, 'docs/manual-tutorial.md'),
+    `TOP: manual-merged\nMID\n${tutorial48}<<<<<<< HEAD\nEND: ours\n=======\nEND: theirs\n>>>>>>> feature/r8-20c\n`,
+  );
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'manual-tutorial.md' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 docs/manual-tutorial.md' }).waitFor();
+  assert.equal(await page.locator('.git-conflict-block').count(), 1, 'R8 #2: 48B tutorial must NOT be listed as a conflict');
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '仍然写回并暂存', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText('已完成合并并暂存该冲突文件').waitFor();
+  assert.equal(
+    git(workDir, 'show', ':0:docs/manual-tutorial.md') + '\n',
+    `TOP: manual-merged\nMID\n${tutorial48}END: ours\n`,
+    'R8 #2: manual first resolution + full 48B tutorial + resolved second conflict must be preserved intact',
+  );
+
+  await page.locator('.git-change-select', { hasText: 'repeat-brace.ts' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/repeat-brace.ts' }).waitFor();
+  await page.getByRole('button', { name: 'Base 对照', exact: true }).click();
+  await page.locator('.git-conflict-side', { hasText: '共同祖先 (Base)' }).getByText('4 行').waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('34-r8-manual-tutorial-and-diff3-base.png');
+  git(workDir, 'merge', '--abort');
 
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 19-scenario packaged E2E passed with 0 CSP violations and 31 screenshots.');
+  console.log('Git Workbench V2 20-scenario packaged E2E passed with 0 CSP violations and 34 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });
