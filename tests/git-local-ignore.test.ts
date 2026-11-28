@@ -158,4 +158,17 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     assert.equal(isPathLocallyIgnored('cache*.json', matcher), false, '#14: literal cache*.json must be un-ignored');
     assert.equal(isPathLocallyIgnored('cache2.json', matcher), true, '#14: cache2.json must stay ignored by /cache*.json');
   });
+
+  it('R6-#8: matches bracket character classes `keys/[ab].local` and restricts `build/` to directories without matching regular file `build`', () => {
+    const matcher = compileLocalIgnoreRules('keys/[ab].local\nbuild/\n[!0-9].tmp\n');
+    assert.equal(isPathLocallyIgnored('keys/a.local', matcher), true, '#8: [ab] must match keys/a.local');
+    assert.equal(isPathLocallyIgnored('keys/b.local', matcher), true, '#8: [ab] must match keys/b.local');
+    assert.equal(isPathLocallyIgnored('keys/c.local', matcher), false, '#8: [ab] must not match keys/c.local');
+    assert.equal(isPathLocallyIgnored('build', matcher), false, '#8: directory-only rule build/ must NOT match regular file build');
+    assert.equal(isPathLocallyIgnored('src/build', matcher), false, '#8: directory-only rule build/ must NOT match regular file src/build');
+    assert.equal(isPathLocallyIgnored('build/index.js', matcher), true, '#8: directory-only rule build/ must match files inside build/');
+    assert.equal(isPathLocallyIgnored('src/build/out.js', matcher), true, '#8: unanchored build/ must match files inside src/build/');
+    assert.equal(isPathLocallyIgnored('x.tmp', matcher), true, '#8: [!0-9].tmp must match x.tmp');
+    assert.equal(isPathLocallyIgnored('5.tmp', matcher), false, '#8: [!0-9].tmp must not match 5.tmp');
+  });
 });

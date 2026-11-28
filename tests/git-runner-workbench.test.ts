@@ -1624,3 +1624,248 @@ test('R5: stage conflict guard (#12), external index survival (#4), pinned disca
   assert.match(s18, /120000 .* 0\tdangling-link/);
   assert.match(s18, /100644 .* 0\tbeside-link\.txt/);
 });
+
+test('R6: unstage conflict guard (#7), lossy clean hunk-discard guard (#3), untracked file->dir stage guard (#6), nested submodule ignore delete (#4), case-insensitive submodule checkout (#5), char-class & dir-only ignore (#8), dir->file stage (#11), atomic file->dir rollback (#12), and 0555 untracked discard error (#13)', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) #7: Single-file `unstage` after `git checkout -m -- reopen.txt` reopens conflict must NEVER wipe stages 1/2/3!
+  writeFileSync(path.join(work, 'reopen.txt'), 'base\n');
+  git(work, 'add', 'reopen.txt');
+  git(work, 'commit', '-qm', 'seed reopen.txt');
+  git(work, 'switch', '-qc', 'r6-side');
+  writeFileSync(path.join(work, 'reopen.txt'), 'side\n');
+  git(work, 'add', 'reopen.txt');
+  git(work, 'commit', '-qm', 'side reopen.txt');
+  git(work, 'switch', '-q', 'main');
+  writeFileSync(path.join(work, 'reopen.txt'), 'main\n');
+  git(work, 'add', 'reopen.txt');
+  git(work, 'commit', '-qm', 'main reopen.txt');
+  try {
+    git(work, 'merge', 'r6-side');
+  } catch {
+    // Expected UU conflict on reopen.txt
+  }
+  git(work, 'add', 'reopen.txt'); // Resolved/staged first
+  git(work, 'checkout', '-m', '--', 'reopen.txt'); // Reopen 3 conflict stages in terminal!
+  const unstageReopened = await runner.unstage(target, { paths: ['reopen.txt'] });
+  assert.equal(kind(unstageReopened), 'rejected:git-failed', '#7: stale single-file unstage on reopened conflict must reject');
+  assert.equal(
+    git(work, 'ls-files', '-u', '--', 'reopen.txt').split('\n').filter(Boolean).length,
+    3,
+    '#7: all 3 conflict stages must remain intact after rejected unstage',
+  );
+  git(work, 'merge', '--abort');
+
+  // 2) #3: Lossy clean filter hiding `const LOCAL_ONLY = 500;` must reject `applyPatch(..., target: 'discard')` while preserving worktree bytes!
+  writeFileSync(path.join(work, '.gitattributes'), 'filtered.ts filter=striplocal\n');
+  git(work, 'config', 'filter.striplocal.clean', "sed '/^const LOCAL_ONLY/d'");
+  writeFileSync(path.join(work, 'filtered.ts'), 'const enabled=1;\n');
+  git(work, 'add', '.gitattributes', 'filtered.ts');
+  git(work, 'commit', '-qm', 'seed filtered.ts');
+
+  const rawFilteredWorktree = 'const LOCAL_ONLY = 500;\nconst enabled = 1;\n';
+  writeFileSync(path.join(work, 'filtered.ts'), rawFilteredWorktree);
+  const filtDiff = take(await runner.diff(target, { path: 'filtered.ts', scope: 'unstaged' }));
+  assert.equal(filtDiff.kind, 'text');
+  const discardFilteredHunk = buildHunkPatch({
+    oldPath: filtDiff.oldPath,
+    newPath: filtDiff.newPath,
+    oldText: filtDiff.oldText,
+    newText: filtDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: filtDiff.status,
+  });
+  assert.ok(discardFilteredHunk);
+  const hunkDiscardRes = await runner.applyPatch(target, {
+    patch: discardFilteredHunk,
+    target: 'discard',
+    expectedSnapshotToken: filtDiff.worktreeToken,
+  });
+  assert.equal(kind(hunkDiscardRes), 'rejected:git-failed', '#3: partial discard on lossy clean-filtered file must reject');
+  assert.equal(
+    readFileSync(path.join(work, 'filtered.ts'), 'utf8'),
+    rawFilteredWorktree,
+    '#3: hidden worktree line const LOCAL_ONLY = 500; must survive byte-for-byte',
+  );
+  // Same input staging hunk to index (`target: 'stage'`) still succeeds and keeps worktree local line!
+  const stageFilteredHunk = buildHunkPatch({
+    oldPath: filtDiff.oldPath,
+    newPath: filtDiff.newPath,
+    oldText: filtDiff.oldText,
+    newText: filtDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: filtDiff.status,
+  });
+  assert.ok(stageFilteredHunk);
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: stageFilteredHunk, target: 'stage', expectedSnapshotToken: filtDiff.worktreeToken })),
+    'done',
+  );
+  assert.equal(readFileSync(path.join(work, 'filtered.ts'), 'utf8'), rawFilteredWorktree);
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 3) #6: Untracked file `draft` replaced externally by directory `draft/` containing locally-ignored `draft/new.private`
+  mkdirSync(path.join(work, 'draft'), { recursive: true });
+  writeFileSync(path.join(work, 'draft/new.private'), 'local-only\n');
+  const staleUntrackedDirStage = await runner.stage(target, {
+    paths: ['draft'],
+    localIgnoreRules: 'draft/new.private\n',
+    excludeConflicted: true,
+  });
+  assert.equal(kind(staleUntrackedDirStage), 'rejected:git-failed', '#6: untracked leaf path turned into directory must be rejected');
+  assert.equal(git(work, 'ls-files', '--', 'draft/new.private'), '', '#6: locally-ignored child must NEVER enter index');
+  rmSync(path.join(work, 'draft'), { recursive: true, force: true });
+
+  // 4) #8: `keys/[ab].local` + `build/` in `stage({ all: true })` ignores `keys/a.local` & `build/out.js` while staging regular file `build`!
+  mkdirSync(path.join(work, 'keys'), { recursive: true });
+  writeFileSync(path.join(work, 'keys/a.local'), 'secret-key-a\n');
+  writeFileSync(path.join(work, 'build'), 'regular-build-script\n');
+  assert.equal(
+    kind(await runner.stage(target, { all: true, localIgnoreRules: 'keys/[ab].local\nbuild/\n' })),
+    'done',
+  );
+  assert.deepEqual(
+    git(work, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
+    ['build'],
+    '#8: regular file build must stage while keys/a.local stays ignored',
+  );
+  git(work, 'reset', '-q', 'HEAD', '--', 'build');
+  rmSync(path.join(work, 'keys'), { recursive: true, force: true });
+  rmSync(path.join(work, 'build'), { force: true });
+
+  // 5) #11: Tracked `dir/old` replaced by regular file `dir` + unrelated `extra.txt` -> all 3 changes stage cleanly!
+  mkdirSync(path.join(work, 'dir'), { recursive: true });
+  writeFileSync(path.join(work, 'dir/old'), 'legacy\n');
+  git(work, 'add', 'dir/old');
+  git(work, 'commit', '-qm', 'seed dir/old');
+  rmSync(path.join(work, 'dir'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'dir'), 'now-a-file\n');
+  writeFileSync(path.join(work, 'extra.txt'), 'extra\n');
+  assert.equal(
+    kind(await runner.stage(target, { paths: ['dir', 'dir/old', 'extra.txt'], excludeConflicted: true })),
+    'done',
+    '#11: staging dir/old deletion alongside replacing regular file dir must succeed',
+  );
+  assert.deepEqual(
+    git(work, 'diff', '--cached', '--name-status').split('\n').filter(Boolean).sort(),
+    ['A\tdir', 'A\textra.txt', 'D\tdir/old'],
+  );
+  git(work, 'commit', '-qm', 'commit dir->file transition');
+
+  // 6) #12: Tracked `file` replaced by directory `file/visible` while sibling `vanish` disappeared -> failed batch must leave index clean!
+  writeFileSync(path.join(work, 'file'), 'tracked-v1\n');
+  git(work, 'add', 'file');
+  git(work, 'commit', '-qm', 'seed file');
+  rmSync(path.join(work, 'file'));
+  mkdirSync(path.join(work, 'file'), { recursive: true });
+  writeFileSync(path.join(work, 'file/visible'), 'vis\n');
+  const failedSplitBatch = await runner.stage(target, {
+    paths: ['file', 'file/visible', 'vanish-missing.txt'],
+    excludeConflicted: true,
+  });
+  assert.equal(kind(failedSplitBatch), 'rejected:git-failed', '#12: missing path must fail batch');
+  assert.equal(
+    git(work, 'diff', '--cached', '--name-status').trim(),
+    '',
+    '#12: failed split stage must NOT leave partial D file in index',
+  );
+  rmSync(path.join(work, 'file'), { recursive: true, force: true });
+  git(work, 'checkout', '--', 'file');
+
+  // 7) #4: Two-level nested initialized submodules (`outer/inner`) where `outer/inner/secret.private` is `.gitignore`d
+  const innerOrigin = path.join(directory, 'r6-inner-origin');
+  mkdirSync(innerOrigin, { recursive: true });
+  git(innerOrigin, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(innerOrigin, '.gitignore'), 'secret.private\n');
+  writeFileSync(path.join(innerOrigin, 'lib.txt'), 'inner-v1\n');
+  git(innerOrigin, 'add', '.gitignore', 'lib.txt');
+  git(innerOrigin, 'commit', '-qm', 'inner init');
+
+  const outerOrigin = path.join(directory, 'r6-outer-origin');
+  mkdirSync(outerOrigin, { recursive: true });
+  git(outerOrigin, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(outerOrigin, 'outer.txt'), 'outer-v1\n');
+  git(outerOrigin, 'add', 'outer.txt');
+  git(outerOrigin, 'commit', '-qm', 'outer s1');
+  const outer1 = git(outerOrigin, 'rev-parse', 'HEAD');
+  execFileSync('git', ['-C', outerOrigin, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', innerOrigin, 'inner'], { env });
+  git(outerOrigin, 'commit', '-qm', 'outer s2 with inner submodule');
+  const outer2 = git(outerOrigin, 'rev-parse', 'HEAD');
+
+  mkdirSync(path.join(work, 'mods'), { recursive: true });
+  execFileSync('git', ['-c', 'protocol.file.allow=always', 'clone', '--recurse-submodules', '-q', outerOrigin, path.join(work, 'mods/outer')], { env });
+  writeFileSync(path.join(work, 'mods/outer/inner/secret.private'), 'NESTED-IGNORED-SECRET\n');
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${outer1} 1\tmods/outer\n160000 ${outer2} 2\tmods/outer\n`,
+  });
+  const nestedConflictSnap = take(await runner.readConflict(target, { path: 'mods/outer' }));
+  const nestedDeleteRes = await runner.resolveConflict(target, {
+    path: 'mods/outer',
+    strategy: { kind: 'remove' },
+    expectedSnapshotToken: nestedConflictSnap.snapshotToken,
+  });
+  assert.equal(kind(nestedDeleteRes), 'rejected:git-failed', '#4: nested submodule ignored file must block outer deletion');
+  assert.equal(readFileSync(path.join(work, 'mods/outer/inner/secret.private'), 'utf8'), 'NESTED-IGNORED-SECRET\n');
+  assert.match(git(work, 'ls-files', '-u', '--', 'mods/outer'), /160000/);
+
+  // 8) #5: Case-insensitive volume collision (`LOCAL.private` ignored locally vs `local.private` tracked in incoming submodule commit)
+  const isCaseInsensitiveFs = existsSync(path.join(work, 'mods/outer/OUTER.TXT'));
+  if (isCaseInsensitiveFs) {
+    writeFileSync(path.join(outerOrigin, '.gitignore'), 'local.private\n');
+    git(outerOrigin, 'add', '.gitignore');
+    git(outerOrigin, 'commit', '-qm', 'outer s2b ignore local.private');
+    const outer2b = git(outerOrigin, 'rev-parse', 'HEAD');
+
+    writeFileSync(path.join(outerOrigin, '.gitignore'), '');
+    writeFileSync(path.join(outerOrigin, 'local.private'), 'INCOMING-LOWERCASE-CONTENT\n');
+    git(outerOrigin, 'add', '.gitignore', 'local.private');
+    git(outerOrigin, 'commit', '-qm', 'outer s3 tracks lowercase local.private');
+    const outer3 = git(outerOrigin, 'rev-parse', 'HEAD');
+
+    execFileSync('git', ['-C', path.join(work, 'mods/outer'), '-c', 'protocol.file.allow=always', 'fetch', '-q', 'origin'], { env });
+    rmSync(path.join(work, 'mods/outer/inner/secret.private'), { force: true });
+    git(path.join(work, 'mods/outer'), 'checkout', '-q', '--detach', outer2b);
+    writeFileSync(path.join(work, 'mods/outer/LOCAL.private'), 'MY-UPPERCASE-LOCAL-SECRET\n');
+
+    execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+      env,
+      input: `160000 ${outer1} 1\tmods/outer\n160000 ${outer2b} 2\tmods/outer\n160000 ${outer3} 3\tmods/outer\n`,
+    });
+    const ciSnap = take(await runner.readConflict(target, { path: 'mods/outer' }));
+    const ciCheckoutRes = await runner.resolveConflict(target, {
+      path: 'mods/outer',
+      strategy: { kind: 'theirs' },
+      expectedSnapshotToken: ciSnap.snapshotToken,
+    });
+    assert.equal(kind(ciCheckoutRes), 'rejected:git-failed', '#5: case-folding collision must reject submodule checkout');
+    assert.equal(readFileSync(path.join(work, 'mods/outer/LOCAL.private'), 'utf8'), 'MY-UPPERCASE-LOCAL-SECRET\n');
+    assert.equal(git(path.join(work, 'mods/outer'), 'rev-parse', 'HEAD'), outer2b);
+    assert.match(git(work, 'ls-files', '-u', '--', 'mods/outer'), /160000/);
+  }
+  git(work, 'rm', '-rf', '-q', '--cached', 'mods/outer');
+  rmSync(path.join(work, 'mods'), { recursive: true, force: true });
+
+  // 9) #13: Discarding an untracked file inside a `0555` read-only parent directory must report failure while file stays on disk!
+  if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+    const roDir = path.join(work, 'ro-parent');
+    mkdirSync(roDir, { recursive: true });
+    const roFile = path.join(roDir, 'stuck.tmp');
+    writeFileSync(roFile, 'cannot-unlink\n');
+    chmodSync(roDir, 0o555);
+    try {
+      const roDiscardRes = await runner.discard(target, {
+        paths: ['ro-parent/stuck.tmp'],
+        includeUntracked: true,
+        targetKinds: { 'ro-parent/stuck.tmp': 'untracked' },
+      });
+      assert.equal(kind(roDiscardRes), 'rejected:git-failed', '#13: failed unlink inside 0555 dir must return rejected');
+      assert.equal(existsSync(roFile), true, '#13: file still exists on disk');
+    } finally {
+      chmodSync(roDir, 0o755);
+      rmSync(roDir, { recursive: true, force: true });
+    }
+  }
+});

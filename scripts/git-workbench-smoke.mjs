@@ -1416,14 +1416,116 @@ try {
 
   await page.locator('.git-change-select', { hasText: 'stage-conflict.txt' }).click();
   await page.getByRole('region', { name: '三路合并解决器 src/stage-conflict.txt' }).waitFor();
-  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '全部采用传入', exact: true }).click();
   await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
   await page.getByText('合并 进行中 · 冲突已全部解决').waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0, 'R5 #19: Markdown Setext ======= must save without unresolved marker dialog');
 
+  // ==================== Scenario 18 (Round 6): #7 Reopened Conflict Unstage, #3/#1 Lossy Hunk & JSX/YAML/Shell, #6/#8 Dir & Char-Class ====================
+  // 18A (#7): Select staged `stage-conflict.txt`, reopen 3 conflict stages via `git checkout -m` in background, click `取消暂存` from stale detail!
+  await page.locator('.git-change-select', { hasText: 'stage-conflict.txt' }).click();
+  await page.locator('.git-diff-toolbar').getByRole('button', { name: '取消暂存', exact: true }).waitFor();
+  git(workDir, 'checkout', '-m', '--', 'src/stage-conflict.txt');
+  await page.locator('.git-diff-toolbar').getByRole('button', { name: '取消暂存', exact: true }).click();
+  await page.getByText(/当前处于未解决的合并冲突状态/).waitFor();
+  assert.equal(
+    git(workDir, 'ls-files', '-u', '--', 'src/stage-conflict.txt').split('\n').filter(Boolean).length,
+    3,
+    'R6 #7: stale single-file unstage must preserve all 3 reopened conflict stages',
+  );
+  await page.getByText('合并 进行中 · 剩余 1 个冲突').waitFor();
+  assert.equal(
+    await page.getByRole('button', { name: '完成合并提交', exact: true }).isDisabled(),
+    true,
+    'R6 #7: commit button must remain disabled while conflict stages exist',
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('26-r6-reopened-conflict-unstage-guard.png');
+  git(workDir, 'merge', '--abort');
+
+  // 18B (#3 & #1): Lossy clean filter hides partial hunk/line discard while preserving `暂存此块`, plus JSX/YAML/Shell semantic guards
+  mkdirSync(path.join(workDir, 'config'), { recursive: true });
+  writeFileSync(
+    path.join(workDir, 'src/GreetJsx.tsx'),
+    'export const Greet = () => (\n  <div>\n    Hello,\n    world\n  </div>\n);\n',
+  );
+  writeFileSync(path.join(workDir, 'config/service.yaml'), 'name: api\nnote: |\n  alpha   \n  beta\n');
+  writeFileSync(path.join(workDir, 'scripts/multiline-quote.sh'), '#!/bin/sh\nmsg="hello   \nworld"\nprintf "%s" "$msg"\n');
+  git(workDir, 'add', 'src/GreetJsx.tsx', 'config/service.yaml', 'scripts/multiline-quote.sh');
+  git(workDir, 'commit', '-qm', 'chore: round 6 baseline fixtures');
+
+  writeFileSync(path.join(workDir, 'src/GreetJsx.tsx'), 'export const Greet = () => (\n  <div>Hello,world</div>\n);\n');
+  writeFileSync(path.join(workDir, 'config/service.yaml'), 'name: api\nnote: |\n  alpha\n  beta\n');
+  writeFileSync(path.join(workDir, 'scripts/multiline-quote.sh'), '#!/bin/sh\nmsg="hello\nworld"\nprintf "%s" "$msg"\n');
+  writeFileSync(path.join(workDir, 'src/lossy-cfg.ts'), 'LOCAL_ONLY = 500;\nexport const k = 1;\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'GreetJsx.tsx' }).waitFor();
+  for (const r6File of ['GreetJsx.tsx', 'service.yaml', 'multiline-quote.sh', 'lossy-cfg.ts']) {
+    assert.equal(
+      await page.locator('.git-change-row', { hasText: r6File }).locator('.git-fmt-only-pill').count(),
+      0,
+      `R6 #1/#3: ${r6File} must never be marked formatting-only`,
+    );
+  }
+  await page.locator('.git-change-select', { hasText: 'lossy-cfg.ts' }).click();
+  await page.locator('.git-diff-card', { hasText: 'export const k = 1;' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '暂存此块' }).count(), 1, 'R6 #3: hunk stage remains available');
+  assert.equal(await page.getByRole('button', { name: '放弃此块' }).count(), 0, 'R6 #3: hunk discard must be hidden on lossy clean filter');
+  assert.equal(await page.getByRole('button', { name: '放弃此格式块' }).count(), 0, 'R6 #3: format-hunk discard must be hidden on lossy clean filter');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('27-r6-lossy-filter-hunk-discard-disabled.png');
+
+  await page.getByRole('button', { name: '暂存此块', exact: true }).click();
+  await page.getByText('已暂存改动块').waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'src/lossy-cfg.ts'), 'utf8'),
+    'LOCAL_ONLY = 500;\nexport const k = 1;\n',
+    'R6 #3: staging hunk preserves local line in worktree',
+  );
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+
+  // 18C (#6 & #8): Untracked file `draft` replaced by directory `draft/new.private` before `全部暂存`, plus `keys/[ab].local` & `build/`
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  await page.getByLabel('本地忽略规则内容').fill('draft/new.private\nkeys/[ab].local\nbuild/\n');
+  await page.getByRole('button', { name: '保存规则', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  mkdirSync(path.join(workDir, 'keys'), { recursive: true });
+  writeFileSync(path.join(workDir, 'keys/a.local'), 'secret-a\n');
+  writeFileSync(path.join(workDir, 'build'), 'regular-build-file\n');
+  writeFileSync(path.join(workDir, 'draft'), 'untracked-draft-v1\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'draft' }).waitFor();
+  await page.locator('.git-change-row', { hasText: 'build' }).waitFor();
+
+  // Replace untracked file `draft` with directory `draft/` containing locally-ignored `draft/new.private` without refreshing UI!
+  rmSync(path.join(workDir, 'draft'));
+  mkdirSync(path.join(workDir, 'draft'), { recursive: true });
+  writeFileSync(path.join(workDir, 'draft/new.private'), 'local-only\n');
+
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText(/当前在磁盘上已变为目录/).waitFor();
+  assert.equal(git(workDir, 'ls-files', '--', 'draft/new.private'), '', 'R6 #6: ignored child under new directory must never be staged');
+
+  rmSync(path.join(workDir, 'draft'), { recursive: true, force: true });
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'build' }).waitFor();
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText(/已跳过本地忽略文件/).waitFor();
+  assert.deepEqual(
+    git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
+    ['build'],
+    'R6 #8: regular file build stages while keys/a.local stays ignored by character-class rule',
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('28-r6-untracked-dir-stage-and-charclass-ignore.png');
+  rmSync(path.join(workDir, 'keys'), { recursive: true, force: true });
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 17-scenario packaged E2E passed with 0 CSP violations and 25 screenshots.');
+  console.log('Git Workbench V2 18-scenario packaged E2E passed with 0 CSP violations and 28 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

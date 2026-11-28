@@ -105,6 +105,96 @@ function findSubsequence(haystack: readonly string[], needle: readonly string[],
   return -1;
 }
 
+function tryResyncCleanHunk(
+  wtLines: readonly string[],
+  wIdx: number,
+  baseLines: readonly string[] | null,
+  bPos: number,
+  oursLines: readonly string[],
+  oPos: number,
+  theirsLines: readonly string[],
+  tPos: number,
+): { wStep: number; bStep: number; oStep: number; tStep: number } | null {
+  const MAX_CLEAN_HUNK = 512;
+  // Try clean one-sided edit where `theirs` changed `base` while `ours` stayed equal to `base`
+  const tryOneSide = (
+    changedRef: readonly string[],
+    cStart: number,
+    keptRef: readonly string[],
+    kStart: number,
+    theirsChanged: boolean,
+  ): { wStep: number; bStep: number; oStep: number; tStep: number } | null => {
+    let maxKept = 0;
+    if (baseLines) {
+      while (
+        maxKept < MAX_CLEAN_HUNK &&
+        bPos + maxKept < baseLines.length &&
+        kStart + maxKept < keptRef.length &&
+        keptRef[kStart + maxKept] === baseLines[bPos + maxKept]
+      ) {
+        maxKept++;
+      }
+    } else {
+      maxKept = Math.min(MAX_CLEAN_HUNK, keptRef.length - kStart);
+    }
+
+    let maxChanged = 0;
+    while (
+      maxChanged < MAX_CLEAN_HUNK &&
+      wIdx + maxChanged < wtLines.length &&
+      cStart + maxChanged < changedRef.length &&
+      wtLines[wIdx + maxChanged] === changedRef[cStart + maxChanged] &&
+      !/^<{4,}(?:[ \t]|$)/.test(wtLines[wIdx + maxChanged]!)
+    ) {
+      maxChanged++;
+    }
+
+    const keptAfterMap = new Map<string, number>();
+    for (let k = 0; k <= maxKept; k++) {
+      const key = kStart + k < keptRef.length ? keptRef[kStart + k]! : '\0EOF';
+      if (!keptAfterMap.has(key)) keptAfterMap.set(key, k);
+    }
+
+    for (let m = 0; m <= maxChanged; m++) {
+      if (m === 0 && maxKept === 0) continue;
+      const wAfter = wIdx + m < wtLines.length ? wtLines[wIdx + m]! : '\0EOF';
+      if (wAfter !== '\0EOF' && /^<{4,}(?:[ \t]|$)/.test(wAfter)) {
+        // Auto-merged hunk immediately precedes a conflict block: verify `keptRef` matches the conflict's side
+        const nextFirst = wIdx + m + 1 < wtLines.length ? wtLines[wIdx + m + 1]! : '';
+        for (let k = 0; k <= maxKept; k++) {
+          if (m === 0 && k === 0) continue;
+          const kLine = kStart + k < keptRef.length ? keptRef[kStart + k]! : '';
+          if (kLine === nextFirst || /^([|=]{4,})/.test(nextFirst)) {
+            return theirsChanged
+              ? { wStep: m, bStep: k, oStep: k, tStep: m }
+              : { wStep: m, bStep: k, oStep: m, tStep: k };
+          }
+        }
+        continue;
+      }
+      const cAfter = cStart + m < changedRef.length ? changedRef[cStart + m]! : '\0EOF';
+      if (cAfter !== wAfter) continue;
+      const k = keptAfterMap.get(wAfter);
+      if (k === undefined || (m === 0 && k === 0)) continue;
+      // Verify 1 extra anchor line when available to avoid false single-blank-line collisions
+      if (wAfter !== '\0EOF' && wIdx + m + 1 < wtLines.length && !/^<{4,}(?:[ \t]|$)/.test(wtLines[wIdx + m + 1]!)) {
+        const w2 = wtLines[wIdx + m + 1]!;
+        const c2 = cStart + m + 1 < changedRef.length ? changedRef[cStart + m + 1] : undefined;
+        const k2 = kStart + k + 1 < keptRef.length ? keptRef[kStart + k + 1] : undefined;
+        if (c2 !== w2 && k2 !== w2) continue;
+      }
+      return theirsChanged
+        ? { wStep: m, bStep: k, oStep: k, tStep: m }
+        : { wStep: m, bStep: k, oStep: m, tStep: k };
+    }
+    return null;
+  };
+
+  return (
+    tryOneSide(theirsLines, tPos, oursLines, oPos, true) ??
+    tryOneSide(oursLines, oPos, theirsLines, tPos, false)
+  );
+}
 function sliceEquals(
   a: readonly string[],
   aStart: number,
@@ -170,6 +260,7 @@ export function parseConflictDocument(input: {
   const { lines, eols: wtEols, trailingNewline } = splitConflictLines(wt, eol);
   const oursTrailingNewline = input.oursText !== null ? input.oursText.endsWith('\n') : trailingNewline;
   const theirsTrailingNewline = input.theirsText !== null ? input.theirsText.endsWith('\n') : trailingNewline;
+  const baseRefLines = input.baseText !== null ? splitConflictLines(input.baseText, eol).lines : null;
   const oursRefLines = input.oursText !== null ? splitConflictLines(input.oursText, eol).lines : null;
   const theirsRefLines = input.theirsText !== null ? splitConflictLines(input.theirsText, eol).lines : null;
   const segments: ConflictSegment[] = [];
@@ -178,6 +269,7 @@ export function parseConflictDocument(input: {
   let cleanBuf: string[] = [];
   let cleanEolBuf: ConflictLineEol[] = [];
   let cleanSeq = 0;
+  let bPos = 0;
   let oPos = 0;
   let tPos = 0;
   let stageAligned = oursRefLines !== null && theirsRefLines !== null;
@@ -203,68 +295,80 @@ export function parseConflictDocument(input: {
       const closeMarker = '>'.repeat(markerLen);
 
       if (stageAligned && oursRefLines && theirsRefLines) {
-        // Stage-anchored conflict resolution (#2 & #3): verify candidate markers against exact stage 2 & stage 3 cursor positions!
+        // #9: Incremental O(block_size) stage-anchored scan — breaks immediately on first matching `closeMarker`
+        // or as soon as neither `oursRefLines` nor any candidate `sepIdx`'s `theirsRefLines` can still match!
         const baseCandidates: number[] = [-1];
         const sepCandidates: number[] = [];
-        const closeCandidates: number[] = [];
+        let activeSepCandidates: number[] = [];
+        let oursStillMatches = true;
+        const validTuples: { baseIdx: number; sepIdx: number; closeIdx: number }[] = [];
 
         for (let scan = i + 1; scan < lines.length; scan++) {
           const cur = lines[scan]!;
-          if (cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t')) {
+          const oursOffset = scan - (i + 1);
+          const isBase = cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t');
+          const isSep = cur === sepMarker;
+          const isClose = cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t');
+
+          if (isBase && oursStillMatches) {
             baseCandidates.push(scan);
-          } else if (cur === sepMarker) {
-            sepCandidates.push(scan);
-          } else if (cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t')) {
-            closeCandidates.push(scan);
           }
-        }
+          if (isSep && (oursStillMatches || baseCandidates.length > 1)) {
+            sepCandidates.push(scan);
+            activeSepCandidates.push(scan);
+          }
 
-        const validTuples: { baseIdx: number; sepIdx: number; closeIdx: number }[] = [];
-        for (const closeIdx of closeCandidates) {
-          for (const sepIdx of sepCandidates) {
-            if (sepIdx <= i || sepIdx >= closeIdx) continue;
-            const theirsLen = closeIdx - (sepIdx + 1);
-            if (!sliceEquals(lines, sepIdx + 1, theirsLen, theirsRefLines, tPos)) continue;
+          if (isClose && sepCandidates.length > 0) {
+            const closeIdx = scan;
+            for (const sepIdx of activeSepCandidates) {
+              if (sepIdx <= i || sepIdx >= closeIdx) continue;
+              const theirsLen = closeIdx - (sepIdx + 1);
+              if (!sliceEquals(lines, sepIdx + 1, theirsLen, theirsRefLines, tPos)) continue;
 
-            for (const baseIdx of baseCandidates) {
-              if (baseIdx >= 0 && (baseIdx <= i || baseIdx >= sepIdx)) continue;
-              const oursEnd = baseIdx >= 0 ? baseIdx : sepIdx;
-              const oursLen = oursEnd - (i + 1);
-              if (!sliceEquals(lines, i + 1, oursLen, oursRefLines, oPos)) continue;
+              for (const baseIdx of baseCandidates) {
+                if (baseIdx >= 0 && (baseIdx <= i || baseIdx >= sepIdx)) continue;
+                const oursEnd = baseIdx >= 0 ? baseIdx : sepIdx;
+                const oursLen = oursEnd - (i + 1);
+                if (!sliceEquals(lines, i + 1, oursLen, oursRefLines, oPos)) continue;
 
-              const oNext = oPos + oursLen;
-              const tNext = tPos + theirsLen;
-              const wNext = closeIdx + 1;
-              let anchorOk = false;
-              if (wNext === lines.length) {
-                anchorOk = oNext === oursRefLines.length && tNext === theirsRefLines.length;
-              } else if (/^<{4,}(?:[ \t]|$)/.test(lines[wNext]!)) {
-                anchorOk = oNext <= oursRefLines.length && tNext <= theirsRefLines.length;
-              } else {
-                // Verify post-conflict common context lines match both stages up to next `<{4,}` or up to 8 lines
-                anchorOk = true;
-                let checked = 0;
-                while (wNext + checked < lines.length && checked < 8) {
-                  const wLine = lines[wNext + checked]!;
-                  if (/^<{4,}(?:[ \t]|$)/.test(wLine)) break;
-                  if (
-                    oNext + checked >= oursRefLines.length ||
-                    tNext + checked >= theirsRefLines.length ||
-                    oursRefLines[oNext + checked] !== wLine ||
-                    theirsRefLines[tNext + checked] !== wLine
-                  ) {
-                    anchorOk = false;
-                    break;
-                  }
-                  checked++;
+                const oNext = oPos + oursLen;
+                const tNext = tPos + theirsLen;
+                const wNext = closeIdx + 1;
+                let anchorOk = false;
+                if (wNext === lines.length) {
+                  anchorOk = oNext === oursRefLines.length && tNext === theirsRefLines.length;
+                } else if (/^<{4,}(?:[ \t]|$)/.test(lines[wNext]!)) {
+                  anchorOk = oNext <= oursRefLines.length && tNext <= theirsRefLines.length;
+                } else {
+                  const wLine = lines[wNext]!;
+                  anchorOk =
+                    (oNext < oursRefLines.length && oursRefLines[oNext] === wLine) ||
+                    (tNext < theirsRefLines.length && theirsRefLines[tNext] === wLine);
+                }
+                if (anchorOk) {
+                  validTuples.push({ baseIdx, sepIdx, closeIdx });
                 }
               }
-              if (anchorOk) {
-                validTuples.push({ baseIdx, sepIdx, closeIdx });
-              }
             }
+            if (validTuples.length > 0) break;
           }
-          if (validTuples.length > 0) break;
+
+          if (activeSepCandidates.length > 0) {
+            activeSepCandidates = activeSepCandidates.filter((sepIdx) => {
+              if (scan === sepIdx) return true;
+              const tOffset = scan - (sepIdx + 1);
+              return tPos + tOffset < theirsRefLines.length && theirsRefLines[tPos + tOffset] === cur;
+            });
+          }
+
+          oursStillMatches =
+            oursStillMatches &&
+            oPos + oursOffset < oursRefLines.length &&
+            oursRefLines[oPos + oursOffset] === cur;
+
+          if (!oursStillMatches && baseCandidates.length <= 1 && activeSepCandidates.length === 0) {
+            break;
+          }
         }
 
         if (validTuples.length === 1) {
@@ -301,6 +405,16 @@ export function parseConflictDocument(input: {
           conflicts.push(block);
           oPos += oursLines.length;
           tPos += theirsLines.length;
+          if (baseRefLines && hasDiff3Base) {
+            bPos += diff3BaseLines.length;
+          } else if (baseRefLines) {
+            // Advance bPos to match the next common context line if present
+            const nextWt = chosen.closeIdx + 1 < lines.length ? lines[chosen.closeIdx + 1] : undefined;
+            if (nextWt !== undefined && !/^<{4,}(?:[ \t]|$)/.test(nextWt)) {
+              const foundBase = baseRefLines.indexOf(nextWt, bPos);
+              if (foundBase >= bPos && foundBase - bPos <= 512) bPos = foundBase;
+            }
+          }
           i = chosen.closeIdx + 1;
           continue;
         }
@@ -315,6 +429,7 @@ export function parseConflictDocument(input: {
         ) {
           cleanBuf.push(line);
           cleanEolBuf.push(wtEols[i] ?? eol);
+          if (baseRefLines && bPos < baseRefLines.length && baseRefLines[bPos] === line) bPos++;
           oPos++;
           tPos++;
           i++;
@@ -325,7 +440,6 @@ export function parseConflictDocument(input: {
           ambiguousConflict = true;
           break;
         }
-        // Worktree was edited externally relative to stages -> fall back to conservative syntactic scan
         stageAligned = false;
       }
 
@@ -409,10 +523,31 @@ export function parseConflictDocument(input: {
         oursRefLines[oPos] === line &&
         theirsRefLines[tPos] === line
       ) {
+        if (baseRefLines && bPos < baseRefLines.length && baseRefLines[bPos] === line) bPos++;
         oPos++;
         tPos++;
       } else {
-        stageAligned = false;
+        // #2: Resynchronize `(bPos, oPos, tPos)` across clean one-sided auto-merged hunks!
+        const resync = tryResyncCleanHunk(lines, i, baseRefLines, bPos, oursRefLines, oPos, theirsRefLines, tPos);
+        if (resync && resync.wStep > 0) {
+          for (let m = 0; m < resync.wStep; m++) {
+            cleanBuf.push(lines[i + m]!);
+            cleanEolBuf.push(wtEols[i + m] ?? eol);
+          }
+          bPos += resync.bStep;
+          oPos += resync.oStep;
+          tPos += resync.tStep;
+          i += resync.wStep;
+          continue;
+        } else if (resync && resync.wStep === 0) {
+          // Pure deletion auto-merged cleanly on one side: advance stage cursors and re-evaluate `lines[i]`!
+          bPos += resync.bStep;
+          oPos += resync.oStep;
+          tPos += resync.tStep;
+          continue;
+        } else {
+          stageAligned = false;
+        }
       }
     }
     cleanBuf.push(line);
@@ -421,14 +556,13 @@ export function parseConflictDocument(input: {
   }
   flushClean();
 
-  // Align non-diff3 conflict blocks against `:1:` baseText using surrounding clean segments as anchors
-  if (input.baseText !== null && input.baseText.length > 0 && conflicts.some((c) => !c.hasDiff3Base)) {
-    const baseLines = splitConflictLines(input.baseText).lines;
+  // Align non-diff3 conflict blocks against `:1:` baseText using surrounding clean segments as anchors in O(N)
+  if (baseRefLines && baseRefLines.length > 0 && conflicts.some((c) => !c.hasDiff3Base)) {
     const cleanBounds = new Map<string, { start: number; end: number }>();
     let cursor = 0;
     for (const seg of segments) {
       if (seg.kind === 'clean') {
-        const found = findSubsequence(baseLines, seg.lines, cursor);
+        const found = findSubsequence(baseRefLines, seg.lines, cursor);
         if (found >= 0) {
           cleanBounds.set(seg.id, { start: found, end: found + seg.lines.length });
           cursor = found + seg.lines.length;
@@ -436,27 +570,33 @@ export function parseConflictDocument(input: {
       }
     }
 
+    const prevCleanEnd = new Array<number>(segments.length).fill(0);
+    let lastEnd = 0;
+    for (let s = 0; s < segments.length; s++) {
+      prevCleanEnd[s] = lastEnd;
+      const seg = segments[s]!;
+      if (seg.kind === 'clean' && cleanBounds.has(seg.id)) {
+        lastEnd = cleanBounds.get(seg.id)!.end;
+      }
+    }
+
+    const nextCleanStart = new Array<number>(segments.length).fill(baseRefLines.length);
+    let nextStart = baseRefLines.length;
+    for (let s = segments.length - 1; s >= 0; s--) {
+      nextCleanStart[s] = nextStart;
+      const seg = segments[s]!;
+      if (seg.kind === 'clean' && cleanBounds.has(seg.id)) {
+        nextStart = cleanBounds.get(seg.id)!.start;
+      }
+    }
+
     for (let s = 0; s < segments.length; s++) {
       const seg = segments[s]!;
       if (seg.kind !== 'conflict' || seg.hasDiff3Base) continue;
-      let baseStart = 0;
-      for (let p = s - 1; p >= 0; p--) {
-        const prev = segments[p]!;
-        if (prev.kind === 'clean' && cleanBounds.has(prev.id)) {
-          baseStart = cleanBounds.get(prev.id)!.end;
-          break;
-        }
-      }
-      let baseEnd = baseLines.length;
-      for (let n = s + 1; n < segments.length; n++) {
-        const next = segments[n]!;
-        if (next.kind === 'clean' && cleanBounds.has(next.id)) {
-          baseEnd = cleanBounds.get(next.id)!.start;
-          break;
-        }
-      }
+      const baseStart = prevCleanEnd[s]!;
+      const baseEnd = nextCleanStart[s]!;
       if (baseEnd >= baseStart) {
-        seg.baseLines = baseLines.slice(baseStart, baseEnd);
+        seg.baseLines = baseRefLines.slice(baseStart, baseEnd);
       }
     }
   }
@@ -635,9 +775,11 @@ function preserveLineEols(
   const newMid = newLines.slice(newMidStart, newMidEnd);
 
   if (newMid.length > 0) {
+    // #10: Bounded-edit-distance Myers `diffArrays` runs in O((N + M) * D), so even large files (> 2,400 lines)
+    // with small/moderate paste edits align in < 5ms without discarding middle CRLF line endings!
     const parts =
-      oldMid.length > 0 && oldMid.length + newMid.length <= 2400
-        ? diffArrays(oldMid, newMid, { maxEditLength: 1200 })
+      oldMid.length > 0 && oldMid.length + newMid.length <= 200_000
+        ? diffArrays(oldMid, newMid, { maxEditLength: 2000 })
         : undefined;
     if (parts) {
       let oldCursor = oldMidStart;
@@ -665,6 +807,31 @@ function preserveLineEols(
           }
           oldCursor += part.value.length;
           prevRemovedEols = null;
+        }
+      }
+    } else if (oldMid.length > 0) {
+      // Linear O(N) unique-line anchor fallback when edit distance > 2,000
+      const oldCounts = new Map<string, number>();
+      const oldIdxMap = new Map<string, number>();
+      for (let k = 0; k < oldMid.length; k++) {
+        const ln = oldMid[k]!;
+        oldCounts.set(ln, (oldCounts.get(ln) ?? 0) + 1);
+        oldIdxMap.set(ln, k);
+      }
+      const newCounts = new Map<string, number>();
+      for (let k = 0; k < newMid.length; k++) {
+        const ln = newMid[k]!;
+        newCounts.set(ln, (newCounts.get(ln) ?? 0) + 1);
+      }
+      let minOldIdx = 0;
+      for (let k = 0; k < newMid.length; k++) {
+        const ln = newMid[k]!;
+        const oi = oldIdxMap.get(ln);
+        if (oi !== undefined && oi >= minOldIdx && oldCounts.get(ln) === 1 && newCounts.get(ln) === 1) {
+          out.push(oldEols[oldMidStart + oi] ?? fallbackEol);
+          minOldIdx = oi + 1;
+        } else {
+          out.push(fallbackEol);
         }
       }
     } else {

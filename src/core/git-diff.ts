@@ -568,6 +568,25 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
           colEnd: tok.colStart,
         });
       } else if (
+        inJsxChildren &&
+        tok.line > prevRaw.endLine &&
+        prevRaw.raw !== '>' &&
+        prevRaw.raw !== '}' &&
+        tok.raw !== '<' &&
+        tok.raw !== '{'
+      ) {
+        // #1: JSX collapses a newline + indentation between two adjacent child text tokens into a single rendered `' '`!
+        // Removing that newline (`Hello,\n  world` -> `Hello,world`) deletes the rendered space and changes React output.
+        filtered.push({
+          kind: 'punct',
+          raw: ' ',
+          canonical: 'jsxws:1',
+          line: prevRaw.endLine,
+          endLine: tok.line,
+          colStart: prevRaw.colEnd,
+          colEnd: tok.colStart,
+        });
+      } else if (
         (inJsxChildren || prevRaw.raw === '>' || tok.raw === '<') &&
         tok.line === prevRaw.endLine &&
         tok.colStart > prevRaw.colEnd
@@ -794,12 +813,74 @@ function tokensCanonicallyMatch(left: readonly SemanticToken[], right: readonly 
   return true;
 }
 
+const SHELL_EXTS = new Set(['sh', 'bash', 'zsh']);
+const YAML_EXTS = new Set(['yaml', 'yml']);
+const YAML_BLOCK_SCALAR_RE = /(?:^|[:?,-][ \t]*)[|>][0-9+-]*[ \t]*(?:#.*)?$/m;
+
+function hasMultilineQuotedLiteral(text: string, allowCommentsChar: '#' | null): boolean {
+  let quote: "'" | '"' | '`' | null = null;
+  let atWordStart = true;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote === null) {
+      if (allowCommentsChar === '#' && ch === '#' && atWordStart) {
+        const nl = text.indexOf('\n', i + 1);
+        if (nl < 0) break;
+        i = nl;
+        atWordStart = true;
+        continue;
+      }
+      if (ch === '\\') {
+        i++;
+        atWordStart = false;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || (allowCommentsChar === '#' && ch === '`')) {
+        quote = ch;
+        atWordStart = false;
+        continue;
+      }
+      atWordStart = ch === '\n' || ch === '\r' || ch === ' ' || ch === '\t' || ch === ';' || ch === '|' || ch === '&' || ch === '(';
+    } else {
+      if (ch === '\n' || ch === '\r') return true;
+      if (quote === "'") {
+        if (ch === "'") quote = null;
+      } else {
+        if (ch === '\\') {
+          if (text[i + 1] === '\n' || text[i + 1] === '\r') return true;
+          i++;
+          continue;
+        }
+        if (ch === quote) quote = null;
+      }
+    }
+  }
+  return false;
+}
+
 function isSafeForFormattingClassification(oldText: string, newText: string, filePath: string): boolean {
   const ext = detectExt(filePath);
   const profile = getSemanticProfile(ext);
   if (profile === 'exact') return false;
-  if (profile === 'indent' && (/('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(oldText) || /('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(newText))) {
-    return false;
+  if (profile === 'indent') {
+    if (/('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(oldText) || /('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(newText)) {
+      return false;
+    }
+    if (YAML_EXTS.has(ext)) {
+      if (
+        YAML_BLOCK_SCALAR_RE.test(oldText) ||
+        YAML_BLOCK_SCALAR_RE.test(newText) ||
+        hasMultilineQuotedLiteral(oldText, '#') ||
+        hasMultilineQuotedLiteral(newText, '#')
+      ) {
+        return false;
+      }
+    }
+    if (SHELL_EXTS.has(ext)) {
+      if (hasMultilineQuotedLiteral(oldText, '#') || hasMultilineQuotedLiteral(newText, '#')) {
+        return false;
+      }
+    }
   }
   return true;
 }

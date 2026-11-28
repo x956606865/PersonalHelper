@@ -402,4 +402,87 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
     assert.equal(hasConflictMarkers('Guide\n=======\nParagraph\n'), false, '#19: standalone ======= heading is not a conflict marker');
     assert.equal(hasConflictMarkers('<<<<<<< HEAD\nGuide\n=======\nOther\n>>>>>>> side\n'), true);
   });
+
+  it('R6-#2, #9 & #10: preserves tutorial block after auto-merged one-sided header edit, parses 4,800 conflicts in < 200ms, and preserves CRLF across >2,400-line middle paste', () => {
+    // #2: Incoming side auto-merged header at top + shared tutorial conflict markers in middle + 1 real conflict at EOF
+    const tutorial = [
+      '```markdown',
+      '<<<<<<< HEAD',
+      'keep-left',
+      '=======',
+      'keep-right',
+      '>>>>>>> topic',
+      '```',
+    ].join('\n');
+    const baseText = `# Old Table Header\n\n${tutorial}\n\nResult: base\n`;
+    const oursText = `# Old Table Header\n\n${tutorial}\n\nResult: ours\n`;
+    const theirsText = `# Auto-Merged Incoming Header\n\n${tutorial}\n\nResult: theirs\n`;
+    const worktreeText =
+      `# Auto-Merged Incoming Header\n\n${tutorial}\n\n` +
+      '<<<<<<< HEAD\nResult: ours\n=======\nResult: theirs\n>>>>>>> feature\n';
+    const doc2 = parseConflictDocument({
+      code: 'UU',
+      baseText,
+      oursText,
+      theirsText,
+      worktreeText,
+    });
+    assert.equal(doc2.unparsedConflict, false, '#2: must parse cleanly');
+    assert.equal(doc2.conflicts.length, 1, '#2: shared tutorial block must not become a second conflict after auto-merged header');
+    assert.equal(
+      composeConflictResult(doc2, { 0: { choice: 'current' } }),
+      `# Auto-Merged Incoming Header\n\n${tutorial}\n\nResult: ours\n`,
+      '#2: both auto-merged header and shared tutorial markers must survive byte-for-byte',
+    );
+
+    // #9: 4,800 dispersed conflict blocks (~660 KB) must parse synchronously in O(N) (< 200ms, not 4,391ms!)
+    const baseParts: string[] = [];
+    const oursParts: string[] = [];
+    const theirsParts: string[] = [];
+    const wtParts: string[] = [];
+    for (let k = 0; k < 4800; k++) {
+      const ctx = `section_${k}_context_line_alpha_bravo_charlie`;
+      baseParts.push(ctx, `val=${k}:base`);
+      oursParts.push(ctx, `val=${k}:ours`);
+      theirsParts.push(ctx, `val=${k}:theirs`);
+      wtParts.push(ctx, '<<<<<<< HEAD', `val=${k}:ours`, '=======', `val=${k}:theirs`, '>>>>>>> side');
+    }
+    const bigBase = baseParts.join('\n') + '\n';
+    const bigOurs = oursParts.join('\n') + '\n';
+    const bigTheirs = theirsParts.join('\n') + '\n';
+    const bigWt = wtParts.join('\n') + '\n';
+    const t0 = performance.now();
+    const doc4800 = parseConflictDocument({
+      code: 'UU',
+      baseText: bigBase,
+      oursText: bigOurs,
+      theirsText: bigTheirs,
+      worktreeText: bigWt,
+    });
+    const elapsedMs = performance.now() - t0;
+    assert.equal(doc4800.conflicts.length, 4800, '#9: all 4,800 conflicts must be parsed');
+    assert.ok(elapsedMs < 200, `#9: expected 4,800 conflicts to parse in < 200ms, took ${elapsedMs.toFixed(1)}ms`);
+
+    // #10: 1,222-line CRLF conflict (~9.9 KB) where paste modifies first & last lines and inserts 1 line (`oldMid + newMid > 2400`)
+    const midLines = Array.from({ length: 1220 }, (_, idx) => `keep_row_${idx}_payload`);
+    const crlfOursLines = ['FIRST_ORIG', ...midLines, 'LAST_ORIG'];
+    const crlfOurs = crlfOursLines.join('\r\n') + '\r\n';
+    const crlfWt = `<<<<<<< HEAD\r\n${crlfOurs}=======\r\nOTHER\r\n>>>>>>> side\r\n`;
+    const doc10 = parseConflictDocument({
+      code: 'UU',
+      baseText: 'BASE\r\n',
+      oursText: crlfOurs,
+      theirsText: 'OTHER\r\n',
+      worktreeText: crlfWt,
+    });
+    // Simulate <textarea> paste normalizing newlines to LF while changing first & last lines and inserting `INSERTED_TOP`
+    const pastedText = ['FIRST_EDITED', 'INSERTED_TOP', ...midLines, 'LAST_EDITED'].join('\n') + '\n';
+    const afterPaste = applyManualResultEdit(doc10, { 0: { choice: 'current' } }, pastedText);
+    const saved = composeConflictResult(afterPaste.doc, afterPaste.decisions);
+    assert.equal(
+      saved.includes('keep_row_600_payload\r\n'),
+      true,
+      '#10: untouched middle line 600 must retain CRLF even when oldMid + newMid > 2400',
+    );
+  });
 });

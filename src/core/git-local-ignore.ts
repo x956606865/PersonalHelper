@@ -17,6 +17,56 @@ function escapeRegexChar(ch: string): string {
   return /[\\^$.*+?|+()[\]{}]/.test(ch) ? `\\${ch}` : ch;
 }
 
+function escapeCharClassItem(ch: string): string {
+  return ch === '\\' || ch === ']' || ch === '-' || ch === '^' ? `\\${ch}` : ch;
+}
+
+function tryParseBracketClass(glob: string, startIdx: number): { regex: string; nextIdx: number } | null {
+  let j = startIdx + 1;
+  if (j >= glob.length) return null;
+  let negated = false;
+  if (glob[j] === '!' || glob[j] === '^') {
+    negated = true;
+    j++;
+  }
+  let body = '';
+  if (j < glob.length && glob[j] === ']') {
+    body += '\\]';
+    j++;
+  }
+  while (j < glob.length && glob[j] !== ']') {
+    const c = glob[j]!;
+    if (c === '/') return null;
+    if (c === '\\' && j + 1 < glob.length) {
+      if (glob[j + 1] === '/') return null;
+      body += escapeCharClassItem(glob[j + 1]!);
+      j += 2;
+      continue;
+    }
+    if (j + 2 < glob.length && glob[j + 1] === '-' && glob[j + 2] !== ']' && glob[j + 2] !== '/') {
+      const startCh = c;
+      let endCh = glob[j + 2]!;
+      let step = 3;
+      if (endCh === '\\' && j + 3 < glob.length) {
+        endCh = glob[j + 3]!;
+        step = 4;
+      }
+      if (startCh.codePointAt(0)! <= endCh.codePointAt(0)!) {
+        body += `${escapeCharClassItem(startCh)}-${escapeCharClassItem(endCh)}`;
+        j += step;
+        continue;
+      }
+    }
+    body += escapeCharClassItem(c);
+    j++;
+  }
+  if (j >= glob.length || glob[j] !== ']' || body.length === 0) return null;
+  return {
+    regex: negated ? `[^/${body}]` : `(?!\\/)[${body}]`,
+    nextIdx: j + 1,
+  };
+}
+
 function globBodyToRegexSource(glob: string): string {
   let out = '';
   let i = 0;
@@ -49,6 +99,14 @@ function globBodyToRegexSource(glob: string): string {
     } else if (ch === '\\' && i + 1 < glob.length) {
       out += escapeRegexChar(glob[i + 1]!);
       i++;
+    } else if (ch === '[') {
+      const parsedClass = tryParseBracketClass(glob, i);
+      if (parsedClass) {
+        out += parsedClass.regex;
+        i = parsedClass.nextIdx;
+        continue;
+      }
+      out += '\\[';
     } else {
       out += escapeRegexChar(ch);
     }
@@ -93,11 +151,10 @@ function compileSingleLine(rawLine: string): CompiledIgnoreRule | null {
   if (!body) return null;
 
   const core = globBodyToRegexSource(body);
+  const suffix = dirOnly ? '/.*' : '(?:/.*)?';
   const pattern = anchored
-    ? dirOnly
-      ? `^${core}(?:/.*)?$`
-      : `^${core}(?:/.*)?$`
-    : `^(?:.+/)?${core}(?:/.*)?$`;
+    ? `^${core}${suffix}$`
+    : `^(?:.+/)?${core}${suffix}$`;
 
   return {
     raw: line,
@@ -118,11 +175,14 @@ export function compileLocalIgnoreRules(rulesText: string): LocalIgnoreMatcher {
 
 export function isPathLocallyIgnored(relPath: string, matcher: LocalIgnoreMatcher): boolean {
   if (matcher.rules.length === 0) return false;
-  const clean = relPath.replace(/^\/+/, '').replace(/\/+$/, '');
+  const trimmedLead = relPath.replace(/^\/+/, '');
+  const explicitDir = trimmedLead.endsWith('/');
+  const clean = trimmedLead.replace(/\/+$/, '');
   if (!clean) return false;
+  const candidate = explicitDir ? `${clean}/__dir__` : clean;
   let ignored = false;
   for (const rule of matcher.rules) {
-    if (rule.regex.test(clean)) {
+    if (rule.regex.test(candidate)) {
       ignored = !rule.negated;
     }
   }

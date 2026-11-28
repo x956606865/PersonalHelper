@@ -545,4 +545,41 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     assert.ok(emojiPatch);
     assert.equal(emojiPatch.includes('\uFFFD'), false, '#13: patch header must not contain replacement character');
   });
+
+  it('R6-#1: excludes JSX cross-line word-joining newline removal, YAML literal block trailing spaces, and shell multiline quoted trailing spaces from formatting-only', () => {
+    // 1) JSX: removing newline between `Hello,` and `world` removes the rendered space (`"Hello, world"` -> `"Hello,world"`)
+    const jsxCrossLineOld = 'export const Greet = () => (\n  <div>\n    Hello,\n    world\n  </div>\n);\n';
+    const jsxCrossLineNew = 'export const Greet = () => (\n  <div>Hello,world</div>\n);\n';
+    assert.equal(isFormattingOnlyChange(jsxCrossLineOld, jsxCrossLineNew, 'src/Greet.tsx'), false);
+    assert.equal(
+      buildDiffModel(jsxCrossLineOld, jsxCrossLineNew, { filePath: 'src/Greet.tsx', filterFormattingNoise: true }).formattingOnlyFile,
+      false,
+    );
+
+    // 2) YAML literal block (`|`) and folded block (`>`) trailing/interior spaces change parsed scalar string
+    const yamlBlockOld = 'title: app\ndescription: |\n  first line   \n  second line\n';
+    const yamlBlockNew = 'title: app\ndescription: |\n  first line\n  second line\n';
+    assert.equal(isFormattingOnlyChange(yamlBlockOld, yamlBlockNew, 'config/app.yaml'), false);
+    assert.equal(
+      buildDiffModel(yamlBlockOld, yamlBlockNew, { filePath: 'config/app.yaml', filterFormattingNoise: true }).formattingOnlyFile,
+      false,
+    );
+
+    // 3) Shell multiline double-quoted and single-quoted trailing spaces change command output
+    const shMultilineDqOld = '#!/bin/sh\nmsg="hello   \nworld"\nprintf "%s" "$msg"\n';
+    const shMultilineDqNew = '#!/bin/sh\nmsg="hello\nworld"\nprintf "%s" "$msg"\n';
+    assert.equal(isFormattingOnlyChange(shMultilineDqOld, shMultilineDqNew, 'scripts/deploy.sh'), false);
+    assert.equal(
+      buildDiffModel(shMultilineDqOld, shMultilineDqNew, { filePath: 'scripts/deploy.sh', filterFormattingNoise: true }).formattingOnlyFile,
+      false,
+    );
+
+    const shMultilineSqOld = "#!/bin/sh\nmsg='alpha  \nbeta'\nprintf '%s' \"$msg\"\n";
+    const shMultilineSqNew = "#!/bin/sh\nmsg='alpha\nbeta'\nprintf '%s' \"$msg\"\n";
+    assert.equal(isFormattingOnlyChange(shMultilineSqOld, shMultilineSqNew, 'scripts/deploy.sh'), false);
+    assert.equal(
+      buildDiffModel(shMultilineSqOld, shMultilineSqNew, { filePath: 'scripts/deploy.sh', filterFormattingNoise: true }).formattingOnlyFile,
+      false,
+    );
+  });
 });

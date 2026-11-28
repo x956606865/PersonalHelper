@@ -303,7 +303,9 @@ export function GitDiffView(props: GitDiffViewProps) {
   }
 
   const isRenamed = diff.oldPath !== diff.newPath;
-  const hunkActionsEnabled = !readOnly && !isSpecialMode && Boolean(onStageHunk || onUnstageHunk || onDiscardHunk);
+  const canPartialDiscard = !(diff.kind === 'text' && diff.cleanFiltered);
+  const hunkActionsEnabled =
+    !readOnly && !isSpecialMode && Boolean(onStageHunk || onUnstageHunk || (canPartialDiscard && onDiscardHunk));
 
   const renderHunkBar = (hunkIndex: number, header: string) => (
     <div
@@ -336,7 +338,7 @@ export function GitDiffView(props: GitDiffViewProps) {
               取消暂存此块
             </button>
           )}
-          {scope === 'unstaged' && onDiscardHunk && (
+          {scope === 'unstaged' && canPartialDiscard && onDiscardHunk && (
             <button
               type="button"
               className="git-hunk-pill is-danger"
@@ -401,7 +403,7 @@ export function GitDiffView(props: GitDiffViewProps) {
               取消暂存此块
             </button>
           )}
-          {scope === 'unstaged' && onDiscardHunk && (
+          {scope === 'unstaged' && canPartialDiscard && onDiscardHunk && (
             <button
               type="button"
               className="git-hunk-pill is-danger"
@@ -630,7 +632,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                 取消暂存所选 {selectedSummary.count} 行
               </button>
             )}
-            {scope === 'unstaged' && onDiscardSelectedLines && (
+            {scope === 'unstaged' && canPartialDiscard && onDiscardSelectedLines && (
               <button
                 type="button"
                 className="btn btn-xs btn-danger"
