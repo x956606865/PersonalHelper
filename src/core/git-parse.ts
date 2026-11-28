@@ -245,11 +245,22 @@ function parseRefDecorations(rawRefs: string): GitRefDecoration[] {
   return out;
 }
 
-/** GIT-R32, R33: parses `git log --format=GIT_LOG_DETAILED_FORMAT` with `%D` decorations and `%P` parents. */
+/** GIT-R32, R33: parses `git log --format=GIT_LOG_DETAILED_FORMAT` (and optional `--follow --name-only -z`). */
 export function parseGitLogDetailed(raw: string): GitLogEntry[] {
   const entries: GitLogEntry[] = [];
+  const hasNul = raw.includes('\0');
   for (const rawRec of raw.split(GIT_RECORD)) {
-    const rec = rawRec.replace(/^\n/, '');
+    let recordText = rawRec;
+    if (hasNul) {
+      const nulParts = rawRec.split('\0');
+      recordText = nulParts.pop() ?? '';
+      const trailingPaths = nulParts.map(p => p.replace(/^\n+/, '')).filter(Boolean);
+      const prevEntry = entries.at(-1);
+      if (prevEntry && trailingPaths[0]) {
+        prevEntry.trackedPath = trailingPaths[0];
+      }
+    }
+    const rec = recordText.replace(/^\n+/, '');
     if (!rec) continue;
     const [hash = '', shortHash = '', rawParents = '', author = '', authorEmail = '', date = '', rawRefs = '', subject = '', ...bodyParts] =
       rec.split(GIT_FIELD);

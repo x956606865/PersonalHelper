@@ -14,7 +14,7 @@ export interface LocalIgnoreMatcher {
 }
 
 function escapeRegexChar(ch: string): string {
-  return /[\\^$.|+()[\]{}]/.test(ch) ? `\\${ch}` : ch;
+  return /[\\^$.*+?|+()[\]{}]/.test(ch) ? `\\${ch}` : ch;
 }
 
 function globBodyToRegexSource(glob: string): string {
@@ -124,26 +124,38 @@ export function filterLocallyIgnoredPaths(paths: readonly string[], rulesText: s
   return result;
 }
 
-function normalizeTargetRule(targetPath: string): { rule: string; probePath: string } {
-  const trimmed = targetPath.trim().replace(/^\/+/, '');
-  const isDir = trimmed.endsWith('/');
-  const clean = trimmed.replace(/\/+$/, '');
+function normalizeTargetRule(targetPath: string): {
+  anchoredRule: string;
+  legacyRule: string;
+  probePath: string;
+} {
+  const sanitized = targetPath.replace(/[\r\n]+/g, '').replace(/^\/+/, '');
+  const isDir = sanitized.endsWith('/');
+  const clean = sanitized.replace(/\/+$/, '');
+  if (!clean) return { anchoredRule: '', legacyRule: '', probePath: '' };
+  const escaped = clean.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ');
   return {
-    rule: isDir ? `${clean}/` : clean,
+    anchoredRule: isDir ? `/${escaped}/` : `/${escaped}`,
+    legacyRule: isDir ? `${clean}/` : clean,
     probePath: isDir ? `${clean}/__probe__` : clean,
   };
 }
 
 export function addPathToIgnoreRules(rulesText: string, targetPath: string): string {
-  const { rule, probePath } = normalizeTargetRule(targetPath);
-  if (!rule) return rulesText;
+  const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
+  if (!anchoredRule) return rulesText;
 
-  // Remove any explicit negation line (`!path` or `!/path`) for this target first
+  // Remove any explicit negation line for this target first
+  const candidates = new Set([
+    `!${anchoredRule}`,
+    `!${anchoredRule.slice(1)}`,
+    `!${legacyRule}`,
+    `!/${legacyRule}`,
+    `!${probePath}`,
+    `!/${probePath}`,
+  ]);
   const lines = rulesText.split(/\r?\n/);
-  const filtered = lines.filter((ln) => {
-    const t = ln.trim();
-    return t !== `!${rule}` && t !== `!/${rule}` && t !== `!${probePath}` && t !== `!/${probePath}`;
-  });
+  const filtered = lines.filter((ln) => !candidates.has(ln.trim()));
   const cleanedText = filtered.join('\n');
 
   if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(cleanedText))) {
@@ -151,25 +163,30 @@ export function addPathToIgnoreRules(rulesText: string, targetPath: string): str
   }
 
   const base = cleanedText.replace(/\s+$/, '');
-  return base ? `${base}\n${rule}\n` : `${rule}\n`;
+  return base ? `${base}\n${anchoredRule}\n` : `${anchoredRule}\n`;
 }
 
 export function removePathFromIgnoreRules(rulesText: string, targetPath: string): string {
-  const { rule, probePath } = normalizeTargetRule(targetPath);
-  if (!rule) return rulesText;
+  const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
+  if (!anchoredRule) return rulesText;
 
+  const candidates = new Set([
+    anchoredRule,
+    anchoredRule.slice(1),
+    legacyRule,
+    `/${legacyRule}`,
+    probePath,
+    `/${probePath}`,
+  ]);
   const lines = rulesText.split(/\r?\n/);
-  const filtered = lines.filter((ln) => {
-    const t = ln.trim();
-    return t !== rule && t !== `/${rule}` && t !== probePath && t !== `/${probePath}`;
-  });
+  const filtered = lines.filter((ln) => !candidates.has(ln.trim()));
   let nextText = filtered.join('\n').replace(/\s+$/, '');
   if (nextText) nextText += '\n';
 
-  // If a broader wildcard (e.g. `*.sh`) still matches this path, append an explicit `!path` negation!
+  // If a broader wildcard (e.g. `*.sh`) still matches this path, append an explicit `!/escaped` negation
   if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(nextText))) {
     const base = nextText.replace(/\s+$/, '');
-    nextText = base ? `${base}\n!${rule}\n` : `!${rule}\n`;
+    nextText = base ? `${base}\n!${anchoredRule}\n` : `!${anchoredRule}\n`;
   }
   return nextText;
 }

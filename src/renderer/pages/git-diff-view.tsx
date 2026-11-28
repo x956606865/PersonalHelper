@@ -213,8 +213,9 @@ export function GitDiffView(props: GitDiffViewProps) {
     return { oldLines, newLines, count: oldLines.size + newLines.size };
   }, [selectedKeys]);
 
+  const isSymlink = Boolean(diff && diff.kind === 'text' && (diff.oldMode === '120000' || diff.newMode === '120000'));
   const canSelectLines =
-    !readOnly && Boolean(onStageSelectedLines || onUnstageSelectedLines || onDiscardSelectedLines);
+    !readOnly && !isSymlink && Boolean(onStageSelectedLines || onUnstageSelectedLines || onDiscardSelectedLines);
 
   const handleLineSelect = (line: DiffContentLine, shiftKey: boolean) => {
     if (!canSelectLines || (line.kind !== 'add' && line.kind !== 'del')) return;
@@ -418,6 +419,7 @@ export function GitDiffView(props: GitDiffViewProps) {
           {!readOnly && !hasBothScopes && (
             <span className="badge badge-outline">{scope === 'staged' ? '已暂存 (HEAD ↔ Index)' : '未暂存 (Index ↔ 工作区)'}</span>
           )}
+          {isSymlink && <span className="badge badge-outline">符号链接 (120000)</span>}
           {diff.modeChanged && (
             <span className="badge badge-warning" title="文件可执行权限发生变化">
               权限变更{diff.kind === 'text' && diff.oldMode && diff.newMode ? ` ${diff.oldMode} → ${diff.newMode}` : ''}
@@ -637,7 +639,7 @@ export function GitDiffView(props: GitDiffViewProps) {
         {diff.kind === 'binary' && (
           <div className="git-canvas-empty">
             <Icon name="box" size={40} />
-            <p>二进制文件不展示文本行差异</p>
+            <p>二进制或非 UTF-8 编码文件不展示有损文本行差异，请使用整文件暂存或还原</p>
             <p className="caption muted mono">
               旧版本：{formatBytes(diff.oldSize)} → 新版本：{formatBytes(diff.newSize)}
             </p>

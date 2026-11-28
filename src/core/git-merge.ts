@@ -29,6 +29,7 @@ export interface ConflictBlockSegment {
   oursLines: string[];
   theirsLines: string[];
   hasDiff3Base: boolean;
+  markerSize?: number;
 }
 
 export type ConflictSegment = ConflictCleanSegment | ConflictBlockSegment;
@@ -36,9 +37,22 @@ export type ConflictSegment = ConflictCleanSegment | ConflictBlockSegment;
 export interface GitConflictDocument {
   code: GitConflictCode;
   isModifyDelete: boolean;
+  unparsedConflict: boolean;
+  eol: '\r\n' | '\n';
   trailingNewline: boolean;
   segments: ConflictSegment[];
   conflicts: ConflictBlockSegment[];
+}
+
+function detectConflictEol(texts: readonly (string | null | undefined)[]): '\r\n' | '\n' {
+  for (const t of texts) {
+    if (!t) continue;
+    const crlfCount = t.match(/\r\n/g)?.length ?? 0;
+    const lfCount = t.replace(/\r\n/g, '').match(/\n/g)?.length ?? 0;
+    if (crlfCount > 0 && crlfCount >= lfCount) return '\r\n';
+    if (lfCount > 0) return '\n';
+  }
+  return '\n';
 }
 
 function splitConflictLines(text: string): { lines: string[]; trailingNewline: boolean } {
@@ -74,6 +88,7 @@ export function parseConflictDocument(input: {
   theirsText: string | null;
   worktreeText: string | null;
 }): GitConflictDocument {
+  const eol = detectConflictEol([input.worktreeText, input.oursText, input.theirsText, input.baseText]);
   const isModifyDelete =
     input.code === 'UD' ||
     input.code === 'DU' ||
@@ -94,10 +109,13 @@ export function parseConflictDocument(input: {
       oursLines: oursSplit.lines,
       theirsLines: theirsSplit.lines,
       hasDiff3Base: false,
+      markerSize: 7,
     };
     return {
       code: input.code,
       isModifyDelete: true,
+      unparsedConflict: false,
+      eol,
       trailingNewline: oursSplit.trailingNewline || theirsSplit.trailingNewline || true,
       segments: [block],
       conflicts: [block],
@@ -121,8 +139,13 @@ export function parseConflictDocument(input: {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
-    if (line.startsWith('<<<<<<<')) {
-      const oursLabel = line.slice(7).trim() || 'HEAD';
+    const openMatch = /^(<{4,})(?:[ \t]+(.*))?$/.exec(line);
+    if (openMatch) {
+      const markerLen = openMatch[1]!.length;
+      const oursLabel = (openMatch[2] ?? '').trim() || 'HEAD';
+      const baseMarker = '|'.repeat(markerLen);
+      const sepMarker = '='.repeat(markerLen);
+      const closeMarker = '>'.repeat(markerLen);
       const oursLines: string[] = [];
       const diff3BaseLines: string[] = [];
       const theirsLines: string[] = [];
@@ -134,13 +157,13 @@ export function parseConflictDocument(input: {
       let j = i + 1;
       while (j < lines.length) {
         const cur = lines[j]!;
-        if (phase === 'ours' && cur.startsWith('|||||||')) {
+        if (phase === 'ours' && (cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t'))) {
           hasDiff3Base = true;
           phase = 'base';
-        } else if ((phase === 'ours' || phase === 'base') && cur.startsWith('=======')) {
+        } else if ((phase === 'ours' || phase === 'base') && cur.trimEnd() === sepMarker) {
           phase = 'theirs';
-        } else if (phase === 'theirs' && cur.startsWith('>>>>>>>')) {
-          theirsLabel = cur.slice(7).trim() || 'incoming';
+        } else if (phase === 'theirs' && (cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t'))) {
+          theirsLabel = cur.slice(markerLen).trim() || 'incoming';
           closed = true;
           j++;
           break;
@@ -165,6 +188,7 @@ export function parseConflictDocument(input: {
           oursLines,
           theirsLines,
           hasDiff3Base,
+          markerSize: markerLen,
         };
         segments.push(block);
         conflicts.push(block);
@@ -220,6 +244,8 @@ export function parseConflictDocument(input: {
   return {
     code: input.code,
     isModifyDelete: false,
+    unparsedConflict: conflicts.length === 0,
+    eol,
     trailingNewline,
     segments,
     conflicts,
@@ -228,6 +254,7 @@ export function parseConflictDocument(input: {
 
 export function resolveBlockLines(block: ConflictBlockSegment, decision?: ConflictBlockDecision): string[] {
   const choice = decision?.choice ?? 'unresolved';
+  const sz = block.markerSize ?? 7;
   switch (choice) {
     case 'current':
       return [...block.oursLines];
@@ -242,11 +269,11 @@ export function resolveBlockLines(block: ConflictBlockSegment, decision?: Confli
     case 'unresolved':
     default:
       return [
-        `<<<<<<< ${block.oursLabel}`,
+        `${'<'.repeat(sz)} ${block.oursLabel}`,
         ...block.oursLines,
-        '=======',
+        '='.repeat(sz),
         ...block.theirsLines,
-        `>>>>>>> ${block.theirsLabel}`,
+        `${'>'.repeat(sz)} ${block.theirsLabel}`,
       ];
   }
 }
@@ -279,7 +306,8 @@ export function composeConflictResultWithRanges(
     }
   }
 
-  const text = lines.length === 0 ? '' : lines.join('\n') + (doc.trailingNewline ? '\n' : '');
+  const eol = doc.eol ?? '\n';
+  const text = lines.length === 0 ? '' : lines.join(eol) + (doc.trailingNewline ? eol : '');
   return { text, lines, ranges };
 }
 
@@ -354,12 +382,16 @@ export function applyManualResultEdit(
     };
   }
 
-  // Fallback for multi-segment edits: find minimal range of segments covering [oldEditStart, oldEditEnd]
-  let firstRangeIdx = prev.ranges.findIndex((r) => r.endLine >= oldEditStart);
+  // Fallback for multi-segment edits: find minimal range of segments overlapping half-open [oldEditStart, oldEditEnd)
+  const isPureInsert = oldEditStart === oldEditEnd;
+  let firstRangeIdx = prev.ranges.findIndex((r) => (isPureInsert ? r.endLine >= oldEditStart : r.endLine > oldEditStart));
   if (firstRangeIdx < 0) firstRangeIdx = 0;
   let lastRangeIdx = prev.ranges.length - 1;
   for (let i = prev.ranges.length - 1; i >= firstRangeIdx; i--) {
-    if (prev.ranges[i]!.startLine <= oldEditEnd) {
+    const startsBeforeEnd = isPureInsert
+      ? prev.ranges[i]!.startLine <= oldEditEnd
+      : prev.ranges[i]!.startLine < oldEditEnd;
+    if (startsBeforeEnd) {
       lastRangeIdx = i;
       break;
     }
@@ -404,16 +436,20 @@ export function applyManualResultEdit(
   return { doc, decisions: nextDecisions };
 }
 
-const MARKER_RE = /^(<{7}|={7}|\|{7}|>{7})(?:\s|$)/m;
+const MARKER_7_RE = /^(<{7}|={7}|\|{7}|>{7})(?:[ \t]|$)/m;
+const CUSTOM_OPEN_MARKER_RE = /^<{4,}(?:[ \t]|$)/m;
+const CUSTOM_CLOSE_MARKER_RE = /^>{4,}(?:[ \t]|$)/m;
 
 export function hasConflictMarkers(text: string): boolean {
-  return MARKER_RE.test(text);
+  if (MARKER_7_RE.test(text)) return true;
+  return CUSTOM_OPEN_MARKER_RE.test(text) && CUSTOM_CLOSE_MARKER_RE.test(text);
 }
 
 export function countRemainingConflicts(
   doc: GitConflictDocument,
   decisions: Readonly<Record<number, ConflictBlockDecision>>,
 ): number {
+  if (doc.unparsedConflict) return 1;
   let remaining = 0;
   for (const c of doc.conflicts) {
     const d = decisions[c.index];

@@ -731,9 +731,130 @@ try {
   assert.equal(readFileSync(path.join(workDir, 'src/conflict-a.ts'), 'utf8'), 'export const alpha = "current-A";\n');
   assert.equal(readFileSync(path.join(workDir, 'src/conflict-b.ts'), 'utf8'), 'export const beta = "incoming-B";\n');
 
+  // Finish the in-progress cherry-pick and remove Scenario 3's ignored file so G01 tests `locallyIgnoredPaths.size === 0`
+  await page.getByRole('button', { name: '继续完成', exact: true }).click();
+  await page.getByText('已完成操作').waitFor();
+  rmSync(path.join(workDir, 'scripts/local-debug.sh'), { force: true });
+
+  // ==================== Scenario 13 (G01, G02, G07 & G17): Merge Stage/Unstage Safety, Unparsed -merge Picker & Equal-Length External Guard ====================
+  writeFileSync(path.join(workDir, '.gitattributes'), 'src/driver-nomarker.txt -merge\n');
+  writeFileSync(path.join(workDir, 'src/merge-guard.ts'), '// header\nexport const mode = "base";\n');
+  writeFileSync(path.join(workDir, 'src/driver-nomarker.txt'), 'driver-base\n');
+  writeFileSync(path.join(workDir, 'src/regex-guard.ts'), 'export const re = /a b/g;\n');
+  writeFileSync(path.join(workDir, 'src/reformat-only.ts'), 'export const clean=1\n');
+  git(workDir, 'add', '.gitattributes', 'src/merge-guard.ts', 'src/driver-nomarker.txt', 'src/regex-guard.ts', 'src/reformat-only.ts');
+  git(workDir, 'commit', '-qm', 'chore: seed merge and regex fixtures');
+
+  git(workDir, 'switch', '-qc', 'feature/merge-safety');
+  writeFileSync(path.join(workDir, 'src/merge-guard.ts'), '// header\nexport const mode = "incoming";\n');
+  writeFileSync(path.join(workDir, 'src/driver-nomarker.txt'), 'driver-incoming-stage3\n');
+  git(workDir, 'add', 'src/merge-guard.ts', 'src/driver-nomarker.txt');
+  git(workDir, 'commit', '-qm', 'feat: incoming merge changes');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'src/merge-guard.ts'), '// header\nexport const mode = "current";\n');
+  writeFileSync(path.join(workDir, 'src/driver-nomarker.txt'), 'driver-current-stage2\n');
+  git(workDir, 'add', 'src/merge-guard.ts', 'src/driver-nomarker.txt');
+  git(workDir, 'commit', '-qm', 'feat: current merge changes');
+
+  try {
+    git(workDir, 'merge', 'feature/merge-safety');
+  } catch {
+    // Expected UU conflicts on merge-guard.ts and driver-nomarker.txt
+  }
+  writeFileSync(path.join(workDir, 'src/extra-feature.ts'), 'export const extra = true;\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'extra-feature.ts' }).waitFor();
+
+  // G01: Click `全部暂存` during active merge -> only `extra-feature.ts` stages; conflicts remain unmerged!
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText('已全部暂存').waitFor();
+  assert.match(git(workDir, 'ls-files', '-u'), /merge-guard\.ts/, 'G01: merge-guard.ts must remain unmerged in stages 1/2/3');
+  assert.match(git(workDir, 'ls-files', '-u'), /driver-nomarker\.txt/, 'G01: driver-nomarker.txt must remain unmerged');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('13-g01-g02-merge-stage-unstage-safety.png');
+
+  // G02: Click `全部取消暂存` during active merge -> MERGE_HEAD and unmerged stages survive intact!
+  await page.getByRole('button', { name: '全部取消暂存', exact: true }).click();
+  await page.getByText('已全部取消暂存').waitFor();
+  assert.equal(existsSync(path.join(workDir, '.git/MERGE_HEAD')), true, 'G02: MERGE_HEAD must remain intact after Unstage All');
+  assert.match(git(workDir, 'ls-files', '-u'), /merge-guard\.ts/, 'G02: unmerged stages must remain intact after Unstage All');
+
+  // G17: Select `-merge` markerless conflict `driver-nomarker.txt` and choose incoming stage 3 version
+  await page.locator('.git-change-select', { hasText: 'driver-nomarker.txt' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/driver-nomarker.txt' }).waitFor();
+  await page.getByText('未解析到冲突标记 · 需选择版本').waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('14-g17-unparsed-conflict-picker.png');
+  await page.getByRole('button', { name: '采用传入版本并暂存', exact: true }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/merge-guard.ts' }).waitFor();
+  assert.equal(git(workDir, 'show', ':0:src/driver-nomarker.txt'), 'driver-incoming-stage3', 'G17: staged blob must match stage 3');
+
+  // G07: Dirty draft on `merge-guard.ts` + equal-length external edit (`// header` -> `// HEADER`)
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  const rawMergeGuard = readFileSync(path.join(workDir, 'src/merge-guard.ts'), 'utf8');
+  const updatedMergeGuard = rawMergeGuard.replace('// header', '// HEADER');
+  assert.equal(rawMergeGuard.length, updatedMergeGuard.length, 'G07 fixture must be equal length');
+  writeFileSync(path.join(workDir, 'src/merge-guard.ts'), updatedMergeGuard);
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.getByRole('alert').filter({ hasText: '检测到此冲突文件已在外部更新' }).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('15-g07-external-conflict-guard.png');
+  await page.getByRole('button', { name: '加载最新外部内容', exact: true }).click();
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-label^="三路合并解决器"]'));
+  assert.equal(git(workDir, 'show', ':0:src/merge-guard.ts'), '// HEADER\nexport const mode = "current";', 'G07: updated HEADER must be staged');
+
+  // Abort merge cleanly to test G04 & G22 on clean working tree
+  await page.getByRole('button', { name: '中止', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '中止', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText('已中止').waitFor();
+  rmSync(path.join(workDir, 'src/extra-feature.ts'), { force: true });
+
+  // ==================== Scenario 14 (G04 & G22): JS Regex Preserved from Formatting Discard + Anchored/Escaped Local Ignore ====================
+  writeFileSync(path.join(workDir, 'src/regex-guard.ts'), 'export const re = /a  b/g;\n');
+  writeFileSync(path.join(workDir, 'src/reformat-only.ts'), 'export const clean = 1;\n');
+  writeFileSync(path.join(workDir, '#local.env'), 'SECRET=1\n');
+  writeFileSync(path.join(workDir, 'notes.md'), 'root private note\n');
+  mkdirSync(path.join(workDir, 'docs'), { recursive: true });
+  writeFileSync(path.join(workDir, 'docs/notes.md'), 'public docs note\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
+
+  // G22: Ignore `#local.env` and root `notes.md` via per-file action
+  await page.locator('.git-change-row', { hasText: '#local.env' }).hover();
+  await page.getByRole('button', { name: '本地忽略 #local.env', exact: true }).click();
+  await page.getByText('已加入本地忽略 #local.env').waitFor();
+
+  const rootNotesRow = page.locator('.git-change-row').filter({ hasText: 'notes.md' }).filter({ hasNotText: 'docs' });
+  await rootNotesRow.hover();
+  await page.getByRole('button', { name: '本地忽略 notes.md', exact: true }).click();
+  await page.getByText('已加入本地忽略 notes.md').waitFor();
+
+  // G04: Click `放弃全部纯格式更改` -> `reformat-only.ts` is reverted, while `regex-guard.ts` (`/a  b/g`) survives!
+  await page.getByRole('button', { name: '放弃全部纯格式更改', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText('已放弃更改').waitFor();
+  assert.equal(readFileSync(path.join(workDir, 'src/regex-guard.ts'), 'utf8'), 'export const re = /a  b/g;\n', 'G04: regex edit must never be discarded as formatting-only');
+  assert.equal(readFileSync(path.join(workDir, 'src/reformat-only.ts'), 'utf8'), 'export const clean=1\n', 'G04: pure reformat file is discarded');
+
+  // Stage All -> `docs/notes.md` and `src/regex-guard.ts` stage, while `#local.env` and root `notes.md` stay ignored!
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText('已暂存 2 项更改（已跳过本地忽略文件）').waitFor();
+  const g22Staged = git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean).sort();
+  assert.deepEqual(g22Staged, ['docs/notes.md', 'src/regex-guard.ts'], 'G22: #local.env and root notes.md must be excluded while docs/notes.md stages');
+  await page.locator('.git-ignored-group .git-group-toggle').click();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('16-g04-g22-regex-and-local-ignore.png');
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 10-scenario packaged E2E passed with 0 CSP violations and 10 screenshots.');
+  console.log('Git Workbench V2 14-scenario packaged E2E passed with 0 CSP violations and 16 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

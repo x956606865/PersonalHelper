@@ -10,7 +10,11 @@ import {
   GitReadOnlyFileList,
   GitViewTabBar,
 } from '../src/renderer/pages/git-changes';
-import { GitMergeEditor, type GitMergeEditorProps } from '../src/renderer/pages/git-merge-editor';
+import {
+  computeConflictSnapshotSignature,
+  GitMergeEditor,
+  type GitMergeEditorProps,
+} from '../src/renderer/pages/git-merge-editor';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -254,5 +258,49 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     );
     assert.doesNotMatch(staleWhileSwitchingHtml, /完成合并并暂存/, 'must not allow submitting stale conflict A while switching to B');
     assert.doesNotMatch(staleWhileSwitchingHtml, /src\/file-a\.ts/, 'must not display file A header when expectedPath is file B');
+  });
+
+  it('G17: GitMergeEditor renders explicit ours/theirs version picker when unmerged file has zero conflict markers', () => {
+    const markerlessConflict: GitConflictDetail = {
+      kind: 'text',
+      path: 'src/no-markers.txt',
+      code: 'UU',
+      oursLabel: '当前分支 (main)',
+      theirsLabel: '传入分支 (feat)',
+      baseText: 'base\n',
+      oursText: 'ours-only\n',
+      theirsText: 'theirs-only\n',
+      worktreeText: 'ours-only\n',
+    };
+    const html = renderToStaticMarkup(
+      <GitMergeEditor conflict={markerlessConflict} loading={false} onResolve={() => {}} />,
+    );
+    assert.doesNotMatch(html, /全部冲突已解决/, 'must not falsely claim conflict is resolved when 0 markers were parsed');
+    assert.match(html, /采用当前版本并暂存/);
+    assert.match(html, /采用传入版本并暂存/);
+  });
+
+  it('G07: computeConflictSnapshotSignature distinguishes equal-length external edits (header vs HEADER)', () => {
+    const base: GitConflictDetail = {
+      kind: 'text',
+      path: 'src/conflict.ts',
+      code: 'UU',
+      oursLabel: '当前分支',
+      theirsLabel: '传入分支',
+      baseText: 'header\nbody\n',
+      oursText: 'header\nours\n',
+      theirsText: 'header\ntheirs\n',
+      worktreeText: 'header\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n',
+    };
+    const sameLengthEdited: GitConflictDetail = {
+      ...base,
+      worktreeText: 'HEADER\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n',
+    };
+    assert.equal(base.worktreeText?.length, sameLengthEdited.worktreeText?.length);
+    assert.notEqual(
+      computeConflictSnapshotSignature(base),
+      computeConflictSnapshotSignature(sameLengthEdited),
+      'equal-length external conflict edits must produce distinct snapshot signatures',
+    );
   });
 });

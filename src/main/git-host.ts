@@ -116,9 +116,20 @@ export class GitHost {
         includeUntracked: value.includeUntracked as boolean | undefined,
         keepIndex: value.keepIndex as boolean | undefined,
       }));
-      case 'git.stashApply': return this.write(value, target => this.runner.stashApply(target, { index: value.index as number }));
-      case 'git.stashPop': return this.write(value, target => this.runner.stashPop(target, { index: value.index as number }));
-      case 'git.stashDrop': return this.write(value, target => this.runner.stashDrop(target, { index: value.index as number }));
+      case 'git.stashApply': return this.write(value, target => this.runner.stashApply(target, {
+        index: value.index as number,
+        expectedHash: value.expectedHash as string | undefined,
+        reinstateIndex: value.reinstateIndex as boolean | undefined,
+      }));
+      case 'git.stashPop': return this.write(value, target => this.runner.stashPop(target, {
+        index: value.index as number,
+        expectedHash: value.expectedHash as string | undefined,
+        reinstateIndex: value.reinstateIndex as boolean | undefined,
+      }));
+      case 'git.stashDrop': return this.write(value, target => this.runner.stashDrop(target, {
+        index: value.index as number,
+        expectedHash: value.expectedHash as string | undefined,
+      }));
       case 'git.branches': return this.read(value, target => this.runner.branches(target));
       case 'git.createBranch': return this.write(value, target => this.runner.createBranch(target, {
         name: value.name as string,

@@ -594,3 +594,248 @@ test('R-10: POSIX filenames containing backslashes do not delete tracked subdire
   assert.equal(readFileSync(path.join(work, 'a/b'), 'utf8'), 'keep-tracked\n');
   assert.equal(existsSync(path.join(work, 'a\\b')), false, 'untracked a\\b must be deleted');
 });
+
+test('G01 & G02: stage({ all }) and unstage({ all }) during merge preserve MERGE_HEAD and unresolved conflict stages', async (t) => {
+  const { work, git, runner, target } = setupWorkbench(t);
+  writeFileSync(path.join(work, 'conflict.ts'), 'export const c = "base";\n');
+  writeFileSync(path.join(work, 'normal.ts'), 'export const n = "base";\n');
+  git(work, 'add', '.');
+  git(work, 'commit', '-qm', 'base');
+
+  git(work, 'switch', '-qc', 'side');
+  writeFileSync(path.join(work, 'conflict.ts'), 'export const c = "side";\n');
+  git(work, 'add', 'conflict.ts');
+  git(work, 'commit', '-qm', 'side conflict');
+
+  git(work, 'switch', '-q', 'main');
+  writeFileSync(path.join(work, 'conflict.ts'), 'export const c = "main";\n');
+  git(work, 'add', 'conflict.ts');
+  git(work, 'commit', '-qm', 'main conflict');
+
+  // Start merge with UU conflict on `conflict.ts`
+  try { git(work, 'merge', 'side'); } catch { /* expected UU conflict */ }
+  writeFileSync(path.join(work, 'untracked.ts'), 'export const u = 1;\n');
+  writeFileSync(path.join(work, 'normal.ts'), 'export const n = "edited";\n');
+
+  // G01: stage all must stage normal.ts & untracked.ts while keeping conflict.ts unresolved in stages 1/2/3!
+  assert.equal(kind(await runner.stage(target, { all: true })), 'done');
+  let changes = take(await runner.changes(target));
+  assert.deepEqual(changes.conflicted.map((c) => c.path), ['conflict.ts'], 'G01: UU conflict must remain unresolved');
+  assert.deepEqual(changes.staged.map((c) => c.path).sort(), ['normal.ts', 'untracked.ts']);
+
+  // G02: unstage all must unstage normal.ts & untracked.ts while keeping MERGE_HEAD and conflict.ts stages intact!
+  assert.equal(kind(await runner.unstage(target, { all: true })), 'done');
+  const stAfterUnstage = ready(await runner.status(target));
+  assert.equal(stAfterUnstage.inProgress, 'merge', 'G02: MERGE_HEAD must remain intact after unstage all');
+  changes = take(await runner.changes(target));
+  assert.deepEqual(changes.conflicted.map((c) => c.path), ['conflict.ts'], 'G02: UU conflict stages must remain intact');
+  assert.equal(changes.staged.length, 0);
+});
+
+test('G03, G05, G06, G12 & G13: duplicate-block hunk coordinates, non-UTF8 byte safety, symlink target, SQL comment patch, and 100755 hunk mode', async (t) => {
+  const { work, env, git, runner, target } = setupWorkbench(t);
+
+  // G03: duplicate blocks 10 lines apart where hunk 0 inserts 10 lines -> hunk 1 must hit first block (line 25), NOT second (line 35)!
+  const dupBlock = ['function dup() {', '  const a = 1;', '  const v = 0;', '  const b = 2;', '}'];
+  const lead = Array.from({ length: 21 }, (_, i) => `const top_${i} = ${i};`);
+  const mid5 = Array.from({ length: 5 }, (_, i) => `const mid_${i} = ${i};`);
+  // dupBlock #1 starts at line 23 (`v = 0` at line 25, index 24); mid5 is 5 lines; dupBlock #2 starts at line 33 (`v = 0` at line 35, index 34)!
+  const oldDup = ['// header', ...lead, ...dupBlock, ...mid5, ...dupBlock].join('\n') + '\n';
+  writeFileSync(path.join(work, 'dup.ts'), oldDup);
+  git(work, 'add', 'dup.ts');
+  git(work, 'commit', '-qm', 'add dup.ts');
+
+  const ins10 = Array.from({ length: 10 }, (_, i) => `// ins_${i}`);
+  const modDup = ['function dup() {', '  const a = 1;', '  const v = 777;', '  const b = 2;', '}'];
+  writeFileSync(path.join(work, 'dup.ts'), ['// header', ...ins10, ...lead, ...modDup, ...mid5, ...dupBlock].join('\n') + '\n');
+
+  const dDup = take(await runner.diff(target, { path: 'dup.ts', scope: 'unstaged' }));
+  assert.equal(dDup.kind, 'text');
+  const patchDup1 = buildHunkPatch({
+    oldPath: dDup.oldPath,
+    newPath: dDup.newPath,
+    oldText: dDup.oldText,
+    newText: dDup.newText,
+    hunkIndex: 1,
+    target: 'stage',
+    status: dDup.status,
+  });
+  assert.ok(patchDup1);
+  assert.equal(kind(await runner.applyPatch(target, { patch: patchDup1, target: 'stage' })), 'done');
+  const indexedLines = git(work, 'show', ':0:dup.ts').split('\n');
+  assert.equal(indexedLines[24], '  const v = 777;', 'G03: first block at index line 25 must be updated');
+  assert.equal(indexedLines[34], '  const v = 0;', 'G03: second block at index line 35 must remain untouched');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // G05: non-UTF8 Latin-1 (0xE9) file is treated as lossless binary rather than corrupted into EF BF BD
+  const latin1Bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]); // "café\n" in ISO-8859-1
+  writeFileSync(path.join(work, 'latin1.txt'), latin1Bytes);
+  const latinDiff = take(await runner.diff(target, { path: 'latin1.txt', scope: 'unstaged' }));
+  assert.equal(latinDiff.kind, 'binary', 'G05: non-UTF8 file must not be lossily decoded to U+FFFD text');
+  assert.equal(kind(await runner.stage(target, { paths: ['latin1.txt'] })), 'done');
+  const stagedHex = execFileSync('git', ['-C', work, 'cat-file', 'blob', ':0:latin1.txt'], { env }).toString('hex');
+  assert.equal(stagedHex, latin1Bytes.toString('hex'), 'G05: raw Latin-1 bytes must survive intact in index');
+  git(work, 'commit', '-qm', 'add latin1');
+
+  // G06: tracked symlink retargeted from dest1 to dest2 previews dest2 and stages mode 120000 with target dest2
+  writeFileSync(path.join(work, 'dest1'), 'one\n');
+  writeFileSync(path.join(work, 'dest2'), 'two\n');
+  symlinkSync('dest1', path.join(work, 'current-link'));
+  git(work, 'add', 'dest1', 'dest2', 'current-link');
+  git(work, 'commit', '-qm', 'add symlink');
+
+  rmSync(path.join(work, 'current-link'));
+  symlinkSync('dest2', path.join(work, 'current-link'));
+  const linkDiff = take(await runner.diff(target, { path: 'current-link', scope: 'unstaged' }));
+  assert.equal(linkDiff.kind, 'text');
+  assert.equal(linkDiff.oldText, 'dest1');
+  assert.equal(linkDiff.newText, 'dest2', 'G06: symlink worktree target must be read via readlink');
+  const linkPatch = buildHunkPatch({
+    oldPath: linkDiff.oldPath,
+    newPath: linkDiff.newPath,
+    oldText: linkDiff.oldText,
+    newText: linkDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: linkDiff.status,
+  });
+  assert.ok(linkPatch);
+  assert.equal(kind(await runner.applyPatch(target, { patch: linkPatch, target: 'stage' })), 'done');
+  assert.match(git(work, 'ls-files', '-s', '--', 'current-link'), /^120000 /);
+  assert.equal(git(work, 'cat-file', 'blob', ':0:current-link'), 'dest2');
+  git(work, 'commit', '-qm', 'update symlink');
+
+  // G12: SQL comment `-- old SQL comment` deletion in hunk body is not mistaken for `--- ` header
+  writeFileSync(path.join(work, 'query.sql'), '-- old SQL comment\nSELECT 1;\n');
+  git(work, 'add', 'query.sql');
+  git(work, 'commit', '-qm', 'add sql');
+  writeFileSync(path.join(work, 'query.sql'), '-- new SQL comment\nSELECT 1;\n');
+  const sqlDiff = take(await runner.diff(target, { path: 'query.sql', scope: 'unstaged' }));
+  assert.equal(sqlDiff.kind, 'text');
+  const sqlPatch = buildHunkPatch({
+    oldPath: sqlDiff.oldPath,
+    newPath: sqlDiff.newPath,
+    oldText: sqlDiff.oldText,
+    newText: sqlDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: sqlDiff.status,
+  });
+  assert.ok(sqlPatch);
+  assert.equal(kind(await runner.applyPatch(target, { patch: sqlPatch, target: 'stage' })), 'done', 'G12: SQL comment hunk must stage');
+  git(work, 'commit', '-qm', 'update sql');
+
+  // G13: newly created executable 0755 script staged via hunk patch preserves 100755 mode (status A, not AM)
+  writeFileSync(path.join(work, 'exec-tool.sh'), '#!/bin/sh\necho ready\n');
+  chmodSync(path.join(work, 'exec-tool.sh'), 0o755);
+  const execDiff = take(await runner.diff(target, { path: 'exec-tool.sh', scope: 'unstaged' }));
+  assert.equal(execDiff.kind, 'text');
+  assert.equal(execDiff.newMode, '100755');
+  const execPatch = buildHunkPatch({
+    oldPath: execDiff.oldPath,
+    newPath: execDiff.newPath,
+    oldText: execDiff.oldText,
+    newText: execDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: execDiff.status,
+    newMode: execDiff.newMode,
+  } as Parameters<typeof buildHunkPatch>[0] & { newMode?: string | null });
+  assert.ok(execPatch);
+  assert.equal(kind(await runner.applyPatch(target, { patch: execPatch, target: 'stage' })), 'done');
+  const execChanges = take(await runner.changes(target));
+  assert.deepEqual(execChanges.staged.map((c) => [c.path, c.status]), [['exec-tool.sh', 'A']]);
+  assert.equal(execChanges.unstaged.length, 0, 'G13: index mode must match 100755 worktree mode with zero unstaged AM');
+});
+
+test('G08, G09, G10, G19, G20 & G21: stash hash guard, --index pop, scoped push, index-only stashShow, merge commitDetail, and --follow trackedPath', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // G08 & G19: Stash with staged-only change (HEAD == worktree, Index differs) shows in stashShow, and stale hash blocks drop!
+  writeFileSync(path.join(work, 'idx.txt'), 'v1\n');
+  git(work, 'add', 'idx.txt');
+  git(work, 'commit', '-qm', 'add idx.txt');
+
+  writeFileSync(path.join(work, 'idx.txt'), 'v2-staged-only\n');
+  git(work, 'add', 'idx.txt');
+  writeFileSync(path.join(work, 'idx.txt'), 'v1\n'); // revert worktree to match HEAD while keeping v2 in index!
+
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-A' })), 'done');
+  const stashA = take(await runner.stashList(target))[0]!;
+  const previewA = take(await runner.stashShow(target, { index: 0, path: 'idx.txt' }));
+  assert.deepEqual(previewA.files.map((f) => f.path), ['idx.txt'], 'G19: index-only stash change must appear in preview');
+  assert.equal(previewA.diff?.kind, 'text');
+  if (previewA.diff?.kind === 'text') {
+    assert.equal(previewA.diff.newText, 'v2-staged-only\n');
+  }
+
+  // Push another stash B externally -> dropping index 0 with stashA.hash must reject and preserve B!
+  writeFileSync(path.join(work, 'idx.txt'), 'stash-B-content\n');
+  git(work, 'stash', 'push', '-qm', 'stash-B');
+  const dropStale = await runner.stashDrop(target, { index: 0, expectedHash: stashA.hash } as { index: number; expectedHash?: string });
+  assert.equal(kind(dropStale), 'rejected:git-failed', 'G08: mismatched stash hash must reject drop');
+  assert.equal(take(await runner.stashList(target)).length, 2, 'G08: stash B must not be deleted');
+  git(work, 'stash', 'clear');
+
+  // G09: MM file (HEAD=v1, Index=v2, Worktree=v3) -> stashPush -> stashPop with reinstateIndex restores BOTH v2 and v3!
+  writeFileSync(path.join(work, 'idx.txt'), 'v2-index\n');
+  git(work, 'add', 'idx.txt');
+  writeFileSync(path.join(work, 'idx.txt'), 'v3-worktree\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'auto-stash' })), 'done');
+  assert.equal(
+    kind(await runner.stashPop(target, { index: 0, reinstateIndex: true } as { index: number; reinstateIndex?: boolean })),
+    'done',
+  );
+  assert.equal(git(work, 'show', ':0:idx.txt'), 'v2-index', 'G09: staged index version must be restored');
+  assert.equal(readFileSync(path.join(work, 'idx.txt'), 'utf8'), 'v3-worktree\n', 'G09: worktree version must be restored');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // G10: `push.default = matching` with bare remote and another ahead branch -> `push` moves ONLY current branch!
+  const remoteDir = path.join(directory, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', remoteDir], { env });
+  git(work, 'remote', 'add', 'origin', remoteDir);
+  git(work, 'push', '-qu', 'origin', 'main');
+  git(work, 'switch', '-qc', 'other');
+  git(work, 'push', '-qu', 'origin', 'other');
+  const remoteOtherBefore = git(remoteDir, 'rev-parse', 'refs/heads/other');
+  writeFileSync(path.join(work, 'other.txt'), 'ahead-on-other\n');
+  git(work, 'add', 'other.txt');
+  git(work, 'commit', '-qm', 'other ahead');
+
+  git(work, 'switch', '-q', 'main');
+  git(work, 'config', 'push.default', 'matching');
+  writeFileSync(path.join(work, 'main-only.txt'), 'ahead-on-main\n');
+  git(work, 'add', 'main-only.txt');
+  git(work, 'commit', '-qm', 'main ahead');
+
+  assert.equal(kind(await runner.push(target, false)), 'done');
+  assert.equal(git(remoteDir, 'rev-parse', 'refs/heads/main'), git(work, 'rev-parse', 'HEAD'));
+  assert.equal(git(remoteDir, 'rev-parse', 'refs/heads/other'), remoteOtherBefore, 'G10: other branch must NOT be pushed');
+
+  // G20: merge commit where main already added `already-on-main.txt` after branch-off -> commitDetail must NOT list it as changed vs parents[0]!
+  git(work, 'merge', '--no-ff', '-qm', 'merge other into main', 'other');
+  const mergeHash = git(work, 'rev-parse', 'HEAD');
+  const mergeDetail = take(await runner.commitDetail(target, { hash: mergeHash }));
+  assert.deepEqual(
+    mergeDetail.files.map((f) => f.path),
+    ['other.txt'],
+    'G20: merge commitDetail must only list files changed relative to first parent',
+  );
+
+  // G21: single-file `log({ path })` with `--follow` across multi-file pre-rename commit reports pre-rename `trackedPath`
+  const sharedLines = ['export const header = "shared";', 'export const keepA = 1;', 'export const keepB = 2;'];
+  writeFileSync(path.join(work, 'alpha.ts'), 'export const a = 1;\n');
+  writeFileSync(path.join(work, 'old-target.ts'), [...sharedLines, 'export const t = 1;'].join('\n') + '\n');
+  git(work, 'add', 'alpha.ts', 'old-target.ts');
+  git(work, 'commit', '-qm', 'feat: add alpha and old-target together');
+
+  git(work, 'mv', 'old-target.ts', 'new-target.ts');
+  writeFileSync(path.join(work, 'new-target.ts'), [...sharedLines, 'export const t = 2;'].join('\n') + '\n');
+  git(work, 'add', '.');
+  git(work, 'commit', '-qm', 'refactor: rename to new-target');
+
+  const followed = take(await runner.log(target, { path: 'new-target.ts', limit: 10 }));
+  assert.equal(followed.length, 2);
+  assert.equal((followed[0] as { trackedPath?: string }).trackedPath, 'new-target.ts');
+  assert.equal((followed[1] as { trackedPath?: string }).trackedPath, 'old-target.ts', 'G21: pre-rename commit must report old-target.ts');
+});

@@ -89,12 +89,43 @@ function SyntaxLine({ text, filePath, highlightText }: { text: string; filePath:
   );
 }
 
+export function computeConflictSnapshotSignature(conflict: GitConflictDetail | null): string {
+  if (!conflict) return '';
+  if (conflict.kind !== 'text') {
+    return `${conflict.path}\0${conflict.code}\0${conflict.kind}\0${conflict.oursSize}:${conflict.theirsSize}:${conflict.worktreeSize}`;
+  }
+  return [
+    conflict.path,
+    conflict.code,
+    conflict.baseText ?? '\x00',
+    conflict.oursText ?? '\x00',
+    conflict.theirsText ?? '\x00',
+    conflict.worktreeText ?? '\x00',
+  ].join('\x01');
+}
+
+function buildParsedConflictDoc(conflict: GitConflictDetail | null): GitConflictDocument | null {
+  if (!conflict || conflict.kind !== 'text') return null;
+  return parseConflictDocument({
+    code: conflict.code,
+    baseText: conflict.baseText,
+    oursText: conflict.oursText,
+    theirsText: conflict.theirsText,
+    worktreeText: conflict.worktreeText,
+  });
+}
+
 export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, error, busy, onResolve }: GitMergeEditorProps) {
   const isPathMismatch = Boolean(expectedPath && rawConflict && rawConflict.path !== expectedPath);
   const conflict = isPathMismatch ? null : rawConflict;
   const effectiveLoading = Boolean(loading || isPathMismatch);
-  const [doc, setDoc] = useState<GitConflictDocument | null>(null);
+  const snapshotSignature = computeConflictSnapshotSignature(conflict);
+  const [loadedSig, setLoadedSig] = useState(() => snapshotSignature);
+  const [loadedPath, setLoadedPath] = useState<string | null>(() => conflict?.path ?? null);
+  const [doc, setDoc] = useState<GitConflictDocument | null>(() => buildParsedConflictDoc(conflict));
   const [decisions, setDecisions] = useState<Record<number, ConflictBlockDecision>>({});
+  const [hasDirtyDraft, setHasDirtyDraft] = useState(false);
+  const [externalConflictUpdate, setExternalConflictUpdate] = useState<Extract<GitConflictDetail, { kind: 'text' }> | null>(null);
   const [showBase, setShowBase] = useState(false);
   const [focusedConflict, setFocusedConflict] = useState(0);
   const [expandedClean, setExpandedClean] = useState<Record<string, boolean>>({});
@@ -102,29 +133,32 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
   const upperScrollRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
 
-  const conflictKey = conflict
-    ? `${conflict.path}:${conflict.code}:${conflict.kind === 'text' ? (conflict.worktreeText?.length ?? 0) : conflict.worktreeSize}`
-    : '';
-
   useEffect(() => {
+    if (snapshotSignature === loadedSig) return;
     if (!conflict || conflict.kind !== 'text') {
       setDoc(null);
       setDecisions({});
+      setLoadedPath(conflict?.path ?? null);
+      setLoadedSig(snapshotSignature);
+      setHasDirtyDraft(false);
+      setExternalConflictUpdate(null);
       return;
     }
-    const parsed = parseConflictDocument({
-      code: conflict.code,
-      baseText: conflict.baseText,
-      oursText: conflict.oursText,
-      theirsText: conflict.theirsText,
-      worktreeText: conflict.worktreeText,
-    });
-    setDoc(parsed);
-    setDecisions({});
-    setFocusedConflict(0);
-    setExpandedClean({});
-    setConfirmUnresolved(false);
-  }, [conflictKey]);
+    if (loadedPath !== conflict.path || !hasDirtyDraft) {
+      setDoc(buildParsedConflictDoc(conflict));
+      setDecisions({});
+      setLoadedPath(conflict.path);
+      setLoadedSig(snapshotSignature);
+      setHasDirtyDraft(false);
+      setExternalConflictUpdate(null);
+      setFocusedConflict(0);
+      setExpandedClean({});
+      setConfirmUnresolved(false);
+      return;
+    }
+    setExternalConflictUpdate(conflict);
+    setLoadedSig(snapshotSignature);
+  }, [snapshotSignature, loadedSig, loadedPath, hasDirtyDraft, conflict]);
 
   const resultText = useMemo(() => {
     if (!doc) return '';
@@ -144,6 +178,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
   }, [doc, decisions]);
 
   const setBlockChoice = (index: number, choice: ConflictChoice) => {
+    setHasDirtyDraft(true);
     setDecisions((prev) => ({ ...prev, [index]: { choice } }));
   };
 
@@ -153,7 +188,19 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
     for (const c of doc.conflicts) {
       next[c.index] = { choice };
     }
+    setHasDirtyDraft(choice !== 'unresolved');
     setDecisions(next);
+  };
+
+  const reloadFromExternalConflict = () => {
+    if (!externalConflictUpdate) return;
+    setDoc(buildParsedConflictDoc(externalConflictUpdate));
+    setDecisions({});
+    setHasDirtyDraft(false);
+    setExternalConflictUpdate(null);
+    setFocusedConflict(0);
+    setExpandedClean({});
+    setConfirmUnresolved(false);
   };
 
   const jumpConflict = (delta: -1 | 1) => {
@@ -298,6 +345,64 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
           <pre className="git-merge-md-preview mono" data-selectable>
             {survivingText || '（空文件）'}
           </pre>
+        </div>
+      </section>
+    );
+  }
+
+  // Unparsed conflict (`-merge` attribute or custom driver left unmerged index stages without conflict markers)
+  if (doc?.unparsedConflict) {
+    return (
+      <section className="git-merge-card" aria-label={`三路合并解决器 ${conflict.path}`}>
+        <header className="git-merge-header">
+          <div className="git-merge-title-group">
+            <span className="git-status-badge status-conflict">U</span>
+            <span className="git-diff-path mono" data-selectable>
+              {conflict.path}
+            </span>
+            <span className="badge badge-outline">{CODE_BADGES[conflict.code]}</span>
+            <span className="badge badge-warning">未解析到冲突标记 · 需选择版本</span>
+          </div>
+          <div className="git-merge-toolbar">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busy}
+              onClick={() => onResolve({ kind: 'ours' }, conflict.path)}
+            >
+              采用当前版本并暂存
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={busy}
+              onClick={() => onResolve({ kind: 'theirs' }, conflict.path)}
+            >
+              采用传入版本并暂存
+            </button>
+          </div>
+        </header>
+        <div className="git-merge-md-notice">
+          <Icon name="alert" size={16} />
+          <span>
+            此文件在索引中仍有未合并阶段，但工作树不含标准冲突标记（如配置了 <code>-merge</code> 属性）。请直接选择保留当前版本或传入版本的原始索引内容。
+          </span>
+        </div>
+        <div className="git-merge-upper" data-selectable>
+          <div className="git-conflict-columns">
+            <div className="git-conflict-side is-current">
+              <div className="git-conflict-side-head">
+                <span>{conflict.oursLabel}</span>
+              </div>
+              <pre className="git-merge-md-preview mono">{conflict.oursText || '（空文件）'}</pre>
+            </div>
+            <div className="git-conflict-side is-incoming">
+              <div className="git-conflict-side-head">
+                <span>{conflict.theirsLabel}</span>
+              </div>
+              <pre className="git-merge-md-preview mono">{conflict.theirsText || '（空文件）'}</pre>
+            </div>
+          </div>
         </div>
       </section>
     );
@@ -512,7 +617,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            disabled={busy || !doc}
+            disabled={busy || !doc || Boolean(externalConflictUpdate)}
             onClick={handleCompleteMerge}
           >
             <Icon name="check" size={14} />
@@ -520,6 +625,21 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
           </button>
         </div>
       </header>
+
+      {externalConflictUpdate && (
+        <div className="git-merge-md-notice" role="alert">
+          <Icon name="alert" size={16} />
+          <span>检测到此冲突文件已在外部更新，为避免覆盖你未保存的合并草稿，请先选择如何处理：</span>
+          <div className="field-row">
+            <button type="button" className="btn btn-xs btn-primary" onClick={reloadFromExternalConflict}>
+              加载最新外部内容
+            </button>
+            <button type="button" className="btn btn-xs btn-secondary" onClick={() => setExternalConflictUpdate(null)}>
+              保留当前草稿
+            </button>
+          </div>
+        </div>
+      )}
 
       <div ref={upperScrollRef} className="git-merge-upper" data-selectable>
         {doc?.segments.map((seg) => {
@@ -578,6 +698,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
             onChange={(e) => {
               if (!doc) return;
               const next = applyManualResultEdit(doc, decisions, e.target.value);
+              setHasDirtyDraft(true);
               setDoc(next.doc);
               setDecisions(next.decisions);
             }}

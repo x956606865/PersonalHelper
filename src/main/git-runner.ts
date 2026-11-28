@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readFile, realpath, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readlink, realpath, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
@@ -199,7 +199,7 @@ export class GitRunner {
       ? emptySnapshot()
       : await this.readWorktreeSnapshot(safe.value.absPath);
     const oldMode = modes?.mI && modes.mI !== '000000' ? modes.mI : null;
-    const newMode = modes?.mW && modes.mW !== '000000' ? modes.mW : null;
+    const newMode = (modes?.mW && modes.mW !== '000000' ? modes.mW : null) ?? newSnap.mode ?? null;
     return success(composeFileDiff(relPath, relPath, fileStatus, Boolean(entry?.modeChanged), oldMode, newMode, oldSnap, newSnap));
   }
 
@@ -277,18 +277,28 @@ export class GitRunner {
     return run.code === 0 ? success(parseGitStashList(run.stdout)) : notRepository();
   }
 
-  /** GIT-R30: lists files in `stash@{index}` (including `^3` untracked tree) and optionally reads one file's diff. */
+  /** GIT-R30: lists files in `stash@{index}` (including `^2` staged index & `^3` untracked trees) and optionally reads one file's diff. */
   async stashShow(target: GitTarget, input: { index: number; path?: string }): Promise<Result<GitStashPreview>> {
     if (typeof await this.locate(target) !== 'string') return notRepository();
     const stashRef = `stash@{${input.index}}`;
     const verify = await this.run(target.root, ['rev-parse', '--verify', '--quiet', `${stashRef}^{commit}`], this.timings.localMs);
     if (verify.code !== 0) return invalid('index', '找不到对应的 Stash 记录。');
 
-    const [trackedRun, hasUntrackedTree] = await Promise.all([
+    const [trackedRun, indexRun, hasUntrackedTree] = await Promise.all([
       this.run(target.root, ['diff', '-M', '-z', '--name-status', `${stashRef}^1`, stashRef, '--'], this.timings.localMs),
+      this.run(target.root, ['diff', '-M', '-z', '--name-status', `${stashRef}^1`, `${stashRef}^2`, '--'], this.timings.localMs),
       this.run(target.root, ['rev-parse', '--verify', '--quiet', `${stashRef}^3^{tree}`], this.timings.localMs).then(r => r.code === 0),
     ]);
     const files: GitCommitFileEntry[] = trackedRun.code === 0 ? parseGitCommitFiles(trackedRun.stdout) : [];
+    const indexOnlyMap = new Map<string, GitCommitFileEntry>();
+    if (indexRun.code === 0) {
+      for (const idxEntry of parseGitCommitFiles(indexRun.stdout)) {
+        if (!files.some(f => f.path === idxEntry.path)) {
+          files.push(idxEntry);
+          indexOnlyMap.set(idxEntry.path, idxEntry);
+        }
+      }
+    }
     const untrackedSet = new Set<string>();
     if (hasUntrackedTree) {
       const utRun = await this.run(target.root, ['ls-tree', '-r', '-z', '--name-only', `${stashRef}^3`], this.timings.localMs);
@@ -319,9 +329,10 @@ export class GitRunner {
     const entry = files.find(f => f.path === relPath);
     const oldPath = entry?.oldPath ?? relPath;
     const fileStatus: GitFileStatus = entry?.status ?? 'M';
+    const targetTreeRev = indexOnlyMap.has(relPath) ? `${stashRef}^2` : stashRef;
     const [oldSnap, newSnap] = await Promise.all([
       fileStatus === 'A' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${stashRef}^1:${oldPath}`),
-      fileStatus === 'D' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${stashRef}:${relPath}`),
+      fileStatus === 'D' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${targetTreeRev}:${relPath}`),
     ]);
     return success({
       index: input.index,
@@ -352,7 +363,7 @@ export class GitRunner {
       ...(relPath ? ['--literal-pathspecs'] : []),
       'log',
       '--decorate=full',
-      ...(relPath ? ['--follow'] : []),
+      ...(relPath ? ['--follow', '--name-only', '-z'] : []),
       ...revArgs,
       '-n',
       String(fetchCount),
@@ -376,15 +387,20 @@ export class GitRunner {
     return success(filtered.slice(0, limit));
   }
 
-  /** GIT-R32: inspects a single commit's full metadata and changed file list (including root & merge commits). */
+  /** GIT-R32: inspects a single commit's full metadata and changed file list relative to its first parent (or root). */
   async commitDetail(target: GitTarget, input: { hash: string }): Promise<Result<GitCommitDetail>> {
     if (typeof await this.locate(target) !== 'string') return notRepository();
-    const [logRun, filesRun] = await Promise.all([
-      this.run(target.root, ['log', '-1', '--decorate=full', `--format=${GIT_LOG_DETAILED_FORMAT}`, input.hash, '--'], this.timings.localMs),
-      this.run(target.root, ['diff-tree', '--root', '-m', '--first-parent', '--no-commit-id', '-r', '-M', '-z', '--name-status', input.hash, '--'], this.timings.localMs),
-    ]);
+    const logRun = await this.run(
+      target.root,
+      ['log', '-1', '--decorate=full', `--format=${GIT_LOG_DETAILED_FORMAT}`, input.hash, '--'],
+      this.timings.localMs,
+    );
     const commit = logRun.code === 0 ? parseGitLogDetailed(logRun.stdout)[0] : undefined;
     if (!commit) return invalid('hash', '找不到指定的提交记录。');
+    const firstParent = commit.parents[0];
+    const filesRun = firstParent
+      ? await this.run(target.root, ['diff', '-M', '-z', '--name-status', firstParent, commit.hash, '--'], this.timings.localMs)
+      : await this.run(target.root, ['diff-tree', '--root', '--no-commit-id', '-r', '-M', '-z', '--name-status', commit.hash, '--'], this.timings.localMs);
     const files = filesRun.code === 0 ? parseGitCommitFiles(filesRun.stdout) : [];
     return success({ commit, files });
   }
@@ -464,13 +480,28 @@ export class GitRunner {
   /** GIT-R11: to the upstream; without one, asks first, then pushes to the same name and records it. Never forced. */
   push(target: GitTarget, setUpstream: boolean): Promise<GitOperationResult> {
     return this.write(target, async status => {
-      let args = ['push'];
+      let args: string[];
       if (!status.upstream) {
         const remotes = (await this.run(target.root, ['remote'], this.timings.localMs)).stdout.split('\n').filter(Boolean);
         const remote = remotes.includes('origin') ? 'origin' : remotes[0];
         if (!remote) return rejected('git-failed', status, '仓库没有配置远端。');
         if (!setUpstream) return { kind: 'needs-choice', choice: 'set-upstream', status, remote, branch: status.branch };
         args = ['push', '--set-upstream', remote, 'HEAD'];
+      } else {
+        const [remoteCfg, mergeCfg] = await Promise.all([
+          this.run(target.root, ['config', '--get', `branch.${status.branch}.remote`], this.timings.localMs),
+          this.run(target.root, ['config', '--get', `branch.${status.branch}.merge`], this.timings.localMs),
+        ]);
+        const upRemote = remoteCfg.code === 0 ? remoteCfg.stdout.trim() : '';
+        const upMerge = mergeCfg.code === 0 ? mergeCfg.stdout.trim() : '';
+        if (upRemote && upMerge) {
+          args = ['push', upRemote, `HEAD:${upMerge}`];
+        } else {
+          const slashIdx = status.upstream.indexOf('/');
+          args = slashIdx > 0
+            ? ['push', status.upstream.slice(0, slashIdx), `HEAD:refs/heads/${status.upstream.slice(slashIdx + 1)}`]
+            : ['push', 'origin', `HEAD:refs/heads/${status.branch}`];
+        }
       }
       const run = await this.record(target, args, this.timings.remoteMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
@@ -506,10 +537,24 @@ export class GitRunner {
   abortOperation(target: GitTarget): Promise<GitOperationResult> { return this.sequencer(target, 'abort'); }
   skipOperation(target: GitTarget): Promise<GitOperationResult> { return this.sequencer(target, 'skip'); }
 
-  /** GIT-R16: stages specific paths or the entire work tree. Allowed while a merge/cherry-pick/rebase is paused. */
+  /** GIT-R16: stages specific paths or all non-conflicted changes. Never collapses unresolved conflict stages during merge. */
   stage(target: GitTarget, input: { paths?: readonly string[]; all?: boolean }): Promise<GitOperationResult> {
     return this.write(target, async status => {
       if (input.all) {
+        if (status.conflicted.length > 0) {
+          const chgRun = await this.run(target.root, ['status', '--porcelain=v2', '-uall', '-z'], this.timings.localMs);
+          if (chgRun.code !== 0) return this.failed(target, chgRun);
+          const currentChanges = parseGitChanges(chgRun.stdout, target.id);
+          const conflictSet = new Set(currentChanges.conflicted.map(c => c.path));
+          const safePaths = new Set<string>();
+          for (const entry of currentChanges.unstaged) {
+            if (!conflictSet.has(entry.path) && isSafeGitRelPath(entry.path)) safePaths.add(entry.path);
+            if (entry.oldPath && !conflictSet.has(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) safePaths.add(entry.oldPath);
+          }
+          if (safePaths.size === 0) return { kind: 'done', status: await this.status(target) };
+          const run = await this.record(target, ['--literal-pathspecs', 'add', '-A', '--', ...safePaths], this.timings.localMs);
+          return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
+        }
         const run = await this.record(target, ['add', '-A', '--'], this.timings.localMs);
         return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
       }
@@ -521,14 +566,25 @@ export class GitRunner {
     }, { branch: false, allowInProgress: true });
   }
 
-  /** GIT-R16: unstages specific paths or all staged changes, handling unborn HEAD and staged renames cleanly. */
+  /** GIT-R16: unstages specific paths or all staged changes without touching MERGE_HEAD or unresolved conflict stages. */
   unstage(target: GitTarget, input: { paths?: readonly string[]; all?: boolean }): Promise<GitOperationResult> {
     return this.write(target, async status => {
       if (input.all) {
-        const args = status.head === null
-          ? ['rm', '-r', '-f', '--cached', '--ignore-unmatch', '--', '.']
-          : ['reset', '-q', 'HEAD', '--'];
-        const run = await this.record(target, args, this.timings.localMs);
+        if (status.head === null) {
+          const run = await this.record(target, ['rm', '-r', '-f', '--cached', '--ignore-unmatch', '--', '.'], this.timings.localMs);
+          return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
+        }
+        const chgRun = await this.run(target.root, ['status', '--porcelain=v2', '-uall', '-z'], this.timings.localMs);
+        if (chgRun.code !== 0) return this.failed(target, chgRun);
+        const currentChanges = parseGitChanges(chgRun.stdout, target.id);
+        const conflictSet = new Set(currentChanges.conflicted.map(c => c.path));
+        const stagedPaths = new Set<string>();
+        for (const entry of currentChanges.staged) {
+          if (!conflictSet.has(entry.path) && isSafeGitRelPath(entry.path)) stagedPaths.add(entry.path);
+          if (entry.oldPath && !conflictSet.has(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) stagedPaths.add(entry.oldPath);
+        }
+        if (stagedPaths.size === 0) return { kind: 'done', status: await this.status(target) };
+        const run = await this.record(target, ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...stagedPaths], this.timings.localMs);
         return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
       }
       const checked = await validateRepoPaths(target.root, input.paths ?? []);
@@ -724,9 +780,15 @@ export class GitRunner {
     }, { branch: false });
   }
 
-  stashApply(target: GitTarget, input: { index: number }): Promise<GitOperationResult> {
-    return this.write(target, async () => {
-      const run = await this.record(target, ['stash', 'apply', `stash@{${input.index}}`], this.timings.localMs);
+  stashApply(
+    target: GitTarget,
+    input: { index: number; expectedHash?: string; reinstateIndex?: boolean },
+  ): Promise<GitOperationResult> {
+    return this.write(target, async status => {
+      const mismatch = await this.verifyStashTarget(target.root, input.index, input.expectedHash);
+      if (mismatch) return rejected('git-failed', status, mismatch);
+      const args = ['stash', 'apply', ...(input.reinstateIndex ? ['--index'] : []), `stash@{${input.index}}`];
+      const run = await this.record(target, args, this.timings.localMs);
       const after = await this.status(target);
       if (run.code === 0) return { kind: 'done', status: after };
       if (after.state === 'ready' && after.conflicted.length > 0) {
@@ -736,9 +798,15 @@ export class GitRunner {
     }, { branch: false });
   }
 
-  stashPop(target: GitTarget, input: { index: number }): Promise<GitOperationResult> {
-    return this.write(target, async () => {
-      const run = await this.record(target, ['stash', 'pop', `stash@{${input.index}}`], this.timings.localMs);
+  stashPop(
+    target: GitTarget,
+    input: { index: number; expectedHash?: string; reinstateIndex?: boolean },
+  ): Promise<GitOperationResult> {
+    return this.write(target, async status => {
+      const mismatch = await this.verifyStashTarget(target.root, input.index, input.expectedHash);
+      if (mismatch) return rejected('git-failed', status, mismatch);
+      const args = ['stash', 'pop', ...(input.reinstateIndex ? ['--index'] : []), `stash@{${input.index}}`];
+      const run = await this.record(target, args, this.timings.localMs);
       const after = await this.status(target);
       if (run.code === 0) return { kind: 'done', status: after };
       if (after.state === 'ready' && after.conflicted.length > 0) {
@@ -748,11 +816,23 @@ export class GitRunner {
     }, { branch: false });
   }
 
-  stashDrop(target: GitTarget, input: { index: number }): Promise<GitOperationResult> {
-    return this.write(target, async () => {
+  stashDrop(target: GitTarget, input: { index: number; expectedHash?: string }): Promise<GitOperationResult> {
+    return this.write(target, async status => {
+      const mismatch = await this.verifyStashTarget(target.root, input.index, input.expectedHash);
+      if (mismatch) return rejected('git-failed', status, mismatch);
       const run = await this.record(target, ['stash', 'drop', `stash@{${input.index}}`], this.timings.localMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
     }, { branch: false, allowInProgress: true });
+  }
+
+  private async verifyStashTarget(root: string, index: number, expectedHash?: string): Promise<string | null> {
+    if (!expectedHash) return null;
+    const revRun = await this.run(root, ['rev-parse', '--verify', '--quiet', `stash@{${index}}^{commit}`], this.timings.localMs);
+    const actualHash = revRun.stdout.trim();
+    if (revRun.code !== 0 || actualHash !== expectedHash) {
+      return 'Stash 栈已发生变化，目标条目与预览不一致，请刷新后重试。';
+    }
+    return null;
   }
 
   /** GIT-R31: creates (and optionally checks out) a new local branch. */
@@ -893,25 +973,37 @@ export class GitRunner {
     if (size > GIT_DIFF_MAX_BYTES) return { size, tooLarge: true, binary: false, text: '' };
     const raw = await this.runRaw(cwd, ['cat-file', 'blob', rev], this.timings.localMs, GIT_DIFF_MAX_BYTES + 1024);
     if (raw.code !== 0 || raw.exceeded) return { size, tooLarge: raw.exceeded, binary: false, text: '' };
-    if (isBinaryBuffer(raw.stdout)) return { size: raw.stdout.byteLength, tooLarge: false, binary: true, text: '' };
-    return { size: raw.stdout.byteLength, tooLarge: false, binary: false, text: raw.stdout.toString('utf8') };
+    const decoded = decodeStrictUtf8(raw.stdout);
+    if (decoded === null) return { size: raw.stdout.byteLength, tooLarge: false, binary: true, text: '' };
+    return { size: raw.stdout.byteLength, tooLarge: false, binary: false, text: decoded };
   }
 
-  /** GIT-R23: checks worktree file `lstat` size before reading up to `GIT_DIFF_MAX_BYTES` into memory. */
+  /** GIT-R23: checks worktree file/symlink `lstat` size before decoding strict UTF-8 up to `GIT_DIFF_MAX_BYTES`. */
   private async readWorktreeSnapshot(absPath: string): Promise<SnapshotResult> {
     const st = await lstat(absPath).catch(() => null);
-    if (!st || !st.isFile()) return emptySnapshot();
-    if (st.size > GIT_DIFF_MAX_BYTES) return { size: st.size, tooLarge: true, binary: false, text: '' };
+    if (!st) return emptySnapshot();
+    if (st.isSymbolicLink()) {
+      const linkBuf = await readlink(absPath, 'buffer').catch(() => null);
+      if (!linkBuf) return emptySnapshot();
+      if (linkBuf.byteLength > GIT_DIFF_MAX_BYTES) return { size: linkBuf.byteLength, tooLarge: true, binary: false, text: '', mode: '120000' };
+      const decodedLink = decodeStrictUtf8(linkBuf);
+      if (decodedLink === null) return { size: linkBuf.byteLength, tooLarge: false, binary: true, text: '', mode: '120000' };
+      return { size: linkBuf.byteLength, tooLarge: false, binary: false, text: decodedLink, mode: '120000' };
+    }
+    if (!st.isFile()) return emptySnapshot();
+    const fileMode = (st.mode & 0o111) !== 0 ? '100755' : '100644';
+    if (st.size > GIT_DIFF_MAX_BYTES) return { size: st.size, tooLarge: true, binary: false, text: '', mode: fileMode };
     const buf = await readFile(absPath).catch(() => null);
     if (!buf) return emptySnapshot();
-    if (buf.byteLength > GIT_DIFF_MAX_BYTES) return { size: buf.byteLength, tooLarge: true, binary: false, text: '' };
-    if (isBinaryBuffer(buf)) return { size: buf.byteLength, tooLarge: false, binary: true, text: '' };
-    return { size: buf.byteLength, tooLarge: false, binary: false, text: buf.toString('utf8') };
+    if (buf.byteLength > GIT_DIFF_MAX_BYTES) return { size: buf.byteLength, tooLarge: true, binary: false, text: '', mode: fileMode };
+    const decoded = decodeStrictUtf8(buf);
+    if (decoded === null) return { size: buf.byteLength, tooLarge: false, binary: true, text: '', mode: fileMode };
+    return { size: buf.byteLength, tooLarge: false, binary: false, text: decoded, mode: fileMode };
   }
 
   private async readWorktreeOrNull(absPath: string): Promise<SnapshotResult | null> {
     const st = await lstat(absPath).catch(() => null);
-    if (!st || !st.isFile()) return null;
+    if (!st || (!st.isFile() && !st.isSymbolicLink())) return null;
     return this.readWorktreeSnapshot(absPath);
   }
 
@@ -952,12 +1044,23 @@ interface SnapshotResult {
   tooLarge: boolean;
   binary: boolean;
   text: string;
+  mode?: string;
 }
 
 const emptySnapshot = (): SnapshotResult => ({ size: 0, tooLarge: false, binary: false, text: '' });
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 function isBinaryBuffer(buf: Buffer): boolean {
   return buf.subarray(0, 8192).includes(0);
+}
+
+function decodeStrictUtf8(buf: Buffer): string | null {
+  if (isBinaryBuffer(buf)) return null;
+  try {
+    return strictUtf8Decoder.decode(buf);
+  } catch {
+    return null;
+  }
 }
 
 function composeFileDiff(
@@ -1011,7 +1114,33 @@ function extractPathModes(porcelainRaw: string, targetPath: string): { mH: strin
 
 function extractPatchPaths(patchText: string): string[] | null {
   const paths: string[] = [];
+  let remOld = 0;
+  let remNew = 0;
   for (const line of patchText.split('\n')) {
+    if (remOld > 0 || remNew > 0) {
+      if (line.startsWith('\\')) continue;
+      const ch = line[0];
+      if (ch === ' ') {
+        remOld--;
+        remNew--;
+        continue;
+      }
+      if (ch === '-' && remOld > 0) {
+        remOld--;
+        continue;
+      }
+      if (ch === '+' && remNew > 0) {
+        remNew--;
+        continue;
+      }
+      return null;
+    }
+    const hunkMatch = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunkMatch) {
+      remOld = hunkMatch[2] !== undefined ? Number(hunkMatch[2]) : 1;
+      remNew = hunkMatch[4] !== undefined ? Number(hunkMatch[4]) : 1;
+      continue;
+    }
     if (line.startsWith('--- ') || line.startsWith('+++ ')) {
       const raw = line.slice(4).trim();
       if (raw === '/dev/null') continue;

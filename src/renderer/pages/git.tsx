@@ -526,10 +526,14 @@ function RepoWorkbench({
         return;
       }
       const files = res.value.files;
+      const activeCommitEntry = historyState.commits.find((c) => c.hash === selectedCommitHash);
+      const preferredTimelinePath = timelineFilePath
+        ? (activeCommitEntry?.trackedPath ?? timelineFilePath)
+        : null;
       let targetPath = selectedCommitPath;
       if (!targetPath || !files.some((f) => f.path === targetPath)) {
-        if (timelineFilePath && files.some((f) => f.path === timelineFilePath)) {
-          targetPath = timelineFilePath;
+        if (preferredTimelinePath && files.some((f) => f.path === preferredTimelinePath)) {
+          targetPath = preferredTimelinePath;
         } else {
           targetPath = files[0]?.path ?? null;
         }
@@ -551,7 +555,7 @@ function RepoWorkbench({
     return () => {
       cancelled = true;
     };
-  }, [repositoryId, activeTab, selectedCommitHash, selectedCommitPath, timelineFilePath]);
+  }, [repositoryId, activeTab, selectedCommitHash, selectedCommitPath, timelineFilePath, historyState.commits]);
 
   // Load Cherry-pick candidate preview & selected file diff when on `cherry-pick` tab
   useEffect(() => {
@@ -660,7 +664,7 @@ function RepoWorkbench({
   const openFileTimeline = (filePath: string, initialHash: string | null = null) => {
     setTimelineFilePath(filePath);
     setSelectedCommitHash(initialHash);
-    setSelectedCommitPath(filePath);
+    setSelectedCommitPath(null);
     setActiveTab('commits');
   };
 
@@ -724,7 +728,7 @@ function RepoWorkbench({
     if (locallyIgnoredPaths.size > 0) {
       return write(() => api.git.stage({ repositoryId, paths }), `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`);
     }
-    return write(() => api.git.stage({ repositoryId, all: true }), '已全部暂存');
+    return write(() => api.git.stage({ repositoryId, paths }), '已全部暂存');
   };
 
   const toggleLocalIgnorePath = async (targetPath: string, currentlyIgnored: boolean) => {
@@ -788,6 +792,8 @@ function RepoWorkbench({
       ignoreWhitespace,
       target,
       status: d.status,
+      oldMode: d.oldMode,
+      newMode: d.newMode,
     });
     if (!patch) return;
     if (target === 'discard') {
@@ -812,6 +818,8 @@ function RepoWorkbench({
       selectedNewLines: selection.newLines,
       target,
       status: d.status,
+      oldMode: d.oldMode,
+      newMode: d.newMode,
     });
     if (!patch) return;
     if (target === 'discard') {
@@ -989,7 +997,11 @@ function RepoWorkbench({
                   onStagePaths={(paths) => void write(() => api.git.stage({ repositoryId, paths }))}
                   onStageAll={() => void stageVisibleChanges()}
                   onUnstagePaths={(paths) => void write(() => api.git.unstage({ repositoryId, paths }))}
-                  onUnstageAll={() => void write(() => api.git.unstage({ repositoryId, all: true }), '已全部取消暂存')}
+                  onUnstageAll={() => {
+                    const stagedPaths = (changes?.staged ?? []).map((c) => c.path);
+                    if (stagedPaths.length === 0) return;
+                    void write(() => api.git.unstage({ repositoryId, paths: stagedPaths }), '已全部取消暂存');
+                  }}
                   onRequestDiscardPaths={(paths, hasUntracked) =>
                     setDiscardConfirm({ kind: 'paths', paths, hasUntracked })
                   }
@@ -1053,20 +1065,27 @@ function RepoWorkbench({
                     setSelectedStashPath(null);
                   }}
                   onSelectPath={setSelectedStashPath}
-                  onApplyStash={(index) =>
-                    void write(() => api.git.stashApply({ repositoryId, index }), `已应用 stash@{${index}}`)
-                  }
-                  onPopStash={(index) =>
-                    void write(() => api.git.stashPop({ repositoryId, index }), `已弹出恢复 stash@{${index}}`).then(
-                      (r) => {
-                        if (r?.kind === 'done' && stashes.length <= 1) {
-                          setActiveTab('changes');
-                        }
-                      },
+                  onApplyStash={(stash) =>
+                    void write(
+                      () => api.git.stashApply({ repositoryId, index: stash.index, expectedHash: stash.hash }),
+                      `已应用 ${stash.ref}`,
                     )
                   }
-                  onDropStash={(index) =>
-                    void write(() => api.git.stashDrop({ repositoryId, index }), `已丢弃 stash@{${index}}`)
+                  onPopStash={(stash) =>
+                    void write(
+                      () => api.git.stashPop({ repositoryId, index: stash.index, expectedHash: stash.hash }),
+                      `已弹出恢复 ${stash.ref}`,
+                    ).then((r) => {
+                      if (r?.kind === 'done' && stashes.length <= 1) {
+                        setActiveTab('changes');
+                      }
+                    })
+                  }
+                  onDropStash={(stash) =>
+                    void write(
+                      () => api.git.stashDrop({ repositoryId, index: stash.index, expectedHash: stash.hash }),
+                      `已丢弃 ${stash.ref}`,
+                    )
                   }
                   onCopyPath={copyPath}
                 />
@@ -1091,8 +1110,9 @@ function RepoWorkbench({
                     setSelectedCommitPath(null);
                   }}
                   onSelectCommit={(hash) => {
+                    const entry = historyState.commits.find((c) => c.hash === hash);
                     setSelectedCommitHash(hash);
-                    setSelectedCommitPath(timelineFilePath);
+                    setSelectedCommitPath(timelineFilePath ? (entry?.trackedPath ?? timelineFilePath) : null);
                   }}
                   onSelectPath={setSelectedCommitPath}
                   onCopyPath={copyPath}
@@ -1145,14 +1165,19 @@ function RepoWorkbench({
                 onIgnoreWhitespaceChange={setIgnoreWhitespace}
                 onFilterFormattingNoiseChange={setFilterFormattingNoise}
                 onApply={() => {
-                  if (selectedStashIndex !== null) {
-                    void write(() => api.git.stashApply({ repositoryId, index: selectedStashIndex }), '已应用 Stash');
+                  const activeStash = stashes.find((s) => s.index === selectedStashIndex);
+                  if (activeStash) {
+                    void write(
+                      () => api.git.stashApply({ repositoryId, index: activeStash.index, expectedHash: activeStash.hash }),
+                      '已应用 Stash',
+                    );
                   }
                 }}
                 onPop={() => {
-                  if (selectedStashIndex !== null) {
+                  const activeStash = stashes.find((s) => s.index === selectedStashIndex);
+                  if (activeStash) {
                     void write(
-                      () => api.git.stashPop({ repositoryId, index: selectedStashIndex }),
+                      () => api.git.stashPop({ repositoryId, index: activeStash.index, expectedHash: activeStash.hash }),
                       '已弹出恢复 Stash',
                     ).then((r) => {
                       if (r?.kind === 'done' && stashes.length <= 1) setActiveTab('changes');
@@ -1293,9 +1318,20 @@ function RepoWorkbench({
                     api.git.stashPush({ repositoryId, message: `auto-stash: ${captured.label}`, includeUntracked: true }),
                   );
                   if (pushed?.kind !== 'done') return;
+                  const topStashes = await api.git.stashList({ repositoryId });
+                  const autoStashHash = topStashes.ok ? topStashes.value[0]?.hash : undefined;
                   const retried = await write(captured.retry);
                   if (retried?.kind === 'done') {
-                    await write(() => api.git.stashPop({ repositoryId, index: 0 }), captured.doneMsg);
+                    await write(
+                      () =>
+                        api.git.stashPop({
+                          repositoryId,
+                          index: 0,
+                          ...(autoStashHash ? { expectedHash: autoStashHash } : {}),
+                          reinstateIndex: true,
+                        }),
+                      captured.doneMsg,
+                    );
                   }
                 }}
               >

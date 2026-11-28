@@ -314,6 +314,8 @@ export const gitStashPushSchema = z.strictObject({
 export const gitStashIndexSchema = z.strictObject({
   ...repositoryRef,
   index: z.number().int().min(0).max(500),
+  expectedHash: gitCommitHashSchema.optional(),
+  reinstateIndex: z.boolean().optional(),
 });
 
 export const gitCommitFileEntrySchema = z.strictObject({
@@ -374,6 +376,7 @@ export const gitLogEntrySchema = z.strictObject({
   subject: z.string(),
   body: z.string(),
   refs: z.array(gitRefDecorationSchema),
+  trackedPath: z.string().min(1).optional(),
 });
 export type GitLogEntry = z.infer<typeof gitLogEntrySchema>;
 

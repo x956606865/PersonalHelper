@@ -348,4 +348,84 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     assert.ok(clearTrackedFile);
     assert.match(clearTrackedFile, /^--- a\/src\/init\.py\n\+\+\+ b\/src\/init\.py\n@@ -1,1 \+0,0 @@/);
   });
+
+  it('G03 & G13: buildHunkPatch computes standalone hunk coordinates without prior hunk drift and emits 100755 mode header', () => {
+    const repeatedBlock = ['function block() {', '  const a = 1;', '  const target = 0;', '  const b = 2;', '}'];
+    const filler = Array.from({ length: 15 }, (_, i) => `const spacer_${i} = ${i};`);
+    const oldLines = ['// top', ...filler, ...repeatedBlock, ...filler, ...repeatedBlock];
+    // Hunk 0 inserts 10 lines at top; Hunk 1 modifies `target = 0` inside the FIRST repeated block (around line 19)
+    const inserted10 = Array.from({ length: 10 }, (_, i) => `// extra_${i}`);
+    const modBlock = ['function block() {', '  const a = 1;', '  const target = 99;', '  const b = 2;', '}'];
+    const newLines = ['// top', ...inserted10, ...filler, ...modBlock, ...filler, ...repeatedBlock];
+
+    const hunk1Stage = buildHunkPatch({
+      oldPath: 'src/dup.ts',
+      newPath: 'src/dup.ts',
+      oldText: oldLines.join('\n') + '\n',
+      newText: newLines.join('\n') + '\n',
+      hunkIndex: 1,
+      target: 'stage',
+      status: 'M',
+    });
+    assert.ok(hunk1Stage);
+    const parsed = parsePatch(hunk1Stage);
+    assert.equal(parsed[0]?.hunks.length, 1);
+    assert.equal(
+      parsed[0]?.hunks[0]?.oldStart,
+      parsed[0]?.hunks[0]?.newStart,
+      'standalone forward hunk patch must not carry +10 newStart offset from unselected hunk 0',
+    );
+
+    const execNewPatch = buildHunkPatch({
+      oldPath: 'scripts/run.sh',
+      newPath: 'scripts/run.sh',
+      oldText: '',
+      newText: '#!/usr/bin/env bash\necho ok\n',
+      hunkIndex: 0,
+      target: 'stage',
+      status: 'U',
+      newMode: '100755',
+    } as Parameters<typeof buildHunkPatch>[0] & { newMode?: string | null });
+    assert.ok(execNewPatch);
+    assert.match(execNewPatch, /^diff --git a\/scripts\/run\.sh b\/scripts\/run\.sh\nnew file mode 100755\n--- \/dev\/null/);
+  });
+
+  it('G04: excludes regex interior spaces, HTML/JSX text boundary spaces, and Markdown hard line breaks from formatting-only', () => {
+    assert.equal(
+      isFormattingOnlyChange('const re = /a b/g;\n', 'const re = /a  b/g;\n', 'src/re.js'),
+      false,
+      'JS regex space change alters pattern semantics',
+    );
+    assert.equal(
+      isFormattingOnlyChange('return /foo bar/.test(s);\n', 'return /foo  bar/.test(s);\n', 'src/re.ts'),
+      false,
+      'JS regex after return keyword must preserve interior spaces',
+    );
+    assert.equal(
+      isFormattingOnlyChange('<div><span>a</span> <span>b</span></div>\n', '<div><span>a</span><span>b</span></div>\n', 'src/view.html'),
+      false,
+      'HTML inter-element space alters rendered layout',
+    );
+    assert.equal(
+      isFormattingOnlyChange('export const V = () => <p>hello </p>;\n', 'export const V = () => <p>hello</p>;\n', 'src/view.tsx'),
+      false,
+      'JSX trailing text space before closing tag alters rendered text',
+    );
+    assert.equal(
+      isFormattingOnlyChange('First line  \nSecond line\n', 'First line\nSecond line\n', 'README.md'),
+      false,
+      'Markdown trailing two-space hard break must not be discarded as formatting noise',
+    );
+  });
+
+  it('G14: buildDiffModel completes quickly on 4,000 completely rewritten lines without stalling renderer', () => {
+    const oldBig = Array.from({ length: 4000 }, (_, i) => `old_line_${i}_content`).join('\n') + '\n';
+    const newBig = Array.from({ length: 4000 }, (_, i) => `new_line_${i}_content`).join('\n') + '\n';
+    const t0 = performance.now();
+    const model = buildDiffModel(oldBig, newBig, { filePath: 'src/large.ts' });
+    const elapsedMs = performance.now() - t0;
+    assert.equal(model.deletions, 4000);
+    assert.equal(model.additions, 4000);
+    assert.ok(elapsedMs < 250, `expected < 250ms on 4,000 rewritten lines, took ${elapsedMs.toFixed(1)}ms`);
+  });
 });

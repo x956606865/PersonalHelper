@@ -129,13 +129,20 @@ export interface SemanticToken {
   colEnd: number;
 }
 
-type SemanticProfile = 'js-like' | 'css' | 'brace' | 'indent';
+type SemanticProfile = 'js-like' | 'css' | 'brace' | 'indent' | 'markdown' | 'exact';
 
 const JS_LIKE_EXTS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']);
+const JSX_EXTS = new Set(['tsx', 'jsx']);
 const CSS_EXTS = new Set(['css', 'scss', 'less']);
-const INDENT_SENSITIVE_EXTS = new Set(['py', 'yml', 'yaml', 'md', 'txt', 'sh', 'bash', 'zsh']);
+const BRACE_SAFE_EXTS = new Set(['json', 'jsonc', 'rs', 'go', 'java', 'kt', 'cs', 'sql', 'graphql', 'gql', 'proto']);
+const INDENT_SENSITIVE_EXTS = new Set(['py', 'yml', 'yaml', 'sh', 'bash', 'zsh']);
+const MARKDOWN_EXTS = new Set(['md', 'mdx']);
 const ASI_RESTRICTED_WORDS = new Set(['return', 'throw', 'break', 'continue', 'yield']);
 const ASI_HAZARD_STARTS = new Set(['(', '[', '`', '+', '-', '/', '.']);
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'typeof', 'void', 'delete', 'in', 'of', 'instanceof', 'new', 'await', 'yield', 'else', 'do',
+]);
+const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while', 'for', 'with', 'catch']);
 const CSS_NO_SPACE_NEIGHBORS = new Set(['{', '}', ';', ',']);
 const MULTI_CHAR_OPS = [
   '===', '!==', '>>>', '...', '=>', '<=', '>=', '==', '!=', '&&', '||', '??', '?.',
@@ -145,8 +152,48 @@ const MULTI_CHAR_OPS = [
 function getSemanticProfile(ext: string): SemanticProfile {
   if (JS_LIKE_EXTS.has(ext)) return 'js-like';
   if (CSS_EXTS.has(ext)) return 'css';
+  if (BRACE_SAFE_EXTS.has(ext)) return 'brace';
   if (INDENT_SENSITIVE_EXTS.has(ext)) return 'indent';
-  return 'brace';
+  if (MARKDOWN_EXTS.has(ext)) return 'markdown';
+  return 'exact';
+}
+
+function tryScanJsRegexLiteral(text: string, slashIndex: number): number {
+  let j = slashIndex + 1;
+  let inCharClass = false;
+  let closedAt = -1;
+  while (j < text.length) {
+    const c = text[j]!;
+    if (c === '\n' || c === '\r') return -1;
+    if (c === '\\') {
+      if (j + 1 >= text.length || text[j + 1] === '\n' || text[j + 1] === '\r') return -1;
+      j += 2;
+      continue;
+    }
+    if (c === '[') {
+      inCharClass = true;
+      j++;
+      continue;
+    }
+    if (c === ']' && inCharClass) {
+      inCharClass = false;
+      j++;
+      continue;
+    }
+    if (c === '/' && !inCharClass) {
+      closedAt = j;
+      break;
+    }
+    j++;
+  }
+  if (closedAt <= slashIndex) return -1;
+  let k = closedAt + 1;
+  while (k < text.length && /[A-Za-z]/.test(text[k]!)) {
+    if (!/[dgimsuvy]/.test(text[k]!)) return -1;
+    k++;
+  }
+  if (k < text.length && /[0-9_$]/.test(text[k]!)) return -1;
+  return k;
 }
 
 function normalizeJsStringValue(quote: string, inner: string): string {
@@ -175,20 +222,26 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
   const profile = getSemanticProfile(ext);
   const normalized = text.replace(/\r\n/g, '\n');
 
-  if (profile === 'indent') {
+  if (profile === 'exact' || profile === 'markdown' || profile === 'indent') {
     const lines = normalized.split('\n');
     const out: SemanticToken[] = [];
     for (let idx = 0; idx < lines.length; idx++) {
-      const trimmedRight = lines[idx]!.replace(/[ \t]+$/, '');
-      if (!trimmedRight) continue;
+      const rawLine = lines[idx]!;
+      let canonLine = rawLine;
+      if (profile === 'indent') {
+        canonLine = rawLine.replace(/[ \t]+$/, '');
+      } else if (profile === 'markdown') {
+        // Preserve 2+ trailing spaces (CommonMark hard line break) while trimming a single accidental space/tab
+        canonLine = rawLine.replace(/(?<![ ])[ \t]$/, '');
+      }
       out.push({
         kind: 'line',
-        raw: trimmedRight,
-        canonical: `line:${trimmedRight}`,
+        raw: rawLine,
+        canonical: `line:${canonLine}`,
         line: idx + 1,
         endLine: idx + 1,
         colStart: 0,
-        colEnd: trimmedRight.length,
+        colEnd: rawLine.length,
       });
     }
     return out;
@@ -196,6 +249,25 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
 
   const rawTokens: SemanticToken[] = [];
   const sqlComment = SQL_EXTS.has(ext);
+  const parenConditionStack: boolean[] = [];
+  let lastClosedParenWasControl = false;
+  let lastNonComment: SemanticToken | undefined;
+  let prevBeforeLastNonComment: SemanticToken | undefined;
+  const pushRaw = (tok: SemanticToken) => {
+    rawTokens.push(tok);
+    if (tok.kind !== 'comment') {
+      if (tok.raw === '(') {
+        parenConditionStack.push(Boolean(lastNonComment?.kind === 'word' && CONTROL_HEADER_KEYWORDS.has(lastNonComment.raw)));
+        lastClosedParenWasControl = false;
+      } else if (tok.raw === ')') {
+        lastClosedParenWasControl = parenConditionStack.pop() ?? false;
+      } else {
+        lastClosedParenWasControl = false;
+      }
+      prevBeforeLastNonComment = lastNonComment;
+      lastNonComment = tok;
+    }
+  };
   let i = 0;
   let line = 1;
   let lineStartOffset = 0;
@@ -222,7 +294,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       const nl = normalized.indexOf('\n', i + 2);
       const end = nl < 0 ? normalized.length : nl;
       const raw = normalized.slice(i, end);
-      rawTokens.push({
+      pushRaw({
         kind: 'comment',
         raw,
         canonical: `cmt:${raw.trim()}`,
@@ -253,7 +325,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
         .split('\n')
         .map((s) => s.trim())
         .join('\n');
-      rawTokens.push({
+      pushRaw({
         kind: 'comment',
         raw,
         canonical: `bcmt:${canon}`,
@@ -266,6 +338,46 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       lineStartOffset = endLineOffset;
       i = end;
       continue;
+    }
+
+    // JS/TS RegExp literals (`/pattern/flags`): interior whitespace is always pattern-significant
+    if (profile === 'js-like' && ch === '/') {
+      const canStartRegex = (() => {
+        if (!lastNonComment) return true;
+        if (lastNonComment.kind === 'word') return REGEX_PREFIX_KEYWORDS.has(lastNonComment.raw);
+        if (lastNonComment.kind === 'string') return false;
+        if (lastNonComment.raw === ')') return lastClosedParenWasControl;
+        if (lastNonComment.raw === ']' || lastNonComment.raw === '++' || lastNonComment.raw === '--') return false;
+        if (lastNonComment.raw === '!') {
+          const prev = prevBeforeLastNonComment;
+          const isPostfixNonNull = Boolean(
+            prev &&
+              ((prev.kind === 'word' && !REGEX_PREFIX_KEYWORDS.has(prev.raw)) ||
+                prev.kind === 'string' ||
+                prev.raw === ')' ||
+                prev.raw === ']'),
+          );
+          return !isPostfixNonNull;
+        }
+        return true;
+      })();
+      if (canStartRegex) {
+        const regexEnd = tryScanJsRegexLiteral(normalized, i);
+        if (regexEnd > i) {
+          const raw = normalized.slice(i, regexEnd);
+          pushRaw({
+            kind: 'string',
+            raw,
+            canonical: `re:${raw}`,
+            line: startLine,
+            endLine: startLine,
+            colStart,
+            colEnd: regexEnd - lineStartOffset,
+          });
+          i = regexEnd;
+          continue;
+        }
+      }
     }
 
     // String / char / template literals
@@ -299,7 +411,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
         profile === 'js-like' && !hasTemplateInterpolation && endLine === startLine
           ? `str:${normalizeJsStringValue(ch, inner)}`
           : `str:${ch}:${inner}`;
-      rawTokens.push({
+      pushRaw({
         kind: 'string',
         raw,
         canonical,
@@ -323,7 +435,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
         j++;
       }
       const raw = normalized.slice(i, j);
-      rawTokens.push({
+      pushRaw({
         kind: 'word',
         raw,
         canonical: `w:${raw}`,
@@ -339,7 +451,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     // Multi-char operators
     const matchedOp = MULTI_CHAR_OPS.find((op) => normalized.startsWith(op, i));
     if (matchedOp) {
-      rawTokens.push({
+      pushRaw({
         kind: 'op',
         raw: matchedOp,
         canonical: `op:${matchedOp}`,
@@ -353,7 +465,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     }
 
     // Single-char punctuation / operator
-    rawTokens.push({
+    pushRaw({
       kind: 'punct',
       raw: ch,
       canonical: `p:${ch}`,
@@ -398,6 +510,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
   }
 
   // Normalize JS/TS/JSONC formatting-only punctuation (safe ASI semicolons, trailing commas, single-arg arrow parens)
+  const mayContainJsx = profile === 'js-like' && (JSX_EXTS.has(ext) || normalized.includes('</') || normalized.includes('/>'));
   const filtered: SemanticToken[] = [];
   const parenStack: ('(' | '{' | '[')[] = [];
   let prevWasRestrictedAsi = false;
@@ -411,6 +524,28 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
 
   for (let idx = 0; idx < rawTokens.length; idx++) {
     const tok = rawTokens[idx]!;
+    const prevRaw = idx > 0 ? rawTokens[idx - 1] : undefined;
+
+    // Preserve same-line JSX text boundary spaces adjacent to `<` or `>` (`<p>hello </p>`, `<span>a</span> <span>b</span>`)
+    if (
+      mayContainJsx &&
+      prevRaw &&
+      prevRaw.kind !== 'comment' &&
+      tok.kind !== 'comment' &&
+      (prevRaw.raw === '>' || tok.raw === '<') &&
+      tok.line === prevRaw.endLine &&
+      tok.colStart > prevRaw.colEnd
+    ) {
+      filtered.push({
+        kind: 'punct',
+        raw: ' ',
+        canonical: `jsxws:${tok.colStart - prevRaw.colEnd}`,
+        line: prevRaw.endLine,
+        endLine: prevRaw.endLine,
+        colStart: prevRaw.colEnd,
+        colEnd: tok.colStart,
+      });
+    }
 
     // `(ident) =>` -> `ident =>` in JS/TS
     if (
@@ -570,6 +705,13 @@ function analyzeSemanticDiff(oldText: string, newText: string, filePath: string)
 export function isFormattingOnlyChange(oldText: string, newText: string, filePath = ''): boolean {
   if (oldText === newText) return false;
   if (oldText.length + newText.length > MAX_SEMANTIC_CHARS) return false;
+  const ext = detectExt(filePath);
+  const profile = getSemanticProfile(ext);
+  // Conservative fallback: retain files when language semantics are unknown or markup-sensitive
+  if (profile === 'exact') return false;
+  if (profile === 'indent' && (/('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(oldText) || /('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(newText))) {
+    return false;
+  }
   const oldTokens = lexSemanticTokens(oldText, filePath);
   const newTokens = lexSemanticTokens(newText, filePath);
   return tokensCanonicallyMatch(oldTokens, newTokens);
@@ -597,6 +739,110 @@ function buildSpansFromRanges(lineText: string, ranges: [number, number][] | und
   return out;
 }
 
+const MAX_DIFF_EDIT_LENGTH = 1200;
+const MAX_WORD_DIFF_BLOCK_PAIRS = 120;
+const MAX_WORD_DIFF_TOTAL_PAIRS = 250;
+
+interface StructuredHunkLike {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+
+function computeStructuredHunks(
+  oldText: string,
+  newText: string,
+  options: { context: number; ignoreWhitespace: boolean },
+): StructuredHunkLike[] {
+  const patch = structuredPatch('a', 'b', oldText, newText, '', '', {
+    context: options.context,
+    ignoreWhitespace: options.ignoreWhitespace,
+    maxEditLength: MAX_DIFF_EDIT_LENGTH,
+  });
+  if (patch) return patch.hunks;
+
+  // Fast O(N) prefix/suffix fallback when Myers edit distance exceeds interactive budget (e.g. 4,000 rewritten lines)
+  const oldAll = splitContentLines(oldText);
+  const newAll = splitContentLines(newText);
+  const oldNormalized = oldText.replace(/\r\n/g, '\n');
+  const newNormalized = newText.replace(/\r\n/g, '\n');
+  const oldTrailingNl = oldNormalized.length === 0 || oldNormalized.endsWith('\n');
+  const newTrailingNl = newNormalized.length === 0 || newNormalized.endsWith('\n');
+  const eqLine = (a: string, b: string) => (options.ignoreWhitespace ? a.trim() === b.trim() : a === b);
+
+  let prefixLen = 0;
+  const minLen = Math.min(oldAll.length, newAll.length);
+  while (prefixLen < minLen && eqLine(oldAll[prefixLen]!, newAll[prefixLen]!)) {
+    if (
+      !options.ignoreWhitespace &&
+      prefixLen === oldAll.length - 1 &&
+      prefixLen === newAll.length - 1 &&
+      oldTrailingNl !== newTrailingNl
+    ) {
+      break;
+    }
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  while (
+    suffixLen < oldAll.length - prefixLen &&
+    suffixLen < newAll.length - prefixLen &&
+    eqLine(oldAll[oldAll.length - 1 - suffixLen]!, newAll[newAll.length - 1 - suffixLen]!)
+  ) {
+    if (!options.ignoreWhitespace && suffixLen === 0 && oldTrailingNl !== newTrailingNl) {
+      break;
+    }
+    suffixLen++;
+  }
+
+  if (prefixLen === oldAll.length && prefixLen === newAll.length && (options.ignoreWhitespace || oldTrailingNl === newTrailingNl)) {
+    return [];
+  }
+
+  const ctxBefore = Math.min(options.context, prefixLen);
+  const ctxAfter = Math.min(options.context, suffixLen);
+  const oldChangeEnd = oldAll.length - suffixLen;
+  const newChangeEnd = newAll.length - suffixLen;
+  const lines: string[] = [];
+
+  for (let k = prefixLen - ctxBefore; k < prefixLen; k++) {
+    lines.push(` ${oldAll[k]!}`);
+  }
+  for (let k = prefixLen; k < oldChangeEnd; k++) {
+    lines.push(`-${oldAll[k]!}`);
+    if (k === oldAll.length - 1 && !oldTrailingNl) {
+      lines.push('\\ No newline at end of file');
+    }
+  }
+  for (let k = prefixLen; k < newChangeEnd; k++) {
+    lines.push(`+${newAll[k]!}`);
+    if (k === newAll.length - 1 && !newTrailingNl) {
+      lines.push('\\ No newline at end of file');
+    }
+  }
+  for (let k = newChangeEnd; k < newChangeEnd + ctxAfter; k++) {
+    lines.push(` ${newAll[k]!}`);
+    if (k === newAll.length - 1 && !newTrailingNl) {
+      lines.push('\\ No newline at end of file');
+    }
+  }
+
+  const oldCount = ctxBefore + (oldChangeEnd - prefixLen) + ctxAfter;
+  const newCount = ctxBefore + (newChangeEnd - prefixLen) + ctxAfter;
+  return [
+    {
+      oldStart: oldCount === 0 && oldAll.length === 0 ? 0 : prefixLen - ctxBefore + 1,
+      oldLines: oldCount,
+      newStart: newCount === 0 && newAll.length === 0 ? 0 : prefixLen - ctxBefore + 1,
+      newLines: newCount,
+      lines,
+    },
+  ];
+}
+
 /** GIT-R21, R22, R36: constructs Inline & Side-by-Side rows, word-level spans, context folds, and formatting-noise filtering. */
 export function buildDiffModel(oldText: string, newText: string, options: BuildDiffOptions = {}): GitFileDiffModel {
   const contextLines = options.contextLines ?? 3;
@@ -608,7 +854,7 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
   const oldAll = splitContentLines(oldText);
   const newAll = splitContentLines(newText);
 
-  const patch = structuredPatch('a', 'b', oldText, newText, '', '', {
+  const rawHunks = computeStructuredHunks(oldText, newText, {
     context: contextLines,
     ignoreWhitespace,
   });
@@ -621,6 +867,7 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
   let additions = 0;
   let deletions = 0;
   let hiddenFormattingHunkCount = 0;
+  let remainingWordPairs = MAX_WORD_DIFF_TOTAL_PAIRS;
 
   const emitGap = (foldId: string, oldFrom: number, oldTo: number, newFrom: number) => {
     const total = oldTo - oldFrom + 1;
@@ -658,7 +905,7 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
     }
   };
 
-  if (patch.hunks.length === 0) {
+  if (rawHunks.length === 0) {
     return {
       additions: 0,
       deletions: 0,
@@ -673,8 +920,8 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
   let prevOldEnd = 0;
   let prevNewEnd = 0;
 
-  for (let hunkIndex = 0; hunkIndex < patch.hunks.length; hunkIndex++) {
-    const h = patch.hunks[hunkIndex]!;
+  for (let hunkIndex = 0; hunkIndex < rawHunks.length; hunkIndex++) {
+    const h = rawHunks[hunkIndex]!;
     if (h.oldLines > 0 && h.oldStart > prevOldEnd + 1) {
       emitGap(`fold-before-${hunkIndex}`, prevOldEnd + 1, h.oldStart - 1, prevNewEnd + 1);
     } else if (h.oldLines === 0 && h.newLines > 0 && h.newStart > prevNewEnd + 1 && oldAll.length >= h.oldStart + 1) {
@@ -809,11 +1056,15 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
           }
         } else {
           const pairCount = Math.min(dels.length, adds.length);
-          for (let k = 0; k < pairCount; k++) {
-            const pairSpans = computeWordPair(dels[k]!.text, adds[k]!.text);
-            if (pairSpans) {
-              dels[k]!.wordSpans = pairSpans.oldSpans;
-              adds[k]!.wordSpans = pairSpans.newSpans;
+          if (pairCount <= MAX_WORD_DIFF_BLOCK_PAIRS && remainingWordPairs > 0) {
+            const limit = Math.min(pairCount, remainingWordPairs);
+            for (let k = 0; k < limit; k++) {
+              remainingWordPairs--;
+              const pairSpans = computeWordPair(dels[k]!.text, adds[k]!.text);
+              if (pairSpans) {
+                dels[k]!.wordSpans = pairSpans.oldSpans;
+                adds[k]!.wordSpans = pairSpans.newSpans;
+              }
             }
           }
         }
@@ -854,7 +1105,7 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
 
 export type PatchApplyTarget = 'stage' | 'unstage' | 'discard';
 
-/** GIT-R24: builds an exact unified patch for a single hunk, mapping filtered hunks back to exact line numbers when `ignoreWhitespace` is active. */
+/** GIT-R24: builds an exact standalone unified patch for a single hunk without carrying unselected prior hunk offsets. */
 export function buildHunkPatch(input: {
   oldPath: string;
   newPath: string;
@@ -865,62 +1116,42 @@ export function buildHunkPatch(input: {
   ignoreWhitespace?: boolean;
   target?: PatchApplyTarget;
   status?: GitFileStatus;
+  oldMode?: string | null;
+  newMode?: string | null;
 }): string | null {
   const context = input.contextLines ?? 3;
-  if (input.ignoreWhitespace) {
-    const visiblePatch = structuredPatch(input.oldPath, input.newPath, input.oldText, input.newText, '', '', {
-      context,
-      ignoreWhitespace: true,
-    });
-    const vh = visiblePatch.hunks[input.hunkIndex];
-    if (!vh) return null;
-    const selectedOldLines = new Set<number>();
-    const selectedNewLines = new Set<number>();
-    let curOld = vh.oldStart;
-    let curNew = vh.newStart;
-    for (const raw of vh.lines) {
-      if (raw.startsWith('\\')) continue;
-      if (raw.startsWith('-')) selectedOldLines.add(curOld++);
-      else if (raw.startsWith('+')) selectedNewLines.add(curNew++);
-      else {
-        curOld++;
-        curNew++;
-      }
-    }
-    return buildSelectedLinesPatch({
-      oldPath: input.oldPath,
-      newPath: input.newPath,
-      oldText: input.oldText,
-      newText: input.newText,
-      selectedOldLines,
-      selectedNewLines,
-      target: input.target ?? 'stage',
-      contextLines: context,
-      status: input.status,
-    });
-  }
-
-  const patch = structuredPatch(input.oldPath, input.newPath, input.oldText, input.newText, '', '', {
+  const visibleHunks = computeStructuredHunks(input.oldText, input.newText, {
     context,
-    ignoreWhitespace: false,
+    ignoreWhitespace: Boolean(input.ignoreWhitespace),
   });
-  const h = patch.hunks[input.hunkIndex];
-  if (!h) return null;
-  const canCreate = input.status === 'A' || input.status === 'U';
-  const canDelete = input.status === 'D';
-  const isEmptyOld = input.oldText.length === 0 && h.oldLines === 0;
-  const isEmptyNew = input.newText.length === 0 && h.newLines === 0;
-  const oldHeader = canCreate && isEmptyOld ? '--- /dev/null' : `--- a/${input.oldPath}`;
-  const newHeader = canDelete && isEmptyNew ? '+++ /dev/null' : `+++ b/${input.newPath}`;
-  const oldStart = isEmptyOld ? 0 : h.oldStart;
-  const newStart = isEmptyNew ? 0 : h.newStart;
-  return [
-    oldHeader,
-    newHeader,
-    `@@ -${oldStart},${h.oldLines} +${newStart},${h.newLines} @@`,
-    ...h.lines,
-    '',
-  ].join('\n');
+  const vh = visibleHunks[input.hunkIndex];
+  if (!vh) return null;
+  const selectedOldLines = new Set<number>();
+  const selectedNewLines = new Set<number>();
+  let curOld = vh.oldStart;
+  let curNew = vh.newStart;
+  for (const raw of vh.lines) {
+    if (raw.startsWith('\\')) continue;
+    if (raw.startsWith('-')) selectedOldLines.add(curOld++);
+    else if (raw.startsWith('+')) selectedNewLines.add(curNew++);
+    else {
+      curOld++;
+      curNew++;
+    }
+  }
+  return buildSelectedLinesPatch({
+    oldPath: input.oldPath,
+    newPath: input.newPath,
+    oldText: input.oldText,
+    newText: input.newText,
+    selectedOldLines,
+    selectedNewLines,
+    target: input.target ?? 'stage',
+    contextLines: context,
+    status: input.status,
+    oldMode: input.oldMode,
+    newMode: input.newMode,
+  });
 }
 
 /**
@@ -937,13 +1168,15 @@ export function buildSelectedLinesPatch(input: {
   target: PatchApplyTarget;
   contextLines?: number;
   status?: GitFileStatus;
+  oldMode?: string | null;
+  newMode?: string | null;
 }): string | null {
   if (input.selectedOldLines.size === 0 && input.selectedNewLines.size === 0) return null;
-  const patch = structuredPatch(input.oldPath, input.newPath, input.oldText, input.newText, '', '', {
+  const rawHunks = computeStructuredHunks(input.oldText, input.newText, {
     context: input.contextLines ?? 3,
     ignoreWhitespace: false,
   });
-  if (patch.hunks.length === 0) return null;
+  if (rawHunks.length === 0) return null;
 
   const isForward = input.target === 'stage';
   const renderedHunks: string[] = [];
@@ -951,7 +1184,7 @@ export function buildSelectedLinesPatch(input: {
   let totalOldCount = 0;
   let totalNewCount = 0;
 
-  for (const h of patch.hunks) {
+  for (const h of rawHunks) {
     interface RawHunkEntry {
       prefix: ' ' | '-' | '+';
       text: string;
@@ -1088,8 +1321,14 @@ export function buildSelectedLinesPatch(input: {
   const isDeletedFile = canDelete && input.newText.length === 0 && totalNewCount === 0;
   const oldHeader = isNewFile ? '--- /dev/null' : `--- a/${input.oldPath}`;
   const newHeader = isDeletedFile ? '+++ /dev/null' : `+++ b/${input.newPath}`;
+  const extendedHeaders: string[] = [];
+  if (isNewFile && input.newMode && input.newMode !== '000000' && input.newMode !== '100644') {
+    extendedHeaders.push(`diff --git a/${input.oldPath} b/${input.newPath}`, `new file mode ${input.newMode}`);
+  } else if (isDeletedFile && input.oldMode && input.oldMode !== '000000' && input.oldMode !== '100644') {
+    extendedHeaders.push(`diff --git a/${input.oldPath} b/${input.newPath}`, `deleted file mode ${input.oldMode}`);
+  }
 
-  return [oldHeader, newHeader, ...renderedHunks, ''].join('\n');
+  return [...extendedHeaders, oldHeader, newHeader, ...renderedHunks, ''].join('\n');
 }
 
 export type CodeTokenKind = 'plain' | 'keyword' | 'string' | 'comment' | 'number' | 'type';

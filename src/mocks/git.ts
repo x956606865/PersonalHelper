@@ -244,21 +244,33 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
     'git.stashApply': value => write(value.repositoryId, { branch: false }, state => {
-      if (!state.stashes[value.index]) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      const targetStash = state.stashes[value.index];
+      if (!targetStash) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      if (value.expectedHash && targetStash.hash !== value.expectedHash) {
+        return rejected('git-failed', status(value.repositoryId, state), 'Stash 栈已发生变化，目标条目与预览不一致，请刷新后重试。');
+      }
       state.dirty = true;
-      record(value.repositoryId, ['stash', 'apply', `stash@{${value.index}}`], 0);
+      record(value.repositoryId, ['stash', 'apply', ...(value.reinstateIndex ? ['--index'] : []), `stash@{${value.index}}`], 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
     'git.stashPop': value => write(value.repositoryId, { branch: false }, state => {
-      if (!state.stashes[value.index]) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      const targetStash = state.stashes[value.index];
+      if (!targetStash) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      if (value.expectedHash && targetStash.hash !== value.expectedHash) {
+        return rejected('git-failed', status(value.repositoryId, state), 'Stash 栈已发生变化，目标条目与预览不一致，请刷新后重试。');
+      }
       state.stashes.splice(value.index, 1);
       state.stashes.forEach((s, idx) => { s.index = idx; s.ref = `stash@{${idx}}`; });
       state.dirty = true;
-      record(value.repositoryId, ['stash', 'pop', `stash@{${value.index}}`], 0);
+      record(value.repositoryId, ['stash', 'pop', ...(value.reinstateIndex ? ['--index'] : []), `stash@{${value.index}}`], 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
     'git.stashDrop': value => write(value.repositoryId, { branch: false }, state => {
-      if (!state.stashes[value.index]) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      const targetStash = state.stashes[value.index];
+      if (!targetStash) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      if (value.expectedHash && targetStash.hash !== value.expectedHash) {
+        return rejected('git-failed', status(value.repositoryId, state), 'Stash 栈已发生变化，目标条目与预览不一致，请刷新后重试。');
+      }
       state.stashes.splice(value.index, 1);
       state.stashes.forEach((s, idx) => { s.index = idx; s.ref = `stash@{${idx}}`; });
       record(value.repositoryId, ['stash', 'drop', `stash@{${value.index}}`], 0);
@@ -437,6 +449,10 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         state.ahead = 0; state.behind = 0; record(value.repositoryId, args, 0);
         return { kind: 'done', status: status(value.repositoryId, state) };
       }
+      const slashIdx = state.upstream.indexOf('/');
+      args = slashIdx > 0
+        ? ['push', state.upstream.slice(0, slashIdx), `HEAD:refs/heads/${state.upstream.slice(slashIdx + 1)}`]
+        : ['push', 'origin', `HEAD:refs/heads/${state.branch}`];
       if (state.authFails) { record(value.repositoryId, args, 128); return rejected('auth', current); }
       if (state.behind > 0) { record(value.repositoryId, args, 1); return rejected('non-fast-forward', current); }
       state.ahead = 0; record(value.repositoryId, args, 0);

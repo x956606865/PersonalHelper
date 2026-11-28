@@ -90,4 +90,23 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('G22: addPathToIgnoreRules anchors root paths and escapes leading #/! and glob characters', () => {
+    const hashRules = addPathToIgnoreRules('', '#local.env');
+    const hashMatcher = compileLocalIgnoreRules(hashRules);
+    assert.equal(isPathLocallyIgnored('#local.env', hashMatcher), true, '#local.env must not be treated as a comment');
+
+    const rootRules = addPathToIgnoreRules('', 'notes.md');
+    const rootMatcher = compileLocalIgnoreRules(rootRules);
+    assert.equal(isPathLocallyIgnored('notes.md', rootMatcher), true);
+    assert.equal(isPathLocallyIgnored('docs/notes.md', rootMatcher), false, 'ignoring root notes.md must not ignore subdirectory notes.md');
+
+    const globRules = addPathToIgnoreRules('', 'src/[id]*.tsx');
+    const globMatcher = compileLocalIgnoreRules(globRules);
+    assert.equal(isPathLocallyIgnored('src/[id]*.tsx', globMatcher), true);
+    assert.equal(isPathLocallyIgnored('src/i_anything.tsx', globMatcher), false, 'glob characters in file path must be escaped');
+
+    const afterRemove = removePathFromIgnoreRules(hashRules, '#local.env');
+    assert.equal(isPathLocallyIgnored('#local.env', compileLocalIgnoreRules(afterRemove)), false);
+  });
 });

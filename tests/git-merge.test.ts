@@ -129,4 +129,86 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
       'modified-by-ours\n',
     );
   });
+
+  it('G15, G16, G17 & G18: preserves CRLF, parses custom conflict-marker-size, flags unparsed conflicts, and bounds manual edits', () => {
+    // G15: CRLF line endings preserved on clean context and resolved blocks
+    const crlfWt = [
+      'const header = 1;',
+      '<<<<<<< HEAD',
+      'const mode = "ours";',
+      '=======',
+      'const mode = "theirs";',
+      '>>>>>>> branch',
+      'const footer = 2;',
+    ].join('\r\n') + '\r\n';
+    const crlfDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'const header = 1;\r\nconst mode = "base";\r\nconst footer = 2;\r\n',
+      oursText: 'const header = 1;\r\nconst mode = "ours";\r\nconst footer = 2;\r\n',
+      theirsText: 'const header = 1;\r\nconst mode = "theirs";\r\nconst footer = 2;\r\n',
+      worktreeText: crlfWt,
+    });
+    assert.equal(
+      composeConflictResult(crlfDoc, { 0: { choice: 'current' } }),
+      'const header = 1;\r\nconst mode = "ours";\r\nconst footer = 2;\r\n',
+    );
+
+    // G16: custom `conflict-marker-size=5` (`<<<<<`, `=====`, `>>>>>`)
+    const marker5Wt = 'top\n<<<<< HEAD\nours-5\n=====\ntheirs-5\n>>>>> topic\nbottom\n';
+    assert.equal(hasConflictMarkers(marker5Wt), true);
+    const marker5Doc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'top\nbase-5\nbottom\n',
+      oursText: 'top\nours-5\nbottom\n',
+      theirsText: 'top\ntheirs-5\nbottom\n',
+      worktreeText: marker5Wt,
+    });
+    assert.equal(marker5Doc.conflicts.length, 1);
+    assert.equal(composeConflictResult(marker5Doc, { 0: { choice: 'incoming' } }), 'top\ntheirs-5\nbottom\n');
+
+    // G17: `-merge` attribute leaves worktree without markers while stages 2 & 3 remain unmerged
+    const noMarkerDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'v0\n',
+      oursText: 'v-ours\n',
+      theirsText: 'v-theirs\n',
+      worktreeText: 'v-ours\n',
+    });
+    assert.equal((noMarkerDoc as { unparsedConflict?: boolean }).unparsedConflict, true);
+    assert.equal(countRemainingConflicts(noMarkerDoc, {}), 1, 'unparsed UU conflict must never report 0 remaining conflicts');
+
+    // G18: manual edit spanning conflict #0 + middle clean context must NOT swallow untouched conflict #1
+    const twoBlockWt = [
+      '<<<<<<< HEAD',
+      'c1-ours',
+      '=======',
+      'c1-theirs',
+      '>>>>>>> topic',
+      'ctx-mid',
+      '<<<<<<< HEAD',
+      'c2-ours',
+      '=======',
+      'c2-theirs',
+      '>>>>>>> topic',
+    ].join('\n') + '\n';
+    const twoDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: null,
+      oursText: null,
+      theirsText: null,
+      worktreeText: twoBlockWt,
+    });
+    const initDec: Record<number, ConflictBlockDecision> = {
+      0: { choice: 'current' },
+      1: { choice: 'current' },
+    };
+    // Composed is `c1-ours\nctx-mid\nc2-ours\n`. Replace `c1-ours\nctx-mid` while leaving `c2-ours` untouched:
+    const afterManual = applyManualResultEdit(twoDoc, initDec, 'c1-manual\nctx-edited\nc2-ours\n');
+    const switchedSecond = { ...afterManual.decisions, 1: { choice: 'incoming' as const } };
+    assert.equal(
+      composeConflictResult(afterManual.doc, switchedSecond),
+      'c1-manual\nctx-edited\nc2-theirs\n',
+      'switching conflict #1 to incoming must not duplicate c2-ours',
+    );
+  });
 });

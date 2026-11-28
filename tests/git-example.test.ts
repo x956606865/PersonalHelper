@@ -15,7 +15,7 @@ test('the example runs the main path: register, diverged pull, conflicting pick,
   assert.deepEqual(report.steps, ['pull → 与 origin/main 已分叉，请选择 rebase 或 merge', 'pull --rebase → 完成：main，领先 1、落后 0',
     'cherry-pick → cherry-pick 冲突：src/export.ts', 'abort → 完成：main，领先 1、落后 0', 'cherry-pick → cherry-pick 冲突：src/export.ts',
     'continue → 完成：main，领先 4、落后 0', 'push → 完成：main，领先 0、落后 0']);
-  assert.equal(report.lastCommand, 'git push');
+  assert.equal(report.lastCommand, 'git push origin HEAD:refs/heads/main');
 });
 
 test('a lost write reply is settled by reading status, and the write is not sent twice', async () => {

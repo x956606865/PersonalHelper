@@ -397,9 +397,9 @@ export interface GitStashesSidebarProps {
   onPushStash: (message: string, includeUntracked: boolean, keepIndex: boolean) => Promise<boolean>;
   onSelectStash: (index: number) => void;
   onSelectPath: (path: string) => void;
-  onApplyStash: (index: number) => void;
-  onPopStash: (index: number) => void;
-  onDropStash: (index: number) => void;
+  onApplyStash: (stash: GitStashEntry) => void;
+  onPopStash: (stash: GitStashEntry) => void;
+  onDropStash: (stash: GitStashEntry) => void;
   onCopyPath: (path: string) => void;
 }
 
@@ -512,7 +512,7 @@ export function GitStashesSidebar({
                           aria-label={`弹出恢复 ${s.ref}`}
                           data-hint="弹出并恢复更改 (Stash Pop)"
                           disabled={busy}
-                          onClick={() => onPopStash(s.index)}
+                          onClick={() => onPopStash(s)}
                         >
                           <Icon name="upload" size={12} />
                         </button>
@@ -522,7 +522,7 @@ export function GitStashesSidebar({
                           aria-label={`应用 ${s.ref}`}
                           data-hint="应用更改并保留此记录 (Stash Apply)"
                           disabled={busy}
-                          onClick={() => onApplyStash(s.index)}
+                          onClick={() => onApplyStash(s)}
                         >
                           <Icon name="copy" size={12} />
                         </button>
@@ -571,9 +571,9 @@ export function GitStashesSidebar({
                 type="button"
                 className="btn btn-sm btn-danger"
                 onClick={() => {
-                  const idx = dropTarget.index;
+                  const target = dropTarget;
                   setDropTarget(null);
-                  onDropStash(idx);
+                  onDropStash(target);
                 }}
               >
                 确认丢弃
