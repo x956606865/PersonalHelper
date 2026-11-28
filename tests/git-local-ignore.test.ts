@@ -147,4 +147,15 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     assert.equal(isPathLocallyIgnored('report\t', m11), true, '#11: exact trailing-TAB filename must be ignored');
     assert.equal(isPathLocallyIgnored('report', m11), false, '#11: sibling filename without TAB must remain visible');
   });
+
+  it('R5-#14: un-ignoring literal wildcard-named file `cache*.json` preserves shared wildcard rule `/cache*.json` for `cache2.json`', () => {
+    const start = '/cache*.json\n';
+    assert.equal(isPathLocallyIgnored('cache*.json', compileLocalIgnoreRules(start)), true);
+    assert.equal(isPathLocallyIgnored('cache2.json', compileLocalIgnoreRules(start)), true);
+
+    const next = removePathFromIgnoreRules(start, 'cache*.json');
+    const matcher = compileLocalIgnoreRules(next);
+    assert.equal(isPathLocallyIgnored('cache*.json', matcher), false, '#14: literal cache*.json must be un-ignored');
+    assert.equal(isPathLocallyIgnored('cache2.json', matcher), true, '#14: cache2.json must stay ignored by /cache*.json');
+  });
 });

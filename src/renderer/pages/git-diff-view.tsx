@@ -691,7 +691,7 @@ export function GitDiffView(props: GitDiffViewProps) {
           </div>
         )}
 
-        {diff.kind === 'text' && !hasModeMutation && filterFormattingNoise && model?.formattingOnlyFile && (
+        {diff.kind === 'text' && !diff.cleanFiltered && !hasModeMutation && filterFormattingNoise && model?.formattingOnlyFile && (
           <div className="git-formatting-file-banner" role="status">
             <div className="git-formatting-fold-left">
               <Icon name="sparkles" size={14} />

@@ -407,7 +407,7 @@ export interface GitChangesSidebarProps {
   onCommit: () => void;
   onCommitAndPush: () => void;
   onSelectFile: (selection: SelectedGitFile) => void;
-  onStagePaths: (paths: string[]) => void;
+  onStagePaths: (paths: string[], opts?: { allowConflicted?: boolean }) => void;
   onStageAll: () => void;
   onUnstagePaths: (paths: string[]) => void;
   onUnstageAll: () => void;
@@ -556,7 +556,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
             aria-label={`标记已解决并暂存 ${entry.path}`}
             data-hint="将当前工作区内容标为已解决并暂存"
             disabled={busy}
-            onClick={() => onStagePaths([entry.path])}
+            onClick={() => onStagePaths([entry.path], { allowConflicted: true })}
           >
             <Icon name="plus" size={12} />
           </button>

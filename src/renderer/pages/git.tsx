@@ -48,11 +48,18 @@ type StatusEntry = { status: GitStatus } | { failed: string };
 type Tone = 'ok' | 'warn' | 'bad' | '';
 type Choice = Extract<GitOperationResult, { kind: 'needs-choice' }>;
 type DiscardConfirm =
-  | { kind: 'all'; count: number; paths: string[]; hasUntracked: boolean }
+  | {
+      kind: 'all';
+      count: number;
+      paths: string[];
+      hasUntracked: boolean;
+      targetKinds: Record<string, 'tracked' | 'untracked'>;
+    }
   | {
       kind: 'paths';
       paths: string[];
       hasUntracked: boolean;
+      targetKinds: Record<string, 'tracked' | 'untracked'>;
       customTitle?: string;
       expectedSnapshots?: Record<string, string>;
     }
@@ -406,6 +413,7 @@ function RepoWorkbench({
         if (!res.ok || res.value.kind !== 'text') return null;
         const d = res.value;
         if (
+          d.cleanFiltered ||
           d.modeChanged ||
           d.oldMode === '120000' ||
           d.newMode === '120000' ||
@@ -755,6 +763,15 @@ function RepoWorkbench({
     }
   };
 
+  const buildDiscardTargetKinds = (paths: readonly string[]): Record<string, 'tracked' | 'untracked'> => {
+    const byPath = new Map((changes?.unstaged ?? []).map((c) => [c.path, c.untracked]));
+    const out: Record<string, 'tracked' | 'untracked'> = {};
+    for (const p of paths) {
+      out[p] = byPath.get(p) ? 'untracked' : 'tracked';
+    }
+    return out;
+  };
+
   const stageVisibleChanges = () => {
     const paths = visibleUnstagedEntries.map((c) => c.path);
     if (paths.length === 0) return Promise.resolve(undefined);
@@ -762,7 +779,7 @@ function RepoWorkbench({
       locallyIgnoredPaths.size > 0
         ? `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`
         : '已全部暂存';
-    return write(() => api.git.stage({ repositoryId, paths }), doneMsg);
+    return write(() => api.git.stage({ repositoryId, paths, excludeConflicted: true }), doneMsg);
   };
 
   const toggleLocalIgnorePath = async (targetPath: string, currentlyIgnored: boolean) => {
@@ -1056,7 +1073,15 @@ function RepoWorkbench({
                   onCommit={() => void executeCommit(false)}
                   onCommitAndPush={() => void executeCommit(true)}
                   onSelectFile={setSelectedFile}
-                  onStagePaths={(paths) => void write(() => api.git.stage({ repositoryId, paths }))}
+                  onStagePaths={(paths, opts) =>
+                    void write(() =>
+                      api.git.stage({
+                        repositoryId,
+                        paths,
+                        ...(opts?.allowConflicted ? {} : { excludeConflicted: true }),
+                      }),
+                    )
+                  }
                   onStageAll={() => void stageVisibleChanges()}
                   onUnstagePaths={(paths) => void write(() => api.git.unstage({ repositoryId, paths }))}
                   onUnstageAll={() => {
@@ -1064,7 +1089,12 @@ function RepoWorkbench({
                     void write(() => api.git.unstage({ repositoryId, all: true }), '已全部取消暂存');
                   }}
                   onRequestDiscardPaths={(paths, hasUntracked) =>
-                    setDiscardConfirm({ kind: 'paths', paths, hasUntracked })
+                    setDiscardConfirm({
+                      kind: 'paths',
+                      paths,
+                      hasUntracked,
+                      targetKinds: buildDiscardTargetKinds(paths),
+                    })
                   }
                   onRequestDiscardAll={() => {
                     const visiblePaths = visibleUnstagedEntries.map((c) => c.path);
@@ -1073,10 +1103,12 @@ function RepoWorkbench({
                       count: visiblePaths.length,
                       paths: visiblePaths,
                       hasUntracked: Boolean(visibleUnstagedEntries.some((c) => c.untracked)),
+                      targetKinds: buildDiscardTargetKinds(visiblePaths),
                     });
                   }}
                   onRequestDiscardFormattingOnly={(paths) => {
                     const expectedSnapshots: Record<string, string> = {};
+                    const targetKinds: Record<string, 'tracked' | 'untracked'> = {};
                     for (const p of paths) {
                       const tok = formattingOnlySnapshots.get(p);
                       if (!tok) {
@@ -1085,11 +1117,13 @@ function RepoWorkbench({
                         return;
                       }
                       expectedSnapshots[p] = tok;
+                      targetKinds[p] = 'tracked';
                     }
                     setDiscardConfirm({
                       kind: 'paths',
                       paths,
                       hasUntracked: false,
+                      targetKinds,
                       customTitle: `放弃 ${paths.length} 个仅包含格式化修改的文件？`,
                       expectedSnapshots,
                     });
@@ -1326,7 +1360,7 @@ function RepoWorkbench({
                 }
                 onStageFile={() => {
                   const targetPath = diffState.diff?.newPath ?? selectedFile.path;
-                  void write(() => api.git.stage({ repositoryId, paths: [targetPath] }));
+                  void write(() => api.git.stage({ repositoryId, paths: [targetPath], excludeConflicted: true }));
                 }}
                 onUnstageFile={() => {
                   const targetPath = diffState.diff?.newPath ?? selectedFile.path;
@@ -1337,7 +1371,12 @@ function RepoWorkbench({
                   const isUntracked = Boolean(
                     changes?.unstaged.find((c) => c.path === targetPath)?.untracked,
                   );
-                  setDiscardConfirm({ kind: 'paths', paths: [targetPath], hasUntracked: isUntracked });
+                  setDiscardConfirm({
+                    kind: 'paths',
+                    paths: [targetPath],
+                    hasUntracked: isUntracked,
+                    targetKinds: buildDiscardTargetKinds([targetPath]),
+                  });
                 }}
                 onDiscardFormattingOnlyFile={() => {
                   const d = diffState.diff;
@@ -1350,6 +1389,7 @@ function RepoWorkbench({
                     kind: 'paths',
                     paths: [targetPath],
                     hasUntracked: false,
+                    targetKinds: { [targetPath]: 'tracked' },
                     customTitle: `放弃纯格式文件 "${targetPath}" 的更改？`,
                     expectedSnapshots: { [targetPath]: d.worktreeToken },
                   });
@@ -1472,7 +1512,13 @@ function RepoWorkbench({
                   setDiscardConfirm(undefined);
                   if (currentConfirm.kind === 'all') {
                     void write(
-                      () => api.git.discard({ repositoryId, paths: currentConfirm.paths, includeUntracked: true }),
+                      () =>
+                        api.git.discard({
+                          repositoryId,
+                          paths: currentConfirm.paths,
+                          includeUntracked: currentConfirm.hasUntracked,
+                          targetKinds: currentConfirm.targetKinds,
+                        }),
                       '已放弃全部更改',
                     );
                   } else if (currentConfirm.kind === 'patch') {
@@ -1494,7 +1540,8 @@ function RepoWorkbench({
                         api.git.discard({
                           repositoryId,
                           paths: currentConfirm.paths,
-                          includeUntracked: !currentConfirm.expectedSnapshots,
+                          includeUntracked: currentConfirm.hasUntracked && !currentConfirm.expectedSnapshots,
+                          targetKinds: currentConfirm.targetKinds,
                           ...(currentConfirm.expectedSnapshots
                             ? { expectedSnapshots: currentConfirm.expectedSnapshots }
                             : {}),

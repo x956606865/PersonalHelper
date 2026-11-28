@@ -216,6 +216,21 @@ function normalizeJsStringValue(quote: string, inner: string): string {
   return out;
 }
 
+function stripUnescapedLineTrailingSpace(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const ch = line[end - 1]!;
+    if (ch !== ' ' && ch !== '\t') break;
+    let backslashes = 0;
+    while (end - 1 - backslashes > 0 && line[end - 2 - backslashes] === '\\') {
+      backslashes++;
+    }
+    if (backslashes % 2 === 1) break;
+    end--;
+  }
+  return line.slice(0, end);
+}
+
 /** Tokenizes source text into semantic tokens with exact 1-based line & 0-based column coordinates. */
 export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] {
   const ext = detectExt(filePath);
@@ -229,10 +244,11 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       const rawLine = lines[idx]!;
       let canonLine = rawLine;
       if (profile === 'indent') {
-        canonLine = rawLine.replace(/[ \t]+$/, '');
+        canonLine = stripUnescapedLineTrailingSpace(rawLine);
       } else if (profile === 'markdown') {
-        // Preserve 2+ trailing spaces (CommonMark hard line break) while trimming a single accidental space/tab
-        canonLine = rawLine.replace(/(?<![ ])[ \t]$/, '');
+        // Preserve 2+ trailing spaces (CommonMark hard line break) and backslash-escaped spaces while trimming a single unescaped space/tab
+        const trimmedOne = stripUnescapedLineTrailingSpace(rawLine);
+        canonLine = rawLine.length - trimmedOne.length >= 2 ? rawLine : trimmedOne;
       }
       out.push({
         kind: 'line',
@@ -513,10 +529,11 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
   const mayContainJsx = profile === 'js-like' && (JSX_EXTS.has(ext) || normalized.includes('</') || normalized.includes('/>'));
   const filtered: SemanticToken[] = [];
   const parenStack: ('(' | 'control(' | '{' | '[')[] = [];
-  const jsxTagStack: string[] = [];
+  type JsxModeFrame = { kind: 'tag'; tag: string } | { kind: 'expr'; braceDepth: number };
+  const jsxStack: JsxModeFrame[] = [];
   let pendingJsxOpenTag: string | null = null;
+  let pendingJsxOpenBraceDepth = 0;
   let pendingJsxCloseTag = false;
-  const jsxExprBraceDepths: number[] = [];
   let prevWasRestrictedAsi = false;
   let prevClosedControlHeader = false;
   let prevNonCommentRaw: SemanticToken | undefined;
@@ -531,12 +548,14 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
   for (let idx = 0; idx < rawTokens.length; idx++) {
     const tok = rawTokens[idx]!;
     const prevRaw = idx > 0 ? rawTokens[idx - 1] : undefined;
-    const inJsxChildren = mayContainJsx && jsxTagStack.length > 0 && (jsxExprBraceDepths.at(-1) ?? 0) === 0;
+    const topJsx = jsxStack.at(-1);
+    const inJsxChildren = mayContainJsx && topJsx?.kind === 'tag';
     const inPreformattedJsx =
-      inJsxChildren && jsxTagStack.some((t) => t === 'pre' || t === 'code' || t === 'textarea');
+      inJsxChildren &&
+      jsxStack.some((f) => f.kind === 'tag' && (f.tag === 'pre' || f.tag === 'code' || f.tag === 'textarea'));
 
     // Preserve JSX text whitespace: inside `<pre>`/`<code>`/`<textarea>` preserve newlines & indentation too;
-    // inside any JSX child text (or adjacent to `<` / `>`) preserve exact same-line spacing!
+    // inside any JSX child text (including nested `{ ok ? <pre>...</pre> : null }`) preserve exact same-line spacing!
     if (mayContainJsx && prevRaw && prevRaw.kind !== 'comment' && tok.kind !== 'comment') {
       if (inPreformattedJsx && tok.line > prevRaw.endLine) {
         filtered.push({
@@ -565,25 +584,25 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       }
     }
 
-    // Track JSX element boundaries (`<Tag ...> ... </Tag>`) and `{...}` expression escapes inside JSX children
+    // Track recursive JSX `<Tag ...> ... </Tag>` and `{ ... }` expression frames (supporting JSX nested inside `{ ... }`!)
     if (mayContainJsx && tok.kind !== 'comment') {
-      const curExprDepth = jsxExprBraceDepths.at(-1) ?? 0;
-      if (curExprDepth > 0) {
-        if (tok.raw === '{') jsxExprBraceDepths[jsxExprBraceDepths.length - 1] = curExprDepth + 1;
-        else if (tok.raw === '}') jsxExprBraceDepths[jsxExprBraceDepths.length - 1] = curExprDepth - 1;
-      } else if (pendingJsxCloseTag) {
+      if (pendingJsxCloseTag) {
         if (tok.raw === '>') {
-          jsxTagStack.pop();
-          jsxExprBraceDepths.pop();
+          if (jsxStack.at(-1)?.kind === 'tag') jsxStack.pop();
           pendingJsxCloseTag = false;
         }
       } else if (pendingJsxOpenTag !== null) {
-        if (tok.raw === '/' && rawTokens[idx + 1]?.raw === '>') {
-          pendingJsxOpenTag = null;
-        } else if (tok.raw === '>') {
-          jsxTagStack.push(pendingJsxOpenTag);
-          jsxExprBraceDepths.push(0);
-          pendingJsxOpenTag = null;
+        if (tok.raw === '{') {
+          pendingJsxOpenBraceDepth++;
+        } else if (tok.raw === '}' && pendingJsxOpenBraceDepth > 0) {
+          pendingJsxOpenBraceDepth--;
+        } else if (pendingJsxOpenBraceDepth === 0) {
+          if (tok.raw === '/' && rawTokens[idx + 1]?.raw === '>') {
+            pendingJsxOpenTag = null;
+          } else if (tok.raw === '>') {
+            jsxStack.push({ kind: 'tag', tag: pendingJsxOpenTag });
+            pendingJsxOpenTag = null;
+          }
         }
       } else if (tok.raw === '<') {
         const nxt1 = rawTokens[idx + 1];
@@ -591,13 +610,37 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
         if (nxt1?.raw === '/' && (nxt2?.kind === 'word' || nxt2?.raw === '>')) {
           pendingJsxCloseTag = true;
         } else if (nxt1?.kind === 'word') {
-          pendingJsxOpenTag = nxt1.raw;
+          const canOpenJsx =
+            topJsx?.kind === 'tag' ||
+            !prevNonCommentRaw ||
+            prevNonCommentRaw.raw === '=>' ||
+            prevNonCommentRaw.raw === '(' ||
+            prevNonCommentRaw.raw === '[' ||
+            prevNonCommentRaw.raw === '{' ||
+            prevNonCommentRaw.raw === '?' ||
+            prevNonCommentRaw.raw === ':' ||
+            prevNonCommentRaw.raw === ',' ||
+            prevNonCommentRaw.raw === '=' ||
+            prevNonCommentRaw.raw === '&&' ||
+            prevNonCommentRaw.raw === '||' ||
+            prevNonCommentRaw.raw === '??' ||
+            (prevNonCommentRaw.kind === 'word' && prevNonCommentRaw.raw === 'return');
+          if (canOpenJsx) {
+            pendingJsxOpenTag = nxt1.raw;
+            pendingJsxOpenBraceDepth = 0;
+          }
         } else if (nxt1?.raw === '>') {
-          // JSX fragment `<>`
           pendingJsxOpenTag = '';
+          pendingJsxOpenBraceDepth = 0;
         }
-      } else if (jsxTagStack.length > 0 && tok.raw === '{') {
-        jsxExprBraceDepths[jsxExprBraceDepths.length - 1] = 1;
+      } else if (topJsx?.kind === 'tag' && tok.raw === '{') {
+        jsxStack.push({ kind: 'expr', braceDepth: 1 });
+      } else if (topJsx?.kind === 'expr') {
+        if (tok.raw === '{') topJsx.braceDepth++;
+        else if (tok.raw === '}') {
+          topJsx.braceDepth--;
+          if (topJsx.braceDepth <= 0) jsxStack.pop();
+        }
       }
     }
 
@@ -668,12 +711,48 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       }
     }
 
+    // ECMAScript `[no LineTerminator here]` before postfix `++` / `--` and after `async`:
+    // `a++\nb` ([2, 2]) vs `a\n++b` ([1, 3]) changes operator binding and runtime result!
+    let emittedTok = tok;
+    if (profile === 'js-like') {
+      if (tok.raw === '++' || tok.raw === '--') {
+        const canBePostfix =
+          Boolean(
+            prevNonCommentRaw &&
+              tok.line === prevNonCommentRaw.endLine &&
+              ((prevNonCommentRaw.kind === 'word' &&
+                !REGEX_PREFIX_KEYWORDS.has(prevNonCommentRaw.raw) &&
+                !CONTROL_HEADER_KEYWORDS.has(prevNonCommentRaw.raw)) ||
+                prevNonCommentRaw.raw === ')' ||
+                prevNonCommentRaw.raw === ']'),
+          );
+        emittedTok = {
+          ...tok,
+          canonical: canBePostfix ? `op:post${tok.raw}` : `op:pre${tok.raw}`,
+        };
+      } else if (
+        prevNonCommentRaw?.kind === 'word' &&
+        prevNonCommentRaw.raw === 'async' &&
+        tok.line > prevNonCommentRaw.endLine
+      ) {
+        filtered.push({
+          kind: 'punct',
+          raw: '\n',
+          canonical: 'asi:async-nl',
+          line: prevNonCommentRaw.endLine,
+          endLine: tok.line,
+          colStart: prevNonCommentRaw.colEnd,
+          colEnd: tok.colStart,
+        });
+      }
+    }
+
     if (tok.kind !== 'comment') {
       prevWasRestrictedAsi = false;
       prevClosedControlHeader = tok.raw === ')' && closedParenKind === 'control(';
       prevNonCommentRaw = tok;
     }
-    filtered.push(tok);
+    filtered.push(emittedTok);
 
     // Restricted JS productions (`return`, `throw`, `break`, `continue`, `yield`) where a newline acts as `;`
     if (profile === 'js-like' && tok.kind === 'word' && ASI_RESTRICTED_WORDS.has(tok.raw)) {
@@ -1444,9 +1523,8 @@ export function formatGitPatchPath(prefix: 'a/' | 'b/', relPath: string): string
   const full = `${prefix}${relPath}`;
   if (!/[\x00-\x1f\x7f"\\]/.test(full)) return full;
   let escaped = '';
-  for (let i = 0; i < full.length; i++) {
-    const ch = full[i]!;
-    const code = ch.charCodeAt(0);
+  for (const ch of full) {
+    const code = ch.codePointAt(0)!;
     if (ch === '\\') escaped += '\\\\';
     else if (ch === '"') escaped += '\\"';
     else if (ch === '\t') escaped += '\\t';
@@ -1476,7 +1554,8 @@ export function parseGitPatchHeaderPath(rawAfterPrefix: string): { devNull: true
     let closed = false;
     let i = 1;
     while (i < raw.length) {
-      const ch = raw[i]!;
+      const cpVal = raw.codePointAt(i)!;
+      const ch = String.fromCodePoint(cpVal);
       if (ch === '"') {
         const rest = raw.slice(i + 1);
         if (rest !== '' && !rest.startsWith('\t')) return null;
@@ -1485,7 +1564,8 @@ export function parseGitPatchHeaderPath(rawAfterPrefix: string): { devNull: true
       }
       if (ch === '\\') {
         if (i + 1 >= raw.length) return null;
-        const esc = raw[i + 1]!;
+        const escCp = raw.codePointAt(i + 1)!;
+        const esc = String.fromCodePoint(escCp);
         if (esc >= '0' && esc <= '7') {
           let oct = esc;
           let adv = 2;
@@ -1509,11 +1589,11 @@ export function parseGitPatchHeaderPath(rawAfterPrefix: string): { devNull: true
         else {
           for (const b of utf8PatchEncoder.encode(esc)) bytes.push(b);
         }
-        i += 2;
+        i += 1 + esc.length;
         continue;
       }
       for (const b of utf8PatchEncoder.encode(ch)) bytes.push(b);
-      i++;
+      i += ch.length;
     }
     if (!closed) return null;
     try {

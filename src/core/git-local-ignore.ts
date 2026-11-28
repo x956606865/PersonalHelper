@@ -173,17 +173,20 @@ export function addPathToIgnoreRules(rulesText: string, targetPath: string): str
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
-  // Remove any explicit negation line for this target first without stripping escaped trailing whitespace
-  const hasSlash = targetPath.replace(/^\/+/, '').replace(/\/+$/, '').includes('/');
-  const candidates = new Set<string>([
-    `!${anchoredRule}`,
-    `!/${legacyRule}`,
-    `!/${probePath}`,
-  ]);
+  const cleanTarget = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
+  const hasSlash = cleanTarget.includes('/');
+  const hasGlobMeta = /[\\*?[\]]/.test(cleanTarget);
+  const candidates = new Set<string>([`!${anchoredRule}`]);
+  if (!hasGlobMeta) {
+    candidates.add(`!/${legacyRule}`);
+    candidates.add(`!/${probePath}`);
+  }
   if (hasSlash) {
     candidates.add(`!${anchoredRule.slice(1)}`);
-    candidates.add(`!${legacyRule}`);
-    candidates.add(`!${probePath}`);
+    if (!hasGlobMeta) {
+      candidates.add(`!${legacyRule}`);
+      candidates.add(`!${probePath}`);
+    }
   }
   const lines = rulesText.split(/\r?\n/);
   const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
@@ -201,17 +204,22 @@ export function removePathFromIgnoreRules(rulesText: string, targetPath: string)
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
-  const hasSlash = targetPath.replace(/^\/+/, '').replace(/\/+$/, '').includes('/');
-  const candidates = new Set<string>([
-    anchoredRule,
-    `/${legacyRule}`,
-    `/${probePath}`,
-  ]);
+  const cleanTarget = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
+  const hasSlash = cleanTarget.includes('/');
+  const hasGlobMeta = /[\\*?[\]]/.test(cleanTarget);
+  const candidates = new Set<string>([anchoredRule]);
+  // Never delete unescaped `/cache*.json` when `targetPath` is literal `cache*.json` (#14)!
+  if (!hasGlobMeta) {
+    candidates.add(`/${legacyRule}`);
+    candidates.add(`/${probePath}`);
+  }
   // Only delete un-prefixed rule lines when they contain `/` (root-anchored); keep unanchored basename rules (`.env.local`) intact!
   if (hasSlash) {
     candidates.add(anchoredRule.slice(1));
-    candidates.add(legacyRule);
-    candidates.add(probePath);
+    if (!hasGlobMeta) {
+      candidates.add(legacyRule);
+      candidates.add(probePath);
+    }
   }
   const lines = rulesText.split(/\r?\n/);
   const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));

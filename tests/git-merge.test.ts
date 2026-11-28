@@ -317,4 +317,89 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
     assert.equal(hugeComposed.length, hugeOurs.length, '#12: 135,000-line conflict must compose without stack overflow');
     assert.equal(hugeComposed, hugeOurs);
   });
+
+  it('R5-#2, #3, #15 & #19: preserves shared tutorial conflict blocks, disambiguates duplicate ======= and 2-way |||||||, keeps shifted middle CRLF on paste, and allows resolved Markdown =======', () => {
+    // #2: Shared Markdown tutorial code block with literal conflict markers in all 3 stages + real conflict at EOF
+    const tutorialBlock = [
+      '# Conflict Tutorial',
+      '```text',
+      '<<<<<<< HEAD',
+      'tutorial-left',
+      '=======',
+      'tutorial-right',
+      '>>>>>>> branch',
+      '```',
+    ].join('\n');
+    const tutBase = `${tutorialBlock}\nstatus: base\n`;
+    const tutOurs = `${tutorialBlock}\nstatus: current\n`;
+    const tutTheirs = `${tutorialBlock}\nstatus: incoming\n`;
+    const tutWt = `${tutorialBlock}\n<<<<<<< HEAD\nstatus: current\n=======\nstatus: incoming\n>>>>>>> side\n`;
+    const tutDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: tutBase,
+      oursText: tutOurs,
+      theirsText: tutTheirs,
+      worktreeText: tutWt,
+    });
+    assert.equal(tutDoc.conflicts.length, 1, '#2: shared tutorial block must not be parsed as a conflict');
+    assert.equal(
+      composeConflictResult(tutDoc, { 0: { choice: 'current' } }),
+      tutOurs,
+      '#2: choosing current must preserve the shared tutorial block byte-for-byte',
+    );
+
+    // #3a: Real conflict where `ours` contains exact `=======` Markdown underline AND `Intro` appears in `theirs`
+    const dupEqOurs = ['Guide', '=======', 'Intro', 'Current body'].join('\n') + '\n';
+    const dupEqTheirs = ['Intro', 'Incoming body'].join('\n') + '\n';
+    const dupEqWt = `<<<<<<< HEAD\n${dupEqOurs}=======\n${dupEqTheirs}>>>>>>> side\n`;
+    const dupEqDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'Guide\n',
+      oursText: dupEqOurs,
+      theirsText: dupEqTheirs,
+      worktreeText: dupEqWt,
+    });
+    assert.equal(composeConflictResult(dupEqDoc, { 0: { choice: 'current' } }), dupEqOurs, '#3a: repeated ======= heading must not truncate ours');
+
+    // #3b: 2-way merge (`merge` style, NOT diff3) where `ours` contains `|||||||` (7 pipes)
+    const pipesOurs = ['Guide', '|||||||', 'Body after seven pipes'].join('\n') + '\n';
+    const pipesTheirs = ['Guide', 'Incoming paragraph'].join('\n') + '\n';
+    const pipesWt = `<<<<<<< HEAD\n${pipesOurs}=======\n${pipesTheirs}>>>>>>> side\n`;
+    const pipesDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'Guide\n',
+      oursText: pipesOurs,
+      theirsText: pipesTheirs,
+      worktreeText: pipesWt,
+    });
+    assert.equal(
+      composeConflictResult(pipesDoc, { 0: { choice: 'current' } }),
+      pipesOurs,
+      '#3b: 7 pipes inside 2-way ours must not be mistaken for diff3 base marker',
+    );
+
+    // #15: Multi-line paste changing first & last lines and inserting `Y` before middle `KEEP\r\n`
+    const shiftWt = '<<<<<<< HEAD\nFIRST_OLD\nKEEP\r\nLAST_OLD\n=======\nOTHER\n>>>>>>> side\n';
+    const shiftDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'BASE\n',
+      oursText: 'FIRST_OLD\nKEEP\r\nLAST_OLD\n',
+      theirsText: 'OTHER\n',
+      worktreeText: shiftWt,
+    });
+    const shiftEdited = applyManualResultEdit(
+      shiftDoc,
+      { 0: { choice: 'current' } },
+      'FIRST_NEW\nY\nKEEP\nLAST_NEW\n',
+    );
+    assert.equal(
+      composeConflictResult(shiftEdited.doc, shiftEdited.decisions),
+      'FIRST_NEW\nY\nKEEP\r\nLAST_NEW\n',
+      '#15: middle retained line KEEP must keep CRLF while inserted line Y gets LF',
+    );
+
+    // #19: Valid resolved Markdown with `=======` Setext heading must NOT trigger unresolved marker warning
+    assert.equal(hasConflictMarkers('Guide\n=======\nParagraph\n'), false, '#19: standalone ======= heading is not a conflict marker');
+    assert.equal(hasConflictMarkers('<<<<<<< HEAD\nGuide\n=======\nOther\n>>>>>>> side\n'), true);
+  });
 });

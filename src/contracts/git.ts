@@ -173,6 +173,7 @@ export const gitStageSchema = z.strictObject({
   ...repositoryRef,
   paths: z.array(gitRelPathSchema).min(1).max(50_000).optional(),
   all: z.boolean().default(false),
+  excludeConflicted: z.boolean().optional(),
 }).refine(value => value.all ? value.paths === undefined : (value.paths !== undefined && value.paths.length > 0), '请指定要操作的文件或选择全部。');
 
 export const gitDiscardSchema = z.strictObject({
@@ -181,6 +182,7 @@ export const gitDiscardSchema = z.strictObject({
   all: z.boolean().default(false),
   includeUntracked: z.boolean().default(true),
   expectedSnapshots: z.record(z.string(), z.string().min(1).max(256)).optional(),
+  targetKinds: z.record(z.string(), z.enum(['tracked', 'untracked'])).optional(),
 }).refine(value => value.all ? value.paths === undefined : (value.paths !== undefined && value.paths.length > 0), '请指定要放弃更改的文件或选择全部。');
 
 export const gitCommitInputSchema = z.strictObject({
@@ -212,6 +214,7 @@ export const gitFileDiffSchema = z.discriminatedUnion('kind', [
     oldMode: z.string().nullable(),
     newMode: z.string().nullable(),
     worktreeToken: z.string().min(1).optional(),
+    cleanFiltered: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal('binary'),

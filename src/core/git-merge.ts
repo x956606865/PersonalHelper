@@ -1,3 +1,4 @@
+import { diffArrays } from 'diff';
 import type { GitConflictCode } from '../contracts/git';
 
 export type ConflictChoice =
@@ -104,7 +105,21 @@ function findSubsequence(haystack: readonly string[], needle: readonly string[],
   return -1;
 }
 
-/** GIT-R26, R27: parses worktree conflict markers (2-way and diff3) and aligns `:1:` base slices. */
+function sliceEquals(
+  a: readonly string[],
+  aStart: number,
+  len: number,
+  b: readonly string[],
+  bStart: number,
+): boolean {
+  if (aStart < 0 || bStart < 0 || aStart + len > a.length || bStart + len > b.length) return false;
+  for (let k = 0; k < len; k++) {
+    if (a[aStart + k] !== b[bStart + k]) return false;
+  }
+  return true;
+}
+
+/** GIT-R26, R27: parses worktree conflict markers (2-way and diff3) anchored to stage 1/2/3 blobs. */
 export function parseConflictDocument(input: {
   code: GitConflictCode;
   baseText: string | null;
@@ -155,6 +170,7 @@ export function parseConflictDocument(input: {
   const { lines, eols: wtEols, trailingNewline } = splitConflictLines(wt, eol);
   const oursTrailingNewline = input.oursText !== null ? input.oursText.endsWith('\n') : trailingNewline;
   const theirsTrailingNewline = input.theirsText !== null ? input.theirsText.endsWith('\n') : trailingNewline;
+  const oursRefLines = input.oursText !== null ? splitConflictLines(input.oursText, eol).lines : null;
   const theirsRefLines = input.theirsText !== null ? splitConflictLines(input.theirsText, eol).lines : null;
   const segments: ConflictSegment[] = [];
   const conflicts: ConflictBlockSegment[] = [];
@@ -162,6 +178,11 @@ export function parseConflictDocument(input: {
   let cleanBuf: string[] = [];
   let cleanEolBuf: ConflictLineEol[] = [];
   let cleanSeq = 0;
+  let oPos = 0;
+  let tPos = 0;
+  let stageAligned = oursRefLines !== null && theirsRefLines !== null;
+  let ambiguousConflict = false;
+
   const flushClean = () => {
     if (cleanBuf.length > 0) {
       segments.push({ kind: 'clean', id: `clean-${cleanSeq++}`, lines: cleanBuf, eols: cleanEolBuf });
@@ -181,7 +202,134 @@ export function parseConflictDocument(input: {
       const sepMarker = '='.repeat(markerLen);
       const closeMarker = '>'.repeat(markerLen);
 
-      // Scan ahead to locate any diff3 base marker, exact separator line(s) (`=======` with ZERO trailing spaces!), and closing `>>>>>>>`
+      if (stageAligned && oursRefLines && theirsRefLines) {
+        // Stage-anchored conflict resolution (#2 & #3): verify candidate markers against exact stage 2 & stage 3 cursor positions!
+        const baseCandidates: number[] = [-1];
+        const sepCandidates: number[] = [];
+        const closeCandidates: number[] = [];
+
+        for (let scan = i + 1; scan < lines.length; scan++) {
+          const cur = lines[scan]!;
+          if (cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t')) {
+            baseCandidates.push(scan);
+          } else if (cur === sepMarker) {
+            sepCandidates.push(scan);
+          } else if (cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t')) {
+            closeCandidates.push(scan);
+          }
+        }
+
+        const validTuples: { baseIdx: number; sepIdx: number; closeIdx: number }[] = [];
+        for (const closeIdx of closeCandidates) {
+          for (const sepIdx of sepCandidates) {
+            if (sepIdx <= i || sepIdx >= closeIdx) continue;
+            const theirsLen = closeIdx - (sepIdx + 1);
+            if (!sliceEquals(lines, sepIdx + 1, theirsLen, theirsRefLines, tPos)) continue;
+
+            for (const baseIdx of baseCandidates) {
+              if (baseIdx >= 0 && (baseIdx <= i || baseIdx >= sepIdx)) continue;
+              const oursEnd = baseIdx >= 0 ? baseIdx : sepIdx;
+              const oursLen = oursEnd - (i + 1);
+              if (!sliceEquals(lines, i + 1, oursLen, oursRefLines, oPos)) continue;
+
+              const oNext = oPos + oursLen;
+              const tNext = tPos + theirsLen;
+              const wNext = closeIdx + 1;
+              let anchorOk = false;
+              if (wNext === lines.length) {
+                anchorOk = oNext === oursRefLines.length && tNext === theirsRefLines.length;
+              } else if (/^<{4,}(?:[ \t]|$)/.test(lines[wNext]!)) {
+                anchorOk = oNext <= oursRefLines.length && tNext <= theirsRefLines.length;
+              } else {
+                // Verify post-conflict common context lines match both stages up to next `<{4,}` or up to 8 lines
+                anchorOk = true;
+                let checked = 0;
+                while (wNext + checked < lines.length && checked < 8) {
+                  const wLine = lines[wNext + checked]!;
+                  if (/^<{4,}(?:[ \t]|$)/.test(wLine)) break;
+                  if (
+                    oNext + checked >= oursRefLines.length ||
+                    tNext + checked >= theirsRefLines.length ||
+                    oursRefLines[oNext + checked] !== wLine ||
+                    theirsRefLines[tNext + checked] !== wLine
+                  ) {
+                    anchorOk = false;
+                    break;
+                  }
+                  checked++;
+                }
+              }
+              if (anchorOk) {
+                validTuples.push({ baseIdx, sepIdx, closeIdx });
+              }
+            }
+          }
+          if (validTuples.length > 0) break;
+        }
+
+        if (validTuples.length === 1) {
+          const chosen = validTuples[0]!;
+          const hasDiff3Base = chosen.baseIdx > i && chosen.baseIdx < chosen.sepIdx;
+          const oursEnd = hasDiff3Base ? chosen.baseIdx : chosen.sepIdx;
+          const oursLines = lines.slice(i + 1, oursEnd);
+          const oursEols: ConflictLineEol[] = [];
+          for (let k = i + 1; k < oursEnd; k++) oursEols.push(wtEols[k] ?? eol);
+
+          const diff3BaseLines = hasDiff3Base ? lines.slice(chosen.baseIdx + 1, chosen.sepIdx) : [];
+          const theirsLines = lines.slice(chosen.sepIdx + 1, chosen.closeIdx);
+          const theirsEols: ConflictLineEol[] = [];
+          for (let k = chosen.sepIdx + 1; k < chosen.closeIdx; k++) theirsEols.push(wtEols[k] ?? eol);
+          const theirsLabel = lines[chosen.closeIdx]!.slice(markerLen).trim() || 'incoming';
+
+          flushClean();
+          const index = conflicts.length;
+          const block: ConflictBlockSegment = {
+            kind: 'conflict',
+            id: `conflict-${index}`,
+            index,
+            oursLabel,
+            theirsLabel,
+            baseLines: diff3BaseLines,
+            oursLines,
+            theirsLines,
+            oursEols,
+            theirsEols,
+            hasDiff3Base,
+            markerSize: markerLen,
+          };
+          segments.push(block);
+          conflicts.push(block);
+          oPos += oursLines.length;
+          tPos += theirsLines.length;
+          i = chosen.closeIdx + 1;
+          continue;
+        }
+
+        // If `line` is shared identically in both stages at `(oPos, tPos)` (e.g. #2 tutorial code block!), keep it as clean text!
+        if (
+          validTuples.length === 0 &&
+          oPos < oursRefLines.length &&
+          tPos < theirsRefLines.length &&
+          oursRefLines[oPos] === line &&
+          theirsRefLines[tPos] === line
+        ) {
+          cleanBuf.push(line);
+          cleanEolBuf.push(wtEols[i] ?? eol);
+          oPos++;
+          tPos++;
+          i++;
+          continue;
+        }
+
+        if (validTuples.length > 1) {
+          ambiguousConflict = true;
+          break;
+        }
+        // Worktree was edited externally relative to stages -> fall back to conservative syntactic scan
+        stageAligned = false;
+      }
+
+      // Conservative syntactic scan (used when `oursText`/`theirsText` are null or worktree was pre-edited externally)
       let baseLineIdx = -1;
       const sepCandidates: number[] = [];
       let closeLineIdx = -1;
@@ -189,7 +337,6 @@ export function parseConflictDocument(input: {
 
       for (let scan = i + 1; scan < lines.length; scan++) {
         const cur = lines[scan]!;
-        // Nested conflict start before close -> current open marker was unclosed literal text
         if (/^<{4,}(?:[ \t]|$)/.test(cur) && cur.startsWith('<'.repeat(markerLen))) {
           break;
         }
@@ -216,16 +363,11 @@ export function parseConflictDocument(input: {
       }
 
       if (closeLineIdx > i && sepCandidates.length > 0) {
-        let chosenSepIdx = sepCandidates[0]!;
-        if (sepCandidates.length > 1 && theirsRefLines) {
-          for (const cand of sepCandidates) {
-            const candTheirs = lines.slice(cand + 1, closeLineIdx);
-            if (findSubsequence(theirsRefLines, candTheirs, 0) >= 0) {
-              chosenSepIdx = cand;
-              break;
-            }
-          }
+        if (sepCandidates.length > 1) {
+          ambiguousConflict = true;
+          break;
         }
+        const chosenSepIdx = sepCandidates[0]!;
         const hasDiff3Base = baseLineIdx > i && baseLineIdx < chosenSepIdx;
         const oursEnd = hasDiff3Base ? baseLineIdx : chosenSepIdx;
         const oursLines = lines.slice(i + 1, oursEnd);
@@ -257,6 +399,20 @@ export function parseConflictDocument(input: {
         conflicts.push(block);
         i = closeLineIdx + 1;
         continue;
+      }
+    }
+
+    if (stageAligned && oursRefLines && theirsRefLines) {
+      if (
+        oPos < oursRefLines.length &&
+        tPos < theirsRefLines.length &&
+        oursRefLines[oPos] === line &&
+        theirsRefLines[tPos] === line
+      ) {
+        oPos++;
+        tPos++;
+      } else {
+        stageAligned = false;
       }
     }
     cleanBuf.push(line);
@@ -308,13 +464,13 @@ export function parseConflictDocument(input: {
   return {
     code: input.code,
     isModifyDelete: false,
-    unparsedConflict: conflicts.length === 0,
+    unparsedConflict: conflicts.length === 0 || ambiguousConflict,
     eol,
     trailingNewline,
     oursTrailingNewline,
     theirsTrailingNewline,
-    segments,
-    conflicts,
+    segments: ambiguousConflict ? [] : segments,
+    conflicts: ambiguousConflict ? [] : conflicts,
   };
 }
 
@@ -466,22 +622,60 @@ function preserveLineEols(
     suffix++;
   }
 
-  const localDefaultEol =
-    (prefix < oldEols.length ? oldEols[prefix] : undefined) ??
-    (prefix > 0 ? oldEols[prefix - 1] : undefined) ??
-    oldEols[0] ??
-    fallbackEol;
-
   const out: ConflictLineEol[] = [];
-  for (let i = 0; i < newLines.length; i++) {
-    if (i < prefix) {
-      out.push(oldEols[i] ?? fallbackEol);
-    } else if (i >= newLines.length - suffix) {
-      const oldIdx = oldLines.length - (newLines.length - i);
-      out.push(oldEols[oldIdx] ?? fallbackEol);
+  for (let i = 0; i < prefix; i++) {
+    out.push(oldEols[i] ?? fallbackEol);
+  }
+
+  const oldMidStart = prefix;
+  const oldMidEnd = oldLines.length - suffix;
+  const newMidStart = prefix;
+  const newMidEnd = newLines.length - suffix;
+  const oldMid = oldLines.slice(oldMidStart, oldMidEnd);
+  const newMid = newLines.slice(newMidStart, newMidEnd);
+
+  if (newMid.length > 0) {
+    const parts =
+      oldMid.length > 0 && oldMid.length + newMid.length <= 2400
+        ? diffArrays(oldMid, newMid, { maxEditLength: 1200 })
+        : undefined;
+    if (parts) {
+      let oldCursor = oldMidStart;
+      let prevRemovedEols: ConflictLineEol[] | null = null;
+      for (const part of parts) {
+        if (part.removed) {
+          prevRemovedEols = [];
+          for (let k = 0; k < part.value.length; k++) {
+            prevRemovedEols.push(oldEols[oldCursor + k] ?? fallbackEol);
+          }
+          oldCursor += part.value.length;
+        } else if (part.added) {
+          const allRemovedCrlf =
+            prevRemovedEols !== null &&
+            prevRemovedEols.length > 0 &&
+            prevRemovedEols.every((e) => e === '\r\n');
+          const hunkDefault: ConflictLineEol = allRemovedCrlf ? '\r\n' : fallbackEol;
+          for (let k = 0; k < part.value.length; k++) {
+            out.push(hunkDefault);
+          }
+          prevRemovedEols = null;
+        } else {
+          for (let k = 0; k < part.value.length; k++) {
+            out.push(oldEols[oldCursor + k] ?? fallbackEol);
+          }
+          oldCursor += part.value.length;
+          prevRemovedEols = null;
+        }
+      }
     } else {
-      out.push(oldEols[i] ?? localDefaultEol);
+      for (let k = 0; k < newMid.length; k++) {
+        out.push(fallbackEol);
+      }
     }
+  }
+
+  for (let s = 0; s < suffix; s++) {
+    out.push(oldEols[oldLines.length - suffix + s] ?? fallbackEol);
   }
   return out;
 }
@@ -624,12 +818,12 @@ export function applyManualResultEdit(
   return { doc, decisions: nextDecisions };
 }
 
-const MARKER_7_RE = /^(<{7}|={7}|\|{7}|>{7})(?:[ \t]|$)/m;
+const OPEN_OR_CLOSE_7_RE = /^(?:<{7}|>{7})(?:[ \t]|$)/m;
 const CUSTOM_OPEN_MARKER_RE = /^<{4,}(?:[ \t]|$)/m;
 const CUSTOM_CLOSE_MARKER_RE = /^>{4,}(?:[ \t]|$)/m;
 
 export function hasConflictMarkers(text: string): boolean {
-  if (MARKER_7_RE.test(text)) return true;
+  if (OPEN_OR_CLOSE_7_RE.test(text)) return true;
   return CUSTOM_OPEN_MARKER_RE.test(text) && CUSTOM_CLOSE_MARKER_RE.test(text);
 }
 

@@ -1209,9 +1209,221 @@ try {
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('22-r4-stash-rm-cached-index-delete.png');
 
+  // ==================== Scenario 17 (Round 5): #1/#6/#5/#11/#8/#7/#12/#2/#19 Guards & Tutorial Merge ====================
+  await page.getByRole('tab', { name: '文件变动', exact: true }).click();
+  git(workDir, 'stash', 'clear');
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+  mkdirSync(path.join(workDir, 'docs'), { recursive: true });
+  writeFileSync(path.join(workDir, '.gitignore'), '');
+  writeFileSync(
+    path.join(workDir, '.gitattributes'),
+    'src/driver-nomarker.txt -merge\nsrc/lossy-cfg.ts filter=striplocal\nbig.b64 filter=b64expand\n',
+  );
+  git(workDir, 'config', 'filter.striplocal.clean', "sed '/^LOCAL_ONLY/d'");
+  git(workDir, 'config', 'filter.b64expand.clean', 'base64');
+  git(workDir, 'config', 'filter.b64expand.required', 'true');
+
+  writeFileSync(
+    path.join(workDir, 'src/counter.js'),
+    'export function step(a, b) {\n  a++\n  b\n  return [a, b];\n}\n',
+  );
+  writeFileSync(
+    path.join(workDir, 'src/NestedPre.tsx'),
+    'export const NestedPre = ({ ok }: { ok: boolean }) => <div>{ok ? <pre>a b</pre> : null}</div>;\n',
+  );
+  writeFileSync(path.join(workDir, 'scripts/escaped-space.sh'), '#!/bin/sh\nprintf "%s" a\\ \n');
+  writeFileSync(path.join(workDir, 'src/lossy-cfg.ts'), 'export const k=1;\n');
+  writeFileSync(path.join(workDir, 'src/prefs.txt'), 'prefs=v1\n');
+  writeFileSync(path.join(workDir, 'src/stage-conflict.txt'), 'Title\n=======\n\nBody: base\n');
+  writeFileSync(
+    path.join(workDir, 'docs/merge-guide.md'),
+    '# Merge Guide\n=======\n\nTutorial markers:\n\n<<<<<<< HEAD\nalpha\n=======\nbeta\n>>>>>>> topic\n\nRule: base\n',
+  );
+  git(
+    workDir,
+    'add',
+    '.gitignore',
+    '.gitattributes',
+    'src/counter.js',
+    'src/NestedPre.tsx',
+    'scripts/escaped-space.sh',
+    'src/lossy-cfg.ts',
+    'src/prefs.txt',
+    'src/stage-conflict.txt',
+    'docs/merge-guide.md',
+  );
+  git(workDir, 'commit', '-qm', 'chore: round 5 baseline fixtures');
+
+  // 17A (#1, #6, #5, #11, #8): Semantic ++/-- & nested JSX <pre> & shell \ space + lossy clean filter + >1MiB clean filter + pinned discard kinds
+  writeFileSync(
+    path.join(workDir, 'src/counter.js'),
+    'export function step(a, b) {\n  a\n  ++b\n  return [a, b];\n}\n',
+  );
+  writeFileSync(
+    path.join(workDir, 'src/NestedPre.tsx'),
+    'export const NestedPre = ({ ok }: { ok: boolean }) => <div>{ok ? <pre>a   b</pre> : null}</div>;\n',
+  );
+  writeFileSync(path.join(workDir, 'scripts/escaped-space.sh'), '#!/bin/sh\nprintf "%s" a\\\n');
+  writeFileSync(path.join(workDir, 'src/lossy-cfg.ts'), 'LOCAL_ONLY = 500;\nexport const k = 1;\n');
+  writeFileSync(path.join(workDir, 'src/prefs.txt'), 'prefs=v2-local\n');
+  writeFileSync(path.join(workDir, 'draft-file'), 'draft-v1\n');
+  writeFileSync(path.join(workDir, 'big.b64'), Buffer.alloc(900_001, 0x41));
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'lossy-cfg.ts' }).waitFor();
+  for (const nonFmt of ['counter.js', 'NestedPre.tsx', 'escaped-space.sh', 'lossy-cfg.ts']) {
+    assert.equal(
+      await page.locator('.git-change-row', { hasText: nonFmt }).locator('.git-fmt-only-pill').count(),
+      0,
+      `R5 #1/#6: ${nonFmt} must never be marked formatting-only`,
+    );
+  }
+  await page.locator('.git-change-select', { hasText: 'lossy-cfg.ts' }).click();
+  await page.locator('.git-diff-card', { hasText: 'export const k = 1;' }).waitFor();
+  assert.equal(
+    await page.getByRole('button', { name: '还原此纯格式文件' }).count(),
+    0,
+    'R5 #6: lossy clean-filtered file must hide pure-formatting revert button',
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('23-r5-semantic-and-lossy-filter-guard.png');
+
+  await page.locator('.git-change-select', { hasText: 'big.b64' }).click();
+  await page.getByText('文件体积超过 1 MiB 安全渲染上限').waitFor();
+  assert.equal(await page.getByRole('button', { name: '暂存此块' }).count(), 0, 'R5 #5: >1MiB clean output must disable hunk actions');
+  rmSync(path.join(workDir, 'big.b64'), { force: true });
+
+  // #11: Tracked file `src/prefs.txt` turned untracked (`git rm --cached`) while discard confirmation dialog is open -> must preserve file!
+  await page.locator('.git-change-row', { hasText: 'prefs.txt' }).hover();
+  await page.getByRole('button', { name: '放弃更改 src/prefs.txt', exact: true }).click();
+  const prefsDlg = page.getByRole('dialog');
+  await prefsDlg.getByText('放弃所选文件的更改？').waitFor();
+  git(workDir, 'rm', '-q', '--cached', 'src/prefs.txt');
+  await prefsDlg.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await prefsDlg.waitFor({ state: 'hidden' });
+  await page.getByText(/跟踪状态已在确认期间发生变化/).waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'src/prefs.txt'), 'utf8'),
+    'prefs=v2-local\n',
+    'R5 #11: tracked->untracked transition must abort discard and preserve file on disk',
+  );
+  git(workDir, 'add', 'src/prefs.txt');
+  git(workDir, 'checkout', 'HEAD', '--', 'src/prefs.txt');
+
+  // #8: Untracked file `draft-file` replaced by directory `draft-file/new-user-file` while dialog is open -> must preserve child!
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'draft-file' }).waitFor();
+  await page.locator('.git-change-row', { hasText: 'draft-file' }).hover();
+  await page.getByRole('button', { name: '放弃更改 draft-file', exact: true }).click();
+  const draftDlg = page.getByRole('dialog');
+  await draftDlg.getByText('放弃所选文件的更改？').waitFor();
+  rmSync(path.join(workDir, 'draft-file'));
+  mkdirSync(path.join(workDir, 'draft-file'));
+  writeFileSync(path.join(workDir, 'draft-file/new-user-file'), 'KEEP-CHILD\n');
+  await draftDlg.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await draftDlg.waitFor({ state: 'hidden' });
+  await page.getByText(/已被同名目录占用/).waitFor();
+  assert.equal(readFileSync(path.join(workDir, 'draft-file/new-user-file'), 'utf8'), 'KEEP-CHILD\n');
+  rmSync(path.join(workDir, 'draft-file'), { recursive: true, force: true });
+  git(workDir, 'checkout', '--', 'src/counter.js', 'src/NestedPre.tsx', 'scripts/escaped-space.sh', 'src/lossy-cfg.ts');
+
+  // 17B (#7 & #12): Replacing tracked `settings` file with directory + local ignore, and `全部暂存` preserving newly arisen merge conflicts
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  await page.getByLabel('本地忽略规则内容').fill('settings/local.private\n');
+  await page.getByRole('button', { name: '保存规则', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  rmSync(path.join(workDir, 'settings'));
+  mkdirSync(path.join(workDir, 'settings'));
+  writeFileSync(path.join(workDir, 'settings/public.txt'), 'pub\n');
+  writeFileSync(path.join(workDir, 'settings/local.private'), 'SECRET-LOCAL\n');
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'public.txt' }).waitFor();
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText(/已跳过本地忽略文件/).waitFor();
+  assert.deepEqual(
+    git(workDir, 'diff', '--cached', '--name-status').split('\n').filter(Boolean),
+    ['D\tsettings', 'A\tsettings/public.txt'],
+    'R5 #7: Stage-All on directory-replaced tracked file must never stage settings/local.private',
+  );
+  git(workDir, 'commit', '-qm', 'chore: replace settings file with public dir');
+  rmSync(path.join(workDir, 'settings/local.private'), { force: true });
+
+  // #12: Merge conflict arising right before `全部暂存` must NOT collapse conflict stages into stage 0
+  git(workDir, 'switch', '-qc', 'feature/r5-stage-conflict');
+  writeFileSync(path.join(workDir, 'src/stage-conflict.txt'), 'Title\n=======\n\nBody: incoming\n');
+  writeFileSync(
+    path.join(workDir, 'docs/merge-guide.md'),
+    '# Merge Guide\n=======\n\nTutorial markers:\n\n<<<<<<< HEAD\nalpha\n=======\nbeta\n>>>>>>> topic\n\nRule: incoming\n',
+  );
+  git(workDir, 'add', 'src/stage-conflict.txt', 'docs/merge-guide.md');
+  git(workDir, 'commit', '-qm', 'feat: incoming r5 conflicts');
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'src/stage-conflict.txt'), 'Title\n=======\n\nBody: current\n');
+  writeFileSync(
+    path.join(workDir, 'docs/merge-guide.md'),
+    '# Merge Guide\n=======\n\nTutorial markers:\n\n<<<<<<< HEAD\nalpha\n=======\nbeta\n>>>>>>> topic\n\nRule: current\n',
+  );
+  git(workDir, 'add', 'src/stage-conflict.txt', 'docs/merge-guide.md');
+  git(workDir, 'commit', '-qm', 'feat: current r5 conflicts');
+
+  writeFileSync(path.join(workDir, 'src/stage-conflict.txt'), 'dirty-pre-merge\n');
+  writeFileSync(path.join(workDir, 'src/clean-peer.txt'), 'peer-ok\n');
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'clean-peer.txt' }).waitFor();
+
+  git(workDir, 'checkout', '--', 'src/stage-conflict.txt');
+  try {
+    git(workDir, 'merge', 'feature/r5-stage-conflict');
+  } catch {
+    // Expected UU conflicts on src/stage-conflict.txt and docs/merge-guide.md
+  }
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.locator('.git-group-title', { hasText: '合并冲突' }).waitFor();
+  assert.equal(
+    git(workDir, 'ls-files', '-u', '--', 'src/stage-conflict.txt').split('\n').filter(Boolean).length,
+    3,
+    'R5 #12: Stage-All must preserve all 3 unmerged stages for newly conflicted file',
+  );
+  assert.equal(
+    git(workDir, 'ls-files', '-u', '--', 'docs/merge-guide.md').split('\n').filter(Boolean).length,
+    3,
+    'R5 #12: Stage-All must preserve all 3 unmerged stages for docs/merge-guide.md',
+  );
+  assert.equal(
+    git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean).includes('src/clean-peer.txt'),
+    true,
+    'R5 #12: non-conflicted peer file still stages cleanly',
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('24-r5-stage-all-conflict-preservation.png');
+
+  // 17C (#2 & #19): Shared Markdown tutorial conflict block stays intact (`1` conflict block), and Setext `=======` saves without warning
+  await page.locator('.git-change-select', { hasText: 'merge-guide.md' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 docs/merge-guide.md' }).waitFor();
+  assert.equal(
+    await page.locator('.git-conflict-block').count(),
+    1,
+    'R5 #2: shared Markdown tutorial conflict block must not be misparsed as an extra conflict',
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('25-r5-markdown-tutorial-conflict-merge.png');
+
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '仍然写回并暂存', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  await page.locator('.git-change-select', { hasText: 'stage-conflict.txt' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/stage-conflict.txt' }).waitFor();
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.getByText('合并 进行中 · 冲突已全部解决').waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, 'R5 #19: Markdown Setext ======= must save without unresolved marker dialog');
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 16-scenario packaged E2E passed with 0 CSP violations and 22 screenshots.');
+  console.log('Git Workbench V2 17-scenario packaged E2E passed with 0 CSP violations and 25 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

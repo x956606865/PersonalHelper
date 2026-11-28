@@ -162,10 +162,11 @@ export class GitHost {
       case 'git.push': return this.write(value, target => this.runner.push(target, value.setUpstream as boolean));
       case 'git.switchBranch': return this.write(value, target => this.runner.switchBranch(target, value.branch as string));
       case 'git.stage': return this.write(value, async target => {
-        const localIgnoreRules = value.all ? await this.localIgnoreStore.get(target.id) : undefined;
+        const localIgnoreRules = await this.localIgnoreStore.get(target.id);
         return this.runner.stage(target, {
           paths: value.paths as string[] | undefined,
           all: value.all as boolean | undefined,
+          excludeConflicted: value.excludeConflicted as boolean | undefined,
           ...(localIgnoreRules ? { localIgnoreRules } : {}),
         });
       });
@@ -175,6 +176,7 @@ export class GitHost {
         all: value.all as boolean | undefined,
         includeUntracked: value.includeUntracked as boolean | undefined,
         expectedSnapshots: value.expectedSnapshots as Record<string, string> | undefined,
+        targetKinds: value.targetKinds as Record<string, 'tracked' | 'untracked'> | undefined,
       }));
       case 'git.applyPatch': return this.write(value, target => this.runner.applyPatch(target, {
         patch: value.patch as string,

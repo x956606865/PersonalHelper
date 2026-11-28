@@ -1322,3 +1322,305 @@ test('R4: directory-occupant discard guard (#6), index+worktree snapshot token (
     assert.equal(chmodShow.diff.newMode, '100755');
   }
 });
+
+test('R5: stage conflict guard (#12), external index survival (#4), pinned discard kinds & leaf paths (#11/#8), directory-replacing stage (#7), lossy & oversized clean filters (#6/#5/#17), submodule ignored files (#9/#10), emoji+TAB hunk (#13), stash path after dir->file (#16), and dangling symlink stage (#18)', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) #12: `stage` with `excludeConflicted` must NEVER collapse newly created conflict stages into stage 0
+  writeFileSync(path.join(work, 'merge.txt'), 'base\n');
+  git(work, 'add', 'merge.txt');
+  git(work, 'commit', '-qm', 'seed merge.txt');
+  git(work, 'switch', '-qc', 'r5-side');
+  writeFileSync(path.join(work, 'merge.txt'), 'side\n');
+  git(work, 'add', 'merge.txt');
+  git(work, 'commit', '-qm', 'side merge.txt');
+  git(work, 'switch', '-q', 'main');
+  writeFileSync(path.join(work, 'merge.txt'), 'main\n');
+  git(work, 'add', 'merge.txt');
+  git(work, 'commit', '-qm', 'main merge.txt');
+  try {
+    git(work, 'merge', 'r5-side');
+  } catch {
+    // Expected UU conflict on merge.txt
+  }
+  await runner.stage(target, {
+    paths: ['merge.txt'],
+    excludeConflicted: true,
+  } as Parameters<typeof runner.stage>[1] & { excludeConflicted?: boolean });
+  assert.equal(
+    git(work, 'ls-files', '-u', '--', 'merge.txt').split('\n').filter(Boolean).length,
+    3,
+    '#12: all three unmerged stages must survive Stage-All / non-conflict stage',
+  );
+  git(work, 'merge', '--abort');
+
+  // 2) #4: Controlled interleaving — external `git add external.txt` commits right before `runner`'s `git add` spawns and fails!
+  writeFileSync(path.join(work, 'external.txt'), 'external-staged-payload\n');
+  const origRecord = (runner as unknown as { record: (...a: unknown[]) => Promise<unknown> }).record.bind(runner);
+  let injectedExternalStage = false;
+  let expectedExternalOid = '';
+  (runner as unknown as { record: (...a: unknown[]) => Promise<unknown> }).record = async (...args: unknown[]) => {
+    if (!injectedExternalStage) {
+      injectedExternalStage = true;
+      git(work, 'add', 'external.txt');
+      expectedExternalOid = git(work, 'rev-parse', ':0:external.txt');
+    }
+    return origRecord(...args);
+  };
+  try {
+    const failStageRes = await runner.stage(target, { paths: ['nonexistent-r5-missing.txt'] });
+    assert.equal(kind(failStageRes), 'rejected:git-failed');
+  } finally {
+    (runner as unknown as { record: (...a: unknown[]) => Promise<unknown> }).record = origRecord;
+  }
+  assert.equal(
+    git(work, 'rev-parse', ':0:external.txt'),
+    expectedExternalOid,
+    '#4: external staged blob committed right before failed git add must survive intact',
+  );
+  git(work, 'commit', '-qm', 'commit external');
+
+  // 3) #11: Tracked file `prefs.txt` confirmed as `tracked` then `git rm --cached` in terminal -> discard must NOT delete file!
+  writeFileSync(path.join(work, 'prefs.txt'), 'v1\n');
+  git(work, 'add', 'prefs.txt');
+  git(work, 'commit', '-qm', 'add prefs.txt');
+  writeFileSync(path.join(work, 'prefs.txt'), 'v2-local\n');
+  git(work, 'rm', '-q', '--cached', 'prefs.txt'); // Now prefs.txt is untracked on disk!
+  const rmCachedDiscard = await runner.discard(target, {
+    paths: ['prefs.txt'],
+    includeUntracked: true,
+    targetKinds: { 'prefs.txt': 'tracked' },
+  } as Parameters<typeof runner.discard>[1] & { targetKinds?: Record<string, 'tracked' | 'untracked'> });
+  assert.equal(kind(rmCachedDiscard), 'rejected:git-failed', '#11: tracked->untracked transition must abort discard');
+  assert.equal(readFileSync(path.join(work, 'prefs.txt'), 'utf8'), 'v2-local\n', '#11: prefs.txt must survive on disk');
+  git(work, 'add', 'prefs.txt');
+  git(work, 'commit', '-qm', 're-add prefs.txt');
+
+  // 4) #8: Untracked file `draft` replaced by directory `draft/new-user-file` -> discard must preserve directory & child!
+  mkdirSync(path.join(work, 'draft'), { recursive: true });
+  writeFileSync(path.join(work, 'draft/new-user-file'), 'precious-child\n');
+  const draftDirDiscard = await runner.discard(target, {
+    paths: ['draft'],
+    includeUntracked: true,
+    targetKinds: { 'draft': 'untracked' },
+  } as Parameters<typeof runner.discard>[1] & { targetKinds?: Record<string, 'tracked' | 'untracked'> });
+  assert.equal(kind(draftDirDiscard), 'rejected:git-failed', '#8: untracked file turned into directory must abort discard');
+  assert.equal(readFileSync(path.join(work, 'draft/new-user-file'), 'utf8'), 'precious-child\n');
+  rmSync(path.join(work, 'draft'), { recursive: true, force: true });
+
+  // 5) #7: Tracked file `settings` replaced on disk by directory `settings/` with `public.txt` and locally-ignored `local.private`
+  writeFileSync(path.join(work, 'settings'), 'old-settings\n');
+  git(work, 'add', 'settings');
+  git(work, 'commit', '-qm', 'add tracked settings file');
+  rmSync(path.join(work, 'settings'));
+  mkdirSync(path.join(work, 'settings'));
+  writeFileSync(path.join(work, 'settings/public.txt'), 'pub\n');
+  writeFileSync(path.join(work, 'settings/local.private'), 'priv\n');
+
+  assert.equal(
+    kind(
+      await runner.stage(target, {
+        paths: ['settings', 'settings/public.txt'],
+        localIgnoreRules: 'settings/local.private\n',
+        excludeConflicted: true,
+      } as Parameters<typeof runner.stage>[1] & { localIgnoreRules?: string; excludeConflicted?: boolean }),
+    ),
+    'done',
+  );
+  const stagedUnderSettings = git(work, 'diff', '--cached', '--name-status').split('\n').filter(Boolean);
+  assert.deepEqual(
+    stagedUnderSettings,
+    ['D\tsettings', 'A\tsettings/public.txt'],
+    '#7: staging replacing directory deletion + allowed child must NEVER stage settings/local.private',
+  );
+  git(work, 'commit', '-qm', 'commit settings dir public only');
+  rmSync(path.join(work, 'settings/local.private'), { force: true });
+
+  // 6) #6, #5 & #17: Lossy clean filter (`cleanFiltered`), >1MiB expanding base64 clean filter (`too-large` + native OID), and `.gitattributes` flip
+  writeFileSync(
+    path.join(work, '.gitattributes'),
+    'lossy.ts filter=striplocal\nbig.b64 filter=b64expand\neolflip.txt -text\n',
+  );
+  git(work, 'config', 'filter.striplocal.clean', "sed '/^LOCAL_ONLY/d'");
+  git(work, 'config', 'filter.b64expand.clean', 'base64');
+  git(work, 'config', 'filter.b64expand.required', 'true');
+  writeFileSync(path.join(work, 'lossy.ts'), 'export const k=1;\n');
+  writeFileSync(path.join(work, 'eolflip.txt'), 'a\r\nb\r\n');
+  git(work, 'add', '.gitattributes', 'lossy.ts', 'eolflip.txt');
+  git(work, 'commit', '-qm', 'seed filter fixtures');
+
+  // #6: Worktree adds `LOCAL_ONLY = 500` (stripped by clean filter) + whitespace change on `k`
+  writeFileSync(path.join(work, 'lossy.ts'), 'LOCAL_ONLY = 500;\nexport const k = 1;\n');
+  const lossyDiff = take(await runner.diff(target, { path: 'lossy.ts', scope: 'unstaged' }));
+  assert.equal(lossyDiff.kind, 'text');
+  assert.equal(
+    (lossyDiff as typeof lossyDiff & { cleanFiltered?: boolean }).cleanFiltered,
+    true,
+    '#6: lossy clean filter hiding worktree lines must set cleanFiltered=true',
+  );
+  git(work, 'checkout', '--', 'lossy.ts');
+
+  // #5: 900,001-byte raw input expands past 1 MiB under `base64` clean filter -> must report `too-large`, and whole-file stage matches native OID!
+  writeFileSync(path.join(work, 'big.b64'), Buffer.alloc(900_001, 0x41));
+  const expectedB64Oid = git(work, 'hash-object', '--path=big.b64', '--', path.join(work, 'big.b64'));
+  const bigB64Diff = take(await runner.diff(target, { path: 'big.b64', scope: 'unstaged' }));
+  assert.equal(bigB64Diff.kind, 'too-large', '#5: clean output exceeding 1 MiB must return too-large rather than raw fallback');
+  assert.equal(kind(await runner.stage(target, { paths: ['big.b64'] })), 'done');
+  assert.equal(git(work, 'rev-parse', ':0:big.b64'), expectedB64Oid, '#5: staged OID must match native git hash-object --path');
+  git(work, 'reset', '-q', 'HEAD', '--', 'big.b64');
+  rmSync(path.join(work, 'big.b64'), { force: true });
+
+  // #17: Preview CRLF edit under `-text`, then flip `.gitattributes` to `text eol=lf` -> stale hunk stage must reject!
+  writeFileSync(path.join(work, 'eolflip.txt'), 'a\r\nb-edited\r\n');
+  const beforeFlipDiff = take(await runner.diff(target, { path: 'eolflip.txt', scope: 'unstaged' }));
+  assert.equal(beforeFlipDiff.kind, 'text');
+  const crlfFlipPatch = buildHunkPatch({
+    oldPath: beforeFlipDiff.oldPath,
+    newPath: beforeFlipDiff.newPath,
+    oldText: beforeFlipDiff.oldText,
+    newText: beforeFlipDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: beforeFlipDiff.status,
+  });
+  assert.ok(crlfFlipPatch);
+  writeFileSync(
+    path.join(work, '.gitattributes'),
+    'lossy.ts filter=striplocal\nbig.b64 filter=b64expand\neolflip.txt text eol=lf\n',
+  );
+  const staleAttrStage = await runner.applyPatch(target, {
+    patch: crlfFlipPatch,
+    target: 'stage',
+    expectedSnapshotToken: beforeFlipDiff.worktreeToken,
+  });
+  assert.equal(kind(staleAttrStage), 'rejected:git-failed', '#17: attribute conversion OID change must invalidate stale patch');
+  const afterFlipDiff = take(await runner.diff(target, { path: 'eolflip.txt', scope: 'unstaged' }));
+  assert.equal(afterFlipDiff.kind, 'text');
+  const lfFlipPatch = buildHunkPatch({
+    oldPath: afterFlipDiff.oldPath,
+    newPath: afterFlipDiff.newPath,
+    oldText: afterFlipDiff.oldText,
+    newText: afterFlipDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: afterFlipDiff.status,
+  });
+  assert.ok(lfFlipPatch);
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: lfFlipPatch, target: 'stage', expectedSnapshotToken: afterFlipDiff.worktreeToken })),
+    'done',
+  );
+  const expectedLfOid = git(work, 'hash-object', '--path=eolflip.txt', '--', path.join(work, 'eolflip.txt'));
+  assert.equal(git(work, 'rev-parse', ':0:eolflip.txt'), expectedLfOid, '#17: re-previewed hunk stage must match native LF OID');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 7) #9 & #10: Submodule ignored file (`local.private`) protected on both conflict delete and incoming checkout collision
+  const subOrigin = path.join(directory, 'r5-sub-origin');
+  mkdirSync(subOrigin, { recursive: true });
+  git(subOrigin, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(subOrigin, '.gitignore'), 'local.private\n');
+  writeFileSync(path.join(subOrigin, 'base.txt'), 'v1\n');
+  git(subOrigin, 'add', '.gitignore', 'base.txt');
+  git(subOrigin, 'commit', '-qm', 'sub s1');
+  const sub1 = git(subOrigin, 'rev-parse', 'HEAD');
+
+  writeFileSync(path.join(subOrigin, 'base.txt'), 'v2-ours\n');
+  git(subOrigin, 'add', 'base.txt');
+  git(subOrigin, 'commit', '-qm', 'sub s2 ours');
+  const sub2 = git(subOrigin, 'rev-parse', 'HEAD');
+
+  // Incoming commit `sub3` removes `local.private` from `.gitignore` and tracks `local.private`!
+  writeFileSync(path.join(subOrigin, '.gitignore'), '');
+  writeFileSync(path.join(subOrigin, 'local.private'), 'INCOMING-TRACKED-FILE\n');
+  git(subOrigin, 'add', '.gitignore', 'local.private');
+  git(subOrigin, 'commit', '-qm', 'sub s3 tracks local.private');
+  const sub3 = git(subOrigin, 'rev-parse', 'HEAD');
+
+  mkdirSync(path.join(work, 'vendor'), { recursive: true });
+  execFileSync('git', ['-c', 'protocol.file.allow=always', 'clone', '-q', subOrigin, path.join(work, 'vendor/sub')], { env });
+  git(path.join(work, 'vendor/sub'), 'checkout', '-q', '--detach', sub2);
+
+  // #9: UD conflict + create ignored `vendor/sub/local.private` AFTER reading snapshot -> remove must reject and preserve it!
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${sub1} 1\tvendor/sub\n160000 ${sub2} 2\tvendor/sub\n`,
+  });
+  const subSnapBeforeIgnored = take(await runner.readConflict(target, { path: 'vendor/sub' }));
+  writeFileSync(path.join(work, 'vendor/sub/local.private'), 'MY-LOCAL-IGNORED-SECRET\n');
+  const subDelIgnoredRes = await runner.resolveConflict(target, {
+    path: 'vendor/sub',
+    strategy: { kind: 'remove' },
+    expectedSnapshotToken: subSnapBeforeIgnored.snapshotToken,
+  });
+  assert.equal(kind(subDelIgnoredRes), 'rejected:git-failed', '#9: submodule with ignored local file must refuse rm -f');
+  assert.equal(readFileSync(path.join(work, 'vendor/sub/local.private'), 'utf8'), 'MY-LOCAL-IGNORED-SECRET\n');
+  assert.match(git(work, 'ls-files', '-u', '--', 'vendor/sub'), /160000/);
+
+  // #10: UU conflict choosing `theirs` (`sub3` tracks `local.private`) must NOT overwrite ignored `vendor/sub/local.private`!
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${sub1} 1\tvendor/sub\n160000 ${sub2} 2\tvendor/sub\n160000 ${sub3} 3\tvendor/sub\n`,
+  });
+  const subTheirsOverwriteRes = await runner.resolveConflict(target, {
+    path: 'vendor/sub',
+    strategy: { kind: 'theirs' },
+  });
+  assert.equal(kind(subTheirsOverwriteRes), 'rejected:git-failed', '#10: incoming commit colliding with ignored file must reject checkout');
+  assert.equal(readFileSync(path.join(work, 'vendor/sub/local.private'), 'utf8'), 'MY-LOCAL-IGNORED-SECRET\n');
+  assert.match(git(work, 'ls-files', '-u', '--', 'vendor/sub'), /160000/, '#10: parent conflict stages must remain intact');
+  git(work, 'rm', '-rf', '-q', '--cached', 'vendor/sub');
+  rmSync(path.join(work, 'vendor'), { recursive: true, force: true });
+
+  // 8) #13: Emoji + TAB filename stages via hunk patch
+  const emojiTabRel = '🚀\tnote.ts';
+  writeFileSync(path.join(work, emojiTabRel), 'export const n = 1;\n');
+  const emojiDiff = take(await runner.diff(target, { path: emojiTabRel, scope: 'unstaged' }));
+  assert.equal(emojiDiff.kind, 'text');
+  const emojiPatch = buildHunkPatch({
+    oldPath: emojiDiff.oldPath,
+    newPath: emojiDiff.newPath,
+    oldText: emojiDiff.oldText,
+    newText: emojiDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: emojiDiff.status,
+  });
+  assert.ok(emojiPatch);
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: emojiPatch, target: 'stage', expectedSnapshotToken: emojiDiff.worktreeToken })),
+    'done',
+    '#13: emoji + TAB filename must stage cleanly via hunk patch',
+  );
+  assert.equal(git(work, 'show', `:0:${emojiTabRel}`), 'export const n = 1;');
+  git(work, 'commit', '-qm', 'commit emoji+tab file');
+
+  // 9) #16: Stash `dir/note.txt`, then replace `dir` with a regular file on current branch -> `stashShow` still reads `dir/note.txt`!
+  mkdirSync(path.join(work, 'dir-to-file'), { recursive: true });
+  writeFileSync(path.join(work, 'dir-to-file/note.txt'), 'stashed-under-dir\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'dir-note', includeUntracked: true })), 'done');
+  writeFileSync(path.join(work, 'dir-to-file'), 'now-a-regular-file\n');
+  const stashedDirNote = take(await runner.stashShow(target, { index: 0, path: 'dir-to-file/note.txt' }));
+  assert.equal(stashedDirNote.diff?.kind, 'text', '#16: stashShow must read historical path even when worktree dir became a file');
+  if (stashedDirNote.diff?.kind === 'text') {
+    assert.equal(stashedDirNote.diff.newText, 'stashed-under-dir\n');
+  }
+  rmSync(path.join(work, 'dir-to-file'), { force: true });
+  git(work, 'stash', 'clear');
+
+  // 10) #18: Dangling intra-repo symlink + regular file stage together cleanly
+  symlinkSync('./missing-future-target.txt', path.join(work, 'dangling-link'));
+  writeFileSync(path.join(work, 'beside-link.txt'), 'regular-ok\n');
+  assert.equal(
+    kind(
+      await runner.stage(target, {
+        paths: ['dangling-link', 'beside-link.txt'],
+        excludeConflicted: true,
+      } as Parameters<typeof runner.stage>[1] & { excludeConflicted?: boolean }),
+    ),
+    'done',
+    '#18: dangling intra-repo symlink and regular file must stage together',
+  );
+  const s18 = git(work, 'ls-files', '-s', '--', 'dangling-link', 'beside-link.txt');
+  assert.match(s18, /120000 .* 0\tdangling-link/);
+  assert.match(s18, /100644 .* 0\tbeside-link\.txt/);
+});
