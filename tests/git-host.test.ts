@@ -147,3 +147,27 @@ test('Mock and real host give the same results for the same repository flow', as
       remoteBranches: ['origin/feature', 'origin/main'], candidates: { 'origin/feature': [commit(2, 'feat: two'), commit(1, 'feat: one')] } }] });
   assert.deepEqual(await scenario(mock.createClient(), { plain: '/mock/plain', sub: `${root}/src` }), expected);
 });
+
+test('R4-#8: GitHost stage({ all: true }) enforces persisted local-ignore rules at execution time', async (t) => {
+  const { work, client, dialogs } = setup(t);
+  const window = client(1);
+  dialogs.push(work);
+  const selection = take(await window.chooseRepository());
+  const repo = take(await window.register({ id: id(20), projectId: id(1), selectionId: selection.selectionId! }));
+
+  take(await window.setLocalIgnore({ repositoryId: repo.id, rulesText: '/private.local\n' }));
+  writeFileSync(path.join(work, 'public.txt'), 'public\n');
+  // Simulate background creation of `private.local` after rule was saved without UI status refresh
+  writeFileSync(path.join(work, 'private.local'), 'secret\n');
+
+  const stageRes = take(await window.stage({ repositoryId: repo.id, all: true }));
+  assert.equal(stageRes.kind, 'done');
+
+  const chg = take(await window.changes({ repositoryId: repo.id }));
+  assert.deepEqual(
+    chg.staged.map((s) => s.path),
+    ['public.txt'],
+    '#8: stage({ all: true }) must exclude persisted local-ignore matches at execution time',
+  );
+  assert.deepEqual(chg.unstaged.map((u) => u.path), ['private.local']);
+});

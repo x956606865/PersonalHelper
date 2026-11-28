@@ -127,4 +127,24 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     assert.equal(isPathLocallyIgnored('trailing ', matcher), true, 'trailing-space rule must survive subsequent rule additions');
     assert.equal(isPathLocallyIgnored('second.txt', matcher), true);
   });
+
+  it('R4-#10 & #11: un-ignoring root file preserves unanchored basename rule for subdirectories, and trailing-TAB filename matches only exact TAB path', () => {
+    // #10: Unanchored `.env.local` covers both root `.env.local` and `packages/app/.env.local`
+    const startRules = '.env.local\n';
+    const afterRootUnignore = removePathFromIgnoreRules(startRules, '.env.local');
+    const m10 = compileLocalIgnoreRules(afterRootUnignore);
+    assert.equal(isPathLocallyIgnored('.env.local', m10), false, '#10: root .env.local must be un-ignored');
+    assert.equal(
+      isPathLocallyIgnored('packages/app/.env.local', m10),
+      true,
+      '#10: subdirectory .env.local must stay ignored by original rule',
+    );
+
+    // #11: Filename ending with TAB (`report\t`) must never hide `report` (without TAB)
+    let tabRules = addPathToIgnoreRules('', 'report\t');
+    tabRules = addPathToIgnoreRules(tabRules, 'other.log');
+    const m11 = compileLocalIgnoreRules(tabRules);
+    assert.equal(isPathLocallyIgnored('report\t', m11), true, '#11: exact trailing-TAB filename must be ignored');
+    assert.equal(isPathLocallyIgnored('report', m11), false, '#11: sibling filename without TAB must remain visible');
+  });
 });

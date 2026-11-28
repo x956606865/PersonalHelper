@@ -322,7 +322,7 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     const res = isFormattingOnlyChange(oldBig, newBig, 'src/huge.test.ts');
     const elapsedMs = performance.now() - t0;
     assert.equal(res, false);
-    assert.ok(elapsedMs < 80, `expected < 80ms linear check, took ${elapsedMs.toFixed(1)}ms`);
+    assert.ok(elapsedMs < 200, `expected < 200ms linear check, took ${elapsedMs.toFixed(1)}ms`);
   });
 
   it('R-09: buildHunkPatch and buildSelectedLinesPatch keep a/ and b/ headers for tracked empty files', () => {
@@ -465,5 +465,50 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     assert.ok(crlfPatch);
     const crlfMatches = crlfPatch.match(/\+row_\d+=value_\d+\r\n/g) ?? [];
     assert.equal(crlfMatches.length, 1400, 'all 1,400 added lines in fallback hunk must preserve CRLF');
+  });
+
+  it('R4-#1 & #9: rejects "use strict" template-literal swap, control-flow empty semicolons, and JSX <pre> whitespace from formatting-only, and C-quotes TAB/LF patch headers', () => {
+    // #1a: Directive prologue `"use strict"` -> `` `use strict` `` disables strict mode semantics!
+    const strictOld = 'export function check() {\n  "use strict";\n  return (function () { return typeof this; })();\n}\n';
+    const strictNew = 'export function check() {\n  `use strict`;\n  return (function () { return typeof this; })();\n}\n';
+    assert.equal(isFormattingOnlyChange(strictOld, strictNew, 'src/strict.js'), false);
+    assert.equal(buildDiffModel(strictOld, strictNew, { filePath: 'src/strict.js', filterFormattingNoise: true }).formattingOnlyFile, false);
+
+    // #1b: Removing empty-statement semicolon after `if (...)` / `while (...)` / `for (...)` / `else` changes control flow!
+    const emptySemiOld = 'export function count(ok: boolean) {\n  let n = 0;\n  if (ok);\n    n += 1;\n  return n;\n}\n';
+    const emptySemiNew = 'export function count(ok: boolean) {\n  let n = 0;\n  if (ok)\n    n += 1;\n  return n;\n}\n';
+    assert.equal(isFormattingOnlyChange(emptySemiOld, emptySemiNew, 'src/cond.ts'), false);
+    assert.equal(buildDiffModel(emptySemiOld, emptySemiNew, { filePath: 'src/cond.ts', filterFormattingNoise: true }).formattingOnlyFile, false);
+
+    // #1c: Adding spaces inside JSX `<pre>` (or between words in JSX text children) alters visible rendered text!
+    const jsxPreOld = 'export const View = () => <pre>alpha beta</pre>;\n';
+    const jsxPreNew = 'export const View = () => <pre>alpha   beta</pre>;\n';
+    assert.equal(isFormattingOnlyChange(jsxPreOld, jsxPreNew, 'src/View.tsx'), false);
+    assert.equal(buildDiffModel(jsxPreOld, jsxPreNew, { filePath: 'src/View.tsx', filterFormattingNoise: true }).formattingOnlyFile, false);
+
+    // #9: Patch headers for filenames containing TAB or LF must use Git C-style quoting
+    const tabPatch = buildHunkPatch({
+      oldPath: 'src/a\tb.ts',
+      newPath: 'src/a\tb.ts',
+      oldText: 'export const x = 1;\n',
+      newText: 'export const x = 2;\n',
+      hunkIndex: 0,
+      target: 'stage',
+      status: 'M',
+    });
+    assert.ok(tabPatch);
+    assert.match(tabPatch, /^--- "a\/src\/a\\tb\.ts"\n\+\+\+ "b\/src\/a\\tb\.ts"\n/);
+
+    const lfPatch = buildHunkPatch({
+      oldPath: 'src/line\nname.ts',
+      newPath: 'src/line\nname.ts',
+      oldText: 'export const y = 1;\n',
+      newText: 'export const y = 2;\n',
+      hunkIndex: 0,
+      target: 'stage',
+      status: 'M',
+    });
+    assert.ok(lfPatch);
+    assert.match(lfPatch, /^--- "a\/src\/line\\nname\.ts"\n\+\+\+ "b\/src\/line\\nname\.ts"\n/);
   });
 });

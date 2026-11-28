@@ -47,6 +47,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export function resolveModifyDeleteKeepStrategy(
+  conflict: Pick<Extract<GitConflictDetail, { kind: 'text' }>, 'code' | 'oursText' | 'theirsText'>,
+): GitResolveStrategy {
+  if (conflict.oursText !== null) return { kind: 'ours' };
+  if (conflict.theirsText !== null) return { kind: 'theirs' };
+  return conflict.code === 'DU' ? { kind: 'theirs' } : { kind: 'ours' };
+}
+
 function SyntaxLine({ text, filePath, highlightText }: { text: string; filePath: string; highlightText?: string }) {
   const spans = useMemo(() => {
     if (!text) return null;
@@ -311,6 +319,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
   // Modify/Delete (`UD` / `DU` / `DD`) specialized resolution view
   if (doc?.isModifyDelete) {
     const survivingText = conflict.oursText ?? conflict.theirsText ?? '';
+    const keepStrategy: GitResolveStrategy = resolveModifyDeleteKeepStrategy(conflict);
     const modifiedSide = conflict.code === 'UD' ? '当前分支修改了此文件，而传入分支删除了此文件' : '当前分支删除了此文件，而传入分支修改了此文件';
     return (
       <section className="git-merge-card" aria-label={`冲突解决器 ${conflict.path}`}>
@@ -327,7 +336,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'content', content: survivingText }, conflict.path, loadedToken ?? conflict.snapshotToken)}
+              onClick={() => onResolve(keepStrategy, conflict.path, loadedToken ?? conflict.snapshotToken)}
             >
               <Icon name="check" size={14} />
               保留修改版本并暂存

@@ -24,6 +24,7 @@ import type {
 import type { z } from 'zod';
 import { gitInputSchemas, validateGitInput } from '../contracts/git-wire';
 import type { GitOperation } from '../contracts/git-wire';
+import { filterLocallyIgnoredPaths } from '../core/git-local-ignore';
 
 /**
  * Browser-only stand-in: no git runs. Each seeded root is a scripted repository whose state changes the way the
@@ -343,7 +344,13 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       newMode: '100644',
     })),
     'git.stage': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
-      const move = value.all ? [...state.unstaged] : state.unstaged.filter(c => value.paths?.includes(c.path));
+      const rulesText = localIgnores.get(value.repositoryId) ?? '';
+      const ignored = value.all && rulesText
+        ? filterLocallyIgnoredPaths(state.unstaged.map(c => c.path), rulesText)
+        : new Set<string>();
+      const move = value.all
+        ? state.unstaged.filter(c => !ignored.has(c.path))
+        : state.unstaged.filter(c => value.paths?.includes(c.path));
       for (const item of move) {
         state.unstaged = state.unstaged.filter(c => c.path !== item.path);
         const existing = state.staged.findIndex(c => c.path === item.path);
@@ -351,7 +358,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         if (existing >= 0) state.staged[existing] = next;
         else state.staged.push(next);
       }
-      if (value.all) { state.dirty = false; state.untracked = 0; }
+      if (value.all && state.unstaged.length === 0) { state.dirty = false; state.untracked = 0; }
       record(value.repositoryId, value.all ? ['add', '-A', '--'] : ['add', '-A', '--', ...(value.paths ?? [])], 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),

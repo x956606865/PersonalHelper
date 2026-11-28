@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { success } from '../contracts/result';
@@ -44,6 +44,8 @@ import {
   parseGitStatus,
 } from '../core/git-parse';
 import type { GitFailure } from '../core/git-parse';
+import { parseGitPatchHeaderPath } from '../core/git-diff';
+import { filterLocallyIgnoredPaths } from '../core/git-local-ignore';
 
 // A3: local commands 30 s, commands that talk to a remote 120 s; a timed-out group gets SIGTERM, then SIGKILL.
 export const GIT_TIMINGS = { localMs: 30_000, remoteMs: 120_000, killMs: 2000 };
@@ -181,15 +183,22 @@ export class GitRunner {
       const entry = changes.staged.find(c => c.path === relPath);
       const oldPath = entry?.oldPath ?? relPath;
       const fileStatus: GitFileStatus = entry?.status ?? 'M';
-      const oldSnap = status.head === null || fileStatus === 'A'
-        ? emptySnapshot()
-        : await this.readBlobSnapshot(target.root, `HEAD:${oldPath}`);
-      const newSnap = fileStatus === 'D'
-        ? emptySnapshot()
-        : await this.readBlobSnapshot(target.root, `:0:${relPath}`);
+      const [oldSnap, newSnap, stagedToken] = await Promise.all([
+        status.head === null || fileStatus === 'A'
+          ? Promise.resolve(emptySnapshot())
+          : this.readBlobSnapshot(target.root, `HEAD:${oldPath}`),
+        fileStatus === 'D'
+          ? Promise.resolve(emptySnapshot())
+          : this.readBlobSnapshot(target.root, `:0:${relPath}`),
+        this.computeStagedSnapshotToken(target.root, status.head !== null, oldPath, relPath),
+      ]);
       const oldMode = modes?.mH && modes.mH !== '000000' ? modes.mH : null;
       const newMode = modes?.mI && modes.mI !== '000000' ? modes.mI : null;
-      return success(composeFileDiff(oldPath, relPath, fileStatus, Boolean(entry?.modeChanged), oldMode, newMode, oldSnap, newSnap));
+      const composed = composeFileDiff(oldPath, relPath, fileStatus, Boolean(entry?.modeChanged), oldMode, newMode, oldSnap, newSnap);
+      if (composed.kind === 'text') {
+        return success({ ...composed, worktreeToken: stagedToken });
+      }
+      return success(composed);
     }
 
     const gitDir = await this.locate(target);
@@ -202,9 +211,12 @@ export class GitRunner {
     const [newSnap, worktreeToken] = await Promise.all([
       fileStatus === 'D'
         ? Promise.resolve(emptySnapshot())
-        : this.readCleanedWorktreeSnapshot(target.root, gitDir, relPath, safe.value.absPath),
-      computeWorktreeSnapshotToken(safe.value.absPath),
+        : this.readCleanedWorktreeSnapshot(target.id, target.root, gitDir, relPath, safe.value.absPath),
+      this.computeUnstagedSnapshotToken(target.root, relPath, safe.value.absPath),
     ]);
+    if (newSnap.cleanError) {
+      return invalid('path', `Git clean 过滤器转换失败：${newSnap.cleanError}`);
+    }
     const oldMode = modes?.mI && modes.mI !== '000000' ? modes.mI : null;
     const newMode = (modes?.mW && modes.mW !== '000000' ? modes.mW : null) ?? newSnap.mode ?? null;
     const composed = composeFileDiff(relPath, relPath, fileStatus, Boolean(entry?.modeChanged), oldMode, newMode, oldSnap, newSnap);
@@ -232,7 +244,7 @@ export class GitRunner {
     const code = conflictEntry?.code ?? 'UU';
 
     const stageEntries = parseUnmergedStages(unmergedRun.stdout);
-    const snapshotToken = await computeConflictSnapshotToken(unmergedRun.stdout, safe.value.absPath);
+    const snapshotToken = await this.computeConflictSnapshotToken(unmergedRun.stdout, safe.value.absPath);
 
     const oursLabel = status.branch ? `当前分支 (${status.branch})` : '当前 HEAD';
     const theirsLabel = status.inProgress === 'cherry-pick'
@@ -310,38 +322,56 @@ export class GitRunner {
     if (verify.code !== 0) return invalid('index', '找不到对应的 Stash 记录。');
 
     const [trackedRun, indexRun, wtVsIdxRun, hasUntrackedTree] = await Promise.all([
-      this.run(target.root, ['diff', '-M', '-z', '--name-status', `${stashRef}^1`, stashRef, '--'], this.timings.localMs),
-      this.run(target.root, ['diff', '-M', '-z', '--name-status', `${stashRef}^1`, `${stashRef}^2`, '--'], this.timings.localMs),
+      this.run(target.root, ['diff', '--raw', '-M', '-z', '--no-abbrev', `${stashRef}^1`, stashRef, '--'], this.timings.localMs),
+      this.run(target.root, ['diff', '--raw', '-M', '-z', '--no-abbrev', `${stashRef}^1`, `${stashRef}^2`, '--'], this.timings.localMs),
       this.run(target.root, ['diff', '--name-only', '-z', `${stashRef}^2`, stashRef, '--'], this.timings.localMs),
       this.run(target.root, ['rev-parse', '--verify', '--quiet', `${stashRef}^3^{tree}`], this.timings.localMs).then(r => r.code === 0),
     ]);
-    const files: GitCommitFileEntry[] = trackedRun.code === 0 ? parseGitCommitFiles(trackedRun.stdout) : [];
-    const indexMap = new Map<string, GitCommitFileEntry>();
-    const indexOnlyMap = new Map<string, GitCommitFileEntry>();
+    const trackedRaw = trackedRun.code === 0 ? parseGitRawDiffFiles(trackedRun.stdout) : [];
+    const trackedRawMap = new Map<string, RawDiffFileEntry>();
+    const files: GitCommitFileEntry[] = [];
+    for (const item of trackedRaw) {
+      trackedRawMap.set(item.path, item);
+      files.push({ path: item.path, oldPath: item.oldPath, status: item.status, score: item.score });
+    }
+    const indexMap = new Map<string, RawDiffFileEntry>();
+    const indexOnlyMap = new Map<string, RawDiffFileEntry>();
     const wtVsIdxSet = new Set(wtVsIdxRun.code === 0 ? wtVsIdxRun.stdout.split('\0').filter(Boolean) : []);
-    const indexPaths: string[] = [];
 
     if (indexRun.code === 0) {
-      for (const idxEntry of parseGitCommitFiles(indexRun.stdout)) {
+      for (const idxEntry of parseGitRawDiffFiles(indexRun.stdout)) {
         indexMap.set(idxEntry.path, idxEntry);
         if (!files.some(f => f.path === idxEntry.path)) {
-          files.push(idxEntry);
+          files.push({ path: idxEntry.path, oldPath: idxEntry.oldPath, status: idxEntry.status, score: idxEntry.score });
           indexOnlyMap.set(idxEntry.path, idxEntry);
-        } else if (wtVsIdxSet.has(idxEntry.path)) {
-          indexPaths.push(idxEntry.path);
         }
       }
     }
     const untrackedSet = new Set<string>();
+    const untrackedModes = new Map<string, string>();
     if (hasUntrackedTree) {
-      const utRun = await this.run(target.root, ['ls-tree', '-r', '-z', '--name-only', `${stashRef}^3`], this.timings.localMs);
+      const utRun = await this.run(target.root, ['ls-tree', '-r', '-z', `${stashRef}^3`], this.timings.localMs);
       if (utRun.code === 0) {
-        for (const p of utRun.stdout.split('\0').filter(Boolean)) {
+        for (const rec of utRun.stdout.split('\0')) {
+          if (!rec) continue;
+          const tabIdx = rec.indexOf('\t');
+          if (tabIdx <= 0) continue;
+          const mode = rec.slice(0, tabIdx).trim().split(/\s+/)[0] ?? '100644';
+          const p = rec.slice(tabIdx + 1);
+          if (!p) continue;
           untrackedSet.add(p);
+          untrackedModes.set(p, mode);
           if (!files.some(f => f.path === p)) {
             files.push({ path: p, oldPath: null, status: 'A', score: null });
           }
         }
+      }
+    }
+
+    const indexPaths: string[] = [];
+    for (const p of indexMap.keys()) {
+      if ((trackedRawMap.has(p) && wtVsIdxSet.has(p)) || untrackedSet.has(p)) {
+        indexPaths.push(p);
       }
     }
 
@@ -350,20 +380,27 @@ export class GitRunner {
     if (!safe.ok) return safe;
     const relPath = safe.value.relPath;
 
-    if (untrackedSet.has(relPath)) {
+    const useIndexTree =
+      (input.scope === 'index' && indexMap.has(relPath)) ||
+      (indexOnlyMap.has(relPath) && !untrackedSet.has(relPath));
+
+    if (!useIndexTree && untrackedSet.has(relPath)) {
       const newSnap = await this.readBlobSnapshot(target.root, `${stashRef}^3:${relPath}`);
+      const utMode = untrackedModes.get(relPath) ?? '100644';
       return success({
         index: input.index,
         files,
         indexPaths,
-        diff: composeFileDiff(relPath, relPath, 'A', false, null, null, emptySnapshot(), newSnap),
+        diff: composeFileDiff(relPath, relPath, 'A', false, null, utMode, emptySnapshot(), newSnap),
       });
     }
 
-    const useIndexTree = (input.scope === 'index' && indexMap.has(relPath)) || indexOnlyMap.has(relPath);
-    const entry = useIndexTree ? (indexMap.get(relPath) ?? files.find(f => f.path === relPath)) : files.find(f => f.path === relPath);
+    const entry = useIndexTree ? indexMap.get(relPath) : trackedRawMap.get(relPath);
     const oldPath = entry?.oldPath ?? relPath;
     const fileStatus: GitFileStatus = entry?.status ?? 'M';
+    const oldMode = entry?.oldMode ?? null;
+    const newMode = entry?.newMode ?? null;
+    const modeChanged = Boolean(oldMode && newMode && oldMode !== newMode);
     const targetTreeRev = useIndexTree ? `${stashRef}^2` : stashRef;
     const [oldSnap, newSnap] = await Promise.all([
       fileStatus === 'A' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${stashRef}^1:${oldPath}`),
@@ -373,7 +410,7 @@ export class GitRunner {
       index: input.index,
       files,
       indexPaths,
-      diff: composeFileDiff(oldPath, relPath, fileStatus, false, null, null, oldSnap, newSnap),
+      diff: composeFileDiff(oldPath, relPath, fileStatus, modeChanged, oldMode, newMode, oldSnap, newSnap),
     });
   }
 
@@ -573,22 +610,27 @@ export class GitRunner {
   abortOperation(target: GitTarget): Promise<GitOperationResult> { return this.sequencer(target, 'abort'); }
   skipOperation(target: GitTarget): Promise<GitOperationResult> { return this.sequencer(target, 'skip'); }
 
-  /** GIT-R16: stages specific paths or all non-conflicted changes. Never collapses unresolved conflict stages during merge. */
-  stage(target: GitTarget, input: { paths?: readonly string[]; all?: boolean }): Promise<GitOperationResult> {
+  /** GIT-R16: stages specific paths or all non-conflicted, non-locally-ignored changes atomically. */
+  stage(target: GitTarget, input: { paths?: readonly string[]; all?: boolean; localIgnoreRules?: string }): Promise<GitOperationResult> {
     return this.write(target, async status => {
       if (input.all) {
-        if (status.conflicted.length > 0) {
+        const hasLocalIgnore = Boolean(input.localIgnoreRules && input.localIgnoreRules.trim().length > 0);
+        if (status.conflicted.length > 0 || hasLocalIgnore) {
           const chgRun = await this.run(target.root, ['status', '--porcelain=v2', '-uall', '-z'], this.timings.localMs);
           if (chgRun.code !== 0) return this.failed(target, chgRun);
           const currentChanges = parseGitChanges(chgRun.stdout, target.id);
           const conflictSet = new Set(currentChanges.conflicted.map(c => c.path));
-          const safePaths = new Set<string>();
+          const candidatePaths: string[] = [];
           for (const entry of currentChanges.unstaged) {
-            if (!conflictSet.has(entry.path) && isSafeGitRelPath(entry.path)) safePaths.add(entry.path);
-            if (entry.oldPath && !conflictSet.has(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) safePaths.add(entry.oldPath);
+            if (!conflictSet.has(entry.path) && isSafeGitRelPath(entry.path)) candidatePaths.push(entry.path);
+            if (entry.oldPath && !conflictSet.has(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) candidatePaths.push(entry.oldPath);
           }
-          if (safePaths.size === 0) return { kind: 'done', status: await this.status(target) };
-          const batchFail = await this.recordPathBatches(target, ['--literal-pathspecs', 'add', '-A', '--'], [...safePaths]);
+          const ignoredSet = hasLocalIgnore
+            ? filterLocallyIgnoredPaths(candidatePaths, input.localIgnoreRules!)
+            : new Set<string>();
+          const safePaths = [...new Set(candidatePaths.filter(p => !ignoredSet.has(p)))];
+          if (safePaths.length === 0) return { kind: 'done', status: await this.status(target) };
+          const batchFail = await this.recordAtomicPathspec(target, ['add', '-A'], safePaths, { protectIndex: true });
           if (batchFail) return this.failed(target, batchFail);
           return { kind: 'done', status: await this.status(target) };
         }
@@ -598,7 +640,7 @@ export class GitRunner {
       const checked = await validateRepoPaths(target.root, input.paths ?? []);
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要暂存的文件。');
-      const batchFail = await this.recordPathBatches(target, ['--literal-pathspecs', 'add', '-A', '--'], checked.value);
+      const batchFail = await this.recordAtomicPathspec(target, ['add', '-A'], checked.value, { protectIndex: true });
       if (batchFail) return this.failed(target, batchFail);
       return { kind: 'done', status: await this.status(target) };
     }, { branch: false, allowInProgress: true });
@@ -622,7 +664,7 @@ export class GitRunner {
           if (entry.oldPath && !conflictSet.has(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) stagedPaths.add(entry.oldPath);
         }
         if (stagedPaths.size === 0) return { kind: 'done', status: await this.status(target) };
-        const batchFail = await this.recordPathBatches(target, ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--'], [...stagedPaths]);
+        const batchFail = await this.recordAtomicPathspec(target, ['reset', '-q', 'HEAD'], [...stagedPaths], { protectIndex: true });
         if (batchFail) return this.failed(target, batchFail);
         return { kind: 'done', status: await this.status(target) };
       }
@@ -630,10 +672,11 @@ export class GitRunner {
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要取消暂存的文件。');
       if (status.head === null) {
-        const batchFail = await this.recordPathBatches(
+        const batchFail = await this.recordAtomicPathspec(
           target,
-          ['--literal-pathspecs', 'rm', '-r', '-f', '--cached', '--ignore-unmatch', '--'],
+          ['rm', '-r', '-f', '--cached', '--ignore-unmatch'],
           checked.value,
+          { protectIndex: true },
         );
         if (batchFail) return this.failed(target, batchFail);
         return { kind: 'done', status: await this.status(target) };
@@ -649,7 +692,7 @@ export class GitRunner {
           }
         }
       }
-      const batchFail = await this.recordPathBatches(target, ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--'], [...expanded]);
+      const batchFail = await this.recordAtomicPathspec(target, ['reset', '-q', 'HEAD'], [...expanded], { protectIndex: true });
       if (batchFail) return this.failed(target, batchFail);
       return { kind: 'done', status: await this.status(target) };
     }, { branch: false, allowInProgress: true });
@@ -678,12 +721,16 @@ export class GitRunner {
         for (const [snapPath, expectedToken] of Object.entries(input.expectedSnapshots)) {
           const safeSnap = await resolveSafeRepoPath(target.root, snapPath);
           if (!safeSnap.ok) return rejected('git-failed', status, safeSnap.error.message);
-          const actualToken = await computeWorktreeSnapshotToken(safeSnap.value.absPath);
+          const actualToken = await this.computeUnstagedSnapshotToken(
+            target.root,
+            safeSnap.value.relPath,
+            safeSnap.value.absPath,
+          );
           if (actualToken !== expectedToken) {
             return rejected(
               'git-failed',
               await this.status(target),
-              `文件 ${safeSnap.value.relPath} 在确认期间已发生新的修改，已中止还原以保护最新内容，请重新检查。`,
+              `文件 ${safeSnap.value.relPath} 在确认期间索引或工作区已发生变化，已中止还原以保护最新内容，请重新检查。`,
             );
           }
         }
@@ -700,8 +747,25 @@ export class GitRunner {
       const tracked = matched.filter(c => !c.untracked).map(c => c.path);
       const untracked = matched.filter(c => c.untracked).map(c => c.path);
 
+      // #6: Refuse overwriting a tracked file path that is currently occupied by a directory on disk (protecting ignored/local files inside it!)
+      for (const rel of tracked) {
+        const safe = await resolveSafeRepoPath(target.root, rel);
+        if (!safe.ok) return rejected('git-failed', status, safe.error.message);
+        const diskStat = await lstat(safe.value.absPath).catch(() => null);
+        if (diskStat?.isDirectory()) {
+          const idxMode = extractPathModes(chgRun.stdout, rel)?.mI ?? '000000';
+          if (idxMode !== '160000') {
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `跟踪文件路径 ${rel} 当前在磁盘上已被同名目录占用，为保护目录内的本地或被忽略文件已停止还原。`,
+            );
+          }
+        }
+      }
+
       if (tracked.length > 0) {
-        const batchFail = await this.recordPathBatches(target, ['--literal-pathspecs', 'checkout', '--'], tracked);
+        const batchFail = await this.recordAtomicPathspec(target, ['checkout'], tracked, { protectIndex: false });
         if (batchFail) return this.failed(target, batchFail);
       }
       if (untracked.length > 0) {
@@ -731,8 +795,11 @@ export class GitRunner {
     }, { branch: false, allowInProgress: true });
   }
 
-  /** GIT-R24, R25: pipes a hunk or selected-lines unified patch into `git apply --unidiff-zero -` after path validation. */
-  applyPatch(target: GitTarget, input: { patch: string; target: GitPatchTarget }): Promise<GitOperationResult> {
+  /** GIT-R24, R25: pipes a hunk or selected-lines unified patch into `git apply --unidiff-zero -` after path & snapshot validation. */
+  applyPatch(
+    target: GitTarget,
+    input: { patch: string; target: GitPatchTarget; expectedSnapshotToken?: string },
+  ): Promise<GitOperationResult> {
     return this.write(target, async status => {
       const headerPaths = extractPatchPaths(input.patch);
       if (!headerPaths || headerPaths.length === 0) {
@@ -740,6 +807,51 @@ export class GitRunner {
       }
       const checked = await validateRepoPaths(target.root, headerPaths);
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
+
+      const primaryPath = checked.value[checked.value.length - 1]!;
+      const oldPath = checked.value[0]!;
+      const safePrimary = await resolveSafeRepoPath(target.root, primaryPath);
+      if (!safePrimary.ok) return rejected('git-failed', status, safePrimary.error.message);
+
+      if (input.expectedSnapshotToken) {
+        const actualToken =
+          input.target === 'unstage'
+            ? await this.computeStagedSnapshotToken(target.root, status.head !== null, oldPath, primaryPath)
+            : await this.computeUnstagedSnapshotToken(target.root, primaryPath, safePrimary.value.absPath);
+        if (actualToken !== input.expectedSnapshotToken) {
+          return rejected(
+            'git-failed',
+            await this.status(target),
+            `文件 ${primaryPath} 在预览后已发生外部修改，已阻止应用补丁以避免错改其他位置，请刷新差异后重新选择。`,
+          );
+        }
+      }
+
+      // #3: Before staging any hunk into the index, verify Git's clean filter succeeds on the worktree file!
+      if (input.target === 'stage') {
+        const st = await lstat(safePrimary.value.absPath).catch(() => null);
+        if (st?.isFile()) {
+          const cleanCheck = await this.run(
+            target.root,
+            ['hash-object', `--path=${primaryPath}`, '--', safePrimary.value.absPath],
+            this.timings.localMs,
+          );
+          if (cleanCheck.code !== 0) {
+            this.outputs.set(target.id, {
+              command: `git hash-object --path=${primaryPath} -- ${primaryPath}`,
+              output: cleanCheck.output,
+              truncated: cleanCheck.truncated,
+              exitCode: cleanCheck.code,
+              at: this.ports.now(),
+            });
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `Git clean 过滤器转换失败，已停止按块暂存：${cleanCheck.output.trim() || primaryPath}`,
+            );
+          }
+        }
+      }
 
       const args = input.target === 'stage'
         ? ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', '-']
@@ -769,7 +881,7 @@ export class GitRunner {
       }
 
       if (input.expectedSnapshotToken) {
-        const currentToken = await computeConflictSnapshotToken(unmergedRun.stdout, absPath);
+        const currentToken = await this.computeConflictSnapshotToken(unmergedRun.stdout, absPath);
         if (currentToken !== input.expectedSnapshotToken) {
           return rejected(
             'git-failed',
@@ -779,7 +891,25 @@ export class GitRunner {
         }
       }
 
+      const isSubmoduleConflict = [...stageEntries.values()].some(s => s.mode === '160000');
+
+      const refuseIfDirtySubmoduleDelete = async (): Promise<GitOperationResult | null> => {
+        if (!isSubmoduleConflict && !(await this.isInitializedGitSubrepo(absPath))) return null;
+        if (!(await this.isInitializedGitSubrepo(absPath))) return null;
+        const subStatus = await this.run(absPath, ['status', '--porcelain=v1', '-uall', '-z'], this.timings.localMs);
+        if (subStatus.code !== 0 || subStatus.stdout.length > 0) {
+          return rejected(
+            'git-failed',
+            await this.status(target),
+            `子模块 ${relPath} 内存在未保存的本地修改或未跟踪文件，已停止强制删除以保护内部文件和冲突状态。`,
+          );
+        }
+        return null;
+      };
+
       if (input.strategy.kind === 'remove') {
+        const dirtyErr = await refuseIfDirtySubmoduleDelete();
+        if (dirtyErr) return dirtyErr;
         const run = await this.record(target, ['--literal-pathspecs', 'rm', '-f', '--', relPath], this.timings.localMs);
         return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
       }
@@ -789,18 +919,36 @@ export class GitRunner {
         const targetEntry = stageEntries.get(targetStage);
         if (!targetEntry) {
           // On UD/DU where the chosen side deleted the file, resolving to that side means removing the file.
+          const dirtyErr = await refuseIfDirtySubmoduleDelete();
+          if (dirtyErr) return dirtyErr;
           const rmRun = await this.record(target, ['--literal-pathspecs', 'rm', '-f', '--', relPath], this.timings.localMs);
           return rmRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, rmRun);
         }
-        // Gitlink submodule (`160000`): `git add` would read the submodule directory's HEAD (stage 2) instead of stage 3!
-        if (targetEntry.mode === '160000' || [...stageEntries.values()].some(s => s.mode === '160000')) {
+        // Gitlink submodule (`160000`): check out target SHA inside initialized submodule FIRST (#17), then update parent stage 0 (#18)!
+        if (targetEntry.mode === '160000' || isSubmoduleConflict) {
+          if (await this.isInitializedGitSubrepo(absPath)) {
+            const coSub = await this.run(absPath, ['checkout', '-q', '--detach', targetEntry.sha], this.timings.localMs);
+            if (coSub.code !== 0) {
+              this.outputs.set(target.id, {
+                command: `git -C ${relPath} checkout --detach ${targetEntry.sha}`,
+                output: coSub.output,
+                truncated: coSub.truncated,
+                exitCode: coSub.code,
+                at: this.ports.now(),
+              });
+              return rejected(
+                'git-failed',
+                await this.status(target),
+                `子模块 ${relPath} 无法检出目标提交 ${targetEntry.sha.slice(0, 7)}（可能存在未提交修改或缺少对象），已保留子模块修改与父仓库冲突状态。`,
+              );
+            }
+          }
           const uiRun = await this.record(
             target,
             ['update-index', '--cacheinfo', `160000,${targetEntry.sha},${relPath}`],
             this.timings.localMs,
           );
           if (uiRun.code !== 0) return this.failed(target, uiRun);
-          await this.run(absPath, ['checkout', '-q', '--detach', targetEntry.sha], this.timings.localMs).catch(() => null);
           const verifyRun = await this.run(target.root, ['--literal-pathspecs', 'ls-files', '-s', '--', relPath], this.timings.localMs);
           if (!verifyRun.stdout.includes(`160000 ${targetEntry.sha} 0\t`)) {
             return rejected('git-failed', await this.status(target), '无法将子模块索引更新为所选提交，请检查子模块状态。');
@@ -814,10 +962,13 @@ export class GitRunner {
         return addRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, addRun);
       }
 
-      // strategy.kind === 'content': guard against target symlinks, write UTF-8 content, then stage via `git add --`
+      // strategy.kind === 'content': guard against target symlinks or directories/submodules, write UTF-8 content, then stage via `git add --`
       const existingStat = await lstat(absPath).catch(() => null);
       if (existingStat?.isSymbolicLink()) {
         return rejected('git-failed', status, '禁止通过符号链接写回合并结果。');
+      }
+      if (existingStat?.isDirectory() || isSubmoduleConflict) {
+        return rejected('git-failed', status, '目录或子模块冲突不支持按普通文件文本覆盖，请选择保留侧提交版本。');
       }
       await mkdir(path.dirname(absPath), { recursive: true });
       await writeFile(absPath, input.strategy.content, 'utf8');
@@ -1027,12 +1178,41 @@ export class GitRunner {
     return run;
   }
 
-  private async recordPathBatches(target: GitTarget, prefixArgs: readonly string[], paths: readonly string[]): Promise<Run | null> {
-    const BATCH = 500;
-    for (let i = 0; i < paths.length; i += BATCH) {
-      const slice = paths.slice(i, i + BATCH);
-      const run = await this.record(target, [...prefixArgs, ...slice], this.timings.localMs);
-      if (run.code !== 0) return run;
+  private async recordAtomicPathspec(
+    target: GitTarget,
+    subcommandArgs: readonly string[],
+    paths: readonly string[],
+    options: { protectIndex: boolean },
+  ): Promise<Run | null> {
+    if (paths.length === 0) return null;
+    let indexPath: string | null = null;
+    let indexBackup: Buffer | null = null;
+    if (options.protectIndex) {
+      const gitDir = await this.locate(target);
+      if (typeof gitDir === 'string') {
+        indexPath = path.join(gitDir, 'index');
+        indexBackup = await readFile(indexPath).catch(() => null);
+      }
+    }
+
+    const useStdin = paths.length > 200;
+    const args = useStdin
+      ? ['--literal-pathspecs', ...subcommandArgs, '--pathspec-from-file=-', '--pathspec-file-nul']
+      : ['--literal-pathspecs', ...subcommandArgs, '--', ...paths];
+    const stdin = useStdin ? Buffer.from(paths.join('\0') + '\0', 'utf8') : undefined;
+    const run = await this.record(target, args, this.timings.localMs, stdin ? { stdin } : undefined);
+    if (run.code !== 0) {
+      if (options.protectIndex && indexPath) {
+        if (indexBackup !== null) {
+          const tmpRestore = `${indexPath}.reipanel-restore-${process.pid}-${Date.now()}`;
+          await writeFile(tmpRestore, indexBackup)
+            .then(() => rename(tmpRestore, indexPath!))
+            .catch(() => rm(tmpRestore, { force: true }).catch(() => undefined));
+        } else {
+          await rm(indexPath, { force: true }).catch(() => undefined);
+        }
+      }
+      return run;
     }
     return null;
   }
@@ -1131,13 +1311,18 @@ export class GitRunner {
    * temporary `GIT_OBJECT_DIRECTORY` so unstaged diffs and hunk patches match `git hash-object --path` without writing to `.git`.
    */
   private async readCleanedWorktreeSnapshot(
+    targetId: string,
     cwd: string,
     gitDir: string,
     relPath: string,
     absPath: string,
   ): Promise<SnapshotResult> {
+    const st = await lstat(absPath).catch(() => null);
+    if (!st || !st.isFile()) {
+      return this.readWorktreeSnapshot(absPath);
+    }
     const rawSnap = await this.readWorktreeSnapshot(absPath);
-    if (rawSnap.tooLarge || rawSnap.binary || rawSnap.mode === '120000' || rawSnap.size === 0) {
+    if (rawSnap.tooLarge) {
       return rawSnap;
     }
     const tmpObjDir = await mkdtemp(path.join(tmpdir(), 'rei-git-clean-')).catch(() => null);
@@ -1157,7 +1342,23 @@ export class GitRunner {
         { extraEnv: isoEnv },
       );
       const oid = hashRun.stdout.trim();
-      if (hashRun.code !== 0 || !oid) return rawSnap;
+      if (hashRun.code !== 0 || !oid) {
+        this.outputs.set(targetId, {
+          command: `git hash-object -w --path=${relPath} -- ${relPath}`,
+          output: hashRun.output,
+          truncated: hashRun.truncated,
+          exitCode: hashRun.code,
+          at: this.ports.now(),
+        });
+        return {
+          size: rawSnap.size,
+          tooLarge: false,
+          binary: false,
+          text: '',
+          mode: rawSnap.mode,
+          cleanError: hashRun.output.trim() || 'Git clean 过滤器执行失败。',
+        };
+      }
       const catRaw = await this.runRaw(cwd, ['cat-file', 'blob', oid], this.timings.localMs, GIT_DIFF_MAX_BYTES + 1024, isoEnv);
       if (catRaw.code !== 0 || catRaw.exceeded) return rawSnap;
       const decoded = decodeStrictUtf8(catRaw.stdout);
@@ -1166,6 +1367,78 @@ export class GitRunner {
     } finally {
       await rm(tmpObjDir, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  private async isInitializedGitSubrepo(absPath: string): Promise<boolean> {
+    const dirStat = await lstat(absPath).catch(() => null);
+    if (!dirStat?.isDirectory()) return false;
+    const dotGit = await lstat(path.join(absPath, '.git')).catch(() => null);
+    return dotGit !== null;
+  }
+
+  private async computeWorktreePathToken(absPath: string): Promise<string> {
+    const st = await lstat(absPath).catch(() => null);
+    if (!st) return 'missing';
+    if (st.isSymbolicLink()) {
+      const linkBuf = await readlink(absPath, 'buffer').catch(() => Buffer.alloc(0));
+      return `120000:${createHash('sha256').update(linkBuf).digest('hex')}`;
+    }
+    if (st.isDirectory()) {
+      if (await this.isInitializedGitSubrepo(absPath)) {
+        const [headRun, statusRun] = await Promise.all([
+          this.run(absPath, ['rev-parse', 'HEAD'], this.timings.localMs),
+          this.run(absPath, ['status', '--porcelain=v1', '-uall', '-z'], this.timings.localMs),
+        ]);
+        const hash = createHash('sha256')
+          .update(`sub:${st.ino}:${headRun.stdout.trim()}\0`)
+          .update(statusRun.stdout);
+        for (const rec of statusRun.stdout.split('\0')) {
+          if (rec.length < 4) continue;
+          const subRel = rec.slice(3);
+          const subFile = path.join(absPath, subRel);
+          const subSt = await lstat(subFile).catch(() => null);
+          if (subSt?.isFile() && subSt.size <= GIT_DIFF_MAX_BYTES) {
+            const subBuf = await readFile(subFile).catch(() => Buffer.alloc(0));
+            hash.update('\0').update(subRel).update(':').update(subBuf);
+          } else if (subSt) {
+            hash.update(`\0${subRel}:${subSt.mode}:${subSt.size}:${subSt.mtimeMs}`);
+          }
+        }
+        return `sub:${hash.digest('hex')}`;
+      }
+      return `dir:${st.ino}`;
+    }
+    if (!st.isFile()) return `other:${st.mode}`;
+    const mode = (st.mode & 0o111) !== 0 ? '100755' : '100644';
+    if (st.size > GIT_DIFF_MAX_BYTES) {
+      return `${mode}:large:${st.size}:${st.mtimeMs}`;
+    }
+    const buf = await readFile(absPath).catch(() => null);
+    if (!buf) return 'missing';
+    return `${mode}:${createHash('sha256').update(buf).digest('hex')}`;
+  }
+
+  private async computeUnstagedSnapshotToken(cwd: string, relPath: string, absPath: string): Promise<string> {
+    const [idxRun, wtToken] = await Promise.all([
+      this.run(cwd, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', relPath], this.timings.localMs),
+      this.computeWorktreePathToken(absPath),
+    ]);
+    return createHash('sha256').update(idxRun.stdout).update('\0').update(wtToken).digest('hex');
+  }
+
+  private async computeStagedSnapshotToken(cwd: string, hasHead: boolean, oldPath: string, relPath: string): Promise<string> {
+    const [headRun, idxRun] = await Promise.all([
+      hasHead
+        ? this.run(cwd, ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', oldPath], this.timings.localMs)
+        : Promise.resolve({ stdout: 'unborn' }),
+      this.run(cwd, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', relPath], this.timings.localMs),
+    ]);
+    return createHash('sha256').update(headRun.stdout).update('\0').update(idxRun.stdout).digest('hex');
+  }
+
+  private async computeConflictSnapshotToken(unmergedStdout: string, absPath: string): Promise<string> {
+    const wtToken = await this.computeWorktreePathToken(absPath);
+    return createHash('sha256').update(unmergedStdout).update('\0').update(wtToken).digest('hex');
   }
 
   private async runRaw(
@@ -1212,10 +1485,47 @@ interface SnapshotResult {
   binary: boolean;
   text: string;
   mode?: string;
+  cleanError?: string;
+}
+
+interface RawDiffFileEntry extends GitCommitFileEntry {
+  oldMode: string | null;
+  newMode: string | null;
 }
 
 const emptySnapshot = (): SnapshotResult => ({ size: 0, tooLarge: false, binary: false, text: '' });
 const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function parseGitRawDiffFiles(raw: string): RawDiffFileEntry[] {
+  const tokens = raw.split('\0');
+  const out: RawDiffFileEntry[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const meta = tokens[i++] ?? '';
+    if (!meta.startsWith(':')) continue;
+    const parts = meta.slice(1).trim().split(/\s+/);
+    const rawOldMode = parts[0] ?? '000000';
+    const rawNewMode = parts[1] ?? '000000';
+    const statusToken = parts[4] ?? 'M';
+    const letter = statusToken[0] ?? 'M';
+    const status: GitFileStatus =
+      letter === 'A' || letter === 'D' || letter === 'R' || letter === 'C' || letter === 'U' ? letter : 'M';
+    const scoreMatch = /^[RC](\d+)$/.exec(statusToken);
+    const score = scoreMatch ? Math.min(100, Math.max(0, Number(scoreMatch[1]))) : null;
+    const oldMode = rawOldMode !== '000000' ? rawOldMode : null;
+    const newMode = rawNewMode !== '000000' ? rawNewMode : null;
+
+    if (letter === 'R' || letter === 'C') {
+      const oldPath = tokens[i++] ?? '';
+      const newPath = tokens[i++] ?? '';
+      if (newPath) out.push({ path: newPath, oldPath: oldPath || null, status, score, oldMode, newMode });
+    } else {
+      const filePath = tokens[i++] ?? '';
+      if (filePath) out.push({ path: filePath, oldPath: null, status, score, oldMode, newMode });
+    }
+  }
+  return out;
+}
 
 function parseUnmergedStages(unmergedStdout: string): Map<number, { mode: string; sha: string }> {
   const map = new Map<number, { mode: string; sha: string }>();
@@ -1231,32 +1541,6 @@ function parseUnmergedStages(unmergedStdout: string): Map<number, { mode: string
     }
   }
   return map;
-}
-
-async function computeWorktreeSnapshotToken(absPath: string): Promise<string> {
-  const st = await lstat(absPath).catch(() => null);
-  if (!st) return 'missing';
-  if (st.isSymbolicLink()) {
-    const linkBuf = await readlink(absPath, 'buffer').catch(() => Buffer.alloc(0));
-    return `120000:${createHash('sha256').update(linkBuf).digest('hex')}`;
-  }
-  if (st.isDirectory()) {
-    const subHead = await readFile(path.join(absPath, '.git', 'HEAD'), 'utf8').catch(() => '');
-    return `dir:${st.ino}:${subHead.trim()}`;
-  }
-  if (!st.isFile()) return `other:${st.mode}`;
-  const mode = (st.mode & 0o111) !== 0 ? '100755' : '100644';
-  if (st.size > GIT_DIFF_MAX_BYTES) {
-    return `${mode}:large:${st.size}:${st.mtimeMs}`;
-  }
-  const buf = await readFile(absPath).catch(() => null);
-  if (!buf) return 'missing';
-  return `${mode}:${createHash('sha256').update(buf).digest('hex')}`;
-}
-
-async function computeConflictSnapshotToken(unmergedStdout: string, absPath: string): Promise<string> {
-  const wtToken = await computeWorktreeSnapshotToken(absPath);
-  return createHash('sha256').update(unmergedStdout).update('\0').update(wtToken).digest('hex');
 }
 
 function isBinaryBuffer(buf: Buffer): boolean {
@@ -1351,13 +1635,9 @@ function extractPatchPaths(patchText: string): string[] | null {
       continue;
     }
     if (line.startsWith('--- ') || line.startsWith('+++ ')) {
-      const raw = line.slice(4).trim();
-      if (raw === '/dev/null') continue;
-      if (raw.startsWith('a/') || raw.startsWith('b/')) {
-        paths.push(raw.slice(2));
-      } else {
-        return null;
-      }
+      const parsed = parseGitPatchHeaderPath(line.slice(4));
+      if (!parsed) return null;
+      if (!parsed.devNull) paths.push(parsed.relPath);
     }
   }
   return paths;

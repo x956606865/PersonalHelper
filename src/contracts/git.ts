@@ -242,6 +242,7 @@ export const gitApplyPatchSchema = z.strictObject({
   ...repositoryRef,
   patch: z.string().min(1).max(GIT_DIFF_MAX_BYTES * 2),
   target: gitPatchTargetSchema,
+  expectedSnapshotToken: z.string().min(1).max(256).optional(),
 });
 
 // M4: 3-Way Merge Conflict contracts

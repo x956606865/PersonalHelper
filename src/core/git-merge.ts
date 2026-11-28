@@ -155,6 +155,7 @@ export function parseConflictDocument(input: {
   const { lines, eols: wtEols, trailingNewline } = splitConflictLines(wt, eol);
   const oursTrailingNewline = input.oursText !== null ? input.oursText.endsWith('\n') : trailingNewline;
   const theirsTrailingNewline = input.theirsText !== null ? input.theirsText.endsWith('\n') : trailingNewline;
+  const theirsRefLines = input.theirsText !== null ? splitConflictLines(input.theirsText, eol).lines : null;
   const segments: ConflictSegment[] = [];
   const conflicts: ConflictBlockSegment[] = [];
 
@@ -179,45 +180,63 @@ export function parseConflictDocument(input: {
       const baseMarker = '|'.repeat(markerLen);
       const sepMarker = '='.repeat(markerLen);
       const closeMarker = '>'.repeat(markerLen);
-      const oursLines: string[] = [];
-      const oursEols: ConflictLineEol[] = [];
-      const diff3BaseLines: string[] = [];
-      const theirsLines: string[] = [];
-      const theirsEols: ConflictLineEol[] = [];
-      let hasDiff3Base = false;
-      let phase: 'ours' | 'base' | 'theirs' = 'ours';
-      let closed = false;
+
+      // Scan ahead to locate any diff3 base marker, exact separator line(s) (`=======` with ZERO trailing spaces!), and closing `>>>>>>>`
+      let baseLineIdx = -1;
+      const sepCandidates: number[] = [];
+      let closeLineIdx = -1;
       let theirsLabel = 'incoming';
 
-      let j = i + 1;
-      while (j < lines.length) {
-        const cur = lines[j]!;
-        const curEol = wtEols[j] ?? eol;
-        if (phase === 'ours' && (cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t'))) {
-          hasDiff3Base = true;
-          phase = 'base';
-        } else if ((phase === 'ours' || phase === 'base') && cur.trimEnd() === sepMarker) {
-          phase = 'theirs';
-        } else if (phase === 'theirs' && (cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t'))) {
-          theirsLabel = cur.slice(markerLen).trim() || 'incoming';
-          closed = true;
-          j++;
+      for (let scan = i + 1; scan < lines.length; scan++) {
+        const cur = lines[scan]!;
+        // Nested conflict start before close -> current open marker was unclosed literal text
+        if (/^<{4,}(?:[ \t]|$)/.test(cur) && cur.startsWith('<'.repeat(markerLen))) {
           break;
-        } else {
-          if (phase === 'ours') {
-            oursLines.push(cur);
-            oursEols.push(curEol);
-          } else if (phase === 'base') {
-            diff3BaseLines.push(cur);
-          } else {
-            theirsLines.push(cur);
-            theirsEols.push(curEol);
-          }
         }
-        j++;
+        if (
+          baseLineIdx < 0 &&
+          sepCandidates.length === 0 &&
+          (cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t'))
+        ) {
+          baseLineIdx = scan;
+          continue;
+        }
+        if (cur === sepMarker) {
+          sepCandidates.push(scan);
+          continue;
+        }
+        if (
+          sepCandidates.length > 0 &&
+          (cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t'))
+        ) {
+          theirsLabel = cur.slice(markerLen).trim() || 'incoming';
+          closeLineIdx = scan;
+          break;
+        }
       }
 
-      if (closed) {
+      if (closeLineIdx > i && sepCandidates.length > 0) {
+        let chosenSepIdx = sepCandidates[0]!;
+        if (sepCandidates.length > 1 && theirsRefLines) {
+          for (const cand of sepCandidates) {
+            const candTheirs = lines.slice(cand + 1, closeLineIdx);
+            if (findSubsequence(theirsRefLines, candTheirs, 0) >= 0) {
+              chosenSepIdx = cand;
+              break;
+            }
+          }
+        }
+        const hasDiff3Base = baseLineIdx > i && baseLineIdx < chosenSepIdx;
+        const oursEnd = hasDiff3Base ? baseLineIdx : chosenSepIdx;
+        const oursLines = lines.slice(i + 1, oursEnd);
+        const oursEols: ConflictLineEol[] = [];
+        for (let k = i + 1; k < oursEnd; k++) oursEols.push(wtEols[k] ?? eol);
+
+        const diff3BaseLines = hasDiff3Base ? lines.slice(baseLineIdx + 1, chosenSepIdx) : [];
+        const theirsLines = lines.slice(chosenSepIdx + 1, closeLineIdx);
+        const theirsEols: ConflictLineEol[] = [];
+        for (let k = chosenSepIdx + 1; k < closeLineIdx; k++) theirsEols.push(wtEols[k] ?? eol);
+
         flushClean();
         const index = conflicts.length;
         const block: ConflictBlockSegment = {
@@ -226,7 +245,7 @@ export function parseConflictDocument(input: {
           index,
           oursLabel,
           theirsLabel,
-          baseLines: hasDiff3Base ? diff3BaseLines : [],
+          baseLines: diff3BaseLines,
           oursLines,
           theirsLines,
           oursEols,
@@ -236,7 +255,7 @@ export function parseConflictDocument(input: {
         };
         segments.push(block);
         conflicts.push(block);
-        i = j;
+        i = closeLineIdx + 1;
         continue;
       }
     }
@@ -299,6 +318,12 @@ export function parseConflictDocument(input: {
   };
 }
 
+function pushAll<T>(target: T[], source: readonly T[]): void {
+  for (let i = 0; i < source.length; i++) {
+    target.push(source[i]!);
+  }
+}
+
 function resolveBlockLinesAndEols(
   block: ConflictBlockSegment,
   decision: ConflictBlockDecision | undefined,
@@ -306,36 +331,50 @@ function resolveBlockLinesAndEols(
 ): { lines: string[]; eols: ConflictLineEol[] } {
   const choice = decision?.choice ?? 'unresolved';
   const sz = block.markerSize ?? 7;
-  const oEols = block.oursLines.map((_, idx) => block.oursEols?.[idx] ?? defaultEol);
-  const tEols = block.theirsLines.map((_, idx) => block.theirsEols?.[idx] ?? defaultEol);
+  const oEols: ConflictLineEol[] = [];
+  for (let i = 0; i < block.oursLines.length; i++) oEols.push(block.oursEols?.[i] ?? defaultEol);
+  const tEols: ConflictLineEol[] = [];
+  for (let i = 0; i < block.theirsLines.length; i++) tEols.push(block.theirsEols?.[i] ?? defaultEol);
+
   switch (choice) {
     case 'current':
-      return { lines: [...block.oursLines], eols: oEols };
+      return { lines: block.oursLines.slice(), eols: oEols };
     case 'incoming':
-      return { lines: [...block.theirsLines], eols: tEols };
-    case 'both-current-first':
-      return { lines: [...block.oursLines, ...block.theirsLines], eols: [...oEols, ...tEols] };
-    case 'both-incoming-first':
-      return { lines: [...block.theirsLines, ...block.oursLines], eols: [...tEols, ...oEols] };
+      return { lines: block.theirsLines.slice(), eols: tEols };
+    case 'both-current-first': {
+      const lines = block.oursLines.slice();
+      pushAll(lines, block.theirsLines);
+      const eols = oEols.slice();
+      pushAll(eols, tEols);
+      return { lines, eols };
+    }
+    case 'both-incoming-first': {
+      const lines = block.theirsLines.slice();
+      pushAll(lines, block.oursLines);
+      const eols = tEols.slice();
+      pushAll(eols, oEols);
+      return { lines, eols };
+    }
     case 'manual': {
-      const mLines = [...(decision?.manualLines ?? [])];
-      return {
-        lines: mLines,
-        eols: mLines.map((_, idx) => decision?.manualEols?.[idx] ?? defaultEol),
-      };
+      const mLines = (decision?.manualLines ?? []).slice();
+      const mEols: ConflictLineEol[] = [];
+      for (let i = 0; i < mLines.length; i++) mEols.push(decision?.manualEols?.[i] ?? defaultEol);
+      return { lines: mLines, eols: mEols };
     }
     case 'unresolved':
-    default:
-      return {
-        lines: [
-          `${'<'.repeat(sz)} ${block.oursLabel}`,
-          ...block.oursLines,
-          '='.repeat(sz),
-          ...block.theirsLines,
-          `${'>'.repeat(sz)} ${block.theirsLabel}`,
-        ],
-        eols: [defaultEol, ...oEols, defaultEol, ...tEols, defaultEol],
-      };
+    default: {
+      const lines: string[] = [`${'<'.repeat(sz)} ${block.oursLabel}`];
+      pushAll(lines, block.oursLines);
+      lines.push('='.repeat(sz));
+      pushAll(lines, block.theirsLines);
+      lines.push(`${'>'.repeat(sz)} ${block.theirsLabel}`);
+      const eols: ConflictLineEol[] = [defaultEol];
+      pushAll(eols, oEols);
+      eols.push(defaultEol);
+      pushAll(eols, tEols);
+      eols.push(defaultEol);
+      return { lines, eols };
+    }
   }
 }
 
@@ -354,7 +393,7 @@ export interface ComposedSegmentRange {
 export function composeConflictResultWithRanges(
   doc: GitConflictDocument,
   decisions: Readonly<Record<number, ConflictBlockDecision>>,
-): { text: string; lines: string[]; ranges: ComposedSegmentRange[] } {
+): { text: string; lines: string[]; eols: ConflictLineEol[]; ranges: ComposedSegmentRange[] } {
   const defaultEol = doc.eol ?? '\n';
   const lines: string[] = [];
   const lineEols: ConflictLineEol[] = [];
@@ -364,15 +403,15 @@ export function composeConflictResultWithRanges(
     const seg = doc.segments[i]!;
     const startLine = lines.length;
     if (seg.kind === 'clean') {
-      lines.push(...seg.lines);
+      pushAll(lines, seg.lines);
       for (let k = 0; k < seg.lines.length; k++) {
         lineEols.push(seg.eols?.[k] ?? defaultEol);
       }
       ranges.push({ segmentIndex: i, kind: 'clean', startLine, endLine: lines.length });
     } else {
       const resolved = resolveBlockLinesAndEols(seg, decisions[seg.index], defaultEol);
-      lines.push(...resolved.lines);
-      lineEols.push(...resolved.eols);
+      pushAll(lines, resolved.lines);
+      pushAll(lineEols, resolved.eols);
       ranges.push({ segmentIndex: i, kind: 'conflict', conflictIndex: seg.index, startLine, endLine: lines.length });
     }
   }
@@ -388,16 +427,16 @@ export function composeConflictResultWithRanges(
     }
   }
 
-  let text = '';
+  const chunks: string[] = [];
   if (lines.length > 0) {
     for (let k = 0; k < lines.length; k++) {
-      text += lines[k]!;
+      chunks.push(lines[k]!);
       if (k < lines.length - 1 || effectiveTrailingNewline) {
-        text += lineEols[k] ?? defaultEol;
+        chunks.push(lineEols[k] ?? defaultEol);
       }
     }
   }
-  return { text, lines, ranges };
+  return { text: chunks.join(''), lines, eols: lineEols, ranges };
 }
 
 /** GIT-R27: synthesizes the merged file content from current per-block choices and manual edits. */
@@ -406,6 +445,45 @@ export function composeConflictResult(
   decisions: Readonly<Record<number, ConflictBlockDecision>>,
 ): string {
   return composeConflictResultWithRanges(doc, decisions).text;
+}
+
+function preserveLineEols(
+  oldLines: readonly string[],
+  oldEols: readonly ConflictLineEol[],
+  newLines: readonly string[],
+  fallbackEol: ConflictLineEol,
+): ConflictLineEol[] {
+  let prefix = 0;
+  const minLen = Math.min(oldLines.length, newLines.length);
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++;
+
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const localDefaultEol =
+    (prefix < oldEols.length ? oldEols[prefix] : undefined) ??
+    (prefix > 0 ? oldEols[prefix - 1] : undefined) ??
+    oldEols[0] ??
+    fallbackEol;
+
+  const out: ConflictLineEol[] = [];
+  for (let i = 0; i < newLines.length; i++) {
+    if (i < prefix) {
+      out.push(oldEols[i] ?? fallbackEol);
+    } else if (i >= newLines.length - suffix) {
+      const oldIdx = oldLines.length - (newLines.length - i);
+      out.push(oldEols[oldIdx] ?? fallbackEol);
+    } else {
+      out.push(oldEols[i] ?? localDefaultEol);
+    }
+  }
+  return out;
 }
 
 /**
@@ -418,7 +496,7 @@ export function applyManualResultEdit(
   editedText: string,
 ): { doc: GitConflictDocument; decisions: Record<number, ConflictBlockDecision> } {
   const prev = composeConflictResultWithRanges(doc, decisions);
-  const nextSplit = splitConflictLines(editedText);
+  const nextSplit = splitConflictLines(editedText, doc.eol);
   const oldLines = prev.lines;
   const newLines = nextSplit.lines;
 
@@ -446,11 +524,17 @@ export function applyManualResultEdit(
   if (containingConflict && containingConflict.conflictIndex !== undefined) {
     const nextEnd = containingConflict.endLine + lineDelta;
     const manualLines = newLines.slice(containingConflict.startLine, nextEnd);
+    const manualEols = preserveLineEols(
+      oldLines.slice(containingConflict.startLine, containingConflict.endLine),
+      prev.eols.slice(containingConflict.startLine, containingConflict.endLine),
+      manualLines,
+      doc.eol,
+    );
     return {
       doc: { ...doc, trailingNewline: nextSplit.trailingNewline },
       decisions: {
         ...decisions,
-        [containingConflict.conflictIndex]: { choice: 'manual', manualLines },
+        [containingConflict.conflictIndex]: { choice: 'manual', manualLines, manualEols },
       },
     };
   }
@@ -462,8 +546,16 @@ export function applyManualResultEdit(
   if (containingClean) {
     const nextEnd = containingClean.endLine + lineDelta;
     const updatedCleanLines = newLines.slice(containingClean.startLine, nextEnd);
+    const updatedCleanEols = preserveLineEols(
+      oldLines.slice(containingClean.startLine, containingClean.endLine),
+      prev.eols.slice(containingClean.startLine, containingClean.endLine),
+      updatedCleanLines,
+      doc.eol,
+    );
     const nextSegments = doc.segments.map((seg, idx) =>
-      idx === containingClean.segmentIndex && seg.kind === 'clean' ? { ...seg, lines: updatedCleanLines } : seg,
+      idx === containingClean.segmentIndex && seg.kind === 'clean'
+        ? { ...seg, lines: updatedCleanLines, eols: updatedCleanEols }
+        : seg,
     );
     return {
       doc: { ...doc, trailingNewline: nextSplit.trailingNewline, segments: nextSegments },
@@ -486,9 +578,16 @@ export function applyManualResultEdit(
     }
   }
 
-  const spanStartLine = prev.ranges[firstRangeIdx]?.startLine ?? 0;
-  const spanEndLine = (prev.ranges[lastRangeIdx]?.endLine ?? oldLines.length) + lineDelta;
-  const replacementLines = newLines.slice(spanStartLine, spanEndLine);
+  const oldSpanStart = prev.ranges[firstRangeIdx]?.startLine ?? 0;
+  const oldSpanEnd = prev.ranges[lastRangeIdx]?.endLine ?? oldLines.length;
+  const spanEndLine = oldSpanEnd + lineDelta;
+  const replacementLines = newLines.slice(oldSpanStart, spanEndLine);
+  const replacementEols = preserveLineEols(
+    oldLines.slice(oldSpanStart, oldSpanEnd),
+    prev.eols.slice(oldSpanStart, oldSpanEnd),
+    replacementLines,
+    doc.eol,
+  );
 
   const nextDecisions: Record<number, ConflictBlockDecision> = { ...decisions };
   const touchedConflicts = prev.ranges
@@ -506,13 +605,13 @@ export function applyManualResultEdit(
         continue;
       }
       if (seg.kind === 'clean') {
-        nextSegments.push({ ...seg, lines: [] });
+        nextSegments.push({ ...seg, lines: [], eols: [] });
       } else if (!assigned && seg.index === primaryConflictIdx) {
         assigned = true;
-        nextDecisions[seg.index] = { choice: 'manual', manualLines: replacementLines };
+        nextDecisions[seg.index] = { choice: 'manual', manualLines: replacementLines, manualEols: replacementEols };
         nextSegments.push(seg);
       } else {
-        nextDecisions[seg.index] = { choice: 'manual', manualLines: [] };
+        nextDecisions[seg.index] = { choice: 'manual', manualLines: [], manualEols: [] };
         nextSegments.push(seg);
       }
     }

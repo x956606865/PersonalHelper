@@ -1065,3 +1065,260 @@ test('R3: BOM preservation, eol=crlf & -text hunk staging, discard/merge TOCTOU 
   assert.equal(kind(await runner.unstage(target, { paths: bulkPaths })), 'done', 'P2-5: unstaging 2,001 paths must succeed');
   assert.equal(take(await runner.changes(target)).staged.length, 0);
 });
+
+test('R4: directory-occupant discard guard (#6), index+worktree snapshot token (#5), hunk discard snapshot guard (#7), required clean filter (#3), TAB/LF hunk staging (#9), atomic 501-path failure (#14), submodule dirty/checkout/UD safety (#4/#17/#18), and stash rm-cached + chmod preview (#15/#16)', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) #6: Tracked file `settings` replaced on disk by directory `settings/` containing `.gitignore`-ignored `settings/local.private`
+  writeFileSync(path.join(work, '.gitignore'), 'settings/local.private\n');
+  writeFileSync(path.join(work, 'settings'), 'tracked-settings=1\n');
+  git(work, 'add', '.gitignore', 'settings');
+  git(work, 'commit', '-qm', 'seed settings and gitignore');
+
+  rmSync(path.join(work, 'settings'));
+  mkdirSync(path.join(work, 'settings'));
+  writeFileSync(path.join(work, 'settings', 'local.private'), 'UNRECOVERABLE-SECRET\n');
+
+  const discardKeepUt = await runner.discard(target, { paths: ['settings'], includeUntracked: false });
+  assert.equal(kind(discardKeepUt), 'rejected:git-failed', '#6: must refuse overwriting replacing directory when includeUntracked=false');
+  assert.equal(readFileSync(path.join(work, 'settings', 'local.private'), 'utf8'), 'UNRECOVERABLE-SECRET\n');
+
+  const discardWithUt = await runner.discard(target, { paths: ['settings'], includeUntracked: true });
+  assert.equal(kind(discardWithUt), 'rejected:git-failed', '#6: must refuse overwriting replacing directory even when includeUntracked=true');
+  assert.equal(readFileSync(path.join(work, 'settings', 'local.private'), 'utf8'), 'UNRECOVERABLE-SECRET\n');
+  rmSync(path.join(work, 'settings'), { recursive: true, force: true });
+  git(work, 'checkout', '--', 'settings');
+
+  // 2) #5: Pure-formatting discard `expectedSnapshots` must bind BOTH `:0:` index object/mode AND worktree
+  writeFileSync(path.join(work, 'limit.ts'), 'export const limit=1;\n');
+  git(work, 'add', 'limit.ts');
+  git(work, 'commit', '-qm', 'add limit=1');
+  writeFileSync(path.join(work, 'limit.ts'), 'export const limit=500;\n');
+  git(work, 'add', 'limit.ts'); // Index is now 500
+  writeFileSync(path.join(work, 'limit.ts'), 'export const limit = 500;\n'); // Worktree is formatting-only relative to index 500!
+
+  const limitDiff = take(await runner.diff(target, { path: 'limit.ts', scope: 'unstaged' }));
+  assert.equal(limitDiff.kind, 'text');
+  assert.ok(limitDiff.worktreeToken);
+  // Terminal unstages `limit.ts` back to HEAD (`limit=1`) while worktree stays `export const limit = 500;\n`
+  git(work, 'reset', '-q', 'HEAD', '--', 'limit.ts');
+  const staleIndexDiscard = await runner.discard(target, {
+    paths: ['limit.ts'],
+    includeUntracked: false,
+    expectedSnapshots: { 'limit.ts': limitDiff.worktreeToken! },
+  });
+  assert.equal(kind(staleIndexDiscard), 'rejected:git-failed', '#5: changed index source blob must abort discard');
+  assert.equal(readFileSync(path.join(work, 'limit.ts'), 'utf8'), 'export const limit = 500;\n', '#5: worktree 500 must survive');
+  git(work, 'checkout', '--', 'limit.ts');
+
+  // 3) #7: Hunk discard with `expectedSnapshotToken` blocks cross-function offset misapplication
+  const twoFnBase = [
+    'export function fn1() {',
+    '  const padA = 1;',
+    '  const val = 0;',
+    '  return val;',
+    '}',
+    '',
+    'export function fn2() {',
+    '  const padA = 1;',
+    '  const val = 0;',
+    '  return val;',
+    '}',
+  ].join('\n') + '\n';
+  const twoFnOneOne = twoFnBase.replace('  const val = 0;', '  const val = 1;').replace('  const val = 0;', '  const val = 1;');
+  writeFileSync(path.join(work, 'two-fn.ts'), twoFnBase);
+  git(work, 'add', 'two-fn.ts');
+  git(work, 'commit', '-qm', 'add two-fn');
+  writeFileSync(path.join(work, 'two-fn.ts'), twoFnOneOne);
+
+  const twoFnDiff = take(await runner.diff(target, { path: 'two-fn.ts', scope: 'unstaged' }));
+  assert.equal(twoFnDiff.kind, 'text');
+  const discardHunk0 = buildHunkPatch({
+    oldPath: twoFnDiff.oldPath,
+    newPath: twoFnDiff.newPath,
+    oldText: twoFnDiff.oldText,
+    newText: twoFnDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: twoFnDiff.status,
+  });
+  assert.ok(discardHunk0);
+  // External edit modifies fn1 from `1` to `2` (`[2, 1]`) before user confirms hunk discard
+  const twoFnTwoOne = twoFnOneOne.replace('  const val = 1;', '  const val = 2;');
+  writeFileSync(path.join(work, 'two-fn.ts'), twoFnTwoOne);
+
+  const relocatedDiscard = await runner.applyPatch(target, {
+    patch: discardHunk0,
+    target: 'discard',
+    expectedSnapshotToken: twoFnDiff.worktreeToken,
+  } as Parameters<typeof runner.applyPatch>[1] & { expectedSnapshotToken?: string });
+  assert.equal(kind(relocatedDiscard), 'rejected:git-failed', '#7: stale hunk discard must reject rather than rewriting fn2');
+  assert.equal(readFileSync(path.join(work, 'two-fn.ts'), 'utf8'), twoFnTwoOne, '#7: file must remain [2, 1]');
+  git(work, 'checkout', '--', 'two-fn.ts');
+
+  // 4) #3: Required `.gitattributes` clean filter failure (`exit 128`) blocks unstaged diff fallback & hunk staging
+  writeFileSync(path.join(work, '.gitattributes'), '*.sec filter=mustclean\n');
+  git(work, 'add', '.gitattributes');
+  git(work, 'commit', '-qm', 'add required clean filter attribute');
+  git(work, 'config', 'filter.mustclean.clean', 'false');
+  git(work, 'config', 'filter.mustclean.required', 'true');
+  writeFileSync(path.join(work, 'draft.sec'), 'raw-secret-draft\n');
+
+  const filterDiffRes = await runner.diff(target, { path: 'draft.sec', scope: 'unstaged' });
+  assert.equal(filterDiffRes.ok, false, '#3: failing required clean filter must report error rather than raw text');
+  const manualDraftPatch = [
+    '--- /dev/null',
+    '+++ b/draft.sec',
+    '@@ -0,0 +1,1 @@',
+    '+raw-secret-draft',
+    '',
+  ].join('\n');
+  const stageSecretRes = await runner.applyPatch(target, { patch: manualDraftPatch, target: 'stage' });
+  assert.equal(kind(stageSecretRes), 'rejected:git-failed', '#3: hunk stage must block when required clean filter fails');
+  assert.equal(git(work, 'ls-files', '--', 'draft.sec'), '', '#3: draft.sec must NOT enter the index');
+  rmSync(path.join(work, 'draft.sec'), { force: true });
+
+  // 5) #9: Tracked/untracked filenames containing TAB (`\t`) or LF (`\n`) stage cleanly via hunk patch
+  const tabRel = 'tab\tfile.txt';
+  const lfRel = 'line\nfile.txt';
+  writeFileSync(path.join(work, tabRel), 'old-tab\n');
+  writeFileSync(path.join(work, lfRel), 'old-lf\n');
+  git(work, '--literal-pathspecs', 'add', '--', tabRel, lfRel);
+  git(work, 'commit', '-qm', 'add tab and lf filenames');
+
+  writeFileSync(path.join(work, tabRel), 'new-tab\n');
+  writeFileSync(path.join(work, lfRel), 'new-lf\n');
+  for (const [specialRel, expectedBody] of [[tabRel, 'new-tab'], [lfRel, 'new-lf']] as const) {
+    const spDiff = take(await runner.diff(target, { path: specialRel, scope: 'unstaged' }));
+    assert.equal(spDiff.kind, 'text');
+    const spPatch = buildHunkPatch({
+      oldPath: spDiff.oldPath,
+      newPath: spDiff.newPath,
+      oldText: spDiff.oldText,
+      newText: spDiff.newText,
+      hunkIndex: 0,
+      target: 'stage',
+      status: spDiff.status,
+    });
+    assert.ok(spPatch);
+    assert.equal(kind(await runner.applyPatch(target, { patch: spPatch, target: 'stage' })), 'done', `#9: hunk stage must succeed for ${JSON.stringify(specialRel)}`);
+    assert.equal(git(work, 'show', `:0:${specialRel}`), expectedBody);
+  }
+  git(work, 'commit', '-qm', 'commit tab and lf updates');
+
+  // 6) #14: Atomic batch `stage` of 501 paths where #501 is missing leaves ZERO partial index updates
+  mkdirSync(path.join(work, 'atomic'), { recursive: true });
+  const atomic500: string[] = [];
+  for (let i = 0; i < 500; i++) {
+    const p = `atomic/item_${i}.txt`;
+    atomic500.push(p);
+    writeFileSync(path.join(work, p), `val_${i}\n`);
+  }
+  const indexBefore501 = git(work, 'ls-files', '-s');
+  const stage501Res = await runner.stage(target, { paths: [...atomic500, 'atomic/missing_501.txt'] });
+  assert.equal(kind(stage501Res), 'rejected:git-failed', '#14: missing 501st path must fail stage');
+  assert.equal(git(work, 'ls-files', '-s'), indexBefore501, '#14: index must remain 100% unchanged when 501st path fails');
+  rmSync(path.join(work, 'atomic'), { recursive: true, force: true });
+
+  // 7) #4, #17 & #18: Initialized submodule conflict safety (UD keep-modified, dirty delete refusal, dirty checkout refusal)
+  const subRepo = path.join(directory, 'r4-sub-origin');
+  mkdirSync(subRepo, { recursive: true });
+  git(subRepo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(subRepo, 'lib.txt'), 'sub-v1\n');
+  git(subRepo, 'add', 'lib.txt');
+  git(subRepo, 'commit', '-qm', 'sub v1');
+  const s1 = git(subRepo, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(subRepo, 'lib.txt'), 'sub-v2\n');
+  git(subRepo, 'add', 'lib.txt');
+  git(subRepo, 'commit', '-qm', 'sub v2');
+  const s2 = git(subRepo, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(subRepo, 'lib.txt'), 'sub-v3\n');
+  git(subRepo, 'add', 'lib.txt');
+  git(subRepo, 'commit', '-qm', 'sub v3');
+  const s3 = git(subRepo, 'rev-parse', 'HEAD');
+
+  mkdirSync(path.join(work, 'vendor'), { recursive: true });
+  execFileSync('git', ['-c', 'protocol.file.allow=always', 'clone', '-q', subRepo, path.join(work, 'vendor/sub')], { env });
+  git(path.join(work, 'vendor/sub'), 'checkout', '-q', '--detach', s2);
+
+  // #18 & #4: Simulate `UD` (ours modified to s2, theirs deleted) on initialized submodule `vendor/sub`
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${s1} 1\tvendor/sub\n160000 ${s2} 2\tvendor/sub\n`,
+  });
+  const subUdBeforeEdit = take(await runner.readConflict(target, { path: 'vendor/sub' }));
+  // Now save a new local modification inside the submodule (`vendor/sub/lib.txt`)!
+  writeFileSync(path.join(work, 'vendor/sub/lib.txt'), 'sub-v2-unsaved-local-work\n');
+  const delDirtySub = await runner.resolveConflict(target, {
+    path: 'vendor/sub',
+    strategy: { kind: 'remove' },
+    expectedSnapshotToken: subUdBeforeEdit.snapshotToken,
+  });
+  assert.equal(kind(delDirtySub), 'rejected:git-failed', '#4: dirty submodule must never be force-deleted');
+  const delDirtySubNoTok = await runner.resolveConflict(target, {
+    path: 'vendor/sub',
+    strategy: { kind: 'remove' },
+  });
+  assert.equal(kind(delDirtySubNoTok), 'rejected:git-failed', '#4: even without snapshotToken, dirty submodule must block rm -f');
+  assert.equal(readFileSync(path.join(work, 'vendor/sub/lib.txt'), 'utf8'), 'sub-v2-unsaved-local-work\n');
+  assert.match(git(work, 'ls-files', '-u', '--', 'vendor/sub'), /160000/, '#4: parent conflict stages must remain intact');
+
+  // #17: `UU` conflict on `vendor/sub` where local modification in `vendor/sub/lib.txt` blocks `checkout --detach s3`
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${s1} 1\tvendor/sub\n160000 ${s2} 2\tvendor/sub\n160000 ${s3} 3\tvendor/sub\n`,
+  });
+  const checkoutFailRes = await runner.resolveConflict(target, {
+    path: 'vendor/sub',
+    strategy: { kind: 'theirs' },
+  });
+  assert.equal(kind(checkoutFailRes), 'rejected:git-failed', '#17: failed submodule checkout must reject rather than leaving mismatched HEAD');
+  assert.equal(readFileSync(path.join(work, 'vendor/sub/lib.txt'), 'utf8'), 'sub-v2-unsaved-local-work\n');
+  assert.match(git(work, 'ls-files', '-u', '--', 'vendor/sub'), /160000/, '#17: parent index must stay conflicted on checkout failure');
+
+  // Clean submodule worktree and verify #18 (`UD` keep-modified via `ours` records stage 2 SHA cleanly!)
+  git(path.join(work, 'vendor/sub'), 'checkout', '--', 'lib.txt');
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tvendor/sub\n`,
+  });
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${s1} 1\tvendor/sub\n160000 ${s2} 2\tvendor/sub\n`,
+  });
+  assert.equal(kind(await runner.resolveConflict(target, { path: 'vendor/sub', strategy: { kind: 'ours' } })), 'done', '#18: keeping modified submodule side must succeed');
+  assert.match(git(work, 'ls-files', '-s', '--', 'vendor/sub'), new RegExp(`^160000 ${s2} 0\\tvendor/sub$`));
+  git(work, 'rm', '-rf', '-q', '--cached', 'vendor/sub');
+  rmSync(path.join(work, 'vendor'), { recursive: true, force: true });
+
+  // 8) #15 & #16: Stash preview for `git rm --cached` + retained local file, and `chmod +x` mode-only stash
+  writeFileSync(path.join(work, 'rm-keep.txt'), 'tracked-original\n');
+  writeFileSync(path.join(work, 'mode-only.sh'), '#!/bin/sh\necho hi\n');
+  git(work, 'add', 'rm-keep.txt', 'mode-only.sh');
+  git(work, 'commit', '-qm', 'seed stash edge fixtures');
+
+  git(work, 'rm', '-q', '--cached', 'rm-keep.txt');
+  writeFileSync(path.join(work, 'rm-keep.txt'), 'retained-local-edit\n');
+  chmodSync(path.join(work, 'mode-only.sh'), 0o755);
+  git(work, 'add', 'mode-only.sh');
+  assert.equal(kind(await runner.stashPush(target, { message: 'rm-and-chmod', includeUntracked: true })), 'done');
+
+  const rmIdxShow = take(await runner.stashShow(target, { index: 0, path: 'rm-keep.txt', scope: 'index' }));
+  assert.ok(rmIdxShow.indexPaths?.includes('rm-keep.txt'), '#15: rm --cached + untracked same path must expose dual scopes');
+  assert.equal(rmIdxShow.diff?.status, 'D', '#15: index scope must show staged deletion');
+  if (rmIdxShow.diff?.kind === 'text') {
+    assert.equal(rmIdxShow.diff.oldText, 'tracked-original\n');
+    assert.equal(rmIdxShow.diff.newText, '');
+  }
+  const rmWtShow = take(await runner.stashShow(target, { index: 0, path: 'rm-keep.txt', scope: 'worktree' }));
+  if (rmWtShow.diff?.kind === 'text') {
+    assert.equal(rmWtShow.diff.newText, 'retained-local-edit\n', '#15: worktree scope must show retained local content');
+  }
+
+  const chmodShow = take(await runner.stashShow(target, { index: 0, path: 'mode-only.sh', scope: 'index' }));
+  assert.equal(chmodShow.diff?.modeChanged, true, '#16: chmod +x stash must report modeChanged=true');
+  if (chmodShow.diff?.kind === 'text') {
+    assert.equal(chmodShow.diff.oldMode, '100644');
+    assert.equal(chmodShow.diff.newMode, '100755');
+  }
+});

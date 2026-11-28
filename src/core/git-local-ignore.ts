@@ -57,10 +57,25 @@ function globBodyToRegexSource(glob: string): string {
   return out;
 }
 
+function stripUnescapedTrailingWhitespace(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const ch = line[end - 1]!;
+    if (ch !== ' ' && ch !== '\t') break;
+    let backslashes = 0;
+    while (end - 1 - backslashes > 0 && line[end - 2 - backslashes] === '\\') {
+      backslashes++;
+    }
+    if (backslashes % 2 === 1) break;
+    end--;
+  }
+  return line.slice(0, end);
+}
+
 function compileSingleLine(rawLine: string): CompiledIgnoreRule | null {
   let line = rawLine.replace(/\r$/, '');
-  // Trim unescaped trailing spaces
-  line = line.replace(/(?<!\\)\s+$/, '');
+  // Trim only unescaped trailing spaces and tabs
+  line = stripUnescapedTrailingWhitespace(line);
   if (!line || line.startsWith('#')) return null;
 
   let negated = false;
@@ -85,7 +100,7 @@ function compileSingleLine(rawLine: string): CompiledIgnoreRule | null {
     : `^(?:.+/)?${core}(?:/.*)?$`;
 
   return {
-    raw: rawLine.trim(),
+    raw: line,
     negated,
     regex: new RegExp(pattern),
   };
@@ -144,7 +159,9 @@ function normalizeTargetRule(targetPath: string): {
   const isDir = sanitized.endsWith('/');
   const clean = sanitized.replace(/\/+$/, '');
   if (!clean) return { anchoredRule: '', legacyRule: '', probePath: '' };
-  const escaped = clean.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ');
+  const escaped = clean
+    .replace(/[\\*?[\]]/g, '\\$&')
+    .replace(/[ \t]+$/, (m) => m.replace(/[ \t]/g, '\\$&'));
   return {
     anchoredRule: isDir ? `/${escaped}/` : `/${escaped}`,
     legacyRule: isDir ? `${clean}/` : clean,
@@ -156,15 +173,18 @@ export function addPathToIgnoreRules(rulesText: string, targetPath: string): str
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
-  // Remove any explicit negation line for this target first without stripping escaped trailing `\ `
-  const candidates = new Set([
+  // Remove any explicit negation line for this target first without stripping escaped trailing whitespace
+  const hasSlash = targetPath.replace(/^\/+/, '').replace(/\/+$/, '').includes('/');
+  const candidates = new Set<string>([
     `!${anchoredRule}`,
-    `!${anchoredRule.slice(1)}`,
-    `!${legacyRule}`,
     `!/${legacyRule}`,
-    `!${probePath}`,
     `!/${probePath}`,
   ]);
+  if (hasSlash) {
+    candidates.add(`!${anchoredRule.slice(1)}`);
+    candidates.add(`!${legacyRule}`);
+    candidates.add(`!${probePath}`);
+  }
   const lines = rulesText.split(/\r?\n/);
   const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
   const cleanedText = filtered.join('\n');
@@ -181,20 +201,24 @@ export function removePathFromIgnoreRules(rulesText: string, targetPath: string)
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
-  const candidates = new Set([
+  const hasSlash = targetPath.replace(/^\/+/, '').replace(/\/+$/, '').includes('/');
+  const candidates = new Set<string>([
     anchoredRule,
-    anchoredRule.slice(1),
-    legacyRule,
     `/${legacyRule}`,
-    probePath,
     `/${probePath}`,
   ]);
+  // Only delete un-prefixed rule lines when they contain `/` (root-anchored); keep unanchored basename rules (`.env.local`) intact!
+  if (hasSlash) {
+    candidates.add(anchoredRule.slice(1));
+    candidates.add(legacyRule);
+    candidates.add(probePath);
+  }
   const lines = rulesText.split(/\r?\n/);
   const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
   let nextText = filtered.join('\n').replace(/(?:\r?\n)+$/, '');
   if (nextText) nextText += '\n';
 
-  // If a broader wildcard (e.g. `*.sh`) still matches this path, append an explicit `!/escaped` negation
+  // If a broader rule (e.g. `*.sh` or unanchored `.env.local`) still matches this path, append an anchored `!/escaped` negation
   if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(nextText))) {
     const base = nextText.replace(/(?:\r?\n)+$/, '');
     nextText = base ? `${base}\n!${anchoredRule}\n` : `!${anchoredRule}\n`;

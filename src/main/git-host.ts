@@ -161,7 +161,14 @@ export class GitHost {
       case 'git.pull': return this.write(value, target => this.runner.pull(target, value.strategy as 'ff-only' | 'rebase' | 'merge'));
       case 'git.push': return this.write(value, target => this.runner.push(target, value.setUpstream as boolean));
       case 'git.switchBranch': return this.write(value, target => this.runner.switchBranch(target, value.branch as string));
-      case 'git.stage': return this.write(value, target => this.runner.stage(target, { paths: value.paths as string[] | undefined, all: value.all as boolean | undefined }));
+      case 'git.stage': return this.write(value, async target => {
+        const localIgnoreRules = value.all ? await this.localIgnoreStore.get(target.id) : undefined;
+        return this.runner.stage(target, {
+          paths: value.paths as string[] | undefined,
+          all: value.all as boolean | undefined,
+          ...(localIgnoreRules ? { localIgnoreRules } : {}),
+        });
+      });
       case 'git.unstage': return this.write(value, target => this.runner.unstage(target, { paths: value.paths as string[] | undefined, all: value.all as boolean | undefined }));
       case 'git.discard': return this.write(value, target => this.runner.discard(target, {
         paths: value.paths as string[] | undefined,
@@ -172,6 +179,7 @@ export class GitHost {
       case 'git.applyPatch': return this.write(value, target => this.runner.applyPatch(target, {
         patch: value.patch as string,
         target: value.target as 'stage' | 'unstage' | 'discard',
+        expectedSnapshotToken: value.expectedSnapshotToken as string | undefined,
       }));
       case 'git.resolveConflict': return this.write(value, target => this.runner.resolveConflict(target, {
         path: value.path as string,

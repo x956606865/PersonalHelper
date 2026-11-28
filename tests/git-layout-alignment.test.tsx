@@ -13,6 +13,7 @@ import {
 import {
   computeConflictSnapshotSignature,
   GitMergeEditor,
+  resolveModifyDeleteKeepStrategy,
   type GitMergeEditorProps,
 } from '../src/renderer/pages/git-merge-editor';
 import { GitDiffView } from '../src/renderer/pages/git-diff-view';
@@ -333,5 +334,24 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     );
     assert.doesNotMatch(html, /暂存此块/, 'type-change to symlink must not offer partial hunk staging that would write a 100644 file');
     assert.match(html, /暂存文件/, 'whole-file stage action remains available');
+  });
+
+  it('R4-#18: Modify/Delete conflict keep-modified button resolves via stage side (`ours` / `theirs`) rather than overwriting submodule directory with text', () => {
+    assert.deepEqual(
+      resolveModifyDeleteKeepStrategy({
+        code: 'UD',
+        oursText: 'Subproject commit 1111111111111111111111111111111111111111\n',
+        theirsText: null,
+      }),
+      { kind: 'ours' },
+    );
+    assert.deepEqual(
+      resolveModifyDeleteKeepStrategy({
+        code: 'DU',
+        oursText: null,
+        theirsText: 'Subproject commit 2222222222222222222222222222222222222222\n',
+      }),
+      { kind: 'theirs' },
+    );
   });
 });

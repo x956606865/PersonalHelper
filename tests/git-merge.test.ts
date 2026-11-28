@@ -264,4 +264,57 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
     });
     assert.equal(composeConflictResult(udNoNl, { 0: { choice: 'current' } }), 'ours-without-nl');
   });
+
+  it('R4-#2, #12 & #13: preserves Markdown Setext underline with trailing spaces, keeps untouched CRLF on manual edit, and handles 135,000-line conflicts without RangeError', () => {
+    // #2: Markdown `ours` has `Guide`, `=======   ` (7 equals + 3 spaces), and 3 body lines
+    const mdOurs = ['Guide', '=======   ', 'Body line 1', 'Body line 2', 'Body line 3'].join('\n') + '\n';
+    const mdTheirs = ['Guide', '-------', 'Incoming line'].join('\n') + '\n';
+    const mdWt = `<<<<<<< HEAD\n${mdOurs}=======\n${mdTheirs}>>>>>>> feature\n`;
+    const mdDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'Guide\n',
+      oursText: mdOurs,
+      theirsText: mdTheirs,
+      worktreeText: mdWt,
+    });
+    assert.equal(
+      composeConflictResult(mdDoc, { 0: { choice: 'current' } }),
+      mdOurs,
+      '#2: trailing-space ======= underline must never truncate Markdown body',
+    );
+
+    // #13: Mixed/CRLF conflict block where user selects `current` (`KEEP\r\nOLD\r\n`) and manually edits ONLY line 2 in `<textarea>` (`KEEP\nNEW\n`)
+    const crlfBlockWt = 'header-lf\n<<<<<<< HEAD\r\nKEEP\r\nOLD\r\n=======\r\nTHEIRS\r\n>>>>>>> branch\r\nfooter-lf\n';
+    const crlfDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'header-lf\nKEEP\r\nBASE\r\nfooter-lf\n',
+      oursText: 'header-lf\nKEEP\r\nOLD\r\nfooter-lf\n',
+      theirsText: 'header-lf\nTHEIRS\r\nfooter-lf\n',
+      worktreeText: crlfBlockWt,
+    });
+    const initialChoices = { 0: { choice: 'current' as const } };
+    // HTML <textarea> normalizes CRLF -> LF in `editedText`
+    const edited = applyManualResultEdit(crlfDoc, initialChoices, 'header-lf\nKEEP\nNEW\nfooter-lf\n');
+    assert.equal(
+      composeConflictResult(edited.doc, edited.decisions),
+      'header-lf\nKEEP\r\nNEW\r\nfooter-lf\n',
+      '#13: untouched line `KEEP` in manually edited block must retain its original CRLF',
+    );
+
+    // #12: 135,000-line context (~270 KB, well within 1 MiB) must not throw `RangeError: Maximum call stack size exceeded`
+    const hugeCtx = 'a\n'.repeat(135_000);
+    const hugeOurs = `${hugeCtx}ours-tail\n`;
+    const hugeTheirs = `${hugeCtx}theirs-tail\n`;
+    const hugeWt = `${hugeCtx}<<<<<<< HEAD\nours-tail\n=======\ntheirs-tail\n>>>>>>> feat\n`;
+    const hugeDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: `${hugeCtx}base-tail\n`,
+      oursText: hugeOurs,
+      theirsText: hugeTheirs,
+      worktreeText: hugeWt,
+    });
+    const hugeComposed = composeConflictResult(hugeDoc, { 0: { choice: 'current' } });
+    assert.equal(hugeComposed.length, hugeOurs.length, '#12: 135,000-line conflict must compose without stack overflow');
+    assert.equal(hugeComposed, hugeOurs);
+  });
 });

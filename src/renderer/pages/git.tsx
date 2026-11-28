@@ -56,7 +56,7 @@ type DiscardConfirm =
       customTitle?: string;
       expectedSnapshots?: Record<string, string>;
     }
-  | { kind: 'patch'; patch: string; label: string };
+  | { kind: 'patch'; patch: string; label: string; expectedSnapshotToken?: string };
 
 const operationName = { 'cherry-pick': 'cherry-pick', rebase: 'rebase', merge: '合并' } as const;
 const opText = (op: keyof typeof operationName, rest: string) => operationName[op] + (op === 'merge' ? '' : ' ') + rest;
@@ -429,7 +429,7 @@ function RepoWorkbench({
     return () => {
       cancelled = true;
     };
-  }, [repositoryId, visibleUnstagedEntries]);
+  }, [repositoryId, visibleUnstagedEntries, changes?.staged]);
 
   // Prune blockedIgnoredPaths once those files are no longer unstaged or no longer ignored
   useEffect(() => {
@@ -758,10 +758,11 @@ function RepoWorkbench({
   const stageVisibleChanges = () => {
     const paths = visibleUnstagedEntries.map((c) => c.path);
     if (paths.length === 0) return Promise.resolve(undefined);
-    if (locallyIgnoredPaths.size > 0) {
-      return write(() => api.git.stage({ repositoryId, paths }), `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`);
-    }
-    return write(() => api.git.stage({ repositoryId, all: true }), '已全部暂存');
+    const doneMsg =
+      locallyIgnoredPaths.size > 0
+        ? `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`
+        : '已全部暂存';
+    return write(() => api.git.stage({ repositoryId, paths }), doneMsg);
   };
 
   const toggleLocalIgnorePath = async (targetPath: string, currentlyIgnored: boolean) => {
@@ -833,12 +834,24 @@ function RepoWorkbench({
       newMode: d.newMode,
     });
     if (!patch) return;
+    const expectedSnapshotToken = d.worktreeToken;
     if (target === 'discard') {
-      setDiscardConfirm({ kind: 'patch', patch, label: `${d.newPath} 的第 ${hunkIndex + 1} 处改动块` });
+      setDiscardConfirm({
+        kind: 'patch',
+        patch,
+        label: `${d.newPath} 的第 ${hunkIndex + 1} 处改动块`,
+        ...(expectedSnapshotToken ? { expectedSnapshotToken } : {}),
+      });
       return;
     }
     void write(
-      () => api.git.applyPatch({ repositoryId, patch, target }),
+      () =>
+        api.git.applyPatch({
+          repositoryId,
+          patch,
+          target,
+          ...(expectedSnapshotToken ? { expectedSnapshotToken } : {}),
+        }),
       target === 'stage' ? '已暂存改动块' : '已取消暂存改动块',
     );
   };
@@ -859,12 +872,24 @@ function RepoWorkbench({
       newMode: d.newMode,
     });
     if (!patch) return;
+    const expectedSnapshotToken = d.worktreeToken;
     if (target === 'discard') {
-      setDiscardConfirm({ kind: 'patch', patch, label: `${d.newPath} 中所选的 ${selection.count} 行改动` });
+      setDiscardConfirm({
+        kind: 'patch',
+        patch,
+        label: `${d.newPath} 中所选的 ${selection.count} 行改动`,
+        ...(expectedSnapshotToken ? { expectedSnapshotToken } : {}),
+      });
       return;
     }
     void write(
-      () => api.git.applyPatch({ repositoryId, patch, target }),
+      () =>
+        api.git.applyPatch({
+          repositoryId,
+          patch,
+          target,
+          ...(expectedSnapshotToken ? { expectedSnapshotToken } : {}),
+        }),
       target === 'stage' ? `已暂存所选 ${selection.count} 行` : `已取消暂存所选 ${selection.count} 行`,
     );
   };
@@ -1452,7 +1477,15 @@ function RepoWorkbench({
                     );
                   } else if (currentConfirm.kind === 'patch') {
                     void write(
-                      () => api.git.applyPatch({ repositoryId, patch: currentConfirm.patch, target: 'discard' }),
+                      () =>
+                        api.git.applyPatch({
+                          repositoryId,
+                          patch: currentConfirm.patch,
+                          target: 'discard',
+                          ...(currentConfirm.expectedSnapshotToken
+                            ? { expectedSnapshotToken: currentConfirm.expectedSnapshotToken }
+                            : {}),
+                        }),
                       '已放弃所选代码改动',
                     );
                   } else {

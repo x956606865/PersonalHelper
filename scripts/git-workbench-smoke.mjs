@@ -923,7 +923,7 @@ try {
   writeFileSync(path.join(workDir, 'src/limit-guard.ts'), 'export const limit = 500;\n');
   await fmtDialog.getByRole('button', { name: '确认放弃', exact: true }).click();
   await fmtDialog.waitFor({ state: 'hidden' });
-  await page.getByText(/在确认期间已发生新的修改/).waitFor();
+  await page.getByText(/在确认期间索引或工作区已发生变化/).waitFor();
   assert.equal(
     readFileSync(path.join(workDir, 'src/limit-guard.ts'), 'utf8'),
     'export const limit = 500;\n',
@@ -976,7 +976,7 @@ try {
   await page.locator('.git-change-select', { hasText: 'current-link.txt' }).click();
   await page.getByText('符号链接 (120000) · 整文件操作').waitFor();
   assert.equal(await page.getByRole('button', { name: '暂存此块' }).count(), 0, 'Symlink must hide partial hunk stage action');
-  assert.equal(await page.getByRole('button', { name: '放弃此格式块' }).count(), 0, 'Symlink must hide partial hunk discard action');
+  assert.equal(await page.getByRole('button', { name: '放弃此块' }).count(), 0, 'Symlink must hide partial hunk discard action');
   assert.equal(await page.getByRole('button', { name: '暂存文件', exact: true }).isVisible(), true, 'Whole-file stage remains available');
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('18-r3-symlink-whole-file-only.png');
@@ -1021,9 +1021,197 @@ try {
     'P1-5: manual Stash Pop must restore worktree content',
   );
 
+  // ==================== Scenario 16 (Round 4): #1/#5/#6/#7/#8/#3 Guards & #15/#16 Stash Edge Cases ====================
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+  writeFileSync(path.join(workDir, '.gitignore'), 'settings/local.private\n');
+  writeFileSync(path.join(workDir, 'settings'), 'tracked-settings=1\n');
+  writeFileSync(
+    path.join(workDir, 'src/strict.js'),
+    'export function checkStrict() {\n  "use strict";\n  return (function () { return typeof this; })();\n}\n',
+  );
+  writeFileSync(
+    path.join(workDir, 'src/cond-semi.ts'),
+    'export function countHits(ok: boolean) {\n  let n = 0;\n  if (ok);\n    n += 1;\n  return n;\n}\n',
+  );
+  writeFileSync(path.join(workDir, 'src/PreView.tsx'), 'export const PreView = () => <pre>hello world</pre>;\n');
+  writeFileSync(path.join(workDir, 'src/idx-source.ts'), 'export const limit=1;\n');
+  const twoFnBase = [
+    'export function fn1() {',
+    '  const pad = 1;',
+    '  const val = 0;',
+    '  return val;',
+    '}',
+    '// spacer 1',
+    '// spacer 2',
+    '// spacer 3',
+    '// spacer 4',
+    '// spacer 5',
+    '// spacer 6',
+    '// spacer 7',
+    '// spacer 8',
+    'export function fn2() {',
+    '  const pad = 1;',
+    '  const val = 0;',
+    '  return val;',
+    '}',
+  ].join('\n') + '\n';
+  writeFileSync(path.join(workDir, 'src/two-hunks.ts'), twoFnBase);
+  writeFileSync(path.join(workDir, 'src/rm-keep.txt'), 'tracked-v1\n');
+  writeFileSync(path.join(workDir, 'scripts/chmod-only.sh'), '#!/bin/sh\necho ok\n');
+  git(
+    workDir,
+    'add',
+    '.gitignore',
+    'settings',
+    'src/strict.js',
+    'src/cond-semi.ts',
+    'src/PreView.tsx',
+    'src/idx-source.ts',
+    'src/two-hunks.ts',
+    'src/rm-keep.txt',
+    'scripts/chmod-only.sh',
+  );
+  git(workDir, 'commit', '-qm', 'chore: round 4 baseline fixtures');
+
+  // 16A (#1, #5, #6): JS/JSX semantic edits excluded from formatting-only + directory-occupant discard guard + index-source TOCTOU guard
+  writeFileSync(
+    path.join(workDir, 'src/strict.js'),
+    'export function checkStrict() {\n  `use strict`;\n  return (function () { return typeof this; })();\n}\n',
+  );
+  writeFileSync(
+    path.join(workDir, 'src/cond-semi.ts'),
+    'export function countHits(ok: boolean) {\n  let n = 0;\n  if (ok)\n    n += 1;\n  return n;\n}\n',
+  );
+  writeFileSync(path.join(workDir, 'src/PreView.tsx'), 'export const PreView = () => <pre>hello   world</pre>;\n');
+  writeFileSync(path.join(workDir, 'src/idx-source.ts'), 'export const limit=500;\n');
+  git(workDir, 'add', 'src/idx-source.ts');
+  writeFileSync(path.join(workDir, 'src/idx-source.ts'), 'export const limit = 500;\n');
+
+  rmSync(path.join(workDir, 'settings'));
+  mkdirSync(path.join(workDir, 'settings'));
+  writeFileSync(path.join(workDir, 'settings/local.private'), 'KEEP-PRIVATE\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'idx-source.ts' }).locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
+  for (const semFile of ['strict.js', 'cond-semi.ts', 'PreView.tsx']) {
+    assert.equal(
+      await page.locator('.git-change-row', { hasText: semFile }).locator('.git-fmt-only-pill').count(),
+      0,
+      `#1: ${semFile} must never be marked formatting-only`,
+    );
+  }
+
+  // #6: Attempting single-file discard on `settings` must refuse overwriting the replacing directory
+  await page.locator('.git-change-select', { hasText: 'settings' }).click();
+  await page.locator('.git-diff-toolbar').getByRole('button', { name: '放弃文件更改', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText(/已被同名目录占用/).waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'settings/local.private'), 'utf8'),
+    'KEEP-PRIVATE\n',
+    '#6: ignored file inside replacing directory must remain intact',
+  );
+
+  // #5: Open pure-format discard dialog (only 1 file `idx-source.ts`), unstage index in background, confirm -> must reject & keep 500!
+  await page.getByRole('button', { name: '放弃全部纯格式更改', exact: true }).click();
+  const r4FmtDialog = page.getByRole('dialog');
+  await r4FmtDialog.getByText('放弃 1 个仅包含格式化修改的文件？').waitFor();
+  git(workDir, 'reset', '-q', 'HEAD', '--', 'src/idx-source.ts');
+  await r4FmtDialog.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await r4FmtDialog.waitFor({ state: 'hidden' });
+  await page.getByText(/索引或工作区已发生变化/).waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'src/idx-source.ts'), 'utf8'),
+    'export const limit = 500;\n',
+    '#5: unstaging index while dialog was open must not revert worktree 500 to HEAD 1',
+  );
+
+  rmSync(path.join(workDir, 'settings'), { recursive: true, force: true });
+  git(workDir, 'checkout', '--', 'settings', 'src/strict.js', 'src/cond-semi.ts', 'src/PreView.tsx', 'src/idx-source.ts');
+
+  // 16B (#7, #8, #3): Hunk discard offset guard + Stage-All background local-ignore guard + Clean filter failure diagnostic
+  const twoFnOneOne = twoFnBase.replace('  const val = 0;', '  const val = 1;').replace('  const val = 0;', '  const val = 1;');
+  writeFileSync(path.join(workDir, 'src/two-hunks.ts'), twoFnOneOne);
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'two-hunks.ts' }).click();
+  await page.locator('.git-diff-hunk-bar').first().getByRole('button', { name: '放弃此块', exact: true }).click();
+  const hunkDlg = page.getByRole('dialog');
+  await hunkDlg.getByText(/第 1 处改动块/).waitFor();
+  const twoFnTwoOne = twoFnOneOne.replace('  const val = 1;', '  const val = 2;');
+  writeFileSync(path.join(workDir, 'src/two-hunks.ts'), twoFnTwoOne);
+  await hunkDlg.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await hunkDlg.waitFor({ state: 'hidden' });
+  await page.getByText(/已阻止应用补丁以避免错改其他位置/).waitFor();
+  assert.equal(readFileSync(path.join(workDir, 'src/two-hunks.ts'), 'utf8'), twoFnTwoOne, '#7: fn2 must stay 1 ([2, 1])');
+  git(workDir, 'checkout', '--', 'src/two-hunks.ts');
+
+  // #8: Save local ignore `/private.local`, refresh with only `public.txt`, create `private.local` in background without blur, click `全部暂存`
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  await page.getByLabel('本地忽略规则内容').fill('/private.local\n');
+  await page.getByRole('button', { name: '保存规则', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  writeFileSync(path.join(workDir, 'public.txt'), 'public-ok\n');
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'public.txt' }).waitFor();
+  writeFileSync(path.join(workDir, 'private.local'), 'secret-bg\n');
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.getByText('已全部暂存').waitFor();
+  assert.deepEqual(
+    git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
+    ['public.txt'],
+    '#8: background-created locally-ignored file must never enter staged index',
+  );
+  git(workDir, 'commit', '-qm', 'chore: stage only public.txt');
+  rmSync(path.join(workDir, 'private.local'), { force: true });
+
+  // #3: Required clean filter failure shows Git diagnostic in diff view and blocks hunk staging
+  writeFileSync(path.join(workDir, '.gitattributes'), 'src/driver-nomarker.txt -merge\n*.sec filter=mustclean\n');
+  git(workDir, 'add', '.gitattributes');
+  git(workDir, 'commit', '-qm', 'chore: add required mustclean filter');
+  git(workDir, 'config', 'filter.mustclean.clean', 'false');
+  git(workDir, 'config', 'filter.mustclean.required', 'true');
+  writeFileSync(path.join(workDir, 'draft.sec'), 'raw-draft-secret\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'draft.sec' }).click();
+  await page.getByText(/读取差异失败：Git clean 过滤器转换失败/).waitFor();
+  assert.equal(await page.getByRole('button', { name: '暂存此块' }).count(), 0, '#3: hunk stage button must not render on failed clean filter');
+  assert.equal(git(workDir, 'ls-files', '--', 'draft.sec'), '', '#3: index must not contain draft.sec');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('20-r4-clean-filter-error-diagnostic.png');
+  rmSync(path.join(workDir, 'draft.sec'), { force: true });
+
+  // 16C (#15 & #16): Stash `chmod +x` mode badge and `git rm --cached` + retained local file dual-scope preview
+  git(workDir, 'rm', '-q', '--cached', 'src/rm-keep.txt');
+  writeFileSync(path.join(workDir, 'src/rm-keep.txt'), 'retained-local-v2\n');
+  chmodSync(path.join(workDir, 'scripts/chmod-only.sh'), 0o755);
+  git(workDir, 'add', 'scripts/chmod-only.sh');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'chmod-only.sh' }).waitFor();
+  await page.getByRole('tab', { name: 'Stashes 暂存堆栈', exact: true }).click();
+  await page.getByLabel('Stash 备注').fill('wip: rm-cached and chmod');
+  await page.getByRole('button', { name: '推入 Stash', exact: true }).click();
+  await page.locator('.git-stash-row', { hasText: 'wip: rm-cached and chmod' }).waitFor();
+
+  await page.locator('.git-change-select', { hasText: 'chmod-only.sh' }).click();
+  await page.getByText('权限变更 100644 → 100755').waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('21-r4-stash-chmod-mode-badge.png');
+
+  await page.locator('.git-change-select', { hasText: 'rm-keep.txt' }).click();
+  await page.locator('.git-diff-card', { hasText: 'retained-local-v2' }).waitFor();
+  await page.getByRole('group', { name: '对比范围' }).getByRole('button', { name: '已暂存', exact: true }).click();
+  await page.locator('.git-diff-card', { hasText: 'tracked-v1' }).waitFor();
+  assert.equal(await page.locator('.git-diff-card .git-status-badge').textContent(), 'D', '#15: staged scope in stash must show D');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('22-r4-stash-rm-cached-index-delete.png');
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 15-scenario packaged E2E passed with 0 CSP violations and 19 screenshots.');
+  console.log('Git Workbench V2 16-scenario packaged E2E passed with 0 CSP violations and 22 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });
