@@ -441,7 +441,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         const remote = state.remotes.includes('origin') ? 'origin' : state.remotes[0];
         if (!remote) return rejected('git-failed', current, '仓库没有配置远端。');
         if (!value.setUpstream) return { kind: 'needs-choice', choice: 'set-upstream', status: current, remote, branch: state.branch };
-        args = ['push', '--set-upstream', remote, 'HEAD'];
+        args = ['push', '--no-follow-tags', '--set-upstream', remote, 'HEAD'];
         if (state.authFails) { record(value.repositoryId, args, 128); return rejected('auth', current); }
         state.upstream = `${remote}/${state.branch}`;
         if (!state.remoteBranches.includes(state.upstream)) state.remoteBranches.push(state.upstream);
@@ -451,8 +451,8 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       }
       const slashIdx = state.upstream.indexOf('/');
       args = slashIdx > 0
-        ? ['push', state.upstream.slice(0, slashIdx), `HEAD:refs/heads/${state.upstream.slice(slashIdx + 1)}`]
-        : ['push', 'origin', `HEAD:refs/heads/${state.branch}`];
+        ? ['push', '--no-follow-tags', state.upstream.slice(0, slashIdx), `HEAD:refs/heads/${state.upstream.slice(slashIdx + 1)}`]
+        : ['push', '--no-follow-tags', 'origin', `HEAD:refs/heads/${state.branch}`];
       if (state.authFails) { record(value.repositoryId, args, 128); return rejected('auth', current); }
       if (state.behind > 0) { record(value.repositoryId, args, 1); return rejected('non-fast-forward', current); }
       state.ahead = 0; record(value.repositoryId, args, 0);

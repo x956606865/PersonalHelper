@@ -428,4 +428,42 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     assert.equal(model.additions, 4000);
     assert.ok(elapsedMs < 250, `expected < 250ms on 4,000 rewritten lines, took ${elapsedMs.toFixed(1)}ms`);
   });
+
+  it('R3-P1-1 & P2-6 & P2-2: preserves JS sparse array holes, unifies analyzeSemanticDiff guards, budgets filterFormattingNoise on 4,000 lines, and keeps -text CRLF in fallback patches', () => {
+    // P1-1a: `[].length` (0) vs `[,].length` (1) is an array hole, NEVER a trailing comma
+    assert.equal(isFormattingOnlyChange('export const n = [].length;\n', 'export const n = [,].length;\n', 'src/arr.js'), false);
+    assert.equal(isFormattingOnlyChange('export const a = [1,];\n', 'export const a = [1,,];\n', 'src/arr.ts'), false);
+    assert.equal(isFormattingOnlyChange('export const a = [1, 2];\n', 'export const a = [1, 2,];\n', 'src/arr.ts'), true);
+
+    // P1-1c: Python multiline string trailing spaces must ALSO report `formattingOnlyFile: false` in `buildDiffModel`
+    const pyOld = 'msg = """hello  \nworld"""\n';
+    const pyNew = 'msg = """hello\nworld"""\n';
+    assert.equal(isFormattingOnlyChange(pyOld, pyNew, 'app.py'), false);
+    const pyModel = buildDiffModel(pyOld, pyNew, { filePath: 'app.py', filterFormattingNoise: true });
+    assert.equal(pyModel.formattingOnlyFile, false, 'detail view must agree with sidebar conservative check');
+
+    // P2-6: 4,000 rewritten TypeScript lines WITH `filterFormattingNoise: true` stays fast (< 250ms)
+    const oldTs = Array.from({ length: 4000 }, (_, i) => `export const oldVal_${i} = compute(${i}, "alpha_${i}");`).join('\n') + '\n';
+    const newTs = Array.from({ length: 4000 }, (_, i) => `export const newVal_${i} = transform(${i + 1}, "beta_${i}");`).join('\n') + '\n';
+    const t0 = performance.now();
+    const bigFiltered = buildDiffModel(oldTs, newTs, { filePath: 'src/big.ts', filterFormattingNoise: true });
+    const elapsed = performance.now() - t0;
+    assert.equal(bigFiltered.formattingOnlyFile, false);
+    assert.ok(elapsed < 250, `expected < 250ms with filterFormattingNoise on 4,000 TS lines, took ${elapsed.toFixed(1)}ms`);
+
+    // P2-2: 1,400-line CRLF new file (`> 1200` fallback hunk) retains `\r\n` on every added line
+    const crlf1400 = Array.from({ length: 1400 }, (_, i) => `row_${i}=value_${i}`).join('\r\n') + '\r\n';
+    const crlfPatch = buildHunkPatch({
+      oldPath: 'data/raw.dat',
+      newPath: 'data/raw.dat',
+      oldText: '',
+      newText: crlf1400,
+      hunkIndex: 0,
+      target: 'stage',
+      status: 'U',
+    });
+    assert.ok(crlfPatch);
+    const crlfMatches = crlfPatch.match(/\+row_\d+=value_\d+\r\n/g) ?? [];
+    assert.equal(crlfMatches.length, 1400, 'all 1,400 added lines in fallback hunk must preserve CRLF');
+  });
 });

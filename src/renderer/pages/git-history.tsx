@@ -752,11 +752,14 @@ export function GitCommitsSidebar({
 export function GitStashDetailCanvas({
   stash,
   preview,
+  selectedPath,
+  scope = 'worktree',
   loading,
   busy,
   diffMode,
   ignoreWhitespace,
   filterFormattingNoise,
+  onScopeChange,
   onDiffModeChange,
   onIgnoreWhitespaceChange,
   onFilterFormattingNoiseChange,
@@ -765,11 +768,14 @@ export function GitStashDetailCanvas({
 }: {
   stash: GitStashEntry | undefined;
   preview: GitStashPreview | null;
+  selectedPath?: string | null;
+  scope?: 'worktree' | 'index';
   loading: boolean;
   busy: boolean;
   diffMode: DiffLayoutMode;
   ignoreWhitespace: boolean;
   filterFormattingNoise?: boolean;
+  onScopeChange?: (next: 'worktree' | 'index') => void;
   onDiffModeChange: (m: DiffLayoutMode) => void;
   onIgnoreWhitespaceChange: (v: boolean) => void;
   onFilterFormattingNoiseChange?: (v: boolean) => void;
@@ -786,6 +792,7 @@ export function GitStashDetailCanvas({
       </div>
     );
   }
+  const hasDualStashScopes = Boolean(selectedPath && preview?.indexPaths?.includes(selectedPath));
   return (
     <div className="git-inspector-stack">
       {stash && (
@@ -811,10 +818,13 @@ export function GitStashDetailCanvas({
         diff={preview?.diff ?? null}
         loading={loading}
         readOnly
+        scope={scope === 'index' ? 'staged' : 'unstaged'}
+        hasBothScopes={hasDualStashScopes}
         titleBadge={stash?.ref ?? 'Stash 预览'}
         mode={diffMode}
         ignoreWhitespace={ignoreWhitespace}
         filterFormattingNoise={filterFormattingNoise}
+        onScopeChange={onScopeChange ? (next) => onScopeChange(next === 'staged' ? 'index' : 'worktree') : undefined}
         onModeChange={onDiffModeChange}
         onIgnoreWhitespaceChange={onIgnoreWhitespaceChange}
         onFilterFormattingNoiseChange={onFilterFormattingNoiseChange}

@@ -15,6 +15,7 @@ import {
   GitMergeEditor,
   type GitMergeEditorProps,
 } from '../src/renderer/pages/git-merge-editor';
+import { GitDiffView } from '../src/renderer/pages/git-diff-view';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -302,5 +303,35 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
       computeConflictSnapshotSignature(sameLengthEdited),
       'equal-length external conflict edits must produce distinct snapshot signatures',
     );
+  });
+
+  it('R3-Line33: GitDiffView hides hunk patch actions when file mode involves symlink (120000) or submodule (160000)', () => {
+    const html = renderToStaticMarkup(
+      <GitDiffView
+        diff={{
+          kind: 'text',
+          oldPath: 'current-link',
+          newPath: 'current-link',
+          oldText: 'plain-file-body\n',
+          newText: '../target-path',
+          status: 'M',
+          modeChanged: true,
+          oldMode: '100644',
+          newMode: '120000',
+        }}
+        scope="unstaged"
+        mode="inline"
+        ignoreWhitespace={false}
+        onModeChange={() => {}}
+        onIgnoreWhitespaceChange={() => {}}
+        onStageFile={() => {}}
+        onDiscardFile={() => {}}
+        onStageHunk={() => {}}
+        onDiscardHunk={() => {}}
+        onStageSelectedLines={() => {}}
+      />,
+    );
+    assert.doesNotMatch(html, /暂存此块/, 'type-change to symlink must not offer partial hunk staging that would write a 100644 file');
+    assert.match(html, /暂存文件/, 'whole-file stage action remains available');
   });
 });

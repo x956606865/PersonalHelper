@@ -178,7 +178,7 @@ test('AE5, AE6: pull fast-forwards, asks on divergence and rebases on request; p
   const ask = await runner.push(target, false);
   assert.ok(ask.kind === 'needs-choice' && ask.choice === 'set-upstream' && ask.remote === 'origin' && ask.branch === 'topic');
   assert.equal(ready((await runner.push(target, true)).status).upstream, 'origin/topic');
-  assert.equal(runner.lastOutput(target.id)?.command, 'git push --set-upstream origin HEAD');
+  assert.equal(runner.lastOutput(target.id)?.command, 'git push --no-follow-tags --set-upstream origin HEAD');
   commit(work, 'f.txt', 'f\n', 'topic two');
   assert.equal(kind(await runner.push(target, false)), 'done');
   git(work, 'switch', '-q', '--detach');

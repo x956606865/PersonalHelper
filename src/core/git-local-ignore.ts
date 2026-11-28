@@ -124,12 +124,23 @@ export function filterLocallyIgnoredPaths(paths: readonly string[], rulesText: s
   return result;
 }
 
+export function canRepresentInLocalIgnore(targetPath: string): boolean {
+  return Boolean(targetPath) && !/[\r\n]/.test(targetPath);
+}
+
+function normalizeRuleLineForCompare(line: string): string {
+  return line.replace(/\r$/, '').replace(/^[ \t]+/, '');
+}
+
 function normalizeTargetRule(targetPath: string): {
   anchoredRule: string;
   legacyRule: string;
   probePath: string;
 } {
-  const sanitized = targetPath.replace(/[\r\n]+/g, '').replace(/^\/+/, '');
+  if (/[\r\n]/.test(targetPath)) {
+    throw new Error('文件名包含换行符，无法表示为本地忽略规则。');
+  }
+  const sanitized = targetPath.replace(/^\/+/, '');
   const isDir = sanitized.endsWith('/');
   const clean = sanitized.replace(/\/+$/, '');
   if (!clean) return { anchoredRule: '', legacyRule: '', probePath: '' };
@@ -145,7 +156,7 @@ export function addPathToIgnoreRules(rulesText: string, targetPath: string): str
   const { anchoredRule, legacyRule, probePath } = normalizeTargetRule(targetPath);
   if (!anchoredRule) return rulesText;
 
-  // Remove any explicit negation line for this target first
+  // Remove any explicit negation line for this target first without stripping escaped trailing `\ `
   const candidates = new Set([
     `!${anchoredRule}`,
     `!${anchoredRule.slice(1)}`,
@@ -155,14 +166,14 @@ export function addPathToIgnoreRules(rulesText: string, targetPath: string): str
     `!/${probePath}`,
   ]);
   const lines = rulesText.split(/\r?\n/);
-  const filtered = lines.filter((ln) => !candidates.has(ln.trim()));
+  const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
   const cleanedText = filtered.join('\n');
 
   if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(cleanedText))) {
     return cleanedText;
   }
 
-  const base = cleanedText.replace(/\s+$/, '');
+  const base = cleanedText.replace(/(?:\r?\n)+$/, '');
   return base ? `${base}\n${anchoredRule}\n` : `${anchoredRule}\n`;
 }
 
@@ -179,13 +190,13 @@ export function removePathFromIgnoreRules(rulesText: string, targetPath: string)
     `/${probePath}`,
   ]);
   const lines = rulesText.split(/\r?\n/);
-  const filtered = lines.filter((ln) => !candidates.has(ln.trim()));
-  let nextText = filtered.join('\n').replace(/\s+$/, '');
+  const filtered = lines.filter((ln) => !candidates.has(normalizeRuleLineForCompare(ln)));
+  let nextText = filtered.join('\n').replace(/(?:\r?\n)+$/, '');
   if (nextText) nextText += '\n';
 
   // If a broader wildcard (e.g. `*.sh`) still matches this path, append an explicit `!/escaped` negation
   if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(nextText))) {
-    const base = nextText.replace(/\s+$/, '');
+    const base = nextText.replace(/(?:\r?\n)+$/, '');
     nextText = base ? `${base}\n!${anchoredRule}\n` : `!${anchoredRule}\n`;
   }
   return nextText;

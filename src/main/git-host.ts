@@ -110,6 +110,7 @@ export class GitHost {
       case 'git.stashShow': return this.read(value, target => this.runner.stashShow(target, {
         index: value.index as number,
         path: value.path as string | undefined,
+        scope: value.scope as 'worktree' | 'index' | undefined,
       }));
       case 'git.stashPush': return this.write(value, target => this.runner.stashPush(target, {
         message: value.message as string | undefined,
@@ -166,6 +167,7 @@ export class GitHost {
         paths: value.paths as string[] | undefined,
         all: value.all as boolean | undefined,
         includeUntracked: value.includeUntracked as boolean | undefined,
+        expectedSnapshots: value.expectedSnapshots as Record<string, string> | undefined,
       }));
       case 'git.applyPatch': return this.write(value, target => this.runner.applyPatch(target, {
         patch: value.patch as string,
@@ -174,6 +176,7 @@ export class GitHost {
       case 'git.resolveConflict': return this.write(value, target => this.runner.resolveConflict(target, {
         path: value.path as string,
         strategy: value.strategy as { kind: 'content'; content: string } | { kind: 'ours' } | { kind: 'theirs' } | { kind: 'remove' },
+        expectedSnapshotToken: value.expectedSnapshotToken as string | undefined,
       }));
       case 'git.commit': return this.write(value, target => this.runner.commit(target, {
         message: value.message as string,

@@ -839,3 +839,229 @@ test('G08, G09, G10, G19, G20 & G21: stash hash guard, --index pop, scoped push,
   assert.equal((followed[0] as { trackedPath?: string }).trackedPath, 'new-target.ts');
   assert.equal((followed[1] as { trackedPath?: string }).trackedPath, 'old-target.ts', 'G21: pre-rename commit must report old-target.ts');
 });
+
+test('R3: BOM preservation, eol=crlf & -text hunk staging, discard/merge TOCTOU guards, 160000 submodule theirs, manual stashPop --index, dual stashShow, --no-follow-tags, and >2000 paths', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) P1-7: UTF-8 BOM (`EF BB BF`) preserved across hunk staging AND 3-way conflict resolution
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  writeFileSync(path.join(work, 'bom.ts'), Buffer.concat([bom, Buffer.from('export const x = 1;\n', 'utf8')]));
+  const bomDiff = take(await runner.diff(target, { path: 'bom.ts', scope: 'unstaged' }));
+  assert.equal(bomDiff.kind, 'text');
+  const bomPatch = buildHunkPatch({
+    oldPath: bomDiff.oldPath,
+    newPath: bomDiff.newPath,
+    oldText: bomDiff.oldText,
+    newText: bomDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: bomDiff.status,
+  });
+  assert.ok(bomPatch);
+  assert.equal(kind(await runner.applyPatch(target, { patch: bomPatch, target: 'stage' })), 'done');
+  const stagedBomBytes = execFileSync('git', ['-C', work, 'cat-file', 'blob', ':0:bom.ts'], { env });
+  assert.equal(stagedBomBytes.subarray(0, 3).toString('hex'), 'efbbbf', 'P1-7: staged blob must retain UTF-8 BOM');
+  git(work, 'commit', '-qm', 'add bom.ts');
+
+  // 2) P2-1 (G11): `.gitattributes` `text eol=crlf` hunk staging normalizes CRLF to LF matching `git hash-object --path`
+  writeFileSync(path.join(work, '.gitattributes'), '*.crlf text eol=crlf\n*.raw -text\n');
+  writeFileSync(path.join(work, 'win.crlf'), 'l1\r\nl2\r\nl3\r\n');
+  git(work, 'add', '.gitattributes', 'win.crlf');
+  git(work, 'commit', '-qm', 'add crlf attributes');
+  writeFileSync(path.join(work, 'win.crlf'), 'l1\r\nl2-edited\r\nl3\r\n');
+
+  const crlfDiff = take(await runner.diff(target, { path: 'win.crlf', scope: 'unstaged' }));
+  assert.equal(crlfDiff.kind, 'text');
+  const winPatch = buildHunkPatch({
+    oldPath: crlfDiff.oldPath,
+    newPath: crlfDiff.newPath,
+    oldText: crlfDiff.oldText,
+    newText: crlfDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: crlfDiff.status,
+  });
+  assert.ok(winPatch);
+  assert.equal(kind(await runner.applyPatch(target, { patch: winPatch, target: 'stage' })), 'done');
+  const expectedCleanHash = git(work, 'hash-object', '--path=win.crlf', path.join(work, 'win.crlf'));
+  const actualIndexHash = git(work, 'rev-parse', ':0:win.crlf');
+  assert.equal(actualIndexHash, expectedCleanHash, 'P2-1: hunk-staged blob must match git hash-object --path');
+  const afterCrlfChanges = take(await runner.changes(target));
+  assert.equal(afterCrlfChanges.unstaged.length, 0, 'P2-1: win.crlf must be cleanly staged M, NOT MM');
+  git(work, 'commit', '-qm', 'commit win.crlf');
+
+  // 3) P2-2: `-text` 1,400-line CRLF new file hunk-staged retains all 1,400 CRLF line endings
+  const raw1400 = Array.from({ length: 1400 }, (_, i) => `k${i}=v${i}`).join('\r\n') + '\r\n';
+  writeFileSync(path.join(work, 'big.raw'), raw1400);
+  const rawDiff = take(await runner.diff(target, { path: 'big.raw', scope: 'unstaged' }));
+  assert.equal(rawDiff.kind, 'text');
+  const rawPatch = buildHunkPatch({
+    oldPath: rawDiff.oldPath,
+    newPath: rawDiff.newPath,
+    oldText: rawDiff.oldText,
+    newText: rawDiff.newText,
+    hunkIndex: 0,
+    target: 'stage',
+    status: rawDiff.status,
+  });
+  assert.ok(rawPatch);
+  assert.equal(kind(await runner.applyPatch(target, { patch: rawPatch, target: 'stage' })), 'done');
+  const rawStagedBuf = execFileSync('git', ['-C', work, 'cat-file', 'blob', ':0:big.raw'], { env });
+  assert.equal(rawStagedBuf.toString('utf8'), raw1400, 'P2-2: -text 1,400 CRLF bytes must survive intact');
+  git(work, 'commit', '-qm', 'commit big.raw');
+
+  // 4) P1-2: `discard` with `expectedSnapshots` blocks TOCTOU overwrite when file changed after confirmation opened
+  writeFileSync(path.join(work, 'limit.js'), 'export const limit = 1;\n');
+  git(work, 'add', 'limit.js');
+  git(work, 'commit', '-qm', 'add limit.js');
+  writeFileSync(path.join(work, 'limit.js'), 'export const limit = 1 ;\n'); // formatting-only at dialog open time
+  const limitDiffAtOpen = take(await runner.diff(target, { path: 'limit.js', scope: 'unstaged' })) as {
+    kind: 'text';
+    worktreeToken?: string;
+  };
+  assert.ok(limitDiffAtOpen.worktreeToken, 'diff must expose worktreeToken for TOCTOU guard');
+  // External process writes semantic change while dialog is open:
+  writeFileSync(path.join(work, 'limit.js'), 'export const limit = 500;\n');
+  const guardedDiscard = await runner.discard(target, {
+    paths: ['limit.js'],
+    expectedSnapshots: { 'limit.js': limitDiffAtOpen.worktreeToken! },
+  } as Parameters<typeof runner.discard>[1] & { expectedSnapshots?: Record<string, string> });
+  assert.equal(kind(guardedDiscard), 'rejected:git-failed', 'P1-2: discard must abort when file changed after preview');
+  assert.equal(readFileSync(path.join(work, 'limit.js'), 'utf8'), 'export const limit = 500;\n', 'P1-2: limit = 500 must survive');
+  git(work, 'checkout', '--', 'limit.js');
+
+  // 5) P1-3: `resolveConflict` with `expectedSnapshotToken` blocks overwriting background edit + preserves BOM in conflict
+  git(work, 'switch', '-qc', 'bom-side');
+  writeFileSync(path.join(work, 'bom.ts'), Buffer.concat([bom, Buffer.from('export const x = 2;\n', 'utf8')]));
+  git(work, 'add', 'bom.ts');
+  git(work, 'commit', '-qm', 'bom side');
+  git(work, 'switch', '-q', 'main');
+  writeFileSync(path.join(work, 'bom.ts'), Buffer.concat([bom, Buffer.from('export const x = 3;\n', 'utf8')]));
+  git(work, 'add', 'bom.ts');
+  git(work, 'commit', '-qm', 'bom main');
+  try { git(work, 'merge', 'bom-side'); } catch { /* expected UU */ }
+
+  const readConf1 = take(await runner.readConflict(target, { path: 'bom.ts' })) as {
+    kind: 'text';
+    worktreeText: string;
+    snapshotToken?: string;
+  };
+  assert.ok(readConf1.snapshotToken, 'readConflict must return snapshotToken');
+  // Background write occurs without user refreshing:
+  const extContent = Buffer.concat([bom, Buffer.from('// EXTERNAL-HEADER\nexport const x = 3;\n', 'utf8')]);
+  writeFileSync(path.join(work, 'bom.ts'), extContent);
+  const staleResolve = await runner.resolveConflict(target, {
+    path: 'bom.ts',
+    strategy: { kind: 'content', content: '\uFEFFexport const x = 3;\n' },
+    expectedSnapshotToken: readConf1.snapshotToken,
+  } as Parameters<typeof runner.resolveConflict>[1] & { expectedSnapshotToken?: string });
+  assert.equal(kind(staleResolve), 'rejected:git-failed', 'P1-3: stale snapshotToken must block overwrite');
+  assert.match(readFileSync(path.join(work, 'bom.ts'), 'utf8'), /EXTERNAL-HEADER/, 'P1-3: external write must remain on disk');
+
+  // Re-read fresh token and resolve keeping BOM:
+  const readConf2 = take(await runner.readConflict(target, { path: 'bom.ts' })) as { snapshotToken?: string };
+  assert.equal(
+    kind(
+      await runner.resolveConflict(target, {
+        path: 'bom.ts',
+        strategy: { kind: 'content', content: '\uFEFF// EXTERNAL-HEADER\nexport const x = 3;\n' },
+        expectedSnapshotToken: readConf2.snapshotToken,
+      } as Parameters<typeof runner.resolveConflict>[1] & { expectedSnapshotToken?: string }),
+    ),
+    'done',
+  );
+  const resolvedBomBytes = execFileSync('git', ['-C', work, 'cat-file', 'blob', ':0:bom.ts'], { env });
+  assert.equal(resolvedBomBytes.subarray(0, 3).toString('hex'), 'efbbbf', 'P1-7: conflict resolution must preserve BOM');
+  git(work, 'commit', '-qm', 'merge bom-side');
+
+  // 6) P1-4: Submodule (`160000`) conflict choosing `theirs` stages exact stage 3 commit SHA
+  const subRepo = path.join(directory, 'sub-origin');
+  mkdirSync(subRepo);
+  execFileSync('git', ['-C', subRepo, 'init', '-q'], { env });
+  writeFileSync(path.join(subRepo, 's.txt'), 's1\n');
+  git(subRepo, 'add', 's.txt');
+  git(subRepo, 'commit', '-qm', 's1');
+  const subSha1 = git(subRepo, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(subRepo, 's.txt'), 's2-ours\n');
+  git(subRepo, 'add', 's.txt');
+  git(subRepo, 'commit', '-qm', 's2');
+  const subSha2 = git(subRepo, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(subRepo, 's.txt'), 's3-theirs\n');
+  git(subRepo, 'add', 's.txt');
+  git(subRepo, 'commit', '-qm', 's3');
+  const subSha3 = git(subRepo, 'rev-parse', 'HEAD');
+
+  // Seed unmerged 160000 stages 1, 2, 3 directly via `git update-index --index-info` (plus sub worktree at sha2)
+  execFileSync('git', ['-c', 'protocol.file.allow=always', 'clone', '-q', subRepo, path.join(work, 'vendor/sub')], { env });
+  git(path.join(work, 'vendor/sub'), 'checkout', '-q', subSha2);
+  execFileSync(
+    'git',
+    ['-C', work, 'update-index', '--index-info'],
+    {
+      env,
+      input: [
+        `160000 ${subSha1} 1\tvendor/sub`,
+        `160000 ${subSha2} 2\tvendor/sub`,
+        `160000 ${subSha3} 3\tvendor/sub`,
+      ].join('\n') + '\n',
+    },
+  );
+  assert.equal(kind(await runner.resolveConflict(target, { path: 'vendor/sub', strategy: { kind: 'theirs' } })), 'done');
+  const subStageLine = git(work, 'ls-files', '-s', '--', 'vendor/sub');
+  assert.match(subStageLine, new RegExp(`^160000 ${subSha3} 0\\tvendor/sub$`), 'P1-4: stage 0 must hold stage 3 commit SHA');
+  git(work, 'rm', '-rf', '-q', '--cached', 'vendor/sub');
+  rmSync(path.join(work, 'vendor'), { recursive: true, force: true });
+
+  // 7) P1-5 & P2-4: Manual `stashPop` (default) restores index-only changes, and `stashShow` exposes both index & worktree diffs
+  writeFileSync(path.join(work, 'dual.txt'), 'head\n');
+  git(work, 'add', 'dual.txt');
+  git(work, 'commit', '-qm', 'add dual.txt');
+
+  // Index-only stash + default stashPop (without explicit reinstateIndex)
+  writeFileSync(path.join(work, 'dual.txt'), 'only-in-index\n');
+  git(work, 'add', 'dual.txt');
+  writeFileSync(path.join(work, 'dual.txt'), 'head\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'idx-only' })), 'done');
+  assert.equal(kind(await runner.stashPop(target, { index: 0 })), 'done');
+  assert.equal(git(work, 'show', ':0:dual.txt'), 'only-in-index', 'P1-5: default stashPop must restore stashed index');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // Dual-state stash (`HEAD=head`, `Index=v2-idx`, `Worktree=v3-wt`) previewable in both scopes
+  writeFileSync(path.join(work, 'dual.txt'), 'v2-idx\n');
+  git(work, 'add', 'dual.txt');
+  writeFileSync(path.join(work, 'dual.txt'), 'v3-wt\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'dual-state' })), 'done');
+  const wtPreview = take(await runner.stashShow(target, { index: 0, path: 'dual.txt', scope: 'worktree' } as Parameters<typeof runner.stashShow>[1] & { scope?: 'worktree' | 'index' }));
+  const idxPreview = take(await runner.stashShow(target, { index: 0, path: 'dual.txt', scope: 'index' } as Parameters<typeof runner.stashShow>[1] & { scope?: 'worktree' | 'index' }));
+  assert.equal(wtPreview.diff?.kind === 'text' ? wtPreview.diff.newText : '', 'v3-wt\n');
+  assert.equal(idxPreview.diff?.kind === 'text' ? idxPreview.diff.newText : '', 'v2-idx\n', 'P2-4: index scope must show stashed index version');
+  git(work, 'stash', 'clear');
+
+  // 8) P1-6: `push.followTags=true` must NOT publish local annotated tags on push or set-upstream push
+  const bareRemote = path.join(directory, 'bare-tags.git');
+  execFileSync('git', ['init', '-q', '--bare', bareRemote], { env });
+  git(work, 'remote', 'add', 'origin', bareRemote);
+  git(work, 'config', 'push.followTags', 'true');
+  git(work, 'tag', '-a', 'v9.9.9', '-m', 'annotated secret tag');
+  assert.equal(kind(await runner.push(target, true)), 'done');
+  assert.equal(git(bareRemote, 'tag', '-l'), '', 'P1-6: set-upstream push must not leak annotated tags');
+  writeFileSync(path.join(work, 'after-tag.txt'), 'next\n');
+  git(work, 'add', 'after-tag.txt');
+  git(work, 'commit', '-qm', 'after tag');
+  git(work, 'tag', '-a', 'v9.9.10', '-m', 'second annotated tag');
+  assert.equal(kind(await runner.push(target, false)), 'done');
+  assert.equal(git(bareRemote, 'tag', '-l'), '', 'P1-6: upstream push must not leak annotated tags');
+
+  // 9) P2-5: 2,001 files staged and unstaged via explicit `paths` array without hitting 2,000 cap
+  mkdirSync(path.join(work, 'bulk'), { recursive: true });
+  const bulkPaths: string[] = [];
+  for (let i = 0; i < 2001; i++) {
+    const rel = `bulk/f_${i}.txt`;
+    bulkPaths.push(rel);
+    writeFileSync(path.join(work, rel), `${i}\n`);
+  }
+  assert.equal(kind(await runner.stage(target, { paths: bulkPaths })), 'done', 'P2-5: staging 2,001 paths must succeed');
+  assert.equal(take(await runner.changes(target)).staged.length, 2001);
+  assert.equal(kind(await runner.unstage(target, { paths: bulkPaths })), 'done', 'P2-5: unstaging 2,001 paths must succeed');
+  assert.equal(take(await runner.changes(target)).staged.length, 0);
+});

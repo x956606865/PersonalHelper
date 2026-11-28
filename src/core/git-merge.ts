@@ -8,15 +8,19 @@ export type ConflictChoice =
   | 'both-incoming-first'
   | 'manual';
 
+export type ConflictLineEol = '\r\n' | '\n';
+
 export interface ConflictBlockDecision {
   choice: ConflictChoice;
   manualLines?: string[];
+  manualEols?: ConflictLineEol[];
 }
 
 export interface ConflictCleanSegment {
   kind: 'clean';
   id: string;
   lines: string[];
+  eols?: ConflictLineEol[];
 }
 
 export interface ConflictBlockSegment {
@@ -28,6 +32,8 @@ export interface ConflictBlockSegment {
   baseLines: string[];
   oursLines: string[];
   theirsLines: string[];
+  oursEols?: ConflictLineEol[];
+  theirsEols?: ConflictLineEol[];
   hasDiff3Base: boolean;
   markerSize?: number;
 }
@@ -38,13 +44,15 @@ export interface GitConflictDocument {
   code: GitConflictCode;
   isModifyDelete: boolean;
   unparsedConflict: boolean;
-  eol: '\r\n' | '\n';
+  eol: ConflictLineEol;
   trailingNewline: boolean;
+  oursTrailingNewline?: boolean;
+  theirsTrailingNewline?: boolean;
   segments: ConflictSegment[];
   conflicts: ConflictBlockSegment[];
 }
 
-function detectConflictEol(texts: readonly (string | null | undefined)[]): '\r\n' | '\n' {
+function detectConflictEol(texts: readonly (string | null | undefined)[]): ConflictLineEol {
   for (const t of texts) {
     if (!t) continue;
     const crlfCount = t.match(/\r\n/g)?.length ?? 0;
@@ -55,13 +63,29 @@ function detectConflictEol(texts: readonly (string | null | undefined)[]): '\r\n
   return '\n';
 }
 
-function splitConflictLines(text: string): { lines: string[]; trailingNewline: boolean } {
-  if (text.length === 0) return { lines: [], trailingNewline: false };
-  const normalized = text.replace(/\r\n/g, '\n');
-  const trailingNewline = normalized.endsWith('\n');
-  const parts = normalized.split('\n');
-  if (trailingNewline) parts.pop();
-  return { lines: parts, trailingNewline };
+function splitConflictLines(text: string, fallbackEol: ConflictLineEol = '\n'): {
+  lines: string[];
+  eols: ConflictLineEol[];
+  trailingNewline: boolean;
+} {
+  if (text.length === 0) return { lines: [], eols: [], trailingNewline: false };
+  const trailingNewline = text.endsWith('\n');
+  const rawParts = text.split('\n');
+  if (trailingNewline) rawParts.pop();
+  const lines: string[] = [];
+  const eols: ConflictLineEol[] = [];
+  for (let i = 0; i < rawParts.length; i++) {
+    const part = rawParts[i]!;
+    const isLastWithoutNl = !trailingNewline && i === rawParts.length - 1;
+    if (!isLastWithoutNl && part.endsWith('\r')) {
+      lines.push(part.slice(0, -1));
+      eols.push('\r\n');
+    } else {
+      lines.push(part);
+      eols.push(isLastWithoutNl ? fallbackEol : '\n');
+    }
+  }
+  return { lines, eols, trailingNewline };
 }
 
 function findSubsequence(haystack: readonly string[], needle: readonly string[], fromIndex: number): number {
@@ -96,9 +120,10 @@ export function parseConflictDocument(input: {
     (input.worktreeText !== null && !hasConflictMarkers(input.worktreeText) && (input.oursText === null || input.theirsText === null));
 
   if (isModifyDelete) {
-    const baseSplit = splitConflictLines(input.baseText ?? '');
-    const oursSplit = splitConflictLines(input.oursText ?? '');
-    const theirsSplit = splitConflictLines(input.theirsText ?? '');
+    const baseSplit = splitConflictLines(input.baseText ?? '', eol);
+    const oursSplit = splitConflictLines(input.oursText ?? '', eol);
+    const theirsSplit = splitConflictLines(input.theirsText ?? '', eol);
+    const survivingTrailingNl = input.oursText !== null ? oursSplit.trailingNewline : theirsSplit.trailingNewline;
     const block: ConflictBlockSegment = {
       kind: 'conflict',
       id: 'conflict-0',
@@ -108,6 +133,8 @@ export function parseConflictDocument(input: {
       baseLines: baseSplit.lines,
       oursLines: oursSplit.lines,
       theirsLines: theirsSplit.lines,
+      oursEols: oursSplit.eols,
+      theirsEols: theirsSplit.eols,
       hasDiff3Base: false,
       markerSize: 7,
     };
@@ -116,23 +143,29 @@ export function parseConflictDocument(input: {
       isModifyDelete: true,
       unparsedConflict: false,
       eol,
-      trailingNewline: oursSplit.trailingNewline || theirsSplit.trailingNewline || true,
+      trailingNewline: survivingTrailingNl,
+      oursTrailingNewline: input.oursText !== null ? oursSplit.trailingNewline : false,
+      theirsTrailingNewline: input.theirsText !== null ? theirsSplit.trailingNewline : false,
       segments: [block],
       conflicts: [block],
     };
   }
 
   const wt = input.worktreeText ?? '';
-  const { lines, trailingNewline } = splitConflictLines(wt);
+  const { lines, eols: wtEols, trailingNewline } = splitConflictLines(wt, eol);
+  const oursTrailingNewline = input.oursText !== null ? input.oursText.endsWith('\n') : trailingNewline;
+  const theirsTrailingNewline = input.theirsText !== null ? input.theirsText.endsWith('\n') : trailingNewline;
   const segments: ConflictSegment[] = [];
   const conflicts: ConflictBlockSegment[] = [];
 
   let cleanBuf: string[] = [];
+  let cleanEolBuf: ConflictLineEol[] = [];
   let cleanSeq = 0;
   const flushClean = () => {
     if (cleanBuf.length > 0) {
-      segments.push({ kind: 'clean', id: `clean-${cleanSeq++}`, lines: cleanBuf });
+      segments.push({ kind: 'clean', id: `clean-${cleanSeq++}`, lines: cleanBuf, eols: cleanEolBuf });
       cleanBuf = [];
+      cleanEolBuf = [];
     }
   };
 
@@ -147,8 +180,10 @@ export function parseConflictDocument(input: {
       const sepMarker = '='.repeat(markerLen);
       const closeMarker = '>'.repeat(markerLen);
       const oursLines: string[] = [];
+      const oursEols: ConflictLineEol[] = [];
       const diff3BaseLines: string[] = [];
       const theirsLines: string[] = [];
+      const theirsEols: ConflictLineEol[] = [];
       let hasDiff3Base = false;
       let phase: 'ours' | 'base' | 'theirs' = 'ours';
       let closed = false;
@@ -157,6 +192,7 @@ export function parseConflictDocument(input: {
       let j = i + 1;
       while (j < lines.length) {
         const cur = lines[j]!;
+        const curEol = wtEols[j] ?? eol;
         if (phase === 'ours' && (cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t'))) {
           hasDiff3Base = true;
           phase = 'base';
@@ -168,9 +204,15 @@ export function parseConflictDocument(input: {
           j++;
           break;
         } else {
-          if (phase === 'ours') oursLines.push(cur);
-          else if (phase === 'base') diff3BaseLines.push(cur);
-          else theirsLines.push(cur);
+          if (phase === 'ours') {
+            oursLines.push(cur);
+            oursEols.push(curEol);
+          } else if (phase === 'base') {
+            diff3BaseLines.push(cur);
+          } else {
+            theirsLines.push(cur);
+            theirsEols.push(curEol);
+          }
         }
         j++;
       }
@@ -187,6 +229,8 @@ export function parseConflictDocument(input: {
           baseLines: hasDiff3Base ? diff3BaseLines : [],
           oursLines,
           theirsLines,
+          oursEols,
+          theirsEols,
           hasDiff3Base,
           markerSize: markerLen,
         };
@@ -197,6 +241,7 @@ export function parseConflictDocument(input: {
       }
     }
     cleanBuf.push(line);
+    cleanEolBuf.push(wtEols[i] ?? eol);
     i++;
   }
   flushClean();
@@ -247,35 +292,55 @@ export function parseConflictDocument(input: {
     unparsedConflict: conflicts.length === 0,
     eol,
     trailingNewline,
+    oursTrailingNewline,
+    theirsTrailingNewline,
     segments,
     conflicts,
   };
 }
 
-export function resolveBlockLines(block: ConflictBlockSegment, decision?: ConflictBlockDecision): string[] {
+function resolveBlockLinesAndEols(
+  block: ConflictBlockSegment,
+  decision: ConflictBlockDecision | undefined,
+  defaultEol: ConflictLineEol,
+): { lines: string[]; eols: ConflictLineEol[] } {
   const choice = decision?.choice ?? 'unresolved';
   const sz = block.markerSize ?? 7;
+  const oEols = block.oursLines.map((_, idx) => block.oursEols?.[idx] ?? defaultEol);
+  const tEols = block.theirsLines.map((_, idx) => block.theirsEols?.[idx] ?? defaultEol);
   switch (choice) {
     case 'current':
-      return [...block.oursLines];
+      return { lines: [...block.oursLines], eols: oEols };
     case 'incoming':
-      return [...block.theirsLines];
+      return { lines: [...block.theirsLines], eols: tEols };
     case 'both-current-first':
-      return [...block.oursLines, ...block.theirsLines];
+      return { lines: [...block.oursLines, ...block.theirsLines], eols: [...oEols, ...tEols] };
     case 'both-incoming-first':
-      return [...block.theirsLines, ...block.oursLines];
-    case 'manual':
-      return [...(decision?.manualLines ?? [])];
+      return { lines: [...block.theirsLines, ...block.oursLines], eols: [...tEols, ...oEols] };
+    case 'manual': {
+      const mLines = [...(decision?.manualLines ?? [])];
+      return {
+        lines: mLines,
+        eols: mLines.map((_, idx) => decision?.manualEols?.[idx] ?? defaultEol),
+      };
+    }
     case 'unresolved':
     default:
-      return [
-        `${'<'.repeat(sz)} ${block.oursLabel}`,
-        ...block.oursLines,
-        '='.repeat(sz),
-        ...block.theirsLines,
-        `${'>'.repeat(sz)} ${block.theirsLabel}`,
-      ];
+      return {
+        lines: [
+          `${'<'.repeat(sz)} ${block.oursLabel}`,
+          ...block.oursLines,
+          '='.repeat(sz),
+          ...block.theirsLines,
+          `${'>'.repeat(sz)} ${block.theirsLabel}`,
+        ],
+        eols: [defaultEol, ...oEols, defaultEol, ...tEols, defaultEol],
+      };
   }
+}
+
+export function resolveBlockLines(block: ConflictBlockSegment, decision?: ConflictBlockDecision): string[] {
+  return resolveBlockLinesAndEols(block, decision, '\n').lines;
 }
 
 export interface ComposedSegmentRange {
@@ -290,7 +355,9 @@ export function composeConflictResultWithRanges(
   doc: GitConflictDocument,
   decisions: Readonly<Record<number, ConflictBlockDecision>>,
 ): { text: string; lines: string[]; ranges: ComposedSegmentRange[] } {
+  const defaultEol = doc.eol ?? '\n';
   const lines: string[] = [];
+  const lineEols: ConflictLineEol[] = [];
   const ranges: ComposedSegmentRange[] = [];
 
   for (let i = 0; i < doc.segments.length; i++) {
@@ -298,16 +365,38 @@ export function composeConflictResultWithRanges(
     const startLine = lines.length;
     if (seg.kind === 'clean') {
       lines.push(...seg.lines);
+      for (let k = 0; k < seg.lines.length; k++) {
+        lineEols.push(seg.eols?.[k] ?? defaultEol);
+      }
       ranges.push({ segmentIndex: i, kind: 'clean', startLine, endLine: lines.length });
     } else {
-      const resolved = resolveBlockLines(seg, decisions[seg.index]);
-      lines.push(...resolved);
+      const resolved = resolveBlockLinesAndEols(seg, decisions[seg.index], defaultEol);
+      lines.push(...resolved.lines);
+      lineEols.push(...resolved.eols);
       ranges.push({ segmentIndex: i, kind: 'conflict', conflictIndex: seg.index, startLine, endLine: lines.length });
     }
   }
 
-  const eol = doc.eol ?? '\n';
-  const text = lines.length === 0 ? '' : lines.join(eol) + (doc.trailingNewline ? eol : '');
+  let effectiveTrailingNewline = doc.trailingNewline;
+  const lastSeg = doc.segments.at(-1);
+  if (lastSeg?.kind === 'conflict') {
+    const lastChoice = decisions[lastSeg.index]?.choice ?? 'unresolved';
+    if (lastChoice === 'current' || lastChoice === 'both-incoming-first') {
+      effectiveTrailingNewline = doc.oursTrailingNewline ?? doc.trailingNewline;
+    } else if (lastChoice === 'incoming' || lastChoice === 'both-current-first') {
+      effectiveTrailingNewline = doc.theirsTrailingNewline ?? doc.trailingNewline;
+    }
+  }
+
+  let text = '';
+  if (lines.length > 0) {
+    for (let k = 0; k < lines.length; k++) {
+      text += lines[k]!;
+      if (k < lines.length - 1 || effectiveTrailingNewline) {
+        text += lineEols[k] ?? defaultEol;
+      }
+    }
+  }
   return { text, lines, ranges };
 }
 

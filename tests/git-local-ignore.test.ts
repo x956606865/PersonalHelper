@@ -109,4 +109,22 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     const afterRemove = removePathFromIgnoreRules(hashRules, '#local.env');
     assert.equal(isPathLocallyIgnored('#local.env', compileLocalIgnoreRules(afterRemove)), false);
   });
+
+  it('R3-P2-7: rejects unrepresentable newline filenames and preserves trailing-space rules across subsequent edits', () => {
+    assert.throws(
+      () => addPathToIgnoreRules('', 'bad\nname.txt'),
+      /换行/,
+      'POSIX filename containing newline cannot be represented in .gitignore line syntax and must be rejected',
+    );
+
+    let rules = addPathToIgnoreRules('', 'trailing ');
+    assert.equal(isPathLocallyIgnored('trailing ', compileLocalIgnoreRules(rules)), true);
+    assert.equal(isPathLocallyIgnored('trailing', compileLocalIgnoreRules(rules)), false);
+
+    // Appending a second rule must NOT strip the escaped trailing space from `trailing\ `
+    rules = addPathToIgnoreRules(rules, 'second.txt');
+    const matcher = compileLocalIgnoreRules(rules);
+    assert.equal(isPathLocallyIgnored('trailing ', matcher), true, 'trailing-space rule must survive subsequent rule additions');
+    assert.equal(isPathLocallyIgnored('second.txt', matcher), true);
+  });
 });

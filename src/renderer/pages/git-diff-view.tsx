@@ -36,6 +36,7 @@ export interface GitDiffViewProps {
   onStageFile?: () => void;
   onUnstageFile?: () => void;
   onDiscardFile?: () => void;
+  onDiscardFormattingOnlyFile?: () => void;
   onOpenFileHistory?: (path: string) => void;
   // M3 interactive hunk & line staging callbacks (enabled when !readOnly)
   onStageHunk?: (hunkIndex: number) => void;
@@ -156,6 +157,7 @@ export function GitDiffView(props: GitDiffViewProps) {
     onStageFile,
     onUnstageFile,
     onDiscardFile,
+    onDiscardFormattingOnlyFile,
     onOpenFileHistory,
     onStageHunk,
     onUnstageHunk,
@@ -214,8 +216,16 @@ export function GitDiffView(props: GitDiffViewProps) {
   }, [selectedKeys]);
 
   const isSymlink = Boolean(diff && diff.kind === 'text' && (diff.oldMode === '120000' || diff.newMode === '120000'));
+  const isSubmodule = Boolean(diff && diff.kind === 'text' && (diff.oldMode === '160000' || diff.newMode === '160000'));
+  const isSpecialMode = isSymlink || isSubmodule;
+  const hasModeMutation = Boolean(
+    diff &&
+      (diff.modeChanged ||
+        isSpecialMode ||
+        (diff.kind === 'text' && diff.oldMode && diff.newMode && diff.oldMode !== diff.newMode)),
+  );
   const canSelectLines =
-    !readOnly && !isSymlink && Boolean(onStageSelectedLines || onUnstageSelectedLines || onDiscardSelectedLines);
+    !readOnly && !isSpecialMode && Boolean(onStageSelectedLines || onUnstageSelectedLines || onDiscardSelectedLines);
 
   const handleLineSelect = (line: DiffContentLine, shiftKey: boolean) => {
     if (!canSelectLines || (line.kind !== 'add' && line.kind !== 'del')) return;
@@ -293,7 +303,7 @@ export function GitDiffView(props: GitDiffViewProps) {
   }
 
   const isRenamed = diff.oldPath !== diff.newPath;
-  const hunkActionsEnabled = !readOnly && Boolean(onStageHunk || onUnstageHunk || onDiscardHunk);
+  const hunkActionsEnabled = !readOnly && !isSpecialMode && Boolean(onStageHunk || onUnstageHunk || onDiscardHunk);
 
   const renderHunkBar = (hunkIndex: number, header: string) => (
     <div
@@ -419,10 +429,20 @@ export function GitDiffView(props: GitDiffViewProps) {
           {!readOnly && !hasBothScopes && (
             <span className="badge badge-outline">{scope === 'staged' ? '已暂存 (HEAD ↔ Index)' : '未暂存 (Index ↔ 工作区)'}</span>
           )}
-          {isSymlink && <span className="badge badge-outline">符号链接 (120000)</span>}
+          {isSymlink && (
+            <span className="badge badge-outline" data-hint="符号链接替换仅支持整文件暂存、取消暂存或还原">
+              符号链接 (120000) · 整文件操作
+            </span>
+          )}
+          {isSubmodule && (
+            <span className="badge badge-outline" data-hint="子模块指针变更仅支持整文件暂存、取消暂存或还原">
+              子模块 (160000) · 整文件操作
+            </span>
+          )}
           {diff.modeChanged && (
-            <span className="badge badge-warning" title="文件可执行权限发生变化">
-              权限变更{diff.kind === 'text' && diff.oldMode && diff.newMode ? ` ${diff.oldMode} → ${diff.newMode}` : ''}
+            <span className="badge badge-warning" title={isSpecialMode ? '文件类型模式发生变化' : '文件可执行权限发生变化'}>
+              {isSpecialMode ? '模式变更' : '权限变更'}
+              {diff.kind === 'text' && diff.oldMode && diff.newMode ? ` ${diff.oldMode} → ${diff.newMode}` : ''}
             </span>
           )}
           {model && (
@@ -434,7 +454,7 @@ export function GitDiffView(props: GitDiffViewProps) {
         </div>
 
         <div className="git-diff-toolbar">
-          {!readOnly && hasBothScopes && onScopeChange && (
+          {hasBothScopes && onScopeChange && (
             <div className="segmented git-compact-segmented" role="group" aria-label="对比范围">
               <button
                 type="button"
@@ -671,14 +691,19 @@ export function GitDiffView(props: GitDiffViewProps) {
           </div>
         )}
 
-        {diff.kind === 'text' && filterFormattingNoise && model?.formattingOnlyFile && (
+        {diff.kind === 'text' && !hasModeMutation && filterFormattingNoise && model?.formattingOnlyFile && (
           <div className="git-formatting-file-banner" role="status">
             <div className="git-formatting-fold-left">
               <Icon name="sparkles" size={14} />
               <span>此文件的全部修改均为代码格式化差异，未发现任何真实逻辑变更。</span>
             </div>
-            {!readOnly && scope === 'unstaged' && onDiscardFile && (
-              <button type="button" className="btn btn-xs btn-secondary" disabled={busy} onClick={onDiscardFile}>
+            {!readOnly && scope === 'unstaged' && (onDiscardFormattingOnlyFile || onDiscardFile) && (
+              <button
+                type="button"
+                className="btn btn-xs btn-secondary"
+                disabled={busy}
+                onClick={onDiscardFormattingOnlyFile ?? onDiscardFile}
+              >
                 <Icon name="undo" size={12} />
                 还原此纯格式文件
               </button>

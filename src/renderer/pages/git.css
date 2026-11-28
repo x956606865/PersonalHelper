@@ -1953,7 +1953,17 @@
 }
 
 .git-stash-subject {
+  flex: 1 1 0;
+  min-width: 0;
   font-weight: 500;
+}
+
+.git-stash-branch {
+  flex: 0 1 auto;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .git-stash-actions {

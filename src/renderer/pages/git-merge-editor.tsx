@@ -19,7 +19,7 @@ export interface GitMergeEditorProps {
   loading?: boolean;
   error?: string;
   busy?: boolean;
-  onResolve: (strategy: GitResolveStrategy, conflictPath: string) => void;
+  onResolve: (strategy: GitResolveStrategy, conflictPath: string, expectedSnapshotToken?: string) => void;
 }
 
 const CODE_BADGES: Record<GitConflictDetail['code'], string> = {
@@ -121,6 +121,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
   const effectiveLoading = Boolean(loading || isPathMismatch);
   const snapshotSignature = computeConflictSnapshotSignature(conflict);
   const [loadedSig, setLoadedSig] = useState(() => snapshotSignature);
+  const [loadedToken, setLoadedToken] = useState<string | undefined>(() => conflict?.snapshotToken);
   const [loadedPath, setLoadedPath] = useState<string | null>(() => conflict?.path ?? null);
   const [doc, setDoc] = useState<GitConflictDocument | null>(() => buildParsedConflictDoc(conflict));
   const [decisions, setDecisions] = useState<Record<number, ConflictBlockDecision>>({});
@@ -134,12 +135,18 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
   const gutterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (snapshotSignature === loadedSig) return;
+    if (snapshotSignature === loadedSig) {
+      if (conflict?.snapshotToken && conflict.snapshotToken !== loadedToken && !externalConflictUpdate) {
+        setLoadedToken(conflict.snapshotToken);
+      }
+      return;
+    }
     if (!conflict || conflict.kind !== 'text') {
       setDoc(null);
       setDecisions({});
       setLoadedPath(conflict?.path ?? null);
       setLoadedSig(snapshotSignature);
+      setLoadedToken(conflict?.snapshotToken);
       setHasDirtyDraft(false);
       setExternalConflictUpdate(null);
       return;
@@ -149,6 +156,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
       setDecisions({});
       setLoadedPath(conflict.path);
       setLoadedSig(snapshotSignature);
+      setLoadedToken(conflict.snapshotToken);
       setHasDirtyDraft(false);
       setExternalConflictUpdate(null);
       setFocusedConflict(0);
@@ -158,7 +166,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
     }
     setExternalConflictUpdate(conflict);
     setLoadedSig(snapshotSignature);
-  }, [snapshotSignature, loadedSig, loadedPath, hasDirtyDraft, conflict]);
+  }, [snapshotSignature, loadedSig, loadedToken, loadedPath, hasDirtyDraft, conflict, externalConflictUpdate]);
 
   const resultText = useMemo(() => {
     if (!doc) return '';
@@ -196,6 +204,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
     if (!externalConflictUpdate) return;
     setDoc(buildParsedConflictDoc(externalConflictUpdate));
     setDecisions({});
+    setLoadedToken(externalConflictUpdate.snapshotToken);
     setHasDirtyDraft(false);
     setExternalConflictUpdate(null);
     setFocusedConflict(0);
@@ -217,7 +226,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
       setConfirmUnresolved(true);
       return;
     }
-    onResolve({ kind: 'content', content: resultText }, conflict.path);
+    onResolve({ kind: 'content', content: resultText }, conflict.path, loadedToken ?? conflict.snapshotToken);
   };
 
   if (effectiveLoading) {
@@ -281,7 +290,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'ours' }, conflict.path)}
+              onClick={() => onResolve({ kind: 'ours' }, conflict.path, conflict.snapshotToken)}
             >
               采用当前版本并暂存
             </button>
@@ -289,7 +298,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-secondary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'theirs' }, conflict.path)}
+              onClick={() => onResolve({ kind: 'theirs' }, conflict.path, conflict.snapshotToken)}
             >
               采用传入版本并暂存
             </button>
@@ -318,7 +327,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'content', content: survivingText }, conflict.path)}
+              onClick={() => onResolve({ kind: 'content', content: survivingText }, conflict.path, loadedToken ?? conflict.snapshotToken)}
             >
               <Icon name="check" size={14} />
               保留修改版本并暂存
@@ -327,7 +336,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-danger"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'remove' }, conflict.path)}
+              onClick={() => onResolve({ kind: 'remove' }, conflict.path, loadedToken ?? conflict.snapshotToken)}
             >
               <Icon name="trash" size={14} />
               确认删除此文件
@@ -368,7 +377,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'ours' }, conflict.path)}
+              onClick={() => onResolve({ kind: 'ours' }, conflict.path, conflict.snapshotToken)}
             >
               采用当前版本并暂存
             </button>
@@ -376,7 +385,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               type="button"
               className="btn btn-sm btn-secondary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'theirs' }, conflict.path)}
+              onClick={() => onResolve({ kind: 'theirs' }, conflict.path, conflict.snapshotToken)}
             >
               采用传入版本并暂存
             </button>
@@ -634,7 +643,14 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
             <button type="button" className="btn btn-xs btn-primary" onClick={reloadFromExternalConflict}>
               加载最新外部内容
             </button>
-            <button type="button" className="btn btn-xs btn-secondary" onClick={() => setExternalConflictUpdate(null)}>
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={() => {
+                setLoadedToken(externalConflictUpdate.snapshotToken);
+                setExternalConflictUpdate(null);
+              }}
+            >
               保留当前草稿
             </button>
           </div>
@@ -721,7 +737,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
                 className="btn btn-sm btn-danger"
                 onClick={() => {
                   setConfirmUnresolved(false);
-                  onResolve({ kind: 'content', content: resultText }, conflict.path);
+                  onResolve({ kind: 'content', content: resultText }, conflict.path, loadedToken ?? conflict.snapshotToken);
                 }}
               >
                 仍然写回并暂存

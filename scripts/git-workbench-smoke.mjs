@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -387,13 +397,17 @@ try {
   await assertZeroSingleSideBorders();
 
   // Hover/focus an icon tab (`Stashes 暂存堆栈`) to verify `.icon-button-hint` popover renders reliably!
-  await (await app.browserWindow(page)).evaluate((win) => win.focus());
   const stashesTab = page.getByRole('tab', { name: 'Stashes 暂存堆栈', exact: true });
   await stashesTab.hover();
-  await stashesTab.focus();
+  await stashesTab.evaluate((el) => {
+    el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  });
   await page.waitForFunction(() => {
     const hint = document.querySelector('.icon-button-hint');
-    return Boolean(hint && hint.matches(':popover-open') && hint.textContent?.includes('Stashes'));
+    if (hint && hint.matches(':popover-open') && hint.textContent?.includes('Stashes')) return true;
+    const tab = document.querySelector('[role="tab"][aria-label="Stashes 暂存堆栈"]');
+    tab?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    return false;
   });
   await takeCleanScreenshot('01-v2-tabs-tree-and-tooltip.png', { keepHover: true });
   await page.mouse.move(8, 8);
@@ -852,9 +866,164 @@ try {
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('16-g04-g22-regex-and-local-ignore.png');
 
+  // ==================== Scenario 15 (Round 3): Sparse Array / Mode Guards, Discard & Merge TOCTOU, Symlink Whole-File UI & Dual-Scope Stash ====================
+  git(workDir, 'commit', '-qm', 'chore: commit scenario 14 staged files');
+  rmSync(path.join(workDir, '#local.env'), { force: true });
+  rmSync(path.join(workDir, 'notes.md'), { force: true });
+
+  mkdirSync(path.join(workDir, 'scripts'), { recursive: true });
+  writeFileSync(path.join(workDir, 'src/sparse.js'), 'export const arr = [];\n');
+  writeFileSync(path.join(workDir, 'scripts/mode-reformat.sh'), '#!/bin/sh\necho  "hello"\n');
+  writeFileSync(path.join(workDir, 'src/limit-guard.ts'), 'export const limit = 1;\n');
+  writeFileSync(path.join(workDir, 'src/unfocus-merge.ts'), 'export const target = "base";\n');
+  writeFileSync(path.join(workDir, 'src/current-link.txt'), 'regular-file-v1\n');
+  writeFileSync(path.join(workDir, 'src/dual-stash.ts'), 'export const stage = "v1-head";\n');
+  git(
+    workDir,
+    'add',
+    'src/sparse.js',
+    'scripts/mode-reformat.sh',
+    'src/limit-guard.ts',
+    'src/unfocus-merge.ts',
+    'src/current-link.txt',
+    'src/dual-stash.ts',
+  );
+  git(workDir, 'commit', '-qm', 'chore: round 3 baseline fixtures');
+
+  // 15A (P1-1a, P1-1b, P1-1c & P1-2): Sparse array elision + mode change + discard dialog TOCTOU guard
+  writeFileSync(path.join(workDir, 'src/sparse.js'), 'export const arr = [,];\n');
+  writeFileSync(path.join(workDir, 'scripts/mode-reformat.sh'), '#!/bin/sh\necho "hello"\n');
+  chmodSync(path.join(workDir, 'scripts/mode-reformat.sh'), 0o755);
+  writeFileSync(path.join(workDir, 'src/limit-guard.ts'), 'export const limit = 1 ;\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'limit-guard.ts' }).locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
+  assert.equal(
+    await page.locator('.git-change-row', { hasText: 'sparse.js' }).locator('.git-fmt-only-pill').count(),
+    0,
+    'P1-1a: sparse array elision [,].length must never be marked formatting-only',
+  );
+  assert.equal(
+    await page.locator('.git-change-row', { hasText: 'mode-reformat.sh' }).locator('.git-fmt-only-pill').count(),
+    0,
+    'P1-1b: 100644 -> 100755 mode change must never be marked formatting-only',
+  );
+  await page.locator('.git-change-select', { hasText: 'mode-reformat.sh' }).click();
+  await page.getByText('权限变更 100644 → 100755').waitFor();
+  assert.equal(
+    await page.getByRole('button', { name: '还原此纯格式文件' }).count(),
+    0,
+    'P1-1b/1c: mode-changed file must not offer pure-formatting revert banner',
+  );
+
+  await page.getByRole('button', { name: '放弃全部纯格式更改', exact: true }).click();
+  const fmtDialog = page.getByRole('dialog');
+  await fmtDialog.getByText('放弃 1 个仅包含格式化修改的文件？').waitFor();
+  // Externally write semantic edit while confirmation dialog is open (P1-2 TOCTOU race)
+  writeFileSync(path.join(workDir, 'src/limit-guard.ts'), 'export const limit = 500;\n');
+  await fmtDialog.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await fmtDialog.waitFor({ state: 'hidden' });
+  await page.getByText(/在确认期间已发生新的修改/).waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'src/limit-guard.ts'), 'utf8'),
+    'export const limit = 500;\n',
+    'P1-2: TOCTOU guard must preserve semantic edit made while discard dialog was open',
+  );
+  git(workDir, 'checkout', '--', 'src/sparse.js', 'scripts/mode-reformat.sh', 'src/limit-guard.ts');
+
+  // 15B (P1-3): 3-way merge resolveConflict snapshotToken TOCTOU guard without window blur or refresh
+  git(workDir, 'switch', '-qc', 'feature/r3-unfocus-conflict');
+  writeFileSync(path.join(workDir, 'src/unfocus-merge.ts'), 'export const target = "incoming";\n');
+  git(workDir, 'add', 'src/unfocus-merge.ts');
+  git(workDir, 'commit', '-qm', 'feat: incoming unfocus merge');
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'src/unfocus-merge.ts'), 'export const target = "current";\n');
+  git(workDir, 'add', 'src/unfocus-merge.ts');
+  git(workDir, 'commit', '-qm', 'feat: current unfocus merge');
+  try {
+    git(workDir, 'merge', 'feature/r3-unfocus-conflict');
+  } catch {
+    // Expected UU conflict on src/unfocus-merge.ts
+  }
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/unfocus-merge.ts' }).waitFor();
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+
+  const rawUnfocus = readFileSync(path.join(workDir, 'src/unfocus-merge.ts'), 'utf8');
+  writeFileSync(path.join(workDir, 'src/unfocus-merge.ts'), `// EXTERNAL-HEADER\n${rawUnfocus}`);
+  // Click Complete Merge directly WITHOUT window blur or manual status reload!
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: '检测到此冲突文件已在外部更新' }).waitFor();
+  assert.match(
+    readFileSync(path.join(workDir, 'src/unfocus-merge.ts'), 'utf8'),
+    /^\/\/ EXTERNAL-HEADER\n/,
+    'P1-3: external edit must survive resolveConflict when window never blurred',
+  );
+  assert.match(git(workDir, 'ls-files', '-u'), /unfocus-merge\.ts/, 'P1-3: conflict stages must remain intact');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('17-r3-merge-snapshot-toctou-guard.png');
+
+  await page.getByRole('button', { name: '中止', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '中止', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText('已中止').waitFor();
+
+  // 15C (Report Line 33): Symlink 120000 hides partial hunk/line actions and shows whole-file badge
+  rmSync(path.join(workDir, 'src/current-link.txt'));
+  symlinkSync('dual-stash.ts', path.join(workDir, 'src/current-link.txt'));
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'current-link.txt' }).click();
+  await page.getByText('符号链接 (120000) · 整文件操作').waitFor();
+  assert.equal(await page.getByRole('button', { name: '暂存此块' }).count(), 0, 'Symlink must hide partial hunk stage action');
+  assert.equal(await page.getByRole('button', { name: '放弃此格式块' }).count(), 0, 'Symlink must hide partial hunk discard action');
+  assert.equal(await page.getByRole('button', { name: '暂存文件', exact: true }).isVisible(), true, 'Whole-file stage remains available');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('18-r3-symlink-whole-file-only.png');
+  git(workDir, 'checkout', '--', 'src/current-link.txt');
+
+  // 15D (P2-4 & P1-5): Dual-state MM Stash scope toggle (`工作区 | 已暂存`) + manual Stash Pop restoring `--index`
+  writeFileSync(path.join(workDir, 'src/dual-stash.ts'), 'export const stage = "v2-staged-index";\n');
+  git(workDir, 'add', 'src/dual-stash.ts');
+  writeFileSync(path.join(workDir, 'src/dual-stash.ts'), 'export const stage = "v3-worktree-edit";\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'dual-stash.ts' }).first().waitFor();
+  await page.getByRole('tab', { name: 'Stashes 暂存堆栈', exact: true }).click();
+  await page.getByLabel('Stash 备注').fill('wip: dual index and worktree');
+  await page.getByRole('button', { name: '推入 Stash', exact: true }).click();
+  await page.locator('.git-stash-row', { hasText: 'wip: dual index and worktree' }).waitFor();
+  await page.locator('.git-diff-card', { hasText: 'v3-worktree-edit' }).waitFor();
+
+  const scopeGroup = page.getByRole('group', { name: '对比范围' });
+  await scopeGroup.getByRole('button', { name: '已暂存', exact: true }).click();
+  await page.locator('.git-diff-card', { hasText: 'v2-staged-index' }).waitFor();
+  const stashBranchSingleLine = await page.evaluate(() => {
+    const branchEl = document.querySelector('.git-stash-branch');
+    return branchEl ? branchEl.getBoundingClientRect().height <= 22 : true;
+  });
+  assert.equal(stashBranchSingleLine, true, 'Stash branch label must stay single-line with ellipsis');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('19-r3-stash-dual-scope-index.png');
+
+  await page.locator('.git-right-column').getByRole('button', { name: '弹出恢复 (Pop)', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.git-view-tab[aria-selected="true"]')?.getAttribute('aria-label') === '文件变动',
+  );
+  assert.equal(
+    git(workDir, 'show', ':0:src/dual-stash.ts'),
+    'export const stage = "v2-staged-index";',
+    'P1-5: manual Stash Pop must restore staged index tree via --index',
+  );
+  assert.equal(
+    readFileSync(path.join(workDir, 'src/dual-stash.ts'), 'utf8'),
+    'export const stage = "v3-worktree-edit";\n',
+    'P1-5: manual Stash Pop must restore worktree content',
+  );
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 14-scenario packaged E2E passed with 0 CSP violations and 16 screenshots.');
+  console.log('Git Workbench V2 15-scenario packaged E2E passed with 0 CSP violations and 19 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

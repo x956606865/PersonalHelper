@@ -514,6 +514,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
   const filtered: SemanticToken[] = [];
   const parenStack: ('(' | '{' | '[')[] = [];
   let prevWasRestrictedAsi = false;
+  let prevNonCommentRaw: SemanticToken | undefined;
 
   const nextNonComment = (fromIdx: number): SemanticToken | undefined => {
     for (let k = fromIdx; k < rawTokens.length; k++) {
@@ -557,6 +558,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     ) {
       prevWasRestrictedAsi = false;
       filtered.push(rawTokens[idx + 1]!, rawTokens[idx + 3]!);
+      prevNonCommentRaw = rawTokens[idx + 3]!;
       idx += 3;
       continue;
     }
@@ -567,11 +569,16 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       parenStack.pop();
     }
 
-    // Trailing comma before `)`, `]`, or `}`
+    // Trailing comma before `)`, `]`, or `}` — EXCEPT JS sparse array elisions (`[,]`, `[a,,]`)
     if (tok.raw === ',') {
       const nxt = nextNonComment(idx + 1);
       if (nxt && (nxt.raw === ')' || nxt.raw === ']' || nxt.raw === '}')) {
-        continue;
+        const isSparseArrayHole =
+          nxt.raw === ']' && (!prevNonCommentRaw || prevNonCommentRaw.raw === '[' || prevNonCommentRaw.raw === ',');
+        if (!isSparseArrayHole) {
+          prevNonCommentRaw = tok;
+          continue;
+        }
       }
     }
 
@@ -579,16 +586,19 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
     if (profile === 'js-like' && tok.raw === ';' && parenStack.at(-1) !== '(') {
       if (prevWasRestrictedAsi) {
         prevWasRestrictedAsi = false;
+        prevNonCommentRaw = tok;
         continue;
       }
       const nxt = nextNonComment(idx + 1);
       if (!nxt || nxt.raw === '}' || (nxt.line > tok.endLine && !ASI_HAZARD_STARTS.has(nxt.raw[0]!))) {
+        prevNonCommentRaw = tok;
         continue;
       }
     }
 
     if (tok.kind !== 'comment') {
       prevWasRestrictedAsi = false;
+      prevNonCommentRaw = tok;
     }
     filtered.push(tok);
 
@@ -632,6 +642,16 @@ function tokensCanonicallyMatch(left: readonly SemanticToken[], right: readonly 
   return true;
 }
 
+function isSafeForFormattingClassification(oldText: string, newText: string, filePath: string): boolean {
+  const ext = detectExt(filePath);
+  const profile = getSemanticProfile(ext);
+  if (profile === 'exact') return false;
+  if (profile === 'indent' && (/('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(oldText) || /('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(newText))) {
+    return false;
+  }
+  return true;
+}
+
 function analyzeSemanticDiff(oldText: string, newText: string, filePath: string): SemanticDiffAnalysis | null {
   if (oldText === newText) {
     return {
@@ -643,6 +663,7 @@ function analyzeSemanticDiff(oldText: string, newText: string, filePath: string)
     };
   }
   if (oldText.length + newText.length > MAX_SEMANTIC_CHARS) return null;
+  if (!isSafeForFormattingClassification(oldText, newText, filePath)) return null;
 
   const oldTokens = lexSemanticTokens(oldText, filePath);
   const newTokens = lexSemanticTokens(newText, filePath);
@@ -659,7 +680,9 @@ function analyzeSemanticDiff(oldText: string, newText: string, filePath: string)
 
   const parts = diffArrays(oldTokens, newTokens, {
     comparator: (left, right) => left.canonical === right.canonical,
+    maxEditLength: MAX_DIFF_EDIT_LENGTH,
   });
+  if (!parts) return null;
 
   const oldChangedLines = new Set<number>();
   const newChangedLines = new Set<number>();
@@ -705,13 +728,7 @@ function analyzeSemanticDiff(oldText: string, newText: string, filePath: string)
 export function isFormattingOnlyChange(oldText: string, newText: string, filePath = ''): boolean {
   if (oldText === newText) return false;
   if (oldText.length + newText.length > MAX_SEMANTIC_CHARS) return false;
-  const ext = detectExt(filePath);
-  const profile = getSemanticProfile(ext);
-  // Conservative fallback: retain files when language semantics are unknown or markup-sensitive
-  if (profile === 'exact') return false;
-  if (profile === 'indent' && (/('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(oldText) || /('''|"""|<<-?\s*['"]?[A-Za-z_])/.test(newText))) {
-    return false;
-  }
+  if (!isSafeForFormattingClassification(oldText, newText, filePath)) return false;
   const oldTokens = lexSemanticTokens(oldText, filePath);
   const newTokens = lexSemanticTokens(newText, filePath);
   return tokensCanonicallyMatch(oldTokens, newTokens);
@@ -751,6 +768,14 @@ interface StructuredHunkLike {
   lines: string[];
 }
 
+function splitRawPatchLines(text: string): { lines: string[]; trailingNewline: boolean } {
+  if (text.length === 0) return { lines: [], trailingNewline: false };
+  const trailingNewline = text.endsWith('\n');
+  const parts = text.split('\n');
+  if (trailingNewline) parts.pop();
+  return { lines: parts, trailingNewline };
+}
+
 function computeStructuredHunks(
   oldText: string,
   newText: string,
@@ -763,13 +788,13 @@ function computeStructuredHunks(
   });
   if (patch) return patch.hunks;
 
-  // Fast O(N) prefix/suffix fallback when Myers edit distance exceeds interactive budget (e.g. 4,000 rewritten lines)
-  const oldAll = splitContentLines(oldText);
-  const newAll = splitContentLines(newText);
-  const oldNormalized = oldText.replace(/\r\n/g, '\n');
-  const newNormalized = newText.replace(/\r\n/g, '\n');
-  const oldTrailingNl = oldNormalized.length === 0 || oldNormalized.endsWith('\n');
-  const newTrailingNl = newNormalized.length === 0 || newNormalized.endsWith('\n');
+  // Fast O(N) prefix/suffix fallback when Myers edit distance exceeds interactive budget — preserves exact `\r` bytes
+  const oldSplit = splitRawPatchLines(oldText);
+  const newSplit = splitRawPatchLines(newText);
+  const oldAll = oldSplit.lines;
+  const newAll = newSplit.lines;
+  const oldTrailingNl = oldText.length === 0 || oldSplit.trailingNewline;
+  const newTrailingNl = newText.length === 0 || newSplit.trailingNewline;
   const eqLine = (a: string, b: string) => (options.ignoreWhitespace ? a.trim() === b.trim() : a === b);
 
   let prefixLen = 0;
@@ -944,7 +969,7 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
         continue;
       }
       const prefix = raw[0];
-      const text = raw.slice(1);
+      const text = raw.slice(1).replace(/\r$/, '');
       if (prefix === '-') {
         const lineNo = curOld++;
         deletions++;

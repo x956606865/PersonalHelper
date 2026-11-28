@@ -211,4 +211,57 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
       'switching conflict #1 to incoming must not duplicate c2-ours',
     );
   });
+
+  it('R3-P2-3: preserves mixed LF/CRLF line endings outside conflicts and omits extra EOF newline when chosen side has none', () => {
+    const mixedWt =
+      'lf-header\n' +
+      'crlf-second\r\n' +
+      '<<<<<<< HEAD\r\n' +
+      'ours-body\r\n' +
+      '=======\r\n' +
+      'theirs-body\r\n' +
+      '>>>>>>> branch\r\n' +
+      'lf-footer\n';
+    const mixedDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'lf-header\ncrlf-second\r\nbase-body\r\nlf-footer\n',
+      oursText: 'lf-header\ncrlf-second\r\nours-body\r\nlf-footer\n',
+      theirsText: 'lf-header\ncrlf-second\r\ntheirs-body\r\nlf-footer\n',
+      worktreeText: mixedWt,
+    });
+    assert.equal(
+      composeConflictResult(mixedDoc, { 0: { choice: 'current' } }),
+      'lf-header\ncrlf-second\r\nours-body\r\nlf-footer\n',
+      'LF lines outside conflict must not be converted to CRLF',
+    );
+
+    // Both sides lack trailing newline at EOF while Git conflict marker ends with `\n`
+    const noNlDoc = parseConflictDocument({
+      code: 'UU',
+      baseText: 'top\nbase-end',
+      oursText: 'top\nours-end',
+      theirsText: 'top\ntheirs-end',
+      worktreeText: 'top\n<<<<<<< HEAD\nours-end\n=======\ntheirs-end\n>>>>>>> branch\n',
+    });
+    assert.equal(
+      composeConflictResult(noNlDoc, { 0: { choice: 'current' } }),
+      'top\nours-end',
+      'must not append trailing LF when oursText had no trailing newline',
+    );
+    assert.equal(
+      composeConflictResult(noNlDoc, { 0: { choice: 'incoming' } }),
+      'top\ntheirs-end',
+      'must not append trailing LF when theirsText had no trailing newline',
+    );
+
+    // Modify-delete (`UD`) where surviving oursText has no trailing newline
+    const udNoNl = parseConflictDocument({
+      code: 'UD',
+      baseText: 'old',
+      oursText: 'ours-without-nl',
+      theirsText: null,
+      worktreeText: 'ours-without-nl',
+    });
+    assert.equal(composeConflictResult(udNoNl, { 0: { choice: 'current' } }), 'ours-without-nl');
+  });
 });

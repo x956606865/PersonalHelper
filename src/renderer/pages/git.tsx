@@ -29,6 +29,7 @@ import type { DiffLayoutMode, SelectedDiffLines } from './git-diff-view';
 import { buildHunkPatch, buildSelectedLinesPatch, isFormattingOnlyChange } from '../../core/git-diff';
 import {
   addPathToIgnoreRules,
+  canRepresentInLocalIgnore,
   extractMentionedPathsFromGitMessage,
   filterLocallyIgnoredPaths,
   removePathFromIgnoreRules,
@@ -48,7 +49,13 @@ type Tone = 'ok' | 'warn' | 'bad' | '';
 type Choice = Extract<GitOperationResult, { kind: 'needs-choice' }>;
 type DiscardConfirm =
   | { kind: 'all'; count: number; paths: string[]; hasUntracked: boolean }
-  | { kind: 'paths'; paths: string[]; hasUntracked: boolean; customTitle?: string }
+  | {
+      kind: 'paths';
+      paths: string[];
+      hasUntracked: boolean;
+      customTitle?: string;
+      expectedSnapshots?: Record<string, string>;
+    }
   | { kind: 'patch'; patch: string; label: string };
 
 const operationName = { 'cherry-pick': 'cherry-pick', rebase: 'rebase', merge: '合并' } as const;
@@ -265,7 +272,8 @@ function RepoWorkbench({
   const [pendingPushAfterCommit, setPendingPushAfterCommit] = useState(false);
   const [localIgnoreRules, setLocalIgnoreRules] = useState('');
   const [blockedIgnoredPaths, setBlockedIgnoredPaths] = useState<Set<string>>(new Set());
-  const [formattingOnlyPaths, setFormattingOnlyPaths] = useState<Set<string>>(new Set());
+  const [formattingOnlySnapshots, setFormattingOnlySnapshots] = useState<Map<string, string>>(new Map());
+  const formattingOnlyPaths = useMemo(() => new Set(formattingOnlySnapshots.keys()), [formattingOnlySnapshots]);
   const [discardConfirm, setDiscardConfirm] = useState<DiscardConfirm>();
   const [dirtyBlockedOp, setDirtyBlockedOp] = useState<{
     label: string;
@@ -303,6 +311,7 @@ function RepoWorkbench({
   const [stashes, setStashes] = useState<GitStashEntry[]>([]);
   const [selectedStashIndex, setSelectedStashIndex] = useState<number | null>(null);
   const [selectedStashPath, setSelectedStashPath] = useState<string | null>(null);
+  const [stashScope, setStashScope] = useState<'worktree' | 'index'>('worktree');
   const [stashPreviewState, setStashPreviewState] = useState<{ preview: GitStashPreview | null; loading: boolean }>({
     preview: null,
     loading: false,
@@ -381,11 +390,13 @@ function RepoWorkbench({
     [changes, locallyIgnoredPaths],
   );
 
-  // Detect pure-formatting modified files (`status === 'M'`) so the sidebar can show the `仅格式` hint badge (GIT-R36)
+  // Detect pure-formatting modified files (`status === 'M'`, zero mode changes) and bind their worktree snapshot tokens (GIT-R36)
   useEffect(() => {
-    const candidates = visibleUnstagedEntries.filter((c) => c.status === 'M' && !c.untracked).slice(0, 25);
+    const candidates = visibleUnstagedEntries
+      .filter((c) => c.status === 'M' && !c.untracked && !c.modeChanged)
+      .slice(0, 25);
     if (candidates.length === 0) {
-      setFormattingOnlyPaths((prev) => (prev.size === 0 ? prev : new Set()));
+      setFormattingOnlySnapshots((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
     let cancelled = false;
@@ -393,11 +404,27 @@ function RepoWorkbench({
       candidates.map(async (entry) => {
         const res = await api.git.diff({ repositoryId, path: entry.path, scope: 'unstaged' });
         if (!res.ok || res.value.kind !== 'text') return null;
-        return isFormattingOnlyChange(res.value.oldText, res.value.newText, entry.path) ? entry.path : null;
+        const d = res.value;
+        if (
+          d.modeChanged ||
+          d.oldMode === '120000' ||
+          d.newMode === '120000' ||
+          d.oldMode === '160000' ||
+          d.newMode === '160000' ||
+          (d.oldMode && d.newMode && d.oldMode !== d.newMode)
+        ) {
+          return null;
+        }
+        if (!isFormattingOnlyChange(d.oldText, d.newText, entry.path)) return null;
+        return [entry.path, d.worktreeToken ?? ''] as const;
       }),
     ).then((results) => {
       if (cancelled) return;
-      setFormattingOnlyPaths(new Set(results.filter((p): p is string => p !== null)));
+      const next = new Map<string, string>();
+      for (const pair of results) {
+        if (pair && pair[1]) next.set(pair[0], pair[1]);
+      }
+      setFormattingOnlySnapshots(next);
     });
     return () => {
       cancelled = true;
@@ -458,6 +485,7 @@ function RepoWorkbench({
         repositoryId,
         index: selectedStashIndex,
         ...(selectedStashPath ? { path: selectedStashPath } : {}),
+        scope: stashScope,
       })
       .then((res) => {
         if (cancelled) return;
@@ -471,7 +499,12 @@ function RepoWorkbench({
             ? selectedStashPath
             : (files[0]?.path ?? null);
         if (validPath !== selectedStashPath) {
+          setStashScope('worktree');
           setSelectedStashPath(validPath);
+          return;
+        }
+        if (stashScope === 'index' && (!validPath || !res.value.indexPaths?.includes(validPath))) {
+          setStashScope('worktree');
           return;
         }
         setStashPreviewState({ preview: res.value, loading: false });
@@ -479,7 +512,7 @@ function RepoWorkbench({
     return () => {
       cancelled = true;
     };
-  }, [repositoryId, activeTab, selectedStashIndex, selectedStashPath, stashes]);
+  }, [repositoryId, activeTab, selectedStashIndex, selectedStashPath, stashScope, stashes]);
 
   // Load commit history list (or single-file `--follow` timeline when `timelineFilePath` is set)
   useEffect(() => {
@@ -728,10 +761,14 @@ function RepoWorkbench({
     if (locallyIgnoredPaths.size > 0) {
       return write(() => api.git.stage({ repositoryId, paths }), `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`);
     }
-    return write(() => api.git.stage({ repositoryId, paths }), '已全部暂存');
+    return write(() => api.git.stage({ repositoryId, all: true }), '已全部暂存');
   };
 
   const toggleLocalIgnorePath = async (targetPath: string, currentlyIgnored: boolean) => {
+    if (!canRepresentInLocalIgnore(targetPath)) {
+      toast('error', '该文件名包含换行符，无法生成精确的本地忽略规则。');
+      return;
+    }
     const nextRules = currentlyIgnored
       ? removePathFromIgnoreRules(localIgnoreRules, targetPath)
       : addPathToIgnoreRules(localIgnoreRules, targetPath);
@@ -998,9 +1035,8 @@ function RepoWorkbench({
                   onStageAll={() => void stageVisibleChanges()}
                   onUnstagePaths={(paths) => void write(() => api.git.unstage({ repositoryId, paths }))}
                   onUnstageAll={() => {
-                    const stagedPaths = (changes?.staged ?? []).map((c) => c.path);
-                    if (stagedPaths.length === 0) return;
-                    void write(() => api.git.unstage({ repositoryId, paths: stagedPaths }), '已全部取消暂存');
+                    if ((changes?.staged.length ?? 0) === 0) return;
+                    void write(() => api.git.unstage({ repositoryId, all: true }), '已全部取消暂存');
                   }}
                   onRequestDiscardPaths={(paths, hasUntracked) =>
                     setDiscardConfirm({ kind: 'paths', paths, hasUntracked })
@@ -1014,14 +1050,25 @@ function RepoWorkbench({
                       hasUntracked: Boolean(visibleUnstagedEntries.some((c) => c.untracked)),
                     });
                   }}
-                  onRequestDiscardFormattingOnly={(paths) =>
+                  onRequestDiscardFormattingOnly={(paths) => {
+                    const expectedSnapshots: Record<string, string> = {};
+                    for (const p of paths) {
+                      const tok = formattingOnlySnapshots.get(p);
+                      if (!tok) {
+                        toast('info', '正在刷新纯格式更改状态，请稍后重试。');
+                        onReloadStatus();
+                        return;
+                      }
+                      expectedSnapshots[p] = tok;
+                    }
                     setDiscardConfirm({
                       kind: 'paths',
                       paths,
                       hasUntracked: false,
                       customTitle: `放弃 ${paths.length} 个仅包含格式化修改的文件？`,
-                    })
-                  }
+                      expectedSnapshots,
+                    });
+                  }}
                   onCopyPath={copyPath}
                   onOpenFileHistory={(filePath) => openFileTimeline(filePath)}
                   onToggleLocalIgnorePath={(path, currentlyIgnored) => void toggleLocalIgnorePath(path, currentlyIgnored)}
@@ -1063,8 +1110,12 @@ function RepoWorkbench({
                   onSelectStash={(index) => {
                     setSelectedStashIndex(index);
                     setSelectedStashPath(null);
+                    setStashScope('worktree');
                   }}
-                  onSelectPath={setSelectedStashPath}
+                  onSelectPath={(p) => {
+                    setSelectedStashPath(p);
+                    setStashScope('worktree');
+                  }}
                   onApplyStash={(stash) =>
                     void write(
                       () => api.git.stashApply({ repositoryId, index: stash.index, expectedHash: stash.hash }),
@@ -1156,11 +1207,14 @@ function RepoWorkbench({
               <GitStashDetailCanvas
                 stash={stashes.find((s) => s.index === selectedStashIndex)}
                 preview={stashPreviewState.preview}
+                selectedPath={selectedStashPath}
+                scope={stashScope}
                 loading={stashPreviewState.loading}
                 busy={busy}
                 diffMode={diffMode}
                 ignoreWhitespace={ignoreWhitespace}
                 filterFormattingNoise={filterFormattingNoise}
+                onScopeChange={setStashScope}
                 onDiffModeChange={setDiffMode}
                 onIgnoreWhitespaceChange={setIgnoreWhitespace}
                 onFilterFormattingNoiseChange={setFilterFormattingNoise}
@@ -1260,6 +1314,21 @@ function RepoWorkbench({
                   );
                   setDiscardConfirm({ kind: 'paths', paths: [targetPath], hasUntracked: isUntracked });
                 }}
+                onDiscardFormattingOnlyFile={() => {
+                  const d = diffState.diff;
+                  const targetPath = d?.newPath ?? selectedFile.path;
+                  if (!d || d.kind !== 'text' || !d.worktreeToken) {
+                    onReloadStatus();
+                    return;
+                  }
+                  setDiscardConfirm({
+                    kind: 'paths',
+                    paths: [targetPath],
+                    hasUntracked: false,
+                    customTitle: `放弃纯格式文件 "${targetPath}" 的更改？`,
+                    expectedSnapshots: { [targetPath]: d.worktreeToken },
+                  });
+                }}
                 onOpenFileHistory={(filePath) => openFileTimeline(filePath)}
                 onStageHunk={(idx) => handleHunkAction(idx, 'stage')}
                 onUnstageHunk={(idx) => handleHunkAction(idx, 'unstage')}
@@ -1276,9 +1345,15 @@ function RepoWorkbench({
                 loading={conflictState.loading}
                 error={conflictState.error}
                 busy={busy}
-                onResolve={(strategy, conflictPath) =>
+                onResolve={(strategy, conflictPath, expectedSnapshotToken) =>
                   void write(
-                    () => api.git.resolveConflict({ repositoryId, path: conflictPath, strategy }),
+                    () =>
+                      api.git.resolveConflict({
+                        repositoryId,
+                        path: conflictPath,
+                        strategy,
+                        ...(expectedSnapshotToken ? { expectedSnapshotToken } : {}),
+                      }),
                     '已完成合并并暂存该冲突文件',
                   )
                 }
@@ -1382,7 +1457,15 @@ function RepoWorkbench({
                     );
                   } else {
                     void write(
-                      () => api.git.discard({ repositoryId, paths: currentConfirm.paths, includeUntracked: true }),
+                      () =>
+                        api.git.discard({
+                          repositoryId,
+                          paths: currentConfirm.paths,
+                          includeUntracked: !currentConfirm.expectedSnapshots,
+                          ...(currentConfirm.expectedSnapshots
+                            ? { expectedSnapshots: currentConfirm.expectedSnapshots }
+                            : {}),
+                        }),
                       '已放弃更改',
                     );
                   }

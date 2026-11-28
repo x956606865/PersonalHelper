@@ -171,15 +171,16 @@ export type GitHeadMessage = z.infer<typeof gitHeadMessageSchema>;
 
 export const gitStageSchema = z.strictObject({
   ...repositoryRef,
-  paths: z.array(gitRelPathSchema).min(1).max(2000).optional(),
+  paths: z.array(gitRelPathSchema).min(1).max(50_000).optional(),
   all: z.boolean().default(false),
 }).refine(value => value.all ? value.paths === undefined : (value.paths !== undefined && value.paths.length > 0), '请指定要操作的文件或选择全部。');
 
 export const gitDiscardSchema = z.strictObject({
   ...repositoryRef,
-  paths: z.array(gitRelPathSchema).min(1).max(2000).optional(),
+  paths: z.array(gitRelPathSchema).min(1).max(50_000).optional(),
   all: z.boolean().default(false),
   includeUntracked: z.boolean().default(true),
+  expectedSnapshots: z.record(z.string(), z.string().min(1).max(256)).optional(),
 }).refine(value => value.all ? value.paths === undefined : (value.paths !== undefined && value.paths.length > 0), '请指定要放弃更改的文件或选择全部。');
 
 export const gitCommitInputSchema = z.strictObject({
@@ -210,6 +211,7 @@ export const gitFileDiffSchema = z.discriminatedUnion('kind', [
     modeChanged: z.boolean(),
     oldMode: z.string().nullable(),
     newMode: z.string().nullable(),
+    worktreeToken: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('binary'),
@@ -259,6 +261,7 @@ export const gitConflictDetailSchema = z.discriminatedUnion('kind', [
     oursText: z.string().nullable(),
     theirsText: z.string().nullable(),
     worktreeText: z.string().nullable(),
+    snapshotToken: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('binary'),
@@ -267,6 +270,7 @@ export const gitConflictDetailSchema = z.discriminatedUnion('kind', [
     oursSize: z.number().int().nonnegative(),
     theirsSize: z.number().int().nonnegative(),
     worktreeSize: z.number().int().nonnegative(),
+    snapshotToken: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('too-large'),
@@ -275,6 +279,7 @@ export const gitConflictDetailSchema = z.discriminatedUnion('kind', [
     oursSize: z.number().int().nonnegative(),
     theirsSize: z.number().int().nonnegative(),
     worktreeSize: z.number().int().nonnegative(),
+    snapshotToken: z.string().min(1).optional(),
   }),
 ]);
 export type GitConflictDetail = z.infer<typeof gitConflictDetailSchema>;
@@ -291,6 +296,7 @@ export const gitResolveConflictSchema = z.strictObject({
   ...repositoryRef,
   path: gitRelPathSchema,
   strategy: gitResolveStrategySchema,
+  expectedSnapshotToken: z.string().min(1).max(256).optional(),
 });
 
 // M5: Stash, Branch management, Commit History & File Timeline contracts
@@ -330,11 +336,13 @@ export const gitStashShowInputSchema = z.strictObject({
   ...repositoryRef,
   index: z.number().int().min(0).max(500),
   path: gitRelPathSchema.optional(),
+  scope: z.enum(['worktree', 'index']).default('worktree'),
 });
 
 export const gitStashPreviewSchema = z.strictObject({
   index: z.number().int().nonnegative(),
   files: z.array(gitCommitFileEntrySchema),
+  indexPaths: z.array(z.string()).optional(),
   diff: gitFileDiffSchema.nullable(),
 });
 export type GitStashPreview = z.infer<typeof gitStashPreviewSchema>;
