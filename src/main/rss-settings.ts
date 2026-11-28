@@ -326,6 +326,92 @@ export function createRssHttpCacheStore(directory: string) {
   };
 }
 
+const rssPrunedFileSchema = z.object({
+  version: z.literal(1).default(1),
+  feeds: z.record(z.string(), z.array(z.string().max(1024)).max(2500)).default({}),
+});
+
+type RssPrunedData = z.infer<typeof rssPrunedFileSchema>;
+
+const MAX_PRUNED_KEYS_PER_FEED = 2000;
+
+// Remembers sourceKeys of expired articles pruned by retention policy so refreshes do not resurrect them as unread.
+export function createRssPrunedStore(directory: string) {
+  const file = path.join(directory, 'rss-pruned.json');
+  let cache: RssPrunedData | undefined;
+  let setsByFeed = new Map<string, Set<string>>();
+  let loading: Promise<RssPrunedData> | undefined;
+  let writeChain: Promise<void> = Promise.resolve();
+
+  function syncSets(data: RssPrunedData): void {
+    setsByFeed = new Map();
+    for (const [feedId, keys] of Object.entries(data.feeds)) {
+      if (keys.length > 0) setsByFeed.set(feedId, new Set(keys));
+    }
+  }
+
+  async function load(): Promise<RssPrunedData> {
+    if (cache) return cache;
+    if (!loading) {
+      loading = readJsonFile(file, rssPrunedFileSchema).then((parsed) => {
+        cache = parsed ?? { version: 1, feeds: {} };
+        syncSets(cache);
+        return cache;
+      });
+    }
+    return loading;
+  }
+
+  function persist(data: RssPrunedData): Promise<void> {
+    const feedsCopy: Record<string, string[]> = {};
+    for (const [feedId, keys] of Object.entries(data.feeds)) {
+      if (keys.length > 0) feedsCopy[feedId] = [...keys];
+    }
+    const snapshot: RssPrunedData = { version: 1, feeds: feedsCopy };
+    writeChain = writeChain.catch(() => undefined).then(() => writeJsonFile(file, snapshot));
+    return writeChain;
+  }
+
+  return {
+    async ensureLoaded(): Promise<void> {
+      await load();
+    },
+    hasSync(feedId: string, sourceKey: string): boolean {
+      return setsByFeed.get(feedId)?.has(sourceKey) ?? false;
+    },
+    recordPruned(items: ReadonlyArray<{ feedId: string; sourceKey: string }>): void {
+      if (!items.length) return;
+      if (!cache) cache = { version: 1, feeds: {} };
+      let changed = false;
+      for (const { feedId, sourceKey } of items) {
+        if (!sourceKey) continue;
+        let set = setsByFeed.get(feedId);
+        if (!set) {
+          set = new Set();
+          setsByFeed.set(feedId, set);
+        }
+        if (set.has(sourceKey)) continue;
+        set.add(sourceKey);
+        const list = cache.feeds[feedId] ?? (cache.feeds[feedId] = []);
+        list.push(sourceKey);
+        if (list.length > MAX_PRUNED_KEYS_PER_FEED) {
+          const evicted = list.splice(0, list.length - MAX_PRUNED_KEYS_PER_FEED);
+          for (const oldKey of evicted) set.delete(oldKey);
+        }
+        changed = true;
+      }
+      if (changed) void persist(cache);
+    },
+    async remove(feedId: string): Promise<void> {
+      const data = await load();
+      setsByFeed.delete(feedId);
+      if (!(feedId in data.feeds)) return;
+      delete data.feeds[feedId];
+      await persist(data);
+    },
+  };
+}
+
 // RSS-R35: bounded worker pool so refreshing many feeds never floods the network or blocks behind a single slow source.
 export async function runWithConcurrency<T, R>(
   items: ReadonlyArray<T>,

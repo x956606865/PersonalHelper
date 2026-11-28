@@ -35,6 +35,15 @@ function elementBase(el: XmlElement, fallback: string): string {
   return webUrl(el.getAttribute('xml:base') ?? '', base) ?? base;
 }
 
+function hasXmlBase(el: XmlElement): boolean {
+  let cur: XmlElement | null = el;
+  while (cur && cur.nodeType === 1) {
+    if (cur.getAttribute('xml:base')) return true;
+    cur = cur.parentNode as XmlElement | null;
+  }
+  return false;
+}
+
 function atomPlainTitle(el: XmlElement | undefined, fallbackBase: string): string {
   if (!el) return '';
   const type = el.getAttribute('type')?.toLowerCase();
@@ -200,23 +209,23 @@ export function parseFeed(xmlOrJson: string, base: string): ParsedFeedResult {
       const permalink = !atom && guid?.getAttribute('isPermaLink') !== 'false' ? webUrl(value(guid)) : null;
       const link = linkText ? webUrl(linkText, elementBase(linkElement ?? entry, base)) : permalink;
       const titleElement = children(entry, 'title')[0];
-      const title = atom ? atomPlainTitle(titleElement, entryBase) : value(titleElement);
-      const enclosures = extractEnclosures(entry, atom, entryBase);
-      const richBase = link ?? entryBase;
+      const title = atom ? atomPlainTitle(titleElement, base) : value(titleElement);
+      const enclosures = extractEnclosures(entry, atom, base);
 
       let doc: RssDoc;
       if (atom) {
-        doc = atomRichDoc(children(entry, 'content')[0], entryBase, enclosures)
-          ?? atomRichDoc(children(entry, 'summary')[0], entryBase, enclosures)
+        doc = atomRichDoc(children(entry, 'content')[0], base, enclosures)
+          ?? atomRichDoc(children(entry, 'summary')[0], base, enclosures)
           ?? plainTextToDoc('', enclosures);
       } else {
+        const rssHtmlBase = (el: XmlElement) => (hasXmlBase(el) ? elementBase(el, base) : (link ?? entryBase));
         const encodedEl = children(entry, 'encoded')[0];
         const descEl = children(entry, 'description')[0];
-        const encodedDoc = encodedEl ? parseRichHtml(value(encodedEl), elementBase(encodedEl, richBase), enclosures) : null;
+        const encodedDoc = encodedEl ? parseRichHtml(value(encodedEl), rssHtmlBase(encodedEl), enclosures) : null;
         doc = (encodedDoc && (encodedDoc.blocks.length > 0 || encodedDoc.text.length > 0))
           ? encodedDoc
           : descEl
-            ? parseRichHtml(value(descEl), elementBase(descEl, richBase), enclosures)
+            ? parseRichHtml(value(descEl), rssHtmlBase(descEl), enclosures)
             : plainTextToDoc('', enclosures);
       }
 
@@ -278,7 +287,7 @@ export async function downloadFeed(url: string, options?: DownloadFeedOptions): 
     const parsed = parseFeed(text, finalUrl);
     return {
       ...parsed,
-      feedUrl: normalizeFeedUrl(finalUrl) ?? url,
+      feedUrl: normalizeFeedUrl(fetched.permanentUrl ?? url) ?? url,
       etag: fetched.etag,
       lastModified: fetched.lastModified,
     };
@@ -296,7 +305,7 @@ export async function downloadFeed(url: string, options?: DownloadFeedOptions): 
         const parsed = parseFeed(subText, sub.finalUrl);
         return {
           ...parsed,
-          feedUrl: normalizeFeedUrl(sub.finalUrl) ?? discovered,
+          feedUrl: normalizeFeedUrl(sub.permanentUrl ?? discovered) ?? discovered,
           etag: sub.etag,
           lastModified: sub.lastModified,
         };

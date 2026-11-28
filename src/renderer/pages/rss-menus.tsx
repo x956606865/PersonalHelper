@@ -7,6 +7,53 @@ export type RssSelection =
   | { kind: 'folder'; folder: string }
   | { kind: 'feed'; feedId: string };
 
+export interface RssArticleNavAnchor {
+  articleId: string;
+  prevIds: string[];
+  nextIds: string[];
+}
+
+export function captureArticleNavAnchor(
+  items: ReadonlyArray<{ id: string }>,
+  targetId: string,
+): RssArticleNavAnchor | null {
+  const idx = items.findIndex((item) => item.id === targetId);
+  if (idx === -1) return null;
+  return {
+    articleId: targetId,
+    prevIds: items.slice(0, idx).map((item) => item.id),
+    nextIds: items.slice(idx + 1).map((item) => item.id),
+  };
+}
+
+export function resolveArticleNeighbors(
+  items: ReadonlyArray<{ id: string }>,
+  activeId: string | undefined,
+  anchor: RssArticleNavAnchor | null | undefined,
+): { prevId?: string; nextId?: string } {
+  if (!activeId) return { prevId: undefined, nextId: undefined };
+  const idx = items.findIndex((item) => item.id === activeId);
+  if (idx !== -1) {
+    return {
+      prevId: idx > 0 ? items[idx - 1]?.id : undefined,
+      nextId: idx < items.length - 1 ? items[idx + 1]?.id : undefined,
+    };
+  }
+  if (anchor && anchor.articleId === activeId) {
+    const present = new Set(items.map((item) => item.id));
+    let prevId: string | undefined;
+    for (let i = anchor.prevIds.length - 1; i >= 0; i--) {
+      if (present.has(anchor.prevIds[i]!)) {
+        prevId = anchor.prevIds[i];
+        break;
+      }
+    }
+    const nextId = anchor.nextIds.find((id) => present.has(id));
+    return { prevId, nextId };
+  }
+  return { prevId: undefined, nextId: items[0]?.id };
+}
+
 // RSS-R42, RSS-R43: native Popover context menu with macOS right-click mouseup guard (matches http-library.tsx).
 export function openRssContextMenu(event: MouseEvent<HTMLElement>): void {
   const target = event.target;

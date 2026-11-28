@@ -253,4 +253,99 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     assert.ok(exactPatch);
     assert.match(exactPatch, /\+\s+retries: 5,/);
   });
+
+  it('R-01: never classifies CSS combinator spacing or JS ASI newline changes as formatting-only', () => {
+    // CSS compound selector `.a.b` vs descendant combinator `.a .b` changes matched DOM elements
+    assert.equal(
+      isFormattingOnlyChange('.a.b { color: red; }\n', '.a .b { color: red; }\n', 'src/view.css'),
+      false,
+      'CSS `.a.b` -> `.a .b` changes selector semantics and must not be marked formatting-only',
+    );
+    assert.equal(
+      isFormattingOnlyChange('.btn:hover { opacity: 1; }\n', '.btn :hover { opacity: 1; }\n', 'src/view.scss'),
+      false,
+      'CSS pseudo-class attached vs descendant must not be marked formatting-only',
+    );
+    // Pure indentation / multi-line wrapping in CSS still counts as formatting-only
+    assert.equal(
+      isFormattingOnlyChange('.a.b { color: red; margin: 0; }\n', '.a.b {\n  color: red;\n  margin: 0;\n}\n', 'src/view.css'),
+      true,
+    );
+
+    // JS ASI restricted production: `return\na` returns undefined, whereas `return a` returns `a`
+    assert.equal(
+      isFormattingOnlyChange('function f() {\n  return\n  a();\n}\n', 'function f() {\n  return a();\n}\n', 'src/f.ts'),
+      false,
+      'JS `return\\na()` vs `return a()` alters return value and must not be formatting-only',
+    );
+    // JS ASI hazard before `[`: removing semicolon changes two statements into property access
+    assert.equal(
+      isFormattingOnlyChange('const a = b;\n[1, 2].forEach(run);\n', 'const a = b\n[1, 2].forEach(run)\n', 'src/f.ts'),
+      false,
+      'JS semicolon removal before leading `[` alters evaluation and must not be formatting-only',
+    );
+  });
+
+  it('R-02: buildHunkPatch with ignoreWhitespace targets the displayed hunk rather than hidden leading whitespace hunks', () => {
+    const base = Array.from({ length: 24 }, (_, i) => `  const v${i + 1} = ${i + 1};`);
+    const next = [...base];
+    // Leading pure-indentation hunk at line 2
+    next[1] = '    const v2 = 2;';
+    // Real logic hunk at line 22
+    next[21] = '  const v22 = 999;';
+    const oldText = base.join('\n') + '\n';
+    const newText = next.join('\n') + '\n';
+
+    const wsFiltered = buildDiffModel(oldText, newText, { ignoreWhitespace: true });
+    assert.equal(wsFiltered.hunks.length, 1, 'leading indentation hunk is hidden when ignoreWhitespace is true');
+    assert.ok(wsFiltered.hunks[0]!.oldStart >= 18);
+
+    const patch = buildHunkPatch({
+      oldPath: 'src/calc.ts',
+      newPath: 'src/calc.ts',
+      oldText,
+      newText,
+      hunkIndex: 0,
+      ignoreWhitespace: true,
+    } as Parameters<typeof buildHunkPatch>[0] & { ignoreWhitespace?: boolean });
+    assert.ok(patch);
+    assert.match(patch, /\+  const v22 = 999;/, 'hunk 0 in ignoreWhitespace view must patch line 22');
+    assert.doesNotMatch(patch, /const v2 = 2;/, 'must not patch the hidden indentation hunk at line 2');
+  });
+
+  it('R-08: isFormattingOnlyChange runs in linear O(N) time without Myers diffArrays blowup on large rewritten files', () => {
+    // Keep combined length under MAX_SEMANTIC_CHARS (262,144) so it exercises the full token comparison path!
+    const oldBig = Array.from({ length: 1600 }, (_, i) => `export const item_${i} = { id: ${i}, label: "old_${i}", active: true };`).join('\n') + '\n';
+    const newBig = Array.from({ length: 1600 }, (_, i) => `export const renamed_${i} = { id: ${i + 1}, label: "new_${i}", active: false };`).join('\n') + '\n';
+    assert.ok(oldBig.length + newBig.length < 262_144);
+    const t0 = performance.now();
+    const res = isFormattingOnlyChange(oldBig, newBig, 'src/huge.test.ts');
+    const elapsedMs = performance.now() - t0;
+    assert.equal(res, false);
+    assert.ok(elapsedMs < 80, `expected < 80ms linear check, took ${elapsedMs.toFixed(1)}ms`);
+  });
+
+  it('R-09: buildHunkPatch and buildSelectedLinesPatch keep a/ and b/ headers for tracked empty files', () => {
+    const addFirstLineToTrackedEmpty = buildHunkPatch({
+      oldPath: 'src/init.py',
+      newPath: 'src/init.py',
+      oldText: '',
+      newText: 'x = 1\n',
+      hunkIndex: 0,
+      status: 'M',
+    } as Parameters<typeof buildHunkPatch>[0] & { status?: string });
+    assert.ok(addFirstLineToTrackedEmpty);
+    assert.match(addFirstLineToTrackedEmpty, /^--- a\/src\/init\.py\n\+\+\+ b\/src\/init\.py\n@@ -0,0 \+1,1 @@/);
+
+    const clearTrackedFile = buildHunkPatch({
+      oldPath: 'src/init.py',
+      newPath: 'src/init.py',
+      oldText: 'x = 1\n',
+      newText: '',
+      hunkIndex: 0,
+      status: 'M',
+    } as Parameters<typeof buildHunkPatch>[0] & { status?: string });
+    assert.ok(clearTrackedFile);
+    assert.match(clearTrackedFile, /^--- a\/src\/init\.py\n\+\+\+ b\/src\/init\.py\n@@ -1,1 \+0,0 @@/);
+  });
 });

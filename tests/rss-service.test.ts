@@ -205,6 +205,17 @@ test('createRssService handles OPML import/export, customTitle/folder, search, s
     ['深入理解 SQLite WAL 模式', '过期但将被收藏的文章'],
   );
 
+  // R-13: Refreshing the same feed after retention cleanup must NOT re-insert pruned article t3 as unread!
+  await service.refresh(techFeed.id);
+  const afterPruneRefresh = await service.list(techFeed.id, false, 60, null);
+  assert.deepEqual(
+    afterPruneRefresh.items.map((i) => i.title),
+    ['深入理解 SQLite WAL 模式', '过期但将被收藏的文章'],
+    'pruned article t3 must not resurrect on subsequent refresh',
+  );
+  const unreadTechAfterRefresh = await service.list(techFeed.id, true, 60, null);
+  assert.equal(unreadTechAfterRefresh.items.length, 0, 'pruned article t3 must not come back as unread');
+
   // Starred filter returns only t2
   const starredList = await service.list(null, false, 60, { starred: true });
   assert.equal(starredList.items.length, 1);
@@ -220,4 +231,57 @@ test('createRssService handles OPML import/export, customTitle/folder, search, s
   await service.remove(techFeed.id);
   const afterRemove = await service.list(null, false, 60, null);
   assert.equal(afterRemove.starredCount, 0);
+});
+
+test('R-06: public feed article image proxy blocks loopback/LAN image URLs instead of trusting image URL hostname', async (t) => {
+  const root = path.resolve('.cache/rss-service-tests');
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(path.join(root, 'r06-'));
+  let receivedAllowLocal: boolean | undefined;
+
+  const service = createRssService(dir, {
+    notify: () => {},
+    autoStartTimers: false,
+    download: async () => ({
+      title: 'Public Blog',
+      items: [
+        {
+          key: 'p1',
+          title: 'Public Post With Local Probe Images',
+          link: 'https://public.example.com/post-1',
+          body: encodeArticleBody(
+            parseRichHtml(
+              '<p>Hello</p><img src="http://127.0.0.1:19999/internal-probe.png" alt="probe"/><img src="https://cdn.example.com/pic.png" alt="pub"/>',
+              'https://public.example.com/',
+            ),
+          ),
+          published: Date.now(),
+        },
+      ],
+    }),
+    fetchImage: async (url, options) => {
+      receivedAllowLocal = options?.allowLocal;
+      return { bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), contentType: 'image/png', finalUrl: url, status: 200 };
+    },
+  });
+  t.after(() => {
+    service.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const feedId = await service.add('https://public.example.com/rss.xml', null);
+  const listed = await service.list(feedId, false, 60, null);
+  const art = await service.article(listed.items[0]!.id, 1);
+
+  // 1) Literal loopback image inside public feed is immediately blocked with 403 before even calling fetchImage!
+  const loopbackProxy = art.imageProxyUrls['http://127.0.0.1:19999/internal-probe.png']!;
+  const loopbackRes = await service.imageResponse(new Request(loopbackProxy));
+  assert.equal(loopbackRes.status, 403, 'public feed must reject loopback image with 403');
+  assert.equal(receivedAllowLocal, undefined, 'fetchImage must not even be invoked for literal loopback URL on public feed');
+
+  // 2) Public image URL passes allowLocal: false down to fetchImage so DNS/redirect checks block LAN targets!
+  const publicProxy = art.imageProxyUrls['https://cdn.example.com/pic.png']!;
+  const publicRes = await service.imageResponse(new Request(publicProxy));
+  assert.equal(publicRes.status, 200);
+  assert.equal(receivedAllowLocal, false);
 });

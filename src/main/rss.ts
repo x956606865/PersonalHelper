@@ -23,7 +23,14 @@ import { createRssImageCache } from './rss-image-cache';
 import { fetchSafe, isLiteralLocalHost, normalizeFeedUrl, type FetchSafeResult } from './rss-net';
 import { buildOpml, parseOpml } from './rss-opml';
 import { extractReadableArticle } from './rss-readability';
-import { createRssHttpCacheStore, createRssSettingsStore, rssAutoRefreshSchema, rssRetentionSchema, runWithConcurrency } from './rss-settings';
+import {
+  createRssHttpCacheStore,
+  createRssPrunedStore,
+  createRssSettingsStore,
+  rssAutoRefreshSchema,
+  rssRetentionSchema,
+  runWithConcurrency,
+} from './rss-settings';
 import { ATTACHMENT_SCHEME } from './task-notes-host';
 
 interface RawFeedRow {
@@ -153,7 +160,7 @@ export interface RssServicePorts {
   notify: () => void;
   download?: typeof downloadFeed;
   fetchPageHtml?: typeof fetchPageHtml;
-  fetchImage?: (url: string) => Promise<FetchSafeResult>;
+  fetchImage?: (url: string, options?: { allowLocal?: boolean }) => Promise<FetchSafeResult>;
   openExternal?: (url: string) => Promise<void>;
   isWindowAlive?: (windowId: number) => boolean;
   autoStartTimers?: boolean;
@@ -165,16 +172,18 @@ export function createRssService(directory: string, ports: RssServicePorts) {
   let disposed = false;
   const fetchFeed = ports.download ?? downloadFeed;
   const fetchPage = ports.fetchPageHtml ?? fetchPageHtml;
-  const fetchImage = ports.fetchImage ?? ((url) =>
+  const fetchImage = ports.fetchImage ?? ((url, options) =>
     fetchSafe(url, {
       maxBytes: 10 * 1024 * 1024,
       timeoutMs: 15_000,
+      allowLocal: Boolean(options?.allowLocal),
       headers: { Accept: 'image/avif,image/webp,image/apng,image/png,image/jpeg,image/gif,*/*;q=0.5' },
     }));
   const openUrl = ports.openExternal ?? ((url) => shell.openExternal(url));
   const isWindowAlive = ports.isWindowAlive ?? (() => true);
   const settingsStore = createRssSettingsStore(directory);
   const httpCache = createRssHttpCacheStore(directory);
+  const prunedStore = createRssPrunedStore(directory);
   const imageCache = createRssImageCache(path.join(directory, 'rss-images'), { maxBytes: ports.imageCacheMaxBytes });
   const fulltextDir = path.join(directory, 'rss-fulltext');
   const refreshing = new Map<string, Promise<void>>();
@@ -200,7 +209,7 @@ export function createRssService(directory: string, ports: RssServicePorts) {
   }
 
   async function ensureStoresLoaded(): Promise<void> {
-    await Promise.all([settingsStore.ensureLoaded(), httpCache.ensureLoaded()]);
+    await Promise.all([settingsStore.ensureLoaded(), httpCache.ensureLoaded(), prunedStore.ensureLoaded()]);
   }
 
   function db(): Database.Database {
@@ -263,13 +272,16 @@ export function createRssService(directory: string, ports: RssServicePorts) {
     if (retentionDays <= 0) return;
     const cutoff = Date.now() - retentionDays * 86_400_000;
     const conn = db();
-    const candidates = conn.prepare('SELECT id FROM articles WHERE read=1 AND coalesce(published,received)<?').all(cutoff) as Array<{ id: string }>;
+    const candidates = conn.prepare(
+      'SELECT id, feedId, sourceKey FROM articles WHERE read=1 AND coalesce(published,received)<?',
+    ).all(cutoff) as Array<{ id: string; feedId: string; sourceKey: string }>;
     const toDelete = candidates.filter((row) => !settingsStore.isStarredSync(row.id));
     if (!toDelete.length) return;
     const del = conn.prepare('DELETE FROM articles WHERE id=?');
     conn.transaction(() => {
       for (const row of toDelete) del.run(row.id);
     })();
+    prunedStore.recordPruned(toDelete);
     removeFullDocs(toDelete.map((row) => row.id));
   }
 
@@ -290,6 +302,7 @@ export function createRssService(directory: string, ports: RssServicePorts) {
       const upsert = conn.prepare(`INSERT INTO articles(id,feedId,sourceKey,title,body,link,published,received,read) VALUES(?,?,?,?,?,?,?,?,?)
         ON CONFLICT(feedId,sourceKey) DO UPDATE SET title=excluded.title,body=excluded.body,link=excluded.link,published=excluded.published`);
       for (const entry of feed.items) {
+        if (prunedStore.hasSync(targetId, entry.key)) continue;
         const initialRead = matchesMuteKeywords(entry.title, entry.body, muteKeywords) ? 1 : 0;
         upsert.run(randomUUID(), targetId, entry.key, entry.title, entry.body, entry.link, entry.published, now, initialRead);
       }
@@ -525,6 +538,7 @@ export function createRssService(directory: string, ports: RssServicePorts) {
       await Promise.all([
         settingsStore.removeFeed(id, removedIds),
         httpCache.remove(id),
+        prunedStore.remove(id),
       ]);
       ports.notify();
     },
@@ -596,6 +610,7 @@ export function createRssService(directory: string, ports: RssServicePorts) {
     },
 
     async setSettings(rawPatch: unknown): Promise<RssSettings> {
+      await ensureStoresLoaded();
       const patch = settingsPatchSchema.parse(rawPatch);
       const updated = await settingsStore.updateSettings(patch);
       pruneExpiredArticles();
@@ -735,14 +750,20 @@ export function createRssService(directory: string, ports: RssServicePorts) {
         ) {
           return new Response(null, { status: 403 });
         }
-        const row = db().prepare('SELECT body FROM articles WHERE id=?').get(articleId) as { body: string } | undefined;
+        const row = db().prepare(
+          'SELECT a.body, f.url AS feedUrl FROM articles a JOIN feeds f ON f.id=a.feedId WHERE a.id=?',
+        ).get(articleId) as { body: string; feedUrl: string } | undefined;
         if (!row) return new Response(null, { status: 404 });
+        const allowLocal = isLiteralLocalHost(new URL(row.feedUrl).hostname);
         const doc = decodeArticleBody(row.body);
         const fullDoc = await readFullDoc(articleId);
         const allImages = mergeAllowlistedImages(doc, fullDoc);
         const target = allImages[index];
         const safeTarget = target ? webUrl(target) : null;
         if (!safeTarget) return new Response(null, { status: 404 });
+        if (!allowLocal && isLiteralLocalHost(new URL(safeTarget).hostname)) {
+          return new Response(null, { status: 403 });
+        }
 
         const cached = await imageCache.get(safeTarget);
         if (cached) {
@@ -752,7 +773,7 @@ export function createRssService(directory: string, ports: RssServicePorts) {
           return rasterResponse(cached.mime, cached.bytes);
         }
 
-        const fetched = await fetchImage(safeTarget);
+        const fetched = await fetchImage(safeTarget, { allowLocal });
         if (disposed || imageTokens.get(ownerWindow) !== token || !isWindowAlive(ownerWindow)) {
           return new Response(null, { status: 403 });
         }

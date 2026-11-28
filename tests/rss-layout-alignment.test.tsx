@@ -4,7 +4,8 @@ import { describe, it } from 'node:test';
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RssFeed, RssItem } from '../src/contracts/rss';
-import { RssArticleRow, RssSourcesSidebar } from '../src/renderer/pages/rss-menus';
+import * as rssMenus from '../src/renderer/pages/rss-menus';
+const { RssArticleRow, RssSourcesSidebar } = rssMenus;
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -164,5 +165,33 @@ describe('RSS M1 sidebar alignment, error indicators and article list quick acti
 
     const css = readFileSync('src/renderer/pages/rss.css', 'utf8');
     assert.doesNotMatch(css, /border-(left|right|top|bottom):[^;]*var\(--primary\)/);
+  });
+
+  it('R-14: unread article navigation preserves predecessor and successor when opened article leaves unread list', () => {
+    const captureAnchor = (rssMenus as Record<string, unknown>).captureArticleNavAnchor as
+      | ((items: ReadonlyArray<{ id: string }>, targetId: string) => unknown)
+      | undefined;
+    const resolveNeighbors = (rssMenus as Record<string, unknown>).resolveArticleNeighbors as
+      | ((items: ReadonlyArray<{ id: string }>, activeId: string | undefined, anchor: unknown) => { prevId?: string; nextId?: string })
+      | undefined;
+    assert.equal(typeof captureAnchor, 'function', 'captureArticleNavAnchor must be exported');
+    assert.equal(typeof resolveNeighbors, 'function', 'resolveArticleNeighbors must be exported');
+
+    const initialUnread = [{ id: 'A' }, { id: 'B' }, { id: 'C' }];
+    // User opens B -> capture anchor before B is marked read and removed from unread items
+    const anchorB = captureAnchor!(initialUnread, 'B');
+    const afterBMarkedRead = [{ id: 'A' }, { id: 'C' }];
+    assert.deepEqual(resolveNeighbors!(afterBMarkedRead, 'B', anchorB), {
+      prevId: 'A',
+      nextId: 'C',
+    });
+
+    // User then clicks Next ('C') -> C is opened and marked read, leaving only [A] in unread list
+    const anchorC = captureAnchor!(afterBMarkedRead, 'C');
+    const afterCMarkedRead = [{ id: 'A' }];
+    assert.deepEqual(resolveNeighbors!(afterCMarkedRead, 'C', anchorC), {
+      prevId: 'A',
+      nextId: undefined,
+    });
   });
 });

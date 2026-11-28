@@ -24,8 +24,9 @@ export const gitCommitHashSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{6
 /** GIT-R20: repository-relative file path; forbids traversal, leading slashes, empty segments and .git internals. */
 export function isSafeGitRelPath(value: string): boolean {
   if (!value || value.length > 4096 || value.includes('\0') || value.startsWith('/') || value.startsWith('\\')) return false;
+  if (value.split('/').some(seg => seg === '')) return false;
   const parts = value.split(/[\\/]/);
-  if (parts.some(seg => seg === '' || seg === '.' || seg === '..' || /^\.git$/i.test(seg))) return false;
+  if (parts.some(seg => seg === '.' || seg === '..' || /^\.git$/i.test(seg))) return false;
   return true;
 }
 export const gitRelPathSchema = z.string().min(1).max(4096).refine(isSafeGitRelPath, '不是有效的仓库内相对路径。');

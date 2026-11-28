@@ -609,7 +609,9 @@ function RepoWorkbench({
       return;
     }
     const mine = ++diffGenRef.current;
-    setDiffState((cur) => ({ ...cur, loading: cur.diff === null }));
+    setDiffState((cur) =>
+      cur.diff?.newPath === selectedFile.path ? { ...cur, loading: false, error: undefined } : { diff: null, loading: true },
+    );
     const scope = selectedFile.section === 'staged' ? 'staged' : 'unstaged';
     void api.git.diff({ repositoryId, path: selectedFile.path, scope }).then((res) => {
       if (diffGenRef.current !== mine) return;
@@ -626,7 +628,11 @@ function RepoWorkbench({
       return;
     }
     const mine = ++conflictGenRef.current;
-    setConflictState((cur) => ({ ...cur, loading: cur.conflict === null }));
+    setConflictState((cur) =>
+      cur.conflict?.path === selectedFile.path
+        ? { ...cur, loading: false, error: undefined }
+        : { conflict: null, loading: true },
+    );
     void api.git.readConflict({ repositoryId, path: selectedFile.path }).then((res) => {
       if (conflictGenRef.current !== mine) return;
       setConflictState(
@@ -779,6 +785,9 @@ function RepoWorkbench({
       oldText: d.oldText,
       newText: d.newText,
       hunkIndex,
+      ignoreWhitespace,
+      target,
+      status: d.status,
     });
     if (!patch) return;
     if (target === 'discard') {
@@ -802,6 +811,7 @@ function RepoWorkbench({
       selectedOldLines: selection.oldLines,
       selectedNewLines: selection.newLines,
       target,
+      status: d.status,
     });
     if (!patch) return;
     if (target === 'discard') {
@@ -1189,8 +1199,8 @@ function RepoWorkbench({
               <OutputCanvas output={outputState.value} error={outputState.error} />
             ) : selectedFile && selectedFile.section !== 'conflicted' ? (
               <GitDiffView
-                diff={diffState.diff}
-                loading={diffState.loading}
+                diff={diffState.diff?.newPath === selectedFile.path ? diffState.diff : null}
+                loading={diffState.loading || (diffState.diff !== null && diffState.diff.newPath !== selectedFile.path)}
                 error={diffState.error}
                 scope={selectedFile.section}
                 hasBothScopes={hasBothScopes}
@@ -1210,13 +1220,20 @@ function RepoWorkbench({
                     ? () => setSelectedFile(orderedFiles[currentFileIdx + 1]!)
                     : undefined
                 }
-                onStageFile={() => void write(() => api.git.stage({ repositoryId, paths: [selectedFile.path] }))}
-                onUnstageFile={() => void write(() => api.git.unstage({ repositoryId, paths: [selectedFile.path] }))}
+                onStageFile={() => {
+                  const targetPath = diffState.diff?.newPath ?? selectedFile.path;
+                  void write(() => api.git.stage({ repositoryId, paths: [targetPath] }));
+                }}
+                onUnstageFile={() => {
+                  const targetPath = diffState.diff?.newPath ?? selectedFile.path;
+                  void write(() => api.git.unstage({ repositoryId, paths: [targetPath] }));
+                }}
                 onDiscardFile={() => {
+                  const targetPath = diffState.diff?.newPath ?? selectedFile.path;
                   const isUntracked = Boolean(
-                    changes?.unstaged.find((c) => c.path === selectedFile.path)?.untracked,
+                    changes?.unstaged.find((c) => c.path === targetPath)?.untracked,
                   );
-                  setDiscardConfirm({ kind: 'paths', paths: [selectedFile.path], hasUntracked: isUntracked });
+                  setDiscardConfirm({ kind: 'paths', paths: [targetPath], hasUntracked: isUntracked });
                 }}
                 onOpenFileHistory={(filePath) => openFileTimeline(filePath)}
                 onStageHunk={(idx) => handleHunkAction(idx, 'stage')}
@@ -1228,13 +1245,15 @@ function RepoWorkbench({
               />
             ) : selectedFile?.section === 'conflicted' ? (
               <GitMergeEditor
+                key={selectedFile.path}
                 conflict={conflictState.conflict}
+                expectedPath={selectedFile.path}
                 loading={conflictState.loading}
                 error={conflictState.error}
                 busy={busy}
-                onResolve={(strategy) =>
+                onResolve={(strategy, conflictPath) =>
                   void write(
-                    () => api.git.resolveConflict({ repositoryId, path: selectedFile.path, strategy }),
+                    () => api.git.resolveConflict({ repositoryId, path: conflictPath, strategy }),
                     '已完成合并并暂存该冲突文件',
                   )
                 }

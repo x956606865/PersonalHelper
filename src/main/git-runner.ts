@@ -82,7 +82,7 @@ const invalid = <T>(field: string, message: string): Result<T> =>
 export async function resolveSafeRepoPath(root: string, relPath: string): Promise<Result<{ absPath: string; relPath: string }>> {
   if (!isSafeGitRelPath(relPath)) return invalid('path', '文件路径不合法或超出仓库目录范围。');
   const normalizedRoot = await realpath(root).catch(() => path.resolve(root));
-  const segments = relPath.split(/[\\/]/);
+  const segments = path.sep === '\\' ? relPath.split(/[\\/]/) : relPath.split('/');
   const absPath = path.resolve(normalizedRoot, ...segments);
   if (!absPath.startsWith(normalizedRoot + path.sep)) return invalid('path', '文件路径超出仓库目录范围。');
   let cur = normalizedRoot;
@@ -212,8 +212,8 @@ export class GitRunner {
     const relPath = safe.value.relPath;
 
     const [porcelainRun, unmergedRun] = await Promise.all([
-      this.run(target.root, ['status', '--porcelain=v2', '-z', '--', relPath], this.timings.localMs),
-      this.run(target.root, ['ls-files', '-u', '-z', '--', relPath], this.timings.localMs),
+      this.run(target.root, ['--literal-pathspecs', 'status', '--porcelain=v2', '-z', '--', relPath], this.timings.localMs),
+      this.run(target.root, ['--literal-pathspecs', 'ls-files', '-u', '-z', '--', relPath], this.timings.localMs),
     ]);
     if (porcelainRun.code !== 0) return notRepository();
     const changes = parseGitChanges(porcelainRun.stdout, target.id);
@@ -349,6 +349,7 @@ export class GitRunner {
     const fetchCount = needle ? Math.max(limit, 250) : limit;
     const revArgs = input.branchOrAll === 'all' ? ['--all'] : [input.branchOrAll ?? 'HEAD'];
     const args = [
+      ...(relPath ? ['--literal-pathspecs'] : []),
       'log',
       '--decorate=full',
       ...(relPath ? ['--follow'] : []),
@@ -515,7 +516,7 @@ export class GitRunner {
       const checked = await validateRepoPaths(target.root, input.paths ?? []);
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要暂存的文件。');
-      const run = await this.record(target, ['add', '-A', '--', ...checked.value], this.timings.localMs);
+      const run = await this.record(target, ['--literal-pathspecs', 'add', '-A', '--', ...checked.value], this.timings.localMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
     }, { branch: false, allowInProgress: true });
   }
@@ -534,7 +535,7 @@ export class GitRunner {
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要取消暂存的文件。');
       if (status.head === null) {
-        const run = await this.record(target, ['rm', '-r', '-f', '--cached', '--ignore-unmatch', '--', ...checked.value], this.timings.localMs);
+        const run = await this.record(target, ['--literal-pathspecs', 'rm', '-r', '-f', '--cached', '--ignore-unmatch', '--', ...checked.value], this.timings.localMs);
         return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
       }
       // Include rename source path so unstaging a rename restores both index entries together.
@@ -548,7 +549,7 @@ export class GitRunner {
           }
         }
       }
-      const run = await this.record(target, ['reset', '-q', 'HEAD', '--', ...expanded], this.timings.localMs);
+      const run = await this.record(target, ['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...expanded], this.timings.localMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
     }, { branch: false, allowInProgress: true });
   }
@@ -577,7 +578,7 @@ export class GitRunner {
       const untracked = matched.filter(c => c.untracked).map(c => c.path);
 
       if (tracked.length > 0) {
-        const run = await this.record(target, ['checkout', '--', ...tracked], this.timings.localMs);
+        const run = await this.record(target, ['--literal-pathspecs', 'checkout', '--', ...tracked], this.timings.localMs);
         if (run.code !== 0) return this.failed(target, run);
       }
       if (untracked.length > 0) {
@@ -635,27 +636,36 @@ export class GitRunner {
       if (!safe.ok) return rejected('git-failed', status, safe.error.message);
       const { absPath, relPath } = safe.value;
 
+      const unmergedRun = await this.run(target.root, ['--literal-pathspecs', 'ls-files', '-u', '-z', '--', relPath], this.timings.localMs);
+      const stages = new Set<string>();
+      for (const rec of unmergedRun.stdout.split('\0')) {
+        if (!rec) continue;
+        const tab = rec.indexOf('\t');
+        if (tab > 0) {
+          const st = rec.slice(0, tab).trim().split(/\s+/)[2];
+          if (st) stages.add(st);
+        }
+      }
+      if (stages.size === 0) {
+        return rejected('git-failed', await this.status(target), '该文件当前已无未解决的冲突，请重新读取仓库状态。');
+      }
+
       if (input.strategy.kind === 'remove') {
-        const run = await this.record(target, ['rm', '-f', '--', relPath], this.timings.localMs);
+        const run = await this.record(target, ['--literal-pathspecs', 'rm', '-f', '--', relPath], this.timings.localMs);
         return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
       }
 
       if (input.strategy.kind === 'ours' || input.strategy.kind === 'theirs') {
-        const unmergedRun = await this.run(target.root, ['ls-files', '-u', '-z', '--', relPath], this.timings.localMs);
         const targetStage = input.strategy.kind === 'ours' ? '2' : '3';
-        const hasStage = unmergedRun.stdout.split('\0').some(rec => {
-          const tab = rec.indexOf('\t');
-          return tab > 0 && rec.slice(0, tab).trim().split(/\s+/)[2] === targetStage;
-        });
-        if (!hasStage) {
+        if (!stages.has(targetStage)) {
           // On UD/DU where the chosen side deleted the file, resolving to that side means removing the file.
-          const rmRun = await this.record(target, ['rm', '-f', '--', relPath], this.timings.localMs);
+          const rmRun = await this.record(target, ['--literal-pathspecs', 'rm', '-f', '--', relPath], this.timings.localMs);
           return rmRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, rmRun);
         }
         const coFlag = input.strategy.kind === 'ours' ? '--ours' : '--theirs';
-        const coRun = await this.record(target, ['checkout', coFlag, '--', relPath], this.timings.localMs);
+        const coRun = await this.record(target, ['--literal-pathspecs', 'checkout', coFlag, '--', relPath], this.timings.localMs);
         if (coRun.code !== 0) return this.failed(target, coRun);
-        const addRun = await this.record(target, ['add', '--', relPath], this.timings.localMs);
+        const addRun = await this.record(target, ['--literal-pathspecs', 'add', '--', relPath], this.timings.localMs);
         return addRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, addRun);
       }
 
@@ -666,7 +676,7 @@ export class GitRunner {
       }
       await mkdir(path.dirname(absPath), { recursive: true });
       await writeFile(absPath, input.strategy.content, 'utf8');
-      const addRun = await this.record(target, ['add', '--', relPath], this.timings.localMs);
+      const addRun = await this.record(target, ['--literal-pathspecs', 'add', '--', relPath], this.timings.localMs);
       return addRun.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, addRun);
     }, { branch: false, allowInProgress: true });
   }

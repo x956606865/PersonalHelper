@@ -254,6 +254,25 @@ try{
   await button('上一篇',reader()).click();
   await reader().getByRole('heading',{name:entries[0][1]}).waitFor();
 
+  // R-14: In Unread filter [A, B, C], opening middle item B immediately removes B from the unread list,
+  // yet Prev must stay enabled (pointing to A) and Next must advance to C instead of jumping back to A!
+  await button('标为未读',reader()).click();
+  await button('标为已读',reader()).waitFor();
+  await button('未读',listPane()).click();
+  await count(3);
+  await itemButton('给订阅源加上稳定标识').click();
+  await reader().getByRole('heading',{name:'给订阅源加上稳定标识'}).waitFor();
+  await count(2);
+  assert.equal(await button('上一篇',reader()).isDisabled(),false,'R-14: Prev button must stay enabled after middle unread item is marked read');
+  assert.equal(await button('下一篇',reader()).isDisabled(),false,'R-14: Next button must stay enabled after middle unread item is marked read');
+  await page.locator('.rss-page').screenshot({path:path.join(shots,'r14-unread-middle-nav.png')});
+  await button('下一篇',reader()).click();
+  await reader().getByRole('heading',{name:entries[2][1]}).waitFor();
+  await button('标为未读',reader()).click();
+  await button('标为已读',reader()).waitFor();
+  await button('全部',listPane()).click();
+  await count(4);
+
   // M2: Homepage autodiscovery -> JSON Feed 1.1 + On-demand Full-Text Extraction
   await add(origin+'/blog-home');
   await listButton('现代架构周刊').waitFor();

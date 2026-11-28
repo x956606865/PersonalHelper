@@ -160,9 +160,13 @@ test('schema 2 upgrades preserve every task/project/list value; failed schema 3 
   assert.deepEqual(task.subtasks, []); assert.deepEqual(task.listIds, [id(101)]);
   const inspect = new Database(filename); t.after(() => inspect.close());
   assert.equal(store.schemaVersion, taskMigrations.length);
-  // Schema 14 adds tasks.source_json, NULL for existing rows.
+  // Schema 14 adds tasks.source_json; schemas 16 and 18 add projects.directory and projects.links_json.
   for (let n = 0; n < 4; n++) assert.deepEqual(inspect.prepare('SELECT * FROM ' + tables[n]!).all(),
-    n === 0 ? before[n]!.map((row) => ({ ...(row as object), source_json: null })) : before[n]);
+    n === 0
+      ? before[n]!.map((row) => ({ ...(row as object), source_json: null }))
+      : n === 1
+        ? before[n]!.map((row) => ({ ...(row as object), directory: null, links_json: '[]' }))
+        : before[n]);
   assert.deepEqual(inspect.prepare('SELECT * FROM schema_migrations WHERE version <= 2').all(), before[4]);
 });
 

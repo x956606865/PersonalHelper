@@ -15,10 +15,11 @@ import { Dialog } from '../components/ui';
 
 export interface GitMergeEditorProps {
   conflict: GitConflictDetail | null;
+  expectedPath?: string;
   loading?: boolean;
   error?: string;
   busy?: boolean;
-  onResolve: (strategy: GitResolveStrategy) => void;
+  onResolve: (strategy: GitResolveStrategy, conflictPath: string) => void;
 }
 
 const CODE_BADGES: Record<GitConflictDetail['code'], string> = {
@@ -88,7 +89,10 @@ function SyntaxLine({ text, filePath, highlightText }: { text: string; filePath:
   );
 }
 
-export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: GitMergeEditorProps) {
+export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, error, busy, onResolve }: GitMergeEditorProps) {
+  const isPathMismatch = Boolean(expectedPath && rawConflict && rawConflict.path !== expectedPath);
+  const conflict = isPathMismatch ? null : rawConflict;
+  const effectiveLoading = Boolean(loading || isPathMismatch);
   const [doc, setDoc] = useState<GitConflictDocument | null>(null);
   const [decisions, setDecisions] = useState<Record<number, ConflictBlockDecision>>({});
   const [showBase, setShowBase] = useState(false);
@@ -161,15 +165,15 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
   };
 
   const handleCompleteMerge = () => {
-    if (!doc) return;
+    if (!doc || !conflict) return;
     if (remainingCount > 0 || hasConflictMarkers(resultText)) {
       setConfirmUnresolved(true);
       return;
     }
-    onResolve({ kind: 'content', content: resultText });
+    onResolve({ kind: 'content', content: resultText }, conflict.path);
   };
 
-  if (loading) {
+  if (effectiveLoading) {
     return (
       <div className="git-canvas-card" aria-busy="true">
         <div className="git-skeleton-list" aria-label="正在加载三路合并冲突">
@@ -230,7 +234,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'ours' })}
+              onClick={() => onResolve({ kind: 'ours' }, conflict.path)}
             >
               采用当前版本并暂存
             </button>
@@ -238,7 +242,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
               type="button"
               className="btn btn-sm btn-secondary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'theirs' })}
+              onClick={() => onResolve({ kind: 'theirs' }, conflict.path)}
             >
               采用传入版本并暂存
             </button>
@@ -267,7 +271,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'content', content: survivingText })}
+              onClick={() => onResolve({ kind: 'content', content: survivingText }, conflict.path)}
             >
               <Icon name="check" size={14} />
               保留修改版本并暂存
@@ -276,7 +280,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
               type="button"
               className="btn btn-sm btn-danger"
               disabled={busy}
-              onClick={() => onResolve({ kind: 'remove' })}
+              onClick={() => onResolve({ kind: 'remove' }, conflict.path)}
             >
               <Icon name="trash" size={14} />
               确认删除此文件
@@ -596,7 +600,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
                 className="btn btn-sm btn-danger"
                 onClick={() => {
                   setConfirmUnresolved(false);
-                  onResolve({ kind: 'content', content: resultText });
+                  onResolve({ kind: 'content', content: resultText }, conflict.path);
                 }}
               >
                 仍然写回并暂存

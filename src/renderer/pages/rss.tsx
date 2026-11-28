@@ -6,7 +6,14 @@ import { Dialog, Notice, useToast } from '../components/ui';
 import { api } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { AddFeedDialog, cleanRssError, EditFeedDialog, RenameFolderDialog, RssSettingsDialog } from './rss-dialogs';
-import { RssArticleRow, RssSourcesSidebar, type RssSelection } from './rss-menus';
+import {
+  captureArticleNavAnchor,
+  resolveArticleNeighbors,
+  RssArticleRow,
+  RssSourcesSidebar,
+  type RssArticleNavAnchor,
+  type RssSelection,
+} from './rss-menus';
 import { RssReaderBody } from './rss-reader-body';
 import './rss.css';
 
@@ -204,6 +211,7 @@ export function RssPage() {
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(60);
   const [article, setArticle] = useState<string>();
+  const [navAnchor, setNavAnchor] = useState<RssArticleNavAnchor | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<RssFeed>();
   const [renamingFolder, setRenamingFolder] = useState<string>();
@@ -264,6 +272,7 @@ export function RssPage() {
   function select(next: RssSelection) {
     setSelection(next);
     setArticle(undefined);
+    setNavAnchor(null);
     setLimit(60);
     setError('');
     resetListScroll();
@@ -293,15 +302,16 @@ export function RssPage() {
     (item) => (!allowedFeedIds || allowedFeedIds.has(item.feedId)) && (!onlyUnread || !item.read) && (!onlyStarred || item.starred),
   );
 
-  const neighborIds = useMemo(() => {
-    if (!article) return { prevId: undefined, nextId: undefined };
-    const idx = items.findIndex((item) => item.id === article);
-    if (idx === -1) return { prevId: undefined, nextId: items[0]?.id };
-    return {
-      prevId: idx > 0 ? items[idx - 1]?.id : undefined,
-      nextId: idx < items.length - 1 ? items[idx + 1]?.id : undefined,
-    };
+  useEffect(() => {
+    if (!article) return;
+    const snap = captureArticleNavAnchor(items, article);
+    if (snap) setNavAnchor(snap);
   }, [items, article]);
+
+  const neighborIds = useMemo(
+    () => resolveArticleNeighbors(items, article, navAnchor),
+    [items, article, navAnchor],
+  );
 
   const scopeUnread = useMemo(() => {
     if (current) return current.unread;
@@ -406,6 +416,8 @@ export function RssPage() {
     if (listScrollRef.current && !(!splitView && article)) {
       savedScrollTop.current = listScrollRef.current.scrollTop;
     }
+    const snap = captureArticleNavAnchor(items, id);
+    if (snap) setNavAnchor(snap);
     setArticle(id);
     setError('');
     void rss().markRead(id, true).catch((e) => setError(cleanRssError(e)));
@@ -548,7 +560,7 @@ export function RssPage() {
                     key={mode}
                     type="button"
                     aria-pressed={filter === mode}
-                    onClick={() => { setFilter(mode); setLimit(60); resetListScroll(); }}
+                    onClick={() => { setFilter(mode); setNavAnchor(null); setLimit(60); resetListScroll(); }}
                   >
                     {label}
                   </button>
@@ -562,14 +574,14 @@ export function RssPage() {
                   aria-label="搜索文章"
                   placeholder="搜索标题或正文…"
                   value={query}
-                  onChange={(e) => { setQuery(e.target.value); setLimit(60); resetListScroll(); }}
+                  onChange={(e) => { setQuery(e.target.value); setNavAnchor(null); setLimit(60); resetListScroll(); }}
                 />
                 {query && (
                   <button
                     type="button"
                     className="rss-search-clear"
                     aria-label="清空搜索"
-                    onClick={() => { setQuery(''); setLimit(60); resetListScroll(); }}
+                    onClick={() => { setQuery(''); setNavAnchor(null); setLimit(60); resetListScroll(); }}
                   >
                     <Icon name="x" size={12} />
                   </button>

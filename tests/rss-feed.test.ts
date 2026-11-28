@@ -46,3 +46,22 @@ test('parseFeed handles Atom 1.0 xml:base and falls back from empty content to x
   const doc = decodeArticleBody(feed.items[0]!.body);
   assert.equal(doc.text, '保留已读。');
 });
+
+test('R-11: parseFeed applies relative root xml:base="posts/" only once for Atom images and enclosures', () => {
+  const xml = `<feed xmlns="http://www.w3.org/2005/Atom" xml:base="posts/">
+    <title type="html">开发&lt;b&gt;周刊&lt;/b&gt;</title>
+    <entry>
+      <id>rel-1</id>
+      <title type="html">封面文章</title>
+      <updated>2026-11-28T09:00:00Z</updated>
+      <link rel="alternate" href="entry-1"/>
+      <link rel="enclosure" href="slides.pdf" type="application/pdf" length="1024"/>
+      <content type="html">&lt;p&gt;正文&lt;/p&gt;&lt;img src="cover.png" alt="封面"/&gt;</content>
+    </entry>
+  </feed>`;
+  const feed = parseFeed(xml, 'https://blog.example.com/atom.xml');
+  assert.equal(feed.items[0]?.link, 'https://blog.example.com/posts/entry-1');
+  const doc = decodeArticleBody(feed.items[0]!.body);
+  assert.deepEqual(doc.images, ['https://blog.example.com/posts/cover.png']);
+  assert.deepEqual(doc.enclosures, [{ url: 'https://blog.example.com/posts/slides.pdf', type: 'application/pdf', length: 1024 }]);
+});

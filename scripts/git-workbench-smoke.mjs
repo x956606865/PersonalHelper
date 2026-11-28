@@ -642,6 +642,95 @@ try {
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('10-v2-compact-viewport-focus-and-ellipsis.png', { keepFocus: true });
 
+  // ==================== Scenario 11 (R-02 & R-03): Ignore-Whitespace Hunk Staging & Literal Pathspec Discard ====================
+  await setWindowSize(1360, 860);
+  const r02BaseLines = Array.from({ length: 22 }, (_, idx) => `  const slot${idx + 1} = ${idx + 1};`);
+  writeFileSync(path.join(workDir, 'src/[id].tsx'), ['export function RouteView() {', ...r02BaseLines, '  return slot22;', '}'].join('\n') + '\n');
+  writeFileSync(path.join(workDir, 'src/i.tsx'), 'export const siblingI = "v1";\n');
+  git(workDir, '--literal-pathspecs', 'add', '--', 'src/[id].tsx', 'src/i.tsx');
+  git(workDir, 'commit', '-qm', 'chore: add dynamic bracket route and sibling');
+
+  const r02EditedLines = [...r02BaseLines];
+  r02EditedLines[0] = '    const slot1 = 1;'; // Leading indentation-only hunk
+  r02EditedLines[21] = '  const slot22 = 900;'; // Second logic hunk
+  writeFileSync(path.join(workDir, 'src/[id].tsx'), ['export function RouteView() {', ...r02EditedLines, '  return slot22;', '}'].join('\n') + '\n');
+  writeFileSync(path.join(workDir, 'src/i.tsx'), 'export const siblingI = "v2-keep";\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: '[id].tsx' }).click();
+  await page.locator('.git-diff-card', { hasText: 'src/[id].tsx' }).waitFor();
+
+  const ignoreWsBtn = page.locator('.git-diff-toolbar').getByRole('button', { name: '忽略空白', exact: true });
+  if ((await ignoreWsBtn.getAttribute('aria-pressed')) !== 'true') {
+    await ignoreWsBtn.click();
+  }
+  await page.waitForFunction(() => document.querySelectorAll('.git-diff-hunk-bar').length === 1);
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('11-r02-ignore-whitespace-hunk-staging.png');
+
+  await page.locator('.git-diff-hunk-bar').getByRole('button', { name: '暂存此块', exact: true }).click();
+  await page.getByText('已暂存改动块').waitFor();
+  const stagedBracketText = git(workDir, 'show', ':0:src/[id].tsx');
+  assert.match(stagedBracketText, /const slot22 = 900;/, 'R-02: displayed logic hunk must be staged');
+  assert.match(stagedBracketText, /\n  const slot1 = 1;\n/, 'R-02: hidden leading indentation hunk must NOT be staged');
+
+  // Turn off ignoreWhitespace so remaining indentation hunk on unstaged `[id].tsx` is visible, then discard `[id].tsx` via UI (R-03)
+  await ignoreWsBtn.click();
+  await page.locator('.git-diff-hunk-bar').first().waitFor();
+  await page.locator('.git-diff-toolbar').getByRole('button', { name: '放弃文件更改', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText('已放弃更改').waitFor();
+  assert.equal(readFileSync(path.join(workDir, 'src/i.tsx'), 'utf8'), 'export const siblingI = "v2-keep";\n', 'R-03: discarding [id].tsx must not touch sibling i.tsx');
+
+  // Clean up R-02/R-03 working changes before Scenario 12
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+  rmSync(path.join(longDir, 'extremely-long-module-filename-for-ellipsis-and-focus-verification.ts'), { force: true });
+
+  // ==================== Scenario 12 (R-07): Multi-Conflict File Switching Without Cross-File Overwrite ====================
+  writeFileSync(path.join(workDir, 'src/conflict-a.ts'), 'export const alpha = "base";\n');
+  writeFileSync(path.join(workDir, 'src/conflict-b.ts'), 'export const beta = "base";\n');
+  git(workDir, 'add', 'src/conflict-a.ts', 'src/conflict-b.ts');
+  git(workDir, 'commit', '-qm', 'chore: add conflict pair');
+
+  git(workDir, 'switch', '-qc', 'feature/pair-conflict');
+  writeFileSync(path.join(workDir, 'src/conflict-a.ts'), 'export const alpha = "incoming-A";\n');
+  writeFileSync(path.join(workDir, 'src/conflict-b.ts'), 'export const beta = "incoming-B";\n');
+  git(workDir, 'add', 'src/conflict-a.ts', 'src/conflict-b.ts');
+  git(workDir, 'commit', '-qm', 'feat: incoming conflict pair');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'src/conflict-a.ts'), 'export const alpha = "current-A";\n');
+  writeFileSync(path.join(workDir, 'src/conflict-b.ts'), 'export const beta = "current-B";\n');
+  git(workDir, 'add', 'src/conflict-a.ts', 'src/conflict-b.ts');
+  git(workDir, 'commit', '-qm', 'feat: current conflict pair');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.getByRole('tab', { name: '摘取提交', exact: true }).click();
+  await page.getByLabel('来源分支').selectOption('feature/pair-conflict');
+  await page.locator('.git-commit-all input[type="checkbox"]').check();
+  await page.getByRole('button', { name: '应用 1 个提交' }).click();
+
+  await page.getByRole('region', { name: '三路合并解决器 src/conflict-a.ts' }).waitFor();
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+
+  // Switch to conflict-b.ts and verify editor header & content belong strictly to conflict-b.ts
+  await page.locator('.git-change-select', { hasText: 'conflict-b.ts' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/conflict-b.ts' }).waitFor();
+  await page.getByRole('button', { name: '全部采用传入', exact: true }).click();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('12-r07-multi-conflict-switch.png');
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+
+  // Finish resolving conflict-a.ts and verify zero cross-file overwrite
+  await page.getByRole('region', { name: '三路合并解决器 src/conflict-a.ts' }).waitFor();
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-label^="三路合并解决器"]'));
+
+  assert.equal(readFileSync(path.join(workDir, 'src/conflict-a.ts'), 'utf8'), 'export const alpha = "current-A";\n');
+  assert.equal(readFileSync(path.join(workDir, 'src/conflict-b.ts'), 'utf8'), 'export const beta = "incoming-B";\n');
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
   console.log('Git Workbench V2 10-scenario packaged E2E passed with 0 CSP violations and 10 screenshots.');

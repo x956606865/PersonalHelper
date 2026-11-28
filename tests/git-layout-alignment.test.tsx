@@ -3,13 +3,14 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { GitChanges, GitCommitFileEntry, GitStatus } from '../src/contracts/git';
+import type { GitChanges, GitCommitFileEntry, GitConflictDetail, GitStatus } from '../src/contracts/git';
 import {
   buildCompactChangeTree,
   GitChangesSidebar,
   GitReadOnlyFileList,
   GitViewTabBar,
 } from '../src/renderer/pages/git-changes';
+import { GitMergeEditor, type GitMergeEditorProps } from '../src/renderer/pages/git-merge-editor';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -227,5 +228,31 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     assert.doesNotMatch(css, /box-shadow\s*:\s*inset\s+0\s+[1-9][0-9]*px/);
     assert.doesNotMatch(css, /box-shadow\s*:\s*inset\s+0\s+-[1-9][0-9]*px/);
     assert.doesNotMatch(css, /\.git-drawer-body\s*\{\s*padding:\s*0\s/);
+  });
+
+  it('R-07: GitMergeEditor shows loading state instead of stale conflict A when expectedPath switches to B', () => {
+    const conflictA: GitConflictDetail = {
+      kind: 'text',
+      path: 'src/file-a.ts',
+      code: 'UU',
+      oursLabel: '当前分支 (main)',
+      theirsLabel: '传入分支',
+      baseText: 'const x = 0;\n',
+      oursText: 'const x = 1;\n',
+      theirsText: 'const x = 2;\n',
+      worktreeText: '<<<<<<< HEAD\nconst x = 1;\n=======\nconst x = 2;\n>>>>>>> incoming\n',
+    };
+    const staleWhileSwitchingHtml = renderToStaticMarkup(
+      <GitMergeEditor
+        {...({
+          conflict: conflictA,
+          expectedPath: 'src/file-b.ts',
+          loading: false,
+          onResolve: () => {},
+        } as GitMergeEditorProps & { expectedPath?: string })}
+      />,
+    );
+    assert.doesNotMatch(staleWhileSwitchingHtml, /完成合并并暂存/, 'must not allow submitting stale conflict A while switching to B');
+    assert.doesNotMatch(staleWhileSwitchingHtml, /src\/file-a\.ts/, 'must not display file A header when expectedPath is file B');
   });
 });

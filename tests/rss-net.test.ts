@@ -50,7 +50,7 @@ test('fetchSafe blocks public domain resolving directly to private IP via DNS', 
   );
 });
 
-test('fetchSafe allows direct localhost feed and follows local-to-local redirect', async () => {
+test('fetchSafe blocks direct localhost feed by default unless allowLocal is explicitly true (R-06)', async () => {
   const fakeFetch: typeof fetch = async (input) => {
     const url = String(input);
     if (url === 'http://127.0.0.1:18080/old') {
@@ -61,9 +61,36 @@ test('fetchSafe allows direct localhost feed and follows local-to-local redirect
       headers: { 'content-type': 'application/rss+xml; charset=utf-8' },
     });
   };
-  const result = await fetchSafe('http://127.0.0.1:18080/old', { fetchImpl: fakeFetch });
+  await assert.rejects(
+    () => fetchSafe('http://127.0.0.1:18080/old', { fetchImpl: fakeFetch }),
+    /本机或内网/,
+  );
+  const result = await fetchSafe('http://127.0.0.1:18080/old', { fetchImpl: fakeFetch, allowLocal: true });
   assert.equal(result.finalUrl, 'http://127.0.0.1:18080/new.xml');
+  assert.equal((result as { permanentUrl?: string }).permanentUrl, 'http://127.0.0.1:18080/new.xml');
   assert.match(result.bytes.toString('utf8'), /Local/);
+});
+
+test('R-12: fetchSafe advances permanentUrl only across 301/308 redirects, not 302/307 temporary redirects', async () => {
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url === 'https://example.com/rss') {
+      return new Response(null, { status: 301, headers: { location: 'https://example.com/feed.xml' } });
+    }
+    if (url === 'https://example.com/feed.xml') {
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/temp.xml?sig=1' } });
+    }
+    if (url === 'https://cdn.example.com/temp.xml?sig=1') {
+      return new Response(null, { status: 301, headers: { location: 'https://cdn2.example.com/temp.xml?sig=1' } });
+    }
+    return new Response('<rss version="2.0"><channel><title>CDN</title></channel></rss>', { status: 200 });
+  };
+  const result = await fetchSafe('https://example.com/rss', {
+    fetchImpl: fakeFetch,
+    lookup: async () => ['93.184.216.34'],
+  });
+  assert.equal(result.finalUrl, 'https://cdn2.example.com/temp.xml?sig=1');
+  assert.equal((result as { permanentUrl?: string }).permanentUrl, 'https://example.com/feed.xml');
 });
 
 test('fetchSafe enforces maximum redirect count and size limit', async () => {
@@ -99,13 +126,14 @@ test('fetchSafe sends If-None-Match / If-Modified-Since and returns notModified 
     });
   };
 
-  const first = await fetchSafe('http://127.0.0.1:19090/feed.xml', { fetchImpl: fakeFetch });
+  const first = await fetchSafe('http://127.0.0.1:19090/feed.xml', { fetchImpl: fakeFetch, allowLocal: true });
   assert.equal(first.notModified, false);
   assert.equal(first.etag, '"v1"');
   assert.equal(first.lastModified, 'Wed, 27 Nov 2026 10:00:00 GMT');
 
   const second = await fetchSafe('http://127.0.0.1:19090/feed.xml', {
     fetchImpl: fakeFetch,
+    allowLocal: true,
     conditional: { etag: first.etag, lastModified: first.lastModified },
   });
   assert.equal(second.notModified, true);

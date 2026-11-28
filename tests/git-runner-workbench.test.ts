@@ -478,3 +478,119 @@ test('M5: stash push (-u)/show/apply/pop/drop, branch create/rename/delete (-d/-
   const rootDetail = take(await runner.commitDetail(target, { hash: rootCommit.hash }));
   assert.ok(rootDetail.files.some((f) => f.path === 'README.md' && f.status === 'A'));
 });
+
+test('R-03: stage, unstage, and discard treat pathspec glob characters ([id].tsx) as literal paths', async (t) => {
+  const { work, git, runner, target } = setupWorkbench(t);
+  writeFileSync(path.join(work, '[id].tsx'), 'export const route = "v1";\n');
+  writeFileSync(path.join(work, 'i.tsx'), 'export const i = "v1";\n');
+  writeFileSync(path.join(work, 'd.tsx'), 'export const d = "v1";\n');
+  git(work, '--literal-pathspecs', 'add', '--', '[id].tsx', 'i.tsx', 'd.tsx');
+  git(work, 'commit', '-qm', 'chore: add bracket and single-char routes');
+
+  writeFileSync(path.join(work, '[id].tsx'), 'export const route = "v2";\n');
+  writeFileSync(path.join(work, 'i.tsx'), 'export const i = "v2";\n');
+  writeFileSync(path.join(work, 'd.tsx'), 'export const d = "v2";\n');
+
+  // Discard ONLY `[id].tsx`: `i.tsx` and `d.tsx` must keep their unstaged `"v2"` edits!
+  assert.equal(kind(await runner.discard(target, { paths: ['[id].tsx'], all: false, includeUntracked: true })), 'done');
+  assert.equal(readFileSync(path.join(work, '[id].tsx'), 'utf8'), 'export const route = "v1";\n');
+  assert.equal(readFileSync(path.join(work, 'i.tsx'), 'utf8'), 'export const i = "v2";\n');
+  assert.equal(readFileSync(path.join(work, 'd.tsx'), 'utf8'), 'export const d = "v2";\n');
+
+  // Stage ONLY `[id].tsx`: `i.tsx` and `d.tsx` must remain unstaged!
+  writeFileSync(path.join(work, '[id].tsx'), 'export const route = "v3";\n');
+  assert.equal(kind(await runner.stage(target, { paths: ['[id].tsx'] })), 'done');
+  let changes = take(await runner.changes(target));
+  assert.deepEqual(changes.staged.map(c => c.path), ['[id].tsx']);
+  assert.deepEqual(changes.unstaged.map(c => c.path).sort(), ['d.tsx', 'i.tsx']);
+
+  // Unstage ONLY `[id].tsx`
+  assert.equal(kind(await runner.unstage(target, { paths: ['[id].tsx'] })), 'done');
+  changes = take(await runner.changes(target));
+  assert.equal(changes.staged.length, 0);
+});
+
+test('R-04: resolveConflict rejects stale ours/theirs/remove/content calls when file is already resolved externally', async (t) => {
+  const { work, git, runner, target } = setupWorkbench(t);
+  writeFileSync(path.join(work, 'app.ts'), 'export const v = 1;\n');
+  git(work, 'add', 'app.ts');
+  git(work, 'commit', '-qm', 'base');
+
+  git(work, 'switch', '-qc', 'incoming');
+  writeFileSync(path.join(work, 'app.ts'), 'export const v = 2;\n');
+  git(work, 'add', 'app.ts');
+  const incomingHash = (git(work, 'commit', '-qm', 'incoming'), git(work, 'rev-parse', 'HEAD'));
+
+  git(work, 'switch', '-q', 'main');
+  writeFileSync(path.join(work, 'app.ts'), 'export const v = 3;\n');
+  git(work, 'add', 'app.ts');
+  git(work, 'commit', '-qm', 'main');
+
+  assert.equal((await runner.cherryPick(target, [incomingHash], false)).kind, 'conflict');
+
+  // Simulate external tool resolving and staging `app.ts`
+  writeFileSync(path.join(work, 'app.ts'), 'export const v = 23;\n');
+  git(work, 'add', 'app.ts');
+
+  // Stale `ours` call from an outdated UI view must reject and NEVER run `git rm -f`!
+  const staleOurs = await runner.resolveConflict(target, { path: 'app.ts', strategy: { kind: 'ours' } });
+  assert.equal(kind(staleOurs), 'rejected:git-failed');
+  assert.equal(existsSync(path.join(work, 'app.ts')), true, 'resolved file must not be deleted');
+  assert.equal(readFileSync(path.join(work, 'app.ts'), 'utf8'), 'export const v = 23;\n');
+});
+
+test('R-09: applyPatch stages first line into tracked empty file and stages clearing content without deleting file', async (t) => {
+  const { work, git, runner, target } = setupWorkbench(t);
+  writeFileSync(path.join(work, 'empty.py'), '');
+  git(work, 'add', 'empty.py');
+  git(work, 'commit', '-qm', 'add tracked empty file');
+
+  writeFileSync(path.join(work, 'empty.py'), 'VALUE = 1\n');
+  const dAdd = take(await runner.diff(target, { path: 'empty.py', scope: 'unstaged' }));
+  assert.equal(dAdd.kind, 'text');
+  assert.equal(dAdd.status, 'M');
+  const patchAdd = buildHunkPatch({
+    oldPath: dAdd.oldPath,
+    newPath: dAdd.newPath,
+    oldText: dAdd.oldText,
+    newText: dAdd.newText,
+    hunkIndex: 0,
+    status: dAdd.status,
+  } as Parameters<typeof buildHunkPatch>[0] & { status?: string });
+  assert.ok(patchAdd);
+  assert.equal(kind(await runner.applyPatch(target, { patch: patchAdd, target: 'stage' })), 'done');
+  assert.equal(git(work, 'show', ':0:empty.py'), 'VALUE = 1');
+  git(work, 'commit', '-qm', 'populate empty.py');
+
+  writeFileSync(path.join(work, 'empty.py'), '');
+  const dClear = take(await runner.diff(target, { path: 'empty.py', scope: 'unstaged' }));
+  assert.equal(dClear.kind, 'text');
+  assert.equal(dClear.status, 'M');
+  const patchClear = buildHunkPatch({
+    oldPath: dClear.oldPath,
+    newPath: dClear.newPath,
+    oldText: dClear.oldText,
+    newText: dClear.newText,
+    hunkIndex: 0,
+    status: dClear.status,
+  } as Parameters<typeof buildHunkPatch>[0] & { status?: string });
+  assert.ok(patchClear);
+  assert.equal(kind(await runner.applyPatch(target, { patch: patchClear, target: 'stage' })), 'done');
+  const changesAfterClear = take(await runner.changes(target));
+  assert.deepEqual(changesAfterClear.staged.map(c => [c.path, c.status]), [['empty.py', 'M']]);
+});
+
+test('R-10: POSIX filenames containing backslashes do not delete tracked subdirectory files during discard', async (t) => {
+  if (path.sep !== '/') return;
+  const { work, git, runner, target } = setupWorkbench(t);
+  mkdirSync(path.join(work, 'a'), { recursive: true });
+  writeFileSync(path.join(work, 'a/b'), 'keep-tracked\n');
+  git(work, 'add', 'a/b');
+  git(work, 'commit', '-qm', 'add a/b');
+
+  writeFileSync(path.join(work, 'a\\b'), 'untracked-backslash\n');
+  assert.equal(kind(await runner.discard(target, { all: true, includeUntracked: true })), 'done');
+  assert.equal(existsSync(path.join(work, 'a/b')), true, 'tracked a/b must never be deleted');
+  assert.equal(readFileSync(path.join(work, 'a/b'), 'utf8'), 'keep-tracked\n');
+  assert.equal(existsSync(path.join(work, 'a\\b')), false, 'untracked a\\b must be deleted');
+});

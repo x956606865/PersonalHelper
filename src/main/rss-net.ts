@@ -100,6 +100,7 @@ export interface FetchSafeResult {
   bytes: Buffer;
   contentType: string;
   finalUrl: string;
+  permanentUrl?: string;
   status: number;
   notModified?: boolean;
   etag?: string | null;
@@ -107,6 +108,7 @@ export interface FetchSafeResult {
 }
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+const PERMANENT_REDIRECT_CODES = new Set([301, 308]);
 
 // RSS-R37: manually validate each redirect hop so public feeds cannot probe loopback or private LAN services.
 export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}): Promise<FetchSafeResult> {
@@ -117,9 +119,11 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
   const maxRedirects = options.maxRedirects ?? 5;
   const fetchImpl = options.fetchImpl ?? fetch;
   const lookup = options.lookup ?? defaultLookup;
-  const allowLocal = options.allowLocal ?? isLiteralLocalHost(new URL(initial).hostname);
+  const allowLocal = options.allowLocal ?? false;
 
   let current = initial;
+  let permanentUrl = initial;
+  let allPermanentSoFar = true;
   for (let hop = 0; ; hop++) {
     await assertSafeTarget(new URL(current), allowLocal, lookup);
     const reqHeaders: Record<string, string> = { ...(options.headers ?? {}) };
@@ -137,6 +141,11 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
       if (hop >= maxRedirects) throw new Error('订阅源重定向次数过多。');
       const next = webUrl(response.headers.get('location') ?? '', current);
       if (!next) throw new Error('订阅源重定向地址无效。');
+      if (allPermanentSoFar && PERMANENT_REDIRECT_CODES.has(response.status)) {
+        permanentUrl = next;
+      } else {
+        allPermanentSoFar = false;
+      }
       current = next;
       continue;
     }
@@ -146,6 +155,7 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
         bytes: Buffer.alloc(0),
         contentType: '',
         finalUrl: current,
+        permanentUrl,
         status: 304,
         notModified: true,
         etag: response.headers.get('etag') ?? options.conditional.etag ?? null,
@@ -174,6 +184,7 @@ export async function fetchSafe(rawUrl: string, options: FetchSafeOptions = {}):
       bytes: Buffer.concat(chunks),
       contentType: response.headers.get('content-type') ?? '',
       finalUrl: current,
+      permanentUrl,
       status: response.status,
       notModified: false,
       etag: response.headers.get('etag'),
