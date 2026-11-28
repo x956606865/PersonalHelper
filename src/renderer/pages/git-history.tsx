@@ -12,6 +12,8 @@ import type {
 } from '../../contracts/git';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner } from '../components/ui';
+import { GitReadOnlyFileList } from './git-changes';
+import type { ChangeViewMode } from './git-changes';
 import { GitDiffView } from './git-diff-view';
 import type { DiffLayoutMode } from './git-diff-view';
 
@@ -26,10 +28,10 @@ function shortTime(iso: string): string {
   );
 }
 
-function RefBadge({ dec }: { dec: GitRefDecoration }) {
+export function GitRefBadge({ dec }: { dec: GitRefDecoration }) {
   if (dec.kind === 'tag') {
     return (
-      <span className="git-ref-pill is-tag" title={`Tag: ${dec.name}`}>
+      <span className="git-ref-pill is-tag" data-hint={`标签 (Tag): ${dec.name}`}>
         <Icon name="flag" size={12} />
         {dec.name}
       </span>
@@ -37,21 +39,24 @@ function RefBadge({ dec }: { dec: GitRefDecoration }) {
   }
   if (dec.kind === 'remote') {
     return (
-      <span className="git-ref-pill is-remote" title={`远端分支: ${dec.name}`}>
+      <span className="git-ref-pill is-remote" data-hint={`远端跟踪分支: ${dec.name}`}>
         {dec.name}
       </span>
     );
   }
   if (dec.isHead) {
     return (
-      <span className="git-ref-pill is-head" title={dec.kind === 'head' ? '分离 HEAD' : `当前分支 HEAD -> ${dec.name}`}>
+      <span
+        className="git-ref-pill is-head"
+        data-hint={dec.kind === 'head' ? '当前处于分离头指针 (Detached HEAD)' : `当前检出分支 HEAD → ${dec.name}`}
+      >
         <Icon name="branch" size={12} />
         {dec.kind === 'head' ? 'HEAD' : `HEAD → ${dec.name}`}
       </span>
     );
   }
   return (
-    <span className="git-ref-pill is-branch" title={`本地分支: ${dec.name}`}>
+    <span className="git-ref-pill is-branch" data-hint={`本地分支: ${dec.name}`}>
       <Icon name="branch" size={12} />
       {dec.name}
     </span>
@@ -127,10 +132,10 @@ export function GitBranchSelector({
         type="button"
         className="git-branch-trigger"
         aria-label="分支管理"
+        data-hint={stuck ? '请先完成进行中的冲突操作' : '切换、搜索、新建、重命名或删除分支'}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={stuck}
-        title={stuck ? '请先完成进行中的冲突操作' : '切换、搜索、新建、重命名或删除分支'}
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name="branch" size={14} />
@@ -193,7 +198,7 @@ export function GitBranchSelector({
                     type="button"
                     className="git-row-icon-btn"
                     aria-label={`重命名分支 ${b.name}`}
-                    title="重命名此分支"
+                    data-hint="重命名此本地分支"
                     disabled={busy}
                     onClick={() => {
                       setOpen(false);
@@ -208,7 +213,7 @@ export function GitBranchSelector({
                       type="button"
                       className="git-row-icon-btn"
                       aria-label={`删除分支 ${b.name}`}
-                      title="删除此本地分支"
+                      data-hint="删除此本地分支"
                       disabled={busy}
                       onClick={() => {
                         setOpen(false);
@@ -378,134 +383,179 @@ export function GitBranchSelector({
   );
 }
 
-/* ---------------- Stash Drawer Content ---------------- */
+/* ---------------- Stashes Left Master-Detail Sidebar & Right Diff Pane ---------------- */
 
-export interface GitStashDrawerProps {
+export interface GitStashesSidebarProps {
   stashes: GitStashEntry[];
+  preview: GitStashPreview | null;
+  selectedIndex: number | null;
+  selectedPath: string | null;
+  viewMode: ChangeViewMode;
   canPush: boolean;
   busy: boolean;
-  selectedIndex: number | null;
+  onViewModeChange: (mode: ChangeViewMode) => void;
   onPushStash: (message: string, includeUntracked: boolean, keepIndex: boolean) => Promise<boolean>;
   onSelectStash: (index: number) => void;
+  onSelectPath: (path: string) => void;
   onApplyStash: (index: number) => void;
   onPopStash: (index: number) => void;
   onDropStash: (index: number) => void;
+  onCopyPath: (path: string) => void;
 }
 
-export function GitStashDrawer({
+export function GitStashesSidebar({
   stashes,
+  preview,
+  selectedIndex,
+  selectedPath,
+  viewMode,
   canPush,
   busy,
-  selectedIndex,
+  onViewModeChange,
   onPushStash,
   onSelectStash,
+  onSelectPath,
   onApplyStash,
   onPopStash,
   onDropStash,
-}: GitStashDrawerProps) {
+  onCopyPath,
+}: GitStashesSidebarProps) {
+  const [listCollapsed, setListCollapsed] = useState(false);
   const [note, setNote] = useState('');
   const [includeUntracked, setIncludeUntracked] = useState(true);
   const [keepIndex, setKeepIndex] = useState(false);
   const [dropTarget, setDropTarget] = useState<GitStashEntry | null>(null);
 
+  const activeStash = stashes.find((s) => s.index === selectedIndex);
+  const files: GitCommitFileEntry[] = preview?.files ?? [];
+
   return (
-    <div className="git-stash-section">
-      <div className="git-stash-push-box">
-        <div className="git-stash-input-row">
-          <input
-            className="input git-stash-note-input"
-            aria-label="Stash 备注"
-            placeholder="暂存备注（可选）"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
+    <div className="git-master-detail-pane" aria-label="Stashes 暂存堆栈面板">
+      <section className="git-subpanel">
+        <div className="git-subpanel-head">
           <button
             type="button"
-            className="btn btn-xs btn-primary"
-            disabled={busy || !canPush}
-            title={!canPush ? '当前没有可推入 Stash 的本地改动' : '将当前更改推入 Stash 暂存堆栈'}
-            onClick={async () => {
-              const ok = await onPushStash(note, includeUntracked, keepIndex);
-              if (ok) setNote('');
-            }}
+            className="git-subpanel-toggle"
+            aria-expanded={!listCollapsed}
+            onClick={() => setListCollapsed((v) => !v)}
           >
-            <Icon name="archive" size={12} />
-            推入 Stash
+            <Icon name={listCollapsed ? 'chevronRight' : 'chevronDown'} size={14} />
+            <span className="git-subpanel-title">Stashes 暂存列表</span>
+            <span className="badge git-group-badge">{stashes.length}</span>
           </button>
         </div>
-        <div className="git-stash-flags">
-          <label className="checkbox-label caption muted">
-            <input
-              type="checkbox"
-              checked={includeUntracked}
-              onChange={(e) => setIncludeUntracked(e.target.checked)}
-            />
-            含未跟踪文件 (-u)
-          </label>
-          <label className="checkbox-label caption muted">
-            <input type="checkbox" checked={keepIndex} onChange={(e) => setKeepIndex(e.target.checked)} />
-            保留已暂存 (--keep-index)
-          </label>
-        </div>
-      </div>
 
-      {stashes.length === 0 ? (
-        <p className="caption muted git-clean-hint">当前 Stash 堆栈为空</p>
-      ) : (
-        <div className="git-stash-list">
-          {stashes.map((s) => {
-            const isSelected = selectedIndex === s.index;
-            return (
-              <div key={s.ref} className={`git-stash-row${isSelected ? ' is-selected' : ''}`}>
+        {!listCollapsed && (
+          <div className="git-subpanel-body">
+            <div className="git-stash-push-box">
+              <div className="git-stash-input-row">
+                <input
+                  className="input git-stash-note-input"
+                  aria-label="Stash 备注"
+                  placeholder="暂存备注（可选）"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
                 <button
                   type="button"
-                  className="git-stash-main-btn"
-                  aria-current={isSelected ? 'true' : undefined}
-                  onClick={() => onSelectStash(s.index)}
+                  className="btn btn-xs btn-primary"
+                  disabled={busy || !canPush}
+                  data-hint={!canPush ? '当前没有可推入 Stash 的本地改动' : '将当前更改推入 Stash 暂存堆栈'}
+                  onClick={async () => {
+                    const ok = await onPushStash(note, includeUntracked, keepIndex);
+                    if (ok) setNote('');
+                  }}
                 >
-                  <span className="git-stash-ref mono">{s.ref}</span>
-                  <span className="git-stash-subject ellipsis" title={s.subject}>
-                    {s.subject}
-                  </span>
-                  {s.branch && <span className="caption muted">({s.branch})</span>}
+                  <Icon name="archive" size={12} />
+                  推入 Stash
                 </button>
-                <div className="git-stash-actions">
-                  <button
-                    type="button"
-                    className="git-row-icon-btn"
-                    aria-label={`弹出恢复 ${s.ref}`}
-                    title="弹出并恢复更改 (Pop)"
-                    disabled={busy}
-                    onClick={() => onPopStash(s.index)}
-                  >
-                    <Icon name="upload" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="git-row-icon-btn"
-                    aria-label={`应用 ${s.ref}`}
-                    title="应用更改并保留 Stash 记录 (Apply)"
-                    disabled={busy}
-                    onClick={() => onApplyStash(s.index)}
-                  >
-                    <Icon name="copy" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="git-row-icon-btn"
-                    aria-label={`丢弃 ${s.ref}`}
-                    title="永久丢弃此 Stash (Drop)"
-                    disabled={busy}
-                    onClick={() => setDropTarget(s)}
-                  >
-                    <Icon name="trash" size={12} />
-                  </button>
-                </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+              <div className="git-stash-flags">
+                <label className="checkbox-label caption muted">
+                  <input
+                    type="checkbox"
+                    checked={includeUntracked}
+                    onChange={(e) => setIncludeUntracked(e.target.checked)}
+                  />
+                  含未跟踪文件 (-u)
+                </label>
+                <label className="checkbox-label caption muted">
+                  <input type="checkbox" checked={keepIndex} onChange={(e) => setKeepIndex(e.target.checked)} />
+                  保留已暂存 (--keep-index)
+                </label>
+              </div>
+            </div>
+
+            {stashes.length === 0 ? (
+              <p className="caption muted git-clean-hint">当前 Stash 堆栈为空</p>
+            ) : (
+              <div className="git-stash-list">
+                {stashes.map((s) => {
+                  const isSelected = selectedIndex === s.index;
+                  return (
+                    <div key={s.ref} className={`git-stash-row${isSelected ? ' is-selected' : ''}`}>
+                      <button
+                        type="button"
+                        className="git-stash-main-btn"
+                        aria-current={isSelected ? 'true' : undefined}
+                        title={`${s.ref} · ${s.subject}`}
+                        onClick={() => onSelectStash(s.index)}
+                      >
+                        <span className="git-stash-ref mono">{s.ref}</span>
+                        <span className="git-stash-subject ellipsis">{s.subject}</span>
+                        {s.branch && <span className="git-stash-branch caption muted">({s.branch})</span>}
+                      </button>
+                      <div className="git-stash-actions">
+                        <button
+                          type="button"
+                          className="git-row-icon-btn"
+                          aria-label={`弹出恢复 ${s.ref}`}
+                          data-hint="弹出并恢复更改 (Stash Pop)"
+                          disabled={busy}
+                          onClick={() => onPopStash(s.index)}
+                        >
+                          <Icon name="upload" size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="git-row-icon-btn"
+                          aria-label={`应用 ${s.ref}`}
+                          data-hint="应用更改并保留此记录 (Stash Apply)"
+                          disabled={busy}
+                          onClick={() => onApplyStash(s.index)}
+                        >
+                          <Icon name="copy" size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="git-row-icon-btn"
+                          aria-label={`丢弃 ${s.ref}`}
+                          data-hint="永久丢弃此 Stash (Drop)"
+                          disabled={busy}
+                          onClick={() => setDropTarget(s)}
+                        >
+                          <Icon name="trash" size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <GitReadOnlyFileList
+        title={activeStash ? `${activeStash.ref} 变更文件` : '暂存变更文件'}
+        files={files}
+        selectedPath={selectedPath}
+        viewMode={viewMode}
+        emptyText={stashes.length === 0 ? '推入 Stash 后可在此查看其包含的文件列表' : '选择上方一条 Stash 查看其变更文件'}
+        onViewModeChange={onViewModeChange}
+        onSelectPath={onSelectPath}
+        onCopyPath={onCopyPath}
+      />
 
       {dropTarget && (
         <Dialog
@@ -536,133 +586,214 @@ export function GitStashDrawer({
   );
 }
 
-/* ---------------- Commits History Drawer Content ---------------- */
+/* ---------------- Commits & Single-File Timeline Left Master-Detail Sidebar ---------------- */
 
-export interface GitCommitsDrawerProps {
+export interface GitCommitsSidebarProps {
   commits: GitLogEntry[];
+  files: GitCommitFileEntry[];
   loading: boolean;
   query: string;
   showAllBranches: boolean;
+  timelineFilePath: string | null;
   selectedHash: string | null;
+  selectedPath: string | null;
+  viewMode: ChangeViewMode;
+  onViewModeChange: (mode: ChangeViewMode) => void;
   onQueryChange: (q: string) => void;
   onToggleAllBranches: (next: boolean) => void;
+  onClearTimelineFilter: () => void;
   onSelectCommit: (hash: string) => void;
+  onSelectPath: (path: string) => void;
+  onCopyPath: (path: string) => void;
+  onOpenFileHistory: (path: string) => void;
 }
 
-export function GitCommitsDrawer({
+export function GitCommitsSidebar({
   commits,
+  files,
   loading,
   query,
   showAllBranches,
+  timelineFilePath,
   selectedHash,
+  selectedPath,
+  viewMode,
+  onViewModeChange,
   onQueryChange,
   onToggleAllBranches,
+  onClearTimelineFilter,
   onSelectCommit,
-}: GitCommitsDrawerProps) {
-  return (
-    <div className="git-history-drawer">
-      <div className="git-history-filter-row">
-        <label className="search git-history-search">
-          <Icon name="search" size={14} />
-          <input
-            className="input"
-            aria-label="搜索历史提交"
-            placeholder="搜索说明、作者、哈希或 Tag…"
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className="chip"
-          aria-pressed={showAllBranches}
-          onClick={() => onToggleAllBranches(!showAllBranches)}
-        >
-          全部分支
-        </button>
-      </div>
+  onSelectPath,
+  onCopyPath,
+  onOpenFileHistory,
+}: GitCommitsSidebarProps) {
+  const [commitsCollapsed, setCommitsCollapsed] = useState(false);
 
-      <div className="git-history-list" aria-busy={loading}>
-        {commits.length === 0 ? (
-          <p className="caption muted git-clean-hint">{loading ? '正在读取提交历史…' : '暂无匹配的提交记录'}</p>
-        ) : (
-          commits.map((c) => {
-            const isSelected = selectedHash === c.hash;
-            return (
-              <button
-                key={c.hash}
-                type="button"
-                className={`git-history-item${isSelected ? ' is-selected' : ''}`}
-                aria-current={isSelected ? 'true' : undefined}
-                onClick={() => onSelectCommit(c.hash)}
-              >
-                <div className="git-history-item-top">
-                  <span className="git-history-subject ellipsis" title={c.subject}>
-                    {c.subject}
-                  </span>
-                </div>
-                {c.refs.length > 0 && (
-                  <div className="git-history-refs">
-                    {c.refs.map((dec, idx) => (
-                      <RefBadge key={`${dec.kind}:${dec.name}:${idx}`} dec={dec} />
-                    ))}
-                  </div>
-                )}
-                <div className="git-history-item-meta caption muted">
-                  <span className="mono">{c.shortHash}</span>
-                  {c.isMerge && <span className="git-merge-commit-tag">Merge</span>}
-                  <span className="ellipsis">{c.author}</span>
-                  <span>· {shortTime(c.date)}</span>
-                </div>
-              </button>
-            );
-          })
+  return (
+    <div className="git-master-detail-pane" aria-label="提交历史面板">
+      {timelineFilePath && (
+        <div className="git-timeline-filter-banner">
+          <div className="git-timeline-filter-info">
+            <Icon name="clock" size={14} />
+            <span className="caption">单文件演进 (--follow)：</span>
+            <b className="mono ellipsis" title={timelineFilePath}>
+              {timelineFilePath}
+            </b>
+          </div>
+          <button
+            type="button"
+            className="git-row-icon-btn"
+            aria-label="退出单文件历史过滤"
+            data-hint="退出单文件过滤，返回完整仓库提交历史"
+            onClick={onClearTimelineFilter}
+          >
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
+
+      <section className="git-subpanel">
+        <div className="git-subpanel-head">
+          <button
+            type="button"
+            className="git-subpanel-toggle"
+            aria-expanded={!commitsCollapsed}
+            onClick={() => setCommitsCollapsed((v) => !v)}
+          >
+            <Icon name={commitsCollapsed ? 'chevronRight' : 'chevronDown'} size={14} />
+            <span className="git-subpanel-title">{timelineFilePath ? '单文件演进记录' : '提交历史记录'}</span>
+            <span className="badge git-group-badge">{commits.length}</span>
+          </button>
+          {!timelineFilePath && (
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={showAllBranches}
+              onClick={() => onToggleAllBranches(!showAllBranches)}
+            >
+              全部分支
+            </button>
+          )}
+        </div>
+
+        {!commitsCollapsed && (
+          <div className="git-subpanel-body">
+            {!timelineFilePath && (
+              <label className="search git-history-search">
+                <Icon name="search" size={14} />
+                <input
+                  className="input"
+                  aria-label="搜索历史提交"
+                  placeholder="搜索说明、作者、哈希或 Tag…"
+                  value={query}
+                  onChange={(e) => onQueryChange(e.target.value)}
+                />
+              </label>
+            )}
+
+            <div className="git-history-list" aria-busy={loading}>
+              {commits.length === 0 ? (
+                <p className="caption muted git-clean-hint">{loading ? '正在读取提交历史…' : '暂无匹配的提交记录'}</p>
+              ) : (
+                commits.map((c) => {
+                  const isSelected = selectedHash === c.hash;
+                  return (
+                    <button
+                      key={c.hash}
+                      type="button"
+                      className={`git-history-item${isSelected ? ' is-selected' : ''}`}
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={() => onSelectCommit(c.hash)}
+                    >
+                      <div className="git-history-item-top">
+                        <span className="git-history-subject ellipsis" title={c.subject}>
+                          {c.subject}
+                        </span>
+                      </div>
+                      {c.refs.length > 0 && (
+                        <div className="git-history-refs">
+                          {c.refs.map((dec, idx) => (
+                            <GitRefBadge key={`${dec.kind}:${dec.name}:${idx}`} dec={dec} />
+                          ))}
+                        </div>
+                      )}
+                      <div className="git-history-item-meta caption muted">
+                        <span className="mono">{c.shortHash}</span>
+                        {c.isMerge && <span className="git-merge-commit-tag">Merge</span>}
+                        <span className="ellipsis">{c.author}</span>
+                        <span>· {shortTime(c.date)}</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
         )}
-      </div>
+      </section>
+
+      <GitReadOnlyFileList
+        title={selectedHash ? `提交 ${selectedHash.slice(0, 7)} 变更文件` : '提交变更文件'}
+        files={files}
+        selectedPath={selectedPath}
+        viewMode={viewMode}
+        emptyText="选择上方一条提交查看其变更文件"
+        onViewModeChange={onViewModeChange}
+        onSelectPath={onSelectPath}
+        onCopyPath={onCopyPath}
+        onOpenFileHistory={timelineFilePath ? undefined : onOpenFileHistory}
+      />
     </div>
   );
 }
 
-/* ---------------- Right-Pane Inspectors: Stash, Commit Detail, File Timeline ---------------- */
+/* ---------------- Compact Right-Pane Context Headers (Full-Height Diff Below) ---------------- */
 
-export function GitStashInspector({
+export function GitStashDetailCanvas({
   stash,
   preview,
-  selectedPath,
   loading,
   busy,
   diffMode,
   ignoreWhitespace,
+  filterFormattingNoise,
   onDiffModeChange,
   onIgnoreWhitespaceChange,
-  onSelectPath,
+  onFilterFormattingNoiseChange,
   onApply,
   onPop,
-  onBackToWorking,
 }: {
   stash: GitStashEntry | undefined;
   preview: GitStashPreview | null;
-  selectedPath: string | null;
   loading: boolean;
   busy: boolean;
   diffMode: DiffLayoutMode;
   ignoreWhitespace: boolean;
+  filterFormattingNoise?: boolean;
   onDiffModeChange: (m: DiffLayoutMode) => void;
   onIgnoreWhitespaceChange: (v: boolean) => void;
-  onSelectPath: (path: string) => void;
+  onFilterFormattingNoiseChange?: (v: boolean) => void;
   onApply: () => void;
   onPop: () => void;
-  onBackToWorking: () => void;
 }) {
-  const files = preview?.files ?? [];
+  if (!stash && !loading) {
+    return (
+      <div className="git-canvas-card">
+        <div className="git-canvas-empty">
+          <Icon name="archive" size={40} />
+          <p>在左侧推入或选择一条 Stash 记录，即可在此全高查看代码差异</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="git-inspector-stack">
-      <div className="git-inspector-card">
-        <div className="git-inspector-head">
+      {stash && (
+        <div className="git-context-banner">
           <div className="git-inspector-title-wrap">
-            <span className="badge badge-accent mono">{stash?.ref ?? `stash@{${preview?.index ?? 0}}`}</span>
-            <h3 className="git-inspector-title ellipsis">{stash?.subject ?? 'Stash 变更预览'}</h3>
-            {stash?.date && <span className="caption muted">{shortTime(stash.date)}</span>}
+            <span className="badge badge-accent mono">{stash.ref}</span>
+            <strong className="git-context-subject ellipsis">{stash.subject}</strong>
+            <span className="caption muted">{shortTime(stash.date)}</span>
           </div>
           <div className="git-inspector-actions">
             <button type="button" className="btn btn-xs btn-primary" disabled={busy} onClick={onPop}>
@@ -672,13 +803,9 @@ export function GitStashInspector({
             <button type="button" className="btn btn-xs btn-secondary" disabled={busy} onClick={onApply}>
               应用并保留 (Apply)
             </button>
-            <button type="button" className="btn btn-xs btn-ghost" onClick={onBackToWorking}>
-              返回工作区
-            </button>
           </div>
         </div>
-        <FilePillsStrip files={files} selectedPath={selectedPath} onSelectPath={onSelectPath} />
-      </div>
+      )}
 
       <GitDiffView
         diff={preview?.diff ?? null}
@@ -687,211 +814,109 @@ export function GitStashInspector({
         titleBadge={stash?.ref ?? 'Stash 预览'}
         mode={diffMode}
         ignoreWhitespace={ignoreWhitespace}
+        filterFormattingNoise={filterFormattingNoise}
         onModeChange={onDiffModeChange}
         onIgnoreWhitespaceChange={onIgnoreWhitespaceChange}
+        onFilterFormattingNoiseChange={onFilterFormattingNoiseChange}
       />
     </div>
   );
 }
 
-export function GitCommitInspector({
+export function GitCommitDetailCanvas({
   detail,
   diff,
-  selectedPath,
   loading,
+  timelineFilePath,
   diffMode,
   ignoreWhitespace,
+  filterFormattingNoise,
   onDiffModeChange,
   onIgnoreWhitespaceChange,
-  onSelectPath,
+  onFilterFormattingNoiseChange,
   onOpenFileHistory,
-  onBackToWorking,
 }: {
   detail: GitCommitDetail | null;
   diff: GitFileDiff | null;
-  selectedPath: string | null;
   loading: boolean;
+  timelineFilePath?: string | null;
   diffMode: DiffLayoutMode;
   ignoreWhitespace: boolean;
+  filterFormattingNoise?: boolean;
   onDiffModeChange: (m: DiffLayoutMode) => void;
   onIgnoreWhitespaceChange: (v: boolean) => void;
-  onSelectPath: (path: string) => void;
-  onOpenFileHistory: (path: string) => void;
-  onBackToWorking: () => void;
+  onFilterFormattingNoiseChange?: (v: boolean) => void;
+  onOpenFileHistory?: (path: string) => void;
 }) {
+  const [bodyExpanded, setBodyExpanded] = useState(false);
   const c = detail?.commit;
-  const files = detail?.files ?? [];
+
+  if (!c && !loading) {
+    return (
+      <div className="git-canvas-card">
+        <div className="git-canvas-empty">
+          <Icon name="gitCommit" size={40} />
+          <p>从左侧选择一条提交记录查看变更差异</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="git-inspector-stack">
-      <div className="git-inspector-card">
-        <div className="git-inspector-head">
-          <div className="git-inspector-title-wrap">
-            {c && (
+      {c && (
+        <div className="git-context-banner git-commit-banner">
+          <div className="git-commit-banner-main">
+            <div className="git-inspector-title-wrap">
               <span className="badge badge-outline mono" data-selectable>
                 {c.shortHash}
               </span>
-            )}
-            {c?.isMerge && <span className="badge badge-accent">合并提交</span>}
-            <h3 className="git-inspector-title" data-selectable>
-              {c?.subject ?? '正在读取提交详情…'}
-            </h3>
-          </div>
-          <button type="button" className="btn btn-xs btn-ghost" onClick={onBackToWorking}>
-            返回工作区
-          </button>
-        </div>
-
-        {c && (
-          <>
+              {c.isMerge && <span className="badge badge-accent">Merge</span>}
+              {timelineFilePath && <span className="badge badge-accent">单文件演进 (--follow)</span>}
+              <strong className="git-context-subject" data-selectable>
+                {c.subject}
+              </strong>
+            </div>
             <div className="git-commit-detail-meta caption muted">
               <span>
-                作者：<b>{c.author}</b> &lt;{c.authorEmail}&gt;
+                <b>{c.author}</b>
               </span>
               <span>· {shortTime(c.date)}</span>
-              <span className="mono" data-selectable>
-                · {c.hash}
-              </span>
-            </div>
-            {c.refs.length > 0 && (
-              <div className="git-history-refs">
-                {c.refs.map((dec, idx) => (
-                  <RefBadge key={`${dec.kind}:${dec.name}:${idx}`} dec={dec} />
-                ))}
-              </div>
-            )}
-            {c.body && (
-              <pre className="git-commit-body-box" data-selectable>
-                {c.body}
-              </pre>
-            )}
-          </>
-        )}
-
-        <FilePillsStrip files={files} selectedPath={selectedPath} onSelectPath={onSelectPath} />
-      </div>
-
-      <GitDiffView
-        diff={diff}
-        loading={loading}
-        readOnly
-        titleBadge={c ? `提交 ${c.shortHash}` : '提交详情'}
-        mode={diffMode}
-        ignoreWhitespace={ignoreWhitespace}
-        onModeChange={onDiffModeChange}
-        onIgnoreWhitespaceChange={onIgnoreWhitespaceChange}
-        onOpenFileHistory={onOpenFileHistory}
-      />
-    </div>
-  );
-}
-
-export function GitFileTimelineInspector({
-  filePath,
-  commits,
-  selectedHash,
-  diff,
-  loading,
-  diffMode,
-  ignoreWhitespace,
-  onDiffModeChange,
-  onIgnoreWhitespaceChange,
-  onSelectCommit,
-  onBackToWorking,
-}: {
-  filePath: string;
-  commits: GitLogEntry[];
-  selectedHash: string | null;
-  diff: GitFileDiff | null;
-  loading: boolean;
-  diffMode: DiffLayoutMode;
-  ignoreWhitespace: boolean;
-  onDiffModeChange: (m: DiffLayoutMode) => void;
-  onIgnoreWhitespaceChange: (v: boolean) => void;
-  onSelectCommit: (hash: string) => void;
-  onBackToWorking: () => void;
-}) {
-  return (
-    <div className="git-inspector-stack">
-      <div className="git-inspector-card">
-        <div className="git-inspector-head">
-          <div className="git-inspector-title-wrap">
-            <Icon name="clock" size={16} />
-            <h3 className="git-inspector-title mono" data-selectable>
-              {filePath}
-            </h3>
-            <span className="badge badge-accent">单文件演进历史 (--follow · {commits.length})</span>
-          </div>
-          <button type="button" className="btn btn-xs btn-ghost" onClick={onBackToWorking}>
-            返回工作区
-          </button>
-        </div>
-
-        {commits.length === 0 ? (
-          <p className="caption muted">该文件尚未产生历史提交记录。</p>
-        ) : (
-          <div className="git-timeline-strip" role="listbox" aria-label={`${filePath} 提交演进记录`}>
-            {commits.map((c) => {
-              const active = selectedHash === c.hash;
-              return (
+              {c.refs.map((dec, idx) => (
+                <GitRefBadge key={`${dec.kind}:${dec.name}:${idx}`} dec={dec} />
+              ))}
+              {c.body && (
                 <button
-                  key={c.hash}
                   type="button"
-                  className={`git-timeline-pill${active ? ' is-selected' : ''}`}
-                  aria-selected={active}
-                  onClick={() => onSelectCommit(c.hash)}
+                  className="btn btn-xs btn-ghost"
+                  onClick={() => setBodyExpanded((v) => !v)}
                 >
-                  <span className="mono caption">{c.shortHash}</span>
-                  <span className="ellipsis">{c.subject}</span>
-                  <span className="caption muted">{shortTime(c.date)}</span>
+                  {bodyExpanded ? '收起详细说明' : '展开详细说明'}
                 </button>
-              );
-            })}
+              )}
+            </div>
           </div>
-        )}
-      </div>
+          {bodyExpanded && c.body && (
+            <pre className="git-commit-body-box" data-selectable>
+              {c.body}
+            </pre>
+          )}
+        </div>
+      )}
 
       <GitDiffView
         diff={diff}
         loading={loading}
         readOnly
-        titleBadge={selectedHash ? `演进快照 ${selectedHash.slice(0, 7)}` : '单文件历史'}
+        titleBadge={c ? (timelineFilePath ? `演进快照 ${c.shortHash}` : `提交 ${c.shortHash}`) : '提交详情'}
         mode={diffMode}
         ignoreWhitespace={ignoreWhitespace}
+        filterFormattingNoise={filterFormattingNoise}
         onModeChange={onDiffModeChange}
         onIgnoreWhitespaceChange={onIgnoreWhitespaceChange}
+        onFilterFormattingNoiseChange={onFilterFormattingNoiseChange}
+        onOpenFileHistory={timelineFilePath ? undefined : onOpenFileHistory}
       />
-    </div>
-  );
-}
-
-function FilePillsStrip({
-  files,
-  selectedPath,
-  onSelectPath,
-}: {
-  files: GitCommitFileEntry[];
-  selectedPath: string | null;
-  onSelectPath: (path: string) => void;
-}) {
-  if (files.length === 0) return <p className="caption muted">此次记录未包含文件变动。</p>;
-  return (
-    <div className="git-file-pills" role="list" aria-label="变更文件清单">
-      {files.map((f) => {
-        const active = selectedPath === f.path;
-        return (
-          <button
-            key={f.path}
-            type="button"
-            className={`git-file-pill${active ? ' is-selected' : ''}`}
-            aria-current={active ? 'true' : undefined}
-            title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
-            onClick={() => onSelectPath(f.path)}
-          >
-            <span className={`git-status-badge status-${f.status.toLowerCase()}`}>{f.status}</span>
-            <span className="mono ellipsis">{f.path}</span>
-          </button>
-        );
-      })}
     </div>
   );
 }

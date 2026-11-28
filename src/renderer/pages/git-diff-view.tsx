@@ -23,11 +23,13 @@ export interface GitDiffViewProps {
   titleBadge?: string;
   mode: DiffLayoutMode;
   ignoreWhitespace: boolean;
+  filterFormattingNoise?: boolean;
   busy?: boolean;
   canPrevFile?: boolean;
   canNextFile?: boolean;
   onModeChange: (mode: DiffLayoutMode) => void;
   onIgnoreWhitespaceChange: (next: boolean) => void;
+  onFilterFormattingNoiseChange?: (next: boolean) => void;
   onScopeChange?: (scope: GitDiffScope) => void;
   onPrevFile?: () => void;
   onNextFile?: () => void;
@@ -141,11 +143,13 @@ export function GitDiffView(props: GitDiffViewProps) {
     titleBadge,
     mode,
     ignoreWhitespace,
+    filterFormattingNoise = false,
     busy,
     canPrevFile,
     canNextFile,
     onModeChange,
     onIgnoreWhitespaceChange,
+    onFilterFormattingNoiseChange,
     onScopeChange,
     onPrevFile,
     onNextFile,
@@ -180,9 +184,11 @@ export function GitDiffView(props: GitDiffViewProps) {
     return buildDiffModel(diff.oldText, diff.newText, {
       contextLines: 3,
       ignoreWhitespace,
+      filterFormattingNoise,
+      filePath: diff.newPath,
       expandedFolds,
     });
-  }, [diff, ignoreWhitespace, expandedFolds]);
+  }, [diff, ignoreWhitespace, filterFormattingNoise, expandedFolds]);
 
   // Flat list of selectable changed lines for click & Shift+click range selection (M3)
   const selectableLines = useMemo(() => {
@@ -349,6 +355,57 @@ export function GitDiffView(props: GitDiffViewProps) {
     </div>
   );
 
+  const renderFormattingFoldBar = (foldId: string, hunkIndex: number, dels: number, adds: number) => (
+    <div key={foldId} data-hunk-index={hunkIndex} className="git-formatting-fold-bar">
+      <div className="git-formatting-fold-left">
+        <Icon name="sparkles" size={12} />
+        <span>
+          已折叠纯格式化差异（-{dels} / +{adds} 行，代码逻辑未变）
+        </span>
+        <button type="button" className="git-fold-btn" onClick={() => expandFold(foldId, 'all')}>
+          展开查看
+        </button>
+      </div>
+      {hunkActionsEnabled && (
+        <div className="git-diff-hunk-actions">
+          {scope === 'unstaged' && onStageHunk && (
+            <button
+              type="button"
+              className="git-hunk-pill"
+              disabled={busy}
+              onClick={() => onStageHunk(hunkIndex)}
+            >
+              <Icon name="plus" size={12} />
+              暂存此块
+            </button>
+          )}
+          {scope === 'staged' && onUnstageHunk && (
+            <button
+              type="button"
+              className="git-hunk-pill"
+              disabled={busy}
+              onClick={() => onUnstageHunk(hunkIndex)}
+            >
+              <Icon name="minus" size={12} />
+              取消暂存此块
+            </button>
+          )}
+          {scope === 'unstaged' && onDiscardHunk && (
+            <button
+              type="button"
+              className="git-hunk-pill is-danger"
+              disabled={busy}
+              onClick={() => onDiscardHunk(hunkIndex)}
+            >
+              <Icon name="undo" size={12} />
+              放弃此格式块
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <section className="git-diff-card" aria-label={`代码差异 ${diff.newPath}`}>
       <header className="git-diff-header">
@@ -415,10 +472,24 @@ export function GitDiffView(props: GitDiffViewProps) {
             type="button"
             className="chip"
             aria-pressed={ignoreWhitespace}
+            data-hint="忽略同行首尾与连续空白字符变化 (-w)"
             onClick={() => onIgnoreWhitespaceChange(!ignoreWhitespace)}
           >
             忽略空白
           </button>
+
+          {onFilterFormattingNoiseChange && (
+            <button
+              type="button"
+              className="chip git-fmt-filter-chip"
+              aria-pressed={filterFormattingNoise}
+              data-hint="智能过滤缩进、自动折行、单双引号、尾分号与尾逗号等格式化差异，仅聚焦真实逻辑改动"
+              onClick={() => onFilterFormattingNoiseChange(!filterFormattingNoise)}
+            >
+              <Icon name="sparkles" size={12} />
+              过滤格式
+            </button>
+          )}
 
           {model && model.hunks.length > 0 && (
             <div className="git-nav-group" role="group" aria-label="差异块导航">
@@ -426,7 +497,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                 type="button"
                 className="btn btn-xs btn-ghost btn-icon"
                 aria-label="上一处差异"
-                title="上一处差异"
+                data-hint="定位到上一处差异块"
                 onClick={() => jumpHunk(-1)}
               >
                 <Icon name="chevronUp" size={14} />
@@ -438,7 +509,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                 type="button"
                 className="btn btn-xs btn-ghost btn-icon"
                 aria-label="下一处差异"
-                title="下一处差异"
+                data-hint="定位到下一处差异块"
                 onClick={() => jumpHunk(1)}
               >
                 <Icon name="chevronDown" size={14} />
@@ -452,7 +523,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                 type="button"
                 className="btn btn-xs btn-ghost btn-icon"
                 aria-label="上一文件"
-                title="上一文件"
+                data-hint="切换到上一个变更文件"
                 disabled={!canPrevFile}
                 onClick={onPrevFile}
               >
@@ -462,7 +533,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                 type="button"
                 className="btn btn-xs btn-ghost btn-icon"
                 aria-label="下一文件"
-                title="下一文件"
+                data-hint="切换到下一个变更文件"
                 disabled={!canNextFile}
                 onClick={onNextFile}
               >
@@ -598,10 +669,28 @@ export function GitDiffView(props: GitDiffViewProps) {
           </div>
         )}
 
+        {diff.kind === 'text' && filterFormattingNoise && model?.formattingOnlyFile && (
+          <div className="git-formatting-file-banner" role="status">
+            <div className="git-formatting-fold-left">
+              <Icon name="sparkles" size={14} />
+              <span>此文件的全部修改均为代码格式化差异，未发现任何真实逻辑变更。</span>
+            </div>
+            {!readOnly && scope === 'unstaged' && onDiscardFile && (
+              <button type="button" className="btn btn-xs btn-secondary" disabled={busy} onClick={onDiscardFile}>
+                <Icon name="undo" size={12} />
+                还原此纯格式文件
+              </button>
+            )}
+          </div>
+        )}
+
         {diff.kind === 'text' && model && model.hunks.length > 0 && mode === 'inline' && (
           <div className="git-diff-inline-table" role="table" aria-label="行内代码对比">
             {model.inlineRows.map((row, idx) => {
               if (row.type === 'fold') return renderFoldBar(row.foldId, row.hiddenCount);
+              if (row.type === 'formatting-fold') {
+                return renderFormattingFoldBar(row.foldId, row.hunkIndex, row.deletions, row.additions);
+              }
               if (row.type === 'hunk') return renderHunkBar(row.hunkIndex, row.header);
               const lineKey = row.kind === 'del' ? `old:${row.oldLine}` : row.kind === 'add' ? `new:${row.newLine}` : '';
               const isSelected = Boolean(lineKey && selectedKeys.has(lineKey));
@@ -611,7 +700,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                 <div
                   key={`in-${idx}`}
                   role="row"
-                  className={`git-diff-row is-${tone}${isSelected ? ' is-line-selected' : ''}${selectable ? ' is-selectable' : ''}`}
+                  className={`git-diff-row is-${tone}${row.formattingNoise ? ' is-formatting-noise' : ''}${isSelected ? ' is-line-selected' : ''}${selectable ? ' is-selectable' : ''}`}
                   onClick={selectable ? (e) => handleLineSelect(row, e.shiftKey) : undefined}
                 >
                   <span className="git-ln mono">{row.oldLine ?? ''}</span>
@@ -630,6 +719,9 @@ export function GitDiffView(props: GitDiffViewProps) {
           <div className="git-diff-sbs-table" role="table" aria-label="左右并排代码对比">
             {model.sideBySideRows.map((row, idx) => {
               if (row.type === 'fold') return renderFoldBar(row.foldId, row.hiddenCount);
+              if (row.type === 'formatting-fold') {
+                return renderFormattingFoldBar(row.foldId, row.hunkIndex, row.deletions, row.additions);
+              }
               if (row.type === 'hunk') return renderHunkBar(row.hunkIndex, row.header);
               const left = row.left;
               const right = row.right;
@@ -643,7 +735,7 @@ export function GitDiffView(props: GitDiffViewProps) {
               return (
                 <div key={`sbs-${idx}`} role="row" className="git-sbs-pair-row">
                   <div
-                    className={`git-sbs-cell is-${leftTone}${leftSelected ? ' is-line-selected' : ''}${leftSelectable ? ' is-selectable' : ''}`}
+                    className={`git-sbs-cell is-${leftTone}${left?.formattingNoise ? ' is-formatting-noise' : ''}${leftSelected ? ' is-line-selected' : ''}${leftSelectable ? ' is-selectable' : ''}`}
                     onClick={left && leftSelectable ? (e) => handleLineSelect(left, e.shiftKey) : undefined}
                   >
                     <span className="git-ln mono">{left?.oldLine ?? ''}</span>
@@ -657,7 +749,7 @@ export function GitDiffView(props: GitDiffViewProps) {
                     </span>
                   </div>
                   <div
-                    className={`git-sbs-cell is-${rightTone}${rightSelected ? ' is-line-selected' : ''}${rightSelectable ? ' is-selectable' : ''}`}
+                    className={`git-sbs-cell is-${rightTone}${right?.formattingNoise ? ' is-formatting-noise' : ''}${rightSelected ? ' is-line-selected' : ''}${rightSelectable ? ' is-selectable' : ''}`}
                     onClick={right && rightSelectable ? (e) => handleLineSelect(right, e.shiftKey) : undefined}
                   >
                     <span className="git-ln mono">{right?.newLine ?? ''}</span>

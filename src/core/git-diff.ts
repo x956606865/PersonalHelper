@@ -1,4 +1,4 @@
-import { diffWordsWithSpace, structuredPatch } from 'diff';
+import { diffArrays, diffWordsWithSpace, structuredPatch } from 'diff';
 
 export type DiffLineKind = 'context' | 'add' | 'del';
 
@@ -16,6 +16,8 @@ export interface DiffContentLine {
   text: string;
   noNewline?: boolean;
   wordSpans?: WordSpan[];
+  /** GIT-R36: true when `filterFormattingNoise` is enabled and this +/- line has zero semantic token changes. */
+  formattingNoise?: boolean;
 }
 
 export interface DiffFoldRow {
@@ -26,6 +28,15 @@ export interface DiffFoldRow {
   newStart: number;
 }
 
+export interface DiffFormattingFoldRow {
+  type: 'formatting-fold';
+  foldId: string;
+  hunkIndex: number;
+  header: string;
+  additions: number;
+  deletions: number;
+}
+
 export interface DiffHunkHeaderRow {
   type: 'hunk';
   hunkIndex: number;
@@ -34,15 +45,18 @@ export interface DiffHunkHeaderRow {
   oldLines: number;
   newStart: number;
   newLines: number;
+  formattingOnly?: boolean;
 }
 
 export type InlineDiffRow =
   | DiffFoldRow
+  | DiffFormattingFoldRow
   | DiffHunkHeaderRow
   | ({ type: 'line' } & DiffContentLine);
 
 export type SideBySideDiffRow =
   | DiffFoldRow
+  | DiffFormattingFoldRow
   | DiffHunkHeaderRow
   | {
       type: 'pair';
@@ -60,11 +74,14 @@ export interface DiffHunkMeta {
   newLines: number;
   additions: number;
   deletions: number;
+  formattingOnly?: boolean;
 }
 
 export interface GitFileDiffModel {
   additions: number;
   deletions: number;
+  formattingOnlyFile: boolean;
+  hiddenFormattingHunkCount: number;
   hunks: DiffHunkMeta[];
   inlineRows: InlineDiffRow[];
   sideBySideRows: SideBySideDiffRow[];
@@ -73,6 +90,9 @@ export interface GitFileDiffModel {
 export interface BuildDiffOptions {
   contextLines?: number;
   ignoreWhitespace?: boolean;
+  /** GIT-R36: folds pure-formatting hunks and dims reformatted lines around real semantic edits. */
+  filterFormattingNoise?: boolean;
+  filePath?: string;
   expandedFolds?: Readonly<Record<string, number | 'all'>>;
 }
 
@@ -96,10 +116,410 @@ function computeWordPair(oldLine: string, newLine: string): { oldSpans: WordSpan
   return { oldSpans, newSpans };
 }
 
-/** GIT-R21, R22: constructs Inline & Side-by-Side rows, word-level spans, and expandable context folds. */
+/* ---------------- GIT-R36: Token-Stream Semantic Diff & Formatting-Noise Analysis ---------------- */
+
+export interface SemanticToken {
+  kind: 'word' | 'string' | 'comment' | 'op' | 'punct' | 'line';
+  raw: string;
+  canonical: string;
+  line: number;
+  endLine: number;
+  colStart: number;
+  colEnd: number;
+}
+
+type SemanticProfile = 'js-like' | 'brace' | 'indent';
+
+const JS_LIKE_EXTS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'css', 'scss', 'less']);
+const INDENT_SENSITIVE_EXTS = new Set(['py', 'yml', 'yaml', 'md', 'txt', 'sh', 'bash', 'zsh']);
+const MULTI_CHAR_OPS = [
+  '===', '!==', '>>>', '...', '=>', '<=', '>=', '==', '!=', '&&', '||', '??', '?.',
+  '++', '--', '+=', '-=', '*=', '/=', '**', '<<', '>>', '::', '->',
+];
+
+function getSemanticProfile(ext: string): SemanticProfile {
+  if (JS_LIKE_EXTS.has(ext)) return 'js-like';
+  if (INDENT_SENSITIVE_EXTS.has(ext)) return 'indent';
+  return 'brace';
+}
+
+function normalizeJsStringValue(quote: string, inner: string): string {
+  // Unescape quote-specific escapes (`\'`, `\"`, `` \` ``) while keeping `\n`, `\t`, `\\` intact
+  let out = '';
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === '\\' && i + 1 < inner.length) {
+      const next = inner[i + 1]!;
+      if (next === quote && (next === "'" || next === '"' || next === '`')) {
+        out += next;
+        i++;
+        continue;
+      }
+      out += inner[i]! + next;
+      i++;
+      continue;
+    }
+    out += inner[i]!;
+  }
+  return out;
+}
+
+/** Tokenizes source text into semantic tokens with exact 1-based line & 0-based column coordinates. */
+export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] {
+  const ext = detectExt(filePath);
+  const profile = getSemanticProfile(ext);
+  const normalized = text.replace(/\r\n/g, '\n');
+
+  if (profile === 'indent') {
+    const lines = normalized.split('\n');
+    const out: SemanticToken[] = [];
+    for (let idx = 0; idx < lines.length; idx++) {
+      const trimmedRight = lines[idx]!.replace(/[ \t]+$/, '');
+      if (!trimmedRight) continue;
+      out.push({
+        kind: 'line',
+        raw: trimmedRight,
+        canonical: `line:${trimmedRight}`,
+        line: idx + 1,
+        endLine: idx + 1,
+        colStart: 0,
+        colEnd: trimmedRight.length,
+      });
+    }
+    return out;
+  }
+
+  const rawTokens: SemanticToken[] = [];
+  const sqlComment = SQL_EXTS.has(ext);
+  let i = 0;
+  let line = 1;
+  let lineStartOffset = 0;
+
+  while (i < normalized.length) {
+    const ch = normalized[i]!;
+    if (ch === '\n') {
+      line++;
+      i++;
+      lineStartOffset = i;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\r') {
+      i++;
+      continue;
+    }
+
+    const startLine = line;
+    const colStart = i - lineStartOffset;
+    const next = normalized[i + 1];
+
+    // Single-line `//` or SQL `--` comment
+    if ((ch === '/' && next === '/') || (sqlComment && ch === '-' && next === '-')) {
+      const nl = normalized.indexOf('\n', i + 2);
+      const end = nl < 0 ? normalized.length : nl;
+      const raw = normalized.slice(i, end);
+      rawTokens.push({
+        kind: 'comment',
+        raw,
+        canonical: `cmt:${raw.trim()}`,
+        line: startLine,
+        endLine: startLine,
+        colStart,
+        colEnd: end - lineStartOffset,
+      });
+      i = end;
+      continue;
+    }
+
+    // Block comment `/* ... */`
+    if (ch === '/' && next === '*') {
+      let j = i + 2;
+      let endLine = startLine;
+      let endLineOffset = lineStartOffset;
+      while (j < normalized.length && !(normalized[j] === '*' && normalized[j + 1] === '/')) {
+        if (normalized[j] === '\n') {
+          endLine++;
+          endLineOffset = j + 1;
+        }
+        j++;
+      }
+      const end = j < normalized.length ? j + 2 : normalized.length;
+      const raw = normalized.slice(i, end);
+      const canon = raw
+        .split('\n')
+        .map((s) => s.trim())
+        .join('\n');
+      rawTokens.push({
+        kind: 'comment',
+        raw,
+        canonical: `bcmt:${canon}`,
+        line: startLine,
+        endLine,
+        colStart,
+        colEnd: endLine === startLine ? end - lineStartOffset : end - endLineOffset,
+      });
+      line = endLine;
+      lineStartOffset = endLineOffset;
+      i = end;
+      continue;
+    }
+
+    // String / char / template literals
+    if (ch === '"' || ch === "'" || ch === '`') {
+      let j = i + 1;
+      let endLine = startLine;
+      let endLineOffset = lineStartOffset;
+      while (j < normalized.length) {
+        if (normalized[j] === '\\') {
+          if (normalized[j + 1] === '\n') {
+            endLine++;
+            endLineOffset = j + 2;
+          }
+          j += 2;
+          continue;
+        }
+        if (normalized[j] === '\n') {
+          endLine++;
+          endLineOffset = j + 1;
+        }
+        if (normalized[j] === ch) {
+          j++;
+          break;
+        }
+        j++;
+      }
+      const raw = normalized.slice(i, j);
+      const inner = raw.length >= 2 && raw.endsWith(ch) ? raw.slice(1, -1) : raw.slice(1);
+      const hasTemplateInterpolation = ch === '`' && inner.includes('${');
+      const canonical =
+        profile === 'js-like' && !hasTemplateInterpolation && endLine === startLine
+          ? `str:${normalizeJsStringValue(ch, inner)}`
+          : `str:${ch}:${inner}`;
+      rawTokens.push({
+        kind: 'string',
+        raw,
+        canonical,
+        line: startLine,
+        endLine,
+        colStart,
+        colEnd: endLine === startLine ? j - lineStartOffset : j - endLineOffset,
+      });
+      line = endLine;
+      lineStartOffset = endLineOffset;
+      i = j;
+      continue;
+    }
+
+    // Identifiers & numbers
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < normalized.length && /[A-Za-z0-9_$.]/.test(normalized[j]!)) {
+        // Stop before `.` if this started as an identifier rather than a numeric literal
+        if (normalized[j] === '.' && !/[0-9]/.test(ch)) break;
+        j++;
+      }
+      const raw = normalized.slice(i, j);
+      rawTokens.push({
+        kind: 'word',
+        raw,
+        canonical: `w:${raw}`,
+        line: startLine,
+        endLine: startLine,
+        colStart,
+        colEnd: j - lineStartOffset,
+      });
+      i = j;
+      continue;
+    }
+
+    // Multi-char operators
+    const matchedOp = MULTI_CHAR_OPS.find((op) => normalized.startsWith(op, i));
+    if (matchedOp) {
+      rawTokens.push({
+        kind: 'op',
+        raw: matchedOp,
+        canonical: `op:${matchedOp}`,
+        line: startLine,
+        endLine: startLine,
+        colStart,
+        colEnd: colStart + matchedOp.length,
+      });
+      i += matchedOp.length;
+      continue;
+    }
+
+    // Single-char punctuation / operator
+    rawTokens.push({
+      kind: 'punct',
+      raw: ch,
+      canonical: `p:${ch}`,
+      line: startLine,
+      endLine: startLine,
+      colStart,
+      colEnd: colStart + 1,
+    });
+    i++;
+  }
+
+  if (profile !== 'js-like' && ext !== 'jsonc') {
+    return rawTokens;
+  }
+
+  // Normalize JS/TS/CSS/JSONC formatting-only punctuation (ASI semicolons, trailing commas, single-arg arrow parens)
+  const filtered: SemanticToken[] = [];
+  const parenStack: ('(' | '{' | '[')[] = [];
+
+  const nextNonComment = (fromIdx: number): SemanticToken | undefined => {
+    for (let k = fromIdx; k < rawTokens.length; k++) {
+      if (rawTokens[k]!.kind !== 'comment') return rawTokens[k];
+    }
+    return undefined;
+  };
+
+  for (let idx = 0; idx < rawTokens.length; idx++) {
+    const tok = rawTokens[idx]!;
+
+    // `(ident) =>` -> `ident =>` in JS/TS
+    if (
+      profile === 'js-like' &&
+      tok.raw === '(' &&
+      rawTokens[idx + 1]?.kind === 'word' &&
+      rawTokens[idx + 2]?.raw === ')' &&
+      rawTokens[idx + 3]?.raw === '=>'
+    ) {
+      filtered.push(rawTokens[idx + 1]!, rawTokens[idx + 3]!);
+      idx += 3;
+      continue;
+    }
+
+    if (tok.raw === '(' || tok.raw === '{' || tok.raw === '[') {
+      parenStack.push(tok.raw);
+    } else if (tok.raw === ')' || tok.raw === '}' || tok.raw === ']') {
+      parenStack.pop();
+    }
+
+    // Trailing comma before `)`, `]`, or `}`
+    if (tok.raw === ',') {
+      const nxt = nextNonComment(idx + 1);
+      if (nxt && (nxt.raw === ')' || nxt.raw === ']' || nxt.raw === '}')) {
+        continue;
+      }
+    }
+
+    // Optional statement-ending semicolon (never drop `;` inside `for (...)` where innermost open bracket is `(`)
+    if (profile === 'js-like' && tok.raw === ';' && parenStack.at(-1) !== '(') {
+      const nxt = nextNonComment(idx + 1);
+      if (!nxt || nxt.raw === '}' || nxt.line > tok.endLine) {
+        continue;
+      }
+    }
+
+    filtered.push(tok);
+  }
+
+  return filtered;
+}
+
+interface SemanticDiffAnalysis {
+  isFormattingOnly: boolean;
+  oldChangedLines: Set<number>;
+  newChangedLines: Set<number>;
+  oldColsByLine: Map<number, [number, number][]>;
+  newColsByLine: Map<number, [number, number][]>;
+}
+
+const MAX_SEMANTIC_CHARS = 262_144;
+
+function analyzeSemanticDiff(oldText: string, newText: string, filePath: string): SemanticDiffAnalysis | null {
+  if (oldText === newText) {
+    return {
+      isFormattingOnly: false,
+      oldChangedLines: new Set(),
+      newChangedLines: new Set(),
+      oldColsByLine: new Map(),
+      newColsByLine: new Map(),
+    };
+  }
+  if (oldText.length + newText.length > MAX_SEMANTIC_CHARS) return null;
+
+  const oldTokens = lexSemanticTokens(oldText, filePath);
+  const newTokens = lexSemanticTokens(newText, filePath);
+  const parts = diffArrays(oldTokens, newTokens, {
+    comparator: (left, right) => left.canonical === right.canonical,
+  });
+
+  const oldChangedLines = new Set<number>();
+  const newChangedLines = new Set<number>();
+  const oldColsByLine = new Map<number, [number, number][]>();
+  const newColsByLine = new Map<number, [number, number][]>();
+
+  const recordToken = (
+    tok: SemanticToken,
+    lineSet: Set<number>,
+    colMap: Map<number, [number, number][]>,
+  ) => {
+    for (let ln = tok.line; ln <= tok.endLine; ln++) {
+      lineSet.add(ln);
+    }
+    if (tok.line === tok.endLine && tok.colEnd > tok.colStart) {
+      let arr = colMap.get(tok.line);
+      if (!arr) {
+        arr = [];
+        colMap.set(tok.line, arr);
+      }
+      arr.push([tok.colStart, tok.colEnd]);
+    }
+  };
+
+  for (const part of parts) {
+    if (part.removed) {
+      for (const tok of part.value) recordToken(tok, oldChangedLines, oldColsByLine);
+    } else if (part.added) {
+      for (const tok of part.value) recordToken(tok, newChangedLines, newColsByLine);
+    }
+  }
+
+  return {
+    isFormattingOnly: oldChangedLines.size === 0 && newChangedLines.size === 0,
+    oldChangedLines,
+    newChangedLines,
+    oldColsByLine,
+    newColsByLine,
+  };
+}
+
+/** GIT-R36: returns true when `oldText` and `newText` differ solely in formatting/whitespace/style tokens. */
+export function isFormattingOnlyChange(oldText: string, newText: string, filePath = ''): boolean {
+  const analysis = analyzeSemanticDiff(oldText, newText, filePath);
+  return Boolean(analysis?.isFormattingOnly);
+}
+
+function buildSpansFromRanges(lineText: string, ranges: [number, number][] | undefined): WordSpan[] | undefined {
+  if (!ranges || ranges.length === 0 || !lineText) return undefined;
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: WordSpan[] = [];
+  let cursor = 0;
+  for (const [rawStart, rawEnd] of sorted) {
+    const start = Math.max(cursor, Math.min(lineText.length, rawStart));
+    const end = Math.max(start, Math.min(lineText.length, rawEnd));
+    if (start > cursor) {
+      out.push({ text: lineText.slice(cursor, start), changed: false });
+    }
+    if (end > start) {
+      out.push({ text: lineText.slice(start, end), changed: true });
+    }
+    cursor = end;
+  }
+  if (cursor < lineText.length) {
+    out.push({ text: lineText.slice(cursor), changed: false });
+  }
+  return out;
+}
+
+/** GIT-R21, R22, R36: constructs Inline & Side-by-Side rows, word-level spans, context folds, and formatting-noise filtering. */
 export function buildDiffModel(oldText: string, newText: string, options: BuildDiffOptions = {}): GitFileDiffModel {
   const contextLines = options.contextLines ?? 3;
   const ignoreWhitespace = options.ignoreWhitespace ?? false;
+  const filterFormattingNoise = options.filterFormattingNoise ?? false;
+  const filePath = options.filePath ?? '';
   const expandedFolds = options.expandedFolds ?? {};
 
   const oldAll = splitContentLines(oldText);
@@ -110,11 +530,14 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
     ignoreWhitespace,
   });
 
+  const semantic = filterFormattingNoise ? analyzeSemanticDiff(oldText, newText, filePath) : null;
+
   const inlineRows: InlineDiffRow[] = [];
   const sideBySideRows: SideBySideDiffRow[] = [];
   const hunks: DiffHunkMeta[] = [];
   let additions = 0;
   let deletions = 0;
+  let hiddenFormattingHunkCount = 0;
 
   const emitGap = (foldId: string, oldFrom: number, oldTo: number, newFrom: number) => {
     const total = oldTo - oldFrom + 1;
@@ -153,7 +576,15 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
   };
 
   if (patch.hunks.length === 0) {
-    return { additions: 0, deletions: 0, hunks: [], inlineRows: [], sideBySideRows: [] };
+    return {
+      additions: 0,
+      deletions: 0,
+      formattingOnlyFile: Boolean(semantic?.isFormattingOnly),
+      hiddenFormattingHunkCount: 0,
+      hunks: [],
+      inlineRows: [],
+      sideBySideRows: [],
+    };
   }
 
   let prevOldEnd = 0;
@@ -168,22 +599,11 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
     }
 
     const header = `@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`;
-    const headerRow: DiffHunkHeaderRow = {
-      type: 'hunk',
-      hunkIndex,
-      header,
-      oldStart: h.oldStart,
-      oldLines: h.oldLines,
-      newStart: h.newStart,
-      newLines: h.newLines,
-    };
-    inlineRows.push(headerRow);
-    sideBySideRows.push(headerRow);
-
     let curOld = h.oldStart;
     let curNew = h.newStart;
     let hunkAdds = 0;
     let hunkDels = 0;
+    let hunkHasSemanticChange = !semantic;
 
     const parsed: DiffContentLine[] = [];
     for (let rawIdx = 0; rawIdx < h.lines.length; rawIdx++) {
@@ -196,59 +616,43 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
       const prefix = raw[0];
       const text = raw.slice(1);
       if (prefix === '-') {
+        const lineNo = curOld++;
         deletions++;
         hunkDels++;
-        parsed.push({ kind: 'del', hunkIndex, rawLineIndex: rawIdx, oldLine: curOld++, newLine: null, text });
+        const isNoise = semantic ? !semantic.oldChangedLines.has(lineNo) : false;
+        if (!isNoise) hunkHasSemanticChange = true;
+        parsed.push({
+          kind: 'del',
+          hunkIndex,
+          rawLineIndex: rawIdx,
+          oldLine: lineNo,
+          newLine: null,
+          text,
+          ...(isNoise ? { formattingNoise: true } : {}),
+        });
       } else if (prefix === '+') {
+        const lineNo = curNew++;
         additions++;
         hunkAdds++;
-        parsed.push({ kind: 'add', hunkIndex, rawLineIndex: rawIdx, oldLine: null, newLine: curNew++, text });
+        const isNoise = semantic ? !semantic.newChangedLines.has(lineNo) : false;
+        if (!isNoise) hunkHasSemanticChange = true;
+        parsed.push({
+          kind: 'add',
+          hunkIndex,
+          rawLineIndex: rawIdx,
+          oldLine: null,
+          newLine: lineNo,
+          text,
+          ...(isNoise ? { formattingNoise: true } : {}),
+        });
       } else {
         parsed.push({ kind: 'context', hunkIndex, rawLineIndex: rawIdx, oldLine: curOld++, newLine: curNew++, text });
       }
     }
 
-    // Group contiguous del/add runs to compute word diffs and side-by-side pairs
-    let idx = 0;
-    while (idx < parsed.length) {
-      const item = parsed[idx]!;
-      if (item.kind === 'context') {
-        inlineRows.push({ type: 'line', ...item });
-        sideBySideRows.push({ type: 'pair', hunkIndex, left: item, right: item });
-        idx++;
-        continue;
-      }
-      const dels: DiffContentLine[] = [];
-      const adds: DiffContentLine[] = [];
-      while (idx < parsed.length && parsed[idx]!.kind === 'del') {
-        dels.push(parsed[idx]!);
-        idx++;
-      }
-      while (idx < parsed.length && parsed[idx]!.kind === 'add') {
-        adds.push(parsed[idx]!);
-        idx++;
-      }
-      const pairCount = Math.min(dels.length, adds.length);
-      for (let k = 0; k < pairCount; k++) {
-        const pairSpans = computeWordPair(dels[k]!.text, adds[k]!.text);
-        if (pairSpans) {
-          dels[k]!.wordSpans = pairSpans.oldSpans;
-          adds[k]!.wordSpans = pairSpans.newSpans;
-        }
-      }
-      for (const d of dels) inlineRows.push({ type: 'line', ...d });
-      for (const a of adds) inlineRows.push({ type: 'line', ...a });
-
-      const maxRows = Math.max(dels.length, adds.length);
-      for (let k = 0; k < maxRows; k++) {
-        sideBySideRows.push({
-          type: 'pair',
-          hunkIndex,
-          left: dels[k] ?? null,
-          right: adds[k] ?? null,
-        });
-      }
-    }
+    const hunkFormattingOnly = Boolean(semantic && !hunkHasSemanticChange);
+    const fmtFoldId = `fmt-hunk-${hunkIndex}`;
+    const isFmtFoldExpanded = Boolean(expandedFolds[fmtFoldId]);
 
     hunks.push({
       hunkIndex,
@@ -259,7 +663,92 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
       newLines: h.newLines,
       additions: hunkAdds,
       deletions: hunkDels,
+      formattingOnly: hunkFormattingOnly,
     });
+
+    if (hunkFormattingOnly && !isFmtFoldExpanded) {
+      hiddenFormattingHunkCount++;
+      const fmtFold: DiffFormattingFoldRow = {
+        type: 'formatting-fold',
+        foldId: fmtFoldId,
+        hunkIndex,
+        header,
+        additions: hunkAdds,
+        deletions: hunkDels,
+      };
+      inlineRows.push(fmtFold);
+      sideBySideRows.push(fmtFold);
+    } else {
+      const headerRow: DiffHunkHeaderRow = {
+        type: 'hunk',
+        hunkIndex,
+        header,
+        oldStart: h.oldStart,
+        oldLines: h.oldLines,
+        newStart: h.newStart,
+        newLines: h.newLines,
+        formattingOnly: hunkFormattingOnly,
+      };
+      inlineRows.push(headerRow);
+      sideBySideRows.push(headerRow);
+
+      // Group contiguous del/add runs to compute word diffs and side-by-side pairs
+      let idx = 0;
+      while (idx < parsed.length) {
+        const item = parsed[idx]!;
+        if (item.kind === 'context') {
+          inlineRows.push({ type: 'line', ...item });
+          sideBySideRows.push({ type: 'pair', hunkIndex, left: item, right: item });
+          idx++;
+          continue;
+        }
+        const dels: DiffContentLine[] = [];
+        const adds: DiffContentLine[] = [];
+        while (idx < parsed.length && parsed[idx]!.kind === 'del') {
+          dels.push(parsed[idx]!);
+          idx++;
+        }
+        while (idx < parsed.length && parsed[idx]!.kind === 'add') {
+          adds.push(parsed[idx]!);
+          idx++;
+        }
+
+        if (semantic) {
+          for (const d of dels) {
+            if (!d.formattingNoise && d.oldLine !== null) {
+              d.wordSpans = buildSpansFromRanges(d.text, semantic.oldColsByLine.get(d.oldLine));
+            }
+          }
+          for (const a of adds) {
+            if (!a.formattingNoise && a.newLine !== null) {
+              a.wordSpans = buildSpansFromRanges(a.text, semantic.newColsByLine.get(a.newLine));
+            }
+          }
+        } else {
+          const pairCount = Math.min(dels.length, adds.length);
+          for (let k = 0; k < pairCount; k++) {
+            const pairSpans = computeWordPair(dels[k]!.text, adds[k]!.text);
+            if (pairSpans) {
+              dels[k]!.wordSpans = pairSpans.oldSpans;
+              adds[k]!.wordSpans = pairSpans.newSpans;
+            }
+          }
+        }
+
+        for (const d of dels) inlineRows.push({ type: 'line', ...d });
+        for (const a of adds) inlineRows.push({ type: 'line', ...a });
+
+        const maxRows = Math.max(dels.length, adds.length);
+        for (let k = 0; k < maxRows; k++) {
+          sideBySideRows.push({
+            type: 'pair',
+            hunkIndex,
+            left: dels[k] ?? null,
+            right: adds[k] ?? null,
+          });
+        }
+      }
+    }
 
     prevOldEnd = h.oldLines === 0 ? h.oldStart : h.oldStart + h.oldLines - 1;
     prevNewEnd = h.newLines === 0 ? h.newStart : h.newStart + h.newLines - 1;
@@ -269,7 +758,15 @@ export function buildDiffModel(oldText: string, newText: string, options: BuildD
     emitGap('fold-after-end', prevOldEnd + 1, oldAll.length, prevNewEnd + 1);
   }
 
-  return { additions, deletions, hunks, inlineRows, sideBySideRows };
+  return {
+    additions,
+    deletions,
+    formattingOnlyFile: Boolean(semantic?.isFormattingOnly),
+    hiddenFormattingHunkCount,
+    hunks,
+    inlineRows,
+    sideBySideRows,
+  };
 }
 
 export type PatchApplyTarget = 'stage' | 'unstage' | 'discard';

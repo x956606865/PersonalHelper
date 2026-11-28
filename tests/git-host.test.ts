@@ -47,6 +47,7 @@ function setup(t: TestContext) {
     isWindowAlive: windowId => alive.has(windowId),
     broadcast: (channel, payload) => sent.push({ channel, payload }),
     environment: async () => env,
+    localIgnoreFile: path.join(directory, 'git-local-ignore.json'),
   });
   t.after(() => { host.close(); store.close(); rmSync(directory, { force: true, recursive: true }); });
   const client = (windowId: number): GitClient => createGitClient({ invoke: (operation, input) => host.request(windowId, operation, input), onChanged: () => () => {} });
@@ -121,9 +122,14 @@ async function scenario(client: GitClient, paths: { plain: string; sub: string }
   steps.push(op(await client.push({ repositoryId })));
   steps.push(op(await client.switchBranch({ repositoryId, branch: 'main' })));
   steps.push(take(await client.lastOutput({ repositoryId }))?.command);
+  steps.push(take(await client.getLocalIgnore({ repositoryId })).rulesText);
+  steps.push(take(await client.setLocalIgnore({ repositoryId, rulesText: '*.local.sh\nnotes/' })).rulesText);
+  steps.push(take(await client.getLocalIgnore({ repositoryId })).rulesText);
   steps.push(take(await client.rename({ id: repositoryId, expectedRevision: 1, name: '面板' })).revision,
     code(await client.rename({ id: repositoryId, expectedRevision: 1, name: 'x' })));
-  steps.push(take(await client.unregister({ id: repositoryId, expectedRevision: 2 })).id === repositoryId, code(await client.status({ repositoryId })));
+  steps.push(take(await client.unregister({ id: repositoryId, expectedRevision: 2 })).id === repositoryId,
+    code(await client.status({ repositoryId })),
+    code(await client.getLocalIgnore({ repositoryId })));
   return steps;
 }
 

@@ -3,8 +3,13 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { GitChanges, GitStatus } from '../src/contracts/git';
-import { buildCompactChangeTree, GitChangesSidebar } from '../src/renderer/pages/git-changes';
+import type { GitChanges, GitCommitFileEntry, GitStatus } from '../src/contracts/git';
+import {
+  buildCompactChangeTree,
+  GitChangesSidebar,
+  GitReadOnlyFileList,
+  GitViewTabBar,
+} from '../src/renderer/pages/git-changes';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -19,6 +24,12 @@ function getAttr(el: ElementNode, name: string): string | undefined {
 
 function hasClass(el: ElementNode, cls: string): boolean {
   return (getAttr(el, 'class') ?? '').split(/\s+/).includes(cls);
+}
+
+function textContent(node: ChildNode): string {
+  if ('value' in node) return node.value;
+  if ('childNodes' in node) return node.childNodes.map(textContent).join('');
+  return '';
 }
 
 function findElements(nodes: ChildNode[], predicate: (el: ElementNode) => boolean): ElementNode[] {
@@ -58,10 +69,11 @@ const sampleChanges: GitChanges = {
   unstaged: [
     { path: 'README.md', oldPath: null, status: 'M', score: null, untracked: false, modeChanged: false },
     { path: 'docs/guide.md', oldPath: null, status: 'U', score: null, untracked: true, modeChanged: false },
+    { path: 'scripts/local-dev.sh', oldPath: null, status: 'U', score: null, untracked: true, modeChanged: false },
   ],
 };
 
-describe('Git M1 Source Control sidebar layout, compact tree folding and AGENTS.md CSS guardrails', () => {
+describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and CSS guardrails', () => {
   it('folds single-child directories into compact a/b/c chains in buildCompactChangeTree', () => {
     const tree = buildCompactChangeTree(sampleChanges.staged);
     assert.equal(tree.length, 1);
@@ -77,7 +89,35 @@ describe('Git M1 Source Control sidebar layout, compact tree folding and AGENTS.
     }
   });
 
-  it('renders Merge/Staged/Changes sections, right-aligned status badges, and zero nested buttons in List and Tree modes', () => {
+  it('renders 5 peer icon tabs with accessible names, counts, data-hint and zero blocking title attributes', () => {
+    const html = renderToStaticMarkup(
+      <GitViewTabBar
+        activeTab="stashes"
+        changeCount={4}
+        hasConflicts
+        stashCount={3}
+        commitCount={12}
+        hasOutput
+        onSelectTab={() => {}}
+      />,
+    );
+    const fragment = parseFragment(html);
+    const tabs = findElements(fragment.childNodes, (el) => getAttr(el, 'role') === 'tab');
+    assert.equal(tabs.length, 5, 'expected 5 peer icon tabs');
+    for (const tab of tabs) {
+      assert.ok(getAttr(tab, 'aria-label'), 'every icon tab must expose aria-label');
+      assert.ok(getAttr(tab, 'data-hint'), 'every icon tab must expose data-hint for top-layer tooltip');
+      assert.equal(getAttr(tab, 'title'), undefined, 'icon tab must not carry native title that blocks icon-button-hint');
+    }
+    const selectedTabs = tabs.filter((t) => getAttr(t, 'aria-selected') === 'true');
+    assert.equal(selectedTabs.length, 1);
+    assert.match(getAttr(selectedTabs[0]!, 'aria-label') ?? '', /Stash/);
+  });
+
+  it('renders Changes sidebar with local-ignore isolation, alert breakthrough, formatting-only tag, and tooltip-clean icon buttons', () => {
+    const ignored = new Set(['scripts/local-dev.sh', 'src/core/merge.ts']);
+    const fmtOnly = new Set(['README.md']);
+
     for (const viewMode of ['list', 'tree'] as const) {
       const html = renderToStaticMarkup(
         <GitChangesSidebar
@@ -89,6 +129,9 @@ describe('Git M1 Source Control sidebar layout, compact tree folding and AGENTS.
           amend={false}
           busy={false}
           selectedFile={{ section: 'staged', path: 'src/renderer/pages/git.tsx' }}
+          locallyIgnoredPaths={ignored}
+          blockedIgnoredPaths={new Set()}
+          formattingOnlyPaths={fmtOnly}
           onFilterChange={() => {}}
           onViewModeChange={() => {}}
           onCommitMessageChange={() => {}}
@@ -103,6 +146,8 @@ describe('Git M1 Source Control sidebar layout, compact tree folding and AGENTS.
           onRequestDiscardPaths={() => {}}
           onRequestDiscardAll={() => {}}
           onCopyPath={() => {}}
+          onToggleLocalIgnorePath={() => {}}
+          onOpenLocalIgnoreDialog={() => {}}
           onContinueOperation={() => {}}
           onSkipOperation={() => {}}
           onAbortOperation={() => {}}
@@ -110,34 +155,77 @@ describe('Git M1 Source Control sidebar layout, compact tree folding and AGENTS.
       );
       const fragment = parseFragment(html);
       const rows = findElements(fragment.childNodes, (el) => hasClass(el, 'git-change-row'));
-      assert.equal(rows.length, 5, `expected all 5 file rows in ${viewMode} mode`);
+      // `scripts/local-dev.sh` is collapsed in "已本地忽略 (1)" by default, while conflicted `src/core/merge.ts` breaks through!
+      assert.equal(rows.length, 5, `expected 5 visible rows (conflicted breakthrough + 2 staged + 2 non-ignored unstaged) in ${viewMode}`);
 
       for (const row of rows) {
         const badges = findElements(row.childNodes, (el) => hasClass(el, 'git-status-badge'));
-        assert.equal(badges.length, 1, 'each change row must carry exactly one right-hand status badge');
-        // Status badge must be the last element child in the row so right edges align vertically
+        assert.equal(badges.length, 1);
+        assert.ok(getAttr(badges[0]!, 'data-hint'), 'status badge must carry data-hint');
         const elementChildren = row.childNodes.filter(isElement);
-        assert.ok(hasClass(elementChildren.at(-1)!, 'git-status-badge'), 'status badge must be the rightmost slot of .git-change-row');
+        assert.ok(hasClass(elementChildren.at(-1)!, 'git-status-badge'), 'status badge must be rightmost slot');
       }
 
+      // Formatting-only tag appears on README.md
+      const fmtBadges = findElements(fragment.childNodes, (el) => hasClass(el, 'git-fmt-only-pill'));
+      assert.equal(fmtBadges.length, 1);
+
+      // Local-ignore breakthrough tag appears on conflicted `src/core/merge.ts`
+      const breakthroughBadges = findElements(fragment.childNodes, (el) => hasClass(el, 'git-ignore-alert-pill'));
+      assert.equal(breakthroughBadges.length, 1);
+
+      // Zero icon-only buttons carry `title` (so `installIconButtonHints` always triggers)
+      const iconBtns = findElements(
+        fragment.childNodes,
+        (el) => el.tagName === 'button' && !/[\p{L}\p{N}]/u.test(textContent(el)),
+      );
+      assert.ok(iconBtns.length > 0);
+      for (const btn of iconBtns) {
+        assert.ok(getAttr(btn, 'aria-label') || getAttr(btn, 'data-hint'), 'icon button must have aria-label or data-hint');
+        assert.equal(getAttr(btn, 'title'), undefined, `icon button "${getAttr(btn, 'aria-label')}" must not set native title`);
+      }
+
+      // Zero nested buttons & zero inline style attributes
       const nestedButtons = findElements(
         fragment.childNodes,
         (el) => el.tagName === 'button' && findElements(el.childNodes, (inner) => inner.tagName === 'button').length > 0,
       );
-      assert.equal(nestedButtons.length, 0, `must not nest <button> elements in ${viewMode} mode`);
-
-      // Zero inline style attributes anywhere in rendered markup (CSP style-src 'self')
+      assert.equal(nestedButtons.length, 0);
       const inlineStyled = findElements(fragment.childNodes, (el) => getAttr(el, 'style') !== undefined);
-      assert.equal(inlineStyled.length, 0, 'rendered markup must contain zero inline style attributes');
+      assert.equal(inlineStyled.length, 0);
     }
   });
 
-  it('enforces AGENTS.md zero single-side color bars across git.css', () => {
+  it('renders GitReadOnlyFileList master-detail file list in List and Tree modes with right-aligned badges', () => {
+    const files: GitCommitFileEntry[] = [
+      { path: 'src/engine/processor.ts', oldPath: null, status: 'M', score: null },
+      { path: 'src/modern-service.ts', oldPath: 'src/legacy-name.ts', status: 'R', score: 96 },
+    ];
+    for (const mode of ['list', 'tree'] as const) {
+      const html = renderToStaticMarkup(
+        <GitReadOnlyFileList
+          title="暂存变更文件"
+          files={files}
+          selectedPath="src/engine/processor.ts"
+          viewMode={mode}
+          onViewModeChange={() => {}}
+          onSelectPath={() => {}}
+          onCopyPath={() => {}}
+        />,
+      );
+      const fragment = parseFragment(html);
+      const rows = findElements(fragment.childNodes, (el) => hasClass(el, 'git-change-row'));
+      assert.equal(rows.length, 2);
+    }
+  });
+
+  it('enforces AGENTS.md zero single-side color bars and non-zero collapsible body top padding across git.css', () => {
     const css = readFileSync('src/renderer/pages/git.css', 'utf8');
     assert.doesNotMatch(css, /border-(left|right|top|bottom)\s*:\s*[^;]*(var\(--(primary|accent|warning|destructive|success|ring)|oklch)/);
     assert.doesNotMatch(css, /box-shadow\s*:\s*inset\s+[1-9][0-9]*px\s+0/);
     assert.doesNotMatch(css, /box-shadow\s*:\s*inset\s+-[1-9][0-9]*px\s+0/);
     assert.doesNotMatch(css, /box-shadow\s*:\s*inset\s+0\s+[1-9][0-9]*px/);
     assert.doesNotMatch(css, /box-shadow\s*:\s*inset\s+0\s+-[1-9][0-9]*px/);
+    assert.doesNotMatch(css, /\.git-drawer-body\s*\{\s*padding:\s*0\s/);
   });
 });

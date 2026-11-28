@@ -7,6 +7,7 @@ import { GIT_CHANGED_CHANNEL, interruptedGit, interruptedGitCore, parseGitCoreRe
 import type { GitCoreOperation, GitOperation, GitValue } from '../contracts/git-wire';
 import { GitRunner } from './git-runner';
 import type { GitTarget, GitTimings } from './git-runner';
+import { GitLocalIgnoreStore } from './git-local-ignore-store';
 
 export interface GitHostPorts {
   request(operation: GitCoreOperation, input: unknown): Promise<unknown>;
@@ -17,6 +18,7 @@ export interface GitHostPorts {
   broadcast(channel: string, payload: unknown): void;
   /** The login shell environment, read once by the caller (KTD2). */
   environment(): Promise<NodeJS.ProcessEnv>;
+  localIgnoreFile?: string;
   now?(): string;
   timings?: Partial<GitTimings>;
 }
@@ -29,11 +31,13 @@ const expired = <T>(): Result<T> =>
 /** IPC boundary for Git (KTD1): window-bound directory selections, registrations through the Worker, git through the runner. */
 export class GitHost {
   readonly runner: GitRunner;
+  readonly localIgnoreStore: GitLocalIgnoreStore;
   private closing = false;
   private readonly selections = new Map<string, { windowId: number; root: string }>();
 
   constructor(private readonly ports: GitHostPorts) {
     this.runner = new GitRunner({ environment: ports.environment, now: ports.now ?? (() => new Date().toISOString()), timings: ports.timings });
+    this.localIgnoreStore = new GitLocalIgnoreStore(ports.localIgnoreFile);
   }
 
   /** GIT-R14: no new requests; the caller then waits up to 10 s for queued writes with `runner.drain`. */
@@ -78,6 +82,19 @@ export class GitHost {
       case 'git.lastOutput': {
         const repo = await this.target(value.repositoryId as string); if (!repo.ok) return repo;
         return success(this.runner.lastOutput(repo.value.id));
+      }
+      case 'git.getLocalIgnore': {
+        const repo = await this.target(value.repositoryId as string); if (!repo.ok) return repo;
+        const rulesText = await this.localIgnoreStore.get(repo.value.id);
+        return success({ repositoryId: repo.value.id, rulesText });
+      }
+      case 'git.setLocalIgnore': {
+        const repo = await this.target(value.repositoryId as string); if (!repo.ok) return repo;
+        if (this.closing) return unavailable();
+        const saved = await this.localIgnoreStore.set(repo.value.id, value.rulesText as string);
+        if (!this.closing) this.ports.broadcast(GIT_CHANGED_CHANNEL,
+          { type: 'git.changed', projectId: repo.value.projectId, repositoryId: repo.value.id, reason: 'operation' } satisfies GitChanged);
+        return success({ repositoryId: repo.value.id, rulesText: saved });
       }
       case 'git.status': return this.read(value, target => this.runner.status(target).then(success));
       case 'git.changes': return this.read(value, target => this.runner.changes(target));

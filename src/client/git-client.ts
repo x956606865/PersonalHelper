@@ -58,6 +58,8 @@ export function createGitClient(transport: {
     abortOperation: input => request('git.abortOperation', input),
     skipOperation: input => request('git.skipOperation', input),
     lastOutput: input => request('git.lastOutput', input),
+    getLocalIgnore: input => request('git.getLocalIgnore', input),
+    setLocalIgnore: input => request('git.setLocalIgnore', input),
     subscribe: listener => transport.onChanged(raw => {
       const event = gitChangedSchema.safeParse(raw);
       if (!event.success) return;

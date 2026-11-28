@@ -1,8 +1,17 @@
 import { useState } from 'react';
-import type { KeyboardEvent } from 'react';
-import type { GitChangeEntry, GitChanges, GitConflictEntry, GitFileStatus, GitStatus } from '../../contracts/git';
+import type { KeyboardEvent, ReactNode } from 'react';
+import type {
+  GitChangeEntry,
+  GitChanges,
+  GitCommitFileEntry,
+  GitConflictEntry,
+  GitFileStatus,
+  GitStatus,
+} from '../../contracts/git';
 import { Icon } from '../components/icon';
+import type { IconName } from '../components/icon';
 
+export type GitWorkbenchTab = 'changes' | 'stashes' | 'commits' | 'cherry-pick' | 'output';
 export type ChangeSection = 'conflicted' | 'staged' | 'unstaged';
 export type SelectedGitFile = { section: ChangeSection; path: string };
 export type ChangeViewMode = 'list' | 'tree';
@@ -82,12 +91,12 @@ function collectDirPaths<T extends { path: string }>(node: ChangeTreeDir<T>): st
   return out;
 }
 
-function splitFileName(relPath: string): { name: string; dir: string } {
+export function splitFileName(relPath: string): { name: string; dir: string } {
   const idx = relPath.lastIndexOf('/');
   return idx < 0 ? { name: relPath, dir: '' } : { name: relPath.slice(idx + 1), dir: relPath.slice(0, idx) };
 }
 
-const STATUS_LABELS: Record<GitFileStatus, string> = {
+export const STATUS_LABELS: Record<GitFileStatus, string> = {
   M: '已修改 (Modified)',
   A: '已新增 (Added)',
   D: '已删除 (Deleted)',
@@ -108,6 +117,277 @@ const CONFLICT_LABELS: Record<GitConflictEntry['code'], string> = {
 
 const clampDepth = (d: number) => Math.min(7, Math.max(0, d));
 
+/* ---------------- Top 5 Peer Icon Tab Bar (GIT-R34) ---------------- */
+
+export interface GitViewTabBarProps {
+  activeTab: GitWorkbenchTab;
+  changeCount: number;
+  hasConflicts: boolean;
+  stashCount: number;
+  commitCount: number;
+  timelinePath?: string | null;
+  hasOutput: boolean;
+  onSelectTab: (tab: GitWorkbenchTab) => void;
+}
+
+export function GitViewTabBar({
+  activeTab,
+  changeCount,
+  hasConflicts,
+  stashCount,
+  commitCount,
+  timelinePath,
+  hasOutput,
+  onSelectTab,
+}: GitViewTabBarProps) {
+  const items: {
+    id: GitWorkbenchTab;
+    icon: IconName;
+    label: string;
+    hint: string;
+    badge?: number;
+    badgeWarn?: boolean;
+    dot?: boolean;
+  }[] = [
+    {
+      id: 'changes',
+      icon: 'listChecks',
+      label: '文件变动',
+      hint: hasConflicts ? `文件变动与提交（存在待解决冲突 · 共 ${changeCount} 项）` : `文件变动与提交 (${changeCount})`,
+      ...(changeCount > 0 ? { badge: changeCount, badgeWarn: hasConflicts } : {}),
+    },
+    {
+      id: 'stashes',
+      icon: 'archive',
+      label: 'Stashes 暂存堆栈',
+      hint: `Stashes 暂存堆栈 (${stashCount})`,
+      ...(stashCount > 0 ? { badge: stashCount } : {}),
+    },
+    {
+      id: 'commits',
+      icon: 'gitCommit',
+      label: '提交历史',
+      hint: timelinePath ? `单文件演进历史：${timelinePath}` : `提交历史记录 (${commitCount})`,
+      dot: Boolean(timelinePath),
+    },
+    {
+      id: 'cherry-pick',
+      icon: 'swap',
+      label: '摘取提交',
+      hint: '从其他分支摘取提交 (Cherry-pick)',
+    },
+    {
+      id: 'output',
+      icon: 'terminal',
+      label: 'Git 命令日志',
+      hint: '最近一次 Git 命令输出日志',
+      dot: hasOutput,
+    },
+  ];
+
+  return (
+    <div className="git-view-tabbar" role="tablist" aria-label="Git 视图切换">
+      {items.map((item) => {
+        const selected = activeTab === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            className={`git-view-tab${selected ? ' is-active' : ''}`}
+            aria-selected={selected}
+            aria-label={item.label}
+            data-hint={item.hint}
+            onClick={() => onSelectTab(item.id)}
+          >
+            <Icon name={item.icon} size={16} />
+            {item.badge !== undefined && (
+              <span className={`git-view-tab-badge${item.badgeWarn ? ' is-warn' : ''}`}>{item.badge}</span>
+            )}
+            {item.badge === undefined && item.dot && <span className="git-view-tab-dot" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------------- Reusable Master-Detail File List (Stashes / Commits / Cherry-Pick) ---------------- */
+
+export interface GitReadOnlyFileListProps {
+  title: string;
+  files: GitCommitFileEntry[];
+  selectedPath: string | null;
+  viewMode: ChangeViewMode;
+  headerActions?: ReactNode;
+  emptyText?: string;
+  onViewModeChange: (mode: ChangeViewMode) => void;
+  onSelectPath: (path: string) => void;
+  onCopyPath: (path: string) => void;
+  onOpenFileHistory?: (path: string) => void;
+}
+
+export function GitReadOnlyFileList({
+  title,
+  files,
+  selectedPath,
+  viewMode,
+  headerActions,
+  emptyText = '暂无变更文件',
+  onViewModeChange,
+  onSelectPath,
+  onCopyPath,
+  onOpenFileHistory,
+}: GitReadOnlyFileListProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
+
+  const toggleDir = (key: string) => setCollapsedDirs((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const renderRow = (entry: GitCommitFileEntry, displayName: string, dirHint: string, depth: number) => {
+    const isSelected = selectedPath === entry.path;
+    const statusDesc = entry.oldPath
+      ? `${STATUS_LABELS[entry.status]}（自 ${entry.oldPath}）`
+      : STATUS_LABELS[entry.status];
+    return (
+      <div
+        key={entry.path}
+        className={`git-change-row${isSelected ? ' is-selected' : ''}`}
+        data-depth={clampDepth(depth)}
+      >
+        <button
+          type="button"
+          className="git-change-select"
+          aria-current={isSelected ? 'true' : undefined}
+          title={`${entry.path} · ${statusDesc}`}
+          onClick={() => onSelectPath(entry.path)}
+        >
+          <span className={`git-change-name${entry.status === 'D' ? ' is-deleted' : ''}`}>{displayName}</span>
+          {entry.oldPath && <span className="git-change-dir">← {splitFileName(entry.oldPath).name}</span>}
+          {!entry.oldPath && dirHint && <span className="git-change-dir">{dirHint}</span>}
+        </button>
+        <div className="git-change-actions">
+          {onOpenFileHistory && entry.status !== 'U' && (
+            <button
+              type="button"
+              className="git-row-icon-btn"
+              aria-label={`查看文件历史 ${entry.path}`}
+              data-hint="查看单文件演进历史 (git log --follow)"
+              onClick={() => onOpenFileHistory(entry.path)}
+            >
+              <Icon name="clock" size={12} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="git-row-icon-btn"
+            aria-label={`复制路径 ${entry.path}`}
+            data-hint="复制文件相对路径"
+            onClick={() => onCopyPath(entry.path)}
+          >
+            <Icon name="copy" size={12} />
+          </button>
+        </div>
+        <span
+          className={`git-status-badge status-${entry.status.toLowerCase()}`}
+          data-hint={statusDesc}
+          aria-label={`状态 ${entry.status}`}
+        >
+          {entry.status}
+        </span>
+      </div>
+    );
+  };
+
+  function renderTree(nodes: ChangeTreeNode<GitCommitFileEntry>[], depth: number): ReactNode {
+    return nodes.map((node) => {
+      if (node.kind === 'file') {
+        return renderRow(node.entry, node.name, '', depth);
+      }
+      const isClosed = Boolean(collapsedDirs[node.path]);
+      const count = collectDirPaths(node).length;
+      return (
+        <div key={node.path} className="git-tree-dir-block">
+          <div className="git-tree-dir-row" data-depth={clampDepth(depth)}>
+            <button
+              type="button"
+              className="git-tree-dir-toggle"
+              aria-expanded={!isClosed}
+              onClick={() => toggleDir(node.path)}
+            >
+              <Icon name={isClosed ? 'chevronRight' : 'chevronDown'} size={12} />
+              <Icon name="folder" size={12} />
+              <span className="git-tree-dir-label">{node.label}</span>
+            </button>
+            <span className="git-dir-count">{count}</span>
+          </div>
+          {!isClosed && renderTree(node.children, depth + 1)}
+        </div>
+      );
+    });
+  }
+
+  return (
+    <section className="git-subpanel">
+      <div className="git-subpanel-head">
+        <button
+          type="button"
+          className="git-subpanel-toggle"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed((v) => !v)}
+        >
+          <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} />
+          <span className="git-subpanel-title">{title}</span>
+          <span className="badge git-group-badge">{files.length}</span>
+        </button>
+        <div className="git-subpanel-head-right">
+          {headerActions}
+          <div className="segmented git-view-toggle" role="group" aria-label="文件展示模式">
+            <button
+              type="button"
+              aria-label="列表视图"
+              data-hint="列表视图 (List)"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => onViewModeChange('list')}
+            >
+              <Icon name="menu" size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label="目录树视图"
+              data-hint="紧凑目录树视图 (Tree)"
+              aria-pressed={viewMode === 'tree'}
+              onClick={() => onViewModeChange('tree')}
+            >
+              <Icon name="folderTree" size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+      {!collapsed && (
+        <div className="git-subpanel-body">
+          {files.length === 0 ? (
+            <p className="caption muted git-clean-hint">{emptyText}</p>
+          ) : (
+            <div className="git-group-list">
+              {viewMode === 'list'
+                ? files.map((f) => {
+                    const { name, dir } = splitFileName(f.path);
+                    return renderRow(f, name, dir, 0);
+                  })
+                : renderTree(buildCompactChangeTree(files), 0)}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ---------------- Source Control Changes Pane (GIT-R15..R20, R35, R36) ---------------- */
+
+type ChangeSubGroup = 'conflicted' | 'blockedIgnored' | 'staged' | 'unstaged' | 'ignored';
+
 export interface GitChangesSidebarProps {
   status: Extract<GitStatus, { state: 'ready' }>;
   changes: GitChanges | undefined;
@@ -117,6 +397,9 @@ export interface GitChangesSidebarProps {
   amend: boolean;
   busy: boolean;
   selectedFile?: SelectedGitFile | null;
+  locallyIgnoredPaths?: ReadonlySet<string>;
+  blockedIgnoredPaths?: ReadonlySet<string>;
+  formattingOnlyPaths?: ReadonlySet<string>;
   onFilterChange: (value: string) => void;
   onViewModeChange: (mode: ChangeViewMode) => void;
   onCommitMessageChange: (value: string) => void;
@@ -130,8 +413,11 @@ export interface GitChangesSidebarProps {
   onUnstageAll: () => void;
   onRequestDiscardPaths: (paths: string[], hasUntracked: boolean) => void;
   onRequestDiscardAll: () => void;
+  onRequestDiscardFormattingOnly?: (paths: string[]) => void;
   onCopyPath: (path: string) => void;
   onOpenFileHistory?: (path: string) => void;
+  onToggleLocalIgnorePath?: (path: string, currentlyIgnored: boolean) => void;
+  onOpenLocalIgnoreDialog?: () => void;
   onContinueOperation: () => void;
   onSkipOperation: () => void;
   onAbortOperation: () => void;
@@ -147,6 +433,9 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     amend,
     busy,
     selectedFile,
+    locallyIgnoredPaths,
+    blockedIgnoredPaths,
+    formattingOnlyPaths,
     onFilterChange,
     onViewModeChange,
     onCommitMessageChange,
@@ -160,17 +449,22 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     onUnstageAll,
     onRequestDiscardPaths,
     onRequestDiscardAll,
+    onRequestDiscardFormattingOnly,
     onCopyPath,
     onOpenFileHistory,
+    onToggleLocalIgnorePath,
+    onOpenLocalIgnoreDialog,
     onContinueOperation,
     onSkipOperation,
     onAbortOperation,
   } = props;
 
-  const [collapsedSections, setCollapsedSections] = useState<Record<ChangeSection, boolean>>({
+  const [collapsedSections, setCollapsedSections] = useState<Record<ChangeSubGroup, boolean>>({
     conflicted: false,
+    blockedIgnored: false,
     staged: false,
     unstaged: false,
+    ignored: true,
   });
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
 
@@ -179,7 +473,26 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
   const staged = (changes?.staged ?? []).filter(
     (c) => !needle || c.path.toLowerCase().includes(needle) || (c.oldPath?.toLowerCase().includes(needle) ?? false),
   );
-  const unstaged = (changes?.unstaged ?? []).filter((c) => !needle || c.path.toLowerCase().includes(needle));
+  const allUnstaged = (changes?.unstaged ?? []).filter((c) => !needle || c.path.toLowerCase().includes(needle));
+
+  // Partition unstaged into: blocked-ignored breakthrough alerts, normal visible unstaged, and hidden locally-ignored
+  const blockedIgnoredEntries: GitChangeEntry[] = [];
+  const visibleUnstaged: GitChangeEntry[] = [];
+  const ignoredUnstaged: GitChangeEntry[] = [];
+  for (const item of allUnstaged) {
+    const isIgnored = Boolean(locallyIgnoredPaths?.has(item.path));
+    if (isIgnored && blockedIgnoredPaths?.has(item.path)) {
+      blockedIgnoredEntries.push(item);
+    } else if (isIgnored) {
+      ignoredUnstaged.push(item);
+    } else {
+      visibleUnstaged.push(item);
+    }
+  }
+
+  const visibleFormattingOnlyPaths = visibleUnstaged
+    .filter((c) => formattingOnlyPaths?.has(c.path))
+    .map((c) => c.path);
 
   const firstLineLen = (commitMessage.split('\n')[0] ?? '').length;
   const hasConflicts = (changes?.conflicted.length ?? status.conflicted.length) > 0;
@@ -193,7 +506,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     }
   };
 
-  const toggleSection = (sec: ChangeSection) =>
+  const toggleSection = (sec: ChangeSubGroup) =>
     setCollapsedSections((prev) => ({ ...prev, [sec]: !prev[sec] }));
 
   const toggleDir = (key: string) =>
@@ -201,6 +514,8 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
 
   const renderConflictRow = (entry: GitConflictEntry, displayName: string, dirHint: string, depth: number) => {
     const isSelected = selectedFile?.section === 'conflicted' && selectedFile.path === entry.path;
+    const isIgnoredBreakthrough = Boolean(locallyIgnoredPaths?.has(entry.path));
+    const conflictDesc = `${CONFLICT_LABELS[entry.code]} (${entry.code})`;
     return (
       <div
         key={`conflicted:${entry.path}`}
@@ -211,10 +526,18 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
           type="button"
           className="git-change-select"
           aria-current={isSelected ? 'true' : undefined}
-          title={`${entry.path} · ${CONFLICT_LABELS[entry.code]}`}
+          title={`${entry.path} · ${conflictDesc}`}
           onClick={() => onSelectFile({ section: 'conflicted', path: entry.path })}
         >
           <span className="git-change-name">{displayName}</span>
+          {isIgnoredBreakthrough && (
+            <span
+              className="git-ignore-alert-pill"
+              data-hint="该文件命中了本地忽略规则，但因发生合并冲突被强制穿透展示"
+            >
+              本地忽略·冲突
+            </span>
+          )}
           {dirHint && <span className="git-change-dir">{dirHint}</span>}
         </button>
         <div className="git-change-actions">
@@ -222,7 +545,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
             type="button"
             className="git-row-icon-btn"
             aria-label={`复制路径 ${entry.path}`}
-            title="复制相对路径"
+            data-hint="复制文件相对路径"
             onClick={() => onCopyPath(entry.path)}
           >
             <Icon name="copy" size={12} />
@@ -231,7 +554,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
             type="button"
             className="git-row-icon-btn"
             aria-label={`标记已解决并暂存 ${entry.path}`}
-            title="将当前工作区内容标为已解决并暂存"
+            data-hint="将当前工作区内容标为已解决并暂存"
             disabled={busy}
             onClick={() => onStagePaths([entry.path])}
           >
@@ -240,7 +563,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
         </div>
         <span
           className="git-status-badge status-conflict"
-          title={`${CONFLICT_LABELS[entry.code]} (${entry.code})`}
+          data-hint={conflictDesc}
           aria-label={`冲突状态 ${entry.code}`}
         >
           U
@@ -255,14 +578,18 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     displayName: string,
     dirHint: string,
     depth: number,
+    opts?: { isIgnored?: boolean; isBlockedAlert?: boolean },
   ) => {
     const isSelected = selectedFile?.section === section && selectedFile.path === entry.path;
     const statusDesc = entry.oldPath
       ? `${STATUS_LABELS[entry.status]}（自 ${entry.oldPath}${entry.score !== null ? ` · ${entry.score}%` : ''}）`
       : STATUS_LABELS[entry.status];
+    const isIgnored = Boolean(opts?.isIgnored || locallyIgnoredPaths?.has(entry.path));
+    const isFmtOnly = section === 'unstaged' && Boolean(formattingOnlyPaths?.has(entry.path));
+
     return (
       <div
-        key={`${section}:${entry.path}`}
+        key={`${section}:${opts?.isBlockedAlert ? 'blocked:' : opts?.isIgnored ? 'ignored:' : ''}${entry.path}`}
         className={`git-change-row${isSelected ? ' is-selected' : ''}`}
         data-depth={clampDepth(depth)}
       >
@@ -274,16 +601,55 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
           onClick={() => onSelectFile({ section, path: entry.path })}
         >
           <span className={`git-change-name${entry.status === 'D' ? ' is-deleted' : ''}`}>{displayName}</span>
+          {opts?.isBlockedAlert && (
+            <span
+              className="git-ignore-alert-pill"
+              data-hint="本地忽略文件阻拦了最近的切换分支或拉取操作，已强制置顶提醒处理"
+            >
+              阻拦告警
+            </span>
+          )}
+          {section === 'staged' && isIgnored && (
+            <span
+              className="git-ignore-alert-pill"
+              data-hint="该文件命中了本地忽略规则，但当前已处于暂存区，提交时会被一并提交"
+            >
+              本地忽略
+            </span>
+          )}
+          {isFmtOnly && (
+            <span
+              className="git-fmt-only-pill"
+              data-hint="仅包含空白、折行、引号或尾分号/尾逗号等纯格式化变化，代码逻辑未变"
+            >
+              仅格式
+            </span>
+          )}
           {entry.oldPath && <span className="git-change-dir">← {splitFileName(entry.oldPath).name}</span>}
           {!entry.oldPath && dirHint && <span className="git-change-dir">{dirHint}</span>}
         </button>
         <div className="git-change-actions">
+          {section === 'unstaged' && onToggleLocalIgnorePath && (
+            <button
+              type="button"
+              className="git-row-icon-btn"
+              aria-label={isIgnored ? `移出本地忽略 ${entry.path}` : `本地忽略 ${entry.path}`}
+              data-hint={
+                isIgnored
+                  ? '恢复在变动列表中显示（移出本地忽略）'
+                  : '加入本地忽略（仅本软件内隐藏且全部暂存时跳过，遇冲突自动提醒）'
+              }
+              onClick={() => onToggleLocalIgnorePath(entry.path, isIgnored)}
+            >
+              <Icon name={isIgnored ? 'eye' : 'eyeOff'} size={12} />
+            </button>
+          )}
           {onOpenFileHistory && !entry.untracked && (
             <button
               type="button"
               className="git-row-icon-btn"
               aria-label={`查看文件历史 ${entry.path}`}
-              title="查看单文件提交历史"
+              data-hint="查看单文件提交历史 (Timeline)"
               onClick={() => onOpenFileHistory(entry.path)}
             >
               <Icon name="clock" size={12} />
@@ -293,7 +659,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
             type="button"
             className="git-row-icon-btn"
             aria-label={`复制路径 ${entry.path}`}
-            title="复制相对路径"
+            data-hint="复制文件相对路径"
             onClick={() => onCopyPath(entry.path)}
           >
             <Icon name="copy" size={12} />
@@ -303,7 +669,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
               type="button"
               className="git-row-icon-btn"
               aria-label={`放弃更改 ${entry.path}`}
-              title={entry.untracked ? '删除未跟踪文件' : '放弃工作区更改'}
+              data-hint={entry.untracked ? '从磁盘删除此未跟踪文件' : '放弃工作区更改并还原'}
               disabled={busy}
               onClick={() => onRequestDiscardPaths([entry.path], entry.untracked)}
             >
@@ -315,7 +681,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
               type="button"
               className="git-row-icon-btn"
               aria-label={`暂存 ${entry.path}`}
-              title="暂存更改"
+              data-hint="暂存此文件更改 (git add)"
               disabled={busy}
               onClick={() => onStagePaths([entry.path])}
             >
@@ -326,7 +692,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
               type="button"
               className="git-row-icon-btn"
               aria-label={`取消暂存 ${entry.path}`}
-              title="取消暂存"
+              data-hint="取消暂存此文件 (Unstage)"
               disabled={busy}
               onClick={() => onUnstagePaths([entry.path])}
             >
@@ -336,7 +702,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
         </div>
         <span
           className={`git-status-badge status-${entry.status.toLowerCase()}`}
-          title={statusDesc}
+          data-hint={statusDesc}
           aria-label={`状态 ${entry.status}`}
         >
           {entry.status}
@@ -346,16 +712,17 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
   };
 
   function renderTreeNodes<T extends { path: string }>(
+    groupKey: string,
     section: ChangeSection,
     nodes: ChangeTreeNode<T>[],
     depth: number,
-    renderLeaf: (entry: T, name: string, depth: number) => React.ReactNode,
-  ): React.ReactNode {
+    renderLeaf: (entry: T, name: string, depth: number) => ReactNode,
+  ): ReactNode {
     return nodes.map((node) => {
       if (node.kind === 'file') {
         return renderLeaf(node.entry, node.name, depth);
       }
-      const dirKey = `${section}:${node.path}`;
+      const dirKey = `${groupKey}:${node.path}`;
       const isClosed = Boolean(collapsedDirs[dirKey]);
       const dirPaths = collectDirPaths(node);
       return (
@@ -372,12 +739,23 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
               <span className="git-tree-dir-label">{node.label}</span>
             </button>
             <div className="git-change-actions">
+              {section === 'unstaged' && onToggleLocalIgnorePath && groupKey !== 'ignored' && (
+                <button
+                  type="button"
+                  className="git-row-icon-btn"
+                  aria-label={`本地忽略目录 ${node.label}`}
+                  data-hint={`将目录 ${node.path}/ 加入本地忽略`}
+                  onClick={() => onToggleLocalIgnorePath(`${node.path}/`, false)}
+                >
+                  <Icon name="eyeOff" size={12} />
+                </button>
+              )}
               {section === 'unstaged' && (
                 <button
                   type="button"
                   className="git-row-icon-btn"
                   aria-label={`暂存目录 ${node.label}`}
-                  title="暂存此目录下全部文件"
+                  data-hint="暂存此目录下全部文件"
                   disabled={busy}
                   onClick={() => onStagePaths(dirPaths)}
                 >
@@ -389,7 +767,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                   type="button"
                   className="git-row-icon-btn"
                   aria-label={`取消暂存目录 ${node.label}`}
-                  title="取消暂存此目录下全部文件"
+                  data-hint="取消暂存此目录下全部文件"
                   disabled={busy}
                   onClick={() => onUnstagePaths(dirPaths)}
                 >
@@ -399,14 +777,16 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
             </div>
             <span className="git-dir-count">{dirPaths.length}</span>
           </div>
-          {!isClosed && renderTreeNodes(section, node.children, depth + 1, renderLeaf)}
+          {!isClosed && renderTreeNodes(groupKey, section, node.children, depth + 1, renderLeaf)}
         </div>
       );
     });
   }
 
+  const ignoredTotal = ignoredUnstaged.length;
+
   return (
-    <section className="git-scm-card" aria-label="源代码管理">
+    <div className="git-scm-pane" aria-label="源代码管理">
       <div className="git-commit-box">
         <div className="git-commit-input-wrap">
           <textarea
@@ -503,11 +883,41 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
             onChange={(e) => onFilterChange(e.target.value)}
           />
         </label>
+
+        {visibleFormattingOnlyPaths.length > 0 && onRequestDiscardFormattingOnly && (
+          <button
+            type="button"
+            className="btn btn-xs btn-ghost btn-icon git-toolbar-icon-btn"
+            aria-label="放弃全部纯格式更改"
+            data-hint={`一键放弃 ${visibleFormattingOnlyPaths.length} 个仅格式化改动的文件`}
+            disabled={busy}
+            onClick={() => onRequestDiscardFormattingOnly(visibleFormattingOnlyPaths)}
+          >
+            <Icon name="sparkles" size={14} />
+          </button>
+        )}
+
+        {onOpenLocalIgnoreDialog && (
+          <button
+            type="button"
+            className={`btn btn-xs btn-ghost btn-icon git-toolbar-icon-btn${(locallyIgnoredPaths?.size ?? 0) > 0 ? ' is-active-tool' : ''}`}
+            aria-label="本地忽略规则"
+            data-hint={
+              ignoredTotal > 0
+                ? `管理本地忽略规则（当前已隐藏 ${ignoredTotal} 个文件，仅本软件生效）`
+                : '配置本地忽略规则（仅本软件内隐藏文件，不写入仓库 .gitignore）'
+            }
+            onClick={onOpenLocalIgnoreDialog}
+          >
+            <Icon name="eyeOff" size={14} />
+          </button>
+        )}
+
         <div className="segmented git-view-toggle" role="group" aria-label="变更展示模式">
           <button
             type="button"
             aria-label="列表视图"
-            title="列表视图 (List)"
+            data-hint="列表视图 (List)"
             aria-pressed={viewMode === 'list'}
             onClick={() => onViewModeChange('list')}
           >
@@ -516,7 +926,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
           <button
             type="button"
             aria-label="目录树视图"
-            title="紧凑目录树视图 (Tree)"
+            data-hint="紧凑目录树视图 (Tree)"
             aria-pressed={viewMode === 'tree'}
             onClick={() => onViewModeChange('tree')}
           >
@@ -547,9 +957,34 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                       const { name, dir } = splitFileName(c.path);
                       return renderConflictRow(c, name, dir, 0);
                     })
-                  : renderTreeNodes('conflicted', buildCompactChangeTree(conflicted), 0, (c, name, depth) =>
+                  : renderTreeNodes('conflicted', 'conflicted', buildCompactChangeTree(conflicted), 0, (c, name, depth) =>
                       renderConflictRow(c, name, '', depth),
                     )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {blockedIgnoredEntries.length > 0 && (
+          <div className="git-change-group git-alert-group">
+            <div className="git-group-header">
+              <button
+                type="button"
+                className="git-group-toggle"
+                aria-expanded={!collapsedSections.blockedIgnored}
+                onClick={() => toggleSection('blockedIgnored')}
+              >
+                <Icon name={collapsedSections.blockedIgnored ? 'chevronRight' : 'chevronDown'} size={14} />
+                <span className="git-group-title">本地忽略阻拦告警</span>
+              </button>
+              <span className="badge badge-warning git-group-badge">{blockedIgnoredEntries.length}</span>
+            </div>
+            {!collapsedSections.blockedIgnored && (
+              <div className="git-group-list">
+                {blockedIgnoredEntries.map((c) => {
+                  const { name, dir } = splitFileName(c.path);
+                  return renderChangeRow('unstaged', c, name, dir, 0, { isIgnored: true, isBlockedAlert: true });
+                })}
               </div>
             )}
           </div>
@@ -572,7 +1007,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                   type="button"
                   className="git-row-icon-btn"
                   aria-label="全部取消暂存"
-                  title="全部取消暂存"
+                  data-hint="全部取消暂存 (git reset HEAD)"
                   disabled={busy}
                   onClick={onUnstageAll}
                 >
@@ -588,7 +1023,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                       const { name, dir } = splitFileName(c.path);
                       return renderChangeRow('staged', c, name, dir, 0);
                     })
-                  : renderTreeNodes('staged', buildCompactChangeTree(staged), 0, (c, name, depth) =>
+                  : renderTreeNodes('staged', 'staged', buildCompactChangeTree(staged), 0, (c, name, depth) =>
                       renderChangeRow('staged', c, name, '', depth),
                     )}
               </div>
@@ -607,13 +1042,13 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
               <Icon name={collapsedSections.unstaged ? 'chevronRight' : 'chevronDown'} size={14} />
               <span className="git-group-title">更改</span>
             </button>
-            {unstaged.length > 0 && (
+            {visibleUnstaged.length > 0 && (
               <div className="git-group-actions">
                 <button
                   type="button"
                   className="git-row-icon-btn"
                   aria-label="放弃全部更改"
-                  title="放弃全部工作区更改"
+                  data-hint="放弃列表中全部未暂存更改（跳过已本地忽略文件）"
                   disabled={busy}
                   onClick={onRequestDiscardAll}
                 >
@@ -623,7 +1058,11 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                   type="button"
                   className="git-row-icon-btn"
                   aria-label="全部暂存"
-                  title="全部暂存"
+                  data-hint={
+                    ignoredTotal > 0
+                      ? `暂存全部可见更改（自动跳过 ${ignoredTotal} 个本地忽略文件）`
+                      : '暂存全部工作区更改 (Stage All)'
+                  }
                   disabled={busy}
                   onClick={onStageAll}
                 >
@@ -631,32 +1070,77 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                 </button>
               </div>
             )}
-            <span className="badge git-group-badge">{unstaged.length}</span>
+            <span className="badge git-group-badge">{visibleUnstaged.length}</span>
           </div>
           {!collapsedSections.unstaged && (
             <div className="git-group-list">
-              {unstaged.length === 0 ? (
+              {visibleUnstaged.length === 0 ? (
                 <p className="git-clean-hint caption muted">
                   {needle
                     ? '没有匹配过滤条件的更改'
-                    : conflicted.length === 0 && staged.length === 0
-                      ? '工作区干净，没有未提交更改'
-                      : '没有未暂存的工作区更改'}
+                    : ignoredTotal > 0 && conflicted.length === 0 && staged.length === 0
+                      ? `可见更改已清空（另有 ${ignoredTotal} 个文件已本地忽略）`
+                      : conflicted.length === 0 && staged.length === 0
+                        ? '工作区干净，没有未提交更改'
+                        : '没有未暂存的工作区更改'}
                 </p>
               ) : viewMode === 'list' ? (
-                unstaged.map((c) => {
+                visibleUnstaged.map((c) => {
                   const { name, dir } = splitFileName(c.path);
                   return renderChangeRow('unstaged', c, name, dir, 0);
                 })
               ) : (
-                renderTreeNodes('unstaged', buildCompactChangeTree(unstaged), 0, (c, name, depth) =>
+                renderTreeNodes('unstaged', 'unstaged', buildCompactChangeTree(visibleUnstaged), 0, (c, name, depth) =>
                   renderChangeRow('unstaged', c, name, '', depth),
                 )
               )}
             </div>
           )}
         </div>
+
+        {ignoredUnstaged.length > 0 && (
+          <div className="git-change-group git-ignored-group">
+            <div className="git-group-header">
+              <button
+                type="button"
+                className="git-group-toggle"
+                aria-expanded={!collapsedSections.ignored}
+                onClick={() => toggleSection('ignored')}
+              >
+                <Icon name={collapsedSections.ignored ? 'chevronRight' : 'chevronDown'} size={14} />
+                <Icon name="eyeOff" size={12} />
+                <span className="git-group-title">已本地忽略</span>
+              </button>
+              {onOpenLocalIgnoreDialog && (
+                <div className="git-group-actions">
+                  <button
+                    type="button"
+                    className="git-row-icon-btn"
+                    aria-label="编辑本地忽略规则"
+                    data-hint="编辑本地忽略规则列表"
+                    onClick={onOpenLocalIgnoreDialog}
+                  >
+                    <Icon name="pencil" size={12} />
+                  </button>
+                </div>
+              )}
+              <span className="badge git-group-badge">{ignoredUnstaged.length}</span>
+            </div>
+            {!collapsedSections.ignored && (
+              <div className="git-group-list">
+                {viewMode === 'list'
+                  ? ignoredUnstaged.map((c) => {
+                      const { name, dir } = splitFileName(c.path);
+                      return renderChangeRow('unstaged', c, name, dir, 0, { isIgnored: true });
+                    })
+                  : renderTreeNodes('ignored', 'unstaged', buildCompactChangeTree(ignoredUnstaged), 0, (c, name, depth) =>
+                      renderChangeRow('unstaged', c, name, '', depth, { isIgnored: true }),
+                    )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
-    </section>
+    </div>
   );
 }

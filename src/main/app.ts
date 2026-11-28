@@ -920,6 +920,7 @@ if (!app.requestSingleInstanceLock()) {
         return selected.canceled ? null : selected.filePaths[0] ?? null;
       },
       projectDirectory: startAt,
+      localIgnoreFile: path.join(userData, 'git-local-ignore.json'),
     });
     for (const operation of gitOperationNames) {
       ipcMain.handle(gitChannels[operation], (event, ...args: unknown[]) => {

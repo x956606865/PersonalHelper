@@ -76,6 +76,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
   const repositories = new Map<string, GitRepository>();
   const selections = new Map<string, string>();
   const outputs = new Map<string, GitOutput>();
+  const localIgnores = new Map<string, string>();
   const listeners = new Set<(event: GitChanged) => void>();
   const emit = (event: GitChanged) => { for (const listener of [...listeners]) try { listener(structuredClone(event)); } catch {} };
 
@@ -473,6 +474,17 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       const repo = repositories.get(value.repositoryId); if (!repo) return notFound(value.repositoryId);
       return success(structuredClone(outputs.get(repo.id) ?? null));
     },
+    'git.getLocalIgnore': value => {
+      const repo = repositories.get(value.repositoryId); if (!repo) return notFound(value.repositoryId);
+      return success({ repositoryId: repo.id, rulesText: localIgnores.get(repo.id) ?? '' });
+    },
+    'git.setLocalIgnore': value => {
+      const repo = repositories.get(value.repositoryId); if (!repo) return notFound(value.repositoryId);
+      if (value.rulesText.trim()) localIgnores.set(repo.id, value.rulesText);
+      else localIgnores.delete(repo.id);
+      emit({ type: 'git.changed', projectId: repo.projectId, repositoryId: repo.id, reason: 'operation' });
+      return success({ repositoryId: repo.id, rulesText: localIgnores.get(repo.id) ?? '' });
+    },
   };
   /** The Mock treats "continue" as resolved outside: the stopped commit is applied, then the rest. */
   function sequencer(repositoryId: string, action: 'continue' | 'abort' | 'skip'): Result<GitOperationResult> {
@@ -519,6 +531,7 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         commit: input => call('git.commit', input), cherryPick: input => call('git.cherryPick', input),
         continueOperation: input => call('git.continueOperation', input), abortOperation: input => call('git.abortOperation', input),
         skipOperation: input => call('git.skipOperation', input), lastOutput: input => call('git.lastOutput', input),
+        getLocalIgnore: input => call('git.getLocalIgnore', input), setLocalIgnore: input => call('git.setLocalIgnore', input),
         subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       };
     },

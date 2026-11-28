@@ -401,6 +401,17 @@ export const gitCommitFileDiffInputSchema = z.strictObject({
   path: gitRelPathSchema,
 });
 
+export const gitLocalIgnoreSchema = z.strictObject({
+  repositoryId: taskIdSchema,
+  rulesText: z.string().max(32_768),
+});
+export type GitLocalIgnore = z.infer<typeof gitLocalIgnoreSchema>;
+
+export const gitSetLocalIgnoreInputSchema = z.strictObject({
+  ...repositoryRef,
+  rulesText: z.string().max(32_768),
+});
+
 export interface GitClient {
   chooseRepository(input?: { projectId?: string }): Promise<Result<GitSelection>>;
   register(input: z.input<typeof registerGitRepositorySchema>): Promise<Result<GitRepository>>;
@@ -449,5 +460,7 @@ export interface GitClient {
   abortOperation(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitOperationResult>>;
   skipOperation(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitOperationResult>>;
   lastOutput(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitOutput | null>>;
+  getLocalIgnore(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitLocalIgnore>>;
+  setLocalIgnore(input: z.input<typeof gitSetLocalIgnoreInputSchema>): Promise<Result<GitLocalIgnore>>;
   subscribe(listener: (event: GitChanged) => void): () => void;
 }

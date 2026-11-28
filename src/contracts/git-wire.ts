@@ -45,6 +45,8 @@ export const gitInputSchemas = {
   'git.abortOperation': git.gitRepositoryRefSchema,
   'git.skipOperation': git.gitRepositoryRefSchema,
   'git.lastOutput': git.gitRepositoryRefSchema,
+  'git.getLocalIgnore': git.gitRepositoryRefSchema,
+  'git.setLocalIgnore': git.gitSetLocalIgnoreInputSchema,
 } as const;
 export type GitOperation = keyof typeof gitInputSchemas;
 export const gitOperationNames = Object.keys(gitInputSchemas) as [GitOperation, ...GitOperation[]];
@@ -93,6 +95,8 @@ export const gitOutputSchemas = {
   'git.abortOperation': operationResult,
   'git.skipOperation': operationResult,
   'git.lastOutput': git.gitOutputSchema.nullable(),
+  'git.getLocalIgnore': git.gitLocalIgnoreSchema,
+  'git.setLocalIgnore': git.gitLocalIgnoreSchema,
 } as const;
 export type GitValue = z.infer<(typeof gitOutputSchemas)[GitOperation]>;
 
@@ -132,6 +136,8 @@ export function parseGitReply(operation: GitOperation, input: unknown, request?:
     }
     case 'git.status': return (value as git.GitStatus).repositoryId === repositoryId ? reply : undefined;
     case 'git.changes': return (value as git.GitChanges).repositoryId === repositoryId ? reply : undefined;
+    case 'git.getLocalIgnore': case 'git.setLocalIgnore':
+      return (value as git.GitLocalIgnore).repositoryId === repositoryId ? reply : undefined;
     case 'git.fetch': case 'git.pull': case 'git.push': case 'git.switchBranch':
     case 'git.stage': case 'git.unstage': case 'git.discard': case 'git.applyPatch': case 'git.resolveConflict': case 'git.commit':
     case 'git.stashPush': case 'git.stashApply': case 'git.stashPop': case 'git.stashDrop':
@@ -145,7 +151,7 @@ export function parseGitReply(operation: GitOperation, input: unknown, request?:
 const reads: readonly GitOperation[] = [
   'git.list', 'git.status', 'git.changes', 'git.headCommitMessage', 'git.diff', 'git.readConflict',
   'git.stashList', 'git.stashShow', 'git.log', 'git.commitDetail', 'git.commitFileDiff',
-  'git.branches', 'git.candidates', 'git.lastOutput', 'git.chooseRepository',
+  'git.branches', 'git.candidates', 'git.lastOutput', 'git.getLocalIgnore', 'git.chooseRepository',
 ];
 export const isGitMutation = (operation: GitOperation): boolean => !reads.includes(operation);
 /** A lost reply after a git command may still have changed the repository: read status instead of repeating it. */

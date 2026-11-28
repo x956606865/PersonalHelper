@@ -18,6 +18,9 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [fix/README.md](fix/README.md) | bug 起因与处理目录说明 | 用户要求记录 bug 处理时 |
 | [workstreams/WORKSTREAMS.md](workstreams/WORKSTREAMS.md) | 所有 workstream 的索引 | 新建、完成或归档 workstream 时 |
 | [workstreams/ACTIVE_WORKSTREAM.md](workstreams/ACTIVE_WORKSTREAM.md) | 当前 workstream 指针 | 切换 workstream 时 |
+| [workstreams/active/FTR-2026-11-28-git-workbench-v2/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-28-git-workbench-v2/IMPLEMENTATION_PLAN.md) | Git 工作台体验升级实施计划（M1 顶部 5 图标 Tab 同级主从布局/间距与 Hover 提示，M2 软件级本地忽略与冲突穿透，M3 词法 Token 流格式化差异过滤，M4 打包与截图验收） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
+| [workstreams/active/FTR-2026-11-28-git-workbench-v2/WALKTHROUGH.md](workstreams/active/FTR-2026-11-28-git-workbench-v2/WALKTHROUGH.md) | Git 工作台体验升级 M1–M4 完成说明：同级 5 图标 Tab 主从布局、全局图标 Hover 提示、软件级本地忽略与冲突穿透、词法 Token 流格式降噪及 10 张 V2 截图验收记录 | 归档前补充或修正验证结果时 |
+| [workstreams/active/FTR-2026-11-28-git-workbench-v2/NOTES.md](workstreams/active/FTR-2026-11-28-git-workbench-v2/NOTES.md) | Git 工作台 V2 已核对的代码事实（`icon-button-hints.ts` 互斥根因、间距根因、`json-file.ts` 规范与 `diffArrays` Context7 查证） | 实施中发现新的相关事实时 |
 | [workstreams/active/FTR-2026-11-28-git-workbench/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-28-git-workbench/IMPLEMENTATION_PLAN.md) | VS Code 全体验 Git 源代码管理工作台与三路冲突解决器实施计划（M1 变更树 List/Tree 与提交/Amend，M2 行内/并排 Diff 与语法着色，M3 Hunk 与多选行局部暂存，M4 三路冲突解决器，M5 Stash 预览/分支管理/提交与单文件 Timeline，M6 打包与 10 场景截图验收） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/active/FTR-2026-11-28-git-workbench/WALKTHROUGH.md](workstreams/active/FTR-2026-11-28-git-workbench/WALKTHROUGH.md) | Git 源代码管理工作台与三路冲突解决器 M1–M6 完成说明：关键决策、改动范围、自动化门禁与 10 张打包版截图验收记录及回滚说明 | 归档前补充或修正验证结果时 |
 | [workstreams/active/FTR-2026-11-28-git-workbench/NOTES.md](workstreams/active/FTR-2026-11-28-git-workbench/NOTES.md) | Git 工作台架构事实与实现技术细则（Worker/Main 职责、CSP 禁内联样式、禁单边色条配色、空仓/二进制/局部行补丁算法与 jsdiff 9.0.0 查证） | 实施中发现新的相关事实时 |

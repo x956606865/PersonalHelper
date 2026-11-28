@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parsePatch } from 'diff';
-import { buildDiffModel, buildHunkPatch, buildSelectedLinesPatch, tokenizeCodeLine } from '../src/core/git-diff';
+import {
+  buildDiffModel,
+  buildHunkPatch,
+  buildSelectedLinesPatch,
+  isFormattingOnlyChange,
+  tokenizeCodeLine,
+} from '../src/core/git-diff';
 
 describe('Git M2 diff model: inline & side-by-side alignment, word diff, context folding and syntax tokenizer', () => {
   it('pairs modified blocks in side-by-side mode and computes word-level spans on replaced lines', () => {
@@ -152,5 +158,99 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     });
     assert.ok(noNlPatch);
     assert.match(noNlPatch, /\\ No newline at end of file/);
+  });
+
+  it('M3-V2 (GIT-R36): detects pure formatting noise (wrapping, quotes, trailing commas, semicolons, arrow parens) vs real semantic edits', () => {
+    const colleagueFormattedOld = [
+      "import { runTask, TaskConfig } from './runner'",
+      '',
+      'export function execute(items: string[]) {',
+      "  const cfg: TaskConfig = { mode: 'strict', retries: 3, tags: ['a', 'b'] }",
+      '  return items.map(item => runTask(item, cfg))',
+      '}',
+    ].join('\n') + '\n';
+
+    const myPrettierSavedNew = [
+      'import {',
+      '  runTask,',
+      '  TaskConfig,',
+      '} from "./runner";',
+      '',
+      'export function execute(items: string[]) {',
+      '  const cfg: TaskConfig = {',
+      '    mode: "strict",',
+      '    retries: 3,',
+      '    tags: ["a", "b"],',
+      '  };',
+      '  return items.map((item) =>',
+      '    runTask(item, cfg),',
+      '  );',
+      '}',
+    ].join('\n') + '\n';
+
+    assert.equal(isFormattingOnlyChange(colleagueFormattedOld, myPrettierSavedNew, 'src/service.ts'), true);
+
+    const foldedModel = buildDiffModel(colleagueFormattedOld, myPrettierSavedNew, {
+      filePath: 'src/service.ts',
+      filterFormattingNoise: true,
+    });
+    assert.equal(foldedModel.formattingOnlyFile, true);
+    assert.ok(foldedModel.inlineRows.some((r) => r.type === 'formatting-fold'));
+    // Expanding the formatting fold reveals the underlying lines on demand
+    const expandedModel = buildDiffModel(colleagueFormattedOld, myPrettierSavedNew, {
+      filePath: 'src/service.ts',
+      filterFormattingNoise: true,
+      expandedFolds: { 'fmt-hunk-0': 'all' },
+    });
+    assert.equal(expandedModel.inlineRows.some((r) => r.type === 'formatting-fold'), false);
+
+    // Mixed hunk: 15 lines of Prettier reformatting hiding ONE real change (`retries: 3` -> `retries: 5`)!
+    const mixedNew = myPrettierSavedNew.replace('retries: 3,', 'retries: 5,');
+    assert.equal(isFormattingOnlyChange(colleagueFormattedOld, mixedNew, 'src/service.ts'), false);
+
+    const mixedModel = buildDiffModel(colleagueFormattedOld, mixedNew, {
+      filePath: 'src/service.ts',
+      filterFormattingNoise: true,
+    });
+    assert.equal(mixedModel.formattingOnlyFile, false);
+    const addLines = mixedModel.inlineRows.filter((r) => r.type === 'line' && r.kind === 'add');
+    const semanticAddLines = addLines.filter((r) => r.type === 'line' && !r.formattingNoise);
+    const dimmedAddLines = addLines.filter((r) => r.type === 'line' && r.formattingNoise);
+
+    assert.equal(semanticAddLines.length, 1, 'only the single line with `retries: 5` should remain un-dimmed');
+    assert.ok(dimmedAddLines.length >= 6, 'all pure-reformat lines around it must be marked formattingNoise');
+    if (semanticAddLines[0]?.type === 'line') {
+      assert.match(semanticAddLines[0].text, /retries:\s*5/);
+      const changedTokens = (semanticAddLines[0].wordSpans ?? []).filter((s) => s.changed).map((s) => s.text.trim());
+      assert.deepEqual(changedTokens, ['5'], 'only `5` (not the trailing comma or indentation) should be highlighted');
+    }
+
+    // String interior spaces/semicolons and Python indentation changes are NEVER falsely dismissed as formatting noise!
+    assert.equal(
+      isFormattingOnlyChange('const msg = "hello world";\n', 'const msg = "hello  world";\n', 'src/a.ts'),
+      false,
+      'whitespace inside string literal is semantic',
+    );
+    assert.equal(
+      isFormattingOnlyChange('if ok:\n    run()\n    done()\n', 'if ok:\n    run()\ndone()\n', 'script.py'),
+      false,
+      'Python indentation change alters control flow and must never be treated as formatting noise',
+    );
+    assert.equal(
+      isFormattingOnlyChange("var c = 'a'\n", 'var c = "a"\n', 'main.go'),
+      false,
+      'Go rune literal vs string literal must remain semantically distinct',
+    );
+
+    // Underlying patch generation remains 100% byte-exact regardless of formatting filter
+    const exactPatch = buildHunkPatch({
+      oldPath: 'src/service.ts',
+      newPath: 'src/service.ts',
+      oldText: colleagueFormattedOld,
+      newText: mixedNew,
+      hunkIndex: 0,
+    });
+    assert.ok(exactPatch);
+    assert.match(exactPatch, /\+\s+retries: 5,/);
   });
 });

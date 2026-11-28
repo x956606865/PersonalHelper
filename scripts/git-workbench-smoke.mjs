@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
 
-const shotsDir = process.env.REI_GIT_SCREENSHOTS ?? path.resolve('docs/plans/assets/git-workbench');
-const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), 'rei-git-wb-')));
+const shotsDir = process.env.REI_GIT_SCREENSHOTS ?? path.resolve('docs/plans/assets/git-workbench-v2');
+const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), 'rei-git-wb-v2-')));
 const profileDir = path.join(tempRoot, 'profile');
 const homeDir = path.join(tempRoot, 'home');
 const remoteDir = path.join(tempRoot, 'remote.git');
@@ -37,44 +37,93 @@ function git(cwd, ...args) {
   }).trim();
 }
 
-function buildProcessorSource({ headerMode, retryLimit, batchNote }) {
-  const lines = [
-    'import type { TaskContext, BatchOutcome } from "./types";',
-    '',
-    `// Mode: ${headerMode}`,
-    'export async function runPipeline(ctx: TaskContext, items: string[]): Promise<BatchOutcome> {',
-    `  const mode = "${headerMode}";`,
-    '  const startedAt = Date.now();',
-    '  const processed: string[] = [];',
-    '',
-    '  for (const raw of items) {',
-    '    const normalized = raw.trim().toLowerCase();',
-    '    if (!normalized) continue;',
-    '    processed.push(`${mode}:${normalized}`);',
-    '  }',
-    '',
-    '  // Middle unchanged region for context folding verification',
-    '  const metrics = {',
-    '    totalInput: items.length,',
-    '    acceptedCount: processed.length,',
-    '    skippedCount: items.length - processed.length,',
-    '    durationMs: Date.now() - startedAt,',
-    '    healthy: processed.length > 0,',
-    '    region: "ap-northeast-1",',
-    '    protocol: "grpc-v2",',
-    '    compression: "zstd",',
-    '    checksum: "sha256",',
-    '    concurrency: 4,',
-    '    queueDepth: 128,',
-    '    keepAliveMs: 15000,',
-    '  };',
-    '',
-    `  const maxRetries = ${retryLimit};`,
-    `  const summaryNote = "${batchNote}";`,
-    '  return { processed, metrics, maxRetries, summaryNote };',
-    '}',
-  ];
-  return lines.join('\n') + '\n';
+function buildProcessorSource({ headerMode, retryLimit, batchNote, prettierStyle = false }) {
+  if (prettierStyle) {
+    return (
+      [
+        'import type {',
+        '  TaskContext,',
+        '  BatchOutcome,',
+        '} from "./types";',
+        '',
+        `// Mode: ${headerMode}`,
+        'export async function runPipeline(',
+        '  ctx: TaskContext,',
+        '  items: string[],',
+        '): Promise<BatchOutcome> {',
+        `  const mode = "${headerMode}";`,
+        '  const startedAt = Date.now();',
+        '  const processed: string[] = [];',
+        '',
+        '  for (const raw of items) {',
+        '    const normalized = raw.trim().toLowerCase();',
+        '    if (!normalized) continue;',
+        '    processed.push(`${mode}:${normalized}`);',
+        '  }',
+        '',
+        '  // Middle unchanged region for context folding verification',
+        '  const metrics = {',
+        '    totalInput: items.length,',
+        '    acceptedCount: processed.length,',
+        '    skippedCount: items.length - processed.length,',
+        '    durationMs: Date.now() - startedAt,',
+        '    healthy: processed.length > 0,',
+        '    region: "ap-northeast-1",',
+        '    protocol: "grpc-v2",',
+        '    compression: "zstd",',
+        '    checksum: "sha256",',
+        '    concurrency: 4,',
+        '    queueDepth: 128,',
+        '    keepAliveMs: 15000,',
+        '  };',
+        '',
+        '  const retryPolicy = {',
+        '    strategy: "exponential",',
+        `    maxRetries: ${retryLimit},`,
+        `    summaryNote: "${batchNote}",`,
+        '  };',
+        '  return { processed, metrics, retryPolicy };',
+        '}',
+      ].join('\n') + '\n'
+    );
+  }
+  return (
+    [
+      "import type { TaskContext, BatchOutcome } from './types'",
+      '',
+      `// Mode: ${headerMode}`,
+      'export async function runPipeline(ctx: TaskContext, items: string[]): Promise<BatchOutcome> {',
+      `  const mode = '${headerMode}'`,
+      '  const startedAt = Date.now();',
+      '  const processed: string[] = [];',
+      '',
+      '  for (const raw of items) {',
+      '    const normalized = raw.trim().toLowerCase();',
+      '    if (!normalized) continue;',
+      '    processed.push(`${mode}:${normalized}`);',
+      '  }',
+      '',
+      '  // Middle unchanged region for context folding verification',
+      '  const metrics = {',
+      '    totalInput: items.length,',
+      '    acceptedCount: processed.length,',
+      '    skippedCount: items.length - processed.length,',
+      '    durationMs: Date.now() - startedAt,',
+      '    healthy: processed.length > 0,',
+      '    region: "ap-northeast-1",',
+      '    protocol: "grpc-v2",',
+      '    compression: "zstd",',
+      '    checksum: "sha256",',
+      '    concurrency: 4,',
+      '    queueDepth: 128,',
+      '    keepAliveMs: 15000,',
+      '  };',
+      '',
+      `  const retryPolicy = { strategy: 'exponential', maxRetries: ${retryLimit}, summaryNote: '${batchNote}' }`,
+      '  return { processed, metrics, retryPolicy }',
+      '}',
+    ].join('\n') + '\n'
+  );
 }
 
 function seedRepository() {
@@ -83,6 +132,10 @@ function seedRepository() {
 
   mkdirSync(path.join(workDir, 'src/engine'), { recursive: true });
   writeFileSync(path.join(workDir, 'README.md'), '# Rei Core Engine\n\nLocal-first desktop workspace runtime.\n');
+  writeFileSync(
+    path.join(workDir, 'src/pure-reformat.ts'),
+    "export const ENV_OPTIONS = { host: '127.0.0.1', port: 8080, tls: false }\n",
+  );
   writeFileSync(
     path.join(workDir, 'src/legacy-name.ts'),
     [
@@ -105,7 +158,7 @@ function seedRepository() {
   git(workDir, 'tag', 'v1.0.0');
   git(workDir, 'push', '-q', '-u', 'origin', 'main', '--tags');
 
-  // Branch 1: 2 commits for cherry-pick 3-way merge & continue flow (Scenarios 5 & 6)
+  // Branch 1: 2 commits for cherry-pick master-detail preview & 3-way merge conflict resolution
   git(workDir, 'switch', '-qc', 'feature/conflict-suite');
   writeFileSync(
     path.join(workDir, 'src/engine/processor.ts'),
@@ -119,7 +172,7 @@ function seedRepository() {
   git(workDir, 'add', '.');
   git(workDir, 'commit', '-qm', 'docs: add stream release notes');
 
-  // Branch 2: dark mode conflict showcase (Scenario 9)
+  // Branch 2: dark mode conflict showcase
   git(workDir, 'switch', '-q', 'main');
   git(workDir, 'switch', '-qc', 'feature/dark-conflict');
   writeFileSync(
@@ -129,7 +182,7 @@ function seedRepository() {
   git(workDir, 'add', '.');
   git(workDir, 'commit', '-qm', 'feat: configure night batch profile');
 
-  // Advance main so cherry-picking feature branches triggers 2-block UU conflict on processor.ts
+  // Advance main
   git(workDir, 'switch', '-q', 'main');
   writeFileSync(
     path.join(workDir, 'src/engine/processor.ts'),
@@ -138,7 +191,7 @@ function seedRepository() {
   git(workDir, 'add', '.');
   git(workDir, 'commit', '-qm', 'feat: enforce strict mode on main');
 
-  // Working tree + Staged changes for Scenarios 1, 2, 3
+  // Staged changes for Scenarios 1..4
   git(workDir, 'mv', 'src/legacy-name.ts', 'src/modern-service.ts');
   writeFileSync(
     path.join(workDir, 'src/modern-service.ts'),
@@ -161,15 +214,28 @@ function seedRepository() {
   );
   git(workDir, 'add', 'src/ui/widgets/deep/card.tsx');
 
-  // Two-hunk unstaged edit on processor.ts
+  // Pure formatting edit on `src/pure-reformat.ts` (quotes, line-wrapping, trailing comma, semicolon)
+  writeFileSync(
+    path.join(workDir, 'src/pure-reformat.ts'),
+    'export const ENV_OPTIONS = {\n  host: "127.0.0.1",\n  port: 8080,\n  tls: false,\n};\n',
+  );
+
+  // Mixed formatting + real edit on `src/engine/processor.ts`:
+  // Hunk #1 (`headerMode: 'main-strict'` -> `"main-strict"` + line wrap + semicolons) = 100% pure formatting!
+  // Hunk #2 (`retryLimit: 3` -> `5`, wrapped across 5 lines with double quotes & trailing comma) = 1 real semantic change!
   writeFileSync(
     path.join(workDir, 'src/engine/processor.ts'),
-    buildProcessorSource({ headerMode: 'main-turbo', retryLimit: 5, batchNote: 'worktree-draft' }),
+    buildProcessorSource({
+      headerMode: 'main-strict',
+      retryLimit: 5,
+      batchNote: 'main-verified',
+      prettierStyle: true,
+    }),
   );
-  mkdirSync(path.join(workDir, 'docs'), { recursive: true });
-  writeFileSync(path.join(workDir, 'docs/quickstart.md'), '# Quickstart\n\nRun `npm start` to launch.\n');
-  mkdirSync(path.join(workDir, 'assets'), { recursive: true });
-  writeFileSync(path.join(workDir, 'assets/logo.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a, 0x1a]));
+
+  // Local private script that the user wants to Locally Ignore
+  mkdirSync(path.join(workDir, 'scripts'), { recursive: true });
+  writeFileSync(path.join(workDir, 'scripts/local-debug.sh'), '#!/usr/bin/env bash\necho "local dev helper"\n');
 }
 
 let app;
@@ -181,8 +247,8 @@ async function setWindowSize(w, h) {
   await (await app.browserWindow(page)).evaluate((win, [width, height]) => win.setContentSize(width, height), [w, h]);
 }
 
-async function takeCleanScreenshot(fileName, { keepFocus = false } = {}) {
-  if (!keepFocus) {
+async function takeCleanScreenshot(fileName, { keepFocus = false, keepHover = false } = {}) {
+  if (!keepFocus && !keepHover) {
     await page.mouse.move(8, 8);
   }
   await page.evaluate(
@@ -201,8 +267,10 @@ async function takeCleanScreenshot(fileName, { keepFocus = false } = {}) {
 async function assertZeroSingleSideBorders() {
   const offending = await page.evaluate(() => {
     const selectors = [
+      '.git-view-tab',
       '.git-change-row',
       '.git-scm-card',
+      '.git-subpanel',
       '.git-diff-card',
       '.git-diff-row',
       '.git-sbs-cell',
@@ -222,10 +290,9 @@ async function assertZeroSingleSideBorders() {
           parseFloat(cs.borderLeftWidth) || 0,
         ];
         const nonZero = widths.filter((w) => w > 0).length;
-        // Allow structural 1px hairlines between layout sections (like header/footer dividers on cards),
-        // but forbid accent/selection single-side bars on rows, cells, pills, or blocks!
         if (
-          (sel === '.git-change-row' ||
+          (sel === '.git-view-tab' ||
+            sel === '.git-change-row' ||
             sel === '.git-diff-row' ||
             sel === '.git-sbs-cell' ||
             sel === '.git-repo-pill' ||
@@ -291,12 +358,10 @@ try {
     content: 'html[data-e2e-shot="1"] .toasts { display: none !important; visibility: hidden !important; }',
   });
 
-  // Mock native open dialog to select our seeded repository
   await app.evaluate(({ dialog }, targetPath) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [targetPath] });
   }, workDir);
 
-  // Navigate to Projects -> Create Project -> Open Git Workbench
   await page.getByRole('button', { name: '项目', exact: true }).click();
   await page.getByRole('button', { name: '新建项目', exact: true }).click();
   const createDialog = page.getByRole('dialog', { name: '新建项目' });
@@ -304,7 +369,6 @@ try {
   await createDialog.getByRole('button', { name: '创建项目', exact: true }).click();
   await createDialog.waitFor({ state: 'hidden' });
 
-  // Collapse left project switcher sidebar so Git Workbench gets full horizontal canvas
   const collapseBtn = page.getByRole('button', { name: '收起项目列表' });
   if (await collapseBtn.isVisible()) await collapseBtn.click();
 
@@ -312,26 +376,60 @@ try {
   await page.getByRole('button', { name: '登记仓库' }).click();
   await page.locator('.git-scm-card').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.git-change-row').length === 5);
+  // Wait for `仅格式` badge detection on `src/pure-reformat.ts`
+  await page.locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
 
-  // ==================== Scenario 1: Source Control List & Compact Tree + Badge Alignment ====================
+  // ==================== Scenario 1: Top 5 Peer Icon Tabs + Compact Tree + Live Hover Tooltip ====================
   await assertBadgeRightAlignment();
   await page.getByRole('button', { name: '目录树视图', exact: true }).click();
   await page.locator('.git-tree-dir-label', { hasText: 'ui/widgets/deep' }).waitFor();
   await assertBadgeRightAlignment();
   await assertZeroSingleSideBorders();
-  await takeCleanScreenshot('01-source-control-list-and-tree.png');
+
+  // Hover/focus an icon tab (`Stashes 暂存堆栈`) to verify `.icon-button-hint` popover renders reliably!
+  await (await app.browserWindow(page)).evaluate((win) => win.focus());
+  const stashesTab = page.getByRole('tab', { name: 'Stashes 暂存堆栈', exact: true });
+  await stashesTab.hover();
+  await stashesTab.focus();
+  await page.waitForFunction(() => {
+    const hint = document.querySelector('.icon-button-hint');
+    return Boolean(hint && hint.matches(':popover-open') && hint.textContent?.includes('Stashes'));
+  });
+  await takeCleanScreenshot('01-v2-tabs-tree-and-tooltip.png', { keepHover: true });
+  await page.mouse.move(8, 8);
   await page.getByRole('button', { name: '列表视图', exact: true }).click();
 
-  // ==================== Scenario 2: Side-by-Side Diff + Word Diff + Syntax + Fold Expand ====================
+  // ==================== Scenario 2: Semantic Formatting-Noise Filter (`过滤格式` + `仅格式` Badge) ====================
   await page.locator('.git-change-select', { hasText: 'processor.ts' }).click();
   await page.getByRole('table', { name: '左右并排代码对比' }).waitFor();
-  assert.ok((await page.locator('.git-word-add').count()) > 0, 'expected word-level diff chips');
-  assert.ok((await page.locator('.git-tok-keyword').count()) > 0, 'expected syntax tokens');
-  await page.locator('.git-fold-btn').first().click();
+  await page.getByRole('button', { name: '过滤格式', exact: true }).click();
+  // Hunk #1 is 100% pure formatting -> folded into `.git-formatting-fold-bar`!
+  await page.locator('.git-formatting-fold-bar').waitFor();
+  // Hunk #2 dims reformatted lines (`.is-formatting-noise`) while highlighting ONLY `5`!
+  assert.ok((await page.locator('.is-formatting-noise').count()) >= 3, 'expected dimmed formatting-noise cells');
   await assertZeroSingleSideBorders();
-  await takeCleanScreenshot('02-diff-side-by-side.png');
+  await takeCleanScreenshot('02-v2-formatting-noise-filter.png');
+  // Turn off formatting filter temporarily for raw partial-line staging test
+  await page.getByRole('button', { name: '过滤格式', exact: true }).click();
 
-  // ==================== Scenario 3: Inline Diff + Multi-line Selection Stage + Single Hunk Stage ====================
+  // ==================== Scenario 3: Local Ignore (`本地忽略`) + Stage-All Protection ====================
+  await page.locator('.git-change-row', { hasText: 'local-debug.sh' }).hover();
+  await page.getByRole('button', { name: '本地忽略 scripts/local-debug.sh', exact: true }).click();
+  await page.locator('.git-ignored-group', { hasText: '已本地忽略' }).waitFor();
+  // Expand `已本地忽略` to showcase clean grouping, and verify `.gitignore` in worktree was NOT modified!
+  assert.equal(existsSync(path.join(workDir, '.gitignore')), false, 'local ignore must not create .gitignore');
+  await page.locator('.git-ignored-group .git-group-toggle').click();
+  await takeCleanScreenshot('03-v2-local-ignore-isolation.png');
+  await page.locator('.git-ignored-group .git-group-toggle').click();
+
+  // Discard pure-reformat file via the Sparkles toolbar button (`放弃全部纯格式更改`)!
+  await page.getByRole('button', { name: '放弃全部纯格式更改', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !document.body.textContent?.includes('pure-reformat.ts'));
+
+  // ==================== Scenario 4: Inline Multi-line Stage + Stage-All Skips Local Ignore + Commit & Amend ====================
+  await page.locator('.git-change-select', { hasText: 'processor.ts' }).click();
   await page.getByRole('button', { name: '行内', exact: true }).click();
   await page.getByRole('table', { name: '行内代码对比' }).waitFor();
   const firstDelRow = page.locator('.git-diff-row.is-del').first();
@@ -339,165 +437,167 @@ try {
   await firstDelRow.click();
   await firstAddRow.click({ modifiers: ['Shift'] });
   await page.getByRole('region', { name: '已选代码行操作' }).waitFor();
-  await assertZeroSingleSideBorders();
-  await takeCleanScreenshot('03-diff-inline-hunk-and-line-stage.png');
-
-  // Stage selected lines from hunk 1, then stage hunk 2
   await page.locator('.git-line-selection-bar button.btn-primary').click();
+
+  // Now click `全部暂存` -> must stage `processor.ts` while AUTOMATICALLY SKIPPING `scripts/local-debug.sh`!
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
   await page.waitForFunction(() => {
     const groups = Array.from(document.querySelectorAll('.git-change-group'));
     return groups.some((g) => g.textContent?.includes('暂存的更改') && g.textContent?.includes('processor.ts'));
   });
-  // Stage remaining hunk #2 via Hunk pill
-  await page.locator('.git-hunk-pill.is-primary').last().click();
-  await page.waitForTimeout(300);
-  const cachedAfterPartial = git(workDir, 'diff', '--cached', 'src/engine/processor.ts');
-  assert.match(cachedAfterPartial, /\+  const maxRetries = 5;/, 'expected hunk 2 staged in git index');
+  const stagedNames = git(workDir, 'diff', '--cached', '--name-only');
+  assert.equal(stagedNames.includes('scripts/local-debug.sh'), false, 'Stage All must skip locally-ignored file');
 
-  // ==================== Scenario 4: Commit & Amend Workflow ====================
   const commitInput = page.getByLabel('提交说明');
-  await commitInput.fill('feat: stage processor partial enhancements');
+  await commitInput.fill('feat: update processor retry policy');
   await page.locator('.git-commit-primary').click();
   await page.waitForFunction(
     () => (document.querySelector('textarea[aria-label="提交说明"]')?.value ?? '') === '',
   );
-  assert.equal(git(workDir, 'log', '-1', '--format=%s'), 'feat: stage processor partial enhancements');
 
-  // Stage remaining edit on processor.ts, select staged processor.ts, toggle Amend -> verify HEAD message prefills!
-  await page.getByRole('button', { name: '暂存 src/engine/processor.ts', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.git-change-group').length >= 2);
-  await page.locator('.git-change-select', { hasText: 'processor.ts' }).first().click();
-  await page.locator('.git-diff-card', { hasText: 'src/engine/processor.ts' }).waitFor();
+  // Toggle Amend -> verify HEAD message prefills
   await page.getByLabel('修正上次提交 (Amend)').check();
   await page.waitForFunction(
     () =>
       (document.querySelector('textarea[aria-label="提交说明"]')?.value ?? '') ===
-      'feat: stage processor partial enhancements',
+      'feat: update processor retry policy',
   );
-  await commitInput.fill('feat: stage processor partial enhancements (amended)');
-  await takeCleanScreenshot('04-commit-and-amend.png');
+  await commitInput.fill('feat: update processor retry policy (amended)');
+  await takeCleanScreenshot('04-v2-commit-amend-with-local-ignore-safe.png');
   await page.locator('.git-commit-primary').click();
   await page.waitForFunction(
     () => (document.querySelector('textarea[aria-label="提交说明"]')?.value ?? '') === '',
   );
-  assert.equal(git(workDir, 'log', '-1', '--format=%s'), 'feat: stage processor partial enhancements (amended)');
+  assert.equal(existsSync(path.join(workDir, 'scripts/local-debug.sh')), true, 'local-debug.sh stays untouched locally');
 
-  // Discard remaining untracked files via confirmation dialog so worktree is clean for cherry-pick
-  await page.getByRole('button', { name: '放弃全部更改', exact: true }).click();
-  const discardDialog = page.getByRole('dialog');
-  await discardDialog.getByRole('button', { name: '确认放弃', exact: true }).click();
-  await discardDialog.waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => document.querySelectorAll('.git-change-row').length === 0);
+  // ==================== Scenario 5: Cherry-Pick Peer Tab (Master-Detail Preview) + Local-Ignore Conflict Breakthrough ====================
+  // Add `src/engine/processor.ts` into local ignore rules to prove that when cherry-pick conflicts on it,
+  // it breaks through to the top conflict list with `本地忽略·冲突` alert badge!
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  const ignoreDialog = page.getByRole('dialog', { name: '本地忽略规则（仅本软件生效）' });
+  await ignoreDialog.getByLabel('本地忽略规则内容').fill('scripts/local-debug.sh\nsrc/engine/processor.ts\n');
+  await ignoreDialog.getByRole('button', { name: '保存规则', exact: true }).click();
+  await ignoreDialog.waitFor({ state: 'hidden' });
 
-  // ==================== Scenario 5: 3-Way Merge Editor (4-state pills + Live Result Manual Edit) ====================
-  await page.locator('summary.git-drawer-summary', { hasText: 'cherry-pick' }).click();
+  // Switch to `摘取提交` peer icon tab -> verify Commit box is hidden and candidate Diff previews on right!
+  await page.getByRole('tab', { name: '摘取提交', exact: true }).click();
+  assert.equal(await page.locator('.git-commit-box').count(), 0, 'Commit box must hide outside Changes tab');
   await page.getByLabel('来源分支').selectOption('feature/conflict-suite');
+  await page.locator('.git-cherry-row').first().waitFor();
+  await page.locator('.git-diff-card').waitFor();
+  await takeCleanScreenshot('05-v2-cherry-pick-master-detail-preview.png');
+
   await page.locator('.git-commit-all input[type="checkbox"]').check();
   await page.getByRole('button', { name: '应用 2 个提交' }).click();
 
+  // Automatically switched back to `changes` tab & opened 3-Way Merge Editor AND surfaced `本地忽略·冲突`!
   await page.getByRole('region', { name: '三路合并解决器 src/engine/processor.ts' }).waitFor();
-  // Conflict #1 -> Keep Both (Current First); Conflict #2 -> Accept Incoming
+  await page.locator('.git-ignore-alert-pill', { hasText: '本地忽略·冲突' }).waitFor();
+
   const c1Group = page.getByRole('group', { name: '冲突 #1 解决方案' });
   const c2Group = page.getByRole('group', { name: '冲突 #2 解决方案' });
   await c1Group.getByRole('button', { name: '保留双方 (当前在前)', exact: true }).click();
   await c2Group.getByRole('button', { name: '采用传入', exact: true }).click();
 
-  // Manually refine a line in the bottom Result editor and verify '手动已编辑' + 0 remaining conflicts
   const resultEditor = page.getByLabel('合并结果代码编辑器');
   const currentMerged = await resultEditor.inputValue();
   const refinedMerged = currentMerged.replace(
-    'const summaryNote = "incoming-high-retry";',
-    'const summaryNote = "incoming-high-retry"; // manually verified in Rei merge editor',
+    "summaryNote: 'incoming-high-retry'",
+    "summaryNote: 'incoming-high-retry' /* merged in Rei V2 */",
   );
   await resultEditor.fill(refinedMerged);
   await page.locator('.git-conflict-state-pill', { hasText: '手动已编辑' }).waitFor();
-  await page.locator('.git-merge-header .badge', { hasText: '全部冲突已解决' }).waitFor();
   await assertZeroSingleSideBorders();
-  await takeCleanScreenshot('05-merge-editor-three-way.png');
+  await takeCleanScreenshot('06-v2-merge-editor-and-ignore-breakthrough.png');
 
-  // ==================== Scenario 6: Complete Merge (Auto-stage) & Continue Sequencer ====================
+  // Complete merge & continue cherry-pick
   await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
   await page.locator('.git-inprogress-bar', { hasText: '冲突已全部解决' }).waitFor();
-  await page.locator('.git-diff-card', { hasText: 'src/engine/processor.ts' }).waitFor();
-  const continueBtn = page.getByRole('button', { name: '继续完成', exact: true });
-  assert.equal(await continueBtn.isEnabled(), true);
-  await takeCleanScreenshot('06-merge-editor-complete-and-continue.png');
-
-  await continueBtn.click();
+  await page.getByRole('button', { name: '继续完成', exact: true }).click();
   await page.locator('.git-inprogress-bar').waitFor({ state: 'hidden' });
-  assert.equal(existsSync(path.join(workDir, 'docs/release-notes.md')), true, '2nd cherry-picked commit must apply');
-  assert.match(readFileSync(path.join(workDir, 'src/engine/processor.ts'), 'utf8'), /manually verified in Rei merge editor/);
 
-  // ==================== Scenario 7: Stash Push (-u), Stash Diff Preview & Pop ====================
+  // Remove `processor.ts` from local ignore rules, keeping `scripts/local-debug.sh`
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  await page.getByLabel('本地忽略规则内容').fill('scripts/local-debug.sh\n');
+  await page.getByRole('button', { name: '保存规则', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  // ==================== Scenario 7: Stashes Peer Tab (2 Collapsible Lists + Spacing Check + Full-Height Diff) ====================
   writeFileSync(path.join(workDir, 'README.md'), '# Rei Core Engine\n\nUpdated README before stashing.\n');
-  mkdirSync(path.join(workDir, 'notes'), { recursive: true });
-  writeFileSync(path.join(workDir, 'notes/stash-draft.md'), '# Stash Draft\n\nUntracked note inside stash.\n');
   await page.getByRole('button', { name: '重新读取状态' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.git-change-row').length === 2);
+  await page.waitForFunction(() => document.body.textContent?.includes('README.md'));
 
-  await page.locator('summary.git-drawer-summary', { hasText: 'Stashes 暂存堆栈' }).click();
-  await page.getByLabel('Stash 备注').fill('wip: draft notes and readme');
+  await page.getByRole('tab', { name: 'Stashes 暂存堆栈', exact: true }).click();
+  assert.equal(await page.locator('.git-commit-box').count(), 0, 'Commit box must not appear on Stashes tab');
+
+  // Verify spacing fix (user's red-arrow screenshot): input top must have >= 8px breathing gap below subpanel header!
+  const stashSpacingGap = await page.evaluate(() => {
+    const head = document.querySelector('.git-subpanel-head');
+    const input = document.querySelector('.git-stash-note-input');
+    if (!head || !input) return 0;
+    return input.getBoundingClientRect().top - head.getBoundingClientRect().bottom;
+  });
+  assert.ok(stashSpacingGap >= 8, `Expected >= 8px top breathing gap above Stash note input, got ${stashSpacingGap}px`);
+
+  await page.getByLabel('Stash 备注').fill('wip: readme update');
   await page.getByRole('button', { name: '推入 Stash', exact: true }).click();
   await page.locator('.git-stash-row').waitFor();
-  await page.locator('.git-stash-main-btn').first().click();
-  await page.locator('.git-file-pill', { hasText: 'notes/stash-draft.md' }).click();
-  await page.locator('.git-diff-card', { hasText: 'notes/stash-draft.md' }).waitFor();
-  await takeCleanScreenshot('07-stash-push-preview-pop.png');
+  await page.locator('.git-diff-card', { hasText: 'README.md' }).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('07-v2-stashes-master-detail-and-spacing.png');
 
-  await page.getByRole('button', { name: '弹出恢复 (Pop)', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.git-change-row').length === 2);
-  assert.equal(existsSync(path.join(workDir, 'notes/stash-draft.md')), true);
-  // Clean up restored draft changes
+  await page.locator('.git-right-column').getByRole('button', { name: '弹出恢复 (Pop)', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.git-view-tab[aria-selected="true"]')?.getAttribute('aria-label') === '文件变动',
+  );
+  // Discard restored README + local-debug.sh? No: Discard All skips `scripts/local-debug.sh`!
   await page.getByRole('button', { name: '放弃全部更改', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '确认放弃', exact: true }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
 
-  // ==================== Scenario 8: Searchable Branch Popover, Commit Inspector & File Timeline ====================
+  // ==================== Scenario 8: Commits & Timeline Peer Tab + Searchable Branch Popover ====================
   await page.getByRole('button', { name: '分支管理', exact: true }).click();
   await page.getByRole('dialog', { name: '分支选择与管理' }).getByRole('button', { name: '新建分支' }).click();
   const branchDialog = page.getByRole('dialog', { name: '新建本地分支' });
   await branchDialog.getByLabel('分支名称').fill('feat/workbench-v2');
   await branchDialog.getByRole('button', { name: '创建分支', exact: true }).click();
   await branchDialog.waitFor({ state: 'hidden' });
-  await page.locator('.git-branch-trigger', { hasText: 'feat/workbench-v2' }).waitFor();
 
-  await page.locator('summary.git-drawer-summary', { hasText: '提交历史 (Commits)' }).click();
+  await page.getByRole('tab', { name: '提交历史', exact: true }).click();
   await page.locator('.git-history-item').first().waitFor();
-  // Select the commit that renamed legacy-name.ts -> modern-service.ts
-  await page.locator('.git-history-item', { hasText: 'stage processor partial enhancements' }).click();
-  await page.locator('.git-file-pill', { hasText: 'src/modern-service.ts' }).click();
-  await page.getByRole('button', { name: '文件历史', exact: true }).click();
-  await page.locator('.git-inspector-card', { hasText: '单文件演进历史 (--follow · 2)' }).waitFor();
+  await page.locator('.git-history-item', { hasText: 'update processor retry policy' }).click();
+  await page.locator('.git-change-select', { hasText: 'modern-service.ts' }).click();
+  await page.locator('.git-diff-card').getByRole('button', { name: '文件历史', exact: true }).click();
+  await page.locator('.git-timeline-filter-banner', { hasText: 'src/modern-service.ts' }).waitFor();
+  await page.locator('.git-diff-card', { hasText: 'src/modern-service.ts' }).waitFor();
 
-  // Open searchable branch popover to showcase branch management + ref badges + timeline together
   await page.getByRole('button', { name: '分支管理', exact: true }).click();
   await page.getByRole('dialog', { name: '分支选择与管理' }).waitFor();
-  await takeCleanScreenshot('08-branch-popover-and-commit-inspector.png');
+  await takeCleanScreenshot('08-v2-commits-timeline-and-branch-popover.png');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '返回工作区', exact: true }).click();
+  await page.getByRole('button', { name: '退出单文件历史过滤', exact: true }).click();
 
-  // ==================== Scenario 9: Dark Mode Workbench & 3-Way Merge Editor ====================
+  // ==================== Scenario 9: Dark Mode Workbench & Formatting Filter / Merge ====================
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
   await page.evaluate(() => {
     localStorage.setItem('reipanel.theme', 'dark');
     document.documentElement.dataset.theme = 'dark';
   });
 
-  // Trigger conflict in dark mode via cherry-pick of feature/dark-conflict
+  await page.getByRole('tab', { name: '摘取提交', exact: true }).click();
   await page.getByLabel('来源分支').selectOption('feature/dark-conflict');
   await page.locator('.git-commit-all input[type="checkbox"]').check();
   await page.getByRole('button', { name: '应用 1 个提交' }).click();
   await page.getByRole('region', { name: '三路合并解决器 src/engine/processor.ts' }).waitFor();
   await page.getByRole('group', { name: '冲突 #1 解决方案' }).getByRole('button', { name: '采用当前', exact: true }).click();
   await assertZeroSingleSideBorders();
-  await takeCleanScreenshot('09-dark-mode-workbench-and-merge.png');
+  await takeCleanScreenshot('09-v2-dark-mode-workbench-and-merge.png');
 
-  // Abort temporary dark-mode conflict cleanly
   await page.getByRole('button', { name: '中止', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '中止', exact: true }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
 
-  // ==================== Scenario 10: Compact Viewport, Long-Path Ellipsis & Keyboard Focus Ring ====================
+  // ==================== Scenario 10: Compact Viewport (980x720), Ellipsis, Keyboard Focus Ring & Output Tab ====================
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await page.evaluate(() => {
     localStorage.setItem('reipanel.theme', 'light');
@@ -505,17 +605,20 @@ try {
   });
   await setWindowSize(980, 720);
 
+  // Quick check of 5th peer tab (`Git 命令日志`)
+  await page.getByRole('tab', { name: 'Git 命令日志', exact: true }).click();
+  await page.getByRole('region', { name: 'Git 命令输出详情' }).waitFor();
+  await page.getByRole('tab', { name: '文件变动', exact: true }).click();
+
   const longDir = path.join(workDir, 'packages/workspace-core/src/adapters/transport');
   mkdirSync(longDir, { recursive: true });
   writeFileSync(
     path.join(longDir, 'extremely-long-module-filename-for-ellipsis-and-focus-verification.ts'),
-    'export const ADAPTER_VERSION = "2.0.0";\n',
+    'export const ADAPTER_VERSION = "2.1.0";\n',
   );
   await page.getByRole('button', { name: '重新读取状态' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.git-change-row').length === 1);
   await page.locator('.git-diff-card', { hasText: 'extremely-long-module-filename' }).waitFor();
 
-  // Trigger real keyboard :focus-visible outline inside scrollable change list
   await page.mouse.move(8, 8);
   const firstRowBtn = page.locator('.git-change-select').first();
   await firstRowBtn.focus();
@@ -530,7 +633,6 @@ try {
     return {
       topbarFits: topbar ? topbar.getBoundingClientRect().right <= window.innerWidth + 1 : false,
       scmFits: scm ? scm.getBoundingClientRect().right <= window.innerWidth + 1 : false,
-      focusedClass: active?.className ?? '',
       outlineStyle,
     };
   });
@@ -538,11 +640,11 @@ try {
   assert.equal(layoutCheck.scmFits, true, 'scm card must not overflow compact viewport');
   assert.equal(layoutCheck.outlineStyle, 'solid', 'expected visible keyboard focus outline on change row');
   await assertZeroSingleSideBorders();
-  await takeCleanScreenshot('10-compact-viewport-focus-and-ellipsis.png', { keepFocus: true });
+  await takeCleanScreenshot('10-v2-compact-viewport-focus-and-ellipsis.png', { keepFocus: true });
 
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench 10-scenario packaged E2E passed with 0 CSP violations and 10 screenshots.');
+  console.log('Git Workbench V2 10-scenario packaged E2E passed with 0 CSP violations and 10 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

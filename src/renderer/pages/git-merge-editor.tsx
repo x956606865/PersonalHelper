@@ -451,7 +451,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
                 type="button"
                 className="btn btn-xs btn-ghost btn-icon"
                 aria-label="上一处冲突"
-                title="上一处冲突"
+                data-hint="定位到上一处冲突块"
                 onClick={() => jumpConflict(-1)}
               >
                 <Icon name="chevronUp" size={14} />
@@ -463,7 +463,7 @@ export function GitMergeEditor({ conflict, loading, error, busy, onResolve }: Gi
                 type="button"
                 className="btn btn-xs btn-ghost btn-icon"
                 aria-label="下一处冲突"
-                title="下一处冲突"
+                data-hint="定位到下一处冲突块"
                 onClick={() => jumpConflict(1)}
               >
                 <Icon name="chevronDown" size={14} />

@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  addPathToIgnoreRules,
+  compileLocalIgnoreRules,
+  extractMentionedPathsFromGitMessage,
+  filterLocallyIgnoredPaths,
+  isPathLocallyIgnored,
+  removePathFromIgnoreRules,
+} from '../src/core/git-local-ignore';
+import { GitLocalIgnoreStore } from '../src/main/git-local-ignore-store';
+
+describe('Git M2 software-level Local Ignore matcher and userData store', () => {
+  it('supports .gitignore-style globs, anchored paths, directories, comments and !negation rules', () => {
+    const rules = [
+      '# Local private scripts and configs',
+      '*.local.sh',
+      '!scripts/keep.local.sh',
+      'docs/private/',
+      '/config/dev-override.json',
+      'packages/**/scratch?.md',
+    ].join('\n');
+
+    const matcher = compileLocalIgnoreRules(rules);
+    assert.equal(isPathLocallyIgnored('run.local.sh', matcher), true);
+    assert.equal(isPathLocallyIgnored('scripts/deploy.local.sh', matcher), true);
+    assert.equal(isPathLocallyIgnored('scripts/keep.local.sh', matcher), false, 'negated pattern must un-ignore');
+    assert.equal(isPathLocallyIgnored('docs/private/todo.md', matcher), true);
+    assert.equal(isPathLocallyIgnored('docs/private/sub/secret.txt', matcher), true);
+    assert.equal(isPathLocallyIgnored('docs/public/todo.md', matcher), false);
+    assert.equal(isPathLocallyIgnored('config/dev-override.json', matcher), true);
+    assert.equal(isPathLocallyIgnored('nested/config/dev-override.json', matcher), false, 'leading slash anchors at root');
+    assert.equal(isPathLocallyIgnored('packages/core/scratch1.md', matcher), true);
+    assert.equal(isPathLocallyIgnored('packages/a/b/scratchA.md', matcher), true);
+    assert.equal(isPathLocallyIgnored('packages/a/b/scratch12.md', matcher), false);
+  });
+
+  it('adds and removes paths cleanly, appending !negation when a broader wildcard still covers the file', () => {
+    let text = '# existing\n*.sh\n';
+    // Already covered by *.sh -> addPathToIgnoreRules does not add redundant duplicate
+    assert.equal(addPathToIgnoreRules(text, 'scripts/test.sh'), text);
+
+    // Unignoring a file matched by `*.sh` appends `!scripts/test.sh`
+    text = removePathFromIgnoreRules(text, 'scripts/test.sh');
+    assert.equal(isPathLocallyIgnored('scripts/test.sh', compileLocalIgnoreRules(text)), false);
+    assert.equal(isPathLocallyIgnored('scripts/other.sh', compileLocalIgnoreRules(text)), true);
+
+    // Re-ignoring removes the `!scripts/test.sh` negation
+    text = addPathToIgnoreRules(text, 'scripts/test.sh');
+    assert.equal(isPathLocallyIgnored('scripts/test.sh', compileLocalIgnoreRules(text)), true);
+
+    // Direct exact file add & remove
+    let exact = addPathToIgnoreRules('', 'notes/my-todo.md');
+    assert.deepEqual([...filterLocallyIgnoredPaths(['notes/my-todo.md', 'README.md'], exact)], ['notes/my-todo.md']);
+    exact = removePathFromIgnoreRules(exact, 'notes/my-todo.md');
+    assert.equal(isPathLocallyIgnored('notes/my-todo.md', compileLocalIgnoreRules(exact)), false);
+  });
+
+  it('extracts locally-ignored file paths mentioned in Git dirty/overwrite error messages', () => {
+    const stderr = [
+      'error: Your local changes to the following files would be overwritten by merge:',
+      '\tconfig/local-env.json',
+      '\tsrc/app.ts',
+      'Please commit your changes or stash them before you merge.',
+    ].join('\n');
+
+    const hit = extractMentionedPathsFromGitMessage(stderr, ['config/local-env.json', 'scripts/dev.sh']);
+    assert.deepEqual(hit, ['config/local-env.json']);
+  });
+
+  it('persists local ignore rules per repositoryId in GitLocalIgnoreStore without touching .git', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'rei-local-ignore-'));
+    try {
+      const file = path.join(dir, 'git-local-ignore.json');
+      const store = new GitLocalIgnoreStore(file);
+      const repoA = '5ed00000-0000-4000-8000-000000000001';
+      const repoB = '5ed00000-0000-4000-8000-000000000002';
+
+      assert.equal(await store.get(repoA), '');
+      await store.set(repoA, '*.local.sh\nconfig/dev.json');
+      await store.set(repoB, 'notes/private/');
+
+      const reopened = new GitLocalIgnoreStore(file);
+      assert.equal(await reopened.get(repoA), '*.local.sh\nconfig/dev.json');
+      assert.equal(await reopened.get(repoB), 'notes/private/');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

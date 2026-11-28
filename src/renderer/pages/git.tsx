@@ -1,5 +1,5 @@
 import './git.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
 import type { Result } from '../../contracts/result';
@@ -22,19 +22,24 @@ import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Spinner, useAction, useToast } from '../components/ui';
-import { GitChangesSidebar } from './git-changes';
-import type { ChangeViewMode, SelectedGitFile } from './git-changes';
+import { GitChangesSidebar, GitReadOnlyFileList, GitViewTabBar } from './git-changes';
+import type { ChangeViewMode, GitWorkbenchTab, SelectedGitFile } from './git-changes';
 import { GitDiffView } from './git-diff-view';
 import type { DiffLayoutMode, SelectedDiffLines } from './git-diff-view';
-import { buildHunkPatch, buildSelectedLinesPatch } from '../../core/git-diff';
+import { buildHunkPatch, buildSelectedLinesPatch, isFormattingOnlyChange } from '../../core/git-diff';
+import {
+  addPathToIgnoreRules,
+  extractMentionedPathsFromGitMessage,
+  filterLocallyIgnoredPaths,
+  removePathFromIgnoreRules,
+} from '../../core/git-local-ignore';
 import { GitMergeEditor } from './git-merge-editor';
 import {
   GitBranchSelector,
-  GitCommitInspector,
-  GitCommitsDrawer,
-  GitFileTimelineInspector,
-  GitStashDrawer,
-  GitStashInspector,
+  GitCommitDetailCanvas,
+  GitCommitsSidebar,
+  GitStashDetailCanvas,
+  GitStashesSidebar,
 } from './git-history';
 
 type Ready = Extract<GitStatus, { state: 'ready' }>;
@@ -42,15 +47,9 @@ type StatusEntry = { status: GitStatus } | { failed: string };
 type Tone = 'ok' | 'warn' | 'bad' | '';
 type Choice = Extract<GitOperationResult, { kind: 'needs-choice' }>;
 type DiscardConfirm =
-  | { kind: 'all'; count: number; hasUntracked: boolean }
-  | { kind: 'paths'; paths: string[]; hasUntracked: boolean }
+  | { kind: 'all'; count: number; paths: string[]; hasUntracked: boolean }
+  | { kind: 'paths'; paths: string[]; hasUntracked: boolean; customTitle?: string }
   | { kind: 'patch'; patch: string; label: string };
-
-type CanvasMode =
-  | { kind: 'working' }
-  | { kind: 'stash'; index: number; path: string | null }
-  | { kind: 'commit'; hash: string; path: string | null }
-  | { kind: 'timeline'; filePath: string; hash: string | null };
 
 const operationName = { 'cherry-pick': 'cherry-pick', rebase: 'rebase', merge: '合并' } as const;
 const opText = (op: keyof typeof operationName, rest: string) => operationName[op] + (op === 'merge' ? '' : ' ') + rest;
@@ -262,8 +261,11 @@ function RepoWorkbench({
   const toast = useToast();
   const { run, pending } = useAction();
   const [choice, setChoice] = useState<Choice>();
-  const [dialog, setDialog] = useState<'rename' | 'unregister' | 'abort' | 'stage-all-commit'>();
+  const [dialog, setDialog] = useState<'rename' | 'unregister' | 'abort' | 'stage-all-commit' | 'local-ignore'>();
   const [pendingPushAfterCommit, setPendingPushAfterCommit] = useState(false);
+  const [localIgnoreRules, setLocalIgnoreRules] = useState('');
+  const [blockedIgnoredPaths, setBlockedIgnoredPaths] = useState<Set<string>>(new Set());
+  const [formattingOnlyPaths, setFormattingOnlyPaths] = useState<Set<string>>(new Set());
   const [discardConfirm, setDiscardConfirm] = useState<DiscardConfirm>();
   const [dirtyBlockedOp, setDirtyBlockedOp] = useState<{
     label: string;
@@ -271,15 +273,19 @@ function RepoWorkbench({
     doneMsg: string;
   }>();
   const [outputTick, setOutputTick] = useState(0);
+
+  // Top 5 Peer View Tab state (GIT-R34)
+  const [activeTab, setActiveTab] = useState<GitWorkbenchTab>('changes');
   const [viewMode, setViewMode] = useState<ChangeViewMode>('list');
   const [filter, setFilter] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
   const [amend, setAmend] = useState(false);
   const [selectedFile, setSelectedFile] = useState<SelectedGitFile | null>(null);
-  const [canvasMode, setCanvasMode] = useState<CanvasMode>({ kind: 'working' });
 
+  // Diff & Merge state
   const [diffMode, setDiffMode] = useState<DiffLayoutMode>('side-by-side');
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const [filterFormattingNoise, setFilterFormattingNoise] = useState(false);
   const [diffState, setDiffState] = useState<{ diff: GitFileDiff | null; loading: boolean; error?: string }>({
     diff: null,
     loading: false,
@@ -293,32 +299,43 @@ function RepoWorkbench({
   }>({ conflict: null, loading: false });
   const conflictGenRef = useRef(0);
 
-  // M5 state: Stashes, Commits, Inspectors
+  // Stashes tab master-detail state
   const [stashes, setStashes] = useState<GitStashEntry[]>([]);
+  const [selectedStashIndex, setSelectedStashIndex] = useState<number | null>(null);
+  const [selectedStashPath, setSelectedStashPath] = useState<string | null>(null);
   const [stashPreviewState, setStashPreviewState] = useState<{ preview: GitStashPreview | null; loading: boolean }>({
     preview: null,
     loading: false,
   });
 
+  // Commits & Timeline tab master-detail state
   const [historyQuery, setHistoryQuery] = useState('');
   const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState('');
   const [showAllBranches, setShowAllBranches] = useState(false);
+  const [timelineFilePath, setTimelineFilePath] = useState<string | null>(null);
+  const [selectedCommitHash, setSelectedCommitHash] = useState<string | null>(null);
+  const [selectedCommitPath, setSelectedCommitPath] = useState<string | null>(null);
   const [historyState, setHistoryState] = useState<{ commits: GitLogEntry[]; loading: boolean }>({
     commits: [],
     loading: false,
   });
-
   const [commitDetailState, setCommitDetailState] = useState<{
     detail: GitCommitDetail | null;
     diff: GitFileDiff | null;
     loading: boolean;
   }>({ detail: null, diff: null, loading: false });
 
-  const [timelineState, setTimelineState] = useState<{
-    commits: GitLogEntry[];
+  // Cherry-pick tab master-detail preview state
+  const [cherryPreviewHash, setCherryPreviewHash] = useState<string | null>(null);
+  const [cherryPreviewPath, setCherryPreviewPath] = useState<string | null>(null);
+  const [cherryDetailState, setCherryDetailState] = useState<{
+    detail: GitCommitDetail | null;
     diff: GitFileDiff | null;
     loading: boolean;
-  }>({ commits: [], diff: null, loading: false });
+  }>({ detail: null, diff: null, loading: false });
+
+  // Output tab state
+  const [outputState, setOutputState] = useState<{ value: GitOutput | null; error?: string }>({ value: null });
 
   const status = entry && 'status' in entry ? entry.status : undefined;
   const ready = status?.state === 'ready' ? status : undefined;
@@ -342,7 +359,63 @@ function RepoWorkbench({
     }
   }, [repositoryId, ready?.inProgress]);
 
-  // Keep selectedFile valid or pick first available file
+  // Load app-only Local Ignore rules (GIT-R35)
+  useEffect(() => {
+    void api.git.getLocalIgnore({ repositoryId }).then((res) => {
+      if (res.ok) setLocalIgnoreRules(res.value.rulesText);
+    });
+  }, [repositoryId, refreshTick]);
+
+  const locallyIgnoredPaths = useMemo(() => {
+    if (!changes || !localIgnoreRules.trim()) return new Set<string>();
+    const allPaths = [
+      ...changes.conflicted.map((c) => c.path),
+      ...changes.staged.map((c) => c.path),
+      ...changes.unstaged.map((c) => c.path),
+    ];
+    return filterLocallyIgnoredPaths(allPaths, localIgnoreRules);
+  }, [changes, localIgnoreRules]);
+
+  const visibleUnstagedEntries = useMemo(
+    () => (changes?.unstaged ?? []).filter((c) => !locallyIgnoredPaths.has(c.path)),
+    [changes, locallyIgnoredPaths],
+  );
+
+  // Detect pure-formatting modified files (`status === 'M'`) so the sidebar can show the `仅格式` hint badge (GIT-R36)
+  useEffect(() => {
+    const candidates = visibleUnstagedEntries.filter((c) => c.status === 'M' && !c.untracked).slice(0, 25);
+    if (candidates.length === 0) {
+      setFormattingOnlyPaths((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
+    let cancelled = false;
+    void Promise.all(
+      candidates.map(async (entry) => {
+        const res = await api.git.diff({ repositoryId, path: entry.path, scope: 'unstaged' });
+        if (!res.ok || res.value.kind !== 'text') return null;
+        return isFormattingOnlyChange(res.value.oldText, res.value.newText, entry.path) ? entry.path : null;
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setFormattingOnlyPaths(new Set(results.filter((p): p is string => p !== null)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [repositoryId, visibleUnstagedEntries]);
+
+  // Prune blockedIgnoredPaths once those files are no longer unstaged or no longer ignored
+  useEffect(() => {
+    if (!changes || blockedIgnoredPaths.size === 0) return;
+    setBlockedIgnoredPaths((prev) => {
+      const next = new Set(
+        [...prev].filter((p) => locallyIgnoredPaths.has(p) && changes.unstaged.some((u) => u.path === p)),
+      );
+      return next.size === prev.size ? prev : next;
+    });
+  }, [changes, locallyIgnoredPaths]);
+
+  // Keep selectedFile valid or pick first available visible file
   useEffect(() => {
     if (!changes) return;
     if (selectedFile) {
@@ -352,21 +425,63 @@ function RepoWorkbench({
         (selectedFile.section === 'unstaged' && changes.unstaged.some((c) => c.path === selectedFile.path));
       if (exists) return;
     }
+    const firstNonIgnoredUnstaged = changes.unstaged.find((c) => !locallyIgnoredPaths.has(c.path));
     if (changes.conflicted[0]) setSelectedFile({ section: 'conflicted', path: changes.conflicted[0].path });
-    else if (changes.unstaged[0]) setSelectedFile({ section: 'unstaged', path: changes.unstaged[0].path });
+    else if (firstNonIgnoredUnstaged) setSelectedFile({ section: 'unstaged', path: firstNonIgnoredUnstaged.path });
     else if (changes.staged[0]) setSelectedFile({ section: 'staged', path: changes.staged[0].path });
     else setSelectedFile(null);
-  }, [changes]);
+  }, [changes, locallyIgnoredPaths]);
 
   // Load stashes whenever repository refreshes
   useEffect(() => {
     if (!ready) return;
     void api.git.stashList({ repositoryId }).then((res) => {
-      if (res.ok) setStashes(res.value);
+      if (!res.ok) return;
+      setStashes(res.value);
+      setSelectedStashIndex((cur) => {
+        if (cur !== null && res.value.some((s) => s.index === cur)) return cur;
+        return res.value[0]?.index ?? null;
+      });
     });
   }, [repositoryId, ready?.head, refreshTick]);
 
-  // Load commit history list
+  // Load Stash preview & selected file diff when on `stashes` tab
+  useEffect(() => {
+    if (activeTab !== 'stashes' || selectedStashIndex === null) {
+      setStashPreviewState({ preview: null, loading: false });
+      return;
+    }
+    let cancelled = false;
+    setStashPreviewState((cur) => ({ ...cur, loading: true }));
+    void api.git
+      .stashShow({
+        repositoryId,
+        index: selectedStashIndex,
+        ...(selectedStashPath ? { path: selectedStashPath } : {}),
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          setStashPreviewState({ preview: null, loading: false });
+          return;
+        }
+        const files = res.value.files;
+        const validPath =
+          selectedStashPath && files.some((f) => f.path === selectedStashPath)
+            ? selectedStashPath
+            : (files[0]?.path ?? null);
+        if (validPath !== selectedStashPath) {
+          setSelectedStashPath(validPath);
+          return;
+        }
+        setStashPreviewState({ preview: res.value, loading: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repositoryId, activeTab, selectedStashIndex, selectedStashPath, stashes]);
+
+  // Load commit history list (or single-file `--follow` timeline when `timelineFilePath` is set)
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
@@ -375,21 +490,121 @@ function RepoWorkbench({
       .log({
         repositoryId,
         limit: 80,
-        branchOrAll: showAllBranches ? 'all' : 'HEAD',
-        ...(debouncedHistoryQuery ? { query: debouncedHistoryQuery } : {}),
+        ...(timelineFilePath
+          ? { path: timelineFilePath }
+          : {
+              branchOrAll: showAllBranches ? 'all' : 'HEAD',
+              ...(debouncedHistoryQuery ? { query: debouncedHistoryQuery } : {}),
+            }),
       })
       .then((res) => {
         if (cancelled) return;
-        setHistoryState({ commits: res.ok ? res.value : [], loading: false });
+        const list = res.ok ? res.value : [];
+        setHistoryState({ commits: list, loading: false });
+        setSelectedCommitHash((cur) => {
+          if (cur && list.some((c) => c.hash === cur)) return cur;
+          return list[0]?.hash ?? null;
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [repositoryId, ready?.head, ready?.branch, showAllBranches, debouncedHistoryQuery, refreshTick]);
+  }, [repositoryId, ready?.head, ready?.branch, showAllBranches, debouncedHistoryQuery, timelineFilePath, refreshTick]);
 
-  // Load working diff whenever a staged or unstaged file is selected in working mode
+  // Load Commit Detail & selected file diff when on `commits` tab
   useEffect(() => {
-    if (canvasMode.kind !== 'working' || !selectedFile || selectedFile.section === 'conflicted') {
+    if (activeTab !== 'commits' || !selectedCommitHash) {
+      setCommitDetailState({ detail: null, diff: null, loading: false });
+      return;
+    }
+    let cancelled = false;
+    setCommitDetailState((cur) => ({ ...cur, loading: true }));
+    void api.git.commitDetail({ repositoryId, hash: selectedCommitHash }).then(async (res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        setCommitDetailState({ detail: null, diff: null, loading: false });
+        return;
+      }
+      const files = res.value.files;
+      let targetPath = selectedCommitPath;
+      if (!targetPath || !files.some((f) => f.path === targetPath)) {
+        if (timelineFilePath && files.some((f) => f.path === timelineFilePath)) {
+          targetPath = timelineFilePath;
+        } else {
+          targetPath = files[0]?.path ?? null;
+        }
+        if (targetPath !== selectedCommitPath) {
+          setSelectedCommitPath(targetPath);
+          return;
+        }
+      }
+      const diffRes = targetPath
+        ? await api.git.commitFileDiff({ repositoryId, hash: selectedCommitHash, path: targetPath })
+        : null;
+      if (cancelled) return;
+      setCommitDetailState({
+        detail: res.value,
+        diff: diffRes && diffRes.ok ? diffRes.value : null,
+        loading: false,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [repositoryId, activeTab, selectedCommitHash, selectedCommitPath, timelineFilePath]);
+
+  // Load Cherry-pick candidate preview & selected file diff when on `cherry-pick` tab
+  useEffect(() => {
+    if (activeTab !== 'cherry-pick' || !cherryPreviewHash) {
+      setCherryDetailState({ detail: null, diff: null, loading: false });
+      return;
+    }
+    let cancelled = false;
+    setCherryDetailState((cur) => ({ ...cur, loading: true }));
+    void api.git.commitDetail({ repositoryId, hash: cherryPreviewHash }).then(async (res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        setCherryDetailState({ detail: null, diff: null, loading: false });
+        return;
+      }
+      const files = res.value.files;
+      const validPath =
+        cherryPreviewPath && files.some((f) => f.path === cherryPreviewPath)
+          ? cherryPreviewPath
+          : (files[0]?.path ?? null);
+      if (validPath !== cherryPreviewPath) {
+        setCherryPreviewPath(validPath);
+        return;
+      }
+      const diffRes = validPath
+        ? await api.git.commitFileDiff({ repositoryId, hash: cherryPreviewHash, path: validPath })
+        : null;
+      if (cancelled) return;
+      setCherryDetailState({
+        detail: res.value,
+        diff: diffRes && diffRes.ok ? diffRes.value : null,
+        loading: false,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [repositoryId, activeTab, cherryPreviewHash, cherryPreviewPath]);
+
+  // Load latest Git output log
+  useEffect(() => {
+    let gone = false;
+    void api.git.lastOutput({ repositoryId }).then((r) => {
+      if (!gone) setOutputState(r.ok ? { value: r.value } : { value: null, error: errorText(r.error) });
+    });
+    return () => {
+      gone = true;
+    };
+  }, [repositoryId, outputTick]);
+
+  // Load working diff whenever a staged or unstaged file is selected on `changes` tab
+  useEffect(() => {
+    if (activeTab !== 'changes' || !selectedFile || selectedFile.section === 'conflicted') {
       setDiffState({ diff: null, loading: false });
       return;
     }
@@ -402,11 +617,11 @@ function RepoWorkbench({
         res.ok ? { diff: res.value, loading: false } : { diff: null, loading: false, error: errorText(res.error) },
       );
     });
-  }, [repositoryId, canvasMode.kind, selectedFile?.section, selectedFile?.path, changes]);
+  }, [repositoryId, activeTab, selectedFile?.section, selectedFile?.path, changes]);
 
-  // Load 3-way conflict detail whenever a conflicted file is selected in working mode
+  // Load 3-way conflict detail whenever a conflicted file is selected on `changes` tab
   useEffect(() => {
-    if (canvasMode.kind !== 'working' || !selectedFile || selectedFile.section !== 'conflicted') {
+    if (activeTab !== 'changes' || !selectedFile || selectedFile.section !== 'conflicted') {
       setConflictState({ conflict: null, loading: false });
       return;
     }
@@ -420,104 +635,12 @@ function RepoWorkbench({
           : { conflict: null, loading: false, error: errorText(res.error) },
       );
     });
-  }, [repositoryId, canvasMode.kind, selectedFile?.section, selectedFile?.path, changes]);
-
-  // Load Stash Inspector preview & file diff
-  useEffect(() => {
-    if (canvasMode.kind !== 'stash') return;
-    let cancelled = false;
-    setStashPreviewState((cur) => ({ ...cur, loading: true }));
-    void api.git
-      .stashShow({
-        repositoryId,
-        index: canvasMode.index,
-        ...(canvasMode.path ? { path: canvasMode.path } : {}),
-      })
-      .then((res) => {
-        if (cancelled) return;
-        if (!res.ok) {
-          setStashPreviewState({ preview: null, loading: false });
-          return;
-        }
-        const firstPath = res.value.files[0]?.path ?? null;
-        if (!canvasMode.path && firstPath) {
-          setCanvasMode({ kind: 'stash', index: canvasMode.index, path: firstPath });
-          return;
-        }
-        setStashPreviewState({ preview: res.value, loading: false });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [repositoryId, canvasMode]);
-
-  // Load Commit Detail Inspector & file diff
-  useEffect(() => {
-    if (canvasMode.kind !== 'commit') return;
-    let cancelled = false;
-    setCommitDetailState((cur) => ({ ...cur, loading: true }));
-    void api.git.commitDetail({ repositoryId, hash: canvasMode.hash }).then(async (res) => {
-      if (cancelled) return;
-      if (!res.ok) {
-        setCommitDetailState({ detail: null, diff: null, loading: false });
-        return;
-      }
-      const targetPath = canvasMode.path ?? res.value.files[0]?.path ?? null;
-      if (!canvasMode.path && targetPath) {
-        setCanvasMode({ kind: 'commit', hash: canvasMode.hash, path: targetPath });
-        return;
-      }
-      const diffRes = targetPath
-        ? await api.git.commitFileDiff({ repositoryId, hash: canvasMode.hash, path: targetPath })
-        : null;
-      if (cancelled) return;
-      setCommitDetailState({
-        detail: res.value,
-        diff: diffRes && diffRes.ok ? diffRes.value : null,
-        loading: false,
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [repositoryId, canvasMode]);
-
-  // Load Single-File Timeline (`git log --follow`) & commit diff
-  useEffect(() => {
-    if (canvasMode.kind !== 'timeline') return;
-    let cancelled = false;
-    setTimelineState((cur) => ({ ...cur, loading: true }));
-    void api.git.log({ repositoryId, limit: 60, path: canvasMode.filePath }).then(async (res) => {
-      if (cancelled) return;
-      const list = res.ok ? res.value : [];
-      const activeHash = canvasMode.hash ?? list[0]?.hash ?? null;
-      if (!canvasMode.hash && activeHash) {
-        setCanvasMode({ kind: 'timeline', filePath: canvasMode.filePath, hash: activeHash });
-        return;
-      }
-      let diff: GitFileDiff | null = null;
-      if (activeHash) {
-        // Resolve the path name at that historical commit (in case `--follow` crossed a rename)
-        const det = await api.git.commitDetail({ repositoryId, hash: activeHash });
-        const matchedPath =
-          det.ok && !det.value.files.some((f) => f.path === canvasMode.filePath)
-            ? (det.value.files[0]?.path ?? canvasMode.filePath)
-            : canvasMode.filePath;
-        const dRes = await api.git.commitFileDiff({ repositoryId, hash: activeHash, path: matchedPath });
-        if (dRes.ok) diff = dRes.value;
-      }
-      if (cancelled) return;
-      setTimelineState({ commits: list, diff, loading: false });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [repositoryId, canvasMode]);
+  }, [repositoryId, activeTab, selectedFile?.section, selectedFile?.path, changes]);
 
   const orderedFiles: SelectedGitFile[] = [
     ...(changes?.conflicted.map((c) => ({ section: 'conflicted' as const, path: c.path })) ?? []),
     ...(changes?.staged.map((c) => ({ section: 'staged' as const, path: c.path })) ?? []),
-    ...(changes?.unstaged.map((c) => ({ section: 'unstaged' as const, path: c.path })) ?? []),
+    ...visibleUnstagedEntries.map((c) => ({ section: 'unstaged' as const, path: c.path })),
   ];
   const currentFileIdx = selectedFile
     ? orderedFiles.findIndex((f) => f.section === selectedFile.section && f.path === selectedFile.path)
@@ -528,6 +651,13 @@ function RepoWorkbench({
       changes?.unstaged.some((c) => c.path === selectedFile.path),
   );
 
+  const openFileTimeline = (filePath: string, initialHash: string | null = null) => {
+    setTimelineFilePath(filePath);
+    setSelectedCommitHash(initialHash);
+    setSelectedCommitPath(filePath);
+    setActiveTab('commits');
+  };
+
   const write = async (
     operate: () => Promise<Result<GitOperationResult>>,
     done?: string | ((r: Extract<GitOperationResult, { kind: 'done' }>) => string),
@@ -537,6 +667,15 @@ function RepoWorkbench({
     setOutputTick((n) => n + 1);
     if (!result) return undefined;
     onStatus(result.status);
+    if (result.kind === 'rejected' && locallyIgnoredPaths.size > 0) {
+      const outRes = await api.git.lastOutput({ repositoryId });
+      const combinedText = `${result.message}\n${outRes.ok ? (outRes.value?.output ?? '') : ''}`;
+      const mentionedIgnored = extractMentionedPathsFromGitMessage(combinedText, [...locallyIgnoredPaths]);
+      if (mentionedIgnored.length > 0) {
+        setBlockedIgnoredPaths((prev) => new Set([...prev, ...mentionedIgnored]));
+        setActiveTab('changes');
+      }
+    }
     if (result.kind === 'rejected' && result.reason === 'dirty' && dirtyHelper) {
       setDirtyBlockedOp({ label: dirtyHelper.label, retry: operate, doneMsg: dirtyHelper.doneMsg });
       return result;
@@ -549,7 +688,7 @@ function RepoWorkbench({
         setChoice(result);
         break;
       case 'conflict':
-        setCanvasMode({ kind: 'working' });
+        setActiveTab('changes');
         toast(
           'info',
           result.files.length
@@ -573,12 +712,34 @@ function RepoWorkbench({
     }
   };
 
+  const stageVisibleChanges = () => {
+    const paths = visibleUnstagedEntries.map((c) => c.path);
+    if (paths.length === 0) return Promise.resolve(undefined);
+    if (locallyIgnoredPaths.size > 0) {
+      return write(() => api.git.stage({ repositoryId, paths }), `已暂存 ${paths.length} 项更改（已跳过本地忽略文件）`);
+    }
+    return write(() => api.git.stage({ repositoryId, all: true }), '已全部暂存');
+  };
+
+  const toggleLocalIgnorePath = async (targetPath: string, currentlyIgnored: boolean) => {
+    const nextRules = currentlyIgnored
+      ? removePathFromIgnoreRules(localIgnoreRules, targetPath)
+      : addPathToIgnoreRules(localIgnoreRules, targetPath);
+    const res = await api.git.setLocalIgnore({ repositoryId, rulesText: nextRules });
+    if (res.ok) {
+      setLocalIgnoreRules(res.value.rulesText);
+      toast('success', currentlyIgnored ? `已恢复显示 ${targetPath}` : `已加入本地忽略 ${targetPath}`);
+    } else {
+      toast('error', errorText(res.error));
+    }
+  };
+
   const executeCommit = async (alsoPush: boolean, stageAllFirst = false) => {
     const message = commitMessage.trim();
     if (!message) return;
     if (!amend && !stageAllFirst && ready?.inProgress === 'none') {
       const stagedCount = changes?.staged.length ?? 0;
-      const unstagedCount = changes?.unstaged.length ?? 0;
+      const unstagedCount = visibleUnstagedEntries.length;
       if (stagedCount === 0 && unstagedCount > 0) {
         setPendingPushAfterCommit(alsoPush);
         setDialog('stage-all-commit');
@@ -586,7 +747,7 @@ function RepoWorkbench({
       }
     }
     if (stageAllFirst) {
-      const stRes = await write(() => api.git.stage({ repositoryId, all: true }));
+      const stRes = await stageVisibleChanges();
       if (!stRes || stRes.kind !== 'done') return;
     }
     const res = await write(
@@ -653,6 +814,9 @@ function RepoWorkbench({
     );
   };
 
+  const totalVisibleChanges =
+    (changes?.conflicted.length ?? 0) + (changes?.staged.length ?? 0) + visibleUnstagedEntries.length;
+
   return (
     <>
       <header className="git-topbar">
@@ -684,7 +848,7 @@ function RepoWorkbench({
               type="button"
               className="btn btn-xs btn-ghost btn-icon"
               aria-label="重新读取状态"
-              title="重新读取状态"
+              data-hint="重新读取仓库与变更状态"
               onClick={onReloadStatus}
             >
               <Icon name="refresh" size={14} />
@@ -693,7 +857,7 @@ function RepoWorkbench({
               type="button"
               className="btn btn-xs btn-ghost btn-icon"
               aria-label="改名"
-              title="修改仓库显示名"
+              data-hint="修改仓库在工作台中的显示名称"
               onClick={() => setDialog('rename')}
             >
               <Icon name="pencil" size={14} />
@@ -702,7 +866,7 @@ function RepoWorkbench({
               type="button"
               className="btn btn-xs btn-ghost btn-icon"
               aria-label="移除登记"
-              title="移除仓库登记"
+              data-hint="从当前项目中移除此仓库登记（不删除磁盘文件）"
               onClick={() => setDialog('unregister')}
             >
               <Icon name="trash" size={14} />
@@ -779,59 +943,83 @@ function RepoWorkbench({
 
       {ready && (
         <div className="git-workbench-grid">
-          <div className="git-left-column">
-            <GitChangesSidebar
-              status={ready}
-              changes={changes}
-              viewMode={viewMode}
-              filter={filter}
-              commitMessage={commitMessage}
-              amend={amend}
-              busy={busy}
-              selectedFile={canvasMode.kind === 'working' ? selectedFile : null}
-              onFilterChange={setFilter}
-              onViewModeChange={setViewMode}
-              onCommitMessageChange={setCommitMessage}
-              onToggleAmend={handleToggleAmend}
-              onCommit={() => void executeCommit(false)}
-              onCommitAndPush={() => void executeCommit(true)}
-              onSelectFile={(sel) => {
-                setCanvasMode({ kind: 'working' });
-                setSelectedFile(sel);
-              }}
-              onStagePaths={(paths) => void write(() => api.git.stage({ repositoryId, paths }))}
-              onStageAll={() => void write(() => api.git.stage({ repositoryId, all: true }), '已全部暂存')}
-              onUnstagePaths={(paths) => void write(() => api.git.unstage({ repositoryId, paths }))}
-              onUnstageAll={() => void write(() => api.git.unstage({ repositoryId, all: true }), '已全部取消暂存')}
-              onRequestDiscardPaths={(paths, hasUntracked) => setDiscardConfirm({ kind: 'paths', paths, hasUntracked })}
-              onRequestDiscardAll={() =>
-                setDiscardConfirm({
-                  kind: 'all',
-                  count: changes?.unstaged.length ?? 0,
-                  hasUntracked: Boolean(changes?.unstaged.some((c) => c.untracked)),
-                })
-              }
-              onCopyPath={copyPath}
-              onOpenFileHistory={(filePath) => setCanvasMode({ kind: 'timeline', filePath, hash: null })}
-              onContinueOperation={() => void write(() => api.git.continueOperation(ref), '已完成操作')}
-              onSkipOperation={() => void write(() => api.git.skipOperation(ref), '已跳过这个提交')}
-              onAbortOperation={() => setDialog('abort')}
-            />
+          <aside className="git-left-column">
+            <section className="git-scm-card" aria-label="Git 视图面板">
+              <GitViewTabBar
+                activeTab={activeTab}
+                changeCount={totalVisibleChanges}
+                hasConflicts={(changes?.conflicted.length ?? ready.conflicted.length) > 0}
+                stashCount={stashes.length}
+                commitCount={historyState.commits.length}
+                timelinePath={timelineFilePath}
+                hasOutput={Boolean(outputState.value)}
+                onSelectTab={setActiveTab}
+              />
 
-            <details className="git-drawer">
-              <summary className="git-drawer-summary">
-                <span className="git-drawer-title">
-                  <Icon name="archive" size={14} />
-                  Stashes 暂存堆栈
-                </span>
-                <span className="badge git-group-badge">{stashes.length}</span>
-              </summary>
-              <div className="git-drawer-body">
-                <GitStashDrawer
+              {activeTab === 'changes' && (
+                <GitChangesSidebar
+                  status={ready}
+                  changes={changes}
+                  viewMode={viewMode}
+                  filter={filter}
+                  commitMessage={commitMessage}
+                  amend={amend}
+                  busy={busy}
+                  selectedFile={selectedFile}
+                  locallyIgnoredPaths={locallyIgnoredPaths}
+                  blockedIgnoredPaths={blockedIgnoredPaths}
+                  formattingOnlyPaths={formattingOnlyPaths}
+                  onFilterChange={setFilter}
+                  onViewModeChange={setViewMode}
+                  onCommitMessageChange={setCommitMessage}
+                  onToggleAmend={handleToggleAmend}
+                  onCommit={() => void executeCommit(false)}
+                  onCommitAndPush={() => void executeCommit(true)}
+                  onSelectFile={setSelectedFile}
+                  onStagePaths={(paths) => void write(() => api.git.stage({ repositoryId, paths }))}
+                  onStageAll={() => void stageVisibleChanges()}
+                  onUnstagePaths={(paths) => void write(() => api.git.unstage({ repositoryId, paths }))}
+                  onUnstageAll={() => void write(() => api.git.unstage({ repositoryId, all: true }), '已全部取消暂存')}
+                  onRequestDiscardPaths={(paths, hasUntracked) =>
+                    setDiscardConfirm({ kind: 'paths', paths, hasUntracked })
+                  }
+                  onRequestDiscardAll={() => {
+                    const visiblePaths = visibleUnstagedEntries.map((c) => c.path);
+                    setDiscardConfirm({
+                      kind: 'all',
+                      count: visiblePaths.length,
+                      paths: visiblePaths,
+                      hasUntracked: Boolean(visibleUnstagedEntries.some((c) => c.untracked)),
+                    });
+                  }}
+                  onRequestDiscardFormattingOnly={(paths) =>
+                    setDiscardConfirm({
+                      kind: 'paths',
+                      paths,
+                      hasUntracked: false,
+                      customTitle: `放弃 ${paths.length} 个仅包含格式化修改的文件？`,
+                    })
+                  }
+                  onCopyPath={copyPath}
+                  onOpenFileHistory={(filePath) => openFileTimeline(filePath)}
+                  onToggleLocalIgnorePath={(path, currentlyIgnored) => void toggleLocalIgnorePath(path, currentlyIgnored)}
+                  onOpenLocalIgnoreDialog={() => setDialog('local-ignore')}
+                  onContinueOperation={() => void write(() => api.git.continueOperation(ref), '已完成操作')}
+                  onSkipOperation={() => void write(() => api.git.skipOperation(ref), '已跳过这个提交')}
+                  onAbortOperation={() => setDialog('abort')}
+                />
+              )}
+
+              {activeTab === 'stashes' && (
+                <GitStashesSidebar
                   stashes={stashes}
+                  preview={stashPreviewState.preview}
+                  selectedIndex={selectedStashIndex}
+                  selectedPath={selectedStashPath}
+                  viewMode={viewMode}
                   canPush={ready.head !== null && (ready.dirty || ready.untracked > 0)}
                   busy={busy}
-                  selectedIndex={canvasMode.kind === 'stash' ? canvasMode.index : null}
+                  onViewModeChange={setViewMode}
                   onPushStash={async (message, includeUntracked, keepIndex) => {
                     const res = await write(
                       () =>
@@ -843,69 +1031,81 @@ function RepoWorkbench({
                         }),
                       '已推入 Stash',
                     );
-                    return res?.kind === 'done';
+                    if (res?.kind === 'done') {
+                      setSelectedStashIndex(0);
+                      setSelectedStashPath(null);
+                      return true;
+                    }
+                    return false;
                   }}
-                  onSelectStash={(index) => setCanvasMode({ kind: 'stash', index, path: null })}
+                  onSelectStash={(index) => {
+                    setSelectedStashIndex(index);
+                    setSelectedStashPath(null);
+                  }}
+                  onSelectPath={setSelectedStashPath}
                   onApplyStash={(index) =>
                     void write(() => api.git.stashApply({ repositoryId, index }), `已应用 stash@{${index}}`)
                   }
                   onPopStash={(index) =>
                     void write(() => api.git.stashPop({ repositoryId, index }), `已弹出恢复 stash@{${index}}`).then(
                       (r) => {
-                        if (r?.kind === 'done' && canvasMode.kind === 'stash' && canvasMode.index === index) {
-                          setCanvasMode({ kind: 'working' });
+                        if (r?.kind === 'done' && stashes.length <= 1) {
+                          setActiveTab('changes');
                         }
                       },
                     )
                   }
                   onDropStash={(index) =>
-                    void write(() => api.git.stashDrop({ repositoryId, index }), `已丢弃 stash@{${index}}`).then(
-                      (r) => {
-                        if (r?.kind === 'done' && canvasMode.kind === 'stash' && canvasMode.index === index) {
-                          setCanvasMode({ kind: 'working' });
-                        }
-                      },
-                    )
+                    void write(() => api.git.stashDrop({ repositoryId, index }), `已丢弃 stash@{${index}}`)
                   }
+                  onCopyPath={copyPath}
                 />
-              </div>
-            </details>
+              )}
 
-            <details className="git-drawer">
-              <summary className="git-drawer-summary">
-                <span className="git-drawer-title">
-                  <Icon name="gitCommit" size={14} />
-                  提交历史 (Commits)
-                </span>
-                <span className="caption muted">{historyState.commits.length} 条</span>
-              </summary>
-              <div className="git-drawer-body">
-                <GitCommitsDrawer
+              {activeTab === 'commits' && (
+                <GitCommitsSidebar
                   commits={historyState.commits}
+                  files={commitDetailState.detail?.files ?? []}
                   loading={historyState.loading}
                   query={historyQuery}
                   showAllBranches={showAllBranches}
-                  selectedHash={canvasMode.kind === 'commit' ? canvasMode.hash : null}
+                  timelineFilePath={timelineFilePath}
+                  selectedHash={selectedCommitHash}
+                  selectedPath={selectedCommitPath}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
                   onQueryChange={setHistoryQuery}
                   onToggleAllBranches={setShowAllBranches}
-                  onSelectCommit={(hash) => setCanvasMode({ kind: 'commit', hash, path: null })}
+                  onClearTimelineFilter={() => {
+                    setTimelineFilePath(null);
+                    setSelectedCommitPath(null);
+                  }}
+                  onSelectCommit={(hash) => {
+                    setSelectedCommitHash(hash);
+                    setSelectedCommitPath(timelineFilePath);
+                  }}
+                  onSelectPath={setSelectedCommitPath}
+                  onCopyPath={copyPath}
+                  onOpenFileHistory={(filePath) => openFileTimeline(filePath, selectedCommitHash)}
                 />
-              </div>
-            </details>
+              )}
 
-            <details className="git-drawer">
-              <summary className="git-drawer-summary">
-                <span className="git-drawer-title">
-                  <Icon name="branch" size={14} />
-                  从其他分支 cherry-pick
-                </span>
-                <span className="caption muted">摘取提交</span>
-              </summary>
-              <div className="git-drawer-body">
-                <CherryPickCard
+              {activeTab === 'cherry-pick' && (
+                <CherryPickSidebar
                   repositoryId={repositoryId}
                   status={ready}
                   busy={busy}
+                  previewHash={cherryPreviewHash}
+                  previewFiles={cherryDetailState.detail?.files ?? []}
+                  previewSelectedPath={cherryPreviewPath}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  onPreviewCommit={(hash) => {
+                    setCherryPreviewHash(hash);
+                    setCherryPreviewPath(null);
+                  }}
+                  onSelectPreviewPath={setCherryPreviewPath}
+                  onCopyPath={copyPath}
                   onPick={(commits, recordOrigin) =>
                     write(
                       () => api.git.cherryPick({ repositoryId, commits, recordOrigin }),
@@ -913,76 +1113,80 @@ function RepoWorkbench({
                     )
                   }
                 />
-              </div>
-            </details>
+              )}
 
-            <details className="git-drawer">
-              <summary className="git-drawer-summary">
-                <span className="git-drawer-title">
-                  <Icon name="terminal" size={14} />
-                  最近一次 Git 输出
-                </span>
-                <span className="caption muted">命令日志</span>
-              </summary>
-              <div className="git-drawer-body">
-                <OutputCard repositoryId={repositoryId} tick={outputTick} />
-              </div>
-            </details>
-          </div>
+              {activeTab === 'output' && (
+                <OutputSidebar output={outputState.value} error={outputState.error} />
+              )}
+            </section>
+          </aside>
 
           <div className="git-right-column">
-            {canvasMode.kind === 'stash' ? (
-              <GitStashInspector
-                stash={stashes.find((s) => s.index === canvasMode.index)}
+            {activeTab === 'stashes' ? (
+              <GitStashDetailCanvas
+                stash={stashes.find((s) => s.index === selectedStashIndex)}
                 preview={stashPreviewState.preview}
-                selectedPath={canvasMode.path}
                 loading={stashPreviewState.loading}
                 busy={busy}
                 diffMode={diffMode}
                 ignoreWhitespace={ignoreWhitespace}
+                filterFormattingNoise={filterFormattingNoise}
                 onDiffModeChange={setDiffMode}
                 onIgnoreWhitespaceChange={setIgnoreWhitespace}
-                onSelectPath={(path) => setCanvasMode({ kind: 'stash', index: canvasMode.index, path })}
-                onApply={() =>
-                  void write(() => api.git.stashApply({ repositoryId, index: canvasMode.index }), '已应用 Stash')
-                }
-                onPop={() =>
-                  void write(() => api.git.stashPop({ repositoryId, index: canvasMode.index }), '已弹出恢复 Stash').then(
-                    (r) => {
-                      if (r?.kind === 'done') setCanvasMode({ kind: 'working' });
-                    },
-                  )
-                }
-                onBackToWorking={() => setCanvasMode({ kind: 'working' })}
+                onFilterFormattingNoiseChange={setFilterFormattingNoise}
+                onApply={() => {
+                  if (selectedStashIndex !== null) {
+                    void write(() => api.git.stashApply({ repositoryId, index: selectedStashIndex }), '已应用 Stash');
+                  }
+                }}
+                onPop={() => {
+                  if (selectedStashIndex !== null) {
+                    void write(
+                      () => api.git.stashPop({ repositoryId, index: selectedStashIndex }),
+                      '已弹出恢复 Stash',
+                    ).then((r) => {
+                      if (r?.kind === 'done' && stashes.length <= 1) setActiveTab('changes');
+                    });
+                  }
+                }}
               />
-            ) : canvasMode.kind === 'commit' ? (
-              <GitCommitInspector
+            ) : activeTab === 'commits' ? (
+              <GitCommitDetailCanvas
                 detail={commitDetailState.detail}
                 diff={commitDetailState.diff}
-                selectedPath={canvasMode.path}
                 loading={commitDetailState.loading}
+                timelineFilePath={timelineFilePath}
                 diffMode={diffMode}
                 ignoreWhitespace={ignoreWhitespace}
+                filterFormattingNoise={filterFormattingNoise}
                 onDiffModeChange={setDiffMode}
                 onIgnoreWhitespaceChange={setIgnoreWhitespace}
-                onSelectPath={(path) => setCanvasMode({ kind: 'commit', hash: canvasMode.hash, path })}
-                onOpenFileHistory={(filePath) => setCanvasMode({ kind: 'timeline', filePath, hash: canvasMode.hash })}
-                onBackToWorking={() => setCanvasMode({ kind: 'working' })}
+                onFilterFormattingNoiseChange={setFilterFormattingNoise}
+                onOpenFileHistory={(filePath) => openFileTimeline(filePath, selectedCommitHash)}
               />
-            ) : canvasMode.kind === 'timeline' ? (
-              <GitFileTimelineInspector
-                filePath={canvasMode.filePath}
-                commits={timelineState.commits}
-                selectedHash={canvasMode.hash}
-                diff={timelineState.diff}
-                loading={timelineState.loading}
-                diffMode={diffMode}
-                ignoreWhitespace={ignoreWhitespace}
-                onDiffModeChange={setDiffMode}
-                onIgnoreWhitespaceChange={setIgnoreWhitespace}
-                onSelectCommit={(hash) => setCanvasMode({ kind: 'timeline', filePath: canvasMode.filePath, hash })}
-                onBackToWorking={() => setCanvasMode({ kind: 'working' })}
-              />
+            ) : activeTab === 'cherry-pick' ? (
+              cherryPreviewHash ? (
+                <GitCommitDetailCanvas
+                  detail={cherryDetailState.detail}
+                  diff={cherryDetailState.diff}
+                  loading={cherryDetailState.loading}
+                  diffMode={diffMode}
+                  ignoreWhitespace={ignoreWhitespace}
+                  filterFormattingNoise={filterFormattingNoise}
+                  onDiffModeChange={setDiffMode}
+                  onIgnoreWhitespaceChange={setIgnoreWhitespace}
+                  onFilterFormattingNoiseChange={setFilterFormattingNoise}
+                />
+              ) : (
+                <div className="git-canvas-card">
+                  <div className="git-canvas-empty">
+                    <Icon name="swap" size={40} />
+                    <p>在左侧选择来源分支，点击任意待摘取提交即可在此预览变更详情与代码差异</p>
+                  </div>
+                </div>
+              )
+            ) : activeTab === 'output' ? (
+              <OutputCanvas output={outputState.value} error={outputState.error} />
             ) : selectedFile && selectedFile.section !== 'conflicted' ? (
               <GitDiffView
                 diff={diffState.diff}
@@ -992,11 +1196,13 @@ function RepoWorkbench({
                 hasBothScopes={hasBothScopes}
                 mode={diffMode}
                 ignoreWhitespace={ignoreWhitespace}
+                filterFormattingNoise={filterFormattingNoise}
                 busy={busy}
                 canPrevFile={currentFileIdx > 0}
                 canNextFile={currentFileIdx >= 0 && currentFileIdx < orderedFiles.length - 1}
                 onModeChange={setDiffMode}
                 onIgnoreWhitespaceChange={setIgnoreWhitespace}
+                onFilterFormattingNoiseChange={setFilterFormattingNoise}
                 onScopeChange={(nextScope) => setSelectedFile({ section: nextScope, path: selectedFile.path })}
                 onPrevFile={currentFileIdx > 0 ? () => setSelectedFile(orderedFiles[currentFileIdx - 1]!) : undefined}
                 onNextFile={
@@ -1012,7 +1218,7 @@ function RepoWorkbench({
                   );
                   setDiscardConfirm({ kind: 'paths', paths: [selectedFile.path], hasUntracked: isUntracked });
                 }}
-                onOpenFileHistory={(filePath) => setCanvasMode({ kind: 'timeline', filePath, hash: null })}
+                onOpenFileHistory={(filePath) => openFileTimeline(filePath)}
                 onStageHunk={(idx) => handleHunkAction(idx, 'stage')}
                 onUnstageHunk={(idx) => handleHunkAction(idx, 'unstage')}
                 onDiscardHunk={(idx) => handleHunkAction(idx, 'discard')}
@@ -1037,7 +1243,7 @@ function RepoWorkbench({
               <div className="git-canvas-card">
                 <div className="git-canvas-empty">
                   <Icon name="circleCheck" size={40} />
-                  <p>工作区干净，可从左侧打开历史提交或 Stash 查看差异</p>
+                  <p>工作区干净，可通过左栏顶部图标切换查看 Stashes、提交历史或 Cherry-pick</p>
                   <p className="caption muted">
                     当前分支：{ready.branch ?? '分离头指针'} · {ready.head ?? '空仓库（尚未提交）'}
                   </p>
@@ -1088,7 +1294,7 @@ function RepoWorkbench({
               ? `放弃全部 ${discardConfirm.count} 项更改？`
               : discardConfirm.kind === 'patch'
                 ? `放弃 ${discardConfirm.label}？`
-                : '放弃所选文件的更改？'
+                : discardConfirm.customTitle ?? '放弃所选文件的更改？'
           }
           description={
             discardConfirm.kind === 'patch'
@@ -1110,7 +1316,10 @@ function RepoWorkbench({
                   const currentConfirm = discardConfirm;
                   setDiscardConfirm(undefined);
                   if (currentConfirm.kind === 'all') {
-                    void write(() => api.git.discard({ repositoryId, all: true, includeUntracked: true }), '已放弃全部更改');
+                    void write(
+                      () => api.git.discard({ repositoryId, paths: currentConfirm.paths, includeUntracked: true }),
+                      '已放弃全部更改',
+                    );
                   } else if (currentConfirm.kind === 'patch') {
                     void write(
                       () => api.git.applyPatch({ repositoryId, patch: currentConfirm.patch, target: 'discard' }),
@@ -1144,7 +1353,7 @@ function RepoWorkbench({
       {dialog === 'stage-all-commit' && (
         <Dialog
           title="暂存区为空，是否全部暂存并提交？"
-          description={`当前没有已暂存的文件，但工作区有 ${changes?.unstaged.length ?? 0} 项更改。是否自动暂存全部更改并立即提交？`}
+          description={`当前没有已暂存的文件，但工作区有 ${visibleUnstagedEntries.length} 项可见更改${locallyIgnoredPaths.size > 0 ? '（已自动排除本地忽略文件）' : ''}。是否自动暂存并立即提交？`}
           onClose={() => setDialog(undefined)}
           footer={
             <>
@@ -1269,6 +1478,15 @@ function RepoWorkbench({
         />
       )}
 
+      {dialog === 'local-ignore' && (
+        <LocalIgnoreDialog
+          repositoryId={repositoryId}
+          initialRules={localIgnoreRules}
+          candidatePaths={(changes?.unstaged ?? []).map((c) => c.path)}
+          onSaved={(savedText) => setLocalIgnoreRules(savedText)}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
       {dialog === 'rename' && <RenameDialog repo={repo} onClose={() => setDialog(undefined)} onReload={onReloadList} />}
       {dialog === 'unregister' && (
         <UnregisterDialog repo={repo} onClose={() => setDialog(undefined)} onReload={onReloadList} />
@@ -1310,7 +1528,7 @@ function SyncToolbar({
     refreshTick,
   ]);
   const stuck = s.inProgress !== 'none';
-  const blockedTitle = stuck ? '请先处理进行中的操作' : undefined;
+  const blockedHint = stuck ? '请先处理进行中的操作' : undefined;
 
   return (
     <div className="git-repo-meta-bar">
@@ -1332,14 +1550,10 @@ function SyncToolbar({
         )}
 
         {s.upstream ? (
-          <span className="git-divergence-pill" title={`上游分支 ${s.upstream}`}>
+          <span className="git-divergence-pill" data-hint={`上游跟踪分支 ${s.upstream}（领先 ${s.ahead} · 落后 ${s.behind}）`}>
             <span className="mono">{s.upstream}</span>
-            <span className="git-count" title={`领先 ${s.ahead} 个提交`}>
-              ↑{s.ahead}
-            </span>
-            <span className="git-count" title={`落后 ${s.behind} 个提交`}>
-              ↓{s.behind}
-            </span>
+            <span className="git-count">↑{s.ahead}</span>
+            <span className="git-count">↓{s.behind}</span>
           </span>
         ) : (
           <span className="caption muted">{s.branch ? '尚未关联上游' : '分离头指针'}</span>
@@ -1361,7 +1575,7 @@ function SyncToolbar({
           type="button"
           className="btn btn-sm btn-secondary"
           disabled={busy || stuck}
-          title={blockedTitle}
+          data-hint={blockedHint ?? '从远端抓取最新分支与提交引用 (git fetch)'}
           onClick={onFetch}
         >
           <Icon name="refresh" size={14} />
@@ -1371,9 +1585,9 @@ function SyncToolbar({
           type="button"
           className="btn btn-sm btn-secondary"
           disabled={busy || stuck || !s.branch || !s.upstream}
-          title={
-            blockedTitle ??
-            (!s.branch ? '当前不在分支上' : !s.upstream ? '当前分支没有上游' : '快进拉取；分叉时可选择策略')
+          data-hint={
+            blockedHint ??
+            (!s.branch ? '当前不在分支上' : !s.upstream ? '当前分支尚未关联上游' : '从上游拉取更新（分叉时可选择 merge 或 rebase）')
           }
           onClick={onPull}
         >
@@ -1384,7 +1598,10 @@ function SyncToolbar({
           type="button"
           className={`btn btn-sm ${!s.upstream && s.branch ? 'btn-primary' : 'btn-secondary'}`}
           disabled={busy || stuck || !s.branch}
-          title={blockedTitle ?? (!s.branch ? '当前不在分支上' : undefined)}
+          data-hint={
+            blockedHint ??
+            (!s.branch ? '当前不在分支上' : !s.upstream ? '推送并关联远端同名分支' : '将本地提交推送到远端上游 (git push)')
+          }
           onClick={onPush}
         >
           <Icon name="upload" size={14} />
@@ -1395,18 +1612,35 @@ function SyncToolbar({
   );
 }
 
-function CherryPickCard({
+function CherryPickSidebar({
   repositoryId,
   status: s,
   busy,
+  previewHash,
+  previewFiles,
+  previewSelectedPath,
+  viewMode,
+  onViewModeChange,
+  onPreviewCommit,
+  onSelectPreviewPath,
+  onCopyPath,
   onPick,
 }: {
   repositoryId: string;
   status: Ready;
   busy: boolean;
+  previewHash: string | null;
+  previewFiles: GitCommitDetail['files'];
+  previewSelectedPath: string | null;
+  viewMode: ChangeViewMode;
+  onViewModeChange: (mode: ChangeViewMode) => void;
+  onPreviewCommit: (hash: string | null) => void;
+  onSelectPreviewPath: (path: string) => void;
+  onCopyPath: (path: string) => void;
   onPick: (commits: string[], recordOrigin: boolean) => Promise<GitOperationResult | undefined>;
 }) {
   const branches = useLive(() => api.git.branches({ repositoryId }), [], [repositoryId, s.branch, s.upstream]);
+  const [listCollapsed, setListCollapsed] = useState(false);
   const [source, setSource] = useState('');
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -1426,6 +1660,7 @@ function CherryPickCard({
   useEffect(() => {
     if (!source) {
       setList({ commits: [], loading: false });
+      onPreviewCommit(null);
       return;
     }
     const mine = ++generation.current;
@@ -1433,7 +1668,12 @@ function CherryPickCard({
     void api.git.candidates({ repositoryId, source, ...(debounced ? { query: debounced } : {}) }).then((r) => {
       if (mine !== generation.current) return;
       setList(r.ok ? { commits: r.value, loading: false } : { commits: [], loading: false, error: errorText(r.error) });
-      if (r.ok) setPicked((p) => new Set([...p].filter((h) => r.value.some((c) => c.hash === h))));
+      if (r.ok) {
+        setPicked((p) => new Set([...p].filter((h) => r.value.some((c) => c.hash === h))));
+        if (!previewHash || !r.value.some((c) => c.hash === previewHash)) {
+          onPreviewCommit(r.value[0]?.hash ?? null);
+        }
+      }
     });
   }, [repositoryId, source, debounced, s.head, s.branch]);
 
@@ -1455,162 +1695,310 @@ function CherryPickCard({
   };
 
   return (
-    <>
-      <div className="field-row">
-        <select
-          className="select btn-sm git-cherry-source-select"
-          aria-label="来源分支"
-          value={source}
-          disabled={!branches.data}
-          onChange={(e) => {
-            setSource(e.target.value);
-            setPicked(new Set());
-          }}
-        >
-          <option value="">选择来源分支…</option>
-          {sources.some((b) => b.kind === 'local') && (
-            <optgroup label="本地">
-              {sources
-                .filter((b) => b.kind === 'local')
-                .map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name}
-                  </option>
-                ))}
-            </optgroup>
-          )}
-          {sources.some((b) => b.kind === 'remote') && (
-            <optgroup label="远端">
-              {sources
-                .filter((b) => b.kind === 'remote')
-                .map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name}
-                  </option>
-                ))}
-            </optgroup>
-          )}
-        </select>
-        <label className="search git-cherry-search">
-          <Icon name="search" size={14} />
-          <input
-            className="input btn-sm"
-            placeholder="按提交信息或作者搜索"
-            value={query}
-            disabled={!source}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="搜索提交"
-          />
-        </label>
-      </div>
-      {!source && (
-        <p className="caption muted">
-          列出来源分支有、当前分支没有的提交（已应用内容自动隐藏，合并提交不列出）。
-        </p>
-      )}
-      {source && list.error && <Notice tone="error">{list.error}</Notice>}
-      {source && !list.error && (
-        <>
-          <div className="git-commits" aria-busy={list.loading}>
-            {list.commits.length > 0 && (
-              <label className="git-commit git-commit-all">
+    <div className="git-master-detail-pane" aria-label="摘取提交面板">
+      <section className="git-subpanel">
+        <div className="git-subpanel-head">
+          <button
+            type="button"
+            className="git-subpanel-toggle"
+            aria-expanded={!listCollapsed}
+            onClick={() => setListCollapsed((v) => !v)}
+          >
+            <Icon name={listCollapsed ? 'chevronRight' : 'chevronDown'} size={14} />
+            <span className="git-subpanel-title">从其他分支 cherry-pick</span>
+            {picked.size > 0 && <span className="badge badge-accent git-group-badge">已选 {picked.size}</span>}
+          </button>
+        </div>
+
+        {!listCollapsed && (
+          <div className="git-subpanel-body">
+            <div className="field-row">
+              <select
+                className="select btn-sm git-cherry-source-select"
+                aria-label="来源分支"
+                value={source}
+                disabled={!branches.data}
+                onChange={(e) => {
+                  setSource(e.target.value);
+                  setPicked(new Set());
+                }}
+              >
+                <option value="">选择来源分支…</option>
+                {sources.some((b) => b.kind === 'local') && (
+                  <optgroup label="本地">
+                    {sources
+                      .filter((b) => b.kind === 'local')
+                      .map((b) => (
+                        <option key={b.name} value={b.name}>
+                          {b.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                )}
+                {sources.some((b) => b.kind === 'remote') && (
+                  <optgroup label="远端">
+                    {sources
+                      .filter((b) => b.kind === 'remote')
+                      .map((b) => (
+                        <option key={b.name} value={b.name}>
+                          {b.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+            {source && (
+              <label className="search git-cherry-search">
+                <Icon name="search" size={14} />
                 <input
-                  type="checkbox"
-                  checked={allOn}
-                  onChange={() => setPicked(allOn ? new Set() : new Set(list.commits.map((c) => c.hash)))}
+                  className="input btn-sm"
+                  placeholder="按提交信息或作者搜索"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="搜索提交"
                 />
-                <span className="caption muted">
-                  全选（{list.commits.length} 个{list.commits.length >= 200 ? '，只显示最近 200 个' : ''}）
-                </span>
               </label>
             )}
-            {list.commits.map((c) => (
-              <label key={c.hash} className="git-commit">
-                <input type="checkbox" checked={picked.has(c.hash)} onChange={() => toggle(c.hash)} />
-                <span className="mono caption muted">{c.shortHash}</span>
-                <span className="grow ellipsis" title={c.subject}>
-                  {c.subject}
-                </span>
-                <span className="caption muted git-commit-meta">
-                  {c.author} · {commitDate(c.date)}
-                </span>
-              </label>
-            ))}
-            {list.commits.length === 0 && (
-              <p className="caption muted git-empty-commits">
-                {list.loading ? '读取中…' : debounced ? '没有匹配的提交' : '没有可以 cherry-pick 的提交'}
+            {!source && (
+              <p className="caption muted">
+                列出来源分支独有的提交（已应用提交自动隐藏）；点击提交可预览差异，勾选后按从旧到新顺序应用。
               </p>
             )}
+            {source && list.error && <Notice tone="error">{list.error}</Notice>}
+            {source && !list.error && (
+              <>
+                <div className="git-commits" aria-busy={list.loading}>
+                  {list.commits.length > 0 && (
+                    <label className="git-commit git-commit-all">
+                      <input
+                        type="checkbox"
+                        checked={allOn}
+                        onChange={() => setPicked(allOn ? new Set() : new Set(list.commits.map((c) => c.hash)))}
+                      />
+                      <span className="caption muted">
+                        全选（{list.commits.length} 个{list.commits.length >= 200 ? '，只显示最近 200 个' : ''}）
+                      </span>
+                    </label>
+                  )}
+                  {list.commits.map((c) => {
+                    const isPreviewed = previewHash === c.hash;
+                    return (
+                      <div key={c.hash} className={`git-cherry-row${isPreviewed ? ' is-selected' : ''}`}>
+                        <input
+                          type="checkbox"
+                          aria-label={`勾选提交 ${c.shortHash}`}
+                          checked={picked.has(c.hash)}
+                          onChange={() => toggle(c.hash)}
+                        />
+                        <button
+                          type="button"
+                          className="git-cherry-preview-btn"
+                          aria-current={isPreviewed ? 'true' : undefined}
+                          onClick={() => onPreviewCommit(c.hash)}
+                        >
+                          <div className="git-cherry-preview-top">
+                            <span className="mono caption muted">{c.shortHash}</span>
+                            <span className="grow ellipsis" title={c.subject}>
+                              {c.subject}
+                            </span>
+                          </div>
+                          <span className="caption muted">
+                            {c.author} · {commitDate(c.date)}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {list.commits.length === 0 && (
+                    <p className="caption muted git-empty-commits">
+                      {list.loading ? '读取中…' : debounced ? '没有匹配的提交' : '没有可以 cherry-pick 的提交'}
+                    </p>
+                  )}
+                </div>
+                <div className="field-row">
+                  <label className="checkbox-label">
+                    <input type="checkbox" checked={recordOrigin} onChange={(e) => setRecordOrigin(e.target.checked)} />
+                    记录来源（-x）
+                  </label>
+                  <span className="grow" />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={picked.size === 0 || busy || stuck}
+                    data-hint={stuck ? '请先处理进行中的操作' : undefined}
+                    onClick={() => void apply()}
+                  >
+                    {busy && <Spinner />}
+                    {picked.size ? `应用 ${picked.size} 个提交` : '应用所选提交'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
-          <div className="field-row">
-            <label className="checkbox-label">
-              <input type="checkbox" checked={recordOrigin} onChange={(e) => setRecordOrigin(e.target.checked)} />
-              记录来源（-x）
-            </label>
-            <span className="grow" />
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={picked.size === 0 || busy || stuck}
-              title={stuck ? '先处理进行中的操作' : undefined}
-              onClick={() => void apply()}
-            >
-              {busy && <Spinner />}
-              {picked.size ? `应用 ${picked.size} 个提交` : '应用所选提交'}
-            </button>
-          </div>
-        </>
-      )}
-    </>
+        )}
+      </section>
+
+      <GitReadOnlyFileList
+        title={previewHash ? `候选提交 ${previewHash.slice(0, 7)} 文件` : '候选提交变更文件'}
+        files={previewFiles}
+        selectedPath={previewSelectedPath}
+        viewMode={viewMode}
+        emptyText="点击上方任意候选提交查看其包含的文件列表"
+        onViewModeChange={onViewModeChange}
+        onSelectPath={onSelectPreviewPath}
+        onCopyPath={onCopyPath}
+      />
+    </div>
   );
 }
 
-function OutputCard({ repositoryId, tick }: { repositoryId: string; tick: number }) {
-  const [output, setOutput] = useState<{ value: GitOutput | null; error?: string }>();
-  useEffect(() => {
-    let gone = false;
-    void api.git.lastOutput({ repositoryId }).then((r) => {
-      if (!gone) setOutput(r.ok ? { value: r.value } : { value: null, error: errorText(r.error) });
-    });
-    return () => {
-      gone = true;
-    };
-  }, [repositoryId, tick]);
-  const o = output?.value;
+function OutputSidebar({ output, error }: { output: GitOutput | null; error?: string }) {
   return (
-    <>
-      {o && (
-        <div className="git-output-meta caption muted">
-          <span>
-            {new Date(o.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-          </span>
-          <span className={`badge ${o.exitCode === 0 ? 'badge-outline' : 'badge-warning'}`}>
-            {o.exitCode === null ? '超时终止' : `退出码 ${o.exitCode}`}
-          </span>
+    <div className="git-master-detail-pane" aria-label="Git 命令日志摘要">
+      <section className="git-subpanel">
+        <div className="git-subpanel-head">
+          <span className="git-subpanel-title">最近一次执行的命令</span>
+          {output && (
+            <span className={`badge ${output.exitCode === 0 ? 'badge-outline' : 'badge-warning'}`}>
+              {output.exitCode === null ? '超时终止' : `退出码 ${output.exitCode}`}
+            </span>
+          )}
         </div>
-      )}
-      {output?.error && <Notice tone="error">{output.error}</Notice>}
-      {!o && !output?.error && <p className="caption muted">本次打开应用后还没有执行过 Git 写操作。</p>}
-      {o && (
+        <div className="git-subpanel-body">
+          {error && <Notice tone="error">{error}</Notice>}
+          {!output && !error && <p className="caption muted">本次打开应用后还没有执行过 Git 写操作。</p>}
+          {output && (
+            <>
+              <div className="caption muted">
+                执行时间：
+                {new Date(output.at).toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
+              </div>
+              <pre className="cmd git-command" data-selectable>
+                {output.command}
+              </pre>
+            </>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function OutputCanvas({ output, error }: { output: GitOutput | null; error?: string }) {
+  if (!output && !error) {
+    return (
+      <div className="git-canvas-card">
+        <div className="git-canvas-empty">
+          <Icon name="terminal" size={40} />
+          <p>暂无 Git 命令输出记录</p>
+          <p className="caption muted">执行暂存、提交、同步、Stash 或分支操作后，可在此查看完整标准输出与错误日志。</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <section className="git-output-canvas" aria-label="Git 命令输出详情">
+      {error && <Notice tone="error">{error}</Notice>}
+      {output && (
         <>
-          <pre className="cmd git-command" data-selectable>
-            {o.command}
-          </pre>
-          {o.truncated && <p className="caption muted">输出较长，只保留了末尾部分。</p>}
+          <div className="git-inspector-head">
+            <div className="git-inspector-title-wrap">
+              <Icon name="terminal" size={16} />
+              <strong className="git-context-subject mono" data-selectable>
+                {output.command}
+              </strong>
+            </div>
+            <div className="git-output-meta caption muted">
+              <span>
+                {new Date(output.at).toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
+              </span>
+              <span className={`badge ${output.exitCode === 0 ? 'badge-outline' : 'badge-warning'}`}>
+                {output.exitCode === null ? '超时终止' : `退出码 ${output.exitCode}`}
+              </span>
+            </div>
+          </div>
+          {output.truncated && <p className="caption muted">输出较长，只保留了末尾部分。</p>}
           <div className="log-view git-log" data-selectable>
-            {o.output ? (
-              o.output.split('\n').map((line, i) => (
+            {output.output ? (
+              output.output.split('\n').map((line, i) => (
                 <div key={i} className="log-line">
                   {line || ' '}
                 </div>
               ))
             ) : (
-              <span className="muted">没有输出</span>
+              <span className="muted">命令成功完成，无标准输出内容。</span>
             )}
           </div>
         </>
       )}
-    </>
+    </section>
+  );
+}
+
+function LocalIgnoreDialog({
+  repositoryId,
+  initialRules,
+  candidatePaths,
+  onSaved,
+  onClose,
+}: {
+  repositoryId: string;
+  initialRules: string;
+  candidatePaths: string[];
+  onSaved: (rulesText: string) => void;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const { run, pending } = useAction();
+  const [draft, setDraft] = useState(initialRules);
+  const matchedCount = useMemo(() => filterLocallyIgnoredPaths(candidatePaths, draft).size, [candidatePaths, draft]);
+
+  const save = async () => {
+    const res = await run('localIgnore', () => api.git.setLocalIgnore({ repositoryId, rulesText: draft }));
+    if (res) {
+      onSaved(res.rulesText);
+      toast('success', '已保存本地忽略规则');
+      onClose();
+    }
+  };
+
+  return (
+    <Dialog
+      title="本地忽略规则（仅本软件生效）"
+      description="语法同 .gitignore（每行一条规则，支持 *、**、目录后缀 / 与 !反向取消）。仅在工作台内隐藏文件并在「全部暂存」时自动跳过，绝不修改仓库 .gitignore；当发生冲突或阻拦 Git 操作时仍会自动置顶提醒。"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="caption muted">当前工作区匹配：{matchedCount} 个文件</span>
+          <span className="grow" />
+          <button type="button" className="btn btn-sm btn-ghost" data-close onClick={onClose}>
+            取消
+          </button>
+          <button type="button" className="btn btn-sm btn-primary" disabled={Boolean(pending.localIgnore)} onClick={() => void save()}>
+            {pending.localIgnore && <Spinner />}
+            保存规则
+          </button>
+        </>
+      }
+    >
+      <textarea
+        className="textarea mono git-local-ignore-textarea"
+        rows={8}
+        aria-label="本地忽略规则内容"
+        placeholder={'# 示例规则（不会写入仓库）\n*.local.sh\ndocs/private/\nconfig/dev-local.json\n!scripts/must-keep.local.sh'}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+    </Dialog>
   );
 }
 
