@@ -485,4 +485,72 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
       '#10: untouched middle line 600 must retain CRLF even when oldMid + newMid > 2400',
     );
   });
+
+  it('R7-#2 & #11: preserves one-sided newly added conflict-marker tutorial byte-for-byte, and scopes baseLines to exact conflicted line despite header/footer edits', () => {
+    // #2: `ours` newly adds a complete Markdown conflict-marker tutorial (not in `base` or `theirs`) + real conflict at EOF
+    const addedTutorial = [
+      '## How to resolve conflicts',
+      '<<<<<<< HEAD',
+      'left-example',
+      '=======',
+      'right-example',
+      '>>>>>>> feature',
+    ].join('\n');
+    const base2 = '# Doc\n\nTail: base\n';
+    const ours2 = `# Doc\n\n${addedTutorial}\n\nTail: ours\n`;
+    const theirs2 = '# Doc\n\nTail: theirs\n';
+    const wt2 = `# Doc\n\n${addedTutorial}\n\n<<<<<<< HEAD\nTail: ours\n=======\nTail: theirs\n>>>>>>> side\n`;
+    const doc2 = parseConflictDocument({
+      code: 'UU',
+      baseText: base2,
+      oursText: ours2,
+      theirsText: theirs2,
+      worktreeText: wt2,
+    });
+    assert.equal(doc2.unparsedConflict, false, '#2: must parse cleanly');
+    assert.equal(doc2.conflicts.length, 1, '#2: one-sided added tutorial must not be parsed as a second conflict');
+    assert.equal(
+      composeConflictResult(doc2, { 0: { choice: 'current' } }),
+      ours2,
+      '#2: choosing current must match git merge-file --ours -p byte-for-byte (preserving tutorial markers & right half)',
+    );
+
+    // #11: 9-line 3-way merge where ours edits line 1 + line 5 and theirs edits line 5 + line 9
+    const base9 = ['L1-base', 'L2', 'L3', 'L4', 'L5-base', 'L6', 'L7', 'L8', 'L9-base'].join('\n') + '\n';
+    const ours9 = ['L1-ours', 'L2', 'L3', 'L4', 'L5-ours', 'L6', 'L7', 'L8', 'L9-base'].join('\n') + '\n';
+    const theirs9 = ['L1-base', 'L2', 'L3', 'L4', 'L5-theirs', 'L6', 'L7', 'L8', 'L9-theirs'].join('\n') + '\n';
+    const wt9 = [
+      'L1-ours',
+      'L2',
+      'L3',
+      'L4',
+      '<<<<<<< HEAD',
+      'L5-ours',
+      '=======',
+      'L5-theirs',
+      '>>>>>>> side',
+      'L6',
+      'L7',
+      'L8',
+      'L9-theirs',
+    ].join('\n') + '\n';
+    const doc11 = parseConflictDocument({
+      code: 'UU',
+      baseText: base9,
+      oursText: ours9,
+      theirsText: theirs9,
+      worktreeText: wt9,
+    });
+    assert.equal(doc11.conflicts.length, 1);
+    assert.deepEqual(
+      doc11.conflicts[0]!.baseLines,
+      ['L5-base'],
+      '#11: ancestor panel must show only line 5 (`L5-base`), not the entire 9-line file',
+    );
+    assert.equal(
+      composeConflictResult(doc11, { 0: { choice: 'current' } }),
+      ['L1-ours', 'L2', 'L3', 'L4', 'L5-ours', 'L6', 'L7', 'L8', 'L9-theirs'].join('\n') + '\n',
+      '#11: composed result must keep both L1-ours header and L9-theirs footer',
+    );
+  });
 });

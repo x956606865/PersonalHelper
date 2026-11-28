@@ -134,7 +134,11 @@ type SemanticProfile = 'js-like' | 'css' | 'brace' | 'indent' | 'markdown' | 'ex
 const JS_LIKE_EXTS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']);
 const JSX_EXTS = new Set(['tsx', 'jsx']);
 const CSS_EXTS = new Set(['css', 'scss', 'less']);
-const BRACE_SAFE_EXTS = new Set(['json', 'jsonc', 'rs', 'go', 'java', 'kt', 'cs', 'sql', 'graphql', 'gql', 'proto']);
+const BRACE_SAFE_EXTS = new Set(['json', 'jsonc', 'rs', 'go', 'java', 'cs', 'sql', 'graphql', 'gql', 'proto']);
+const GO_NON_SEMI_KEYWORDS = new Set([
+  'case', 'chan', 'const', 'default', 'defer', 'else', 'for', 'func', 'go', 'goto',
+  'if', 'import', 'interface', 'map', 'package', 'range', 'select', 'struct', 'switch', 'type', 'var',
+]);
 const INDENT_SENSITIVE_EXTS = new Set(['py', 'yml', 'yaml', 'sh', 'bash', 'zsh']);
 const MARKDOWN_EXTS = new Set(['md', 'mdx']);
 const ASI_RESTRICTED_WORDS = new Set(['return', 'throw', 'break', 'continue', 'yield']);
@@ -401,6 +405,7 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       let j = i + 1;
       let endLine = startLine;
       let endLineOffset = lineStartOffset;
+      let closed = false;
       while (j < normalized.length) {
         if (normalized[j] === '\\') {
           if (normalized[j + 1] === '\n') {
@@ -411,14 +416,32 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
           continue;
         }
         if (normalized[j] === '\n') {
+          // Single/double quotes in JS/JSX cannot span an unescaped newline; an unmatched quote on a JSX text line (`It's`) is literal punctuation!
+          if (profile === 'js-like' && ch !== '`') {
+            break;
+          }
           endLine++;
           endLineOffset = j + 1;
         }
         if (normalized[j] === ch) {
           j++;
+          closed = true;
           break;
         }
         j++;
+      }
+      if (!closed && profile === 'js-like' && ch !== '`') {
+        pushRaw({
+          kind: 'punct',
+          raw: ch,
+          canonical: `p:${ch}`,
+          line: startLine,
+          endLine: startLine,
+          colStart,
+          colEnd: colStart + 1,
+        });
+        i++;
+        continue;
       }
       const raw = normalized.slice(i, j);
       const inner = raw.length >= 2 && raw.endsWith(ch) ? raw.slice(1, -1) : raw.slice(1);
@@ -519,6 +542,45 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       cssOut.push(tok);
     }
     return cssOut;
+  }
+
+  if (ext === 'go') {
+    // #1: Apply Go's lexical semicolon insertion rule (`switch option()\n{` inserts `;` after `)` -> `switch option(); true {`)!
+    const goOut: SemanticToken[] = [];
+    for (let idx = 0; idx < rawTokens.length; idx++) {
+      const tok = rawTokens[idx]!;
+      goOut.push(tok);
+      if (tok.kind === 'comment') continue;
+      let nextReal: SemanticToken | undefined;
+      for (let k = idx + 1; k < rawTokens.length; k++) {
+        if (rawTokens[k]!.kind !== 'comment') {
+          nextReal = rawTokens[k];
+          break;
+        }
+      }
+      if (!nextReal || nextReal.line > tok.endLine) {
+        const insertsSemi =
+          tok.kind === 'string' ||
+          tok.raw === '++' ||
+          tok.raw === '--' ||
+          tok.raw === ')' ||
+          tok.raw === ']' ||
+          tok.raw === '}' ||
+          (tok.kind === 'word' && !GO_NON_SEMI_KEYWORDS.has(tok.raw));
+        if (insertsSemi && nextReal?.raw !== ';') {
+          goOut.push({
+            kind: 'punct',
+            raw: ';',
+            canonical: 'p:;',
+            line: tok.endLine,
+            endLine: tok.endLine,
+            colStart: tok.colEnd,
+            colEnd: tok.colEnd,
+          });
+        }
+      }
+    }
+    return goOut;
   }
 
   if (profile !== 'js-like' && ext !== 'jsonc') {
@@ -730,10 +792,21 @@ export function lexSemanticTokens(text: string, filePath = ''): SemanticToken[] 
       }
     }
 
-    // ECMAScript `[no LineTerminator here]` before postfix `++` / `--` and after `async`:
-    // `a++\nb` ([2, 2]) vs `a\n++b` ([1, 3]) changes operator binding and runtime result!
+    // ECMAScript `[no LineTerminator here]` before postfix `++` / `--` and after `async`,
+    // plus preserving literal quotes inside visible JSX child text (`<div>'hello'</div>` vs `<div>"hello"</div>` #1)!
     let emittedTok = tok;
-    if (profile === 'js-like') {
+    const isJsxChildLiteralText =
+      mayContainJsx &&
+      jsxStack.at(-1)?.kind === 'tag' &&
+      pendingJsxOpenTag === null &&
+      !pendingJsxCloseTag &&
+      tok.raw !== '>' &&
+      tok.raw !== '<' &&
+      tok.raw !== '{' &&
+      tok.raw !== '}';
+    if (isJsxChildLiteralText && tok.kind === 'string') {
+      emittedTok = { ...tok, canonical: `jsxtxt:${tok.raw}` };
+    } else if (profile === 'js-like') {
       if (tok.raw === '++' || tok.raw === '--') {
         const canBePostfix =
           Boolean(
@@ -815,7 +888,27 @@ function tokensCanonicallyMatch(left: readonly SemanticToken[], right: readonly 
 
 const SHELL_EXTS = new Set(['sh', 'bash', 'zsh']);
 const YAML_EXTS = new Set(['yaml', 'yml']);
-const YAML_BLOCK_SCALAR_RE = /(?:^|[:?,-][ \t]*)[|>][0-9+-]*[ \t]*(?:#.*)?$/m;
+const YAML_BLOCK_SCALAR_RE = /(?:^|[:?,-](?:[ \t]+(?:&[^\s]+|![^\s]*))*[ \t]*)[|>][0-9+-]*[ \t]*(?:#.*)?$/m;
+
+function hasYamlMultilineOrWhitespaceLineHazard(text: string): boolean {
+  if (YAML_BLOCK_SCALAR_RE.test(text) || hasMultilineQuotedLiteral(text, '#')) return true;
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let prevWasScalarOpener = false;
+  let prevIndent = -1;
+  for (const rawLine of lines) {
+    if (/^[ \t]+$/.test(rawLine)) return true; // Whitespace-only line inside YAML multiline/block scalar alters folded newlines
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (prevWasScalarOpener && indent > prevIndent && !/^(?:-[ \t]|[^:#\s][^:#]*:[ \t]|[^:#\s][^:#]*:$)/.test(trimmed)) {
+      return true;
+    }
+    // Detect `key:` or `key: &anchor` / `key: !tag` or plain scalar line that may continue onto subsequent indented lines
+    prevWasScalarOpener = true;
+    prevIndent = indent;
+  }
+  return false;
+}
 
 function hasMultilineQuotedLiteral(text: string, allowCommentsChar: '#' | null): boolean {
   let quote: "'" | '"' | '`' | null = null;
@@ -867,12 +960,7 @@ function isSafeForFormattingClassification(oldText: string, newText: string, fil
       return false;
     }
     if (YAML_EXTS.has(ext)) {
-      if (
-        YAML_BLOCK_SCALAR_RE.test(oldText) ||
-        YAML_BLOCK_SCALAR_RE.test(newText) ||
-        hasMultilineQuotedLiteral(oldText, '#') ||
-        hasMultilineQuotedLiteral(newText, '#')
-      ) {
+      if (hasYamlMultilineOrWhitespaceLineHazard(oldText) || hasYamlMultilineOrWhitespaceLineHazard(newText)) {
         return false;
       }
     }

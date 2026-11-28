@@ -1869,3 +1869,271 @@ test('R6: unstage conflict guard (#7), lossy clean hunk-discard guard (#3), untr
     }
   }
 });
+
+test('R7: discard parent-file guard (#4), smudge & mixed-EOL hunk-discard byte preservation (#3), one-sided tutorial merge parity (#2), stale parent-path unstage conflict guard (#7), submodule.recurse=true inner guard (#5), assume-unchanged & skip-worktree submodule delete guard (#6), parent-dir & POSIX ignore (#9/#10), and post-commit lock handoff (#12)', async (t) => {
+  const { directory, env, work, git, runner, target } = setupWorkbench(t);
+
+  // 1) #4: Tracked `cfg/original.txt` replaced by untracked regular file `cfg`: discarding `cfg/original.txt` must NEVER overwrite `cfg`, while Stage-All still works!
+  mkdirSync(path.join(work, 'cfg'), { recursive: true });
+  writeFileSync(path.join(work, 'cfg/original.txt'), 'tracked-original\n');
+  git(work, 'add', 'cfg/original.txt');
+  git(work, 'commit', '-qm', 'seed cfg/original.txt');
+
+  rmSync(path.join(work, 'cfg'), { recursive: true, force: true });
+  writeFileSync(path.join(work, 'cfg'), 'UNTRACKED-PARENT-FILE-BYTES\n');
+
+  const discardChildOverFile = await runner.discard(target, {
+    paths: ['cfg/original.txt'],
+    includeUntracked: false,
+    targetKinds: { 'cfg/original.txt': 'tracked' },
+  });
+  assert.equal(kind(discardChildOverFile), 'rejected:git-failed', '#4: discard must reject when ancestor cfg is a regular file');
+  if (discardChildOverFile.kind === 'rejected') {
+    assert.match(discardChildOverFile.message, /cfg/, '#4: rejection message must name blocking ancestor cfg');
+  }
+  assert.equal(readFileSync(path.join(work, 'cfg'), 'utf8'), 'UNTRACKED-PARENT-FILE-BYTES\n', '#4: cfg bytes must survive intact');
+  const porcelainAfter4 = git(work, 'status', '--porcelain=v1');
+  assert.match(porcelainAfter4, /D cfg\/original\.txt/);
+  assert.match(porcelainAfter4, /\?\? cfg/);
+
+  // Directory->file Stage-All must STILL stage both `A cfg` and `D cfg/original.txt`!
+  assert.equal(kind(await runner.stage(target, { paths: ['cfg', 'cfg/original.txt'], excludeConflicted: true })), 'done');
+  assert.deepEqual(git(work, 'diff', '--cached', '--name-status').split('\n').filter(Boolean).sort(), ['A\tcfg', 'D\tcfg/original.txt']);
+  git(work, 'commit', '-qm', 'commit cfg file replacement');
+
+  // 2) #3: Hunk discard with identity `clean` + mutating `smudge` filter (`owner=`) AND mixed LF/CRLF outside selected hunk
+  writeFileSync(path.join(work, '.gitattributes'), 'smudged.conf filter=ownersmudge\n');
+  git(work, 'config', 'filter.ownersmudge.clean', 'cat');
+  git(work, 'config', 'filter.ownersmudge.smudge', "sed 's/^owner=.*/owner=DEFAULT/'");
+  const baseConfLines = Array.from({ length: 20 }, (_, idx) => (idx === 19 ? 'owner=base' : `key_${idx + 1}=v1`));
+  writeFileSync(path.join(work, 'smudged.conf'), baseConfLines.join('\n') + '\n');
+  git(work, 'add', '.gitattributes', 'smudged.conf');
+  git(work, 'commit', '-qm', 'seed smudged.conf');
+
+  const editedConfLines = [...baseConfLines];
+  editedConfLines[0] = 'key_1=v2-discard-me';
+  editedConfLines[19] = 'owner=personal-draft';
+  writeFileSync(path.join(work, 'smudged.conf'), editedConfLines.join('\n') + '\n');
+
+  const smudgeDiff = take(await runner.diff(target, { path: 'smudged.conf', scope: 'unstaged' }));
+  assert.equal(smudgeDiff.kind, 'text');
+  const hunk0Discard = buildHunkPatch({
+    oldPath: smudgeDiff.oldPath,
+    newPath: smudgeDiff.newPath,
+    oldText: smudgeDiff.oldText,
+    newText: smudgeDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: smudgeDiff.status,
+  });
+  assert.ok(hunk0Discard);
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: hunk0Discard, target: 'discard', expectedSnapshotToken: smudgeDiff.worktreeToken })),
+    'done',
+  );
+  const expectedAfterSmudgeHunk0 = [...baseConfLines.slice(0, 19), 'owner=personal-draft'].join('\n') + '\n';
+  assert.equal(
+    readFileSync(path.join(work, 'smudged.conf'), 'utf8'),
+    expectedAfterSmudgeHunk0,
+    '#3a: discarding hunk 0 (lines 1-4) must NOT run smudge over line 20 (`owner=personal-draft`)',
+  );
+  assert.equal(git(work, 'show', ':0:smudged.conf').endsWith('owner=base'), true, '#3a: index must remain owner=base');
+  git(work, 'config', '--unset', 'filter.ownersmudge.smudge');
+  git(work, 'checkout', '-f', 'HEAD', '--', 'smudged.conf');
+
+  // #3b: Mixed LF/CRLF file — discarding LF hunk 0 at top must preserve CRLF on untouched line 20!
+  const mixedBase = Array.from({ length: 19 }, (_, idx) => `lf_${idx + 1}=base\n`).join('') + 'crlf_20=base\r\n';
+  writeFileSync(path.join(work, 'mixed-eol.ini'), mixedBase);
+  git(work, 'add', 'mixed-eol.ini');
+  git(work, 'commit', '-qm', 'seed mixed-eol.ini');
+  const mixedEdited = mixedBase.replace('lf_1=base\n', 'lf_1=edited\n').replace('crlf_20=base\r\n', 'crlf_20=keep-crlf\r\n');
+  writeFileSync(path.join(work, 'mixed-eol.ini'), mixedEdited);
+  const mixedDiff = take(await runner.diff(target, { path: 'mixed-eol.ini', scope: 'unstaged' }));
+  assert.equal(mixedDiff.kind, 'text');
+  const mixedHunk0 = buildHunkPatch({
+    oldPath: mixedDiff.oldPath,
+    newPath: mixedDiff.newPath,
+    oldText: mixedDiff.oldText,
+    newText: mixedDiff.newText,
+    hunkIndex: 0,
+    target: 'discard',
+    status: mixedDiff.status,
+  });
+  assert.ok(mixedHunk0);
+  assert.equal(
+    kind(await runner.applyPatch(target, { patch: mixedHunk0, target: 'discard', expectedSnapshotToken: mixedDiff.worktreeToken })),
+    'done',
+  );
+  assert.equal(
+    readFileSync(path.join(work, 'mixed-eol.ini'), 'utf8'),
+    mixedBase.replace('crlf_20=base\r\n', 'crlf_20=keep-crlf\r\n'),
+    '#3b: untouched line 20 must retain exact CRLF bytes',
+  );
+  git(work, 'checkout', '--', 'mixed-eol.ini');
+
+  // 3) #7: Stale staged parent path `dir` must NOT wipe 3 conflict stages on `dir/old`!
+  mkdirSync(path.join(work, 'dir'), { recursive: true });
+  writeFileSync(path.join(work, 'dir/old'), 'base\n');
+  git(work, 'add', 'dir/old');
+  git(work, 'commit', '-qm', 'seed dir/old for #7');
+  const b7Base = git(work, 'rev-parse', ':0:dir/old');
+  writeFileSync(path.join(work, 'dir/old'), 'ours\n');
+  const b7Ours = git(work, 'hash-object', '-w', path.join(work, 'dir/old'));
+  writeFileSync(path.join(work, 'dir/old'), 'theirs\n');
+  const b7Theirs = git(work, 'hash-object', '-w', path.join(work, 'dir/old'));
+  writeFileSync(path.join(work, 'dir/old'), '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n');
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `0 0000000000000000000000000000000000000000\tdir/old\n100644 ${b7Base} 1\tdir/old\n100644 ${b7Ours} 2\tdir/old\n100644 ${b7Theirs} 3\tdir/old\n`,
+  });
+  const staleParentUnstage = await runner.unstage(target, { paths: ['dir'] });
+  assert.equal(kind(staleParentUnstage), 'rejected:git-failed', '#7: stale parent path unstage must reject when child dir/old is conflicted');
+  assert.equal(
+    git(work, 'ls-files', '-u', '--', 'dir/old').split('\n').filter(Boolean).length,
+    3,
+    '#7: all 3 conflict stages on dir/old must remain intact',
+  );
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+
+  // 4) #5 & #6: Submodule `submodule.recurse=true` checkout protection (#5) & `assume-unchanged` / `skip-worktree` delete protection (#6)
+  const innerRepo = path.join(directory, 'r7-inner-origin');
+  mkdirSync(innerRepo, { recursive: true });
+  git(innerRepo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(innerRepo, '.gitignore'), 'secret.private\n');
+  writeFileSync(path.join(innerRepo, 'core.txt'), 'v1\n');
+  git(innerRepo, 'add', '.gitignore', 'core.txt');
+  git(innerRepo, 'commit', '-qm', 'inner c1');
+  const innerC1 = git(innerRepo, 'rev-parse', 'HEAD');
+
+  writeFileSync(path.join(innerRepo, '.gitignore'), '');
+  writeFileSync(path.join(innerRepo, 'secret.private'), 'NEW TRACKED CONTENT\n');
+  git(innerRepo, 'add', '.gitignore', 'secret.private');
+  git(innerRepo, 'commit', '-qm', 'inner c2 tracks secret.private');
+  const innerC2 = git(innerRepo, 'rev-parse', 'HEAD');
+
+  const outerRepo = path.join(directory, 'r7-outer-origin');
+  mkdirSync(outerRepo, { recursive: true });
+  git(outerRepo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(outerRepo, 'f'), 'tracked-base\n');
+  git(outerRepo, 'add', 'f');
+  git(outerRepo, 'commit', '-qm', 'outer c1');
+  const outerC1 = git(outerRepo, 'rev-parse', 'HEAD');
+
+  execFileSync('git', ['-C', outerRepo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', innerRepo, 'inner'], { env });
+  git(path.join(outerRepo, 'inner'), 'checkout', '-q', innerC1);
+  git(outerRepo, 'add', 'inner');
+  git(outerRepo, 'commit', '-qm', 'outer c2 ours with innerC1');
+  const outerC2 = git(outerRepo, 'rev-parse', 'HEAD');
+
+  git(path.join(outerRepo, 'inner'), 'checkout', '-q', innerC2);
+  git(outerRepo, 'add', 'inner');
+  git(outerRepo, 'commit', '-qm', 'outer c3 theirs with innerC2');
+  const outerC3 = git(outerRepo, 'rev-parse', 'HEAD');
+
+  mkdirSync(path.join(work, 'subwrap'), { recursive: true });
+  execFileSync('git', ['-c', 'protocol.file.allow=always', 'clone', '--recurse-submodules', '-q', outerRepo, path.join(work, 'subwrap/sub')], { env });
+  git(path.join(work, 'subwrap/sub'), 'checkout', '-q', '--detach', outerC2);
+  git(path.join(work, 'subwrap/sub/inner'), 'checkout', '-q', '--detach', innerC1);
+  git(path.join(work, 'subwrap/sub'), 'config', 'submodule.recurse', 'true');
+  writeFileSync(path.join(work, 'subwrap/sub/inner/secret.private'), 'NESTED LOCAL ONLY\n');
+
+  execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+    env,
+    input: `160000 ${outerC1} 1\tsubwrap/sub\n160000 ${outerC2} 2\tsubwrap/sub\n160000 ${outerC3} 3\tsubwrap/sub\n`,
+  });
+  const sub5Snap = take(await runner.readConflict(target, { path: 'subwrap/sub' }));
+  const sub5Res = await runner.resolveConflict(target, {
+    path: 'subwrap/sub',
+    strategy: { kind: 'theirs' },
+    expectedSnapshotToken: sub5Snap.snapshotToken,
+  });
+  if (sub5Res.kind === 'done') {
+    assert.equal(
+      readFileSync(path.join(work, 'subwrap/sub/inner/secret.private'), 'utf8'),
+      'NESTED LOCAL ONLY\n',
+      '#5: explicit non-recursive checkout must preserve inner secret.private',
+    );
+  } else {
+    assert.equal(readFileSync(path.join(work, 'subwrap/sub/inner/secret.private'), 'utf8'), 'NESTED LOCAL ONLY\n');
+    assert.equal(git(path.join(work, 'subwrap/sub'), 'rev-parse', 'HEAD'), outerC2);
+    assert.equal(git(path.join(work, 'subwrap/sub/inner'), 'rev-parse', 'HEAD'), innerC1);
+    assert.match(git(work, 'ls-files', '-u', '--', 'subwrap/sub'), /160000/);
+  }
+
+  // #6: `assume-unchanged` AND `skip-worktree` hidden local edits in `subwrap/sub/f` must block conflict deletion!
+  rmSync(path.join(work, 'subwrap/sub/inner/secret.private'), { force: true });
+  for (const flag of ['--assume-unchanged', '--skip-worktree'] as const) {
+    git(path.join(work, 'subwrap/sub'), 'update-index', flag, 'f');
+    writeFileSync(path.join(work, 'subwrap/sub/f'), 'NEW LOCAL ONLY\n');
+    execFileSync('git', ['-C', work, 'update-index', '--index-info'], {
+      env,
+      input: `0 0000000000000000000000000000000000000000\tsubwrap/sub\n160000 ${outerC1} 1\tsubwrap/sub\n160000 ${outerC2} 2\tsubwrap/sub\n`,
+    });
+    const hiddenSnap = take(await runner.readConflict(target, { path: 'subwrap/sub' }));
+    const hiddenDelRes = await runner.resolveConflict(target, {
+      path: 'subwrap/sub',
+      strategy: { kind: 'remove' },
+      expectedSnapshotToken: hiddenSnap.snapshotToken,
+    });
+    assert.equal(kind(hiddenDelRes), 'rejected:git-failed', `#6: ${flag} hidden edit must block submodule rm -f`);
+    assert.equal(readFileSync(path.join(work, 'subwrap/sub/f'), 'utf8'), 'NEW LOCAL ONLY\n');
+    assert.match(git(work, 'ls-files', '-u', '--', 'subwrap/sub'), /160000/);
+
+    const undoFlag = flag === '--assume-unchanged' ? '--no-assume-unchanged' : '--no-skip-worktree';
+    git(path.join(work, 'subwrap/sub'), 'update-index', undoFlag, 'f');
+    git(path.join(work, 'subwrap/sub'), 'checkout', '--', 'f');
+  }
+  git(work, 'rm', '-rf', '-q', '--cached', 'subwrap/sub');
+  rmSync(path.join(work, 'subwrap'), { recursive: true, force: true });
+
+  // 5) #9 & #10: `private/` + `!private/key.env` + `keys/[[:digit:]].local` in `stage({ all: true })`
+  mkdirSync(path.join(work, 'private'), { recursive: true });
+  mkdirSync(path.join(work, 'keys'), { recursive: true });
+  writeFileSync(path.join(work, 'private/key.env'), 'still-excluded\n');
+  writeFileSync(path.join(work, 'keys/7.local'), 'digit-excluded\n');
+  writeFileSync(path.join(work, 'keys/a.local'), 'alpha-staged\n');
+  assert.equal(
+    kind(await runner.stage(target, { all: true, localIgnoreRules: 'private/\n!private/key.env\nkeys/[[:digit:]].local\n' })),
+    'done',
+  );
+  assert.deepEqual(
+    git(work, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
+    ['keys/a.local'],
+    '#9/#10: neither private/key.env nor keys/7.local may enter staged index',
+  );
+  git(work, 'reset', '-q', 'HEAD', '--', 'keys/a.local');
+  rmSync(path.join(work, 'private'), { recursive: true, force: true });
+  rmSync(path.join(work, 'keys'), { recursive: true, force: true });
+
+  // 6) #12: Post-commit `index.lock` handoff — controlled interleaving right after `rename(lockPath, indexPath)` commits!
+  writeFileSync(path.join(work, 'splitfile'), 'v1\n');
+  git(work, 'add', 'splitfile');
+  git(work, 'commit', '-qm', 'seed splitfile');
+  rmSync(path.join(work, 'splitfile'));
+  mkdirSync(path.join(work, 'splitfile'), { recursive: true });
+  writeFileSync(path.join(work, 'splitfile/visible.txt'), 'vis\n');
+  writeFileSync(path.join(work, 'handoff-external.txt'), 'ext-ok\n');
+
+  let survivedFlag = false;
+  const externalLockPath = path.join(work, '.git/index.lock');
+  (runner as unknown as { onAfterSplitIndexCommit?: () => void }).onAfterSplitIndexCommit = () => {
+    // Simulate external `git add` acquiring a brand-new `.git/index.lock` immediately after `runLockedSplitStage` committed `.git/index`!
+    writeFileSync(externalLockPath, 'external-git-lock-holder', { flag: 'wx' });
+  };
+  try {
+    assert.equal(
+      kind(await runner.stage(target, { paths: ['splitfile', 'splitfile/visible.txt'], excludeConflicted: true })),
+      'done',
+    );
+    survivedFlag = existsSync(externalLockPath);
+  } finally {
+    delete (runner as unknown as { onAfterSplitIndexCommit?: () => void }).onAfterSplitIndexCommit;
+    rmSync(externalLockPath, { force: true });
+  }
+  assert.equal(survivedFlag, true, '#12: external index.lock acquired right after index commit must NOT be unlinked by finally');
+  git(work, 'add', 'handoff-external.txt');
+  assert.deepEqual(
+    git(work, 'diff', '--cached', '--name-status').split('\n').filter(Boolean).sort(),
+    ['A\thandoff-external.txt', 'A\tsplitfile/visible.txt', 'D\tsplitfile'],
+  );
+});

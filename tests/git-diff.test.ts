@@ -582,4 +582,64 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
       false,
     );
   });
+
+  it('R7-#1: excludes JSX visible child quote swap, YAML anchored multiline trailing spaces, and Go ASI newline before `{` from formatting-only', () => {
+    // 1) JSX child text `'hello'` -> `"hello"` changes visible rendered text in React (whereas JSX attribute quotes remain formatting-only)
+    const jsxChildQuoteOld = "export const QuoteView = () => <div>'hello'</div>;\n";
+    const jsxChildQuoteNew = 'export const QuoteView = () => <div>"hello"</div>;\n';
+    assert.equal(isFormattingOnlyChange(jsxChildQuoteOld, jsxChildQuoteNew, 'src/QuoteView.tsx'), false);
+    assert.equal(
+      buildDiffModel(jsxChildQuoteOld, jsxChildQuoteNew, { filePath: 'src/QuoteView.tsx', filterFormattingNoise: true }).formattingOnlyFile,
+      false,
+    );
+    assert.equal(
+      isFormattingOnlyChange(
+        "export const AttrView = () => <div title='hello'>same</div>;\n",
+        'export const AttrView = () => <div title="hello">same</div>;\n',
+        'src/AttrView.tsx',
+      ),
+      true,
+      'JSX attribute single-to-double quote change remains formatting-only',
+    );
+
+    // 2) YAML anchored multiline block/flow value adding trailing spaces changes parsed string
+    const yamlAnchorBlockOld = 'defaults: &base |\n  line1\n  line2\n';
+    const yamlAnchorBlockNew = 'defaults: &base |\n  line1   \n  line2\n';
+    assert.equal(isFormattingOnlyChange(yamlAnchorBlockOld, yamlAnchorBlockNew, 'config/settings.yaml'), false);
+    assert.equal(
+      buildDiffModel(yamlAnchorBlockOld, yamlAnchorBlockNew, { filePath: 'config/settings.yaml', filterFormattingNoise: true })
+        .formattingOnlyFile,
+      false,
+    );
+
+    const yamlAnchorFlowOld = 'summary: &sum\n  hello\n\n  world\n';
+    const yamlAnchorFlowNew = 'summary: &sum\n  hello\n    \n  world\n';
+    assert.equal(isFormattingOnlyChange(yamlAnchorFlowOld, yamlAnchorFlowNew, 'config/settings.yml'), false);
+    assert.equal(
+      buildDiffModel(yamlAnchorFlowOld, yamlAnchorFlowNew, { filePath: 'config/settings.yml', filterFormattingNoise: true })
+        .formattingOnlyFile,
+      false,
+    );
+
+    // 3) Go ASI: newline between `switch option()` and `{` inserts `;` (`switch option(); true {`), flipping output from `off` to `on`!
+    const goOld = [
+      'package main',
+      'import "fmt"',
+      'func option() bool { return false }',
+      'func main() {',
+      '\tswitch option() {',
+      '\tcase false:',
+      '\t\tfmt.Println("off")',
+      '\tdefault:',
+      '\t\tfmt.Println("on")',
+      '\t}',
+      '}',
+    ].join('\n') + '\n';
+    const goNew = goOld.replace('\tswitch option() {', '\tswitch option()\n\t{');
+    assert.equal(isFormattingOnlyChange(goOld, goNew, 'cmd/main.go'), false);
+    assert.equal(
+      buildDiffModel(goOld, goNew, { filePath: 'cmd/main.go', filterFormattingNoise: true }).formattingOnlyFile,
+      false,
+    );
+  });
 });

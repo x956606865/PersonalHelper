@@ -171,4 +171,32 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     assert.equal(isPathLocallyIgnored('x.tmp', matcher), true, '#8: [!0-9].tmp must match x.tmp');
     assert.equal(isPathLocallyIgnored('5.tmp', matcher), false, '#8: [!0-9].tmp must not match 5.tmp');
   });
+
+  it('R7-#9 & #10: enforces parent-directory exclusion over child `!negation` like native Git, supports explicit parent re-inclusion & UI un-ignore, and parses POSIX character classes `[[:digit:]]`', () => {
+    // #9a: Excluded parent directory `private/` blocks child `!private/key.env` unless parent directory itself is re-included
+    const blockedChild = compileLocalIgnoreRules('private/\n!private/key.env\n');
+    assert.equal(
+      isPathLocallyIgnored('private/key.env', blockedChild),
+      true,
+      '#9: !private/key.env must NOT override excluded parent directory private/',
+    );
+
+    // #9b: Explicit parent re-inclusion (`!private/` + `private/*` + `!private/key.env`) re-includes `private/key.env`
+    const reincludedParent = compileLocalIgnoreRules('private/\n!private/\nprivate/*\n!private/key.env\n');
+    assert.equal(isPathLocallyIgnored('private/key.env', reincludedParent), false, '#9: explicit parent re-inclusion allows child');
+    assert.equal(isPathLocallyIgnored('private/other.env', reincludedParent), true, '#9: sibling inside private/* stays ignored');
+
+    // #9c: UI right-click un-ignore (`removePathFromIgnoreRules`) on a child under `/private/` makes that child visible while keeping siblings ignored
+    const afterUiUnignore = removePathFromIgnoreRules('/private/\n', 'private/key.env');
+    const uiMatcher = compileLocalIgnoreRules(afterUiUnignore);
+    assert.equal(isPathLocallyIgnored('private/key.env', uiMatcher), false, '#9: UI un-ignore must surface private/key.env');
+    assert.equal(isPathLocallyIgnored('private/other.env', uiMatcher), true, '#9: sibling private/other.env must stay ignored');
+
+    // #10: POSIX bracket character classes (`[[:digit:]]`, `[[:alpha:]]`, `[![:digit:]]`)
+    const posixMatcher = compileLocalIgnoreRules('keys/[[:digit:]].local\nlogs/[![:digit:]].log\n');
+    assert.equal(isPathLocallyIgnored('keys/7.local', posixMatcher), true, '#10: [[:digit:]] must match keys/7.local');
+    assert.equal(isPathLocallyIgnored('keys/a.local', posixMatcher), false, '#10: [[:digit:]] must not match keys/a.local');
+    assert.equal(isPathLocallyIgnored('logs/a.log', posixMatcher), true, '#10: [![:digit:]] must match logs/a.log');
+    assert.equal(isPathLocallyIgnored('logs/3.log', posixMatcher), false, '#10: [![:digit:]] must not match logs/3.log');
+  });
 });

@@ -105,6 +105,107 @@ function findSubsequence(haystack: readonly string[], needle: readonly string[],
   return -1;
 }
 
+interface AnchoredConflictTuple {
+  baseIdx: number;
+  sepIdx: number;
+  closeIdx: number;
+  markerLen: number;
+  oursLabel: string;
+}
+
+function scanAnchoredConflictsAt(
+  lines: readonly string[],
+  i: number,
+  oursRefLines: readonly string[],
+  oPos: number,
+  theirsRefLines: readonly string[],
+  tPos: number,
+): { markerLen: number; oursLabel: string; tuples: AnchoredConflictTuple[] } | null {
+  const openMatch = /^(<{4,})(?:[ \t]+(.*))?$/.exec(lines[i] ?? '');
+  if (!openMatch) return null;
+  const markerLen = openMatch[1]!.length;
+  const oursLabel = (openMatch[2] ?? '').trim() || 'HEAD';
+  const baseMarker = '|'.repeat(markerLen);
+  const sepMarker = '='.repeat(markerLen);
+  const closeMarker = '>'.repeat(markerLen);
+
+  const baseCandidates: number[] = [-1];
+  const sepCandidates: number[] = [];
+  let activeSepCandidates: number[] = [];
+  let oursStillMatches = true;
+  const tuples: AnchoredConflictTuple[] = [];
+
+  for (let scan = i + 1; scan < lines.length; scan++) {
+    const cur = lines[scan]!;
+    const oursOffset = scan - (i + 1);
+    const isBase = cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t');
+    const isSep = cur === sepMarker;
+    const isClose = cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t');
+
+    if (isBase && oursStillMatches) {
+      baseCandidates.push(scan);
+    }
+    if (isSep && (oursStillMatches || baseCandidates.length > 1)) {
+      sepCandidates.push(scan);
+      activeSepCandidates.push(scan);
+    }
+
+    if (isClose && sepCandidates.length > 0) {
+      const closeIdx = scan;
+      for (const sepIdx of activeSepCandidates) {
+        if (sepIdx <= i || sepIdx >= closeIdx) continue;
+        const theirsLen = closeIdx - (sepIdx + 1);
+        if (!sliceEquals(lines, sepIdx + 1, theirsLen, theirsRefLines, tPos)) continue;
+
+        for (const baseIdx of baseCandidates) {
+          if (baseIdx >= 0 && (baseIdx <= i || baseIdx >= sepIdx)) continue;
+          const oursEnd = baseIdx >= 0 ? baseIdx : sepIdx;
+          const oursLen = oursEnd - (i + 1);
+          if (!sliceEquals(lines, i + 1, oursLen, oursRefLines, oPos)) continue;
+
+          const oNext = oPos + oursLen;
+          const tNext = tPos + theirsLen;
+          const wNext = closeIdx + 1;
+          let anchorOk = false;
+          if (wNext === lines.length) {
+            anchorOk = oNext === oursRefLines.length && tNext === theirsRefLines.length;
+          } else if (/^<{4,}(?:[ \t]|$)/.test(lines[wNext]!)) {
+            anchorOk = oNext <= oursRefLines.length && tNext <= theirsRefLines.length;
+          } else {
+            const wLine = lines[wNext]!;
+            anchorOk =
+              (oNext < oursRefLines.length && oursRefLines[oNext] === wLine) ||
+              (tNext < theirsRefLines.length && theirsRefLines[tNext] === wLine);
+          }
+          if (anchorOk) {
+            tuples.push({ baseIdx, sepIdx, closeIdx, markerLen, oursLabel });
+          }
+        }
+      }
+      if (tuples.length > 0) break;
+    }
+
+    if (activeSepCandidates.length > 0) {
+      activeSepCandidates = activeSepCandidates.filter((sepIdx) => {
+        if (scan === sepIdx) return true;
+        const tOffset = scan - (sepIdx + 1);
+        return tPos + tOffset < theirsRefLines.length && theirsRefLines[tPos + tOffset] === cur;
+      });
+    }
+
+    oursStillMatches =
+      oursStillMatches &&
+      oPos + oursOffset < oursRefLines.length &&
+      oursRefLines[oPos + oursOffset] === cur;
+
+    if (!oursStillMatches && baseCandidates.length <= 1 && activeSepCandidates.length === 0) {
+      break;
+    }
+  }
+
+  return { markerLen, oursLabel, tuples };
+}
+
 function tryResyncCleanHunk(
   wtLines: readonly string[],
   wIdx: number,
@@ -116,7 +217,6 @@ function tryResyncCleanHunk(
   tPos: number,
 ): { wStep: number; bStep: number; oStep: number; tStep: number } | null {
   const MAX_CLEAN_HUNK = 512;
-  // Try clean one-sided edit where `theirs` changed `base` while `ours` stayed equal to `base`
   const tryOneSide = (
     changedRef: readonly string[],
     cStart: number,
@@ -138,13 +238,14 @@ function tryResyncCleanHunk(
       maxKept = Math.min(MAX_CLEAN_HUNK, keptRef.length - kStart);
     }
 
+    // #2: Allow one-sided auto-merged clean additions/edits to contain literal `<<<<<<<` tutorial lines
+    // as long as `wtLines` matches `changedRef` line-for-line!
     let maxChanged = 0;
     while (
       maxChanged < MAX_CLEAN_HUNK &&
       wIdx + maxChanged < wtLines.length &&
       cStart + maxChanged < changedRef.length &&
-      wtLines[wIdx + maxChanged] === changedRef[cStart + maxChanged] &&
-      !/^<{4,}(?:[ \t]|$)/.test(wtLines[wIdx + maxChanged]!)
+      wtLines[wIdx + maxChanged] === changedRef[cStart + maxChanged]
     ) {
       maxChanged++;
     }
@@ -159,24 +260,25 @@ function tryResyncCleanHunk(
       if (m === 0 && maxKept === 0) continue;
       const wAfter = wIdx + m < wtLines.length ? wtLines[wIdx + m]! : '\0EOF';
       if (wAfter !== '\0EOF' && /^<{4,}(?:[ \t]|$)/.test(wAfter)) {
-        // Auto-merged hunk immediately precedes a conflict block: verify `keptRef` matches the conflict's side
-        const nextFirst = wIdx + m + 1 < wtLines.length ? wtLines[wIdx + m + 1]! : '';
+        // Verify whether `wIdx + m` is the start of a genuine stage-anchored conflict block!
         for (let k = 0; k <= maxKept; k++) {
           if (m === 0 && k === 0) continue;
-          const kLine = kStart + k < keptRef.length ? keptRef[kStart + k]! : '';
-          if (kLine === nextFirst || /^([|=]{4,})/.test(nextFirst)) {
+          const candOPos = theirsChanged ? oPos + k : oPos + m;
+          const candTPos = theirsChanged ? tPos + m : tPos + k;
+          const probed = scanAnchoredConflictsAt(wtLines, wIdx + m, oursLines, candOPos, theirsLines, candTPos);
+          if (probed && probed.tuples.length === 1) {
             return theirsChanged
               ? { wStep: m, bStep: k, oStep: k, tStep: m }
               : { wStep: m, bStep: k, oStep: m, tStep: k };
           }
         }
+        // Not a real conflict at `m` (e.g. literal `<<<<<<<` inside a one-sided added tutorial!) -> keep advancing `m`!
         continue;
       }
       const cAfter = cStart + m < changedRef.length ? changedRef[cStart + m]! : '\0EOF';
       if (cAfter !== wAfter) continue;
       const k = keptAfterMap.get(wAfter);
       if (k === undefined || (m === 0 && k === 0)) continue;
-      // Verify 1 extra anchor line when available to avoid false single-blank-line collisions
       if (wAfter !== '\0EOF' && wIdx + m + 1 < wtLines.length && !/^<{4,}(?:[ \t]|$)/.test(wtLines[wIdx + m + 1]!)) {
         const w2 = wtLines[wIdx + m + 1]!;
         const c2 = cStart + m + 1 < changedRef.length ? changedRef[cStart + m + 1] : undefined;
@@ -295,81 +397,8 @@ export function parseConflictDocument(input: {
       const closeMarker = '>'.repeat(markerLen);
 
       if (stageAligned && oursRefLines && theirsRefLines) {
-        // #9: Incremental O(block_size) stage-anchored scan — breaks immediately on first matching `closeMarker`
-        // or as soon as neither `oursRefLines` nor any candidate `sepIdx`'s `theirsRefLines` can still match!
-        const baseCandidates: number[] = [-1];
-        const sepCandidates: number[] = [];
-        let activeSepCandidates: number[] = [];
-        let oursStillMatches = true;
-        const validTuples: { baseIdx: number; sepIdx: number; closeIdx: number }[] = [];
-
-        for (let scan = i + 1; scan < lines.length; scan++) {
-          const cur = lines[scan]!;
-          const oursOffset = scan - (i + 1);
-          const isBase = cur === baseMarker || cur.startsWith(baseMarker + ' ') || cur.startsWith(baseMarker + '\t');
-          const isSep = cur === sepMarker;
-          const isClose = cur === closeMarker || cur.startsWith(closeMarker + ' ') || cur.startsWith(closeMarker + '\t');
-
-          if (isBase && oursStillMatches) {
-            baseCandidates.push(scan);
-          }
-          if (isSep && (oursStillMatches || baseCandidates.length > 1)) {
-            sepCandidates.push(scan);
-            activeSepCandidates.push(scan);
-          }
-
-          if (isClose && sepCandidates.length > 0) {
-            const closeIdx = scan;
-            for (const sepIdx of activeSepCandidates) {
-              if (sepIdx <= i || sepIdx >= closeIdx) continue;
-              const theirsLen = closeIdx - (sepIdx + 1);
-              if (!sliceEquals(lines, sepIdx + 1, theirsLen, theirsRefLines, tPos)) continue;
-
-              for (const baseIdx of baseCandidates) {
-                if (baseIdx >= 0 && (baseIdx <= i || baseIdx >= sepIdx)) continue;
-                const oursEnd = baseIdx >= 0 ? baseIdx : sepIdx;
-                const oursLen = oursEnd - (i + 1);
-                if (!sliceEquals(lines, i + 1, oursLen, oursRefLines, oPos)) continue;
-
-                const oNext = oPos + oursLen;
-                const tNext = tPos + theirsLen;
-                const wNext = closeIdx + 1;
-                let anchorOk = false;
-                if (wNext === lines.length) {
-                  anchorOk = oNext === oursRefLines.length && tNext === theirsRefLines.length;
-                } else if (/^<{4,}(?:[ \t]|$)/.test(lines[wNext]!)) {
-                  anchorOk = oNext <= oursRefLines.length && tNext <= theirsRefLines.length;
-                } else {
-                  const wLine = lines[wNext]!;
-                  anchorOk =
-                    (oNext < oursRefLines.length && oursRefLines[oNext] === wLine) ||
-                    (tNext < theirsRefLines.length && theirsRefLines[tNext] === wLine);
-                }
-                if (anchorOk) {
-                  validTuples.push({ baseIdx, sepIdx, closeIdx });
-                }
-              }
-            }
-            if (validTuples.length > 0) break;
-          }
-
-          if (activeSepCandidates.length > 0) {
-            activeSepCandidates = activeSepCandidates.filter((sepIdx) => {
-              if (scan === sepIdx) return true;
-              const tOffset = scan - (sepIdx + 1);
-              return tPos + tOffset < theirsRefLines.length && theirsRefLines[tPos + tOffset] === cur;
-            });
-          }
-
-          oursStillMatches =
-            oursStillMatches &&
-            oPos + oursOffset < oursRefLines.length &&
-            oursRefLines[oPos + oursOffset] === cur;
-
-          if (!oursStillMatches && baseCandidates.length <= 1 && activeSepCandidates.length === 0) {
-            break;
-          }
-        }
+        const scanned = scanAnchoredConflictsAt(lines, i, oursRefLines, oPos, theirsRefLines, tPos);
+        const validTuples = scanned?.tuples ?? [];
 
         if (validTuples.length === 1) {
           const chosen = validTuples[0]!;
@@ -385,6 +414,49 @@ export function parseConflictDocument(input: {
           for (let k = chosen.sepIdx + 1; k < chosen.closeIdx; k++) theirsEols.push(wtEols[k] ?? eol);
           const theirsLabel = lines[chosen.closeIdx]!.slice(markerLen).trim() || 'incoming';
 
+          // #11: Compute exact `[bPos, baseEnd)` slice in `:1:` `baseRefLines` even when header/footer clean segments have 1-sided edits!
+          let computedBaseLines = diff3BaseLines;
+          let resolvedHasBase = hasDiff3Base;
+          if (baseRefLines) {
+            if (hasDiff3Base) {
+              bPos += diff3BaseLines.length;
+            } else {
+              const oNext = oPos + oursLines.length;
+              const tNext = tPos + theirsLines.length;
+              const wNext = chosen.closeIdx + 1;
+              let baseEnd = bPos;
+              if (wNext === lines.length) {
+                baseEnd = baseRefLines.length;
+              } else {
+                const maxSearch = Math.min(baseRefLines.length, bPos + 512);
+                const nextWt = lines[wNext]!;
+                let matchedEnd = -1;
+                if (!/^<{4,}(?:[ \t]|$)/.test(nextWt)) {
+                  for (let cand = bPos; cand < maxSearch; cand++) {
+                    if (baseRefLines[cand] === nextWt) {
+                      matchedEnd = cand;
+                      break;
+                    }
+                  }
+                }
+                if (matchedEnd < 0) {
+                  const oAfter = oNext < oursRefLines.length ? oursRefLines[oNext] : undefined;
+                  const tAfter = tNext < theirsRefLines.length ? theirsRefLines[tNext] : undefined;
+                  for (let cand = bPos; cand < maxSearch; cand++) {
+                    if (baseRefLines[cand] === oAfter || baseRefLines[cand] === tAfter) {
+                      matchedEnd = cand;
+                      break;
+                    }
+                  }
+                }
+                baseEnd = matchedEnd >= bPos ? matchedEnd : baseRefLines.length;
+              }
+              computedBaseLines = baseRefLines.slice(bPos, baseEnd);
+              resolvedHasBase = true;
+              bPos = baseEnd;
+            }
+          }
+
           flushClean();
           const index = conflicts.length;
           const block: ConflictBlockSegment = {
@@ -393,33 +465,23 @@ export function parseConflictDocument(input: {
             index,
             oursLabel,
             theirsLabel,
-            baseLines: diff3BaseLines,
+            baseLines: computedBaseLines,
             oursLines,
             theirsLines,
             oursEols,
             theirsEols,
-            hasDiff3Base,
+            hasDiff3Base: resolvedHasBase,
             markerSize: markerLen,
           };
           segments.push(block);
           conflicts.push(block);
           oPos += oursLines.length;
           tPos += theirsLines.length;
-          if (baseRefLines && hasDiff3Base) {
-            bPos += diff3BaseLines.length;
-          } else if (baseRefLines) {
-            // Advance bPos to match the next common context line if present
-            const nextWt = chosen.closeIdx + 1 < lines.length ? lines[chosen.closeIdx + 1] : undefined;
-            if (nextWt !== undefined && !/^<{4,}(?:[ \t]|$)/.test(nextWt)) {
-              const foundBase = baseRefLines.indexOf(nextWt, bPos);
-              if (foundBase >= bPos && foundBase - bPos <= 512) bPos = foundBase;
-            }
-          }
           i = chosen.closeIdx + 1;
           continue;
         }
 
-        // If `line` is shared identically in both stages at `(oPos, tPos)` (e.g. #2 tutorial code block!), keep it as clean text!
+        // Shared literal `<<<<<<<` line in both stages at `(oPos, tPos)` -> keep as clean text!
         if (
           validTuples.length === 0 &&
           oPos < oursRefLines.length &&
@@ -434,6 +496,28 @@ export function parseConflictDocument(input: {
           tPos++;
           i++;
           continue;
+        }
+
+        // #2: One-sided newly added literal `<<<<<<<` tutorial block -> resync cleanly across `(bPos, oPos, tPos)`!
+        if (validTuples.length === 0) {
+          const resyncAtMarker = tryResyncCleanHunk(lines, i, baseRefLines, bPos, oursRefLines, oPos, theirsRefLines, tPos);
+          if (resyncAtMarker && resyncAtMarker.wStep > 0) {
+            for (let m = 0; m < resyncAtMarker.wStep; m++) {
+              cleanBuf.push(lines[i + m]!);
+              cleanEolBuf.push(wtEols[i + m] ?? eol);
+            }
+            bPos += resyncAtMarker.bStep;
+            oPos += resyncAtMarker.oStep;
+            tPos += resyncAtMarker.tStep;
+            i += resyncAtMarker.wStep;
+            continue;
+          }
+          if (resyncAtMarker && resyncAtMarker.wStep === 0) {
+            bPos += resyncAtMarker.bStep;
+            oPos += resyncAtMarker.oStep;
+            tPos += resyncAtMarker.tStep;
+            continue;
+          }
         }
 
         if (validTuples.length > 1) {

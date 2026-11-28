@@ -6,12 +6,30 @@
 export interface CompiledIgnoreRule {
   raw: string;
   negated: boolean;
-  regex: RegExp;
+  dirOnly: boolean;
+  entryRegex: RegExp;
 }
 
 export interface LocalIgnoreMatcher {
   readonly rules: readonly CompiledIgnoreRule[];
 }
+
+const POSIX_CHAR_CLASSES: Readonly<Record<string, string>> = {
+  alnum: '0-9A-Za-z',
+  alpha: 'A-Za-z',
+  ascii: '\\x00-\\x2E\\x30-\\x7F',
+  blank: ' \\t',
+  cntrl: '\\x00-\\x1F\\x7F',
+  digit: '0-9',
+  graph: '\\x21-\\x2E\\x30-\\x7E',
+  lower: 'a-z',
+  print: '\\x20-\\x2E\\x30-\\x7E',
+  punct: '\\x21-\\x2E\\x3A-\\x40\\x5B-\\x60\\x7B-\\x7E',
+  space: ' \\t\\r\\n\\v\\f',
+  upper: 'A-Z',
+  word: '0-9A-Za-z_',
+  xdigit: '0-9A-Fa-f',
+};
 
 function escapeRegexChar(ch: string): string {
   return /[\\^$.*+?|+()[\]{}]/.test(ch) ? `\\${ch}` : ch;
@@ -35,6 +53,17 @@ function tryParseBracketClass(glob: string, startIdx: number): { regex: string; 
     j++;
   }
   while (j < glob.length && glob[j] !== ']') {
+    if (glob.startsWith('[:', j)) {
+      const endPosix = glob.indexOf(':]', j + 2);
+      if (endPosix > j + 2) {
+        const posixName = glob.slice(j + 2, endPosix);
+        const mapped = POSIX_CHAR_CLASSES[posixName];
+        if (!mapped) return null;
+        body += mapped;
+        j = endPosix + 2;
+        continue;
+      }
+    }
     const c = glob[j]!;
     if (c === '/') return null;
     if (c === '\\' && j + 1 < glob.length) {
@@ -82,7 +111,7 @@ function globBodyToRegexSource(glob: string): string {
       continue;
     }
     if (glob.startsWith('/**', i) && i + 3 === glob.length) {
-      out += '(?:/.*)?';
+      out += '/.+';
       i += 3;
       continue;
     }
@@ -151,15 +180,13 @@ function compileSingleLine(rawLine: string): CompiledIgnoreRule | null {
   if (!body) return null;
 
   const core = globBodyToRegexSource(body);
-  const suffix = dirOnly ? '/.*' : '(?:/.*)?';
-  const pattern = anchored
-    ? `^${core}${suffix}$`
-    : `^(?:.+/)?${core}${suffix}$`;
+  const pattern = anchored ? `^${core}$` : `^(?:.+/)?${core}$`;
 
   return {
     raw: line,
     negated,
-    regex: new RegExp(pattern),
+    dirOnly,
+    entryRegex: new RegExp(pattern),
   };
 }
 
@@ -173,20 +200,35 @@ export function compileLocalIgnoreRules(rulesText: string): LocalIgnoreMatcher {
   return { rules };
 }
 
+function evaluateSingleEntry(entryPath: string, isDir: boolean, matcher: LocalIgnoreMatcher): boolean {
+  let ignored = false;
+  for (const rule of matcher.rules) {
+    if (rule.dirOnly && !isDir) continue;
+    if (rule.entryRegex.test(entryPath)) {
+      ignored = !rule.negated;
+    }
+  }
+  return ignored;
+}
+
 export function isPathLocallyIgnored(relPath: string, matcher: LocalIgnoreMatcher): boolean {
   if (matcher.rules.length === 0) return false;
   const trimmedLead = relPath.replace(/^\/+/, '');
   const explicitDir = trimmedLead.endsWith('/');
   const clean = trimmedLead.replace(/\/+$/, '');
   if (!clean) return false;
-  const candidate = explicitDir ? `${clean}/__dir__` : clean;
-  let ignored = false;
-  for (const rule of matcher.rules) {
-    if (rule.regex.test(candidate)) {
-      ignored = !rule.negated;
+
+  // #9: Native Git directory-traversal semantics — if any parent directory is excluded (and not re-included itself),
+  // Git never descends into it, so child `!negation` rules cannot re-include files inside that excluded directory!
+  const segments = clean.split('/');
+  let prefix = '';
+  for (let i = 0; i < segments.length - 1; i++) {
+    prefix = prefix ? `${prefix}/${segments[i]!}` : segments[i]!;
+    if (evaluateSingleEntry(prefix, true, matcher)) {
+      return true;
     }
   }
-  return ignored;
+  return evaluateSingleEntry(clean, explicitDir, matcher);
 }
 
 export function filterLocallyIgnoredPaths(paths: readonly string[], rulesText: string): Set<string> {
@@ -286,7 +328,23 @@ export function removePathFromIgnoreRules(rulesText: string, targetPath: string)
   let nextText = filtered.join('\n').replace(/(?:\r?\n)+$/, '');
   if (nextText) nextText += '\n';
 
-  // If a broader rule (e.g. `*.sh` or unanchored `.env.local`) still matches this path, append an anchored `!/escaped` negation
+  // #9: If any ancestor directory is itself excluded (e.g. `/private/`), re-include that directory and ignore its
+  // immediate children (`!/private/` + `/private/*`) first so the leaf `!/private/key.env` negation takes effect!
+  const targetSegments = cleanTarget.split('/');
+  let ancPrefix = '';
+  for (let i = 0; i < targetSegments.length - 1; i++) {
+    ancPrefix = ancPrefix ? `${ancPrefix}/${targetSegments[i]!}` : targetSegments[i]!;
+    if (isPathLocallyIgnored(`${ancPrefix}/`, compileLocalIgnoreRules(nextText))) {
+      const escapedAnc = ancPrefix
+        .replace(/[\\*?[\]]/g, '\\$&')
+        .replace(/[ \t]+$/, (m) => m.replace(/[ \t]/g, '\\$&'));
+      const base = nextText.replace(/(?:\r?\n)+$/, '');
+      const unignoreDirBlock = `!/${escapedAnc}/\n/${escapedAnc}/*`;
+      nextText = base ? `${base}\n${unignoreDirBlock}\n` : `${unignoreDirBlock}\n`;
+    }
+  }
+
+  // If a broader rule (e.g. `*.sh`, `/private/*`, or unanchored `.env.local`) still matches this path, append an anchored `!/escaped` negation
   if (isPathLocallyIgnored(probePath, compileLocalIgnoreRules(nextText))) {
     const base = nextText.replace(/(?:\r?\n)+$/, '');
     nextText = base ? `${base}\n!${anchoredRule}\n` : `!${anchoredRule}\n`;

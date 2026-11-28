@@ -90,7 +90,11 @@ export function normalizeSafeGitRelPath(relPath: string): Result<string> {
 }
 
 /** GIT-R20: validates that `relPath` stays strictly inside `root` with no `.git` access and no escaping symlinks. */
-export async function resolveSafeRepoPath(root: string, relPath: string): Promise<Result<{ absPath: string; relPath: string }>> {
+export async function resolveSafeRepoPath(
+  root: string,
+  relPath: string,
+  options?: { allowRegularFileAncestor?: boolean },
+): Promise<Result<{ absPath: string; relPath: string }>> {
   if (!isSafeGitRelPath(relPath)) return invalid('path', '文件路径不合法或超出仓库目录范围。');
   const normalizedRoot = await realpath(root).catch(() => path.resolve(root));
   const segments = path.sep === '\\' ? relPath.split(/[\\/]/) : relPath.split('/');
@@ -109,9 +113,11 @@ export async function resolveSafeRepoPath(root: string, relPath: string): Promis
     if (i < segments.length - 1) {
       if (st.isSymbolicLink()) return invalid('path', '文件路径包含符号链接父级目录。');
       if (!st.isDirectory()) {
-        // #11: Allow historical/index child paths (e.g. tracked `dir/old`) when parent `dir` is now a regular file on disk
-        if (st.isFile()) break;
-        return invalid('path', '文件路径包含非法父级目录。');
+        // #11 & #4 (Round 7): Only pure index operations (`stage`/`unstage`/`diff`) may traverse past a regular-file
+        // ancestor; worktree `discard` MUST reject so restoring `cfg/original.txt` never overwrites untracked file `cfg`!
+        if (options?.allowRegularFileAncestor && st.isFile()) break;
+        const blockingAncestor = segments.slice(0, i + 1).join('/');
+        return invalid('path', `父路径 ${blockingAncestor} 当前在磁盘上已被同名普通文件占用，为保护该文件已停止操作。`);
       }
     } else if (st.isSymbolicLink()) {
       const real = await realpath(cur).catch(() => null);
@@ -152,10 +158,14 @@ export async function resolveSafeRepoPath(root: string, relPath: string): Promis
   return success({ absPath, relPath: segments.join('/') });
 }
 
-async function validateRepoPaths(root: string, paths: readonly string[]): Promise<Result<string[]>> {
+async function validateRepoPaths(
+  root: string,
+  paths: readonly string[],
+  options?: { allowRegularFileAncestor?: boolean },
+): Promise<Result<string[]>> {
   const out: string[] = [];
   for (const p of paths) {
-    const checked = await resolveSafeRepoPath(root, p);
+    const checked = await resolveSafeRepoPath(root, p, options);
     if (!checked.ok) return checked;
     out.push(checked.value.relPath);
   }
@@ -211,7 +221,7 @@ export class GitRunner {
   async diff(target: GitTarget, input: { path: string; scope: GitDiffScope }): Promise<Result<GitFileDiff>> {
     const status = await this.status(target);
     if (status.state !== 'ready') return notRepository();
-    const safe = await resolveSafeRepoPath(target.root, input.path);
+    const safe = await resolveSafeRepoPath(target.root, input.path, { allowRegularFileAncestor: true });
     if (!safe.ok) return safe;
     const relPath = safe.value.relPath;
 
@@ -733,7 +743,7 @@ export class GitRunner {
         return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
       }
 
-      const checked = await validateRepoPaths(target.root, input.paths ?? []);
+      const checked = await validateRepoPaths(target.root, input.paths ?? [], { allowRegularFileAncestor: true });
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要暂存的文件。');
 
@@ -784,21 +794,39 @@ export class GitRunner {
         if (batchFail) return this.failed(target, batchFail);
         return { kind: 'done', status: await this.status(target) };
       }
-      const checked = await validateRepoPaths(target.root, input.paths ?? []);
+      const checked = await validateRepoPaths(target.root, input.paths ?? [], { allowRegularFileAncestor: true });
       if (!checked.ok) return rejected('git-failed', status, checked.error.message);
       if (checked.value.length === 0) return rejected('git-failed', status, '请指定要取消暂存的文件。');
 
-      // #7: Always re-verify live conflict stages before unstaging specific paths (`git checkout -m` race)
+      // #7 (Round 6 & Round 7): Always re-verify live conflict stages (including descendant/ancestor paths like `dir` vs `dir/old`)
+      // and confirm target paths are actual currently staged leaf entries!
       const chgRun = await this.run(target.root, ['status', '--porcelain=v2', '-uall', '-z'], this.timings.localMs);
       if (chgRun.code !== 0) return this.failed(target, chgRun);
       const currentChanges = parseGitChanges(chgRun.stdout, target.id);
-      const conflictSet = new Set(currentChanges.conflicted.map(c => c.path));
-      const safeUnstagePaths = checked.value.filter(p => !conflictSet.has(p));
+      const conflictPaths = currentChanges.conflicted.map(c => c.path);
+      const touchesConflict = (rel: string) =>
+        conflictPaths.some(cp => cp === rel || cp.startsWith(rel + '/') || rel.startsWith(cp + '/'));
+
+      const nonConflicted = checked.value.filter(p => !touchesConflict(p));
+      if (nonConflicted.length === 0) {
+        return rejected(
+          'git-failed',
+          await this.status(target),
+          '所选路径（或其子文件）当前处于未解决的合并冲突状态，无法取消暂存覆盖冲突阶段，请在合并解决器中处理。',
+        );
+      }
+
+      const stagedLeafSet = new Set<string>();
+      for (const entry of currentChanges.staged) {
+        if (!touchesConflict(entry.path) && isSafeGitRelPath(entry.path)) stagedLeafSet.add(entry.path);
+        if (entry.oldPath && !touchesConflict(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) stagedLeafSet.add(entry.oldPath);
+      }
+      const safeUnstagePaths = nonConflicted.filter(p => stagedLeafSet.has(p));
       if (safeUnstagePaths.length === 0) {
         return rejected(
           'git-failed',
           await this.status(target),
-          '该文件当前处于未解决的合并冲突状态，无法直接取消暂存覆盖冲突阶段，请在合并解决器中处理。',
+          '所选路径在暂存区中已发生变化或不再处于暂存状态，请刷新后重试。',
         );
       }
 
@@ -814,7 +842,7 @@ export class GitRunner {
       // Include rename source path so unstaging a rename restores both index entries together.
       const expanded = new Set(safeUnstagePaths);
       for (const entry of currentChanges.staged) {
-        if (expanded.has(entry.path) && entry.oldPath && !conflictSet.has(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) {
+        if (expanded.has(entry.path) && entry.oldPath && !touchesConflict(entry.oldPath) && isSafeGitRelPath(entry.oldPath)) {
           expanded.add(entry.oldPath);
         }
       }
@@ -1056,9 +1084,15 @@ export class GitRunner {
           }
         }
       } else if (input.target === 'discard') {
-        // #3 (Round 6): Refuse partial worktree hunk/line discard when a lossy/content-altering clean filter hides
-        // raw worktree lines, preserving every unshown raw byte on disk!
+        // #3 (Round 6 & Round 7): Apply reverse patch directly to raw worktree bytes in memory (after verifying zero lossy clean filter)
+        // so Git's `smudge` filter and full-file CRLF/LF rewrite NEVER touch lines outside the selected hunk/lines!
         const st = await lstat(safePrimary.value.absPath).catch(() => null);
+        if (st && st.isSymbolicLink()) {
+          return rejected('git-failed', await this.status(target), '符号链接不支持按块放弃，请使用整文件还原。');
+        }
+        if (st?.isDirectory()) {
+          return rejected('git-failed', await this.status(target), `目标路径 ${primaryPath} 当前在磁盘上是目录，已停止按块放弃。`);
+        }
         if (st?.isFile()) {
           const gitDir = await this.locate(target);
           if (typeof gitDir !== 'string') return rejected('unavailable', await this.status(target));
@@ -1077,13 +1111,23 @@ export class GitRunner {
             );
           }
         }
+        const exactRes = await applyReversePatchToWorktreeFile(safePrimary.value.absPath, input.patch);
+        if (!exactRes.ok) {
+          return rejected('git-failed', await this.status(target), exactRes.message);
+        }
+        this.outputs.set(target.id, {
+          command: `git apply --reverse --unidiff-zero -- ${primaryPath}`,
+          output: '',
+          truncated: false,
+          exitCode: 0,
+          at: this.ports.now(),
+        });
+        return { kind: 'done', status: await this.status(target) };
       }
 
       const args = input.target === 'stage'
         ? ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', '-']
-        : input.target === 'unstage'
-          ? ['apply', '--cached', '--reverse', '--unidiff-zero', '--whitespace=nowarn', '-']
-          : ['apply', '--reverse', '--unidiff-zero', '--whitespace=nowarn', '-'];
+        : ['apply', '--cached', '--reverse', '--unidiff-zero', '--whitespace=nowarn', '-'];
       const stdin = input.patch.endsWith('\n') ? input.patch : input.patch + '\n';
       const run = await this.record(target, args, this.timings.localMs, { stdin });
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
@@ -1191,7 +1235,13 @@ export class GitRunner {
                 );
               }
             }
-            const coSub = await this.run(absPath, ['checkout', '-q', '--detach', targetEntry.sha], this.timings.localMs);
+            // #5: Explicitly disable recursive submodule checkout (`-c submodule.recurse=false` + `--no-recurse-submodules`)
+            // so resolving the outer gitlink pointer NEVER overwrites ignored/private files inside nested submodules!
+            const coSub = await this.run(
+              absPath,
+              ['-c', 'submodule.recurse=false', 'checkout', '--no-recurse-submodules', '-q', '--detach', targetEntry.sha],
+              this.timings.localMs,
+            );
             if (coSub.code !== 0) {
               this.outputs.set(target.id, {
                 command: `git -C ${relPath} checkout --detach ${targetEntry.sha}`,
@@ -1676,6 +1726,8 @@ export class GitRunner {
     }
 
     const tmpIndex = path.join(gitDir, `reipanel-stage-index-${process.pid}-${Date.now()}`);
+    let tmpConsumed = false;
+    let lockConsumed = false;
     try {
       const hasExistingIndex = await lstat(indexPath).then(() => true, () => false);
       if (hasExistingIndex) {
@@ -1700,11 +1752,21 @@ export class GitRunner {
       if (addFail) return addFail;
 
       await rename(tmpIndex, lockPath);
+      tmpConsumed = true;
+      // #12: Once `rename(lockPath, indexPath)` succeeds, `lockPath` has been atomically committed and released;
+      // `finally` MUST NOT unlink `lockPath` or it could delete a new `index.lock` acquired immediately by an external Git process!
       await rename(lockPath, indexPath);
+      lockConsumed = true;
+      const postCommitHook = (this as unknown as { onAfterSplitIndexCommit?: () => Promise<void> | void }).onAfterSplitIndexCommit;
+      if (postCommitHook) await postCommitHook();
       return null;
     } finally {
-      await rm(tmpIndex, { force: true }).catch(() => undefined);
-      await rm(lockPath, { force: true }).catch(() => undefined);
+      if (!tmpConsumed) {
+        await rm(tmpIndex, { force: true }).catch(() => undefined);
+      }
+      if (!lockConsumed) {
+        await rm(lockPath, { force: true }).catch(() => undefined);
+      }
     }
   }
 
@@ -1743,24 +1805,73 @@ export class GitRunner {
     return [...childRels].sort();
   }
 
+  private extractFlaggedIndexPaths(lsFilesVerboseStdout: string): string[] {
+    const out: string[] = [];
+    for (const rec of lsFilesVerboseStdout.split('\0')) {
+      if (rec.length > 2 && rec[1] === ' ' && rec[0] !== 'H') {
+        out.push(rec.slice(2));
+      }
+    }
+    return out;
+  }
+
+  private parseStageShas(stageStdout: string): Map<string, { mode: string; sha: string }> {
+    const map = new Map<string, { mode: string; sha: string }>();
+    for (const rec of stageStdout.split('\0')) {
+      if (!rec) continue;
+      const tabIdx = rec.indexOf('\t');
+      if (tabIdx <= 0) continue;
+      const [mode = '', sha = '', stageNo = ''] = rec.slice(0, tabIdx).trim().split(/\s+/);
+      const rel = rec.slice(tabIdx + 1);
+      if (stageNo === '0' && mode && sha && rel) {
+        map.set(rel, { mode, sha });
+      }
+    }
+    return map;
+  }
+
   private async hasDirtyOrIgnoredInSubrepoTree(absSubRoot: string, visited: Set<string>): Promise<boolean> {
     const realSub = await realpath(absSubRoot).catch(() => path.resolve(absSubRoot));
     if (visited.has(realSub)) return false;
     visited.add(realSub);
 
-    const [subStatus, subOthers, subStage] = await Promise.all([
+    const [subStatus, subOthers, subStage, subVerbose] = await Promise.all([
       this.run(absSubRoot, ['status', '--porcelain=v1', '-uall', '-z'], this.timings.localMs),
       this.run(absSubRoot, ['ls-files', '--others', '-z'], this.timings.localMs),
       this.run(absSubRoot, ['ls-files', '--stage', '-z'], this.timings.localMs),
+      this.run(absSubRoot, ['ls-files', '-v', '-z'], this.timings.localMs),
     ]);
     if (
       subStatus.code !== 0 ||
       subStatus.stdout.length > 0 ||
       subOthers.code !== 0 ||
       subOthers.stdout.length > 0 ||
-      subStage.code !== 0
+      subStage.code !== 0 ||
+      subVerbose.code !== 0
     ) {
       return true;
+    }
+
+    // #6: Inspect `assume-unchanged` (`h`) and `skip-worktree` (`S`/`s`) flagged files hidden from `git status`!
+    const flaggedPaths = this.extractFlaggedIndexPaths(subVerbose.stdout);
+    if (flaggedPaths.length > 0) {
+      const stageMap = this.parseStageShas(subStage.stdout);
+      for (const rel of flaggedPaths) {
+        const expected = stageMap.get(rel);
+        const absFile = path.join(absSubRoot, ...rel.split('/'));
+        const st = await lstat(absFile).catch(() => null);
+        if (!expected) return true;
+        if (st) {
+          if (expected.mode === '160000') continue;
+          if (st.isDirectory()) return true;
+          const diskMode = st.isSymbolicLink() ? '120000' : (st.mode & 0o111) !== 0 ? '100755' : '100644';
+          if (diskMode !== expected.mode) return true;
+          const actualHash = await this.run(absSubRoot, ['hash-object', `--path=${rel}`, '--', absFile], this.timings.localMs);
+          if (actualHash.code !== 0 || actualHash.stdout.trim() !== expected.sha) {
+            return true;
+          }
+        }
+      }
     }
 
     for (const childRel of this.extractChildSubrepoRelPaths(subStage.stdout, subOthers.stdout)) {
@@ -1780,17 +1891,20 @@ export class GitRunner {
     visited.add(realSub);
 
     const st = await lstat(absSubRoot).catch(() => null);
-    const [headRun, statusRun, othersRun, stageRun] = await Promise.all([
+    const [headRun, statusRun, othersRun, stageRun, verboseRun] = await Promise.all([
       this.run(absSubRoot, ['rev-parse', 'HEAD'], this.timings.localMs),
       this.run(absSubRoot, ['status', '--porcelain=v1', '-uall', '-z'], this.timings.localMs),
       this.run(absSubRoot, ['ls-files', '--others', '-z'], this.timings.localMs),
       this.run(absSubRoot, ['ls-files', '--stage', '-z'], this.timings.localMs),
+      this.run(absSubRoot, ['ls-files', '-v', '-z'], this.timings.localMs),
     ]);
     hash
       .update(`\0sub:${st?.ino ?? 0}:${headRun.stdout.trim()}\0`)
       .update(statusRun.stdout)
       .update('\0others:\0')
-      .update(othersRun.stdout);
+      .update(othersRun.stdout)
+      .update('\0verbose:\0')
+      .update(verboseRun.stdout);
 
     const dirtySubPaths = new Set<string>();
     for (const rec of statusRun.stdout.split('\0')) {
@@ -1798,6 +1912,9 @@ export class GitRunner {
     }
     for (const otherRel of othersRun.stdout.split('\0')) {
       if (otherRel) dirtySubPaths.add(otherRel.replace(/\/+$/, ''));
+    }
+    for (const flaggedRel of this.extractFlaggedIndexPaths(verboseRun.stdout)) {
+      dirtySubPaths.add(flaggedRel);
     }
     for (const subRel of [...dirtySubPaths].sort()) {
       const subFile = path.join(absSubRoot, ...subRel.split('/'));
@@ -2043,6 +2160,224 @@ function extractPathModes(porcelainRaw: string, targetPath: string): { mH: strin
     }
   }
   return null;
+}
+
+interface ParsedReverseHunkOp {
+  kind: ' ' | '-' | '+';
+  body: string;
+  hasNewline: boolean;
+}
+
+interface ParsedReverseHunk {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  ops: ParsedReverseHunkOp[];
+}
+
+function parsePatchForReverseWorktreeDiscard(patchText: string): {
+  oldDevNull: boolean;
+  newDevNull: boolean;
+  deletedMode: string | null;
+  hunks: ParsedReverseHunk[];
+} | null {
+  const rawLines = patchText.endsWith('\n') ? patchText.slice(0, -1).split('\n') : patchText.split('\n');
+  let oldDevNull = false;
+  let newDevNull = false;
+  let deletedMode: string | null = null;
+  const hunks: ParsedReverseHunk[] = [];
+  let curHunk: ParsedReverseHunk | null = null;
+  let remOld = 0;
+  let remNew = 0;
+
+  for (const line of rawLines) {
+    if (curHunk && (remOld > 0 || remNew > 0 || line.startsWith('\\'))) {
+      if (line.startsWith('\\')) {
+        const lastOp = curHunk.ops.at(-1);
+        if (lastOp) lastOp.hasNewline = false;
+        continue;
+      }
+      const prefix = line[0];
+      const body = line.slice(1);
+      if (prefix === ' ' && remOld > 0 && remNew > 0) {
+        curHunk.ops.push({ kind: ' ', body, hasNewline: true });
+        remOld--;
+        remNew--;
+        continue;
+      }
+      if (prefix === '-' && remOld > 0) {
+        curHunk.ops.push({ kind: '-', body, hasNewline: true });
+        remOld--;
+        continue;
+      }
+      if (prefix === '+' && remNew > 0) {
+        curHunk.ops.push({ kind: '+', body, hasNewline: true });
+        remNew--;
+        continue;
+      }
+      return null;
+    }
+
+    if (remOld !== 0 || remNew !== 0) return null;
+
+    const hunkMatch = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunkMatch) {
+      const oldStart = Number(hunkMatch[1]);
+      const oldCount = hunkMatch[2] !== undefined ? Number(hunkMatch[2]) : 1;
+      const newStart = Number(hunkMatch[3]);
+      const newCount = hunkMatch[4] !== undefined ? Number(hunkMatch[4]) : 1;
+      curHunk = { oldStart, oldCount, newStart, newCount, ops: [] };
+      hunks.push(curHunk);
+      remOld = oldCount;
+      remNew = newCount;
+      continue;
+    }
+    if (line.startsWith('deleted file mode ')) {
+      deletedMode = line.slice('deleted file mode '.length).trim();
+      continue;
+    }
+    if (line.startsWith('--- ')) {
+      const parsed = parseGitPatchHeaderPath(line.slice(4));
+      if (!parsed) return null;
+      oldDevNull = parsed.devNull;
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      const parsed = parseGitPatchHeaderPath(line.slice(4));
+      if (!parsed) return null;
+      newDevNull = parsed.devNull;
+      continue;
+    }
+  }
+  if (remOld !== 0 || remNew !== 0 || hunks.length === 0) return null;
+  return { oldDevNull, newDevNull, deletedMode, hunks };
+}
+
+interface RawWorktreeLine {
+  content: string;
+  eol: '\r\n' | '\n' | '';
+}
+
+function splitRawWorktreeLines(text: string): RawWorktreeLine[] {
+  if (text.length === 0) return [];
+  const out: RawWorktreeLine[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\n') {
+      if (i > start && text[i - 1] === '\r') {
+        out.push({ content: text.slice(start, i - 1), eol: '\r\n' });
+      } else {
+        out.push({ content: text.slice(start, i), eol: '\n' });
+      }
+      start = i + 1;
+    }
+  }
+  if (start < text.length) {
+    out.push({ content: text.slice(start), eol: '' });
+  }
+  return out;
+}
+
+async function applyReversePatchToWorktreeFile(
+  absPath: string,
+  patchText: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const parsed = parsePatchForReverseWorktreeDiscard(patchText);
+  if (!parsed) return { ok: false, message: '补丁格式无效，无法执行精确按块放弃。' };
+
+  const st = await lstat(absPath).catch(() => null);
+  let hasBom = false;
+  let rawLines: RawWorktreeLine[] = [];
+
+  if (st) {
+    if (!st.isFile()) return { ok: false, message: '目标不是普通文件，无法执行按块放弃。' };
+    const buf = await readFile(absPath).catch(() => null);
+    if (!buf) return { ok: false, message: '无法读取工作区文件内容。' };
+    hasBom = buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+    const decoded = decodeStrictUtf8(hasBom ? buf.subarray(3) : buf);
+    if (decoded === null) return { ok: false, message: '二进制或非 UTF-8 文件不支持按块放弃。' };
+    rawLines = splitRawWorktreeLines(decoded);
+  } else if (!parsed.newDevNull) {
+    return { ok: false, message: '工作区文件已不存在，无法执行按块放弃。' };
+  }
+
+  let crlfTotal = 0;
+  let lfTotal = 0;
+  for (const ln of rawLines) {
+    if (ln.eol === '\r\n') crlfTotal++;
+    else if (ln.eol === '\n') lfTotal++;
+  }
+  const defaultEol: '\r\n' | '\n' = crlfTotal > lfTotal ? '\r\n' : '\n';
+
+  const outPieces: string[] = [];
+  let wtCursor = 0;
+
+  for (const h of parsed.hunks) {
+    const hunkWtStart = h.newCount === 0 && h.newStart === 0 ? 0 : h.newStart - 1;
+    if (hunkWtStart < wtCursor || hunkWtStart + h.newCount > rawLines.length) {
+      return { ok: false, message: '文件行号与预览补丁不一致，为保护未选内容已中止按块放弃，请刷新后重试。' };
+    }
+    for (let k = wtCursor; k < hunkWtStart; k++) {
+      outPieces.push(rawLines[k]!.content + rawLines[k]!.eol);
+    }
+
+    let hunkHasCrlf = false;
+    let hunkHasLf = false;
+    for (let k = hunkWtStart; k < hunkWtStart + h.newCount; k++) {
+      if (rawLines[k]!.eol === '\r\n') hunkHasCrlf = true;
+      else if (rawLines[k]!.eol === '\n') hunkHasLf = true;
+    }
+    const localEol: '\r\n' | '\n' = hunkHasCrlf && !hunkHasLf ? '\r\n' : hunkHasLf && !hunkHasCrlf ? '\n' : defaultEol;
+
+    let p = hunkWtStart;
+    for (const op of h.ops) {
+      const opHadCr = op.body.endsWith('\r');
+      const opContent = opHadCr ? op.body.slice(0, -1) : op.body;
+      if (op.kind === ' ') {
+        const curWt = rawLines[p];
+        if (!curWt || curWt.content !== opContent || (!op.hasNewline && curWt.eol !== '')) {
+          return { ok: false, message: '文件上下文与预览不一致，为保护未选内容已中止按块放弃，请刷新后重试。' };
+        }
+        outPieces.push(curWt.content + curWt.eol);
+        p++;
+      } else if (op.kind === '+') {
+        const curWt = rawLines[p];
+        if (!curWt || curWt.content !== opContent || (!op.hasNewline && curWt.eol !== '')) {
+          return { ok: false, message: '选中行与当前工作区字节不匹配，为保护未选内容已中止按块放弃，请刷新后重试。' };
+        }
+        p++;
+      } else {
+        const chosenEol = !op.hasNewline ? '' : opHadCr ? '\r\n' : localEol;
+        outPieces.push(opContent + chosenEol);
+      }
+    }
+    if (p !== hunkWtStart + h.newCount) {
+      return { ok: false, message: '补丁块边界校验失败，已中止按块放弃。' };
+    }
+    wtCursor = p;
+  }
+
+  for (let k = wtCursor; k < rawLines.length; k++) {
+    outPieces.push(rawLines[k]!.content + rawLines[k]!.eol);
+  }
+
+  // Reversing creation of an untracked/newly-added file (`--- /dev/null`) when all lines are removed deletes the file
+  if (parsed.oldDevNull && outPieces.length === 0 && st) {
+    try {
+      await unlink(absPath);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, message: `无法移除新建文件：${(err as Error).message}` };
+    }
+  }
+
+  const bodyBuf = Buffer.from(outPieces.join(''), 'utf8');
+  const finalBuf = hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bodyBuf]) : bodyBuf;
+  await mkdir(path.dirname(absPath), { recursive: true });
+  const writeOpts = !st && parsed.deletedMode === '100755' ? { mode: 0o755 } : undefined;
+  await writeFile(absPath, finalBuf, writeOpts);
+  return { ok: true };
 }
 
 function extractPatchPaths(patchText: string): string[] | null {

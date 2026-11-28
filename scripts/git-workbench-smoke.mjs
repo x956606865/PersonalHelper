@@ -1497,35 +1497,222 @@ try {
   writeFileSync(path.join(workDir, 'draft'), 'untracked-draft-v1\n');
 
   await page.getByRole('button', { name: '重新读取状态' }).click();
-  await page.locator('.git-change-row', { hasText: 'draft' }).waitFor();
-  await page.locator('.git-change-row', { hasText: 'build' }).waitFor();
+  await page.waitForFunction(() => {
+    const names = [...document.querySelectorAll('.git-change-row .git-change-name')].map((el) => el.textContent?.trim());
+    return names.includes('draft') && names.includes('build');
+  });
 
-  // Replace untracked file `draft` with directory `draft/` containing locally-ignored `draft/new.private` without refreshing UI!
+  // #8 (Round 7): Path 1 (Pinned stale UI snapshot) — replace `draft` with directory `draft/new.private` on disk
+  // and synchronously invoke the DOM click on `全部暂存` inside `page.evaluate` so no OS window-focus event can refresh first!
   rmSync(path.join(workDir, 'draft'));
   mkdirSync(path.join(workDir, 'draft'), { recursive: true });
   writeFileSync(path.join(workDir, 'draft/new.private'), 'local-only\n');
 
-  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.evaluate(() => {
+    const btn = document.querySelector('button[aria-label="全部暂存"]');
+    if (!(btn instanceof HTMLButtonElement)) throw new Error('missing stage-all button');
+    btn.click();
+  });
   await page.getByText(/当前在磁盘上已变为目录/).waitFor();
   assert.equal(git(workDir, 'ls-files', '--', 'draft/new.private'), '', 'R6 #6: ignored child under new directory must never be staged');
 
-  rmSync(path.join(workDir, 'draft'), { recursive: true, force: true });
+  // Path 2: Explicitly refresh UI so `draft` row is gone (`draft/new.private` + `keys/a.local` hidden in local ignore), then Stage-All!
   await page.getByRole('button', { name: '重新读取状态' }).click();
-  await page.locator('.git-change-row', { hasText: 'build' }).waitFor();
+  await page.waitForFunction(() => {
+    const rows = [...document.querySelectorAll('.git-change-row .git-change-name')].map((el) => el.textContent?.trim());
+    return rows.includes('build') && !rows.includes('draft');
+  });
   await page.getByRole('button', { name: '全部暂存', exact: true }).click();
-  await page.getByText(/已跳过本地忽略文件/).waitFor();
+  await page.locator('.git-change-group', { hasText: '暂存的更改' }).locator('.git-change-row', { hasText: 'build' }).waitFor();
   assert.deepEqual(
     git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
     ['build'],
-    'R6 #8: regular file build stages while keys/a.local stays ignored by character-class rule',
+    'R6 #8: regular file build stages while draft/new.private and keys/a.local stay ignored',
   );
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('28-r6-untracked-dir-stage-and-charclass-ignore.png');
+  rmSync(path.join(workDir, 'draft'), { recursive: true, force: true });
   rmSync(path.join(workDir, 'keys'), { recursive: true, force: true });
+  git(workDir, 'commit', '-qm', 'chore: stage regular build file');
+
+  // ==================== Scenario 19 (Round 7): #4 Parent File Guard, #3/#1 Smudge Hunk & JSX/Go/YAML, #2/#11/#9/#10 ====================
+  // 19A (#4): Tracked `cfg/original.txt` replaced by untracked regular file `cfg` -> discarding `cfg/original.txt` must protect `cfg`!
+  mkdirSync(path.join(workDir, 'cfg'), { recursive: true });
+  writeFileSync(path.join(workDir, 'cfg/original.txt'), 'tracked-cfg-v1\n');
+  git(workDir, 'add', 'cfg/original.txt');
+  git(workDir, 'commit', '-qm', 'chore: seed cfg/original.txt');
+
+  rmSync(path.join(workDir, 'cfg'), { recursive: true, force: true });
+  writeFileSync(path.join(workDir, 'cfg'), 'PRECIOUS-UNTRACKED-CFG-FILE\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'original.txt' }).click();
+  await page.locator('.git-diff-toolbar').getByRole('button', { name: '放弃文件更改', exact: true }).click();
+  const cfgDlg = page.getByRole('dialog');
+  await cfgDlg.getByText('cfg/original.txt').waitFor();
+  await cfgDlg.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await cfgDlg.waitFor({ state: 'hidden' });
+  await page.getByText(/父路径 cfg 当前在磁盘上已被同名普通文件占用/).waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'cfg'), 'utf8'),
+    'PRECIOUS-UNTRACKED-CFG-FILE\n',
+    'R7 #4: untracked parent file cfg must survive child discard intact',
+  );
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('29-r7-discard-parent-file-protected.png');
+
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.locator('.git-change-group', { hasText: '暂存的更改' }).locator('.git-change-row', { hasText: 'cfg' }).first().waitFor();
+  assert.deepEqual(
+    git(workDir, 'diff', '--cached', '--name-status').split('\n').filter(Boolean).sort(),
+    ['A\tcfg', 'D\tcfg/original.txt'],
+    'R7 #4: Stage-All still stages directory->file replacement cleanly',
+  );
+  git(workDir, 'commit', '-qm', 'chore: replace cfg dir with file');
+
+  // 19B (#3 & #1): Identity `clean` + mutating `smudge` hunk discard preserves unselected `owner=personal-draft`, plus JSX/Go/YAML guards
+  writeFileSync(
+    path.join(workDir, '.gitattributes'),
+    'src/driver-nomarker.txt -merge\nsrc/lossy-cfg.ts filter=striplocal\nbig.b64 filter=b64expand\nsmudged.conf filter=ownersmudge\n',
+  );
+  git(workDir, 'config', 'filter.ownersmudge.clean', 'cat');
+  git(workDir, 'config', 'filter.ownersmudge.smudge', "sed 's/^owner=.*/owner=DEFAULT/'");
+  const smudgeBaseLines = Array.from({ length: 20 }, (_, idx) => (idx === 19 ? 'owner=base' : `item_${idx + 1}=v1`));
+  writeFileSync(path.join(workDir, 'smudged.conf'), smudgeBaseLines.join('\n') + '\n');
+  writeFileSync(path.join(workDir, 'src/QuoteCard.tsx'), "export const QuoteCard = () => <div>'hello'</div>;\n");
+  writeFileSync(
+    path.join(workDir, 'src/switch.go'),
+    'package main\nfunc option() bool { return false }\nfunc main() {\n\tswitch option() {\n\tcase false:\n\t\tprintln("off")\n\tdefault:\n\t\tprintln("on")\n\t}\n}\n',
+  );
+  writeFileSync(path.join(workDir, 'config/anchor.yaml'), 'defaults: &shared |\n  alpha\n  beta\n');
+  git(workDir, 'add', '.gitattributes', 'smudged.conf', 'src/QuoteCard.tsx', 'src/switch.go', 'config/anchor.yaml');
+  git(workDir, 'commit', '-qm', 'chore: seed round 7 smudge & semantic fixtures');
+
+  const smudgeEdited = [...smudgeBaseLines];
+  smudgeEdited[0] = 'item_1=v2-revert-only-this';
+  smudgeEdited[19] = 'owner=personal-draft';
+  writeFileSync(path.join(workDir, 'smudged.conf'), smudgeEdited.join('\n') + '\n');
+  writeFileSync(path.join(workDir, 'src/QuoteCard.tsx'), 'export const QuoteCard = () => <div>"hello"</div>;\n');
+  writeFileSync(
+    path.join(workDir, 'src/switch.go'),
+    'package main\nfunc option() bool { return false }\nfunc main() {\n\tswitch option()\n\t{\n\tcase false:\n\t\tprintln("off")\n\tdefault:\n\t\tprintln("on")\n\t}\n}\n',
+  );
+  writeFileSync(path.join(workDir, 'config/anchor.yaml'), 'defaults: &shared |\n  alpha   \n  beta\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'smudged.conf' }).waitFor();
+  for (const sem7 of ['QuoteCard.tsx', 'switch.go', 'anchor.yaml']) {
+    assert.equal(
+      await page.locator('.git-change-row', { hasText: sem7 }).locator('.git-fmt-only-pill').count(),
+      0,
+      `R7 #1: ${sem7} must never be classified as formatting-only`,
+    );
+  }
+
+  await page.locator('.git-change-select', { hasText: 'smudged.conf' }).click();
+  await page.locator('.git-diff-hunk-bar').first().getByRole('button', { name: '放弃此块', exact: true }).click();
+  const smDlg = page.getByRole('dialog');
+  await smDlg.getByText(/第 1 处改动块/).waitFor();
+  await smDlg.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await smDlg.waitFor({ state: 'hidden' });
+  await page.getByText('已放弃所选代码改动').waitFor();
+  assert.equal(
+    readFileSync(path.join(workDir, 'smudged.conf'), 'utf8'),
+    [...smudgeBaseLines.slice(0, 19), 'owner=personal-draft'].join('\n') + '\n',
+    'R7 #3: discarding hunk 0 must preserve unselected line 20 owner=personal-draft without smudge rewrite',
+  );
+  assert.equal(git(workDir, 'show', ':0:smudged.conf').endsWith('owner=base'), true, 'R7 #3: index stays owner=base');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('30-r7-smudge-hunk-discard-preserves-draft.png');
+  git(workDir, 'config', '--unset', 'filter.ownersmudge.smudge');
+  git(workDir, 'checkout', '-f', 'HEAD', '--', 'smudged.conf', 'src/QuoteCard.tsx', 'src/switch.go', 'config/anchor.yaml');
+
+  // 19C (#2, #11, #9 & #10): One-sided added conflict-marker tutorial + 9-line exact base slice + POSIX/parent-dir ignore
+  writeFileSync(path.join(workDir, 'docs/one-sided-tutorial.md'), '# Guide\n\nEnd: base\n');
+  writeFileSync(
+    path.join(workDir, 'src/nine-lines.ts'),
+    ['L1-base', 'L2', 'L3', 'L4', 'L5-base', 'L6', 'L7', 'L8', 'L9-base'].join('\n') + '\n',
+  );
+  git(workDir, 'add', 'docs/one-sided-tutorial.md', 'src/nine-lines.ts');
+  git(workDir, 'commit', '-qm', 'chore: seed r7 merge fixtures');
+
+  git(workDir, 'switch', '-qc', 'feature/r7-merge');
+  writeFileSync(path.join(workDir, 'docs/one-sided-tutorial.md'), '# Guide\n\nEnd: incoming\n');
+  writeFileSync(
+    path.join(workDir, 'src/nine-lines.ts'),
+    ['L1-base', 'L2', 'L3', 'L4', 'L5-incoming', 'L6', 'L7', 'L8', 'L9-incoming'].join('\n') + '\n',
+  );
+  git(workDir, 'add', 'docs/one-sided-tutorial.md', 'src/nine-lines.ts');
+  git(workDir, 'commit', '-qm', 'feat: incoming r7 merge');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  const oursTutorialFull =
+    '# Guide\n\n## Added Tutorial\n<<<<<<< HEAD\nsample-left\n=======\nsample-right\n>>>>>>> topic\n\nEnd: current\n';
+  writeFileSync(path.join(workDir, 'docs/one-sided-tutorial.md'), oursTutorialFull);
+  writeFileSync(
+    path.join(workDir, 'src/nine-lines.ts'),
+    ['L1-current', 'L2', 'L3', 'L4', 'L5-current', 'L6', 'L7', 'L8', 'L9-base'].join('\n') + '\n',
+  );
+  git(workDir, 'add', 'docs/one-sided-tutorial.md', 'src/nine-lines.ts');
+  git(workDir, 'commit', '-qm', 'feat: current r7 merge with one-sided tutorial');
+
+  try {
+    git(workDir, 'merge', 'feature/r7-merge');
+  } catch {
+    // Expected conflicts on docs/one-sided-tutorial.md and src/nine-lines.ts
+  }
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-select', { hasText: 'one-sided-tutorial.md' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 docs/one-sided-tutorial.md' }).waitFor();
+  assert.equal(
+    await page.locator('.git-conflict-block').count(),
+    1,
+    'R7 #2: one-sided added tutorial must not be parsed as an extra conflict',
+  );
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByRole('button', { name: '完成合并并暂存', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '仍然写回并暂存', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByText('已完成合并并暂存该冲突文件').waitFor();
+  assert.equal(
+    git(workDir, 'show', ':0:docs/one-sided-tutorial.md') + '\n',
+    oursTutorialFull,
+    'R7 #2: staged result must match native git merge-file --ours byte-for-byte',
+  );
+
+  await page.locator('.git-change-select', { hasText: 'nine-lines.ts' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 src/nine-lines.ts' }).waitFor();
+  await page.getByRole('button', { name: 'Base 对照', exact: true }).click();
+  await page.locator('.git-conflict-side', { hasText: '共同祖先 (Base)' }).getByText('1 行').waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('31-r7-onesided-tutorial-and-exact-base.png');
+  git(workDir, 'merge', '--abort');
+
+  // #9 & #10 in UI: `private/\n!private/key.env\nkeys/[[:digit:]].local\n` excludes both `private/key.env` and `keys/7.local`
+  await page.getByRole('button', { name: '本地忽略规则', exact: true }).click();
+  await page.getByLabel('本地忽略规则内容').fill('private/\n!private/key.env\nkeys/[[:digit:]].local\n');
+  await page.getByRole('button', { name: '保存规则', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  mkdirSync(path.join(workDir, 'private'), { recursive: true });
+  mkdirSync(path.join(workDir, 'keys'), { recursive: true });
+  writeFileSync(path.join(workDir, 'private/key.env'), 'blocked-by-parent-dir\n');
+  writeFileSync(path.join(workDir, 'keys/7.local'), 'blocked-by-posix-digit\n');
+  writeFileSync(path.join(workDir, 'keys/a.local'), 'allowed-alpha\n');
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'a.local' }).waitFor();
+  await page.getByRole('button', { name: '全部暂存', exact: true }).click();
+  await page.locator('.git-change-group', { hasText: '暂存的更改' }).locator('.git-change-row', { hasText: 'a.local' }).waitFor();
+  assert.deepEqual(
+    git(workDir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean),
+    ['keys/a.local'],
+    'R7 #9/#10: Stage-All must exclude both private/key.env and keys/7.local',
+  );
 
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 18-scenario packaged E2E passed with 0 CSP violations and 28 screenshots.');
+  console.log('Git Workbench V2 19-scenario packaged E2E passed with 0 CSP violations and 31 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });
