@@ -2,6 +2,7 @@
 
 ## Active
 
+- [FTR-2026-11-28-git-workbench](active/FTR-2026-11-28-git-workbench/IMPLEMENTATION_PLAN.md) — VS Code 全体验 Git 源代码管理工作台与三路冲突解决器：M1 变更树（List/Tree）与 Commit/Amend；M2 行内/并排高精度 Diff 与轻量语法着色；M3 Hunk 与多选行局部暂存/还原；M4 应用内三路冲突点选合并与实时合成解决器；M5 Stash 预览、分支管理、提交历史检查器与单文件 Timeline；M6 打包、10 场景 E2E 与深浅主题截图自审。（M1–M6 已完成，待归档）
 - [FTR-2026-11-28-rss-experience](active/FTR-2026-11-28-rss-experience/IMPLEMENTATION_PLAN.md) — 通用 RSS 阅读器体验深化：M1 宽屏三栏分屏、上下篇切换、侧栏异常提示与右键菜单、列表摘要与快捷操作（不含快捷键）；M2 JSON Feed 1.1、主页自动发现与按需提取全文；M3 本地配图离线缓存、HTTP 304 条件刷新与关键词静音。（M1–M3 已完成，待归档）
 - [FTR-2026-11-27-rss-reader](active/FTR-2026-11-27-rss-reader/IMPLEMENTATION_PLAN.md) — 通用 RSS 阅读器增强：M1 订阅分组/重命名、OPML 导入导出、受控并发与定时刷新、搜索/收藏/批量已读及跨网段重定向防护；M2 应用内富文本与受控配图阅读。（M1–M2 已完成，待归档）
 - [FTR-2026-11-13-dashboard](active/FTR-2026-11-13-dashboard/IMPLEMENTATION_PLAN.md) — 看板页：自由组合的卡片网格，卡片可选尺寸与只读 / 可操作；M1 骨架加四种卡片，M2 拖放与只读切换，M3 Docker 卡片。（M1–M3 已完成，待归档）

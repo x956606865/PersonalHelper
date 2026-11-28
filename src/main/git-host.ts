@@ -80,12 +80,78 @@ export class GitHost {
         return success(this.runner.lastOutput(repo.value.id));
       }
       case 'git.status': return this.read(value, target => this.runner.status(target).then(success));
+      case 'git.changes': return this.read(value, target => this.runner.changes(target));
+      case 'git.headCommitMessage': return this.read(value, target => this.runner.headCommitMessage(target));
+      case 'git.diff': return this.read(value, target => this.runner.diff(target, {
+        path: value.path as string,
+        scope: value.scope as 'unstaged' | 'staged',
+      }));
+      case 'git.readConflict': return this.read(value, target => this.runner.readConflict(target, {
+        path: value.path as string,
+      }));
+      case 'git.stashList': return this.read(value, target => this.runner.stashList(target));
+      case 'git.stashShow': return this.read(value, target => this.runner.stashShow(target, {
+        index: value.index as number,
+        path: value.path as string | undefined,
+      }));
+      case 'git.stashPush': return this.write(value, target => this.runner.stashPush(target, {
+        message: value.message as string | undefined,
+        includeUntracked: value.includeUntracked as boolean | undefined,
+        keepIndex: value.keepIndex as boolean | undefined,
+      }));
+      case 'git.stashApply': return this.write(value, target => this.runner.stashApply(target, { index: value.index as number }));
+      case 'git.stashPop': return this.write(value, target => this.runner.stashPop(target, { index: value.index as number }));
+      case 'git.stashDrop': return this.write(value, target => this.runner.stashDrop(target, { index: value.index as number }));
       case 'git.branches': return this.read(value, target => this.runner.branches(target));
+      case 'git.createBranch': return this.write(value, target => this.runner.createBranch(target, {
+        name: value.name as string,
+        startPoint: value.startPoint as string | undefined,
+        checkout: value.checkout as boolean | undefined,
+      }));
+      case 'git.renameBranch': return this.write(value, target => this.runner.renameBranch(target, {
+        oldName: value.oldName as string,
+        newName: value.newName as string,
+      }));
+      case 'git.deleteBranch': return this.write(value, target => this.runner.deleteBranch(target, {
+        name: value.name as string,
+        force: value.force as boolean | undefined,
+      }));
+      case 'git.log': return this.read(value, target => this.runner.log(target, {
+        limit: value.limit as number | undefined,
+        query: value.query as string | undefined,
+        branchOrAll: value.branchOrAll as string | undefined,
+        path: value.path as string | undefined,
+      }));
+      case 'git.commitDetail': return this.read(value, target => this.runner.commitDetail(target, { hash: value.hash as string }));
+      case 'git.commitFileDiff': return this.read(value, target => this.runner.commitFileDiff(target, {
+        hash: value.hash as string,
+        path: value.path as string,
+      }));
       case 'git.candidates': return this.read(value, target => this.runner.candidates(target, value.source as string, value.query as string | undefined));
       case 'git.fetch': return this.write(value, target => this.runner.fetch(target));
       case 'git.pull': return this.write(value, target => this.runner.pull(target, value.strategy as 'ff-only' | 'rebase' | 'merge'));
       case 'git.push': return this.write(value, target => this.runner.push(target, value.setUpstream as boolean));
       case 'git.switchBranch': return this.write(value, target => this.runner.switchBranch(target, value.branch as string));
+      case 'git.stage': return this.write(value, target => this.runner.stage(target, { paths: value.paths as string[] | undefined, all: value.all as boolean | undefined }));
+      case 'git.unstage': return this.write(value, target => this.runner.unstage(target, { paths: value.paths as string[] | undefined, all: value.all as boolean | undefined }));
+      case 'git.discard': return this.write(value, target => this.runner.discard(target, {
+        paths: value.paths as string[] | undefined,
+        all: value.all as boolean | undefined,
+        includeUntracked: value.includeUntracked as boolean | undefined,
+      }));
+      case 'git.applyPatch': return this.write(value, target => this.runner.applyPatch(target, {
+        patch: value.patch as string,
+        target: value.target as 'stage' | 'unstage' | 'discard',
+      }));
+      case 'git.resolveConflict': return this.write(value, target => this.runner.resolveConflict(target, {
+        path: value.path as string,
+        strategy: value.strategy as { kind: 'content'; content: string } | { kind: 'ours' } | { kind: 'theirs' } | { kind: 'remove' },
+      }));
+      case 'git.commit': return this.write(value, target => this.runner.commit(target, {
+        message: value.message as string,
+        amend: value.amend as boolean | undefined,
+        allowEmpty: value.allowEmpty as boolean | undefined,
+      }));
       case 'git.cherryPick': return this.write(value, target => this.runner.cherryPick(target, value.commits as string[], value.recordOrigin as boolean));
       case 'git.continueOperation': return this.write(value, target => this.runner.continueOperation(target));
       case 'git.abortOperation': return this.write(value, target => this.runner.abortOperation(target));

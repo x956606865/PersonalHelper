@@ -12,12 +12,34 @@ export const gitInputSchemas = {
   'git.unregister': git.unregisterGitRepositorySchema,
   'git.list': git.listGitRepositoriesSchema,
   'git.status': git.gitRepositoryRefSchema,
+  'git.changes': git.gitRepositoryRefSchema,
+  'git.headCommitMessage': git.gitRepositoryRefSchema,
+  'git.diff': git.gitDiffInputSchema,
+  'git.readConflict': git.gitConflictPathSchema,
+  'git.stashList': git.gitRepositoryRefSchema,
+  'git.stashShow': git.gitStashShowInputSchema,
+  'git.stashPush': git.gitStashPushSchema,
+  'git.stashApply': git.gitStashIndexSchema,
+  'git.stashPop': git.gitStashIndexSchema,
+  'git.stashDrop': git.gitStashIndexSchema,
   'git.branches': git.gitRepositoryRefSchema,
+  'git.createBranch': git.gitCreateBranchSchema,
+  'git.renameBranch': git.gitRenameBranchSchema,
+  'git.deleteBranch': git.gitDeleteBranchSchema,
+  'git.log': git.gitLogInputSchema,
+  'git.commitDetail': git.gitCommitDetailInputSchema,
+  'git.commitFileDiff': git.gitCommitFileDiffInputSchema,
   'git.candidates': git.gitCandidatesSchema,
   'git.fetch': git.gitRepositoryRefSchema,
   'git.pull': git.gitPullSchema,
   'git.push': git.gitPushSchema,
   'git.switchBranch': git.gitSwitchSchema,
+  'git.stage': git.gitStageSchema,
+  'git.unstage': git.gitStageSchema,
+  'git.discard': git.gitDiscardSchema,
+  'git.applyPatch': git.gitApplyPatchSchema,
+  'git.resolveConflict': git.gitResolveConflictSchema,
+  'git.commit': git.gitCommitInputSchema,
   'git.cherryPick': git.gitCherryPickSchema,
   'git.continueOperation': git.gitRepositoryRefSchema,
   'git.abortOperation': git.gitRepositoryRefSchema,
@@ -38,12 +60,34 @@ export const gitOutputSchemas = {
   'git.unregister': z.strictObject({ id: taskIdSchema, projectId: taskIdSchema }),
   'git.list': z.array(git.gitRepositorySchema),
   'git.status': git.gitStatusSchema,
+  'git.changes': git.gitChangesSchema,
+  'git.headCommitMessage': git.gitHeadMessageSchema,
+  'git.diff': git.gitFileDiffSchema,
+  'git.readConflict': git.gitConflictDetailSchema,
+  'git.stashList': z.array(git.gitStashEntrySchema),
+  'git.stashShow': git.gitStashPreviewSchema,
+  'git.stashPush': operationResult,
+  'git.stashApply': operationResult,
+  'git.stashPop': operationResult,
+  'git.stashDrop': operationResult,
   'git.branches': z.array(git.gitBranchSchema),
+  'git.createBranch': operationResult,
+  'git.renameBranch': operationResult,
+  'git.deleteBranch': operationResult,
+  'git.log': z.array(git.gitLogEntrySchema),
+  'git.commitDetail': git.gitCommitDetailSchema,
+  'git.commitFileDiff': git.gitFileDiffSchema,
   'git.candidates': z.array(git.gitCommitSchema).max(git.GIT_CANDIDATE_LIMIT),
   'git.fetch': operationResult,
   'git.pull': operationResult,
   'git.push': operationResult,
   'git.switchBranch': operationResult,
+  'git.stage': operationResult,
+  'git.unstage': operationResult,
+  'git.discard': operationResult,
+  'git.applyPatch': operationResult,
+  'git.resolveConflict': operationResult,
+  'git.commit': operationResult,
   'git.cherryPick': operationResult,
   'git.continueOperation': operationResult,
   'git.abortOperation': operationResult,
@@ -87,14 +131,22 @@ export function parseGitReply(operation: GitOperation, input: unknown, request?:
       return list.every(repo => repo.projectId === req.projectId) && new Set(list.map(repo => repo.id)).size === list.length ? reply : undefined;
     }
     case 'git.status': return (value as git.GitStatus).repositoryId === repositoryId ? reply : undefined;
-    case 'git.fetch': case 'git.pull': case 'git.push': case 'git.switchBranch': case 'git.cherryPick':
-    case 'git.continueOperation': case 'git.abortOperation': case 'git.skipOperation':
+    case 'git.changes': return (value as git.GitChanges).repositoryId === repositoryId ? reply : undefined;
+    case 'git.fetch': case 'git.pull': case 'git.push': case 'git.switchBranch':
+    case 'git.stage': case 'git.unstage': case 'git.discard': case 'git.applyPatch': case 'git.resolveConflict': case 'git.commit':
+    case 'git.stashPush': case 'git.stashApply': case 'git.stashPop': case 'git.stashDrop':
+    case 'git.createBranch': case 'git.renameBranch': case 'git.deleteBranch':
+    case 'git.cherryPick': case 'git.continueOperation': case 'git.abortOperation': case 'git.skipOperation':
       return (value as git.GitOperationResult).status.repositoryId === repositoryId ? reply : undefined;
     default: return reply;
   }
 }
 
-const reads: readonly GitOperation[] = ['git.list', 'git.status', 'git.branches', 'git.candidates', 'git.lastOutput', 'git.chooseRepository'];
+const reads: readonly GitOperation[] = [
+  'git.list', 'git.status', 'git.changes', 'git.headCommitMessage', 'git.diff', 'git.readConflict',
+  'git.stashList', 'git.stashShow', 'git.log', 'git.commitDetail', 'git.commitFileDiff',
+  'git.branches', 'git.candidates', 'git.lastOutput', 'git.chooseRepository',
+];
 export const isGitMutation = (operation: GitOperation): boolean => !reads.includes(operation);
 /** A lost reply after a git command may still have changed the repository: read status instead of repeating it. */
 export function interruptedGit(operation: GitOperation): Result<never> {

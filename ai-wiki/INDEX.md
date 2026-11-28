@@ -18,6 +18,9 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [fix/README.md](fix/README.md) | bug 起因与处理目录说明 | 用户要求记录 bug 处理时 |
 | [workstreams/WORKSTREAMS.md](workstreams/WORKSTREAMS.md) | 所有 workstream 的索引 | 新建、完成或归档 workstream 时 |
 | [workstreams/ACTIVE_WORKSTREAM.md](workstreams/ACTIVE_WORKSTREAM.md) | 当前 workstream 指针 | 切换 workstream 时 |
+| [workstreams/active/FTR-2026-11-28-git-workbench/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-28-git-workbench/IMPLEMENTATION_PLAN.md) | VS Code 全体验 Git 源代码管理工作台与三路冲突解决器实施计划（M1 变更树 List/Tree 与提交/Amend，M2 行内/并排 Diff 与语法着色，M3 Hunk 与多选行局部暂存，M4 三路冲突解决器，M5 Stash 预览/分支管理/提交与单文件 Timeline，M6 打包与 10 场景截图验收） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
+| [workstreams/active/FTR-2026-11-28-git-workbench/WALKTHROUGH.md](workstreams/active/FTR-2026-11-28-git-workbench/WALKTHROUGH.md) | Git 源代码管理工作台与三路冲突解决器 M1–M6 完成说明：关键决策、改动范围、自动化门禁与 10 张打包版截图验收记录及回滚说明 | 归档前补充或修正验证结果时 |
+| [workstreams/active/FTR-2026-11-28-git-workbench/NOTES.md](workstreams/active/FTR-2026-11-28-git-workbench/NOTES.md) | Git 工作台架构事实与实现技术细则（Worker/Main 职责、CSP 禁内联样式、禁单边色条配色、空仓/二进制/局部行补丁算法与 jsdiff 9.0.0 查证） | 实施中发现新的相关事实时 |
 | [workstreams/active/FTR-2026-11-28-rss-experience/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-28-rss-experience/IMPLEMENTATION_PLAN.md) | 通用 RSS 阅读器体验深化实施计划（M1 三栏分屏/侧栏右键与报错/列表摘要，M2 JSON Feed/主页发现/全文提取，M3 配图离线缓存/304 刷新/静音词） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/active/FTR-2026-11-28-rss-experience/WALKTHROUGH.md](workstreams/active/FTR-2026-11-28-rss-experience/WALKTHROUGH.md) | 通用 RSS 阅读器体验深化 M1–M3 完成说明：关键决策、改动范围、打包版 E2E 与 8 张界面截图验收记录及回滚说明 | 归档前补充或修正验证结果时 |
 | [workstreams/active/FTR-2026-11-28-rss-experience/NOTES.md](workstreams/active/FTR-2026-11-28-rss-experience/NOTES.md) | RSS 体验深化已核对的代码事实（存储兼容、Popover 右键菜单、UI 禁忌与 Context7 查证记录） | 实施中发现新的相关事实时 |

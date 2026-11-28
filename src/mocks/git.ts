@@ -1,7 +1,26 @@
 import { success } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
 import { GIT_REJECTION_MESSAGES } from '../contracts/git';
-import type { GitBranch, GitChanged, GitClient, GitCommit, GitOperationResult, GitOutput, GitRejection, GitRepository, GitStatus } from '../contracts/git';
+import type {
+  GitBranch,
+  GitChanged,
+  GitChangeEntry,
+  GitChanges,
+  GitClient,
+  GitCommit,
+  GitCommitDetail,
+  GitConflictDetail,
+  GitFileDiff,
+  GitHeadMessage,
+  GitLogEntry,
+  GitOperationResult,
+  GitOutput,
+  GitRejection,
+  GitRepository,
+  GitStashEntry,
+  GitStashPreview,
+  GitStatus,
+} from '../contracts/git';
 import type { z } from 'zod';
 import { gitInputSchemas, validateGitInput } from '../contracts/git-wire';
 import type { GitOperation } from '../contracts/git-wire';
@@ -37,6 +56,8 @@ interface State {
   branch: string | null; upstream: string | null; ahead: number; behind: number; dirty: boolean; untracked: number; remotes: string[];
   locals: { name: string; upstream: string | null }[]; remoteBranches: string[]; candidates: Record<string, GitCommit[]>;
   conflicts: Record<string, readonly string[]>; authFails: boolean; picking: Picking | null; heads: number;
+  staged: GitChangeEntry[]; unstaged: GitChangeEntry[]; lastCommitMessage: string | null;
+  stashes: GitStashEntry[];
 }
 
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
@@ -49,7 +70,8 @@ export function createMockGitWorkspace(options: MockGitOptions) {
     branch: seed.branch, upstream: seed.upstream, ahead: seed.ahead ?? 0, behind: seed.behind ?? 0, dirty: seed.dirty ?? false,
     untracked: seed.untracked ?? 0, remotes: [...seed.remotes ?? ['origin']], locals: structuredClone([...seed.localBranches]),
     remoteBranches: [...seed.remoteBranches ?? []], candidates: structuredClone({ ...seed.candidates }) as Record<string, GitCommit[]>,
-    conflicts: { ...seed.conflicts }, authFails: seed.authFails ?? false, picking: null, heads: 0 }]));
+    conflicts: { ...seed.conflicts }, authFails: seed.authFails ?? false, picking: null, heads: 0,
+    staged: [], unstaged: [], lastCommitMessage: 'chore: initial commit', stashes: [] }]));
   const directories = [...options.directories ?? []];
   const repositories = new Map<string, GitRepository>();
   const selections = new Map<string, string>();
@@ -59,9 +81,11 @@ export function createMockGitWorkspace(options: MockGitOptions) {
 
   const head = (state: State) => (0xabc0000 + state.heads).toString(16).slice(0, 7);
   function status(repositoryId: string, state: State): GitStatus {
+    const trackedDirty = state.dirty || state.staged.length > 0 || state.unstaged.some(c => !c.untracked) || Boolean(state.picking);
+    const untrackedCount = state.untracked + state.unstaged.filter(c => c.untracked).length;
     return { state: 'ready', repositoryId, branch: state.branch, head: head(state), upstream: state.upstream,
       ahead: state.upstream ? state.ahead : null, behind: state.upstream ? state.behind : null,
-      dirty: state.dirty || Boolean(state.picking), untracked: state.untracked, conflicted: [...state.picking?.files ?? []],
+      dirty: trackedDirty, untracked: untrackedCount, conflicted: [...state.picking?.files ?? []],
       inProgress: state.picking ? 'cherry-pick' : 'none' };
   }
   const rejected = (reason: GitRejection, current: GitStatus, message = GIT_REJECTION_MESSAGES[reason]): GitOperationResult =>
@@ -165,6 +189,211 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : a.id.localeCompare(b.id)).map(item => structuredClone(item)));
     },
     'git.status': value => read(value.repositoryId, state => success(status(value.repositoryId, state))),
+    'git.changes': value => read(value.repositoryId, state => success<GitChanges>({
+      repositoryId: value.repositoryId,
+      conflicted: (state.picking?.files ?? []).map(p => ({ path: p, code: 'UU', baseMode: '100644', oursMode: '100644', theirsMode: '100644', worktreeMode: '100644' })),
+      staged: structuredClone(state.staged),
+      unstaged: structuredClone(state.unstaged),
+    })),
+    'git.headCommitMessage': value => read(value.repositoryId, state => success<GitHeadMessage>({
+      headMessage: state.lastCommitMessage,
+      mergeMessage: null,
+    })),
+    'git.diff': value => read(value.repositoryId, state => {
+      const list = value.scope === 'staged' ? state.staged : state.unstaged;
+      const entry = list.find(c => c.path === value.path);
+      return success<GitFileDiff>({
+        kind: 'text',
+        oldPath: entry?.oldPath ?? value.path,
+        newPath: value.path,
+        oldText: entry?.untracked || entry?.status === 'A' ? '' : 'old line\n',
+        newText: entry?.status === 'D' ? '' : 'new line\n',
+        status: entry?.status ?? 'M',
+        modeChanged: entry?.modeChanged ?? false,
+        oldMode: '100644',
+        newMode: '100644',
+      });
+    }),
+    'git.readConflict': value => read(value.repositoryId, state => success<GitConflictDetail>({
+      kind: 'text',
+      path: value.path,
+      code: 'UU',
+      oursLabel: state.branch ?? 'HEAD',
+      theirsLabel: 'incoming',
+      baseText: 'base\n',
+      oursText: 'ours\n',
+      theirsText: 'theirs\n',
+      worktreeText: '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> incoming\n',
+    })),
+    'git.stashList': value => read(value.repositoryId, state => success<GitStashEntry[]>(structuredClone(state.stashes))),
+    'git.stashShow': value => read(value.repositoryId, () => success<GitStashPreview>({
+      index: value.index,
+      files: value.path ? [{ path: value.path, oldPath: null, status: 'M', score: null }] : [],
+      diff: value.path ? { kind: 'text', oldPath: value.path, newPath: value.path, oldText: '', newText: 'stashed\n', status: 'M', modeChanged: false, oldMode: '100644', newMode: '100644' } : null,
+    })),
+    'git.stashPush': value => write(value.repositoryId, { branch: false }, state => {
+      const hash = head(state).padEnd(40, '0');
+      state.stashes.unshift({ index: 0, ref: 'stash@{0}', hash, date: now(), branch: state.branch, subject: value.message ?? 'WIP' });
+      state.stashes.forEach((s, idx) => { s.index = idx; s.ref = `stash@{${idx}}`; });
+      state.staged = [];
+      state.unstaged = value.includeUntracked ? [] : state.unstaged.filter(c => c.untracked);
+      state.dirty = false;
+      if (value.includeUntracked) state.untracked = 0;
+      record(value.repositoryId, ['stash', 'push'], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.stashApply': value => write(value.repositoryId, { branch: false }, state => {
+      if (!state.stashes[value.index]) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      state.dirty = true;
+      record(value.repositoryId, ['stash', 'apply', `stash@{${value.index}}`], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.stashPop': value => write(value.repositoryId, { branch: false }, state => {
+      if (!state.stashes[value.index]) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      state.stashes.splice(value.index, 1);
+      state.stashes.forEach((s, idx) => { s.index = idx; s.ref = `stash@{${idx}}`; });
+      state.dirty = true;
+      record(value.repositoryId, ['stash', 'pop', `stash@{${value.index}}`], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.stashDrop': value => write(value.repositoryId, { branch: false }, state => {
+      if (!state.stashes[value.index]) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
+      state.stashes.splice(value.index, 1);
+      state.stashes.forEach((s, idx) => { s.index = idx; s.ref = `stash@{${idx}}`; });
+      record(value.repositoryId, ['stash', 'drop', `stash@{${value.index}}`], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.createBranch': value => write(value.repositoryId, { branch: false }, (state, current) => {
+      if (state.locals.some(b => b.name === value.name)) return rejected('git-failed', current, '同名本地分支已存在。');
+      state.locals.push({ name: value.name, upstream: null });
+      if (value.checkout) { state.branch = value.name; state.upstream = null; state.ahead = 0; state.behind = 0; }
+      record(value.repositoryId, value.checkout ? ['switch', '-c', value.name] : ['branch', value.name], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.renameBranch': value => write(value.repositoryId, { branch: false }, (state, current) => {
+      const targetBranch = state.locals.find(b => b.name === value.oldName);
+      if (!targetBranch) return rejected('git-failed', current, '找不到要重命名的本地分支。');
+      if (state.locals.some(b => b.name === value.newName)) return rejected('git-failed', current, '目标分支名已存在。');
+      targetBranch.name = value.newName;
+      if (state.branch === value.oldName) state.branch = value.newName;
+      record(value.repositoryId, ['branch', '-m', value.oldName, value.newName], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.deleteBranch': value => write(value.repositoryId, { branch: false }, (state, current) => {
+      if (state.branch === value.name) return rejected('git-failed', current, '不能删除当前正在检出的分支。');
+      const idx = state.locals.findIndex(b => b.name === value.name);
+      if (idx < 0) return rejected('git-failed', current, '找不到要删除的本地分支。');
+      state.locals.splice(idx, 1);
+      record(value.repositoryId, ['branch', value.force ? '-D' : '-d', value.name], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.log': value => read(value.repositoryId, state => {
+      const h = head(state);
+      const entry: GitLogEntry = {
+        hash: h.padEnd(40, '0'),
+        shortHash: h,
+        parents: [],
+        isMerge: false,
+        author: 'Tester',
+        authorEmail: 't@example.com',
+        date: now(),
+        subject: state.lastCommitMessage ?? 'chore: init',
+        body: '',
+        refs: state.branch ? [{ kind: 'branch', name: state.branch, isHead: true }] : [{ kind: 'head', name: 'HEAD', isHead: true }],
+      };
+      return success([entry]);
+    }),
+    'git.commitDetail': value => read(value.repositoryId, state => success<GitCommitDetail>({
+      commit: {
+        hash: value.hash,
+        shortHash: value.hash.slice(0, 7),
+        parents: [],
+        isMerge: false,
+        author: 'Tester',
+        authorEmail: 't@example.com',
+        date: now(),
+        subject: state.lastCommitMessage ?? 'chore: init',
+        body: '',
+        refs: [],
+      },
+      files: [],
+    })),
+    'git.commitFileDiff': value => read(value.repositoryId, () => success<GitFileDiff>({
+      kind: 'text',
+      oldPath: value.path,
+      newPath: value.path,
+      oldText: '',
+      newText: 'committed\n',
+      status: 'M',
+      modeChanged: false,
+      oldMode: '100644',
+      newMode: '100644',
+    })),
+    'git.stage': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
+      const move = value.all ? [...state.unstaged] : state.unstaged.filter(c => value.paths?.includes(c.path));
+      for (const item of move) {
+        state.unstaged = state.unstaged.filter(c => c.path !== item.path);
+        const existing = state.staged.findIndex(c => c.path === item.path);
+        const next: GitChangeEntry = { ...item, status: item.untracked ? 'A' : item.status, untracked: false };
+        if (existing >= 0) state.staged[existing] = next;
+        else state.staged.push(next);
+      }
+      if (value.all) { state.dirty = false; state.untracked = 0; }
+      record(value.repositoryId, value.all ? ['add', '-A', '--'] : ['add', '-A', '--', ...(value.paths ?? [])], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.unstage': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
+      const move = value.all ? [...state.staged] : state.staged.filter(c => value.paths?.includes(c.path));
+      for (const item of move) {
+        state.staged = state.staged.filter(c => c.path !== item.path);
+        state.unstaged.push({ ...item, status: item.status === 'A' ? 'U' : item.status, untracked: item.status === 'A' });
+      }
+      record(value.repositoryId, ['reset', '-q', 'HEAD', '--', ...(value.paths ?? [])], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.discard': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
+      if (value.all) {
+        state.unstaged = value.includeUntracked ? [] : state.unstaged.filter(c => c.untracked);
+        state.dirty = false;
+        if (value.includeUntracked) state.untracked = 0;
+      } else {
+        state.unstaged = state.unstaged.filter(c => !value.paths?.includes(c.path) || (!value.includeUntracked && c.untracked));
+      }
+      record(value.repositoryId, ['checkout', '--', ...(value.paths ?? ['.'])], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.applyPatch': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
+      const args = value.target === 'stage'
+        ? ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', '-']
+        : value.target === 'unstage'
+          ? ['apply', '--cached', '--reverse', '--unidiff-zero', '--whitespace=nowarn', '-']
+          : ['apply', '--reverse', '--unidiff-zero', '--whitespace=nowarn', '-'];
+      record(value.repositoryId, args, 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.resolveConflict': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
+      if (state.picking) {
+        state.picking.files = state.picking.files.filter(f => f !== value.path);
+      }
+      if (!state.staged.some(c => c.path === value.path)) {
+        state.staged.push({ path: value.path, oldPath: null, status: value.strategy.kind === 'remove' ? 'D' : 'M', score: null, untracked: false, modeChanged: false });
+      }
+      record(value.repositoryId, value.strategy.kind === 'remove' ? ['rm', '-f', '--', value.path] : ['add', '--', value.path], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
+    'git.commit': value => write(value.repositoryId, { branch: false, allowInProgress: true }, (state, current) => {
+      if (current.conflicted.length > 0) return rejected('git-failed', current, '存在未解决的冲突文件，请先解决冲突并暂存。');
+      if (!value.amend && !value.allowEmpty && state.staged.length === 0 && !state.dirty) {
+        return rejected('git-failed', current, '暂存区没有可提交的更改。');
+      }
+      state.staged = [];
+      state.dirty = false;
+      state.lastCommitMessage = value.message;
+      if (!value.amend) { state.ahead++; state.heads++; }
+      else { state.heads++; }
+      record(value.repositoryId, ['commit', ...(value.amend ? ['--amend'] : []), '-F', '-'], 0);
+      return { kind: 'done', status: status(value.repositoryId, state) };
+    }),
     'git.branches': value => read(value.repositoryId, state => success<GitBranch[]>([
       ...state.locals.map(item => ({ name: item.name, kind: 'local' as const, current: item.name === state.branch, upstream: item.upstream, commit: head(state), subject: '', date: null })),
       ...state.remoteBranches.map(name => ({ name, kind: 'remote' as const, current: false, upstream: null, commit: head(state), subject: '', date: null })),
@@ -272,10 +501,22 @@ export function createMockGitWorkspace(options: MockGitOptions) {
         registerProjectDirectory: input => call('git.registerProjectDirectory', input),
         register: input => call('git.register', input), rename: input => call('git.rename', input),
         unregister: input => call('git.unregister', input), list: input => call('git.list', input),
-        status: input => call('git.status', input), branches: input => call('git.branches', input),
+        status: input => call('git.status', input), changes: input => call('git.changes', input),
+        headCommitMessage: input => call('git.headCommitMessage', input), diff: input => call('git.diff', input),
+        readConflict: input => call('git.readConflict', input),
+        stashList: input => call('git.stashList', input), stashShow: input => call('git.stashShow', input),
+        stashPush: input => call('git.stashPush', input), stashApply: input => call('git.stashApply', input),
+        stashPop: input => call('git.stashPop', input), stashDrop: input => call('git.stashDrop', input),
+        branches: input => call('git.branches', input),
+        createBranch: input => call('git.createBranch', input), renameBranch: input => call('git.renameBranch', input),
+        deleteBranch: input => call('git.deleteBranch', input), log: input => call('git.log', input),
+        commitDetail: input => call('git.commitDetail', input), commitFileDiff: input => call('git.commitFileDiff', input),
         candidates: input => call('git.candidates', input), fetch: input => call('git.fetch', input),
         pull: input => call('git.pull', input), push: input => call('git.push', input),
-        switchBranch: input => call('git.switchBranch', input), cherryPick: input => call('git.cherryPick', input),
+        switchBranch: input => call('git.switchBranch', input), stage: input => call('git.stage', input),
+        unstage: input => call('git.unstage', input), discard: input => call('git.discard', input),
+        applyPatch: input => call('git.applyPatch', input), resolveConflict: input => call('git.resolveConflict', input),
+        commit: input => call('git.commit', input), cherryPick: input => call('git.cherryPick', input),
         continueOperation: input => call('git.continueOperation', input), abortOperation: input => call('git.abortOperation', input),
         skipOperation: input => call('git.skipOperation', input), lastOutput: input => call('git.lastOutput', input),
         subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },

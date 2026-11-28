@@ -65,3 +65,10 @@
 - `@xmldom/xmldom`：`new DOMParser({ onError })` 支持自定义错误回调拦截畸形 XML；`new XMLSerializer().serializeToString(node)` 用于 Atom `xhtml` 子树与 OPML XML 序列化。
 - `parse5`：`parseFragment(html)` 按 WHATWG HTML 标准解析片段为默认树结构（`DefaultTreeAdapterTypes.ChildNode` / `Element`），用于 RSS/Atom 正文 HTML 清洗与文本提取。渲染层 CSP 禁内联 `style` 属性且 `connect-src 'none'`，清洗时不可保留 `style` 属性或外链脚本。
 - 打包注意：`@xmldom/xmldom` 与 `parse5`（含间接依赖 `entities`）随主进程 bundle 内联时，`scripts/build.mjs` 需同步收集其许可证。
+
+## `diff`（jsdiff）9.0.0（Git Diff 与冲突辅助）
+
+- 2026-11-28 经 Context7 查证（`/kpdecker/jsdiff`）：
+  - 仓库文档：https://github.com/kpdecker/jsdiff
+- devDependency（`9.0.0`，BSD-3-Clause），自带完整 TypeScript 类型声明（`libesm/index.d.ts`）且无 Node 专有依赖，可同时在主进程、`src/core/` 与浏览器渲染端打包运行。
+- 常用接口：`structuredPatch`（生成带行列范围的结构化 Hunk）、`diffLines`（按行比对用于三路合并对齐）、`diffWordsWithSpace`（替换行的词级差异高亮）、`parsePatch`（解析 Git 方言 unified diff）。
