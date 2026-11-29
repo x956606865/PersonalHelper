@@ -35,6 +35,7 @@ import {
   removePathFromIgnoreRules,
 } from '../../core/git-local-ignore';
 import { GitMergeEditor } from './git-merge-editor';
+import type { MergeEditorDraftState } from './git-merge-editor';
 import {
   GitBranchSelector,
   GitCommitDetailCanvas,
@@ -358,6 +359,15 @@ function RepoWorkbench({
   const busy = Boolean(pending.write);
   const repositoryId = repo.id;
   const ref = { repositoryId };
+  const mergeDraftsRef = useRef<Map<string, MergeEditorDraftState>>(new Map());
+  const handleMergeDraftChange = useCallback((filePath: string, draft: MergeEditorDraftState | null) => {
+    if (draft) mergeDraftsRef.current.set(filePath, draft);
+    else mergeDraftsRef.current.delete(filePath);
+  }, []);
+
+  useEffect(() => {
+    mergeDraftsRef.current.clear();
+  }, [repositoryId]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedHistoryQuery(historyQuery.trim()), 200);
@@ -452,9 +462,14 @@ function RepoWorkbench({
     });
   }, [changes, locallyIgnoredPaths]);
 
-  // Keep selectedFile valid or pick first available visible file
+  // Keep selectedFile valid or pick first available visible file, and prune drafts of resolved conflicts
   useEffect(() => {
     if (!changes) return;
+    for (const k of mergeDraftsRef.current.keys()) {
+      if (!changes.conflicted.some((c) => c.path === k)) {
+        mergeDraftsRef.current.delete(k);
+      }
+    }
     if (selectedFile) {
       const exists =
         (selectedFile.section === 'conflicted' && changes.conflicted.some((c) => c.path === selectedFile.path)) ||
@@ -1080,7 +1095,12 @@ function RepoWorkbench({
                       api.git.stage({
                         repositoryId,
                         paths,
-                        ...(opts?.allowConflicted ? { allowConflicted: true } : { excludeConflicted: true }),
+                        ...(opts?.allowConflicted
+                          ? { allowConflicted: true }
+                          : {
+                              excludeConflicted: true,
+                              ...(opts?.respectLocalIgnore ? { respectLocalIgnore: true } : {}),
+                            }),
                       }),
                     )
                   }
@@ -1362,7 +1382,15 @@ function RepoWorkbench({
                 }
                 onStageFile={() => {
                   const targetPath = diffState.diff?.newPath ?? selectedFile.path;
-                  void write(() => api.git.stage({ repositoryId, paths: [targetPath], excludeConflicted: true }));
+                  const isIgnored = locallyIgnoredPaths.has(targetPath);
+                  void write(() =>
+                    api.git.stage({
+                      repositoryId,
+                      paths: [targetPath],
+                      excludeConflicted: true,
+                      ...(isIgnored ? {} : { respectLocalIgnore: true }),
+                    }),
+                  );
                 }}
                 onUnstageFile={() => {
                   const targetPath = diffState.diff?.newPath ?? selectedFile.path;
@@ -1412,6 +1440,8 @@ function RepoWorkbench({
                 loading={conflictState.loading}
                 error={conflictState.error}
                 busy={busy}
+                initialDraft={mergeDraftsRef.current.get(selectedFile.path)}
+                onDraftChange={handleMergeDraftChange}
                 onResolve={(strategy, conflictPath, expectedSnapshotToken) =>
                   void write(
                     () =>
@@ -1422,7 +1452,11 @@ function RepoWorkbench({
                         ...(expectedSnapshotToken ? { expectedSnapshotToken } : {}),
                       }),
                     '已完成合并并暂存该冲突文件',
-                  )
+                  ).then((res) => {
+                    if (res?.kind === 'done') {
+                      mergeDraftsRef.current.delete(conflictPath);
+                    }
+                  })
                 }
               />
             ) : (

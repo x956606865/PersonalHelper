@@ -691,4 +691,45 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
     assert.ok(ms12k < 150, `#6: expected 12,000-line parse < 150ms, took ${ms12k.toFixed(1)}ms`);
     assert.ok(ms24k < 250, `#6: expected 24,000-line parse < 250ms, took ${ms24k.toFixed(1)}ms`);
   });
+
+  it('R10-#8: preserves all 4 diff3 base lines on a 4,200-line file with 42 prefix edits and repeated closing braces', () => {
+    const basePrefix: string[] = [];
+    const oursPrefix: string[] = [];
+    const theirsPrefix: string[] = [];
+    for (let i = 0; i < 4200; i++) {
+      const b = `  const item_${i} = ${i};`;
+      const o = i % 100 === 5 ? `  const item_${i} = ${i} + 1;` : b;
+      basePrefix.push(b);
+      oursPrefix.push(o);
+      theirsPrefix.push(b);
+    }
+    const baseStr = ['function run() {', ...basePrefix, '  if (old) {', '    step1()', '  }', '  fallback()', '}'].join('\n') + '\n';
+    const oursStr = ['function run() {', ...oursPrefix, '  modernOurs()', '}'].join('\n') + '\n';
+    const theirsStr = ['function run() {', ...theirsPrefix, '  modernTheirs()', '}'].join('\n') + '\n';
+    const wtStr = [
+      'function run() {',
+      ...oursPrefix,
+      '<<<<<<< HEAD',
+      '  modernOurs()',
+      '=======',
+      '  modernTheirs()',
+      '>>>>>>> side',
+      '}',
+    ].join('\n') + '\n';
+
+    const doc = parseConflictDocument({
+      code: 'UU',
+      baseText: baseStr,
+      oursText: oursStr,
+      theirsText: theirsStr,
+      worktreeText: wtStr,
+    });
+    assert.equal(doc.conflicts.length, 1);
+    assert.deepEqual(
+      doc.conflicts[0]!.baseLines,
+      ['  if (old) {', '    step1()', '  }', '  fallback()'],
+      '#8: 4,200-line file with 42 edits must still align all 4 diff3 base lines',
+    );
+    assert.equal(composeConflictResult(doc, { 0: { choice: 'current' } }), oursStr);
+  });
 });

@@ -229,4 +229,19 @@ describe('Git M2 software-level Local Ignore matcher and userData store', () => 
     );
     assert.equal(isPathLocallyIgnored('Private/token.env', matcher), true, '#5: ASCII `/private/` still matches `Private/token.env`');
   });
+
+  it('R10-#7: matches UTF-8 path bytes for `?` and `[...]` classes and restricts `**` cross-directory matching to slash boundaries like Git wildmatch', () => {
+    const qMatcher = compileLocalIgnoreRules('*.env\n!?.env\n', { ignoreCase: true });
+    assert.equal(isPathLocallyIgnored('a.env', qMatcher), false, 'ASCII 1-byte `a.env` un-ignored by `!?.env`');
+    assert.equal(isPathLocallyIgnored('A.env', qMatcher), false, 'ASCII 1-byte `A.env` un-ignored by `!?.env`');
+    assert.equal(isPathLocallyIgnored('é.env', qMatcher), true, '2-byte UTF-8 `é.env` stays ignored under `!?.env`');
+    assert.equal(isPathLocallyIgnored('É.env', qMatcher), true, '2-byte UTF-8 `É.env` stays ignored under `!?.env`');
+
+    const clsMatcher = compileLocalIgnoreRules('*.env\n![é].env\n', { ignoreCase: true });
+    assert.equal(isPathLocallyIgnored('é.env', clsMatcher), true, '2-byte UTF-8 `é.env` stays ignored under byte-class `![é].env`');
+
+    const subStarMatcher = compileLocalIgnoreRules('*.env\n!src/sub**/safe.env\n', { ignoreCase: true });
+    assert.equal(isPathLocallyIgnored('src/sub1/safe.env', subStarMatcher), false, '`!src/sub**/safe.env` un-ignores single-segment `src/sub1/safe.env`');
+    assert.equal(isPathLocallyIgnored('src/sub/a/safe.env', subStarMatcher), true, '`!src/sub**/safe.env` must NOT cross `/` into `src/sub/a/safe.env`');
+  });
 });

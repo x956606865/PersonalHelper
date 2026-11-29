@@ -458,4 +458,83 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     assert.match(sidebarHtml, /当前分支新增/, '#14: AU list row must describe current branch addition');
     assert.match(sidebarHtml, /传入分支新增/, '#14: UA list row must describe incoming branch addition');
   });
+
+  it('R10-#6: restores cached manual merge draft and block choices when GitMergeEditor remounts for a previously edited conflict file', () => {
+    const alphaConflict = {
+      kind: 'text' as const,
+      path: 'alpha.txt',
+      code: 'UU' as const,
+      oursLabel: '当前分支 (main)',
+      theirsLabel: '传入分支 (side)',
+      baseText: 'alpha=base\n',
+      oursText: 'alpha=ours\n',
+      theirsText: 'alpha=theirs\n',
+      worktreeText: '<<<<<<< HEAD\nalpha=ours\n=======\nalpha=theirs\n>>>>>>> side\n',
+      snapshotToken: 'tok-alpha-1',
+    };
+    const draftHtml = renderToStaticMarkup(
+      <GitMergeEditor
+        conflict={alphaConflict}
+        initialDraft={{
+          signature: [
+            alphaConflict.path,
+            alphaConflict.code,
+            alphaConflict.baseText,
+            alphaConflict.oursText,
+            alphaConflict.theirsText,
+            alphaConflict.worktreeText,
+          ].join('\x01'),
+          snapshotToken: 'tok-alpha-1',
+          doc: {
+            code: 'UU',
+            isModifyDelete: false,
+            unparsedConflict: false,
+            eol: '\n',
+            trailingNewline: true,
+            oursTrailingNewline: true,
+            theirsTrailingNewline: true,
+            segments: [
+              {
+                kind: 'conflict',
+                id: 'conflict-0',
+                index: 0,
+                oursLabel: 'HEAD',
+                theirsLabel: 'side',
+                baseLines: ['alpha=base'],
+                oursLines: ['alpha=ours'],
+                theirsLines: ['alpha=theirs'],
+                oursEols: ['\n'],
+                theirsEols: ['\n'],
+                hasDiff3Base: true,
+                markerSize: 7,
+              },
+            ],
+            conflicts: [
+              {
+                kind: 'conflict',
+                id: 'conflict-0',
+                index: 0,
+                oursLabel: 'HEAD',
+                theirsLabel: 'side',
+                baseLines: ['alpha=base'],
+                oursLines: ['alpha=ours'],
+                theirsLines: ['alpha=theirs'],
+                oursEols: ['\n'],
+                theirsEols: ['\n'],
+                hasDiff3Base: true,
+                markerSize: 7,
+              },
+            ],
+          },
+          decisions: { 0: { choice: 'manual', manualLines: ['alpha=hand-crafted-draft'] } },
+          hasDirtyDraft: true,
+          focusedConflict: 0,
+          expandedClean: {},
+        }}
+        onResolve={() => {}}
+      />,
+    );
+    assert.match(draftHtml, /手动已编辑/, '#6: remounted editor must restore manual badge');
+    assert.match(draftHtml, /alpha=hand-crafted-draft/, '#6: remounted editor must restore manual textarea draft');
+  });
 });

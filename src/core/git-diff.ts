@@ -312,7 +312,8 @@ function probeJsxOpenTag(text: string, ltIdx: number): { tagName: string } | nul
     if (c === '"' || c === "'" || c === '`') {
       let q = k + 1;
       while (q < text.length) {
-        if (text[q] === '\\') {
+        // #1: JSX quoted attributes (`braceDepth === 0 && c !== '\`'`) follow HTML/JSX spec where `\` is literal (never escapes quotes)!
+        if ((braceDepth > 0 || c === '`') && text[q] === '\\') {
           q += 2;
           continue;
         }

@@ -864,26 +864,32 @@ export class GitRunner {
             );
           }
           const confEntry = currentChanges.conflicted.find(c => c.path === p);
-          if (confEntry) {
-            if (
-              confEntry.baseMode === '160000' ||
-              confEntry.oursMode === '160000' ||
-              confEntry.theirsMode === '160000'
-            ) {
-              return rejected(
-                'git-failed',
-                await this.status(target),
-                `子模块冲突 ${p} 请在合并解决器中选择保留侧提交版本或移除。`,
-              );
-            }
-            const diskStat = await lstat(path.join(target.root, ...p.split('/'))).catch(() => null);
-            if (diskStat?.isDirectory()) {
-              return rejected(
-                'git-failed',
-                await this.status(target),
-                `路径 ${p} 当前在磁盘上是目录，存在目录/文件冲突，请在合并解决器中处理。`,
-              );
-            }
+          if (!confEntry) {
+            // #5: Never stage a new worktree draft over an already-resolved stage-0 merge entry when UI row was stale!
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `文件 ${p} 的合并冲突已在外部解决，为保护当前暂存区版本已停止旧冲突行暂存并刷新列表。`,
+            );
+          }
+          if (
+            confEntry.baseMode === '160000' ||
+            confEntry.oursMode === '160000' ||
+            confEntry.theirsMode === '160000'
+          ) {
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `子模块冲突 ${p} 请在合并解决器中选择保留侧提交版本或移除。`,
+            );
+          }
+          const diskStat = await lstat(path.join(target.root, ...p.split('/'))).catch(() => null);
+          if (diskStat?.isDirectory()) {
+            return rejected(
+              'git-failed',
+              await this.status(target),
+              `路径 ${p} 当前在磁盘上是目录，存在目录/文件冲突，请在合并解决器中处理。`,
+            );
           }
         }
         pathsToStage = checked.value;
@@ -1302,17 +1308,26 @@ export class GitRunner {
         if (st?.isDirectory()) {
           return rejected('git-failed', await this.status(target), `目标路径 ${primaryPath} 当前在磁盘上是目录，已停止按块放弃。`);
         }
-        let cleanNormalizedCrlf = false;
+        let cleanedLines: RawWorktreeLine[] | undefined;
+        let indexCheckoutUsesCrlf = false;
         if (st?.isFile()) {
           const gitDir = await this.locate(target);
           if (typeof gitDir !== 'string') return rejected('unavailable', await this.status(target));
-          const cleanSnap = await this.readCleanedWorktreeSnapshot(
-            target.id,
-            target.root,
-            gitDir,
-            primaryPath,
-            safePrimary.value.absPath,
-          );
+          const [cleanSnap, idxBlob, filteredBlob] = await Promise.all([
+            this.readCleanedWorktreeSnapshot(
+              target.id,
+              target.root,
+              gitDir,
+              primaryPath,
+              safePrimary.value.absPath,
+            ),
+            st.size <= GIT_DIFF_MAX_BYTES * 2
+              ? this.runRaw(target.root, ['cat-file', 'blob', `:0:${primaryPath}`], this.timings.localMs, GIT_DIFF_MAX_BYTES * 2)
+              : Promise.resolve(null),
+            st.size <= GIT_DIFF_MAX_BYTES * 2
+              ? this.runRaw(target.root, ['cat-file', '--filters', `:0:${primaryPath}`], this.timings.localMs, GIT_DIFF_MAX_BYTES * 2)
+              : Promise.resolve(null),
+          ]);
           if (cleanSnap.cleanError || cleanSnap.tooLarge || cleanSnap.cleanFiltered) {
             return rejected(
               'git-failed',
@@ -1320,7 +1335,12 @@ export class GitRunner {
               `文件 ${primaryPath} 配置了改写或隐藏内容的 Git clean 过滤器，为保护工作区中未展示的原始行已停止按块放弃。`,
             );
           }
-          cleanNormalizedCrlf = Boolean(cleanSnap.cleanNormalizedCrlf);
+          cleanedLines = splitRawWorktreeLines(cleanSnap.text);
+          if (idxBlob && filteredBlob && idxBlob.code === 0 && filteredBlob.code === 0 && !idxBlob.exceeded && !filteredBlob.exceeded) {
+            const idxText = decodeStrictUtf8(idxBlob.stdout);
+            const coText = decodeStrictUtf8(filteredBlob.stdout);
+            indexCheckoutUsesCrlf = coText !== null && coText.includes('\r\n') && !(idxText?.includes('\r\n'));
+          }
         }
 
         let deletedCheckoutInfo: {
@@ -1382,7 +1402,8 @@ export class GitRunner {
           this as unknown as { maxDiscardWriteBytesForTest?: number }
         ).maxDiscardWriteBytesForTest;
         const exactRes = await applyReversePatchToWorktreeFile(safePrimary.value.absPath, input.patch, {
-          cleanNormalizedCrlf,
+          ...(cleanedLines ? { cleanedLines } : {}),
+          indexCheckoutUsesCrlf,
           ...(deletedCheckoutInfo ? { deletedCheckoutInfo } : {}),
           ...(maxDiscardWriteBytesForTest !== undefined ? { maxWriteBytesForTest: maxDiscardWriteBytesForTest } : {}),
         });
@@ -1498,8 +1519,29 @@ export class GitRunner {
             const targetTreeMap = parseLsTreeEntries(targetTreeRun.stdout);
             const targetPaths = [...targetTreeMap.keys()];
             const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
-            const trackedNormList = targetPaths.map(norm);
-            const trackedNormSet = new Set(trackedNormList);
+            // #9: Build O(1) exact & ancestor-directory lookup tables once so 10,000-file submodules never block the event loop!
+            const targetNormOwners = new Map<string, string>();
+            const targetNormMulti = new Set<string>();
+            const targetStrictParentDirsNorm = new Set<string>();
+            for (const tp of targetPaths) {
+              const ntp = norm(tp);
+              const prevOwner = targetNormOwners.get(ntp);
+              if (prevOwner === undefined) targetNormOwners.set(ntp, tp);
+              else if (prevOwner !== tp) targetNormMulti.add(ntp);
+              let slash = ntp.indexOf('/');
+              while (slash > 0) {
+                targetStrictParentDirsNorm.add(ntp.slice(0, slash));
+                slash = ntp.indexOf('/', slash + 1);
+              }
+            }
+            const hasTargetAncestorNorm = (nop: string): boolean => {
+              let slash = nop.indexOf('/');
+              while (slash > 0) {
+                if (targetNormOwners.has(nop.slice(0, slash))) return true;
+                slash = nop.indexOf('/', slash + 1);
+              }
+              return false;
+            };
             const otherPaths = othersRun.stdout
               .split('\0')
               .map(p => p.replace(/\/+$/, ''))
@@ -1508,8 +1550,9 @@ export class GitRunner {
               const colliding = otherPaths.find(op => {
                 const nop = norm(op);
                 return (
-                  trackedNormSet.has(nop) ||
-                  trackedNormList.some(ntp => ntp.startsWith(nop + '/') || nop.startsWith(ntp + '/'))
+                  targetNormOwners.has(nop) ||
+                  targetStrictParentDirsNorm.has(nop) ||
+                  hasTargetAncestorNorm(nop)
                 );
               });
               if (colliding) {
@@ -1520,18 +1563,43 @@ export class GitRunner {
                 );
               }
             }
-            // #2 (Round 9): For every tracked path in the submodule that `targetEntry.sha` will rewrite, delete, or D/F-collide with,
-            // verify that Git can reconstruct the exact raw worktree bytes (catches lossy `clean` filters like `ours@personal draft`)!
+            // #2 (Round 9) & #3/#9 (Round 10): Verify tracked files and nested gitlinks that `targetEntry.sha` will rewrite, delete, or D/F-collide with!
             const currentStageMap = this.parseStageShas(stageRun.stdout);
             for (const [subRel, cur] of currentStageMap) {
-              if (cur.mode === '160000') continue;
               const tgt = targetTreeMap.get(subRel);
               const nSubRel = norm(subRel);
-              const collidesHierarchy = targetPaths.some(tp => {
-                if (tp === subRel) return false;
-                const ntp = norm(tp);
-                return ntp === nSubRel || ntp.startsWith(nSubRel + '/') || nSubRel.startsWith(ntp + '/');
-              });
+              if (cur.mode === '160000') {
+                const replacedByBlobOrDir =
+                  (tgt !== undefined && tgt.mode !== '160000') ||
+                  targetStrictParentDirsNorm.has(nSubRel) ||
+                  hasTargetAncestorNorm(nSubRel);
+                if (!replacedByBlobOrDir) continue;
+                const absNested = path.join(absPath, ...subRel.split('/'));
+                if (await this.isInitializedGitSubrepo(absNested)) {
+                  const nestedCheck = await this.hasDirtyOrIgnoredInSubrepoTree(absNested, new Set());
+                  if (nestedCheck.dirty) {
+                    return rejected(
+                      'git-failed',
+                      await this.status(target),
+                      `子模块 ${relPath} 内的嵌套子模块 ${relPath}/${subRel} 在目标提交中已转为普通目录或文件，且本地含有未跟踪或未提交内容，已停止切换提交以保护本地文件与父仓库冲突状态。`,
+                    );
+                  }
+                } else if (await this.hasAnyNonEmptyEntryInDir(absNested)) {
+                  return rejected(
+                    'git-failed',
+                    await this.status(target),
+                    `子模块 ${relPath} 内的嵌套子模块目录 ${relPath}/${subRel} 在目标提交中已转为普通目录或文件，且本地含有私有文件，已停止切换提交以保护本地文件与父仓库冲突状态。`,
+                  );
+                }
+                continue;
+              }
+              const exactOwner = targetNormOwners.get(nSubRel);
+              const hasOtherCaseExact =
+                exactOwner !== undefined && (exactOwner !== subRel || targetNormMulti.has(nSubRel));
+              const collidesHierarchy =
+                hasOtherCaseExact ||
+                targetStrictParentDirsNorm.has(nSubRel) ||
+                hasTargetAncestorNorm(nSubRel);
               const willRewriteOrDelete = !tgt || tgt.mode !== cur.mode || tgt.sha !== cur.sha || collidesHierarchy;
               if (!willRewriteOrDelete) continue;
               const absSubFile = path.join(absPath, ...subRel.split('/'));
@@ -2825,7 +2893,8 @@ async function applyReversePatchToWorktreeFile(
   absPath: string,
   patchText: string,
   options?: {
-    cleanNormalizedCrlf?: boolean;
+    cleanedLines?: readonly RawWorktreeLine[];
+    indexCheckoutUsesCrlf?: boolean;
     deletedCheckoutInfo?: {
       indexRawBuf: Buffer;
       checkoutBuf: Buffer;
@@ -2861,10 +2930,9 @@ async function applyReversePatchToWorktreeFile(
     else if (ln.eol === '\n') lfTotal++;
   }
   const restoreUsesCrlf = !st && Boolean(options?.deletedCheckoutInfo?.checkoutUsesCrlf);
-  const defaultEol: '\r\n' | '\n' = restoreUsesCrlf || crlfTotal > lfTotal ? '\r\n' : '\n';
-  // #11 (Round 9): Only infer `localEol` across LF/CRLF when Git clean/checkout EOL conversion is active;
-  // when `core.autocrlf=false` without text normalization (or `-text`), patch lines carry exact `\r` markers!
-  const inferNormalizedEol = st ? Boolean(options?.cleanNormalizedCrlf) : restoreUsesCrlf;
+  const checkoutUsesCrlf = st ? Boolean(options?.indexCheckoutUsesCrlf) : restoreUsesCrlf;
+  const defaultEol: '\r\n' | '\n' =
+    crlfTotal > 0 || lfTotal > 0 ? (crlfTotal > lfTotal ? '\r\n' : '\n') : checkoutUsesCrlf ? '\r\n' : '\n';
 
   const outPieces: string[] = [];
   let wtCursor = 0;
@@ -2880,11 +2948,21 @@ async function applyReversePatchToWorktreeFile(
 
     let hunkHasCrlf = false;
     let hunkHasLf = false;
+    let hunkNormalizedAnyCrlf = false;
     for (let k = hunkWtStart; k < hunkWtStart + h.newCount; k++) {
-      if (rawLines[k]!.eol === '\r\n') hunkHasCrlf = true;
-      else if (rawLines[k]!.eol === '\n') hunkHasLf = true;
+      const wtEol = rawLines[k]!.eol;
+      if (wtEol === '\r\n') {
+        hunkHasCrlf = true;
+        if (options?.cleanedLines?.[k]?.eol === '\n') hunkNormalizedAnyCrlf = true;
+      } else if (wtEol === '\n') {
+        hunkHasLf = true;
+      }
     }
     const localEol: '\r\n' | '\n' = hunkHasCrlf && !hunkHasLf ? '\r\n' : hunkHasLf && !hunkHasCrlf ? '\n' : defaultEol;
+    const hunkHasNoWorktreeEols = !hunkHasCrlf && !hunkHasLf;
+    const inferHunkRestoredEol = st
+      ? hunkNormalizedAnyCrlf || (hunkHasNoWorktreeEols && checkoutUsesCrlf)
+      : restoreUsesCrlf;
 
     let p = hunkWtStart;
     for (const op of h.ops) {
@@ -2892,12 +2970,16 @@ async function applyReversePatchToWorktreeFile(
       const opContent = opHadCr ? op.body.slice(0, -1) : op.body;
       if (op.kind === ' ') {
         const curWt = rawLines[p];
-        const eolMismatch =
-          !op.hasNewline
-            ? curWt?.eol !== ''
-            : inferNormalizedEol
-              ? curWt?.eol === ''
-              : curWt?.eol !== (opHadCr ? '\r\n' : '\n');
+        const lineNormalizedCrlf = Boolean(
+          st && curWt?.eol === '\r\n' && options?.cleanedLines?.[p]?.eol === '\n',
+        );
+        const eolMismatch = !op.hasNewline
+          ? curWt?.eol !== ''
+          : opHadCr
+            ? curWt?.eol !== '\r\n'
+            : lineNormalizedCrlf
+              ? false
+              : curWt?.eol !== '\n';
         if (!curWt || curWt.content !== opContent || eolMismatch) {
           return { ok: false, message: '文件上下文与预览不一致，为保护未选内容已中止按块放弃，请刷新后重试。' };
         }
@@ -2905,18 +2987,22 @@ async function applyReversePatchToWorktreeFile(
         p++;
       } else if (op.kind === '+') {
         const curWt = rawLines[p];
-        const eolMismatch =
-          !op.hasNewline
-            ? curWt?.eol !== ''
-            : inferNormalizedEol
-              ? curWt?.eol === ''
-              : curWt?.eol !== (opHadCr ? '\r\n' : '\n');
+        const lineNormalizedCrlf = Boolean(
+          st && curWt?.eol === '\r\n' && options?.cleanedLines?.[p]?.eol === '\n',
+        );
+        const eolMismatch = !op.hasNewline
+          ? curWt?.eol !== ''
+          : opHadCr
+            ? curWt?.eol !== '\r\n'
+            : lineNormalizedCrlf
+              ? false
+              : curWt?.eol !== '\n';
         if (!curWt || curWt.content !== opContent || eolMismatch) {
           return { ok: false, message: '选中行与当前工作区字节不匹配，为保护未选内容已中止按块放弃，请刷新后重试。' };
         }
         p++;
       } else {
-        const chosenEol = !op.hasNewline ? '' : opHadCr ? '\r\n' : inferNormalizedEol ? localEol : '\n';
+        const chosenEol = !op.hasNewline ? '' : opHadCr ? '\r\n' : inferHunkRestoredEol ? localEol : '\n';
         outPieces.push(opContent + chosenEol);
       }
     }

@@ -13,12 +13,25 @@ import type { ConflictBlockDecision, ConflictBlockSegment, ConflictChoice, GitCo
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 
+export interface MergeEditorDraftState {
+  signature: string;
+  snapshotToken?: string;
+  doc: GitConflictDocument | null;
+  decisions: Record<number, ConflictBlockDecision>;
+  hasDirtyDraft: boolean;
+  manualEdited?: boolean;
+  focusedConflict: number;
+  expandedClean: Record<string, boolean>;
+}
+
 export interface GitMergeEditorProps {
   conflict: GitConflictDetail | null;
   expectedPath?: string;
   loading?: boolean;
   error?: string;
   busy?: boolean;
+  initialDraft?: MergeEditorDraftState;
+  onDraftChange?: (path: string, draft: MergeEditorDraftState | null) => void;
   onResolve: (strategy: GitResolveStrategy, conflictPath: string, expectedSnapshotToken?: string) => void;
 }
 
@@ -123,21 +136,42 @@ function buildParsedConflictDoc(conflict: GitConflictDetail | null): GitConflict
   });
 }
 
-export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, error, busy, onResolve }: GitMergeEditorProps) {
+export function GitMergeEditor({
+  conflict: rawConflict,
+  expectedPath,
+  loading,
+  error,
+  busy,
+  initialDraft,
+  onDraftChange,
+  onResolve,
+}: GitMergeEditorProps) {
   const isPathMismatch = Boolean(expectedPath && rawConflict && rawConflict.path !== expectedPath);
   const conflict = isPathMismatch ? null : rawConflict;
   const effectiveLoading = Boolean(loading || isPathMismatch);
   const snapshotSignature = computeConflictSnapshotSignature(conflict);
-  const [loadedSig, setLoadedSig] = useState(() => snapshotSignature);
-  const [loadedToken, setLoadedToken] = useState<string | undefined>(() => conflict?.snapshotToken);
+  const matchingInitialDraft =
+    initialDraft && initialDraft.hasDirtyDraft && conflict && conflict.kind === 'text' && initialDraft.signature === snapshotSignature
+      ? initialDraft
+      : null;
+  const [loadedSig, setLoadedSig] = useState(() => (matchingInitialDraft ? matchingInitialDraft.signature : snapshotSignature));
+  const [draftBaseSig, setDraftBaseSig] = useState(() => (matchingInitialDraft ? matchingInitialDraft.signature : snapshotSignature));
+  const [loadedToken, setLoadedToken] = useState<string | undefined>(
+    () => conflict?.snapshotToken ?? matchingInitialDraft?.snapshotToken,
+  );
   const [loadedPath, setLoadedPath] = useState<string | null>(() => conflict?.path ?? null);
-  const [doc, setDoc] = useState<GitConflictDocument | null>(() => buildParsedConflictDoc(conflict));
-  const [decisions, setDecisions] = useState<Record<number, ConflictBlockDecision>>({});
-  const [hasDirtyDraft, setHasDirtyDraft] = useState(false);
+  const [doc, setDoc] = useState<GitConflictDocument | null>(() =>
+    matchingInitialDraft ? matchingInitialDraft.doc : buildParsedConflictDoc(conflict),
+  );
+  const [decisions, setDecisions] = useState<Record<number, ConflictBlockDecision>>(
+    () => (matchingInitialDraft ? matchingInitialDraft.decisions : {}),
+  );
+  const [hasDirtyDraft, setHasDirtyDraft] = useState(() => Boolean(matchingInitialDraft));
+  const [manualEdited, setManualEdited] = useState(() => Boolean(matchingInitialDraft?.manualEdited));
   const [externalConflictUpdate, setExternalConflictUpdate] = useState<Extract<GitConflictDetail, { kind: 'text' }> | null>(null);
   const [showBase, setShowBase] = useState(false);
-  const [focusedConflict, setFocusedConflict] = useState(0);
-  const [expandedClean, setExpandedClean] = useState<Record<string, boolean>>({});
+  const [focusedConflict, setFocusedConflict] = useState(() => matchingInitialDraft?.focusedConflict ?? 0);
+  const [expandedClean, setExpandedClean] = useState<Record<string, boolean>>(() => matchingInitialDraft?.expandedClean ?? {});
   const [confirmUnresolved, setConfirmUnresolved] = useState(false);
   const upperScrollRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
@@ -154,18 +188,42 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
       setDecisions({});
       setLoadedPath(conflict?.path ?? null);
       setLoadedSig(snapshotSignature);
+      setDraftBaseSig(snapshotSignature);
       setLoadedToken(conflict?.snapshotToken);
       setHasDirtyDraft(false);
+      setManualEdited(false);
       setExternalConflictUpdate(null);
       return;
     }
     if (loadedPath !== conflict.path || !hasDirtyDraft) {
+      if (initialDraft?.hasDirtyDraft) {
+        setDoc(initialDraft.doc);
+        setDecisions(initialDraft.decisions);
+        setLoadedPath(conflict.path);
+        setLoadedSig(snapshotSignature);
+        setDraftBaseSig(initialDraft.signature);
+        setHasDirtyDraft(true);
+        setManualEdited(Boolean(initialDraft.manualEdited));
+        setFocusedConflict(initialDraft.focusedConflict);
+        setExpandedClean(initialDraft.expandedClean);
+        setConfirmUnresolved(false);
+        if (initialDraft.signature === snapshotSignature) {
+          setLoadedToken(conflict.snapshotToken ?? initialDraft.snapshotToken);
+          setExternalConflictUpdate(null);
+        } else {
+          setLoadedToken(initialDraft.snapshotToken);
+          setExternalConflictUpdate(conflict);
+        }
+        return;
+      }
       setDoc(buildParsedConflictDoc(conflict));
       setDecisions({});
       setLoadedPath(conflict.path);
       setLoadedSig(snapshotSignature);
+      setDraftBaseSig(snapshotSignature);
       setLoadedToken(conflict.snapshotToken);
       setHasDirtyDraft(false);
+      setManualEdited(false);
       setExternalConflictUpdate(null);
       setFocusedConflict(0);
       setExpandedClean({});
@@ -174,7 +232,25 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
     }
     setExternalConflictUpdate(conflict);
     setLoadedSig(snapshotSignature);
-  }, [snapshotSignature, loadedSig, loadedToken, loadedPath, hasDirtyDraft, conflict, externalConflictUpdate]);
+  }, [snapshotSignature, loadedSig, loadedToken, loadedPath, hasDirtyDraft, conflict, externalConflictUpdate, initialDraft]);
+
+  useEffect(() => {
+    if (!onDraftChange || !loadedPath) return;
+    if (!hasDirtyDraft) {
+      onDraftChange(loadedPath, null);
+      return;
+    }
+    onDraftChange(loadedPath, {
+      signature: draftBaseSig,
+      ...(loadedToken ? { snapshotToken: loadedToken } : {}),
+      doc,
+      decisions,
+      hasDirtyDraft,
+      manualEdited,
+      focusedConflict,
+      expandedClean,
+    });
+  }, [onDraftChange, loadedPath, draftBaseSig, loadedToken, doc, decisions, hasDirtyDraft, manualEdited, focusedConflict, expandedClean]);
 
   const resultText = useMemo(() => {
     if (!doc) return '';
@@ -204,16 +280,20 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
     for (const c of doc.conflicts) {
       next[c.index] = { choice };
     }
-    setHasDirtyDraft(choice !== 'unresolved');
+    setHasDirtyDraft(manualEdited || choice !== 'unresolved');
     setDecisions(next);
   };
 
   const reloadFromExternalConflict = () => {
     if (!externalConflictUpdate) return;
+    const nextSig = computeConflictSnapshotSignature(externalConflictUpdate);
     setDoc(buildParsedConflictDoc(externalConflictUpdate));
     setDecisions({});
+    setLoadedSig(nextSig);
+    setDraftBaseSig(nextSig);
     setLoadedToken(externalConflictUpdate.snapshotToken);
     setHasDirtyDraft(false);
+    setManualEdited(false);
     setExternalConflictUpdate(null);
     setFocusedConflict(0);
     setExpandedClean({});
@@ -763,6 +843,7 @@ export function GitMergeEditor({ conflict: rawConflict, expectedPath, loading, e
               if (!doc) return;
               const next = applyManualResultEdit(doc, decisions, e.target.value);
               setHasDirtyDraft(true);
+              setManualEdited(true);
               setDoc(next.doc);
               setDecisions(next.decisions);
             }}

@@ -2060,9 +2060,138 @@ try {
   git(workDir, 'reset', '--hard', '-q', 'HEAD');
   rmSync(path.join(workDir, 'local.cfg'), { force: true });
 
+  // ==================== Scenario 22 (Round 10 Option A): Cross-File Merge Draft Cache (#6), Stale Mark-Resolved Guard (#5), JSX Backslash Attr (#1) & Tree Directory Stage Guard (#11) ====================
+  // 22A (#6 & #5): Preserve manual merge draft across `alpha.txt` <-> `beta.txt` file switches + protect externally resolved conflict stage-0 SHA from stale row button
+  writeFileSync(path.join(workDir, 'alpha.txt'), 'alpha=base\n');
+  writeFileSync(path.join(workDir, 'beta.txt'), 'beta=base\n');
+  git(workDir, 'add', 'alpha.txt', 'beta.txt');
+  git(workDir, 'commit', '-qm', 'chore: seed r10 22A conflicts');
+
+  git(workDir, 'switch', '-qc', 'feature/r10-22a');
+  writeFileSync(path.join(workDir, 'alpha.txt'), 'alpha=theirs\n');
+  writeFileSync(path.join(workDir, 'beta.txt'), 'beta=theirs\n');
+  git(workDir, 'add', 'alpha.txt', 'beta.txt');
+  git(workDir, 'commit', '-qm', 'feat: r10 22a incoming');
+
+  git(workDir, 'switch', '-q', 'feat/workbench-v2');
+  writeFileSync(path.join(workDir, 'alpha.txt'), 'alpha=ours\n');
+  writeFileSync(path.join(workDir, 'beta.txt'), 'beta=ours\n');
+  git(workDir, 'add', 'alpha.txt', 'beta.txt');
+  git(workDir, 'commit', '-qm', 'feat: r10 22a current');
+
+  try {
+    git(workDir, 'merge', 'feature/r10-22a');
+  } catch {
+    // Expected UU conflicts on alpha.txt and beta.txt
+  }
+  const alphaUnmergedStages = git(workDir, 'ls-files', '-u', '--', 'alpha.txt');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-group', { hasText: '合并冲突' }).locator('.git-change-select', { hasText: 'alpha.txt' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 alpha.txt' }).waitFor();
+  await page.getByRole('button', { name: '全部采用当前', exact: true }).click();
+  await page.getByLabel('合并结果代码编辑器').fill('alpha=manual-preserved-across-switch\n');
+  await page.locator('.git-conflict-state-pill', { hasText: '手动已编辑' }).waitFor();
+
+  // Switch to `beta.txt`, then switch back to `alpha.txt` -> manual draft and `手动已编辑` pill MUST remain intact, and index conflict stages untouched!
+  await page.locator('.git-change-group', { hasText: '合并冲突' }).locator('.git-change-select', { hasText: 'beta.txt' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 beta.txt' }).waitFor();
+  await page.locator('.git-change-group', { hasText: '合并冲突' }).locator('.git-change-select', { hasText: 'alpha.txt' }).click();
+  await page.getByRole('region', { name: '三路合并解决器 alpha.txt' }).waitFor();
+  await page.locator('.git-conflict-state-pill', { hasText: '手动已编辑' }).waitFor();
+  assert.equal(
+    await page.getByLabel('合并结果代码编辑器').inputValue(),
+    'alpha=manual-preserved-across-switch\n',
+    'R10 #6: manual merge draft must survive switching between conflict files',
+  );
+  assert.equal(
+    git(workDir, 'ls-files', '-u', '--', 'alpha.txt'),
+    alphaUnmergedStages,
+    'R10 #6: switching files must keep all 3 conflict stages in index',
+  );
+
+  // #5: Externally resolve & stage `beta.txt`, then write `unfinished follow-up` in worktree WITHOUT refreshing UI -> click stale `标记已解决并暂存 beta.txt`!
+  writeFileSync(path.join(workDir, 'beta.txt'), 'beta=clean-external-resolution\n');
+  git(workDir, 'add', 'beta.txt');
+  const betaResolvedSha = git(workDir, 'rev-parse', ':0:beta.txt');
+  writeFileSync(path.join(workDir, 'beta.txt'), 'unfinished follow-up\n');
+
+  const staleBetaBtn = page.getByRole('button', { name: '标记已解决并暂存 beta.txt', exact: true });
+  await staleBetaBtn.focus();
+  await staleBetaBtn.click();
+  await page.getByText(/已在外部解决/).first().waitFor();
+  assert.equal(git(workDir, 'rev-parse', ':0:beta.txt'), betaResolvedSha, 'R10 #5: externally staged SHA preserved');
+  assert.equal(readFileSync(path.join(workDir, 'beta.txt'), 'utf8'), 'unfinished follow-up\n', 'R10 #5: worktree follow-up draft preserved');
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('37-r10-cross-file-merge-draft-and-stale-stage.png');
+  writeFileSync(path.join(workDir, 'beta.txt'), 'beta=clean-external-resolution\n');
+  git(workDir, 'merge', '--abort');
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+
+  // 22B (#1 & #11): JSX backslash attribute `<input data-dir="C:\\" defaultValue="Code: [end,]" />` excluded from batch format discard + tree-view `暂存目录` hidden child guard
+  const jsxInputBase = 'export const PathField = () => <input data-dir="C:\\" defaultValue="Code: [end,]" />;\n';
+  const jsxInputEdited = 'export const PathField = () => <input data-dir="C:\\" defaultValue="Code: [end]" />;\n';
+  writeFileSync(path.join(workDir, 'src/PathField.tsx'), jsxInputBase);
+  writeFileSync(path.join(workDir, 'src/fmt-r10-only.ts'), 'export const r10Fmt=1\n');
+  mkdirSync(path.join(workDir, 'pkg/cfg'), { recursive: true });
+  writeFileSync(path.join(workDir, 'pkg/cfg/local.cfg'), 'hidden-pkg-cfg\n');
+  git(workDir, 'add', 'src/PathField.tsx', 'src/fmt-r10-only.ts', 'pkg/cfg/local.cfg');
+  git(workDir, 'commit', '-qm', 'chore: seed r10 22B fixtures');
+  const origPkgCfgSha = git(workDir, 'rev-parse', ':0:pkg/cfg/local.cfg');
+
+  writeFileSync(path.join(workDir, 'src/PathField.tsx'), jsxInputEdited);
+  writeFileSync(path.join(workDir, 'src/fmt-r10-only.ts'), 'export const r10Fmt = 1;\n');
+  writeFileSync(path.join(workDir, 'pkg/cfg/local.cfg'), 'edited-hidden-pkg-cfg\n');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.locator('.git-change-row', { hasText: 'fmt-r10-only.ts' }).locator('.git-fmt-only-pill', { hasText: '仅格式' }).waitFor();
+  assert.equal(
+    await page.locator('.git-change-row', { hasText: 'PathField.tsx' }).locator('.git-fmt-only-pill').count(),
+    0,
+    'R10 #1: JSX backslash attribute with defaultValue edit must NEVER be marked formatting-only',
+  );
+
+  // Locally ignore `pkg/cfg/local.cfg`
+  const ignorePkgCfgBtn = page.getByRole('button', { name: '本地忽略 pkg/cfg/local.cfg', exact: true });
+  await ignorePkgCfgBtn.focus();
+  await ignorePkgCfgBtn.click();
+  await page.getByText('已加入本地忽略 pkg/cfg/local.cfg').waitFor();
+
+  // #1: Batch pure-format discard reverts `fmt-r10-only.ts` while keeping `PathField.tsx`'s `Code: [end]` intact!
+  await page.getByRole('button', { name: '放弃全部纯格式更改', exact: true }).click();
+  const r10FmtDlg = page.getByRole('dialog');
+  await r10FmtDlg.getByText('放弃 1 个仅包含格式化修改的文件？').waitFor();
+  await r10FmtDlg.getByRole('button', { name: '确认放弃', exact: true }).click();
+  await r10FmtDlg.waitFor({ state: 'hidden' });
+  await page.getByText('已放弃更改').waitFor();
+  assert.equal(readFileSync(path.join(workDir, 'src/PathField.tsx'), 'utf8'), jsxInputEdited, 'R10 #1: defaultValue preserved');
+
+  // #11: Replace `pkg/cfg/` with regular file `pkg/cfg`, switch to Tree view, click `暂存目录 pkg` -> MUST block deleting `:0:pkg/cfg/local.cfg`!
+  rmSync(path.join(workDir, 'pkg/cfg'), { recursive: true, force: true });
+  writeFileSync(path.join(workDir, 'pkg/cfg'), 'replaced-pkg-cfg-file\n');
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.getByRole('button', { name: '目录树视图', exact: true }).click();
+  const stagePkgDirBtn = page.getByRole('button', { name: '暂存目录 pkg', exact: true });
+  await stagePkgDirBtn.focus();
+  await stagePkgDirBtn.click();
+  await page.getByText(/连带从索引中删除已本地忽略的跟踪项 pkg\/cfg\/local\.cfg/).first().waitFor();
+  assert.equal(
+    git(workDir, 'rev-parse', ':0:pkg/cfg/local.cfg'),
+    origPkgCfgSha,
+    'R10 #11: tree directory stage must preserve hidden child blob SHA in index',
+  );
+  await page.getByRole('button', { name: '列表视图', exact: true }).click();
+  await page.locator('.git-change-select', { hasText: 'PathField.tsx' }).click();
+  await page.locator('.git-diff-path', { hasText: 'PathField.tsx' }).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('38-r10-tree-dir-stage-and-jsx-backslash.png');
+
+  rmSync(path.join(workDir, 'pkg'), { recursive: true, force: true });
+  git(workDir, 'reset', '--hard', '-q', 'HEAD');
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 21-scenario packaged E2E passed with 0 CSP violations and 36 screenshots.');
+  console.log('Git Workbench V2 22-scenario packaged E2E passed with 0 CSP violations and 38 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

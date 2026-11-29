@@ -215,8 +215,9 @@ interface StageBaseIndexMap {
 function buildStageBaseIndexMap(
   baseLines: readonly string[],
   sideLines: readonly string[],
+  maxEditOverride?: number,
 ): StageBaseIndexMap | null {
-  const maxEditLength = baseLines.length + sideLines.length > 8000 ? 64 : 1024;
+  const maxEditLength = maxEditOverride ?? (baseLines.length + sideLines.length > 8000 ? 64 : 1024);
   const parts = diffArrays(baseLines as string[], sideLines as string[], { maxEditLength });
   if (!parts) return null;
 
@@ -667,25 +668,77 @@ export function parseConflictDocument(input: {
                     ? baseRefLines.length
                     : Math.max(oursBaseMap.endFor(oNext), theirsBaseMap.endFor(tNext));
                 if (baseEnd < baseStart) baseEnd = baseStart;
+                computedBaseLines = baseRefLines.slice(baseStart, baseEnd);
+                resolvedHasBase = true;
+                bPos = baseEnd;
               } else if (wNext === lines.length) {
                 baseEnd = baseRefLines.length;
+                computedBaseLines = baseRefLines.slice(baseStart, baseEnd);
+                resolvedHasBase = true;
+                bPos = baseEnd;
               } else {
-                const maxSearch = Math.min(baseRefLines.length, bPos + 512);
-                const nextWt = lines[wNext]!;
-                let matchedEnd = -1;
-                if (!/^<{4,}(?:[ \t]|$)/.test(nextWt)) {
-                  for (let cand = bPos; cand < maxSearch; cand++) {
-                    if (baseRefLines[cand] === nextWt) {
-                      matchedEnd = cand;
-                      break;
+                // #8 & R6-#9: Fast O(1) path when `lines[wNext .. wNext + cleanAfter)` has a unique match near `bPos`;
+                // only invoke local `xdl_change_compact` Myers alignment when repeated anchors (`}` / `""`) make candidates ambiguous!
+                let cleanAfter = 0;
+                while (
+                  cleanAfter < 32 &&
+                  wNext + cleanAfter < lines.length &&
+                  !/^<{4,}(?:[ \t]|$)/.test(lines[wNext + cleanAfter]!)
+                ) {
+                  cleanAfter++;
+                }
+                const searchLimit = Math.min(baseRefLines.length - cleanAfter, bPos + 64);
+                let firstMatch = -1;
+                let lastMatch = -1;
+                let matchCount = 0;
+                if (cleanAfter > 0) {
+                  for (let cand = bPos; cand <= searchLimit; cand++) {
+                    if (sliceEquals(baseRefLines, cand, cleanAfter, lines, wNext)) {
+                      if (firstMatch < 0) firstMatch = cand;
+                      lastMatch = cand;
+                      matchCount++;
                     }
                   }
                 }
-                baseEnd = matchedEnd >= bPos ? matchedEnd : baseRefLines.length;
+                if (matchCount === 1) {
+                  baseEnd = firstMatch;
+                  computedBaseLines = baseRefLines.slice(baseStart, baseEnd);
+                  resolvedHasBase = true;
+                  bPos = baseEnd;
+                } else {
+                  const preCtx = Math.min(8, bPos, oPos, tPos);
+                  const bWinStart = bPos - preCtx;
+                  const oWinStart = oPos - preCtx;
+                  const tWinStart = tPos - preCtx;
+                  const bBound =
+                    lastMatch >= 0
+                      ? Math.min(baseRefLines.length, lastMatch + cleanAfter)
+                      : Math.min(baseRefLines.length, bPos + 64 + cleanAfter);
+                  const bSlice = baseRefLines.slice(bWinStart, bBound);
+                  const oSlice = oursRefLines.slice(oWinStart, Math.min(oursRefLines.length, oNext + cleanAfter));
+                  const tSlice = theirsRefLines.slice(tWinStart, Math.min(theirsRefLines.length, tNext + cleanAfter));
+                  const localOursMap = buildStageBaseIndexMap(bSlice, oSlice, 96);
+                  const localTheirsMap = buildStageBaseIndexMap(bSlice, tSlice, 96);
+                  if (localOursMap && localTheirsMap) {
+                    const relOStart = oPos - oWinStart;
+                    const relONext = oNext - oWinStart;
+                    const relTStart = tPos - tWinStart;
+                    const relTNext = tNext - tWinStart;
+                    baseStart = Math.max(
+                      bPos,
+                      bWinStart + Math.min(localOursMap.startFor(relOStart), localTheirsMap.startFor(relTStart)),
+                    );
+                    baseEnd = bWinStart + Math.max(localOursMap.endFor(relONext), localTheirsMap.endFor(relTNext));
+                    if (baseEnd < baseStart) baseEnd = baseStart;
+                    computedBaseLines = baseRefLines.slice(baseStart, baseEnd);
+                    resolvedHasBase = true;
+                    bPos = baseEnd;
+                  } else {
+                    computedBaseLines = [];
+                    resolvedHasBase = false;
+                  }
+                }
               }
-              computedBaseLines = baseRefLines.slice(baseStart, baseEnd);
-              resolvedHasBase = true;
-              bPos = baseEnd;
             }
           }
 

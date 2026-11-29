@@ -702,4 +702,18 @@ describe('Git M2 diff model: inline & side-by-side alignment, word diff, context
     const unclosedJsxNew = 'export const Broken = () => <Widget prop="a\nb">[end]</Other>;\n';
     assert.equal(isFormattingOnlyChange(unclosedJsxOld, unclosedJsxNew, 'src/Broken.tsx'), false);
   });
+
+  it('R10-#1: treats backslash inside JSX quoted attributes literally (no JS string escape) so `<input path="C:\\" defaultValue="Code: [end,]" />` is never formatting-only', () => {
+    const jsxBackslashOld = 'export const Field = () => <input data-dir="C:\\" defaultValue="Code: [end,]" />;\n';
+    const jsxBackslashNew = 'export const Field = () => <input data-dir="C:\\" defaultValue="Code: [end]" />;\n';
+    assert.equal(isFormattingOnlyChange(jsxBackslashOld, jsxBackslashNew, 'src/Field.tsx'), false);
+    const model = buildDiffModel(jsxBackslashOld, jsxBackslashNew, { filePath: 'src/Field.tsx', filterFormattingNoise: true });
+    assert.equal(model.formattingOnlyFile, false);
+    assert.equal(model.hunks.every((h) => !h.formattingOnly), true);
+
+    // Ordinary JSX attribute delimiter quote reformatting (`"` <-> `'`) with identical value remains formatting-only
+    const jsxQuoteOld = 'export const Field = () => <input data-dir="C:\\" placeholder="hello" />;\n';
+    const jsxQuoteNew = "export const Field = () => <input data-dir='C:\\' placeholder='hello' />;\n";
+    assert.equal(isFormattingOnlyChange(jsxQuoteOld, jsxQuoteNew, 'src/Field.tsx'), true);
+  });
 });

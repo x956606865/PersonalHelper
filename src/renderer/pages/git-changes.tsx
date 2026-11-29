@@ -428,7 +428,7 @@ export interface GitChangesSidebarProps {
   onCommit: () => void;
   onCommitAndPush: () => void;
   onSelectFile: (selection: SelectedGitFile) => void;
-  onStagePaths: (paths: string[], opts?: { allowConflicted?: boolean }) => void;
+  onStagePaths: (paths: string[], opts?: { allowConflicted?: boolean; respectLocalIgnore?: boolean }) => void;
   onStageAll: () => void;
   onUnstagePaths: (paths: string[]) => void;
   onUnstageAll: () => void;
@@ -704,7 +704,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
               aria-label={`暂存 ${entry.path}`}
               data-hint="暂存此文件更改 (git add)"
               disabled={busy}
-              onClick={() => onStagePaths([entry.path])}
+              onClick={() => onStagePaths([entry.path], isIgnored ? undefined : { respectLocalIgnore: true })}
             >
               <Icon name="plus" size={12} />
             </button>
@@ -778,7 +778,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                   aria-label={`暂存目录 ${node.label}`}
                   data-hint="暂存此目录下全部文件"
                   disabled={busy}
-                  onClick={() => onStagePaths(dirPaths)}
+                  onClick={() => onStagePaths(dirPaths, groupKey !== 'ignored' ? { respectLocalIgnore: true } : undefined)}
                 >
                   <Icon name="plus" size={12} />
                 </button>

@@ -36,6 +36,17 @@ const POSIX_CHAR_CLASSES: Readonly<Record<string, string>> = {
   xdigit: '0-9A-Fa-f',
 };
 
+const utf8Encoder = new TextEncoder();
+
+function toUtf8ByteString(text: string): string {
+  const bytes = utf8Encoder.encode(text);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[i]!);
+  }
+  return out;
+}
+
 function escapeRegexChar(ch: string): string {
   return /[\\^$.*+?|+()[\]{}]/.test(ch) ? `\\${ch}` : ch;
 }
@@ -61,8 +72,8 @@ function expandCharClassSingle(ch: string, ignoreCase: boolean): string {
 }
 
 function expandCharClassRange(startCh: string, endCh: string, ignoreCase: boolean): string {
-  const sCode = startCh.codePointAt(0)!;
-  const eCode = endCh.codePointAt(0)!;
+  const sCode = startCh.charCodeAt(0);
+  const eCode = endCh.charCodeAt(0);
   if (!ignoreCase) {
     return `${escapeCharClassItem(startCh)}-${escapeCharClassItem(endCh)}`;
   }
@@ -125,7 +136,7 @@ function tryParseBracketClass(
         endCh = glob[j + 3]!;
         step = 4;
       }
-      if (startCh.codePointAt(0)! <= endCh.codePointAt(0)!) {
+      if (startCh.charCodeAt(0) <= endCh.charCodeAt(0)) {
         body += expandCharClassRange(startCh, endCh, ignoreCase);
         j += step;
         continue;
@@ -148,12 +159,19 @@ function globBodyToRegexSource(glob: string, ignoreCase = false): string {
     ignoreCase && isAsciiLetter(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : escapeRegexChar(ch);
 
   while (i < glob.length) {
+    // #7: Align `**` cross-directory matching strictly with Git `wildmatch` (`/**/`, leading `**/`, trailing `/**`, or bare `**`);
+    // consecutive asterisks adjacent to non-slash characters (e.g. `sub**/`) act as single-segment `[^/]*`!
+    if (glob === '**') {
+      out += '.*';
+      i += 2;
+      continue;
+    }
     if (glob.startsWith('/**/', i)) {
       out += '(?:/|/.+/)';
       i += 4;
       continue;
     }
-    if (glob.startsWith('**/', i)) {
+    if (i === 0 && glob.startsWith('**/')) {
       out += '(?:.+/)?';
       i += 3;
       continue;
@@ -161,11 +179,6 @@ function globBodyToRegexSource(glob: string, ignoreCase = false): string {
     if (glob.startsWith('/**', i) && i + 3 === glob.length) {
       out += '/.+';
       i += 3;
-      continue;
-    }
-    if (glob.startsWith('**', i)) {
-      out += '.*';
-      i += 2;
       continue;
     }
     const ch = glob[i]!;
@@ -227,14 +240,14 @@ function compileSingleLine(rawLine: string, ignoreCase = false): CompiledIgnoreR
   if (dirOnly) body = body.replace(/\/+$/, '');
   if (!body) return null;
 
-  const core = globBodyToRegexSource(body, ignoreCase);
+  const core = globBodyToRegexSource(toUtf8ByteString(body), ignoreCase);
   const pattern = anchored ? `^${core}$` : `^(?:.+/)?${core}$`;
 
   return {
     raw: line,
     negated,
     dirOnly,
-    // #5: Never attach JS `'i'` flag (which folds non-ASCII `É` <-> `é` unlike Git's ASCII-only `WM_CASEFOLD`)!
+    // #5 & #7: Match UTF-8 path bytes directly without JS `'i'` Unicode folding so `?`, `[...]`, and case folding match Git `wildmatch`!
     entryRegex: new RegExp(pattern),
   };
 }
@@ -251,10 +264,11 @@ export function compileLocalIgnoreRules(rulesText: string, options?: LocalIgnore
 }
 
 function evaluateSingleEntry(entryPath: string, isDir: boolean, matcher: LocalIgnoreMatcher): boolean {
+  const byteEntry = toUtf8ByteString(entryPath);
   let ignored = false;
   for (const rule of matcher.rules) {
     if (rule.dirOnly && !isDir) continue;
-    if (rule.entryRegex.test(entryPath)) {
+    if (rule.entryRegex.test(byteEntry)) {
       ignored = !rule.negated;
     }
   }
