@@ -6,8 +6,10 @@ import type {
   GitFileDiff,
   GitLogEntry,
   GitRefDecoration,
+  GitStashCompareMode,
   GitStashEntry,
   GitStashPreview,
+  GitStashSyncSummary,
   GitStatus,
 } from '../../contracts/git';
 import { Icon } from '../components/icon';
@@ -385,6 +387,49 @@ export function GitBranchSelector({
 
 /* ---------------- Stashes Left Master-Detail Sidebar & Right Diff Pane ---------------- */
 
+function renderStashSyncPill(sync: GitStashSyncSummary | undefined) {
+  if (!sync) return null;
+  if (sync.state === 'synced') {
+    return (
+      <span
+        className="git-stash-sync-pill is-synced"
+        data-hint={`此 Stash 的全部 ${sync.totalFiles} 项改动均已在当前工作区生效，可安全丢弃`}
+      >
+        已一致
+      </span>
+    );
+  }
+  if (sync.state === 'conflict') {
+    return (
+      <span
+        className="git-stash-sync-pill is-conflict"
+        data-hint={`有 ${sync.conflictFiles} 个文件在同一位置与当前工作区修改不同，直接恢复会产生合并冲突`}
+      >
+        冲突差异
+      </span>
+    );
+  }
+  if (sync.state === 'partial') {
+    const remainingCount = sync.pendingFiles + sync.conflictFiles;
+    return (
+      <span
+        className="git-stash-sync-pill is-partial"
+        data-hint={`共 ${sync.totalFiles} 个文件：${sync.syncedFiles} 个已与当前工作区一致，仍有 ${remainingCount} 个文件不同`}
+      >
+        剩 {remainingCount} 项不同
+      </span>
+    );
+  }
+  return (
+    <span
+      className="git-stash-sync-pill is-pending"
+      data-hint={`共 ${sync.pendingFiles} 个文件的暂存改动尚未恢复到当前工作区`}
+    >
+      待恢复 {sync.pendingFiles}
+    </span>
+  );
+}
+
 export interface GitStashesSidebarProps {
   stashes: GitStashEntry[];
   preview: GitStashPreview | null;
@@ -400,6 +445,7 @@ export interface GitStashesSidebarProps {
   onApplyStash: (stash: GitStashEntry) => void;
   onPopStash: (stash: GitStashEntry) => void;
   onDropStash: (stash: GitStashEntry) => void;
+  onDropSyncedStashes?: (stashes: GitStashEntry[]) => void;
   onCopyPath: (path: string) => void;
 }
 
@@ -418,16 +464,23 @@ export function GitStashesSidebar({
   onApplyStash,
   onPopStash,
   onDropStash,
+  onDropSyncedStashes,
   onCopyPath,
 }: GitStashesSidebarProps) {
   const [listCollapsed, setListCollapsed] = useState(false);
   const [note, setNote] = useState('');
   const [includeUntracked, setIncludeUntracked] = useState(true);
   const [keepIndex, setKeepIndex] = useState(false);
+  const [onlyDiffFiles, setOnlyDiffFiles] = useState(false);
   const [dropTarget, setDropTarget] = useState<GitStashEntry | null>(null);
+  const [cleanSyncedOpen, setCleanSyncedOpen] = useState(false);
 
   const activeStash = stashes.find((s) => s.index === selectedIndex);
-  const files: GitCommitFileEntry[] = preview?.files ?? [];
+  const syncedStashes = stashes.filter((s) => s.sync?.state === 'synced');
+  const allFiles: GitCommitFileEntry[] = preview?.files ?? [];
+  const syncedFileCount = allFiles.filter((f) => f.syncState === 'synced').length;
+  const diffFileCount = allFiles.length - syncedFileCount;
+  const visibleFiles = onlyDiffFiles ? allFiles.filter((f) => f.syncState !== 'synced') : allFiles;
 
   return (
     <div className="git-master-detail-pane" aria-label="Stashes 暂存堆栈面板">
@@ -443,6 +496,20 @@ export function GitStashesSidebar({
             <span className="git-subpanel-title">Stashes 暂存列表</span>
             <span className="badge git-group-badge">{stashes.length}</span>
           </button>
+          {syncedStashes.length > 0 && onDropSyncedStashes && (
+            <div className="git-subpanel-head-right">
+              <button
+                type="button"
+                className="chip git-clean-synced-btn"
+                disabled={busy}
+                data-hint={`一键清理全部已与当前工作区一致的 Stash（共 ${syncedStashes.length} 条）`}
+                onClick={() => setCleanSyncedOpen(true)}
+              >
+                <Icon name="trash" size={12} />
+                清理已一致 ({syncedStashes.length})
+              </button>
+            </div>
+          )}
         </div>
 
         {!listCollapsed && (
@@ -492,18 +559,29 @@ export function GitStashesSidebar({
               <div className="git-stash-list">
                 {stashes.map((s) => {
                   const isSelected = selectedIndex === s.index;
+                  const isSynced = s.sync?.state === 'synced';
                   return (
-                    <div key={s.ref} className={`git-stash-row${isSelected ? ' is-selected' : ''}`}>
+                    <div
+                      key={s.ref}
+                      className={`git-stash-row${isSelected ? ' is-selected' : ''}${isSynced ? ' is-stash-synced' : ''}`}
+                    >
                       <button
                         type="button"
                         className="git-stash-main-btn"
                         aria-current={isSelected ? 'true' : undefined}
-                        title={`${s.ref} · ${s.subject}`}
+                        title={`${s.ref}${s.branch ? ` (${s.branch})` : ''} · ${s.subject}`}
                         onClick={() => onSelectStash(s.index)}
                       >
-                        <span className="git-stash-ref mono">{s.ref}</span>
-                        <span className="git-stash-subject ellipsis">{s.subject}</span>
-                        {s.branch && <span className="git-stash-branch caption muted">({s.branch})</span>}
+                        <span className="git-stash-main-top">
+                          <span className="git-stash-ref mono">{s.ref}</span>
+                          <span className="git-stash-subject ellipsis">{s.subject}</span>
+                        </span>
+                        {(s.sync || s.branch) && (
+                          <span className="git-stash-main-meta">
+                            {renderStashSyncPill(s.sync)}
+                            {s.branch && <span className="git-stash-branch caption muted">({s.branch})</span>}
+                          </span>
+                        )}
                       </button>
                       <div className="git-stash-actions">
                         <button
@@ -530,7 +608,7 @@ export function GitStashesSidebar({
                           type="button"
                           className="git-row-icon-btn"
                           aria-label={`丢弃 ${s.ref}`}
-                          data-hint="永久丢弃此 Stash (Drop)"
+                          data-hint={isSynced ? '此 Stash 已与当前工作区一致，可安全丢弃 (Drop)' : '永久丢弃此 Stash (Drop)'}
                           disabled={busy}
                           onClick={() => setDropTarget(s)}
                         >
@@ -547,11 +625,40 @@ export function GitStashesSidebar({
       </section>
 
       <GitReadOnlyFileList
-        title={activeStash ? `${activeStash.ref} 变更文件` : '暂存变更文件'}
-        files={files}
+        title={activeStash ? `${activeStash.ref} 文件` : '暂存变更文件'}
+        files={visibleFiles}
         selectedPath={selectedPath}
         viewMode={viewMode}
-        emptyText={stashes.length === 0 ? '推入 Stash 后可在此查看其包含的文件列表' : '选择上方一条 Stash 查看其变更文件'}
+        headerActions={
+          syncedFileCount > 0 && allFiles.length > 0 ? (
+            <button
+              type="button"
+              className="chip git-diff-only-chip"
+              aria-pressed={onlyDiffFiles}
+              data-hint={onlyDiffFiles ? '显示此 Stash 中的全部文件' : '隐藏已与当前工作区一致的文件，仅聚焦仍有差异的文件'}
+              onClick={() => {
+                const next = !onlyDiffFiles;
+                setOnlyDiffFiles(next);
+                if (next && selectedPath) {
+                  const curEntry = allFiles.find((f) => f.path === selectedPath);
+                  const firstDiff = allFiles.find((f) => f.syncState !== 'synced');
+                  if (curEntry?.syncState === 'synced' && firstDiff) {
+                    onSelectPath(firstDiff.path);
+                  }
+                }
+              }}
+            >
+              只看差异 ({diffFileCount})
+            </button>
+          ) : undefined
+        }
+        emptyText={
+          stashes.length === 0
+            ? '推入 Stash 后可在此查看其包含的文件列表'
+            : onlyDiffFiles && allFiles.length > 0
+              ? '此 Stash 的所有文件均已与当前工作区一致，可放心清理'
+              : '选择上方一条 Stash 查看其变更文件'
+        }
         onViewModeChange={onViewModeChange}
         onSelectPath={onSelectPath}
         onCopyPath={onCopyPath}
@@ -560,7 +667,11 @@ export function GitStashesSidebar({
       {dropTarget && (
         <Dialog
           title={`丢弃 ${dropTarget.ref}？`}
-          description={`将从 Stash 堆栈永久删除 "${dropTarget.subject}"，删除后无法恢复。`}
+          description={
+            dropTarget.sync?.state === 'synced'
+              ? `经比对，"${dropTarget.subject}" 的全部改动均已在当前工作区生效，清理后不会影响现有代码（删除后无法恢复该 Stash 记录）。`
+              : `将从 Stash 堆栈永久删除 "${dropTarget.subject}"，删除后无法恢复。`
+          }
           onClose={() => setDropTarget(null)}
           footer={
             <>
@@ -581,6 +692,41 @@ export function GitStashesSidebar({
             </>
           }
         />
+      )}
+
+      {cleanSyncedOpen && syncedStashes.length > 0 && onDropSyncedStashes && (
+        <Dialog
+          title={`清理 ${syncedStashes.length} 条已一致的 Stash？`}
+          description="以下 Stash 记录中的全部改动均已在当前工作区生效，清理后不会改动当前工作区文件，但会从 Stash 列表永久移除这些备份记录。"
+          onClose={() => setCleanSyncedOpen(false)}
+          footer={
+            <>
+              <button type="button" className="btn btn-sm btn-ghost" data-close onClick={() => setCleanSyncedOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={busy}
+                onClick={() => {
+                  const targets = syncedStashes;
+                  setCleanSyncedOpen(false);
+                  onDropSyncedStashes(targets);
+                }}
+              >
+                确认清理 ({syncedStashes.length})
+              </button>
+            </>
+          }
+        >
+          <ul className="git-files" data-selectable>
+            {syncedStashes.map((s) => (
+              <li key={s.ref} className="mono">
+                {s.ref} · {s.subject}
+              </li>
+            ))}
+          </ul>
+        </Dialog>
       )}
     </div>
   );
@@ -754,34 +900,42 @@ export function GitStashDetailCanvas({
   preview,
   selectedPath,
   scope = 'worktree',
+  compareMode = 'base',
   loading,
   busy,
   diffMode,
   ignoreWhitespace,
   filterFormattingNoise,
   onScopeChange,
+  onCompareModeChange,
   onDiffModeChange,
   onIgnoreWhitespaceChange,
   onFilterFormattingNoiseChange,
   onApply,
   onPop,
+  onRequestDrop,
 }: {
   stash: GitStashEntry | undefined;
   preview: GitStashPreview | null;
   selectedPath?: string | null;
   scope?: 'worktree' | 'index';
+  compareMode?: GitStashCompareMode;
   loading: boolean;
   busy: boolean;
   diffMode: DiffLayoutMode;
   ignoreWhitespace: boolean;
   filterFormattingNoise?: boolean;
   onScopeChange?: (next: 'worktree' | 'index') => void;
+  onCompareModeChange?: (next: GitStashCompareMode) => void;
   onDiffModeChange: (m: DiffLayoutMode) => void;
   onIgnoreWhitespaceChange: (v: boolean) => void;
   onFilterFormattingNoiseChange?: (v: boolean) => void;
   onApply: () => void;
   onPop: () => void;
+  onRequestDrop?: () => void;
 }) {
+  const [confirmDropOpen, setConfirmDropOpen] = useState(false);
+
   if (!stash && !loading) {
     return (
       <div className="git-canvas-card">
@@ -793,6 +947,10 @@ export function GitStashDetailCanvas({
     );
   }
   const hasDualStashScopes = Boolean(selectedPath && preview?.indexPaths?.includes(selectedPath));
+  const effectiveSync = preview?.sync ?? stash?.sync;
+  const isEntireStashSynced = effectiveSync?.state === 'synced';
+  const showConflictNotice = compareMode === 'current' && preview?.fileSyncState === 'conflict';
+
   return (
     <div className="git-inspector-stack">
       {stash && (
@@ -800,9 +958,42 @@ export function GitStashDetailCanvas({
           <div className="git-inspector-title-wrap">
             <span className="badge badge-accent mono">{stash.ref}</span>
             <strong className="git-context-subject ellipsis">{stash.subject}</strong>
+            {renderStashSyncPill(effectiveSync)}
             <span className="caption muted">{shortTime(stash.date)}</span>
           </div>
           <div className="git-inspector-actions">
+            {onCompareModeChange && (
+              <div className="segmented git-stash-compare-toggle" role="group" aria-label="Stash 对比基准">
+                <button
+                  type="button"
+                  aria-pressed={compareMode === 'current'}
+                  data-hint="只展示相对于当前工作区尚未生效的差异（自动隐去已一致代码与后续无关提交）"
+                  onClick={() => onCompareModeChange('current')}
+                >
+                  对比当前
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={compareMode === 'base'}
+                  data-hint="查看推入 Stash 时的原始快照差异 (stash^1 → stash)"
+                  onClick={() => onCompareModeChange('base')}
+                >
+                  原始暂存
+                </button>
+              </div>
+            )}
+            {isEntireStashSynced && onRequestDrop && (
+              <button
+                type="button"
+                className="btn btn-xs btn-danger"
+                disabled={busy}
+                data-hint="此 Stash 全部改动已在当前工作区生效，可安全删除"
+                onClick={() => setConfirmDropOpen(true)}
+              >
+                <Icon name="trash" size={12} />
+                丢弃此项
+              </button>
+            )}
             <button type="button" className="btn btn-xs btn-primary" disabled={busy} onClick={onPop}>
               <Icon name="upload" size={12} />
               弹出恢复 (Pop)
@@ -814,13 +1005,42 @@ export function GitStashDetailCanvas({
         </div>
       )}
 
+      {showConflictNotice && (
+        <div className="git-stash-conflict-notice" role="status">
+          <Icon name="alert" size={14} />
+          <span>
+            当前工作区与该 Stash 在同一位置存在不同修改（直接恢复会产生合并冲突）。下方红色为<b>当前工作区</b>，绿色为<b>Stash 暂存写法</b>。
+          </span>
+        </div>
+      )}
+
       <GitDiffView
         diff={preview?.diff ?? null}
         loading={loading}
         readOnly
         scope={scope === 'index' ? 'staged' : 'unstaged'}
         hasBothScopes={hasDualStashScopes}
-        titleBadge={stash?.ref ?? 'Stash 预览'}
+        titleBadge={
+          stash
+            ? compareMode === 'current'
+              ? `${stash.ref} · 对比当前`
+              : `${stash.ref} · 原始暂存`
+            : 'Stash 预览'
+        }
+        identicalTextHint={
+          compareMode === 'current' ? '该文件的暂存改动已在当前工作区生效，无剩余差异' : undefined
+        }
+        identicalAction={
+          compareMode === 'current' && onCompareModeChange ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={() => onCompareModeChange('base')}
+            >
+              查看原始暂存改动
+            </button>
+          ) : undefined
+        }
         mode={diffMode}
         ignoreWhitespace={ignoreWhitespace}
         filterFormattingNoise={filterFormattingNoise}
@@ -829,6 +1049,31 @@ export function GitStashDetailCanvas({
         onIgnoreWhitespaceChange={onIgnoreWhitespaceChange}
         onFilterFormattingNoiseChange={onFilterFormattingNoiseChange}
       />
+
+      {confirmDropOpen && stash && onRequestDrop && (
+        <Dialog
+          title={`丢弃 ${stash.ref}？`}
+          description={`经比对，"${stash.subject}" 的全部改动均已在当前工作区生效，清理后不会影响现有代码（删除后无法恢复该 Stash 记录）。`}
+          onClose={() => setConfirmDropOpen(false)}
+          footer={
+            <>
+              <button type="button" className="btn btn-sm btn-ghost" data-close onClick={() => setConfirmDropOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() => {
+                  setConfirmDropOpen(false);
+                  onRequestDrop();
+                }}
+              >
+                确认丢弃
+              </button>
+            </>
+          }
+        />
+      )}
     </div>
   );
 }

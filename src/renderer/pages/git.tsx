@@ -14,6 +14,7 @@ import type {
   GitOperationResult,
   GitOutput,
   GitRepository,
+  GitStashCompareMode,
   GitStashEntry,
   GitStashPreview,
   GitStatus,
@@ -320,9 +321,15 @@ function RepoWorkbench({
   const [selectedStashIndex, setSelectedStashIndex] = useState<number | null>(null);
   const [selectedStashPath, setSelectedStashPath] = useState<string | null>(null);
   const [stashScope, setStashScope] = useState<'worktree' | 'index'>('worktree');
-  const [stashPreviewState, setStashPreviewState] = useState<{ preview: GitStashPreview | null; loading: boolean }>({
+  const [stashCompareMode, setStashCompareMode] = useState<GitStashCompareMode>('current');
+  const [stashPreviewState, setStashPreviewState] = useState<{
+    preview: GitStashPreview | null;
+    loading: boolean;
+    key: string;
+  }>({
     preview: null,
     loading: false,
+    key: '',
   });
 
   // Commits & Timeline tab master-detail state
@@ -484,23 +491,32 @@ function RepoWorkbench({
     else setSelectedFile(null);
   }, [changes, locallyIgnoredPaths]);
 
-  // Load stashes whenever repository refreshes
+  // Load stashes whenever repository refreshes (computes 3-way sync summary when Stashes tab is active)
+  const includeStashSync = activeTab === 'stashes';
   useEffect(() => {
     if (!ready) return;
-    void api.git.stashList({ repositoryId }).then((res) => {
-      if (!res.ok) return;
+    let cancelled = false;
+    void api.git.stashList({ repositoryId, ...(includeStashSync ? { includeSync: true } : {}) }).then((res) => {
+      if (cancelled || !res.ok) return;
       setStashes(res.value);
       setSelectedStashIndex((cur) => {
         if (cur !== null && res.value.some((s) => s.index === cur)) return cur;
         return res.value[0]?.index ?? null;
       });
     });
-  }, [repositoryId, ready?.head, refreshTick]);
+    return () => {
+      cancelled = true;
+    };
+  }, [repositoryId, ready?.head, refreshTick, includeStashSync]);
 
   // Load Stash preview & selected file diff when on `stashes` tab
+  const currentStashRequestKey =
+    selectedStashIndex === null
+      ? ''
+      : `${repositoryId}:${selectedStashIndex}:${selectedStashPath ?? ''}:${stashScope}:${stashCompareMode}`;
   useEffect(() => {
     if (activeTab !== 'stashes' || selectedStashIndex === null) {
-      setStashPreviewState({ preview: null, loading: false });
+      setStashPreviewState({ preview: null, loading: false, key: '' });
       return;
     }
     let cancelled = false;
@@ -511,11 +527,12 @@ function RepoWorkbench({
         index: selectedStashIndex,
         ...(selectedStashPath ? { path: selectedStashPath } : {}),
         scope: stashScope,
+        compare: stashCompareMode,
       })
       .then((res) => {
         if (cancelled) return;
         if (!res.ok) {
-          setStashPreviewState({ preview: null, loading: false });
+          setStashPreviewState({ preview: null, loading: false, key: currentStashRequestKey });
           return;
         }
         const files = res.value.files;
@@ -532,12 +549,12 @@ function RepoWorkbench({
           setStashScope('worktree');
           return;
         }
-        setStashPreviewState({ preview: res.value, loading: false });
+        setStashPreviewState({ preview: res.value, loading: false, key: currentStashRequestKey });
       });
     return () => {
       cancelled = true;
     };
-  }, [repositoryId, activeTab, selectedStashIndex, selectedStashPath, stashScope, stashes]);
+  }, [repositoryId, activeTab, selectedStashIndex, selectedStashPath, stashScope, stashCompareMode, stashes, refreshTick, currentStashRequestKey]);
 
   // Load commit history list (or single-file `--follow` timeline when `timelineFilePath` is set)
   useEffect(() => {
@@ -1219,6 +1236,16 @@ function RepoWorkbench({
                       `已丢弃 ${stash.ref}`,
                     )
                   }
+                  onDropSyncedStashes={(targets) =>
+                    void write(
+                      () =>
+                        api.git.stashDrop({
+                          repositoryId,
+                          targets: targets.map((s) => ({ index: s.index, expectedHash: s.hash })),
+                        }),
+                      `已清理 ${targets.length} 条已一致的 Stash`,
+                    )
+                  }
                   onCopyPath={copyPath}
                 />
               )}
@@ -1287,15 +1314,22 @@ function RepoWorkbench({
             {activeTab === 'stashes' ? (
               <GitStashDetailCanvas
                 stash={stashes.find((s) => s.index === selectedStashIndex)}
-                preview={stashPreviewState.preview}
+                preview={
+                  stashPreviewState.preview?.index === selectedStashIndex ? stashPreviewState.preview : null
+                }
                 selectedPath={selectedStashPath}
                 scope={stashScope}
-                loading={stashPreviewState.loading}
+                compareMode={stashCompareMode}
+                loading={
+                  stashPreviewState.loading ||
+                  (selectedStashIndex !== null && stashPreviewState.key !== currentStashRequestKey)
+                }
                 busy={busy}
                 diffMode={diffMode}
                 ignoreWhitespace={ignoreWhitespace}
                 filterFormattingNoise={filterFormattingNoise}
                 onScopeChange={setStashScope}
+                onCompareModeChange={setStashCompareMode}
                 onDiffModeChange={setDiffMode}
                 onIgnoreWhitespaceChange={setIgnoreWhitespace}
                 onFilterFormattingNoiseChange={setFilterFormattingNoise}
@@ -1317,6 +1351,15 @@ function RepoWorkbench({
                     ).then((r) => {
                       if (r?.kind === 'done' && stashes.length <= 1) setActiveTab('changes');
                     });
+                  }
+                }}
+                onRequestDrop={() => {
+                  const activeStash = stashes.find((s) => s.index === selectedStashIndex);
+                  if (activeStash) {
+                    void write(
+                      () => api.git.stashDrop({ repositoryId, index: activeStash.index, expectedHash: activeStash.hash }),
+                      `已丢弃 ${activeStash.ref}`,
+                    );
                   }
                 }}
               />

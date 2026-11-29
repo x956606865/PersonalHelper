@@ -4,6 +4,7 @@ import {
   applyManualResultEdit,
   composeConflictResult,
   countRemainingConflicts,
+  evaluateThreeWayStashText,
   hasConflictMarkers,
   parseConflictDocument,
 } from '../src/core/git-merge';
@@ -731,5 +732,65 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
       '#8: 4,200-line file with 42 edits must still align all 4 diff3 base lines',
     );
     assert.equal(composeConflictResult(doc, { 0: { choice: 'current' } }), oursStr);
+  });
+
+  it('GIT-R38: evaluateThreeWayStashText detects absorbed patches across later edits, isolates remaining hunks, and flags conflicts', () => {
+    const base = ['line1', 'line2=old', 'line3', 'line4=old', 'line5', 'line6=v1'].join('\n') + '\n';
+
+    // 1) Exact snapshot match -> synced
+    const stashFull = ['line1', 'line2=new', 'line3', 'line4=new', 'line5', 'line6=v1'].join('\n') + '\n';
+    assert.deepEqual(evaluateThreeWayStashText(base, stashFull, stashFull), {
+      state: 'synced',
+      effectiveText: stashFull,
+    });
+
+    // 2) Stash changes already absorbed in current worktree AND line6 evolved later (`v1` -> `v2`) -> STILL synced!
+    const curEvolved = ['line1', 'line2=new', 'line3', 'line4=new', 'line5', 'line6=v2-newer-commit'].join('\n') + '\n';
+    assert.deepEqual(evaluateThreeWayStashText(base, curEvolved, stashFull), {
+      state: 'synced',
+      effectiveText: curEvolved,
+    });
+
+    // 3) Repeated `}` / blank lines with inserted function already absorbed while bottom function evolved later -> STILL synced!
+    const braceBase = ['function a() {', '}', '', 'function b() {', '  return 1;', '}'].join('\n') + '\n';
+    const braceStash = ['function a() {', '}', '', 'function added() {', '  return 42;', '}', '', 'function b() {', '  return 1;', '}'].join('\n') + '\n';
+    const braceCur = ['function a() {', '}', '', 'function added() {', '  return 42;', '}', '', 'function b() {', '  return 999;', '}'].join('\n') + '\n';
+    assert.deepEqual(evaluateThreeWayStashText(braceBase, braceCur, braceStash), {
+      state: 'synced',
+      effectiveText: braceCur,
+    });
+
+    // 4) Partial hunk applied: line2 is already `line2=new`, line6 evolved to `v2`, ONLY line4 (`line4=new`) is unapplied!
+    const curPartial = ['line1', 'line2=new', 'line3', 'line4=old', 'line5', 'line6=v2'].join('\n') + '\n';
+    const expectedMerged = ['line1', 'line2=new', 'line3', 'line4=new', 'line5', 'line6=v2'].join('\n') + '\n';
+    assert.deepEqual(evaluateThreeWayStashText(base, curPartial, stashFull), {
+      state: 'pending',
+      effectiveText: expectedMerged,
+    });
+
+    // 5) Conflicting edit at same line (`line2=different` vs `line2=new`), while preserving unrelated `line6=v2`
+    const curConflict = ['line1', 'line2=different', 'line3', 'line4=new', 'line5', 'line6=v2'].join('\n') + '\n';
+    const expectedConflictTarget = ['line1', 'line2=new', 'line3', 'line4=new', 'line5', 'line6=v2'].join('\n') + '\n';
+    assert.deepEqual(evaluateThreeWayStashText(base, curConflict, stashFull), {
+      state: 'conflict',
+      effectiveText: expectedConflictTarget,
+    });
+
+    // 6) Adjacent line evolved (`L3 -> L3_cur`) right next to absorbed `L2_stash` is recognized as synced, while differing `L2_other` conflicts
+    const adjBase = 'L1\nL2\nL3\nL4\n';
+    const adjCurAbsorbed = 'L1\nL2_stash\nL3_cur\nL4\n';
+    const adjStash = 'L1\nL2_stash\nL3\nL4\n';
+    assert.deepEqual(evaluateThreeWayStashText(adjBase, adjCurAbsorbed, adjStash), {
+      state: 'synced',
+      effectiveText: adjCurAbsorbed,
+    });
+    assert.deepEqual(evaluateThreeWayStashText(adjBase, 'L1\nL2_other\nL3_cur\nL4\n', adjStash), {
+      state: 'conflict',
+      effectiveText: 'L1\nL2_stash\nL3_cur\nL4\n',
+    });
+
+    // 7) Trailing newline & CRLF fidelity
+    assert.equal(evaluateThreeWayStashText('hello\n', 'hello\n', 'hello').state, 'pending');
+    assert.equal(evaluateThreeWayStashText('hello\n', 'hello', 'hello').state, 'synced');
   });
 });

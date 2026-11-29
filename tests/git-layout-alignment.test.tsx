@@ -17,6 +17,7 @@ import {
   type GitMergeEditorProps,
 } from '../src/renderer/pages/git-merge-editor';
 import { GitDiffView } from '../src/renderer/pages/git-diff-view';
+import { GitStashDetailCanvas, GitStashesSidebar } from '../src/renderer/pages/git-history';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -536,5 +537,111 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     );
     assert.match(draftHtml, /手动已编辑/, '#6: remounted editor must restore manual badge');
     assert.match(draftHtml, /alpha=hand-crafted-draft/, '#6: remounted editor must restore manual textarea draft');
+  });
+
+  it('GIT-R38: renders Stash sync pills, clean-synced action, diff-only file filter, and current-worktree comparison canvas', () => {
+    const sampleStashes = [
+      {
+        index: 0,
+        ref: 'stash@{0}',
+        hash: '1'.repeat(40),
+        date: '2026-11-29T06:00:00.000Z',
+        branch: 'main',
+        subject: 'WIP on main: conflict draft',
+        sync: { state: 'conflict' as const, totalFiles: 1, syncedFiles: 0, pendingFiles: 0, conflictFiles: 1 },
+      },
+      {
+        index: 1,
+        ref: 'stash@{1}',
+        hash: '2'.repeat(40),
+        date: '2026-11-29T05:00:00.000Z',
+        branch: 'main',
+        subject: 'WIP on main: partial work',
+        sync: { state: 'partial' as const, totalFiles: 2, syncedFiles: 1, pendingFiles: 1, conflictFiles: 0 },
+      },
+      {
+        index: 2,
+        ref: 'stash@{2}',
+        hash: '3'.repeat(40),
+        date: '2026-11-29T04:00:00.000Z',
+        branch: 'main',
+        subject: 'WIP on main: already restored',
+        sync: { state: 'synced' as const, totalFiles: 2, syncedFiles: 2, pendingFiles: 0, conflictFiles: 0 },
+      },
+    ];
+
+    const sidebarHtml = renderToStaticMarkup(
+      <GitStashesSidebar
+        stashes={sampleStashes}
+        preview={{
+          index: 1,
+          files: [
+            { path: 'src/done.ts', oldPath: null, status: 'M', score: null, syncState: 'synced' },
+            { path: 'src/todo.ts', oldPath: null, status: 'M', score: null, syncState: 'pending' },
+          ],
+          sync: sampleStashes[1]!.sync,
+          diff: null,
+        }}
+        selectedIndex={1}
+        selectedPath="src/done.ts"
+        viewMode="list"
+        canPush={false}
+        busy={false}
+        onViewModeChange={() => {}}
+        onPushStash={async () => false}
+        onSelectStash={() => {}}
+        onSelectPath={() => {}}
+        onApplyStash={() => {}}
+        onPopStash={() => {}}
+        onDropStash={() => {}}
+        onDropSyncedStashes={() => {}}
+        onCopyPath={() => {}}
+      />,
+    );
+    assert.match(sidebarHtml, /清理已一致 \(1\)/, 'must display batch clean button counting synced stashes');
+    assert.match(sidebarHtml, /已一致/, 'must render synced badge on stash row and synced file row');
+    assert.match(sidebarHtml, /剩 1 项不同/, 'must render partial remaining badge on partial stash row');
+    assert.match(sidebarHtml, /冲突差异/, 'must render conflict badge on conflicting stash row');
+    assert.match(sidebarHtml, /只看差异 \(1\)/, 'must render diff-only filter chip when mixed synced/unsynced files exist');
+
+    const syncedCanvasHtml = renderToStaticMarkup(
+      <GitStashDetailCanvas
+        stash={sampleStashes[2]}
+        preview={{
+          index: 2,
+          files: [{ path: 'src/done.ts', oldPath: null, status: 'M', score: null, syncState: 'synced' }],
+          sync: sampleStashes[2]!.sync,
+          fileSyncState: 'synced',
+          diff: {
+            kind: 'text',
+            oldPath: 'src/done.ts',
+            newPath: 'src/done.ts',
+            oldText: 'export const ok = true;\n',
+            newText: 'export const ok = true;\n',
+            status: 'M',
+            modeChanged: false,
+            oldMode: '100644',
+            newMode: '100644',
+          },
+        }}
+        selectedPath="src/done.ts"
+        compareMode="current"
+        loading={false}
+        busy={false}
+        diffMode="inline"
+        ignoreWhitespace={false}
+        onCompareModeChange={() => {}}
+        onDiffModeChange={() => {}}
+        onIgnoreWhitespaceChange={() => {}}
+        onApply={() => {}}
+        onPop={() => {}}
+        onRequestDrop={() => {}}
+      />,
+    );
+    assert.match(syncedCanvasHtml, /对比当前/, 'must render current-worktree compare segment');
+    assert.match(syncedCanvasHtml, /原始暂存/, 'must render original base compare segment');
+    assert.match(syncedCanvasHtml, /丢弃此项/, 'must offer direct safe drop button when stash is completely synced');
+    assert.match(syncedCanvasHtml, /该文件的暂存改动已在当前工作区生效，无剩余差异/, 'must explain zero remaining diff');
+    assert.match(syncedCanvasHtml, /查看原始暂存改动/, 'must offer quick switch to inspect historical stash diff');
   });
 });

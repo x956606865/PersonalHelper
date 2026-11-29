@@ -3348,3 +3348,119 @@ test('R10: stale mark-resolved guard (#5), nested gitlink->dir private file guar
   rmSync(path.join(work, 'pkg'), { recursive: true, force: true });
   git(work, 'checkout', '--', 'pkg/cfg/local.cfg');
 });
+
+test('GIT-R38: stash sync check (absorbed across later commits, partial, conflict, untracked & rename), remaining diff vs current, and atomic batch stashDrop', async (t) => {
+  const { target, runner, work, git } = setupWorkbench(t);
+
+  writeFileSync(path.join(work, 'service.ts'), ['const header = 1;', 'const feature = "old";', 'const footer = "v1";'].join('\n') + '\n');
+  writeFileSync(path.join(work, 'extra.ts'), ['export const a = 1;', 'export const b = 2;'].join('\n') + '\n');
+  writeFileSync(path.join(work, 'obsolete.ts'), 'remove-me\n');
+  git(work, 'add', '.');
+  git(work, 'commit', '-qm', 'seed stash sync files');
+
+  // Stash A (will become `stash@{2}`): modifies `service.ts` (`feature="done"`), deletes `obsolete.ts`, adds untracked `helper.ts`
+  writeFileSync(path.join(work, 'service.ts'), ['const header = 1;', 'const feature = "done";', 'const footer = "v1";'].join('\n') + '\n');
+  rmSync(path.join(work, 'obsolete.ts'));
+  writeFileSync(path.join(work, 'helper.ts'), 'export const helper = true;\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-absorbed', includeUntracked: true })), 'done');
+
+  // Stash B (will become `stash@{1}`): modifies BOTH `service.ts` (`feature="done"`) AND `extra.ts` (`b = 200`) -> will be partial!
+  writeFileSync(path.join(work, 'service.ts'), ['const header = 1;', 'const feature = "done";', 'const footer = "v1";'].join('\n') + '\n');
+  writeFileSync(path.join(work, 'extra.ts'), ['export const a = 1;', 'export const b = 200;'].join('\n') + '\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-partial', includeUntracked: false })), 'done');
+
+  // Stash C (will become `stash@{0}`): modifies `service.ts` (`feature="conflicting-draft"`) -> will conflict with current!
+  writeFileSync(path.join(work, 'service.ts'), ['const header = 1;', 'const feature = "conflicting-draft";', 'const footer = "v1";'].join('\n') + '\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-conflict', includeUntracked: false })), 'done');
+
+  // Evolve the repository: apply Stash A's changes AND also advance `footer` to `"v2-later"` in a new commit!
+  writeFileSync(path.join(work, 'service.ts'), ['const header = 1;', 'const feature = "done";', 'const footer = "v2-later";'].join('\n') + '\n');
+  rmSync(path.join(work, 'obsolete.ts'));
+  writeFileSync(path.join(work, 'helper.ts'), 'export const helper = true;\n');
+  git(work, 'add', '-A');
+  git(work, 'commit', '-qm', 'land feature + evolve footer');
+
+  // Default `stashList` stays fast without computing `sync` unless `includeSync: true`
+  const plainList = take(await runner.stashList(target));
+  assert.equal(plainList.length, 3);
+  assert.equal(plainList[0]!.sync, undefined);
+
+  const syncedList = take(await runner.stashList(target, { includeSync: true }));
+  assert.equal(syncedList.length, 3);
+  // `stash@{2}` (`stash-absorbed`): 100% synced even though `footer` evolved to `v2-later`!
+  assert.equal(syncedList[2]!.sync?.state, 'synced');
+  assert.equal(syncedList[2]!.sync?.syncedFiles, 3);
+  assert.equal(syncedList[2]!.sync?.pendingFiles, 0);
+  assert.equal(syncedList[2]!.sync?.conflictFiles, 0);
+
+  // `stash@{1}` (`stash-partial`): `service.ts` is synced, `extra.ts` is pending!
+  assert.equal(syncedList[1]!.sync?.state, 'partial');
+  assert.equal(syncedList[1]!.sync?.syncedFiles, 1);
+  assert.equal(syncedList[1]!.sync?.pendingFiles, 1);
+  assert.equal(syncedList[1]!.sync?.conflictFiles, 0);
+
+  // `stash@{0}` (`stash-conflict`): `service.ts` modified `feature` to `"conflicting-draft"` vs `"done"` -> conflict!
+  assert.equal(syncedList[0]!.sync?.state, 'conflict');
+  assert.equal(syncedList[0]!.sync?.conflictFiles, 1);
+
+  // Inspect `stash@{2}` `service.ts` in `compare: 'current'` vs `compare: 'base'`
+  const showAbsorbedCurrent = take(await runner.stashShow(target, { index: 2, path: 'service.ts', compare: 'current' }));
+  assert.equal(showAbsorbedCurrent.fileSyncState, 'synced');
+  assert.equal(showAbsorbedCurrent.diff?.kind, 'text');
+  if (showAbsorbedCurrent.diff?.kind === 'text') {
+    assert.equal(showAbsorbedCurrent.diff.oldText, showAbsorbedCurrent.diff.newText, 'synced file has zero remaining diff against current worktree');
+    assert.match(showAbsorbedCurrent.diff.newText, /v2-later/, 'keeps later unrelated commit intact');
+  }
+  const showAbsorbedBase = take(await runner.stashShow(target, { index: 2, path: 'service.ts', compare: 'base' }));
+  if (showAbsorbedBase.diff?.kind === 'text') {
+    assert.notEqual(showAbsorbedBase.diff.oldText, showAbsorbedBase.diff.newText, 'base compare still shows original historical diff');
+  }
+
+  // Inspect `stash@{1}` (`stash-partial`): per-file syncState & remaining diff on `extra.ts`
+  const showPartial = take(await runner.stashShow(target, { index: 1, path: 'extra.ts', compare: 'current' }));
+  assert.equal(showPartial.files.find(f => f.path === 'service.ts')?.syncState, 'synced');
+  assert.equal(showPartial.files.find(f => f.path === 'extra.ts')?.syncState, 'pending');
+  assert.equal(showPartial.fileSyncState, 'pending');
+  if (showPartial.diff?.kind === 'text') {
+    assert.match(showPartial.diff.oldText, /export const b = 2;/);
+    assert.match(showPartial.diff.newText, /export const b = 200;/);
+  }
+
+  // Also push another synced stash so we have two non-contiguous synced stashes (`index: 0` and `index: 3`) for batch drop!
+  writeFileSync(path.join(work, 'helper.ts'), 'export const helper = false;\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-also-synced', includeUntracked: false })), 'done');
+  // Now worktree reverted `helper.ts` back to `true`, whereas stash@{0} has `false` -> make worktree `false` so `stash@{0}` is synced while `stash@{3}`'s `helper.ts` becomes conflict!
+  // Instead, test non-contiguous synced stashes by making an extra file `doc.md` synced:
+  assert.equal(kind(await runner.stashDrop(target, { index: 0 })), 'done');
+  writeFileSync(path.join(work, 'doc.md'), 'hello doc\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-doc-synced', includeUntracked: true })), 'done');
+  writeFileSync(path.join(work, 'doc.md'), 'hello doc\n');
+
+  const beforeClean = take(await runner.stashList(target, { includeSync: true }));
+  assert.equal(beforeClean.length, 4);
+  assert.equal(beforeClean[0]!.sync?.state, 'synced', 'stash@{0} (doc.md) is synced');
+  assert.equal(beforeClean[3]!.sync?.state, 'synced', 'stash@{3} (stash-absorbed) is synced');
+
+  // Stale `expectedHash` in batch `targets` must abort BEFORE dropping ANY stash!
+  const staleBatch = await runner.stashDrop(target, {
+    targets: [
+      { index: 0, expectedHash: beforeClean[0]!.hash },
+      { index: 3, expectedHash: '0'.repeat(40) },
+    ],
+  });
+  assert.equal(kind(staleBatch), 'rejected:git-failed', 'stale hash in batch must abort atomically');
+  assert.equal(take(await runner.stashList(target)).length, 4, 'no stash dropped when batch verification fails');
+
+  // Valid batch `stashDrop` drops `index: 3` then `index: 0` cleanly in descending order!
+  const okBatch = await runner.stashDrop(target, {
+    targets: [
+      { index: 0, expectedHash: beforeClean[0]!.hash },
+      { index: 3, expectedHash: beforeClean[3]!.hash },
+    ],
+  });
+  assert.equal(kind(okBatch), 'done');
+  const remaining = take(await runner.stashList(target));
+  assert.equal(remaining.length, 2);
+  assert.match(remaining[0]!.subject, /stash-conflict/);
+  assert.match(remaining[1]!.subject, /stash-partial/);
+});

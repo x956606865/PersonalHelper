@@ -1913,9 +1913,9 @@
 .git-stash-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: 30px;
-  padding: 2px 6px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 6px;
   border-radius: var(--radius-md);
 }
 
@@ -1934,9 +1934,23 @@
   flex: 1 1 0;
   min-width: 0;
   display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.git-stash-main-top {
+  display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  min-width: 0;
+}
+
+.git-stash-main-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .git-stash-main-btn:focus-visible {
@@ -1960,10 +1974,85 @@
 
 .git-stash-branch {
   flex: 0 1 auto;
-  max-width: 96px;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.git-stash-row.is-stash-synced:not(.is-selected) .git-stash-subject,
+.git-change-row.is-stash-synced:not(.is-selected) .git-change-name {
+  opacity: 0.76;
+}
+
+.git-stash-sync-pill,
+.git-stash-file-pill {
+  flex: 0 0 auto;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-4xl);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+
+.git-stash-sync-pill.is-synced,
+.git-stash-file-pill.is-synced {
+  background: oklch(from var(--success) l c h / 18%);
+  color: var(--success);
+}
+
+.git-stash-sync-pill.is-partial {
+  background: oklch(from var(--warning) l c h / 22%);
+  color: var(--foreground);
+}
+
+.git-stash-sync-pill.is-conflict,
+.git-stash-file-pill.is-conflict {
+  background: oklch(from var(--destructive) l c h / 18%);
+  color: var(--destructive);
+}
+
+.git-stash-sync-pill.is-pending {
+  background: var(--secondary);
+  color: var(--muted-foreground);
+}
+
+.git-clean-synced-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.git-diff-only-chip {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.git-stash-compare-toggle button {
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.git-stash-conflict-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid oklch(from var(--warning) l c h / 38%);
+  background: oklch(from var(--warning) l c h / 14%);
+  color: var(--foreground);
+  font-size: 12px;
+}
+
+.git-stash-conflict-notice svg {
+  flex: 0 0 auto;
+  color: var(--warning);
 }
 
 .git-stash-actions {

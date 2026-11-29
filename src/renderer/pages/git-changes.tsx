@@ -267,13 +267,15 @@ export function GitReadOnlyFileList({
 
   const renderRow = (entry: GitCommitFileEntry, displayName: string, dirHint: string, depth: number) => {
     const isSelected = selectedPath === entry.path;
+    const isSynced = entry.syncState === 'synced';
+    const isConflict = entry.syncState === 'conflict';
     const statusDesc = entry.oldPath
       ? `${STATUS_LABELS[entry.status]}（自 ${entry.oldPath}）`
       : STATUS_LABELS[entry.status];
     return (
       <div
         key={entry.path}
-        className={`git-change-row${isSelected ? ' is-selected' : ''}`}
+        className={`git-change-row${isSelected ? ' is-selected' : ''}${isSynced ? ' is-stash-synced' : ''}`}
         data-depth={clampDepth(depth)}
       >
         <button
@@ -284,6 +286,22 @@ export function GitReadOnlyFileList({
           onClick={() => onSelectPath(entry.path)}
         >
           <span className={`git-change-name${entry.status === 'D' ? ' is-deleted' : ''}`}>{displayName}</span>
+          {isSynced && (
+            <span
+              className="git-stash-file-pill is-synced"
+              data-hint="该文件的暂存改动已在当前工作区生效，无剩余差异"
+            >
+              已一致
+            </span>
+          )}
+          {isConflict && (
+            <span
+              className="git-stash-file-pill is-conflict"
+              data-hint="该文件在同一位置与当前工作区的修改不同，直接恢复会产生合并冲突"
+            >
+              冲突差异
+            </span>
+          )}
           {entry.oldPath && <span className="git-change-dir">← {splitFileName(entry.oldPath).name}</span>}
           {!entry.oldPath && dirHint && <span className="git-change-dir">{dirHint}</span>}
         </button>

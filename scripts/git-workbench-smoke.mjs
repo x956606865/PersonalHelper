@@ -2124,7 +2124,7 @@ try {
   assert.equal(readFileSync(path.join(workDir, 'beta.txt'), 'utf8'), 'unfinished follow-up\n', 'R10 #5: worktree follow-up draft preserved');
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('37-r10-cross-file-merge-draft-and-stale-stage.png');
-  writeFileSync(path.join(workDir, 'beta.txt'), 'beta=clean-external-resolution\n');
+  git(workDir, 'checkout', '--', 'beta.txt');
   git(workDir, 'merge', '--abort');
   git(workDir, 'reset', '--hard', '-q', 'HEAD');
 
@@ -2189,9 +2189,107 @@ try {
   rmSync(path.join(workDir, 'pkg'), { recursive: true, force: true });
   git(workDir, 'reset', '--hard', '-q', 'HEAD');
 
+  // ==================== Scenario 23 (GIT-R38): Stash 3-Way Sync Pills, Diff-Only Filter, Current Compare & Clean Synced ====================
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-svc.ts'),
+    ['export const appTitle = "Rei";', 'export const authMode = "legacy";', 'export const footerVersion = "1.0";'].join('\n') + '\n',
+  );
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-extra.ts'),
+    ['export const cacheEnabled = true;', 'export const cacheTtl = 60;'].join('\n') + '\n',
+  );
+  git(workDir, 'add', 'src/stash-sync-svc.ts', 'src/stash-sync-extra.ts');
+  git(workDir, 'commit', '-qm', 'chore: seed stash sync scenario');
+
+  // Stash 1 (`stash@{2}`): absorbed changes + untracked helper
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-svc.ts'),
+    ['export const appTitle = "Rei";', 'export const authMode = "oauth2";', 'export const footerVersion = "1.0";'].join('\n') + '\n',
+  );
+  writeFileSync(path.join(workDir, 'src/stash-sync-helper.ts'), 'export const oauthReady = true;\n');
+  git(workDir, 'stash', 'push', '-u', '-m', 'feat: 已还原的登录逻辑');
+
+  // Stash 2 (`stash@{1}`): partial (`stash-sync-svc.ts` synced + `stash-sync-extra.ts` still pending)
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-svc.ts'),
+    ['export const appTitle = "Rei";', 'export const authMode = "oauth2";', 'export const footerVersion = "1.0";'].join('\n') + '\n',
+  );
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-extra.ts'),
+    ['export const cacheEnabled = true;', 'export const cacheTtl = 3600;'].join('\n') + '\n',
+  );
+  git(workDir, 'stash', 'push', '-m', 'wip: 半完成的缓存改造');
+
+  // Stash 3 (`stash@{0}`): conflicting edit at `authMode`
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-svc.ts'),
+    ['export const appTitle = "Rei";', 'export const authMode = "basic-token";', 'export const footerVersion = "1.0";'].join('\n') + '\n',
+  );
+  git(workDir, 'stash', 'push', '-m', 'exp: 冲突的认证尝试');
+
+  // Land Stash 1's changes AND evolve `footerVersion = "2.0"` in a newer commit
+  writeFileSync(
+    path.join(workDir, 'src/stash-sync-svc.ts'),
+    ['export const appTitle = "Rei";', 'export const authMode = "oauth2";', 'export const footerVersion = "2.0";'].join('\n') + '\n',
+  );
+  writeFileSync(path.join(workDir, 'src/stash-sync-helper.ts'), 'export const oauthReady = true;\n');
+  git(workDir, 'add', 'src/stash-sync-svc.ts', 'src/stash-sync-helper.ts');
+  git(workDir, 'commit', '-qm', 'feat: land oauth2 and bump footer to 2.0');
+
+  await page.getByRole('button', { name: '重新读取状态' }).click();
+  await page.getByRole('tab', { name: 'Stashes 暂存堆栈', exact: true }).click();
+
+  await page.locator('.git-stash-row', { hasText: '已还原的登录逻辑' }).locator('.git-stash-sync-pill', { hasText: '已一致' }).waitFor();
+  await page.locator('.git-stash-row', { hasText: '半完成的缓存改造' }).locator('.git-stash-sync-pill', { hasText: '剩 1 项不同' }).waitFor();
+  await page.locator('.git-stash-row', { hasText: '冲突的认证尝试' }).locator('.git-stash-sync-pill', { hasText: '冲突差异' }).waitFor();
+  await page.getByRole('button', { name: '清理已一致 (1)', exact: true }).waitFor();
+
+  // Inspect synced `stash@{2}`: zero remaining diff in `对比当前`, original diff in `原始暂存`
+  await page.locator('.git-stash-row', { hasText: '已还原的登录逻辑' }).locator('.git-stash-main-btn').click();
+  await page.getByText('该文件的暂存改动已在当前工作区生效，无剩余差异').waitFor();
+  await page.getByRole('button', { name: '丢弃此项', exact: true }).waitFor();
+  await page.getByRole('button', { name: '查看原始暂存改动', exact: true }).click();
+  await page.locator('.git-diff-card', { hasText: 'oauth2' }).waitFor();
+  await page.getByRole('group', { name: 'Stash 对比基准' }).getByRole('button', { name: '对比当前', exact: true }).click();
+  await page.getByText('该文件的暂存改动已在当前工作区生效，无剩余差异').waitFor();
+
+  // Inspect partial `stash@{1}`: per-file `已一致` pill + `只看差异 (1)` filter auto-focuses differing file `stash-sync-extra.ts`
+  await page.locator('.git-stash-row', { hasText: '半完成的缓存改造' }).locator('.git-stash-main-btn').click();
+  await page.locator('.git-change-row', { hasText: 'stash-sync-svc.ts' }).locator('.git-stash-file-pill', { hasText: '已一致' }).waitFor();
+  await page.getByRole('button', { name: '只看差异 (1)', exact: true }).click();
+  assert.equal(await page.locator('.git-change-row', { hasText: 'stash-sync-svc.ts' }).count(), 0, 'Synced file hidden under diff-only filter');
+  await page.locator('.git-diff-card', { hasText: 'cacheTtl = 3600' }).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('39-r38-stash-sync-pills-and-partial-diff.png');
+
+  // Inspect conflicting `stash@{0}` + batch clean synced confirmation dialog
+  await page.getByRole('button', { name: '只看差异 (1)', exact: true }).click();
+  await page.locator('.git-stash-row', { hasText: '冲突的认证尝试' }).locator('.git-stash-main-btn').click();
+  await page.locator('.git-stash-conflict-notice', { hasText: '同一位置存在不同修改' }).waitFor();
+  await page.locator('.git-diff-card', { hasText: 'basic-token' }).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('40-r38-conflict-compare-banner.png');
+
+  await page.getByRole('button', { name: '清理已一致 (1)', exact: true }).click();
+  const cleanSyncedDlg = page.getByRole('dialog');
+  await cleanSyncedDlg.getByText('清理 1 条已一致的 Stash？').waitFor();
+  await cleanSyncedDlg.getByText(/stash@\{2\} · .*已还原的登录逻辑/).waitFor();
+  await assertZeroSingleSideBorders();
+  await takeCleanScreenshot('41-r38-clean-synced-dialog.png');
+
+  await cleanSyncedDlg.getByRole('button', { name: '确认清理 (1)', exact: true }).click();
+  await cleanSyncedDlg.waitFor({ state: 'hidden' });
+  await page.getByText('已清理 1 条已一致的 Stash').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.git-stash-row').length === 2);
+  assert.equal(await page.locator('.git-stash-row').count(), 2, 'Only the 2 unsynced stashes remain after batch clean');
+  assert.equal(await page.locator('.git-stash-row', { hasText: '已还原的登录逻辑' }).count(), 0, 'Synced stash removed');
+
+  git(workDir, 'stash', 'clear');
+  await page.getByRole('tab', { name: '文件变动', exact: true }).click();
+
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Expected zero page errors, got: ${pageErrors.join('\n')}`);
-  console.log('Git Workbench V2 22-scenario packaged E2E passed with 0 CSP violations and 38 screenshots.');
+  console.log('Git Workbench V2 23-scenario packaged E2E passed with 0 CSP violations and 41 screenshots.');
 } finally {
   await app?.close().catch(() => {});
   rmSync(tempRoot, { recursive: true, force: true });

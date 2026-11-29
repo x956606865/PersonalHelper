@@ -23,11 +23,16 @@ import type {
   GitPatchTarget,
   GitRejection,
   GitResolveStrategy,
+  GitStashCompareMode,
   GitStashEntry,
+  GitStashFileSync,
   GitStashPreview,
+  GitStashSyncState,
+  GitStashSyncSummary,
   GitStatus,
 } from '../contracts/git';
 import { GIT_CANDIDATE_LIMIT, GIT_DIFF_MAX_BYTES, GIT_OUTPUT_LIMIT_BYTES, GIT_REJECTION_MESSAGES, isSafeGitRelPath } from '../contracts/git';
+import { evaluateThreeWayStashText } from '../core/git-merge';
 import {
   classifyGitFailure,
   GIT_BRANCH_FORMAT,
@@ -367,28 +372,39 @@ export class GitRunner {
     });
   }
 
-  /** GIT-R30: lists stash stack entries newest first. */
-  async stashList(target: GitTarget): Promise<Result<GitStashEntry[]>> {
-    if (typeof await this.locate(target) !== 'string') return notRepository();
+  /** GIT-R30, R38: lists stash stack entries newest first, optionally computing 3-way worktree sync summaries. */
+  async stashList(target: GitTarget, input?: { includeSync?: boolean }): Promise<Result<GitStashEntry[]>> {
+    const gitDir = await this.locate(target);
+    if (typeof gitDir !== 'string') return notRepository();
     const run = await this.run(target.root, ['stash', 'list', `--format=${GIT_STASH_FORMAT}`], this.timings.localMs);
-    return run.code === 0 ? success(parseGitStashList(run.stdout)) : notRepository();
+    if (run.code !== 0) return notRepository();
+    const entries = parseGitStashList(run.stdout);
+    if (!input?.includeSync || entries.length === 0) return success(entries);
+
+    const evaluator = await this.createStashSyncEvaluator(target, gitDir);
+    const MAX_SYNC_SCAN = 50;
+    const scanned = entries.slice(0, MAX_SYNC_SCAN);
+    const summaries = await Promise.all(
+      scanned.map(async entry => {
+        const manifest = await this.inspectStashManifest(target.root, `stash@{${entry.index}}`);
+        const evaluated = await Promise.all(
+          manifest.files.map(f => evaluator.evaluateFile(manifest, `stash@{${entry.index}}`, f.path, false, false)),
+        );
+        const filesWithSync = manifest.files.map((f, idx) => ({ ...f, syncState: evaluated[idx]!.syncState }));
+        return summarizeStashSync(filesWithSync);
+      }),
+    );
+    return success(
+      entries.map((entry, idx) => (idx < summaries.length ? { ...entry, sync: summaries[idx] } : entry)),
+    );
   }
 
-  /** GIT-R30: lists files in `stash@{index}` (including `^2` staged index & `^3` untracked trees) and optionally reads one file's diff. */
-  async stashShow(
-    target: GitTarget,
-    input: { index: number; path?: string; scope?: 'worktree' | 'index' },
-  ): Promise<Result<GitStashPreview>> {
-    if (typeof await this.locate(target) !== 'string') return notRepository();
-    const stashRef = `stash@{${input.index}}`;
-    const verify = await this.run(target.root, ['rev-parse', '--verify', '--quiet', `${stashRef}^{commit}`], this.timings.localMs);
-    if (verify.code !== 0) return invalid('index', '找不到对应的 Stash 记录。');
-
+  private async inspectStashManifest(root: string, stashRef: string) {
     const [trackedRun, indexRun, wtVsIdxRun, hasUntrackedTree] = await Promise.all([
-      this.run(target.root, ['diff', '--raw', '-M', '-z', '--no-abbrev', `${stashRef}^1`, stashRef, '--'], this.timings.localMs),
-      this.run(target.root, ['diff', '--raw', '-M', '-z', '--no-abbrev', `${stashRef}^1`, `${stashRef}^2`, '--'], this.timings.localMs),
-      this.run(target.root, ['diff', '--name-only', '-z', `${stashRef}^2`, stashRef, '--'], this.timings.localMs),
-      this.run(target.root, ['rev-parse', '--verify', '--quiet', `${stashRef}^3^{tree}`], this.timings.localMs).then(r => r.code === 0),
+      this.run(root, ['diff', '--raw', '-M', '-z', '--no-abbrev', `${stashRef}^1`, stashRef, '--'], this.timings.localMs),
+      this.run(root, ['diff', '--raw', '-M', '-z', '--no-abbrev', `${stashRef}^1`, `${stashRef}^2`, '--'], this.timings.localMs),
+      this.run(root, ['diff', '--name-only', '-z', `${stashRef}^2`, stashRef, '--'], this.timings.localMs),
+      this.run(root, ['rev-parse', '--verify', '--quiet', `${stashRef}^3^{tree}`], this.timings.localMs).then(r => r.code === 0),
     ]);
     const trackedRaw = trackedRun.code === 0 ? parseGitRawDiffFiles(trackedRun.stdout) : [];
     const trackedRawMap = new Map<string, RawDiffFileEntry>();
@@ -411,19 +427,21 @@ export class GitRunner {
       }
     }
     const untrackedSet = new Set<string>();
-    const untrackedModes = new Map<string, string>();
+    const untrackedEntries = new Map<string, { mode: string; sha: string }>();
     if (hasUntrackedTree) {
-      const utRun = await this.run(target.root, ['ls-tree', '-r', '-z', `${stashRef}^3`], this.timings.localMs);
+      const utRun = await this.run(root, ['ls-tree', '-r', '-z', `${stashRef}^3`], this.timings.localMs);
       if (utRun.code === 0) {
         for (const rec of utRun.stdout.split('\0')) {
           if (!rec) continue;
           const tabIdx = rec.indexOf('\t');
           if (tabIdx <= 0) continue;
-          const mode = rec.slice(0, tabIdx).trim().split(/\s+/)[0] ?? '100644';
+          const headerParts = rec.slice(0, tabIdx).trim().split(/\s+/);
+          const mode = headerParts[0] ?? '100644';
+          const sha = headerParts[2] ?? '';
           const p = rec.slice(tabIdx + 1);
           if (!p) continue;
           untrackedSet.add(p);
-          untrackedModes.set(p, mode);
+          untrackedEntries.set(p, { mode, sha });
           if (!files.some(f => f.path === p)) {
             files.push({ path: p, oldPath: null, status: 'A', score: null });
           }
@@ -437,43 +455,451 @@ export class GitRunner {
         indexPaths.push(p);
       }
     }
+    const manifestPathSet = new Set(files.map(f => f.path));
+    return { files, trackedRawMap, indexMap, indexOnlyMap, untrackedSet, untrackedEntries, indexPaths, manifestPathSet };
+  }
 
-    if (!input.path) return success({ index: input.index, files, indexPaths, diff: null });
-    const safe = normalizeSafeGitRelPath(input.path);
-    if (!safe.ok) return safe;
-    const relPath = safe.value;
+  private async createStashSyncEvaluator(target: GitTarget, gitDir: string) {
+    const [lsFilesRun, statusRun, fileModeRun] = await Promise.all([
+      this.run(target.root, ['ls-files', '-s', '-z'], this.timings.localMs),
+      this.run(target.root, ['status', '--porcelain=v2', '-uall', '-z'], this.timings.localMs),
+      this.run(target.root, ['config', '--type=bool', 'core.filemode'], this.timings.localMs),
+    ]);
+    const fileModeEnabled = !(fileModeRun.code === 0 && fileModeRun.stdout.trim() === 'false');
+    const parsedChanges = statusRun.code === 0 ? parseGitChanges(statusRun.stdout, target.id) : null;
+    const dirtyOrConflictedPaths = new Set<string>();
+    if (parsedChanges) {
+      for (const u of parsedChanges.unstaged) dirtyOrConflictedPaths.add(u.path);
+      for (const c of parsedChanges.conflicted) dirtyOrConflictedPaths.add(c.path);
+    }
+    const stage0Map = new Map<string, { mode: string; sha: string }>();
+    const cleanIndexMap = new Map<string, { mode: string; sha: string }>();
+    if (lsFilesRun.code === 0) {
+      for (const rec of lsFilesRun.stdout.split('\0')) {
+        if (!rec) continue;
+        const tabIdx = rec.indexOf('\t');
+        if (tabIdx <= 0) continue;
+        const [mode = '', sha = '', stage = ''] = rec.slice(0, tabIdx).trim().split(/\s+/);
+        const p = rec.slice(tabIdx + 1);
+        if (stage === '0' && p && mode && sha) {
+          stage0Map.set(p, { mode, sha });
+          if (parsedChanges && !dirtyOrConflictedPaths.has(p)) {
+            cleanIndexMap.set(p, { mode, sha });
+          }
+        }
+      }
+    }
 
-    const useIndexTree =
-      (input.scope === 'index' && indexMap.has(relPath)) ||
-      (indexOnlyMap.has(relPath) && !untrackedSet.has(relPath));
+    type WorktreeEntryState = {
+      exists: boolean;
+      blockedOrDir: boolean;
+      mode: string | null;
+      sha: string | null;
+      absPath: string | null;
+      fromCleanIndex: boolean;
+    };
+    const wtCache = new Map<string, Promise<WorktreeEntryState>>();
 
-    if (!useIndexTree && untrackedSet.has(relPath)) {
-      const newSnap = await this.readBlobSnapshot(target.root, `${stashRef}^3:${relPath}`);
-      const utMode = untrackedModes.get(relPath) ?? '100644';
+    const getWorktreeState = (relPath: string): Promise<WorktreeEntryState> => {
+      const existing = wtCache.get(relPath);
+      if (existing) return existing;
+      const task = (async (): Promise<WorktreeEntryState> => {
+        const cleanHit = cleanIndexMap.get(relPath);
+        if (cleanHit) {
+          return {
+            exists: true,
+            blockedOrDir: false,
+            mode: cleanHit.mode,
+            sha: cleanHit.sha,
+            absPath: path.join(target.root, ...relPath.split('/')),
+            fromCleanIndex: true,
+          };
+        }
+        const safe = await resolveSafeRepoPath(target.root, relPath);
+        if (!safe.ok) {
+          return { exists: false, blockedOrDir: true, mode: null, sha: null, absPath: null, fromCleanIndex: false };
+        }
+        const st = await lstat(safe.value.absPath).catch(() => null);
+        if (!st) {
+          return { exists: false, blockedOrDir: false, mode: null, sha: null, absPath: safe.value.absPath, fromCleanIndex: false };
+        }
+        if (st.isDirectory()) {
+          if (stage0Map.get(relPath)?.mode === '160000') {
+            const subHead = await this.run(safe.value.absPath, ['rev-parse', '--verify', '--quiet', 'HEAD'], this.timings.localMs);
+            if (subHead.code === 0 && subHead.stdout.trim()) {
+              return { exists: true, blockedOrDir: false, mode: '160000', sha: subHead.stdout.trim(), absPath: safe.value.absPath, fromCleanIndex: false };
+            }
+          }
+          return { exists: true, blockedOrDir: true, mode: null, sha: null, absPath: safe.value.absPath, fromCleanIndex: false };
+        }
+        if (st.isSymbolicLink()) {
+          const linkBuf = await readlink(safe.value.absPath, 'buffer').catch(() => null);
+          if (!linkBuf) {
+            return { exists: true, blockedOrDir: true, mode: '120000', sha: null, absPath: safe.value.absPath, fromCleanIndex: false };
+          }
+          const hashRun = await this.run(target.root, ['hash-object', '--stdin'], this.timings.localMs, { stdin: linkBuf });
+          return {
+            exists: true,
+            blockedOrDir: hashRun.code !== 0,
+            mode: '120000',
+            sha: hashRun.code === 0 ? hashRun.stdout.trim() : null,
+            absPath: safe.value.absPath,
+            fromCleanIndex: false,
+          };
+        }
+        if (!st.isFile()) {
+          return { exists: true, blockedOrDir: true, mode: null, sha: null, absPath: safe.value.absPath, fromCleanIndex: false };
+        }
+        const fileMode = (st.mode & 0o111) !== 0 ? '100755' : '100644';
+        const hashRun = await this.run(
+          target.root,
+          ['hash-object', `--path=${relPath}`, '--', safe.value.absPath],
+          this.timings.localMs,
+        );
+        return {
+          exists: true,
+          blockedOrDir: hashRun.code !== 0,
+          mode: fileMode,
+          sha: hashRun.code === 0 ? hashRun.stdout.trim() : null,
+          absPath: safe.value.absPath,
+          fromCleanIndex: false,
+        };
+      })();
+      wtCache.set(relPath, task);
+      return task;
+    };
+
+    const readCurrentSnapshot = async (relPath: string, wt: WorktreeEntryState): Promise<SnapshotResult> => {
+      if (!wt.exists || wt.blockedOrDir) return emptySnapshot();
+      if (wt.mode === '160000') {
+        const text = wt.sha ? `Subproject commit ${wt.sha}\n` : '';
+        return { size: Buffer.byteLength(text, 'utf8'), tooLarge: false, binary: false, text, mode: '160000' };
+      }
+      if (wt.fromCleanIndex) {
+        return this.readBlobSnapshot(target.root, `:0:${relPath}`);
+      }
+      if (!wt.absPath) return emptySnapshot();
+      return this.readCleanedWorktreeSnapshot(target.id, target.root, gitDir, relPath, wt.absPath);
+    };
+
+    const evaluateMode3Way = (oldM: string | null, curM: string | null, newM: string | null): GitStashFileSync => {
+      if (!curM || !newM) return 'synced';
+      if (curM === '120000' || newM === '120000' || curM === '160000' || newM === '160000') {
+        if (curM === newM) return 'synced';
+        if (oldM && curM === oldM) return 'pending';
+        return 'conflict';
+      }
+      if (!fileModeEnabled) return 'synced';
+      if (oldM === newM) return 'synced';
+      if (curM === newM) return 'synced';
+      if (!oldM || curM === oldM) return 'pending';
+      return 'conflict';
+    };
+
+    const combineSync = (a: GitStashFileSync, b: GitStashFileSync): GitStashFileSync => {
+      if (a === 'conflict' || b === 'conflict') return 'conflict';
+      if (a === 'pending' || b === 'pending') return 'pending';
+      return 'synced';
+    };
+
+    const evaluateFile = async (
+      manifest: Awaited<ReturnType<GitRunner['inspectStashManifest']>>,
+      stashRef: string,
+      relPath: string,
+      useIndexTree: boolean,
+      buildCurrentDiff: boolean,
+    ): Promise<{ syncState: GitStashFileSync; currentDiff: GitFileDiff | null }> => {
+      const isUntracked = !useIndexTree && manifest.untrackedEntries.has(relPath);
+      const trackedWhenUntracked = isUntracked ? manifest.trackedRawMap.get(relPath) : undefined;
+      const entry = isUntracked
+        ? trackedWhenUntracked
+        : useIndexTree
+          ? manifest.indexMap.get(relPath)
+          : (manifest.trackedRawMap.get(relPath) ?? manifest.indexOnlyMap.get(relPath));
+      const utInfo = isUntracked ? manifest.untrackedEntries.get(relPath)! : undefined;
+
+      const oldPath = entry?.oldPath ?? relPath;
+      const status: GitFileStatus = isUntracked ? (trackedWhenUntracked?.oldSha ? 'M' : 'A') : (entry?.status ?? 'M');
+      const isAdded = status === 'A' || status === 'C';
+      const isDeleted = !isUntracked && status === 'D';
+      const oldMode = isAdded ? null : (entry?.oldMode ?? null);
+      const oldSha = isAdded ? null : (entry?.oldSha ?? null);
+      const newMode = isDeleted ? null : (utInfo ? utInfo.mode : (entry?.newMode ?? null));
+      const newSha = isDeleted ? null : (utInfo ? utInfo.sha : (entry?.newSha ?? null));
+      const targetTreeRev =
+        useIndexTree || (manifest.indexOnlyMap.has(relPath) && !manifest.trackedRawMap.has(relPath))
+          ? `${stashRef}^2`
+          : stashRef;
+      const stashBlobRev = isDeleted ? null : isUntracked ? `${stashRef}^3:${relPath}` : `${targetTreeRev}:${relPath}`;
+      const baseBlobRev = oldSha ? `${stashRef}^1:${oldPath}` : null;
+
+      const readStashTargetSnap = async (): Promise<SnapshotResult> => {
+        if (!stashBlobRev) return emptySnapshot();
+        if (newMode === '160000' && newSha) {
+          const text = `Subproject commit ${newSha}\n`;
+          return { size: Buffer.byteLength(text, 'utf8'), tooLarge: false, binary: false, text, mode: '160000' };
+        }
+        return this.readBlobSnapshot(target.root, stashBlobRev);
+      };
+
+      let renameSourceSync: GitStashFileSync = 'synced';
+      if (status === 'R' && oldPath !== relPath && !manifest.manifestPathSet.has(oldPath)) {
+        const oldWt = await getWorktreeState(oldPath);
+        if (oldWt.blockedOrDir) renameSourceSync = 'conflict';
+        else if (oldWt.exists) renameSourceSync = oldWt.sha === oldSha ? 'pending' : 'conflict';
+      }
+
+      const cur = await getWorktreeState(relPath);
+
+      if (cur.blockedOrDir) {
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(
+              relPath,
+              relPath,
+              isDeleted ? 'D' : 'A',
+              false,
+              null,
+              newMode,
+              emptySnapshot(),
+              await readStashTargetSnap(),
+            )
+          : null;
+        return { syncState: 'conflict', currentDiff };
+      }
+
+      if (isDeleted) {
+        if (!cur.exists) {
+          const currentDiff = buildCurrentDiff
+            ? composeFileDiff(relPath, relPath, 'D', false, null, null, emptySnapshot(), emptySnapshot())
+            : null;
+          return { syncState: 'synced', currentDiff };
+        }
+        const delState: GitStashFileSync =
+          cur.sha === oldSha && evaluateMode3Way(oldMode, cur.mode, oldMode) === 'synced' ? 'pending' : 'conflict';
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'D', false, cur.mode, null, await readCurrentSnapshot(relPath, cur), emptySnapshot())
+          : null;
+        return { syncState: delState, currentDiff };
+      }
+
+      if (isAdded) {
+        if (!cur.exists) {
+          const currentDiff = buildCurrentDiff
+            ? composeFileDiff(relPath, relPath, 'A', false, null, newMode, emptySnapshot(), await readStashTargetSnap())
+            : null;
+          return { syncState: 'pending', currentDiff };
+        }
+        if (cur.sha === newSha) {
+          const modeSync = evaluateMode3Way(null, cur.mode, newMode);
+          const modeChanged = modeSync !== 'synced';
+          const curSnap = buildCurrentDiff ? await readCurrentSnapshot(relPath, cur) : emptySnapshot();
+          const currentDiff = buildCurrentDiff
+            ? composeFileDiff(relPath, relPath, 'M', modeChanged, cur.mode, modeChanged ? newMode : cur.mode, curSnap, curSnap)
+            : null;
+          return { syncState: modeSync, currentDiff };
+        }
+        const [curSnap, stashSnap] = buildCurrentDiff
+          ? await Promise.all([readCurrentSnapshot(relPath, cur), readStashTargetSnap()])
+          : [emptySnapshot(), emptySnapshot()];
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'M', Boolean(cur.mode && newMode && cur.mode !== newMode), cur.mode, newMode, curSnap, stashSnap)
+          : null;
+        return { syncState: 'conflict', currentDiff };
+      }
+
+      // Modified (`M`) or Renamed (`R`) where both `oldSha` and `newSha` exist
+      if (!cur.exists) {
+        if (status === 'R' && renameSourceSync === 'pending') {
+          const oldWt = await getWorktreeState(oldPath);
+          const [oldCurSnap, stashSnap] = buildCurrentDiff
+            ? await Promise.all([readCurrentSnapshot(oldPath, oldWt), readStashTargetSnap()])
+            : [emptySnapshot(), emptySnapshot()];
+          const modeChanged = Boolean(oldWt.mode && newMode && oldWt.mode !== newMode && fileModeEnabled);
+          const currentDiff = buildCurrentDiff
+            ? composeFileDiff(oldPath, relPath, 'R', modeChanged, oldWt.mode, newMode, oldCurSnap, stashSnap)
+            : null;
+          return { syncState: 'pending', currentDiff };
+        }
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'A', false, null, newMode, emptySnapshot(), await readStashTargetSnap())
+          : null;
+        return { syncState: 'conflict', currentDiff };
+      }
+
+      const modeSync = evaluateMode3Way(oldMode, cur.mode, newMode);
+
+      if (cur.sha === newSha) {
+        const finalState = combineSync(modeSync, renameSourceSync);
+        const modeChanged = modeSync !== 'synced';
+        const curSnap = buildCurrentDiff ? await readCurrentSnapshot(relPath, cur) : emptySnapshot();
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'M', modeChanged, cur.mode, modeChanged ? newMode : cur.mode, curSnap, curSnap)
+          : null;
+        return { syncState: finalState, currentDiff };
+      }
+
+      if (cur.sha === oldSha) {
+        const contentSync: GitStashFileSync = oldSha === newSha ? 'synced' : 'pending';
+        const finalState = combineSync(contentSync, combineSync(modeSync, renameSourceSync));
+        const modeChanged = modeSync !== 'synced';
+        const [curSnap, stashSnap] = buildCurrentDiff
+          ? await Promise.all([readCurrentSnapshot(relPath, cur), readStashTargetSnap()])
+          : [emptySnapshot(), emptySnapshot()];
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'M', modeChanged, cur.mode, modeChanged ? newMode : cur.mode, curSnap, stashSnap)
+          : null;
+        return { syncState: finalState, currentDiff };
+      }
+
+      // General 3-way merge case (`cur.sha` differs from both `oldSha` and `newSha`)
+      if (oldMode === '120000' || cur.mode === '120000' || newMode === '120000' || oldMode === '160000' || cur.mode === '160000' || newMode === '160000') {
+        const [curSnap, stashSnap] = buildCurrentDiff
+          ? await Promise.all([readCurrentSnapshot(relPath, cur), readStashTargetSnap()])
+          : [emptySnapshot(), emptySnapshot()];
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'M', Boolean(cur.mode && newMode && cur.mode !== newMode), cur.mode, newMode, curSnap, stashSnap)
+          : null;
+        return { syncState: 'conflict', currentDiff };
+      }
+
+      const [baseSnap, curSnap, stashSnap] = await Promise.all([
+        baseBlobRev ? this.readBlobSnapshot(target.root, baseBlobRev) : Promise.resolve(emptySnapshot()),
+        readCurrentSnapshot(relPath, cur),
+        readStashTargetSnap(),
+      ]);
+
+      if (
+        baseSnap.binary || curSnap.binary || stashSnap.binary ||
+        baseSnap.tooLarge || curSnap.tooLarge || stashSnap.tooLarge ||
+        Boolean(curSnap.cleanError)
+      ) {
+        const currentDiff = buildCurrentDiff
+          ? composeFileDiff(relPath, relPath, 'M', modeSync !== 'synced', cur.mode, modeSync !== 'synced' ? newMode : cur.mode, curSnap, stashSnap)
+          : null;
+        return { syncState: 'conflict', currentDiff };
+      }
+
+      const threeWay = evaluateThreeWayStashText(baseSnap.text, curSnap.text, stashSnap.text);
+      const finalState = combineSync(threeWay.state, combineSync(modeSync, renameSourceSync));
+      const modeChanged = modeSync !== 'synced';
+      const effectiveSnap: SnapshotResult = {
+        size: Buffer.byteLength(threeWay.effectiveText, 'utf8'),
+        tooLarge: false,
+        binary: false,
+        text: threeWay.effectiveText,
+      };
+      const currentDiff = buildCurrentDiff
+        ? composeFileDiff(relPath, relPath, 'M', modeChanged, cur.mode, modeChanged ? newMode : cur.mode, curSnap, effectiveSnap)
+        : null;
+      return { syncState: finalState, currentDiff };
+    };
+
+    return { evaluateFile };
+  }
+
+  /** GIT-R30, R38: lists files in `stash@{index}` with per-file sync states and reads either historical (`base`) or remaining (`current`) diff. */
+  async stashShow(
+    target: GitTarget,
+    input: { index: number; path?: string; scope?: 'worktree' | 'index'; compare?: GitStashCompareMode },
+  ): Promise<Result<GitStashPreview>> {
+    const gitDir = await this.locate(target);
+    if (typeof gitDir !== 'string') return notRepository();
+    const stashRef = `stash@{${input.index}}`;
+    const verify = await this.run(target.root, ['rev-parse', '--verify', '--quiet', `${stashRef}^{commit}`], this.timings.localMs);
+    if (verify.code !== 0) return invalid('index', '找不到对应的 Stash 记录。');
+
+    const [manifest, evaluator] = await Promise.all([
+      this.inspectStashManifest(target.root, stashRef),
+      this.createStashSyncEvaluator(target, gitDir),
+    ]);
+
+    const compareMode: GitStashCompareMode = input.compare ?? 'base';
+    let targetRelPath: string | null = null;
+    if (input.path) {
+      const safe = normalizeSafeGitRelPath(input.path);
+      if (!safe.ok) return safe;
+      targetRelPath = safe.value;
+    }
+
+    const useIndexForSelected = Boolean(
+      targetRelPath &&
+        ((input.scope === 'index' && manifest.indexMap.has(targetRelPath)) ||
+          (manifest.indexOnlyMap.has(targetRelPath) && !manifest.untrackedSet.has(targetRelPath))),
+    );
+
+    const evaluatedList = await Promise.all(
+      manifest.files.map(f => {
+        const isSelected = targetRelPath === f.path;
+        return evaluator.evaluateFile(
+          manifest,
+          stashRef,
+          f.path,
+          isSelected ? useIndexForSelected : false,
+          Boolean(isSelected && compareMode === 'current'),
+        );
+      }),
+    );
+
+    const files: GitCommitFileEntry[] = manifest.files.map((f, idx) => ({
+      ...f,
+      syncState: evaluatedList[idx]!.syncState,
+    }));
+    const sync = summarizeStashSync(files);
+    const { indexPaths } = manifest;
+
+    if (!targetRelPath) {
+      return success({ index: input.index, files, indexPaths, sync, diff: null });
+    }
+
+    const selectedIdx = files.findIndex(f => f.path === targetRelPath);
+    const fileSyncState = selectedIdx >= 0 ? evaluatedList[selectedIdx]!.syncState : undefined;
+
+    if (compareMode === 'current') {
+      const selectedEval =
+        selectedIdx >= 0
+          ? evaluatedList[selectedIdx]!
+          : await evaluator.evaluateFile(manifest, stashRef, targetRelPath, useIndexForSelected, true);
       return success({
         index: input.index,
         files,
         indexPaths,
-        diff: composeFileDiff(relPath, relPath, 'A', false, null, utMode, emptySnapshot(), newSnap),
+        sync,
+        fileSyncState: selectedEval.syncState,
+        diff: selectedEval.currentDiff,
       });
     }
 
-    const entry = useIndexTree ? indexMap.get(relPath) : trackedRawMap.get(relPath);
-    const oldPath = entry?.oldPath ?? relPath;
+    if (!useIndexForSelected && manifest.untrackedSet.has(targetRelPath)) {
+      const newSnap = await this.readBlobSnapshot(target.root, `${stashRef}^3:${targetRelPath}`);
+      const utMode = manifest.untrackedEntries.get(targetRelPath)?.mode ?? '100644';
+      return success({
+        index: input.index,
+        files,
+        indexPaths,
+        sync,
+        ...(fileSyncState ? { fileSyncState } : {}),
+        diff: composeFileDiff(targetRelPath, targetRelPath, 'A', false, null, utMode, emptySnapshot(), newSnap),
+      });
+    }
+
+    const entry = useIndexForSelected ? manifest.indexMap.get(targetRelPath) : manifest.trackedRawMap.get(targetRelPath);
+    const oldPath = entry?.oldPath ?? targetRelPath;
     const fileStatus: GitFileStatus = entry?.status ?? 'M';
     const oldMode = entry?.oldMode ?? null;
     const newMode = entry?.newMode ?? null;
     const modeChanged = Boolean(oldMode && newMode && oldMode !== newMode);
-    const targetTreeRev = useIndexTree ? `${stashRef}^2` : stashRef;
+    const targetTreeRev = useIndexForSelected ? `${stashRef}^2` : stashRef;
     const [oldSnap, newSnap] = await Promise.all([
       fileStatus === 'A' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${stashRef}^1:${oldPath}`),
-      fileStatus === 'D' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${targetTreeRev}:${relPath}`),
+      fileStatus === 'D' ? Promise.resolve(emptySnapshot()) : this.readBlobSnapshot(target.root, `${targetTreeRev}:${targetRelPath}`),
     ]);
     return success({
       index: input.index,
       files,
       indexPaths,
-      diff: composeFileDiff(oldPath, relPath, fileStatus, modeChanged, oldMode, newMode, oldSnap, newSnap),
+      sync,
+      ...(fileSyncState ? { fileSyncState } : {}),
+      diff: composeFileDiff(oldPath, targetRelPath, fileStatus, modeChanged, oldMode, newMode, oldSnap, newSnap),
     });
   }
 
@@ -1772,8 +2198,35 @@ export class GitRunner {
     return Boolean(t1 && t2 && t1 !== t2);
   }
 
-  stashDrop(target: GitTarget, input: { index: number; expectedHash?: string }): Promise<GitOperationResult> {
+  stashDrop(
+    target: GitTarget,
+    input: { index?: number; expectedHash?: string; targets?: readonly { index: number; expectedHash: string }[] },
+  ): Promise<GitOperationResult> {
     return this.write(target, async status => {
+      if (input.targets && input.targets.length > 0) {
+        const uniqueByIndex = new Map<number, string>();
+        for (const item of input.targets) {
+          if (uniqueByIndex.has(item.index) && uniqueByIndex.get(item.index) !== item.expectedHash) {
+            return rejected('git-failed', status, '批量清理目标存在冲突的 Stash 索引，请刷新后重试。');
+          }
+          uniqueByIndex.set(item.index, item.expectedHash);
+        }
+        const sortedDesc = [...uniqueByIndex.entries()]
+          .map(([index, expectedHash]) => ({ index, expectedHash }))
+          .sort((a, b) => b.index - a.index);
+        for (const item of sortedDesc) {
+          const mismatch = await this.verifyStashTarget(target.root, item.index, item.expectedHash);
+          if (mismatch) return rejected('git-failed', status, mismatch);
+        }
+        for (const item of sortedDesc) {
+          const run = await this.record(target, ['stash', 'drop', `stash@{${item.index}}`], this.timings.localMs);
+          if (run.code !== 0) return this.failed(target, run);
+        }
+        return { kind: 'done', status: await this.status(target) };
+      }
+      if (input.index === undefined) {
+        return rejected('git-failed', status, '请指定要删除的 Stash 记录。');
+      }
       const mismatch = await this.verifyStashTarget(target.root, input.index, input.expectedHash);
       if (mismatch) return rejected('git-failed', status, mismatch);
       const run = await this.record(target, ['stash', 'drop', `stash@{${input.index}}`], this.timings.localMs);
@@ -2561,6 +3014,29 @@ interface SnapshotResult {
 interface RawDiffFileEntry extends GitCommitFileEntry {
   oldMode: string | null;
   newMode: string | null;
+  oldSha: string | null;
+  newSha: string | null;
+}
+
+function summarizeStashSync(files: readonly GitCommitFileEntry[]): GitStashSyncSummary {
+  let syncedFiles = 0;
+  let pendingFiles = 0;
+  let conflictFiles = 0;
+  for (const f of files) {
+    if (f.syncState === 'conflict') conflictFiles++;
+    else if (f.syncState === 'pending') pendingFiles++;
+    else syncedFiles++;
+  }
+  const totalFiles = files.length;
+  const state: GitStashSyncState =
+    conflictFiles > 0
+      ? 'conflict'
+      : pendingFiles === 0
+        ? 'synced'
+        : syncedFiles > 0
+          ? 'partial'
+          : 'pending';
+  return { state, totalFiles, syncedFiles, pendingFiles, conflictFiles };
 }
 
 const emptySnapshot = (): SnapshotResult => ({ size: 0, tooLarge: false, binary: false, text: '' });
@@ -2569,6 +3045,7 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
 function parseGitRawDiffFiles(raw: string): RawDiffFileEntry[] {
   const tokens = raw.split('\0');
   const out: RawDiffFileEntry[] = [];
+  const isZeroSha = (s: string) => !s || /^0+$/.test(s);
   let i = 0;
   while (i < tokens.length) {
     const meta = tokens[i++] ?? '';
@@ -2576,6 +3053,8 @@ function parseGitRawDiffFiles(raw: string): RawDiffFileEntry[] {
     const parts = meta.slice(1).trim().split(/\s+/);
     const rawOldMode = parts[0] ?? '000000';
     const rawNewMode = parts[1] ?? '000000';
+    const rawOldSha = parts[2] ?? '';
+    const rawNewSha = parts[3] ?? '';
     const statusToken = parts[4] ?? 'M';
     const letter = statusToken[0] ?? 'M';
     const status: GitFileStatus =
@@ -2584,14 +3063,16 @@ function parseGitRawDiffFiles(raw: string): RawDiffFileEntry[] {
     const score = scoreMatch ? Math.min(100, Math.max(0, Number(scoreMatch[1]))) : null;
     const oldMode = rawOldMode !== '000000' ? rawOldMode : null;
     const newMode = rawNewMode !== '000000' ? rawNewMode : null;
+    const oldSha = isZeroSha(rawOldSha) ? null : rawOldSha;
+    const newSha = isZeroSha(rawNewSha) ? null : rawNewSha;
 
     if (letter === 'R' || letter === 'C') {
       const oldPath = tokens[i++] ?? '';
       const newPath = tokens[i++] ?? '';
-      if (newPath) out.push({ path: newPath, oldPath: oldPath || null, status, score, oldMode, newMode });
+      if (newPath) out.push({ path: newPath, oldPath: oldPath || null, status, score, oldMode, newMode, oldSha, newSha });
     } else {
       const filePath = tokens[i++] ?? '';
-      if (filePath) out.push({ path: filePath, oldPath: null, status, score, oldMode, newMode });
+      if (filePath) out.push({ path: filePath, oldPath: null, status, score, oldMode, newMode, oldSha, newSha });
     }
   }
   return out;

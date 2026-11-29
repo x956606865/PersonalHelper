@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { GitDiffScope, GitFileDiff } from '../../contracts/git';
 import { buildDiffModel, tokenizeCodeLine } from '../../core/git-diff';
 import type { CodeTokenKind, DiffContentLine, WordSpan } from '../../core/git-diff';
@@ -21,6 +22,8 @@ export interface GitDiffViewProps {
   hasBothScopes?: boolean;
   readOnly?: boolean;
   titleBadge?: string;
+  identicalTextHint?: string;
+  identicalAction?: ReactNode;
   mode: DiffLayoutMode;
   ignoreWhitespace: boolean;
   filterFormattingNoise?: boolean;
@@ -142,6 +145,8 @@ export function GitDiffView(props: GitDiffViewProps) {
     hasBothScopes,
     readOnly = false,
     titleBadge,
+    identicalTextHint,
+    identicalAction,
     mode,
     ignoreWhitespace,
     filterFormattingNoise = false,
@@ -688,8 +693,9 @@ export function GitDiffView(props: GitDiffViewProps) {
                   ? '文件内容未变，仅文件可执行权限发生更改'
                   : isRenamed
                     ? '文件已重命名，文本内容完全一致'
-                    : '新旧版本文本内容一致'}
+                    : (identicalTextHint ?? '新旧版本文本内容一致')}
             </p>
+            {identicalAction}
           </div>
         )}
 

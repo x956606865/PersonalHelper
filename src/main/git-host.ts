@@ -106,11 +106,14 @@ export class GitHost {
       case 'git.readConflict': return this.read(value, target => this.runner.readConflict(target, {
         path: value.path as string,
       }));
-      case 'git.stashList': return this.read(value, target => this.runner.stashList(target));
+      case 'git.stashList': return this.read(value, target => this.runner.stashList(target, {
+        includeSync: value.includeSync as boolean | undefined,
+      }));
       case 'git.stashShow': return this.read(value, target => this.runner.stashShow(target, {
         index: value.index as number,
         path: value.path as string | undefined,
         scope: value.scope as 'worktree' | 'index' | undefined,
+        compare: value.compare as 'base' | 'current' | undefined,
       }));
       case 'git.stashPush': return this.write(value, target => this.runner.stashPush(target, {
         message: value.message as string | undefined,
@@ -128,8 +131,9 @@ export class GitHost {
         reinstateIndex: value.reinstateIndex as boolean | undefined,
       }));
       case 'git.stashDrop': return this.write(value, target => this.runner.stashDrop(target, {
-        index: value.index as number,
+        index: value.index as number | undefined,
         expectedHash: value.expectedHash as string | undefined,
+        targets: value.targets as { index: number; expectedHash: string }[] | undefined,
       }));
       case 'git.branches': return this.read(value, target => this.runner.branches(target));
       case 'git.createBranch': return this.write(value, target => this.runner.createBranch(target, {

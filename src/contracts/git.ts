@@ -307,6 +307,21 @@ export const gitResolveConflictSchema = z.strictObject({
 });
 
 // M5: Stash, Branch management, Commit History & File Timeline contracts
+export const gitStashFileSyncSchema = z.enum(['synced', 'pending', 'conflict']);
+export type GitStashFileSync = z.infer<typeof gitStashFileSyncSchema>;
+
+export const gitStashSyncStateSchema = z.enum(['synced', 'partial', 'pending', 'conflict']);
+export type GitStashSyncState = z.infer<typeof gitStashSyncStateSchema>;
+
+export const gitStashSyncSummarySchema = z.strictObject({
+  state: gitStashSyncStateSchema,
+  totalFiles: z.number().int().nonnegative(),
+  syncedFiles: z.number().int().nonnegative(),
+  pendingFiles: z.number().int().nonnegative(),
+  conflictFiles: z.number().int().nonnegative(),
+});
+export type GitStashSyncSummary = z.infer<typeof gitStashSyncSummarySchema>;
+
 export const gitStashEntrySchema = z.strictObject({
   index: z.number().int().nonnegative(),
   ref: z.string(),
@@ -314,8 +329,14 @@ export const gitStashEntrySchema = z.strictObject({
   date: z.string(),
   branch: z.string().nullable(),
   subject: z.string(),
+  sync: gitStashSyncSummarySchema.optional(),
 });
 export type GitStashEntry = z.infer<typeof gitStashEntrySchema>;
+
+export const gitStashListInputSchema = z.strictObject({
+  ...repositoryRef,
+  includeSync: z.boolean().optional(),
+});
 
 export const gitStashPushSchema = z.strictObject({
   ...repositoryRef,
@@ -331,25 +352,48 @@ export const gitStashIndexSchema = z.strictObject({
   reinstateIndex: z.boolean().optional(),
 });
 
+export const gitStashDropTargetSchema = z.strictObject({
+  index: z.number().int().min(0).max(500),
+  expectedHash: gitCommitHashSchema,
+});
+export type GitStashDropTarget = z.infer<typeof gitStashDropTargetSchema>;
+
+export const gitStashDropSchema = z.strictObject({
+  ...repositoryRef,
+  index: z.number().int().min(0).max(500).optional(),
+  expectedHash: gitCommitHashSchema.optional(),
+  targets: z.array(gitStashDropTargetSchema).min(1).max(500).optional(),
+}).refine(
+  value => (value.targets !== undefined && value.targets.length > 0) ? value.index === undefined : value.index !== undefined,
+  '请指定要删除的 Stash 索引或批量清理目标。',
+);
+
 export const gitCommitFileEntrySchema = z.strictObject({
   path: z.string().min(1),
   oldPath: z.string().min(1).nullable(),
   status: gitFileStatusSchema,
   score: z.number().int().min(0).max(100).nullable(),
+  syncState: gitStashFileSyncSchema.optional(),
 });
 export type GitCommitFileEntry = z.infer<typeof gitCommitFileEntrySchema>;
+
+export const gitStashCompareModeSchema = z.enum(['base', 'current']);
+export type GitStashCompareMode = z.infer<typeof gitStashCompareModeSchema>;
 
 export const gitStashShowInputSchema = z.strictObject({
   ...repositoryRef,
   index: z.number().int().min(0).max(500),
   path: gitRelPathSchema.optional(),
   scope: z.enum(['worktree', 'index']).default('worktree'),
+  compare: gitStashCompareModeSchema.default('base'),
 });
 
 export const gitStashPreviewSchema = z.strictObject({
   index: z.number().int().nonnegative(),
   files: z.array(gitCommitFileEntrySchema),
   indexPaths: z.array(z.string()).optional(),
+  sync: gitStashSyncSummarySchema.optional(),
+  fileSyncState: gitStashFileSyncSchema.optional(),
   diff: gitFileDiffSchema.nullable(),
 });
 export type GitStashPreview = z.infer<typeof gitStashPreviewSchema>;
@@ -448,12 +492,12 @@ export interface GitClient {
   headCommitMessage(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitHeadMessage>>;
   diff(input: z.input<typeof gitDiffInputSchema>): Promise<Result<GitFileDiff>>;
   readConflict(input: z.input<typeof gitConflictPathSchema>): Promise<Result<GitConflictDetail>>;
-  stashList(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitStashEntry[]>>;
+  stashList(input: z.input<typeof gitStashListInputSchema>): Promise<Result<GitStashEntry[]>>;
   stashShow(input: z.input<typeof gitStashShowInputSchema>): Promise<Result<GitStashPreview>>;
   stashPush(input: z.input<typeof gitStashPushSchema>): Promise<Result<GitOperationResult>>;
   stashApply(input: z.input<typeof gitStashIndexSchema>): Promise<Result<GitOperationResult>>;
   stashPop(input: z.input<typeof gitStashIndexSchema>): Promise<Result<GitOperationResult>>;
-  stashDrop(input: z.input<typeof gitStashIndexSchema>): Promise<Result<GitOperationResult>>;
+  stashDrop(input: z.input<typeof gitStashDropSchema>): Promise<Result<GitOperationResult>>;
   branches(input: z.input<typeof gitRepositoryRefSchema>): Promise<Result<GitBranch[]>>;
   createBranch(input: z.input<typeof gitCreateBranchSchema>): Promise<Result<GitOperationResult>>;
   renameBranch(input: z.input<typeof gitRenameBranchSchema>): Promise<Result<GitOperationResult>>;

@@ -227,12 +227,45 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       theirsText: 'theirs\n',
       worktreeText: '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> incoming\n',
     })),
-    'git.stashList': value => read(value.repositoryId, state => success<GitStashEntry[]>(structuredClone(state.stashes))),
-    'git.stashShow': value => read(value.repositoryId, () => success<GitStashPreview>({
-      index: value.index,
-      files: value.path ? [{ path: value.path, oldPath: null, status: 'M', score: null }] : [],
-      diff: value.path ? { kind: 'text', oldPath: value.path, newPath: value.path, oldText: '', newText: 'stashed\n', status: 'M', modeChanged: false, oldMode: '100644', newMode: '100644' } : null,
-    })),
+    'git.stashList': value => read(value.repositoryId, state => success<GitStashEntry[]>(
+      structuredClone(state.stashes).map(s =>
+        value.includeSync
+          ? {
+              ...s,
+              sync: s.sync ?? {
+                state: 'pending',
+                totalFiles: 1,
+                syncedFiles: 0,
+                pendingFiles: 1,
+                conflictFiles: 0,
+              },
+            }
+          : s,
+      ),
+    )),
+    'git.stashShow': value => read(value.repositoryId, state => {
+      const targetStash = state.stashes[value.index];
+      const fileState = targetStash?.sync?.state === 'synced' ? 'synced' : targetStash?.sync?.state === 'conflict' ? 'conflict' : 'pending';
+      return success<GitStashPreview>({
+        index: value.index,
+        files: value.path ? [{ path: value.path, oldPath: null, status: 'M', score: null, syncState: fileState }] : [],
+        sync: targetStash?.sync ?? { state: fileState === 'synced' ? 'synced' : fileState === 'conflict' ? 'conflict' : 'pending', totalFiles: value.path ? 1 : 0, syncedFiles: fileState === 'synced' && value.path ? 1 : 0, pendingFiles: fileState === 'pending' && value.path ? 1 : 0, conflictFiles: fileState === 'conflict' && value.path ? 1 : 0 },
+        ...(value.path ? { fileSyncState: fileState } : {}),
+        diff: value.path
+          ? {
+              kind: 'text',
+              oldPath: value.path,
+              newPath: value.path,
+              oldText: value.compare === 'current' && fileState === 'synced' ? 'stashed\n' : '',
+              newText: 'stashed\n',
+              status: 'M',
+              modeChanged: false,
+              oldMode: '100644',
+              newMode: '100644',
+            }
+          : null,
+      });
+    }),
     'git.stashPush': value => write(value.repositoryId, { branch: false }, state => {
       const hash = head(state).padEnd(40, '0');
       state.stashes.unshift({ index: 0, ref: 'stash@{0}', hash, date: now(), branch: state.branch, subject: value.message ?? 'WIP' });
@@ -266,7 +299,25 @@ export function createMockGitWorkspace(options: MockGitOptions) {
       record(value.repositoryId, ['stash', 'pop', ...(value.reinstateIndex ? ['--index'] : []), `stash@{${value.index}}`], 0);
       return { kind: 'done', status: status(value.repositoryId, state) };
     }),
-    'git.stashDrop': value => write(value.repositoryId, { branch: false }, state => {
+    'git.stashDrop': value => write(value.repositoryId, { branch: false, allowInProgress: true }, state => {
+      if (value.targets && value.targets.length > 0) {
+        const sortedDesc = [...value.targets].sort((a, b) => b.index - a.index);
+        for (const item of sortedDesc) {
+          const targetStash = state.stashes[item.index];
+          if (!targetStash || targetStash.hash !== item.expectedHash) {
+            return rejected('git-failed', status(value.repositoryId, state), 'Stash 栈已发生变化，目标条目与预览不一致，请刷新后重试。');
+          }
+        }
+        for (const item of sortedDesc) {
+          state.stashes.splice(item.index, 1);
+          record(value.repositoryId, ['stash', 'drop', `stash@{${item.index}}`], 0);
+        }
+        state.stashes.forEach((s, idx) => { s.index = idx; s.ref = `stash@{${idx}}`; });
+        return { kind: 'done', status: status(value.repositoryId, state) };
+      }
+      if (value.index === undefined) {
+        return rejected('git-failed', status(value.repositoryId, state), '请指定要删除的 Stash 记录。');
+      }
       const targetStash = state.stashes[value.index];
       if (!targetStash) return rejected('git-failed', status(value.repositoryId, state), '找不到对应的 Stash 记录。');
       if (value.expectedHash && targetStash.hash !== value.expectedHash) {

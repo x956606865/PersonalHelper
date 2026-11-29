@@ -1,5 +1,5 @@
 import { diffArrays } from 'diff';
-import type { GitConflictCode } from '../contracts/git';
+import type { GitConflictCode, GitStashFileSync } from '../contracts/git';
 
 export type ConflictChoice =
   | 'unresolved'
@@ -1416,4 +1416,260 @@ export function countRemainingConflicts(
     }
   }
   return remaining;
+}
+
+interface LineEditSpan {
+  bStart: number;
+  bEnd: number;
+  lines: string[];
+}
+
+function splitLinesWithEndings(text: string): string[] {
+  if (text.length === 0) return [];
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      out.push(text.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < text.length) out.push(text.slice(start));
+  return out;
+}
+
+function areLineSlicesEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function computeCompactedLineEdits(baseLines: readonly string[], sideLines: readonly string[]): LineEditSpan[] | null {
+  const parts = diffArrays(baseLines as string[], sideLines as string[], { maxEditLength: 4000 });
+  if (!parts) return null;
+
+  const keptBaseToSide = new Int32Array(baseLines.length).fill(-1);
+  const keptSideToBase = new Int32Array(sideLines.length).fill(-1);
+  let bIdx = 0;
+  let sIdx = 0;
+  for (const part of parts) {
+    const count = part.count ?? part.value.length;
+    if (!part.added && !part.removed) {
+      for (let k = 0; k < count; k++) {
+        keptBaseToSide[bIdx + k] = sIdx + k;
+        keptSideToBase[sIdx + k] = bIdx + k;
+      }
+      bIdx += count;
+      sIdx += count;
+    } else if (part.removed) {
+      bIdx += count;
+    } else if (part.added) {
+      sIdx += count;
+    }
+  }
+
+  // Canonicalize ambiguous deleted runs (`xdl_change_compact` on base)
+  let rEnd = baseLines.length;
+  while (rEnd > 0) {
+    if (keptBaseToSide[rEnd - 1]! >= 0) {
+      rEnd--;
+      continue;
+    }
+    let rStart = rEnd - 1;
+    while (rStart > 0 && keptBaseToSide[rStart - 1]! < 0) rStart--;
+    while (rStart > 0 && keptBaseToSide[rStart - 1]! >= 0 && baseLines[rStart - 1] === baseLines[rEnd - 1]) {
+      const movedSide = keptBaseToSide[rStart - 1]!;
+      keptBaseToSide[rEnd - 1] = movedSide;
+      keptBaseToSide[rStart - 1] = -1;
+      keptSideToBase[movedSide] = rEnd - 1;
+      rEnd--;
+      rStart--;
+      while (rStart > 0 && keptBaseToSide[rStart - 1]! < 0) rStart--;
+    }
+    rEnd = rStart;
+  }
+
+  // Canonicalize ambiguous inserted runs (`xdl_change_compact` on side)
+  let aEnd = sideLines.length;
+  while (aEnd > 0) {
+    if (keptSideToBase[aEnd - 1]! >= 0) {
+      aEnd--;
+      continue;
+    }
+    let aStart = aEnd - 1;
+    while (aStart > 0 && keptSideToBase[aStart - 1]! < 0) aStart--;
+    while (aStart > 0 && keptSideToBase[aStart - 1]! >= 0 && sideLines[aStart - 1] === sideLines[aEnd - 1]) {
+      const movedBase = keptSideToBase[aStart - 1]!;
+      keptSideToBase[aEnd - 1] = movedBase;
+      keptSideToBase[aStart - 1] = -1;
+      keptBaseToSide[movedBase] = aEnd - 1;
+      aEnd--;
+      aStart--;
+      while (aStart > 0 && keptSideToBase[aStart - 1]! < 0) aStart--;
+    }
+    aEnd = aStart;
+  }
+
+  const edits: LineEditSpan[] = [];
+  let prevB = 0;
+  let prevS = 0;
+  for (let b = 0; b <= baseLines.length; b++) {
+    const matchedS = b === baseLines.length ? sideLines.length : keptBaseToSide[b]!;
+    if (matchedS < 0) continue;
+    if (b > prevB || matchedS > prevS) {
+      edits.push({ bStart: prevB, bEnd: b, lines: sideLines.slice(prevS, matchedS) });
+    }
+    prevB = b + 1;
+    prevS = matchedS + 1;
+  }
+  return edits;
+}
+
+function materializeSpanSlice(
+  baseLines: readonly string[],
+  spanStart: number,
+  spanEnd: number,
+  cluster: readonly LineEditSpan[],
+): string[] {
+  if (cluster.length === 0) return baseLines.slice(spanStart, spanEnd);
+  const out: string[] = [];
+  let cur = spanStart;
+  for (const edit of cluster) {
+    if (edit.bStart > cur) {
+      for (let i = cur; i < edit.bStart; i++) out.push(baseLines[i]!);
+    }
+    for (const line of edit.lines) out.push(line);
+    cur = edit.bEnd;
+  }
+  if (cur < spanEnd) {
+    for (let i = cur; i < spanEnd; i++) out.push(baseLines[i]!);
+  }
+  return out;
+}
+
+/**
+ * GIT-R38: Evaluates whether all changes in `stashText` (relative to `baseText`) are already present in `currentText`,
+ * ignoring unrelated edits made elsewhere in `currentText`, and synthesizes `effectiveText` for remaining-diff inspection.
+ */
+export function evaluateThreeWayStashText(
+  baseText: string,
+  currentText: string,
+  stashText: string,
+): { state: GitStashFileSync; effectiveText: string } {
+  if (currentText === stashText || stashText === baseText) {
+    return { state: 'synced', effectiveText: currentText };
+  }
+  if (currentText === baseText) {
+    return { state: 'pending', effectiveText: stashText };
+  }
+
+  const baseLines = splitLinesWithEndings(baseText);
+  const curLines = splitLinesWithEndings(currentText);
+  const stashLines = splitLinesWithEndings(stashText);
+
+  const curEdits = computeCompactedLineEdits(baseLines, curLines);
+  const stashEdits = computeCompactedLineEdits(baseLines, stashLines);
+  if (!curEdits || !stashEdits) {
+    return { state: 'conflict', effectiveText: stashText };
+  }
+
+  const effectiveLines: string[] = [];
+  let hasPending = false;
+  let hasConflict = false;
+  let pos = 0;
+  let ci = 0;
+  let ti = 0;
+
+  while (ci < curEdits.length || ti < stashEdits.length) {
+    const nextC = curEdits[ci]?.bStart ?? Number.POSITIVE_INFINITY;
+    const nextT = stashEdits[ti]?.bStart ?? Number.POSITIVE_INFINITY;
+    const spanStart = Math.min(nextC, nextT);
+    for (let i = pos; i < spanStart; i++) effectiveLines.push(baseLines[i]!);
+
+    let spanEnd = spanStart;
+    const curCluster: LineEditSpan[] = [];
+    const stashCluster: LineEditSpan[] = [];
+
+    // Seed with whichever edit(s) begin at `spanStart`, then transitively absorb any touching/overlapping edits (`bStart <= spanEnd`).
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      while (ci < curEdits.length && curEdits[ci]!.bStart <= spanEnd) {
+        const e = curEdits[ci++]!;
+        curCluster.push(e);
+        if (e.bEnd > spanEnd) spanEnd = e.bEnd;
+        progressed = true;
+      }
+      while (ti < stashEdits.length && stashEdits[ti]!.bStart <= spanEnd) {
+        const e = stashEdits[ti++]!;
+        stashCluster.push(e);
+        if (e.bEnd > spanEnd) spanEnd = e.bEnd;
+        progressed = true;
+      }
+    }
+
+    const curSlice = materializeSpanSlice(baseLines, spanStart, spanEnd, curCluster);
+    const stashSlice = materializeSpanSlice(baseLines, spanStart, spanEnd, stashCluster);
+
+    if (stashCluster.length === 0) {
+      for (const l of curSlice) effectiveLines.push(l);
+    } else if (curCluster.length === 0) {
+      hasPending = true;
+      for (const l of stashSlice) effectiveLines.push(l);
+    } else if (areLineSlicesEqual(curSlice, stashSlice)) {
+      for (const l of curSlice) effectiveLines.push(l);
+    } else {
+      // Check if `cur` absorbed `stash`'s exact single edit while also editing immediately adjacent base lines outside `[tMin, tMax)`
+      const tMin = stashCluster[0]!.bStart;
+      const tMax = stashCluster[stashCluster.length - 1]!.bEnd;
+      const leadUntouched = tMin - spanStart;
+      const trailUntouched = spanEnd - tMax;
+      const stashCore = stashSlice.slice(leadUntouched, stashSlice.length - trailUntouched);
+      const absorbedAdjacent =
+        stashCluster.length === 1 &&
+        stashCore.length > 0 &&
+        curSlice.length >= stashCore.length &&
+        ((leadUntouched === 0 &&
+          trailUntouched > 0 &&
+          areLineSlicesEqual(curSlice.slice(0, stashCore.length), stashCore)) ||
+          (trailUntouched === 0 &&
+            leadUntouched > 0 &&
+            areLineSlicesEqual(curSlice.slice(curSlice.length - stashCore.length), stashCore)));
+      if (absorbedAdjacent) {
+        for (const l of curSlice) effectiveLines.push(l);
+      } else {
+        hasConflict = true;
+        const baseTouchedCount = tMax - tMin;
+        if (
+          stashCluster.length === 1 &&
+          leadUntouched === 0 &&
+          trailUntouched > 0 &&
+          curSlice.length === baseTouchedCount + trailUntouched
+        ) {
+          for (const l of stashCore) effectiveLines.push(l);
+          for (const l of curSlice.slice(curSlice.length - trailUntouched)) effectiveLines.push(l);
+        } else if (
+          stashCluster.length === 1 &&
+          trailUntouched === 0 &&
+          leadUntouched > 0 &&
+          curSlice.length === leadUntouched + baseTouchedCount
+        ) {
+          for (const l of curSlice.slice(0, leadUntouched)) effectiveLines.push(l);
+          for (const l of stashCore) effectiveLines.push(l);
+        } else {
+          for (const l of stashSlice) effectiveLines.push(l);
+        }
+      }
+    }
+    pos = spanEnd;
+  }
+
+  for (let i = pos; i < baseLines.length; i++) effectiveLines.push(baseLines[i]!);
+
+  return {
+    state: hasConflict ? 'conflict' : hasPending ? 'pending' : 'synced',
+    effectiveText: effectiveLines.join(''),
+  };
 }
