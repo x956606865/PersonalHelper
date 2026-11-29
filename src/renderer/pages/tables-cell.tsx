@@ -1,0 +1,374 @@
+import { useEffect, useRef, useState } from 'react';
+import { newTableEntityId, tagColors } from '../../contracts/tables';
+import type {
+  CellValue,
+  SelectOption,
+  TableColumn,
+  TableCommand,
+  TagColor,
+} from '../../contracts/tables';
+import { formatNumberValue, nextTagColor, resolveOptionMap } from '../../core/tables-columns';
+import { Icon } from '../components/icon';
+
+export function TagPill({ label, color, onRemove }: { label: string; color: TagColor | null; onRemove?: () => void }) {
+  const toneClass = color ? ` tone-${color}` : ' tone-neutral';
+  return (
+    <span className={`tbl-tag${toneClass}`}>
+      <span className="ellipsis">{label}</span>
+      {onRemove && (
+        <button
+          type="button"
+          className="tbl-tag-remove"
+          aria-label={`移除 ${label}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+        >
+          <Icon name="x" size={12} />
+        </button>
+      )}
+    </span>
+  );
+}
+
+export function CellDisplay({
+  column,
+  value,
+  rollupText,
+  onToggleCheckbox,
+  onOpenLink,
+}: {
+  column: TableColumn;
+  value: CellValue | undefined;
+  rollupText?: string;
+  onToggleCheckbox: (next: boolean) => void;
+  onOpenLink: (url: string) => void;
+}) {
+  if (column.type === 'checkbox') {
+    const checked = value === true;
+    return (
+      <div className="tbl-cell-inline">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={checked}
+          aria-label={column.name}
+          className={`tbl-checkbox${checked ? ' checked' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleCheckbox(!checked);
+          }}
+        >
+          {checked && <Icon name="check" size={12} strokeWidth={2.5} />}
+        </button>
+        {rollupText && <span className="tbl-rollup-chip num" title="子项汇总">{rollupText}</span>}
+      </div>
+    );
+  }
+
+  const isEmpty =
+    value === null ||
+    value === undefined ||
+    (typeof value === 'string' && value.trim() === '') ||
+    (Array.isArray(value) && value.length === 0);
+
+  if (isEmpty) {
+    if (rollupText) {
+      return <span className="tbl-rollup-chip num" title="子项自动汇总">{rollupText}</span>;
+    }
+    return <span className="tbl-cell-placeholder">—</span>;
+  }
+
+  if (column.type === 'number' && typeof value === 'number') {
+    return (
+      <div className="tbl-cell-inline tbl-cell-num">
+        <span className="num">{formatNumberValue(value, column.numberFormat)}</span>
+        {rollupText && <span className="tbl-rollup-sub num">子项 {rollupText}</span>}
+      </div>
+    );
+  }
+
+  if (column.type === 'select' && typeof value === 'string') {
+    const opt = resolveOptionMap(column.options).get(value);
+    return (
+      <div className="tbl-cell-inline">
+        {opt ? <TagPill label={opt.label} color={opt.color} /> : <span className="tbl-cell-placeholder">—</span>}
+        {rollupText && <span className="tbl-rollup-sub num">{rollupText}</span>}
+      </div>
+    );
+  }
+
+  if (column.type === 'multiSelect' && Array.isArray(value)) {
+    const map = resolveOptionMap(column.options);
+    const items = value.map((id) => map.get(id)).filter((o): o is SelectOption => Boolean(o));
+    return (
+      <div className="tbl-tags-wrap">
+        {items.map((opt) => <TagPill key={opt.id} label={opt.label} color={opt.color} />)}
+      </div>
+    );
+  }
+
+  if (column.type === 'date' && typeof value === 'string') {
+    return <span className="tbl-date-pill num">{value}</span>;
+  }
+
+  if (column.type === 'url' && typeof value === 'string') {
+    return (
+      <div className="tbl-cell-inline">
+        <button
+          type="button"
+          className="tbl-link-btn ellipsis"
+          title={`在浏览器打开 ${value}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenLink(value);
+          }}
+        >
+          <Icon name="link" size={12} />
+          <span className="ellipsis">{value}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return <span className="tbl-cell-text ellipsis">{String(value)}</span>;
+}
+
+export function CellInlineEditor({
+  rowId,
+  column,
+  value,
+  onCommand,
+  onDone,
+}: {
+  rowId: string;
+  column: TableColumn;
+  value: CellValue | undefined;
+  onCommand: (cmd: TableCommand) => void;
+  onDone: () => void;
+}) {
+  if (column.type === 'select' || column.type === 'multiSelect') {
+    return (
+      <SelectCellPicker
+        rowId={rowId}
+        column={column}
+        value={value}
+        onCommand={onCommand}
+        onDone={onDone}
+      />
+    );
+  }
+
+  return (
+    <ScalarCellInput
+      rowId={rowId}
+      column={column}
+      value={value}
+      onCommand={onCommand}
+      onDone={onDone}
+    />
+  );
+}
+
+function ScalarCellInput({
+  rowId,
+  column,
+  value,
+  onCommand,
+  onDone,
+}: {
+  rowId: string;
+  column: TableColumn;
+  value: CellValue | undefined;
+  onCommand: (cmd: TableCommand) => void;
+  onDone: () => void;
+}) {
+  const initial = value === null || value === undefined ? '' : String(value);
+  const [draft, setDraft] = useState(initial);
+  const committed = useRef(false);
+
+  const commit = (raw: string) => {
+    if (committed.current) return;
+    committed.current = true;
+    const trimmed = column.type === 'text' ? raw : raw.trim();
+    if (trimmed !== initial) {
+      onCommand({
+        kind: 'row.updateCell',
+        rowId,
+        columnId: column.id,
+        value: trimmed === '' ? null : trimmed,
+      });
+    }
+    onDone();
+  };
+
+  return (
+    <input
+      autoFocus
+      className="tbl-inline-input"
+      type={column.type === 'date' ? 'date' : 'text'}
+      inputMode={column.type === 'number' ? 'decimal' : undefined}
+      aria-label={`编辑 ${column.name}`}
+      value={draft}
+      placeholder={column.type === 'url' ? 'https://...' : column.type === 'number' ? '输入数值' : '输入内容'}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => commit(draft)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          commit(draft);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          committed.current = true;
+          onDone();
+        }
+      }}
+    />
+  );
+}
+
+function SelectCellPicker({
+  rowId,
+  column,
+  value,
+  onCommand,
+  onDone,
+}: {
+  rowId: string;
+  column: TableColumn;
+  value: CellValue | undefined;
+  onCommand: (cmd: TableCommand) => void;
+  onDone: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [chosenColor, setChosenColor] = useState<TagColor>(() => nextTagColor((column.options ?? []).length));
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocPointer = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) onDone();
+    };
+    document.addEventListener('mousedown', onDocPointer);
+    return () => document.removeEventListener('mousedown', onDocPointer);
+  }, [onDone]);
+
+  const isMulti = column.type === 'multiSelect';
+  const selectedIds: string[] = isMulti
+    ? (Array.isArray(value) ? value : [])
+    : (typeof value === 'string' ? [value] : []);
+
+  const options = column.options ?? [];
+  const trimmed = query.trim();
+  const filtered = trimmed
+    ? options.filter((opt) => opt.label.toLowerCase().includes(trimmed.toLowerCase()))
+    : options;
+  const exactExists = options.some((opt) => opt.label.toLowerCase() === trimmed.toLowerCase());
+
+  const toggleOption = (optId: string) => {
+    if (isMulti) {
+      const next = selectedIds.includes(optId)
+        ? selectedIds.filter((id) => id !== optId)
+        : [...selectedIds, optId];
+      onCommand({ kind: 'row.updateCell', rowId, columnId: column.id, value: next });
+    } else {
+      const next = selectedIds[0] === optId ? null : optId;
+      onCommand({ kind: 'row.updateCell', rowId, columnId: column.id, value: next });
+      onDone();
+    }
+  };
+
+  const createAndSelect = () => {
+    if (!trimmed) return;
+    const optionId = newTableEntityId();
+    onCommand({ kind: 'column.addOption', columnId: column.id, optionId, label: trimmed, color: chosenColor });
+    if (isMulti) {
+      onCommand({ kind: 'row.updateCell', rowId, columnId: column.id, value: [...selectedIds, optionId] });
+      setQuery('');
+      setChosenColor(nextTagColor(options.length + 1));
+    } else {
+      onCommand({ kind: 'row.updateCell', rowId, columnId: column.id, value: optionId });
+      onDone();
+    }
+  };
+
+  return (
+    <div ref={wrapRef} className="tbl-select-popover" onClick={(e) => e.stopPropagation()}>
+      <input
+        autoFocus
+        type="text"
+        className="input full tbl-select-search"
+        placeholder="搜索或输入新选项回车创建…"
+        aria-label={`选择或创建 ${column.name}`}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onDone();
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (trimmed && !exactExists) createAndSelect();
+            else if (filtered[0]) toggleOption(filtered[0].id);
+          }
+        }}
+      />
+      <div className="tbl-select-list">
+        {filtered.map((opt) => {
+          const active = selectedIds.includes(opt.id);
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              className={`tbl-select-item${active ? ' active' : ''}`}
+              aria-pressed={active}
+              onClick={() => toggleOption(opt.id)}
+            >
+              <TagPill label={opt.label} color={opt.color} />
+              {active && <Icon name="check" size={14} />}
+            </button>
+          );
+        })}
+        {!isMulti && selectedIds.length > 0 && !trimmed && (
+          <button
+            type="button"
+            className="tbl-select-item subtle"
+            onClick={() => {
+              onCommand({ kind: 'row.updateCell', rowId, columnId: column.id, value: null });
+              onDone();
+            }}
+          >
+            清空选择
+          </button>
+        )}
+        {trimmed && !exactExists && (
+          <div className="tbl-select-create">
+            <button type="button" className="tbl-select-item create" onClick={createAndSelect}>
+              <Icon name="plus" size={14} />
+              <span>创建</span>
+              <TagPill label={trimmed} color={chosenColor} />
+            </button>
+            <div className="tbl-color-dots" role="group" aria-label="标签颜色">
+              {tagColors.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={c}
+                  aria-pressed={chosenColor === c}
+                  className={`tbl-color-dot tone-${c}${chosenColor === c ? ' active' : ''}`}
+                  onClick={() => setChosenColor(c)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

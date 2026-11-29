@@ -51,6 +51,9 @@ import { describeOwned, QuitCoordinator, QUIT_STOP_DEADLINE_MS } from './quit-co
 import { createTray } from './tray';
 import { DockHost } from './dock-host';
 import { DashboardHost } from './dashboard-host';
+import { FileTablesStore } from './tables-store';
+import { TablesHost } from './tables-host';
+import { tablesChannels, tablesOperationNames, TABLES_CHANGED_CHANNEL } from '../contracts/tables-wire';
 import { DockerHost } from './docker-host';
 import { LocalToolsHost } from './local-tools-host';
 import { localToolsChannels, localToolsOperationNames } from '../contracts/local-tools-wire';
@@ -1269,6 +1272,17 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(dashboardChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
         return dashboardHost.request(operation, args[0]);
+      });
+    }
+    const tablesHost = new TablesHost({
+      store: new FileTablesStore(path.join(userData, 'tables')),
+      openExternal: url => shell.openExternal(url),
+      onChanged: () => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(TABLES_CHANGED_CHANNEL); },
+    });
+    for (const operation of tablesOperationNames) {
+      ipcMain.handle(tablesChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return tablesHost.request(operation, args[0]);
       });
     }
     // DASH-R8: `docker` usually lives on the login PATH, which a Finder-launched app does not have; read it on first use.

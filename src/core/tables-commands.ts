@@ -1,0 +1,658 @@
+import { newTableEntityId, tableDocumentSchema } from '../contracts/tables';
+import type {
+  CellValue,
+  TableColumn,
+  TableCommand,
+  TableDocument,
+  TableIcon,
+  TableRow,
+  TableSummary,
+  TableView,
+} from '../contracts/tables';
+import { success, validate } from '../contracts/result';
+import type { Result } from '../contracts/result';
+import { COLUMN_SPECS, nextTagColor, normalizeCellValue } from './tables-columns';
+import { initialRanks, rankBetween } from './tables-rank';
+
+function rejected(message: string): Result<never> {
+  return {
+    ok: false,
+    error: { code: 'VALIDATION_ERROR', writeOutcome: 'not_committed', message, issues: [{ field: 'command', message }] },
+  };
+}
+
+function orderedSiblings(rows: readonly TableRow[], parentId: string | null): TableRow[] {
+  return rows
+    .filter((row) => row.parentId === parentId)
+    .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id.localeCompare(b.id)));
+}
+
+function collectSubtreeIds(rows: readonly TableRow[], rootId: string): Set<string> {
+  const byParent = new Map<string, string[]>();
+  for (const row of rows) {
+    if (!row.parentId) continue;
+    const list = byParent.get(row.parentId) ?? [];
+    list.push(row.id);
+    byParent.set(row.parentId, list);
+  }
+  const visited = new Set<string>([rootId]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const childId of byParent.get(current) ?? []) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+  return visited;
+}
+
+function defaultView(name = '全部层级', kind: 'table' | 'board' = 'table', boardColumnId: string | null = null): TableView {
+  return {
+    id: newTableEntityId(),
+    name,
+    kind,
+    groupBy: [],
+    boardColumnId,
+    filters: [],
+    sorts: [],
+    hiddenColumnIds: [],
+    titleWidth: 320,
+  };
+}
+
+export function createBlankTable(opts: {
+  id?: string;
+  name: string;
+  icon?: TableIcon;
+  group?: string | null;
+  projectId?: string | null;
+  now: string;
+}): TableDocument {
+  const statusOptTodo = { id: newTableEntityId(), label: '待整理', color: 'amber' as const };
+  const statusOptActive = { id: newTableEntityId(), label: '进行中', color: 'sky' as const };
+  const statusOptDone = { id: newTableEntityId(), label: '已完成', color: 'emerald' as const };
+
+  const statusCol: TableColumn = {
+    id: newTableEntityId(),
+    name: '状态',
+    type: 'select',
+    width: 132,
+    rollup: 'filled',
+    options: [statusOptTodo, statusOptActive, statusOptDone],
+  };
+  const tagCol: TableColumn = {
+    id: newTableEntityId(),
+    name: '标签',
+    type: 'multiSelect',
+    width: 168,
+    rollup: 'none',
+    options: [
+      { id: newTableEntityId(), label: '日常', color: 'sakura' },
+      { id: newTableEntityId(), label: '重要', color: 'coral' },
+    ],
+  };
+  const numCol: TableColumn = {
+    id: newTableEntityId(),
+    name: '数值 / 预算',
+    type: 'number',
+    width: 132,
+    rollup: 'sum',
+    numberFormat: 'currency',
+  };
+  const dateCol: TableColumn = {
+    id: newTableEntityId(),
+    name: '日期',
+    type: 'date',
+    width: 140,
+    rollup: 'none',
+  };
+  const checkCol: TableColumn = {
+    id: newTableEntityId(),
+    name: '已确认',
+    type: 'checkbox',
+    width: 136,
+    rollup: 'checkedPercent',
+  };
+
+  const ranks = initialRanks(1);
+  return {
+    version: 1,
+    id: opts.id ?? newTableEntityId(),
+    name: opts.name.trim(),
+    icon: opts.icon ?? 'table',
+    group: opts.group ?? null,
+    projectId: opts.projectId ?? null,
+    columns: [statusCol, tagCol, numCol, dateCol, checkCol],
+    views: [
+      defaultView('多层级主表', 'table', null),
+      defaultView('状态看板', 'board', statusCol.id),
+    ],
+    rows: [
+      {
+        id: newTableEntityId(),
+        parentId: null,
+        rank: ranks[0]!,
+        title: '第一条记录',
+        collapsed: false,
+        cells: { [statusCol.id]: statusOptTodo.id, [checkCol.id]: false },
+        note: '',
+        createdAt: opts.now,
+        updatedAt: opts.now,
+      },
+    ],
+    createdAt: opts.now,
+    updatedAt: opts.now,
+  };
+}
+
+export function createStarterTable(opts: { id?: string; now: string }): TableDocument {
+  const catLife = { id: newTableEntityId(), label: '居家与订阅', color: 'sakura' as const };
+  const catGear = { id: newTableEntityId(), label: '桌面装备', color: 'sky' as const };
+  const catRead = { id: newTableEntityId(), label: '书影音清单', color: 'violet' as const };
+
+  const stPlan = { id: newTableEntityId(), label: '待评估', color: 'amber' as const };
+  const stKeep = { id: newTableEntityId(), label: '长期保留', color: 'emerald' as const };
+  const stDone = { id: newTableEntityId(), label: '已归档', color: 'slate' as const };
+
+  const tagMonth = { id: newTableEntityId(), label: '月付', color: 'teal' as const };
+  const tagYear = { id: newTableEntityId(), label: '年付', color: 'coral' as const };
+  const tagMust = { id: newTableEntityId(), label: '高频刚需', color: 'sakura' as const };
+
+  const colCategory: TableColumn = {
+    id: newTableEntityId(), name: '分类', type: 'select', width: 140, rollup: 'count',
+    options: [catLife, catGear, catRead],
+  };
+  const colStatus: TableColumn = {
+    id: newTableEntityId(), name: '状态', type: 'select', width: 128, rollup: 'filled',
+    options: [stPlan, stKeep, stDone],
+  };
+  const colDone: TableColumn = {
+    id: newTableEntityId(), name: '核对完成', type: 'checkbox', width: 140, rollup: 'checkedPercent',
+  };
+  const colCost: TableColumn = {
+    id: newTableEntityId(), name: '年度开销', type: 'number', width: 136, rollup: 'sum', numberFormat: 'currency',
+  };
+  const colTags: TableColumn = {
+    id: newTableEntityId(), name: '标签', type: 'multiSelect', width: 176, rollup: 'none',
+    options: [tagMonth, tagYear, tagMust],
+  };
+  const colDate: TableColumn = {
+    id: newTableEntityId(), name: '下次续费 / 节点', type: 'date', width: 148, rollup: 'min',
+  };
+  const colNoteText: TableColumn = {
+    id: newTableEntityId(), name: '简注', type: 'text', width: 200, rollup: 'none',
+  };
+
+  const rootRanks = initialRanks(3);
+  const subRanksA = initialRanks(3);
+  const subRanksB = initialRanks(2);
+
+  const rootSubsId = newTableEntityId();
+  const rootDeskId = newTableEntityId();
+  const rootReadId = newTableEntityId();
+
+  const rows: TableRow[] = [
+    {
+      id: rootSubsId, parentId: null, rank: rootRanks[0]!, title: '数字订阅与云服务总览', collapsed: false,
+      cells: { [colCategory.id]: catLife.id, [colStatus.id]: stKeep.id, [colDone.id]: false, [colNoteText.id]: '父行自动汇总子项开销与完成度' },
+      note: '## 年度订阅整理说明\n\n每年 12 月集中审视一次所有自动扣费项目，低频服务及时改为按月或停订。',
+      createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: newTableEntityId(), parentId: rootSubsId, rank: subRanksA[0]!, title: 'iCloud+ 2TB 家庭共享', collapsed: false,
+      cells: {
+        [colCategory.id]: catLife.id, [colStatus.id]: stKeep.id, [colDone.id]: true,
+        [colCost.id]: 816, [colTags.id]: [tagMonth.id, tagMust.id], [colDate.id]: '2026-12-15', [colNoteText.id]: '全设备相册与备份主力',
+      },
+      note: '与家人共享 2TB 空间，目前占用约 1.1TB。', createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: newTableEntityId(), parentId: rootSubsId, rank: subRanksA[1]!, title: '1Password 个人版', collapsed: false,
+      cells: {
+        [colCategory.id]: catLife.id, [colStatus.id]: stKeep.id, [colDone.id]: true,
+        [colCost.id]: 258, [colTags.id]: [tagYear.id, tagMust.id], [colDate.id]: '2027-02-10', [colNoteText.id]: '通行密钥与开发凭据归档',
+      },
+      note: '', createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: newTableEntityId(), parentId: rootSubsId, rank: subRanksA[2]!, title: '流媒体会员续订复盘', collapsed: false,
+      cells: {
+        [colCategory.id]: catLife.id, [colStatus.id]: stPlan.id, [colDone.id]: false,
+        [colCost.id]: 198, [colTags.id]: [tagYear.id], [colDate.id]: '2026-12-28', [colNoteText.id]: '近期打开率较低，到期前决定去留',
+      },
+      note: '', createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: rootDeskId, parentId: null, rank: rootRanks[1]!, title: '书桌人体工学升级清单', collapsed: false,
+      cells: { [colCategory.id]: catGear.id, [colStatus.id]: stPlan.id, [colDone.id]: false, [colNoteText.id]: '分批置换，控制总预算' },
+      note: '优先解决屏幕高度与手腕支撑问题。', createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: newTableEntityId(), parentId: rootDeskId, rank: subRanksB[0]!, title: '铝镁合金显示器悬臂支架', collapsed: false,
+      cells: {
+        [colCategory.id]: catGear.id, [colStatus.id]: stKeep.id, [colDone.id]: true,
+        [colCost.id]: 399, [colTags.id]: [tagMust.id], [colDate.id]: '2026-11-20', [colNoteText.id]: '释放桌面纵深约 18cm',
+      },
+      note: '', createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: newTableEntityId(), parentId: rootDeskId, rank: subRanksB[1]!, title: '桌面屏幕挂灯（高显指版）', collapsed: false,
+      cells: {
+        [colCategory.id]: catGear.id, [colStatus.id]: stPlan.id, [colDone.id]: false,
+        [colCost.id]: 549, [colTags.id]: [], [colDate.id]: '2026-12-12', [colNoteText.id]: '对比无线旋钮手感后再下单',
+      },
+      note: '', createdAt: opts.now, updatedAt: opts.now,
+    },
+    {
+      id: rootReadId, parentId: null, rank: rootRanks[2]!, title: '《Designing Data-Intensive Applications》重读笔记', collapsed: false,
+      cells: {
+        [colCategory.id]: catRead.id, [colStatus.id]: stKeep.id, [colDone.id]: false,
+        [colCost.id]: 0, [colTags.id]: [tagMust.id], [colDate.id]: '2027-01-15', [colNoteText.id]: '重点整理第 7～9 章事务与共识模型',
+      },
+      note: '在右侧抽屉里可以随时补充每章的读书摘要。', createdAt: opts.now, updatedAt: opts.now,
+    },
+  ];
+
+  const mainView = defaultView('全部层级', 'table', null);
+  const groupedView: TableView = {
+    ...defaultView('按分类分组', 'table', null),
+    groupBy: [colCategory.id],
+  };
+  const boardView = defaultView('状态看板', 'board', colStatus.id);
+
+  return {
+    version: 1,
+    id: opts.id ?? newTableEntityId(),
+    name: '日常整理示例',
+    icon: 'sparkles',
+    group: '个人日常',
+    projectId: null,
+    columns: [colCategory, colStatus, colDone, colCost, colTags, colDate, colNoteText],
+    views: [mainView, groupedView, boardView],
+    rows,
+    createdAt: opts.now,
+    updatedAt: opts.now,
+  };
+}
+
+function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<TableDocument> | null {
+  if (command.kind === 'column.add') {
+    if (doc.columns.length >= 60) return rejected('单张表最多添加 60 个自定义列。');
+    const spec = COLUMN_SPECS[command.type];
+    const col: TableColumn = {
+      id: command.id ?? newTableEntityId(),
+      name: command.name.trim(),
+      type: command.type,
+      width: command.type === 'checkbox' ? 136 : 148,
+      rollup: spec.defaultRollup,
+      ...(command.type === 'number' ? { numberFormat: command.numberFormat ?? 'plain' } : {}),
+      ...(command.type === 'select' || command.type === 'multiSelect' ? { options: [] } : {}),
+    };
+    return success({ ...doc, columns: [...doc.columns, col] });
+  }
+
+  if (command.kind === 'column.update') {
+    const existing = doc.columns.find((c) => c.id === command.columnId);
+    if (!existing) return rejected('找不到要修改的列。');
+    const nextType = command.type ?? existing.type;
+    const spec = COLUMN_SPECS[nextType];
+    const nextRollup = command.rollup ?? (nextType === existing.type ? existing.rollup : spec.defaultRollup);
+    const updatedCol: TableColumn = {
+      id: existing.id,
+      name: command.name?.trim() ?? existing.name,
+      type: nextType,
+      width: existing.width,
+      rollup: spec.supportedRollups.includes(nextRollup) ? nextRollup : spec.defaultRollup,
+      ...(nextType === 'number' ? { numberFormat: command.numberFormat ?? existing.numberFormat ?? 'plain' } : {}),
+      ...(nextType === 'select' || nextType === 'multiSelect'
+        ? { options: command.options ?? existing.options ?? [] }
+        : {}),
+    };
+    const nextRows = nextType === existing.type
+      ? doc.rows
+      : doc.rows.map((row) => {
+          const normalized = normalizeCellValue(updatedCol, row.cells[existing.id]);
+          const nextCells = { ...row.cells };
+          if (normalized === null || (Array.isArray(normalized) && normalized.length === 0)) delete nextCells[existing.id];
+          else nextCells[existing.id] = normalized;
+          return { ...row, cells: nextCells };
+        });
+    return success({
+      ...doc,
+      columns: doc.columns.map((c) => (c.id === existing.id ? updatedCol : c)),
+      rows: nextRows,
+    });
+  }
+
+  if (command.kind === 'column.resize') {
+    if (command.target === 'title') {
+      const views = doc.views.map((v) =>
+        !command.viewId || v.id === command.viewId ? { ...v, titleWidth: Math.min(640, Math.max(160, command.width)) } : v,
+      );
+      return success({ ...doc, views });
+    }
+    const width = Math.min(560, Math.max(96, command.width));
+    return success({
+      ...doc,
+      columns: doc.columns.map((c) => (c.id === command.target ? { ...c, width } : c)),
+    });
+  }
+
+  if (command.kind === 'column.move') {
+    const idx = doc.columns.findIndex((c) => c.id === command.columnId);
+    if (idx < 0) return rejected('找不到要移动的列。');
+    const swapIdx = command.direction === 'left' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= doc.columns.length) return success(doc);
+    const columns = [...doc.columns];
+    const [moved] = columns.splice(idx, 1);
+    columns.splice(swapIdx, 0, moved!);
+    return success({ ...doc, columns });
+  }
+
+  if (command.kind === 'column.delete') {
+    const removedId = command.columnId;
+    if (!doc.columns.some((c) => c.id === removedId)) return rejected('找不到要删除的列。');
+    const columns = doc.columns.filter((c) => c.id !== removedId);
+    const fallbackBoardCol = columns.find((c) => c.type === 'select')?.id ?? null;
+    const views = doc.views.map((view) => ({
+      ...view,
+      groupBy: view.groupBy.filter((id) => id !== removedId),
+      boardColumnId: view.boardColumnId === removedId ? fallbackBoardCol : view.boardColumnId,
+      filters: view.filters.filter((f) => f.columnId !== removedId),
+      sorts: view.sorts.filter((s) => s.columnId !== removedId),
+      hiddenColumnIds: view.hiddenColumnIds.filter((id) => id !== removedId),
+    }));
+    const rows = doc.rows.map((row) => {
+      if (!(removedId in row.cells)) return row;
+      const cells = { ...row.cells };
+      delete cells[removedId];
+      return { ...row, cells };
+    });
+    return success({ ...doc, columns, views, rows });
+  }
+
+  if (command.kind === 'column.addOption') {
+    const col = doc.columns.find((c) => c.id === command.columnId);
+    if (!col || (col.type !== 'select' && col.type !== 'multiSelect')) {
+      return rejected('该列不支持选项标签。');
+    }
+    const label = command.label.trim();
+    const existing = (col.options ?? []).find((opt) => opt.label.toLowerCase() === label.toLowerCase());
+    if (existing) return success(doc);
+    const nextOpt = {
+      id: command.optionId ?? newTableEntityId(),
+      label,
+      color: command.color ?? nextTagColor((col.options ?? []).length),
+    };
+    return success({
+      ...doc,
+      columns: doc.columns.map((c) => (c.id === col.id ? { ...c, options: [...(c.options ?? []), nextOpt] } : c)),
+    });
+  }
+
+  return null;
+}
+
+function applyViewCommand(doc: TableDocument, command: TableCommand): Result<TableDocument> | null {
+  if (command.kind === 'view.add') {
+    if (doc.views.length >= 24) return rejected('单张表最多保存 24 个视图。');
+    const boardCol = command.viewKind === 'board'
+      ? (command.boardColumnId ?? doc.columns.find((c) => c.type === 'select')?.id ?? null)
+      : null;
+    const view: TableView = {
+      ...defaultView(command.name.trim(), command.viewKind, boardCol),
+      id: command.id ?? newTableEntityId(),
+    };
+    return success({ ...doc, views: [...doc.views, view] });
+  }
+
+  if (command.kind === 'view.update') {
+    if (!doc.views.some((v) => v.id === command.viewId)) return rejected('找不到要修改的视图。');
+    const validCols = new Set(doc.columns.map((c) => c.id));
+    const views = doc.views.map((view) => {
+      if (view.id !== command.viewId) return view;
+      const nextKind = command.viewKind ?? view.kind;
+      return {
+        ...view,
+        name: command.name?.trim() ?? view.name,
+        kind: nextKind,
+        groupBy: command.groupBy ? command.groupBy.filter((id) => validCols.has(id)).slice(0, 2) : view.groupBy,
+        boardColumnId: command.boardColumnId !== undefined
+          ? command.boardColumnId
+          : nextKind === 'board' && !view.boardColumnId
+            ? (doc.columns.find((c) => c.type === 'select')?.id ?? null)
+            : view.boardColumnId,
+        filters: command.filters ?? view.filters,
+        sorts: command.sorts ?? view.sorts,
+        hiddenColumnIds: command.hiddenColumnIds
+          ? command.hiddenColumnIds.filter((id) => validCols.has(id))
+          : view.hiddenColumnIds,
+      };
+    });
+    return success({ ...doc, views });
+  }
+
+  if (command.kind === 'view.delete') {
+    if (doc.views.length <= 1) return rejected('至少需要保留一个视图。');
+    if (!doc.views.some((v) => v.id === command.viewId)) return rejected('找不到要删除的视图。');
+    return success({ ...doc, views: doc.views.filter((v) => v.id !== command.viewId) });
+  }
+
+  return null;
+}
+
+function applyRowCommand(doc: TableDocument, command: TableCommand, now: string): Result<TableDocument> | null {
+  if (command.kind === 'row.add') {
+    if (doc.rows.length >= 10000) return rejected('单张表最多保存 10,000 行记录。');
+    const parentId = command.parentId ?? null;
+    if (parentId && !doc.rows.some((r) => r.id === parentId)) return rejected('找不到指定的父行。');
+
+    const siblings = orderedSiblings(doc.rows, parentId);
+    let rank: string;
+    if (command.afterRowId) {
+      const idx = siblings.findIndex((s) => s.id === command.afterRowId);
+      const left = idx >= 0 ? siblings[idx]!.rank : (siblings[siblings.length - 1]?.rank ?? null);
+      const right = idx >= 0 && idx + 1 < siblings.length ? siblings[idx + 1]!.rank : null;
+      rank = rankBetween(left, right);
+    } else {
+      rank = rankBetween(siblings[siblings.length - 1]?.rank ?? null, null);
+    }
+
+    const sanitizedCells: Record<string, CellValue> = {};
+    for (const col of doc.columns) {
+      if (command.cells && col.id in command.cells) {
+        const val = normalizeCellValue(col, command.cells[col.id]);
+        if (val !== null) sanitizedCells[col.id] = val;
+      } else if (col.type === 'checkbox') {
+        sanitizedCells[col.id] = false;
+      }
+    }
+
+    const newRow: TableRow = {
+      id: command.id ?? newTableEntityId(),
+      parentId,
+      rank,
+      title: command.title ?? '',
+      collapsed: false,
+      cells: sanitizedCells,
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const rows = doc.rows.map((r) => (r.id === parentId && r.collapsed ? { ...r, collapsed: false } : r));
+    return success({ ...doc, rows: [...rows, newRow] });
+  }
+
+  if (command.kind === 'row.updateCell') {
+    const target = doc.rows.find((r) => r.id === command.rowId);
+    if (!target) return rejected('找不到要修改的行。');
+    if (command.columnId === 'title') {
+      const title = typeof command.value === 'string' ? command.value.slice(0, 300) : '';
+      return success({
+        ...doc,
+        rows: doc.rows.map((r) => (r.id === target.id ? { ...r, title, updatedAt: now } : r)),
+      });
+    }
+    const col = doc.columns.find((c) => c.id === command.columnId);
+    if (!col) return rejected('找不到要修改的列。');
+    const normalized = normalizeCellValue(col, command.value);
+    const cells = { ...target.cells };
+    if (normalized === null || (Array.isArray(normalized) && normalized.length === 0)) delete cells[col.id];
+    else cells[col.id] = normalized;
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => (r.id === target.id ? { ...r, cells, updatedAt: now } : r)),
+    });
+  }
+
+  if (command.kind === 'row.updateNote') {
+    if (!doc.rows.some((r) => r.id === command.rowId)) return rejected('找不到要修改备注的行。');
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => (r.id === command.rowId ? { ...r, note: command.note, updatedAt: now } : r)),
+    });
+  }
+
+  if (command.kind === 'row.indent') {
+    const target = doc.rows.find((r) => r.id === command.rowId);
+    if (!target) return rejected('找不到要缩进的行。');
+    const siblings = orderedSiblings(doc.rows, target.parentId);
+    const idx = siblings.findIndex((s) => s.id === target.id);
+    if (idx <= 0) return success(doc);
+    const newParent = siblings[idx - 1]!;
+    const newSiblings = orderedSiblings(doc.rows, newParent.id);
+    const nextRank = rankBetween(newSiblings[newSiblings.length - 1]?.rank ?? null, null);
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => {
+        if (r.id === target.id) return { ...r, parentId: newParent.id, rank: nextRank, updatedAt: now };
+        if (r.id === newParent.id && r.collapsed) return { ...r, collapsed: false };
+        return r;
+      }),
+    });
+  }
+
+  if (command.kind === 'row.outdent') {
+    const target = doc.rows.find((r) => r.id === command.rowId);
+    if (!target || !target.parentId) return success(doc);
+    const parent = doc.rows.find((r) => r.id === target.parentId);
+    const grandParentId = parent?.parentId ?? null;
+    const auntSiblings = orderedSiblings(doc.rows, grandParentId);
+    const parentIdx = parent ? auntSiblings.findIndex((s) => s.id === parent.id) : -1;
+    const left = parentIdx >= 0 ? auntSiblings[parentIdx]!.rank : (auntSiblings[auntSiblings.length - 1]?.rank ?? null);
+    const right = parentIdx >= 0 && parentIdx + 1 < auntSiblings.length ? auntSiblings[parentIdx + 1]!.rank : null;
+    const nextRank = rankBetween(left, right);
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => (r.id === target.id ? { ...r, parentId: grandParentId, rank: nextRank, updatedAt: now } : r)),
+    });
+  }
+
+  if (command.kind === 'row.move') {
+    const target = doc.rows.find((r) => r.id === command.rowId);
+    if (!target) return rejected('找不到要移动的行。');
+    if (command.parentId !== null && !doc.rows.some((r) => r.id === command.parentId)) {
+      return rejected('目标父行不存在。');
+    }
+    const subtree = collectSubtreeIds(doc.rows, target.id);
+    if (command.parentId !== null && subtree.has(command.parentId)) {
+      return rejected('不能将父行移动到其自身或子行内部。');
+    }
+
+    const siblings = orderedSiblings(doc.rows, command.parentId).filter((s) => s.id !== target.id);
+    let nextRank: string;
+    if (command.beforeRowId) {
+      const beforeIdx = siblings.findIndex((s) => s.id === command.beforeRowId);
+      if (beforeIdx < 0) {
+        nextRank = rankBetween(siblings[siblings.length - 1]?.rank ?? null, null);
+      } else {
+        const left = beforeIdx > 0 ? siblings[beforeIdx - 1]!.rank : null;
+        const right = siblings[beforeIdx]!.rank;
+        nextRank = rankBetween(left, right);
+      }
+    } else {
+      nextRank = rankBetween(siblings[siblings.length - 1]?.rank ?? null, null);
+    }
+
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => {
+        if (r.id === target.id) return { ...r, parentId: command.parentId, rank: nextRank, updatedAt: now };
+        if (r.id === command.parentId && r.collapsed) return { ...r, collapsed: false };
+        return r;
+      }),
+    });
+  }
+
+  if (command.kind === 'row.toggleCollapsed') {
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => (r.id === command.rowId ? { ...r, collapsed: !r.collapsed } : r)),
+    });
+  }
+
+  if (command.kind === 'row.setAllCollapsed') {
+    const parentIds = new Set(doc.rows.map((r) => r.parentId).filter((id): id is string => id !== null));
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => (parentIds.has(r.id) ? { ...r, collapsed: command.collapsed } : r)),
+    });
+  }
+
+  if (command.kind === 'row.delete') {
+    if (!doc.rows.some((r) => r.id === command.rowId)) return rejected('找不到要删除的行。');
+    const toRemove = collectSubtreeIds(doc.rows, command.rowId);
+    return success({
+      ...doc,
+      rows: doc.rows.filter((r) => !toRemove.has(r.id)),
+    });
+  }
+
+  return null;
+}
+
+export function toTableSummary(doc: TableDocument): TableSummary {
+  return {
+    id: doc.id,
+    name: doc.name,
+    icon: doc.icon,
+    group: doc.group,
+    projectId: doc.projectId,
+    rowCount: doc.rows.length,
+    columnCount: doc.columns.length,
+    updatedAt: doc.updatedAt,
+  };
+}
+
+export function duplicateTableDocument(source: TableDocument, now: string): TableDocument {
+  const rowIdMap = new Map(source.rows.map((row) => [row.id, newTableEntityId()]));
+  return {
+    ...structuredClone(source),
+    id: newTableEntityId(),
+    name: `${source.name} 副本`.slice(0, 80),
+    views: source.views.map((view) => ({ ...structuredClone(view), id: newTableEntityId() })),
+    rows: source.rows.map((row) => ({
+      ...structuredClone(row),
+      id: rowIdMap.get(row.id)!,
+      parentId: row.parentId ? (rowIdMap.get(row.parentId) ?? null) : null,
+      createdAt: now,
+      updatedAt: now,
+    })),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function applyTableCommand(doc: TableDocument, command: TableCommand, now: string): Result<TableDocument> {
+  const outcome =
+    applyColumnCommand(doc, command) ??
+    applyViewCommand(doc, command) ??
+    applyRowCommand(doc, command, now);
+  if (!outcome) return rejected('未知的表格操作。');
+  if (!outcome.ok) return outcome;
+  const stamped: TableDocument = { ...outcome.value, updatedAt: now };
+  return validate(tableDocumentSchema, stamped);
+}

@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { newTableEntityId } from '../src/contracts/tables';
+import { createStarterTable } from '../src/core/tables-commands';
+import { projectTableView } from '../src/core/tables-projection';
+import { TablesGrid } from '../src/renderer/pages/tables-grid';
+import { TablesBoard } from '../src/renderer/pages/tables-board';
+import { TablesDrawer } from '../src/renderer/pages/tables-drawer';
+
+type ElementNode = DefaultTreeAdapterMap['element'];
+type ChildNode = DefaultTreeAdapterMap['childNode'];
+
+function isElement(node: ChildNode): node is ElementNode {
+  return 'tagName' in node;
+}
+
+function walkElements(nodes: ChildNode[], visit: (el: ElementNode) => void): void {
+  for (const node of nodes) {
+    if (isElement(node)) {
+      visit(node);
+      walkElements(node.childNodes, visit);
+    }
+  }
+}
+
+describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and no-single-side-bar rules', () => {
+  it('renders multi-level tree rows, parent rollups, board lanes, and side-peek drawer with zero inline style attributes', () => {
+    const doc = createStarterTable({ id: newTableEntityId(), now: '2026-11-30T01:45:00.000Z' });
+    const mainView = doc.views[0]!;
+    const projection = projectTableView(doc, mainView, '');
+
+    const gridHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={doc.rows[0]!.id}
+        activeCell={{ rowId: doc.rows[0]!.id, columnId: 'title' }}
+        editingCell={null}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+
+    assert.ok(gridHtml.includes('tbl-depth-0'), 'renders root depth class');
+    assert.ok(gridHtml.includes('tbl-depth-1'), 'renders nested child depth class');
+    assert.ok(gridHtml.includes('¥1,272'), 'renders computed parent currency rollup');
+
+    const boardView = doc.views.find((v) => v.kind === 'board')!;
+    const boardProjection = projectTableView(doc, boardView, '');
+    const boardHtml = renderToStaticMarkup(
+      <TablesBoard
+        doc={doc}
+        projection={boardProjection}
+        selectedRowId={null}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+      />,
+    );
+    assert.ok(boardHtml.includes('长期保留'), 'renders select option board lane');
+
+    const drawerHtml = renderToStaticMarkup(
+      <TablesDrawer
+        doc={doc}
+        row={doc.rows[0]!}
+        onClose={() => {}}
+        onSelectRow={() => {}}
+        onCommand={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(drawerHtml.includes('iCloud+ 2TB 家庭共享'), 'drawer lists direct sub-items for quick jump');
+    assert.ok(drawerHtml.includes('年度订阅整理说明'), 'drawer renders row markdown note');
+
+    // Enforce strict CSP safety: zero `style` attributes on any rendered DOM element
+    for (const html of [gridHtml, boardHtml, drawerHtml]) {
+      const frag = parseFragment(html);
+      walkElements(frag.childNodes, (el) => {
+        const inlineStyle = el.attrs.find((a) => a.name === 'style');
+        assert.equal(inlineStyle, undefined, `<${el.tagName}> must not emit inline style attribute under CSP`);
+      });
+    }
+  });
+
+  it('keeps tables.css free of single-side emphasis/selection/tree color bars', () => {
+    const css = readFileSync('src/renderer/pages/tables.css', 'utf8');
+    assert.ok(!/border-(left|right|top|bottom)\s*:\s*[234]px/i.test(css), 'must not use thick single-side accent bars');
+  });
+});

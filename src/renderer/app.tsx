@@ -15,6 +15,7 @@ import { TodayPage } from './pages/today';
 import { CalendarPage } from './pages/calendar';
 import { TodoPage } from './pages/todo';
 import { ProjectsPage } from './pages/projects';
+import { TablesPage } from './pages/tables';
 import { DashboardPage } from './pages/dashboard';
 import { PinboardPage } from './pages/pinboard';
 import { ToolsPage } from './pages/tools';
@@ -31,6 +32,7 @@ export type Route =
   | { page: 'calendar'; date?: string }
   | { page: 'todo'; view?: TaskView; taskId?: string }
   | { page: 'projects'; projectId?: string; tab?: ProjectTab }
+  | { page: 'tables'; tableId?: string }
   | { page: 'pinboard' }
   | { page: 'settings'; section?:'ai' }
   | { page: 'tools' }
@@ -47,6 +49,7 @@ const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key?: st
   { page: 'calendar', label: '日历', icon: 'calendar', key: '2' },
   { page: 'todo', label: '待办', icon: 'listChecks', key: '3' },
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
+  ...(api.tables ? [{ page: 'tables', label: '表格', icon: 'table' }] as const : []),
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
   ...(api.rss ? [{page:'rss',label:'RSS',icon:'rss'}] as const : []),
@@ -123,6 +126,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
       {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
       {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
       {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
+      {route.page === 'tables' && api.tables && <TablesPage key="tables" requestedTableId={route.tableId} navigate={navigate} />}
       {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
       {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible} requestedId={route.page==='http'?route.projectId:undefined} navigate={navigate}/>}
       {route.page === 'rss' && <RssPage/>}

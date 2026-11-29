@@ -2,6 +2,7 @@
 
 ## Active
 
+- [FTR-2026-11-30-tables](active/FTR-2026-11-30-tables/IMPLEMENTATION_PLAN.md) — 多层级表格模块：M1 契约、列类型注册表、纯函数命令归约器与多层级投影管线；M2 独立原子文件存储、IPC Host 与 Client/Mock；M3 模块化多层级表格、看板与右侧详情抽屉 UI；M4 打包、针对性 E2E 与截图自审。（M1–M4 已完成，待归档）
 - [FTR-2026-11-28-git-workbench-v2](active/FTR-2026-11-28-git-workbench-v2/IMPLEMENTATION_PLAN.md) — Git 工作台体验升级：M1 左栏顶部 5 图标 Tab 同级主从重构、间距修复与全局图标 Hover 提示；M2 软件级本地忽略与冲突/报错自动穿透告警；M3 基于词法 Token 流的格式化差异智能过滤与「仅格式」标记；M4 打包、针对性 E2E 与截图自审。（M1–M4 已完成，待归档）
 - [FTR-2026-11-28-git-workbench](active/FTR-2026-11-28-git-workbench/IMPLEMENTATION_PLAN.md) — VS Code 全体验 Git 源代码管理工作台与三路冲突解决器：M1 变更树（List/Tree）与 Commit/Amend；M2 行内/并排高精度 Diff 与轻量语法着色；M3 Hunk 与多选行局部暂存/还原；M4 应用内三路冲突点选合并与实时合成解决器；M5 Stash 预览、分支管理、提交历史检查器与单文件 Timeline；M6 打包、10 场景 E2E 与深浅主题截图自审。（M1–M6 已完成，待归档）
 - [FTR-2026-11-28-rss-experience](active/FTR-2026-11-28-rss-experience/IMPLEMENTATION_PLAN.md) — 通用 RSS 阅读器体验深化：M1 宽屏三栏分屏、上下篇切换、侧栏异常提示与右键菜单、列表摘要与快捷操作（不含快捷键）；M2 JSON Feed 1.1、主页自动发现与按需提取全文；M3 本地配图离线缓存、HTTP 304 条件刷新与关键词静音。（M1–M3 已完成，待归档）

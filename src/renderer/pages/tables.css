@@ -1,0 +1,1416 @@
+/* Multi-level Tables module. Strictly avoids single-side color bars and inline DOM styles. */
+
+.tbl-page {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  background: var(--background);
+}
+
+/* Left Table Directory Sidebar */
+.tbl-sidebar {
+  width: 236px;
+  flex: 0 0 236px;
+  display: flex;
+  flex-direction: column;
+  background: var(--sidebar);
+  border-right: 1px solid var(--sidebar-border);
+  min-height: 0;
+}
+
+.tbl-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 12px 10px 16px;
+  gap: 8px;
+}
+
+.tbl-side-heading {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  letter-spacing: 0.01em;
+}
+
+.tbl-side-search {
+  padding: 0 12px 8px;
+}
+
+.tbl-side-nav {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tbl-side-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tbl-side-group-label {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.tbl-side-item {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--foreground);
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+
+.tbl-side-item:hover {
+  background: var(--muted);
+}
+
+.tbl-side-item[aria-current="page"] {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  font-weight: 600;
+}
+
+.tbl-side-count {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  padding: 1px 6px;
+  border-radius: var(--radius-4xl);
+  background: color-mix(in oklch, var(--foreground) 6%, transparent);
+}
+
+.tbl-side-foot {
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--sidebar-border);
+}
+
+.tbl-full-btn {
+  width: 100%;
+}
+
+/* Main Workspace Shell */
+.tbl-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tbl-pad {
+  padding: 32px;
+}
+
+.tbl-empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.tbl-empty-state p {
+  max-width: 420px;
+}
+
+.tbl-head {
+  padding: 18px 24px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+
+.tbl-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tbl-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tbl-doc-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+}
+
+.tbl-doc-title {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.tbl-proj-badge {
+  border: 0;
+  cursor: pointer;
+}
+
+/* View Switcher Capsules */
+.tbl-views-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+
+.tbl-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.tbl-view-tab {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+
+.tbl-view-tab:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.tbl-view-tab.is-active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+
+.tbl-view-add {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tbl-view-add:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+/* Toolbar & Filter/Sort/Group Shelf */
+.tbl-toolbar-wrap {
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+
+.tbl-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 24px;
+}
+
+.tbl-search .input {
+  height: 28px;
+  width: 184px;
+  font-size: 13px;
+}
+
+.tbl-search svg {
+  top: 6px;
+}
+
+.tbl-tool-btn {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.tbl-tool-btn:hover {
+  background: var(--secondary-hover);
+}
+
+.tbl-tool-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tbl-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-4xl);
+  background: color-mix(in oklch, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tbl-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tbl-inline-label .select {
+  height: 28px;
+  font-size: 13px;
+}
+
+.tbl-tree-bulk {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tbl-config-shelf {
+  padding: 10px 24px 12px;
+  background: color-mix(in oklch, var(--muted) 55%, var(--background));
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tbl-shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tbl-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbl-rule-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tbl-rule-row .select,
+.tbl-rule-input {
+  height: 28px;
+  font-size: 13px;
+}
+
+.tbl-rule-input {
+  width: 180px;
+}
+
+/* Workspace Split: Grid/Board Canvas + Optional Side Peek Drawer */
+.tbl-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.tbl-canvas {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Multi-level Tree Grid */
+.tbl-grid-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.tbl-grid-surface:focus-visible {
+  outline: none;
+}
+
+.tbl-scroll-area {
+  flex: 1 1 auto;
+  overflow: auto;
+  background: var(--card);
+}
+
+.tbl-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  color: var(--foreground);
+}
+
+.tbl-th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--hairline);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-align: left;
+  user-select: none;
+}
+
+.tbl-th.tbl-sticky-col {
+  left: 0;
+  z-index: 5;
+  padding-left: 16px;
+  background: var(--muted);
+}
+
+.tbl-col-tail {
+  width: auto;
+  min-width: 48px;
+  border-right: 0 !important;
+}
+
+.tbl-th-inner,
+.tbl-th-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.tbl-th-btn:hover {
+  color: var(--foreground);
+}
+
+.tbl-th-type {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in oklch, var(--foreground) 7%, transparent);
+  color: var(--muted-foreground);
+  flex: 0 0 auto;
+}
+
+.tbl-sort-pill {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tbl-col-resizer {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  bottom: 4px;
+  width: 6px;
+  cursor: col-resize;
+  border-radius: 3px;
+}
+
+.tbl-col-resizer:hover {
+  background: color-mix(in oklch, var(--primary) 45%, transparent);
+}
+
+/* Rows & Cells */
+.tbl-td {
+  position: relative;
+  height: 38px;
+  padding: 0 10px;
+  background: var(--card);
+  color: var(--foreground);
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+  vertical-align: middle;
+}
+
+.tbl-td.tbl-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  padding-left: 12px;
+  background: var(--card);
+}
+
+.tbl-row:hover .tbl-td {
+  background: color-mix(in oklch, var(--muted) 65%, var(--card));
+}
+
+.tbl-row.is-selected .tbl-td {
+  background: color-mix(in oklch, var(--accent) 42%, var(--card));
+}
+
+/* Complete 4-sided rounded inset ring for cell focus (strictly no single-side bar) */
+.tbl-td.is-focused {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  border-radius: 4px;
+  z-index: 3;
+}
+
+.tbl-td.tbl-sticky-col.is-focused {
+  z-index: 4;
+}
+
+.tbl-row.is-parent .tbl-row-title-text {
+  font-weight: 600;
+}
+
+/* Multi-level Tree Indentation Classes (CSP-safe, 0..8 levels) */
+.tbl-title-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+}
+
+.tbl-depth-0 { padding-inline-start: 0; }
+.tbl-depth-1 { padding-inline-start: 22px; }
+.tbl-depth-2 { padding-inline-start: 44px; }
+.tbl-depth-3 { padding-inline-start: 66px; }
+.tbl-depth-4 { padding-inline-start: 88px; }
+.tbl-depth-5 { padding-inline-start: 110px; }
+.tbl-depth-6 { padding-inline-start: 132px; }
+.tbl-depth-7 { padding-inline-start: 154px; }
+.tbl-depth-8 { padding-inline-start: 176px; }
+
+.tbl-tree-toggle {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tbl-tree-toggle:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.tbl-tree-leaf {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  position: relative;
+}
+
+.tbl-tree-leaf::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in oklch, var(--muted-foreground) 45%, transparent);
+}
+
+.tbl-row-title-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--foreground);
+}
+
+.tbl-row-title-text.is-untitled,
+.tbl-board-card-title.is-untitled {
+  color: var(--muted-foreground);
+}
+
+.tbl-subcount-badge {
+  flex: 0 0 auto;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-4xl);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.tbl-note-indicator {
+  color: var(--muted-foreground);
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.tbl-row-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+  flex: 0 0 auto;
+}
+
+.tbl-row:hover .tbl-row-quick,
+.tbl-row:focus-within .tbl-row-quick,
+.tbl-row.is-selected .tbl-row-quick {
+  opacity: 1;
+}
+
+.tbl-quick-btn {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.tbl-quick-btn:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* Cell Display & Editors */
+.tbl-cell-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tbl-cell-num {
+  justify-content: flex-end;
+}
+
+.tbl-cell-placeholder {
+  color: color-mix(in oklch, var(--muted-foreground) 40%, transparent);
+  font-size: 12px;
+}
+
+.tbl-cell-text {
+  display: block;
+}
+
+.tbl-checkbox {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--input);
+  background: transparent;
+  color: var(--primary-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tbl-checkbox.checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.tbl-rollup-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-4xl);
+  background: color-mix(in oklch, var(--muted) 90%, var(--foreground) 4%);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.tbl-rollup-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.tbl-date-pill {
+  font-size: 12.5px;
+  color: var(--foreground);
+}
+
+.tbl-link-btn {
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in oklch, var(--accent) 55%, transparent);
+  color: var(--accent-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.tbl-link-btn:hover {
+  background: var(--accent);
+}
+
+.tbl-inline-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 13px;
+  outline: none;
+}
+
+.tbl-title-input {
+  flex: 1 1 auto;
+}
+
+/* Tag Palettes (Balanced for both Light & Dark themes) */
+.tbl-tags-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.tbl-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: var(--radius-4xl);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.tbl-tag-remove {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  opacity: 0.7;
+}
+
+.tbl-tag-remove:hover { opacity: 1; }
+
+.tone-sakura { background: light-dark(oklch(0.94 0.04 10), oklch(0.3 0.08 10)); color: light-dark(oklch(0.42 0.16 10), oklch(0.9 0.07 10)); }
+.tone-amber { background: light-dark(oklch(0.95 0.06 80), oklch(0.31 0.07 80)); color: light-dark(oklch(0.44 0.13 70), oklch(0.9 0.08 80)); }
+.tone-emerald { background: light-dark(oklch(0.94 0.05 160), oklch(0.29 0.07 160)); color: light-dark(oklch(0.39 0.11 160), oklch(0.89 0.08 160)); }
+.tone-sky { background: light-dark(oklch(0.94 0.04 235), oklch(0.29 0.07 235)); color: light-dark(oklch(0.4 0.12 235), oklch(0.9 0.07 235)); }
+.tone-violet { background: light-dark(oklch(0.94 0.04 295), oklch(0.29 0.07 295)); color: light-dark(oklch(0.41 0.13 295), oklch(0.9 0.07 295)); }
+.tone-coral { background: light-dark(oklch(0.94 0.05 35), oklch(0.3 0.08 35)); color: light-dark(oklch(0.44 0.15 35), oklch(0.9 0.07 35)); }
+.tone-teal { background: light-dark(oklch(0.94 0.04 195), oklch(0.29 0.06 195)); color: light-dark(oklch(0.39 0.1 195), oklch(0.89 0.06 195)); }
+.tone-slate, .tone-neutral { background: var(--secondary); color: var(--foreground); }
+
+/* Select / MultiSelect Popover */
+.tbl-td.is-editing {
+  overflow: visible;
+  z-index: 15;
+}
+
+.tbl-select-popover {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: 220px;
+  max-width: 280px;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbl-drawer-field-val {
+  position: relative;
+}
+
+.tbl-select-search {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.tbl-select-list {
+  max-height: 200px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tbl-select-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.tbl-select-item:hover,
+.tbl-select-item.active {
+  background: var(--muted);
+}
+
+.tbl-select-item.create {
+  justify-content: flex-start;
+}
+
+.tbl-select-create {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbl-color-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+}
+
+.tbl-color-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  padding: 0;
+}
+
+.tbl-color-dot.active {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+
+/* Multi-level Group Headers */
+.tbl-group-td {
+  padding: 6px 12px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+}
+
+.tbl-group-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.tbl-group-bar.is-sub {
+  margin-left: 20px;
+  background: color-mix(in oklch, var(--muted) 65%, var(--background));
+}
+
+.tbl-group-toggle {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tbl-group-summaries {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+/* Add Row & Sticky Summary Footer */
+.tbl-add-td {
+  padding: 4px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.tbl-add-row-btn {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.tbl-add-row-btn:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.tbl-shortcut-hint {
+  margin-left: 8px;
+  font-size: 11.5px;
+  opacity: 0.72;
+}
+
+.tbl-summary-row .tbl-td {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  height: 34px;
+  background: var(--muted);
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tbl-summary-row .tbl-sticky-col {
+  z-index: 4;
+}
+
+.tbl-summary-label {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+.tbl-empty-cell {
+  padding: 40px 24px;
+}
+
+.tbl-empty-inline {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* Kanban Board View */
+.tbl-board-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.tbl-board-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 20px 24px;
+  background: var(--background);
+}
+
+.tbl-board-lanes {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  min-height: 100%;
+}
+
+.tbl-board-lane {
+  width: 276px;
+  flex: 0 0 276px;
+  padding: 12px;
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklch, var(--muted) 75%, var(--background));
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tbl-board-lane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+.tbl-board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tbl-board-card {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: box-shadow var(--dur-fast), background-color var(--dur-fast);
+}
+
+.tbl-board-card:hover {
+  box-shadow: var(--shadow-soft);
+}
+
+.tbl-board-card.is-selected {
+  background: color-mix(in oklch, var(--accent) 35%, var(--card));
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+
+.tbl-board-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tbl-board-card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tbl-board-card-props {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tbl-board-prop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.tbl-board-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.tbl-board-card-foot .select {
+  height: 24px;
+  font-size: 12px;
+}
+
+.tbl-board-add-btn {
+  height: 32px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.tbl-board-add-btn:hover {
+  background: var(--card);
+  color: var(--foreground);
+}
+
+/* Right Side-Peek Detail Drawer */
+.tbl-drawer {
+  width: 380px;
+  flex: 0 0 380px;
+  background: var(--card);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tbl-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tbl-drawer-crumb {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.tbl-crumb-btn {
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.tbl-crumb-btn:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tbl-drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.tbl-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px 18px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.tbl-drawer-title-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font-size: 18px;
+  font-weight: 650;
+  outline: none;
+}
+
+.tbl-drawer-title-input:hover {
+  background: var(--muted);
+}
+
+.tbl-drawer-title-input:focus {
+  background: var(--background);
+  border-color: var(--field-focus-border);
+}
+
+.tbl-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.tbl-drawer-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tbl-drawer-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.tbl-drawer-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbl-drawer-field {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+
+.tbl-drawer-field-name {
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+.tbl-drawer-field-val {
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.tbl-drawer-field-val:hover {
+  background: var(--muted);
+}
+
+.tbl-drawer-sublist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tbl-drawer-subbtn {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.tbl-drawer-subbtn:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tbl-drawer-subadd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tbl-drawer-subadd .input {
+  height: 28px;
+  font-size: 13px;
+}
+
+.tbl-mini-seg {
+  height: 26px;
+  padding: 2px;
+}
+
+.tbl-mini-seg button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.tbl-note-textarea {
+  min-height: 150px;
+  font-size: 13px;
+  background: var(--background);
+}
+
+.tbl-note-preview {
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  cursor: text;
+  user-select: text;
+}
+
+.tbl-md-h {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.tbl-md-p {
+  margin: 0;
+}
+
+.tbl-md-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.tbl-note-empty {
+  padding: 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted-foreground);
+  text-align: left;
+  font-size: 13px;
+}
+
+/* Dialog Forms & Column Manager */
+.tbl-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.tbl-form-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tbl-icon-choice {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+
+.tbl-icon-choice.active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: var(--primary);
+}
+
+.tbl-col-mgr {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.tbl-col-add-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+}
+
+.tbl-col-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbl-col-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.tbl-col-name-input {
+  flex: 1 1 140px;
+  height: 28px;
+  font-size: 13px;
+}
+
+.tbl-col-item .select {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.tbl-col-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
