@@ -17,6 +17,12 @@ export interface GridCellCoord {
   columnId: FieldTarget;
 }
 
+export interface RowDragPreviewState {
+  dragRowId: string;
+  targetRowId: string;
+  mode: 'before' | 'inside' | 'after';
+}
+
 function safeCssToken(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '');
 }
@@ -28,6 +34,7 @@ export function TablesGrid({
   selectedRowId,
   activeCell,
   editingCell,
+  dragPreview,
   onFocusCell,
   onStartEdit,
   onStopEdit,
@@ -41,6 +48,7 @@ export function TablesGrid({
   selectedRowId: string | null;
   activeCell: GridCellCoord | null;
   editingCell: GridCellCoord | null;
+  dragPreview?: RowDragPreviewState | null;
   onFocusCell: (coord: GridCellCoord) => void;
   onStartEdit: (coord: GridCellCoord) => void;
   onStopEdit: () => void;
@@ -68,8 +76,12 @@ export function TablesGrid({
   const fieldOrder: FieldTarget[] = useMemo(() => ['title', ...cols.map((c) => c.id)], [cols]);
   const canDragRows = view.sorts.length === 0 && view.groupBy.length === 0;
 
+  const effectiveDragRowId = dragRowId ?? dragPreview?.dragRowId ?? null;
+  const effectiveDropTarget =
+    rowDropTarget ?? (dragPreview ? { rowId: dragPreview.targetRowId, mode: dragPreview.mode } : null);
+
   const draggedSubtreeIds = useMemo(() => {
-    if (!dragRowId) return new Set<string>();
+    if (!effectiveDragRowId) return new Set<string>();
     const byParent = new Map<string, string[]>();
     for (const r of doc.rows) {
       if (!r.parentId) continue;
@@ -77,8 +89,8 @@ export function TablesGrid({
       list.push(r.id);
       byParent.set(r.parentId, list);
     }
-    const visited = new Set<string>([dragRowId]);
-    const queue = [dragRowId];
+    const visited = new Set<string>([effectiveDragRowId]);
+    const queue = [effectiveDragRowId];
     while (queue.length > 0) {
       const cur = queue.shift()!;
       for (const childId of byParent.get(cur) ?? []) {
@@ -89,7 +101,51 @@ export function TablesGrid({
       }
     }
     return visited;
-  }, [doc.rows, dragRowId]);
+  }, [doc.rows, effectiveDragRowId]);
+
+  const dropVisualPlan = useMemo(() => {
+    if (!effectiveDragRowId || !effectiveDropTarget) return null;
+    if (draggedSubtreeIds.has(effectiveDropTarget.rowId)) return null;
+    const targetIdx = projection.flatRows.findIndex((r) => r.row.id === effectiveDropTarget.rowId);
+    if (targetIdx < 0) return null;
+    const targetItem = projection.flatRows[targetIdx]!;
+    let lastSubtreeIdx = targetIdx;
+    while (
+      lastSubtreeIdx + 1 < projection.flatRows.length &&
+      projection.flatRows[lastSubtreeIdx + 1]!.depth > targetItem.depth
+    ) {
+      lastSubtreeIdx += 1;
+    }
+    const lastSubtreeItem = projection.flatRows[lastSubtreeIdx]!;
+    const draggedRow = doc.rows.find((r) => r.id === effectiveDragRowId);
+    const draggedTitle = draggedRow?.title || '未命名条目';
+
+    if (effectiveDropTarget.mode === 'before') {
+      return {
+        kind: 'seam' as const,
+        seamRowId: targetItem.row.id,
+        seamEdge: 'top' as const,
+        isFirstRow: targetIdx === 0,
+        seamDepth: Math.min(targetItem.depth, 8),
+      };
+    }
+    if (effectiveDropTarget.mode === 'after') {
+      return {
+        kind: 'seam' as const,
+        seamRowId: lastSubtreeItem.row.id,
+        seamEdge: 'bottom' as const,
+        isFirstRow: false,
+        seamDepth: Math.min(targetItem.depth, 8),
+      };
+    }
+    return {
+      kind: 'child-slot' as const,
+      parentRowId: targetItem.row.id,
+      anchorRowId: lastSubtreeItem.row.id,
+      childDepth: Math.min(targetItem.depth + 1, 8),
+      draggedTitle,
+    };
+  }, [doc.rows, draggedSubtreeIds, effectiveDragRowId, effectiveDropTarget, projection.flatRows]);
 
   const commitRowDrop = (movedId: string, targetId: string, mode: 'before' | 'inside' | 'after') => {
     if (movedId === targetId) return;
@@ -346,52 +402,71 @@ export function TablesGrid({
     const isRowSelected = selectedRowId === row.id || activeCell?.rowId === row.id;
     const titleFocused = activeCell?.rowId === row.id && activeCell.columnId === 'title';
     const titleEditing = editingCell?.rowId === row.id && editingCell.columnId === 'title';
-    const isDraggingRow = dragRowId === row.id;
-    const dropMode = rowDropTarget?.rowId === row.id ? rowDropTarget.mode : null;
+    const isDraggingRow = effectiveDragRowId === row.id;
+    const isDropParent = dropVisualPlan?.kind === 'child-slot' && dropVisualPlan.parentRowId === row.id;
+    const seamPlan =
+      dropVisualPlan?.kind === 'seam' && dropVisualPlan.seamRowId === row.id ? dropVisualPlan : null;
+    const seamPosCls = seamPlan
+      ? seamPlan.seamEdge === 'top'
+        ? seamPlan.isFirstRow
+          ? 'is-top is-first'
+          : 'is-top'
+        : 'is-bottom'
+      : '';
+    const renderChildPreviewAfter =
+      dropVisualPlan?.kind === 'child-slot' && dropVisualPlan.anchorRowId === row.id ? dropVisualPlan : null;
 
     return (
-      <tr
-        key={row.id}
-        className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${dropMode ? ' is-drop-target' : ''}`}
-        onDragOver={(e) => {
-          if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
-          const mode: 'before' | 'inside' | 'after' =
-            ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'inside';
-          setRowDropTarget((cur) =>
-            cur && cur.rowId === row.id && cur.mode === mode ? cur : { rowId: row.id, mode },
-          );
-        }}
-        onDrop={(e) => {
-          if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
-          e.preventDefault();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
-          const fallbackMode: 'before' | 'inside' | 'after' =
-            ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'inside';
-          const mode = rowDropTarget?.rowId === row.id ? rowDropTarget.mode : fallbackMode;
-          commitRowDrop(dragRowId, row.id, mode);
-          setDragRowId(null);
-          setRowDropTarget(null);
-        }}
-      >
-        <td
-          data-cell-row={row.id}
-          data-cell-col="title"
-          className={`tbl-td tbl-col-title tbl-sticky-col${titleFocused ? ' is-focused' : ''}`}
-          onClick={() => {
-            if (titleEditing) return;
-            gridRef.current?.focus({ preventScroll: true });
-            onFocusCell({ rowId: row.id, columnId: 'title' });
+      <Fragment key={row.id}>
+        <tr
+          className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${isDropParent ? ' is-drop-parent' : ''}`}
+          onDragOver={(e) => {
+            if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+            const mode: 'before' | 'inside' | 'after' =
+              ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'inside';
+            setRowDropTarget((cur) =>
+              cur && cur.rowId === row.id && cur.mode === mode ? cur : { rowId: row.id, mode },
+            );
           }}
-          onDoubleClick={() => {
-            if (!titleEditing) onStartEdit({ rowId: row.id, columnId: 'title' });
+          onDrop={(e) => {
+            if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+            const fallbackMode: 'before' | 'inside' | 'after' =
+              ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'inside';
+            const mode = rowDropTarget?.rowId === row.id ? rowDropTarget.mode : fallbackMode;
+            commitRowDrop(dragRowId, row.id, mode);
+            setDragRowId(null);
+            setRowDropTarget(null);
           }}
         >
-          <div className={`tbl-title-cell tbl-depth-${Math.min(depth, 8)}`}>
+          <td
+            data-cell-row={row.id}
+            data-cell-col="title"
+            className={`tbl-td tbl-col-title tbl-sticky-col${titleFocused ? ' is-focused' : ''}`}
+            onClick={() => {
+              if (titleEditing) return;
+              gridRef.current?.focus({ preventScroll: true });
+              onFocusCell({ rowId: row.id, columnId: 'title' });
+            }}
+            onDoubleClick={() => {
+              if (!titleEditing) onStartEdit({ rowId: row.id, columnId: 'title' });
+            }}
+          >
+            {seamPlan && (
+              <span
+                aria-hidden="true"
+                className={`tbl-drop-seam ${seamPosCls} tbl-seam-depth-${seamPlan.seamDepth}`}
+              >
+                <span className="tbl-drop-seam-dot" />
+              </span>
+            )}
+            <div className={`tbl-title-cell tbl-depth-${Math.min(depth, 8)}`}>
             {canDragRows && (
               <span
                 role="button"
@@ -474,11 +549,7 @@ export function TablesGrid({
               </span>
             )}
 
-            {dropMode && (
-              <span className="tbl-drop-badge">
-                {dropMode === 'before' ? '↑ 移至上方' : dropMode === 'inside' ? '↳ 设为子项' : '↓ 移至下方'}
-              </span>
-            )}
+            {isDropParent && <span className="tbl-drop-badge">↳ 新增子项</span>}
 
             <div className="tbl-row-quick" onClick={(e) => e.stopPropagation()}>
               <button
@@ -561,6 +632,7 @@ export function TablesGrid({
                 if (!isEditing && col.type !== 'checkbox') onStartEdit({ rowId: row.id, columnId: col.id });
               }}
             >
+              {seamPlan && <span aria-hidden="true" className={`tbl-drop-seam-track ${seamPosCls}`} />}
               {isEditing ? (
                 <CellInlineEditor
                   rowId={row.id}
@@ -589,8 +661,49 @@ export function TablesGrid({
             </td>
           );
         })}
-        <td className="tbl-td tbl-col-tail" />
-      </tr>
+        <td className="tbl-td tbl-col-tail">
+          {seamPlan && <span aria-hidden="true" className={`tbl-drop-seam-track ${seamPosCls}`} />}
+        </td>
+        </tr>
+
+        {renderChildPreviewAfter && (
+          <tr
+            className="tbl-drop-child-slot"
+            aria-label="子项落点预览"
+            onDragOver={(e) => {
+              if (!dragRowId) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+            }}
+            onDrop={(e) => {
+              if (!dragRowId) return;
+              e.preventDefault();
+              commitRowDrop(dragRowId, renderChildPreviewAfter.parentRowId, 'inside');
+              setDragRowId(null);
+              setRowDropTarget(null);
+            }}
+          >
+            <td className="tbl-td tbl-col-title tbl-sticky-col tbl-drop-child-td">
+              <div className={`tbl-title-cell tbl-depth-${renderChildPreviewAfter.childDepth}`}>
+                <span className="tbl-drop-child-elbow" aria-hidden="true" />
+                <div className="tbl-drop-child-box">
+                  <Icon name="indent" size={12} />
+                  <span className="ellipsis">将作为子项置于此处：{renderChildPreviewAfter.draggedTitle}</span>
+                </div>
+              </div>
+            </td>
+            {cols.map((col) => {
+              const colCls = `tbl-col-${safeCssToken(col.id)}`;
+              return (
+                <td key={col.id} className={`tbl-td ${colCls} tbl-drop-child-track`}>
+                  <span className="tbl-drop-child-dash" aria-hidden="true" />
+                </td>
+              );
+            })}
+            <td className="tbl-td tbl-col-tail tbl-drop-child-track" />
+          </tr>
+        )}
+      </Fragment>
     );
   };
 

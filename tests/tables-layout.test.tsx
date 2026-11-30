@@ -127,6 +127,62 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       !twoLevelHtml.includes('拖拽调整行顺序或层级'),
       'M1: hides free-rank row drag handle when multi-level grouping overrides row order',
     );
+
+    // M1 drag UX polish: 'before' renders bold seam line + dot; 'inside' renders indented child preview slot at exact landing row
+    const readRow = doc.rows.find((r) => r.title.includes('Designing Data-Intensive'))!;
+    const deskRow = doc.rows.find((r) => r.title === '书桌人体工学升级清单')!;
+
+    const dragBeforeHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        dragPreview={{ dragRowId: readRow.id, targetRowId: deskRow.id, mode: 'before' }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(dragBeforeHtml.includes('tbl-drop-seam is-top tbl-seam-depth-0'), 'renders bold top insertion line at depth 0');
+    assert.ok(dragBeforeHtml.includes('tbl-drop-seam-dot'), 'renders leading dot on insertion line');
+
+    const dragInsideHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        dragPreview={{ dragRowId: readRow.id, targetRowId: deskRow.id, mode: 'inside' }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(dragInsideHtml.includes('tbl-drop-child-slot'), 'renders dedicated child landing preview row');
+    assert.match(
+      dragInsideHtml,
+      /桌面屏幕挂灯[\s\S]*?tbl-drop-child-slot[\s\S]*?tbl-depth-1[\s\S]*?Designing Data-Intensive/,
+      'child preview slot appears at the exact end of target parent subtree indented at depth 1',
+    );
+
+    for (const html of [dragBeforeHtml, dragInsideHtml]) {
+      const frag = parseFragment(html);
+      walkElements(frag.childNodes, (el) => {
+        const inlineStyle = el.attrs.find((a) => a.name === 'style');
+        assert.equal(inlineStyle, undefined, `<${el.tagName}> in drag preview must not emit inline style`);
+      });
+    }
   });
 
   it('keeps tables.css free of single-side emphasis/selection/tree/drop color bars', () => {

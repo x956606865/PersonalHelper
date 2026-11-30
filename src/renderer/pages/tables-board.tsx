@@ -130,7 +130,7 @@ export function TablesBoard({
                     <article
                       key={row.id}
                       draggable={true}
-                      className={`tbl-board-card${active ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${cardDropSide ? ' is-drop-target' : ''}`}
+                      className={`tbl-board-card${active ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}`}
                       onClick={() => onOpenRow(row.id)}
                       onDragStart={(e) => {
                         const fromInteractive = (e.target as HTMLElement | null)?.closest('select, button');
@@ -173,6 +173,16 @@ export function TablesBoard({
                         setDropTarget(null);
                       }}
                     >
+                      {cardDropSide === 'before' && (
+                        <span aria-hidden="true" className="tbl-board-drop-line is-before">
+                          <span className="tbl-drop-seam-dot" />
+                        </span>
+                      )}
+                      {cardDropSide === 'after' && (
+                        <span aria-hidden="true" className="tbl-board-drop-line is-after">
+                          <span className="tbl-drop-seam-dot" />
+                        </span>
+                      )}
                       <div className="tbl-board-card-top">
                         <span className="tbl-board-grip" aria-hidden="true">
                           <Icon name="grip" size={12} />
@@ -180,12 +190,7 @@ export function TablesBoard({
                         <h3 className={`tbl-board-card-title grow${!row.title ? ' is-untitled' : ''}`}>
                           {row.title || '未命名条目'}
                         </h3>
-                        {cardDropSide && (
-                          <span className="tbl-drop-badge">
-                            {cardDropSide === 'before' ? '↑ 放此上方' : '↓ 放此下方'}
-                          </span>
-                        )}
-                        {hasChildren && !cardDropSide && (
+                        {hasChildren && (
                           <span className="tbl-subcount-badge num" title="包含子项">
                             {childCount} 子项
                           </span>

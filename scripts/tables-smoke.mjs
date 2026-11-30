@@ -282,11 +282,55 @@ try {
   await m1ColDlg.getByRole('button', { name: '完成', exact: true }).click();
   await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).locator('.tbl-tag.tone-teal').filter({ hasText: '主力保留' }).waitFor();
 
-  // TABLE-R16 & R15: Drag root book row onto center of desk row to nest as child, then test ⌘Z / ⇧⌘Z / toolbar undo!
+  // TABLE-R16 & R15: Verify mid-drag visual indicators ('before' bold seam line & 'inside' child landing preview slot) + real dragTo!
   const readBookRow = page.locator('tr.tbl-row').filter({ hasText: 'Designing Data-Intensive' });
   const deskParentRow = page.locator('tr.tbl-row').filter({ hasText: '书桌人体工学升级清单' });
+  const readDragHandle = readBookRow.getByRole('button', { name: '拖拽调整行顺序或层级' });
+
+  // 1) Mid-drag 'before' preview: top 12% of deskParentRow -> bold horizontal line + leading dot above deskParentRow
+  await readDragHandle.evaluate((el) => {
+    const dt = new DataTransfer();
+    el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await deskParentRow.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent('dragover', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + 80,
+        clientY: rect.top + 4,
+        dataTransfer: dt,
+      }),
+    );
+  });
+  await deskParentRow.locator('.tbl-drop-seam.is-top').waitFor();
+  await page.screenshot({ path: path.join(shots, '14-m1-drag-before-line.png') });
+
+  // 2) Mid-drag 'inside' preview: middle 50% of deskParentRow -> dedicated child landing preview slot at end of deskParentRow's subtree!
+  await deskParentRow.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent('dragover', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + 80,
+        clientY: rect.top + rect.height * 0.5,
+        dataTransfer: dt,
+      }),
+    );
+  });
+  await page.locator('tr.tbl-drop-child-slot').waitFor();
+  await page.screenshot({ path: path.join(shots, '15-m1-drag-child-preview.png') });
+  await readDragHandle.evaluate((el) => {
+    el.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
+  });
+
+  // 3) Complete actual end-to-end dragTo drop -> verify item lands in the exact previewed child slot!
   await readBookRow.hover();
-  await readBookRow.getByRole('button', { name: '拖拽调整行顺序或层级' }).dragTo(deskParentRow);
+  await readDragHandle.dragTo(deskParentRow);
   await page.locator('.tbl-depth-1').filter({ hasText: 'Designing Data-Intensive' }).waitFor();
   await deskParentRow.locator('.tbl-subcount-badge').filter({ hasText: '3' }).waitFor();
 
