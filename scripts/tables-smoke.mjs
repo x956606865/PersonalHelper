@@ -197,6 +197,7 @@ try {
   await page.getByRole('tab', { name: '全部层级' }).click();
   await page.getByRole('button', { name: '字段与汇总' }).click();
   const colDlg = page.getByRole('dialog');
+  await colDlg.locator('.tbl-col-rail-select').filter({ hasText: '状态' }).click();
   await colDlg.getByLabel('状态 类型').selectOption('text');
   await colDlg.getByRole('button', { name: '完成', exact: true }).click();
   await icloudRow.getByText('长期保留').waitFor();
@@ -241,7 +242,7 @@ try {
   await page.getByRole('button', { name: '字段与汇总' }).click();
   await page.getByRole('dialog').waitFor();
   await page.screenshot({ path: path.join(shots, '05-columns-rollup-dialog-light.png') });
-  await page.getByRole('button', { name: '完成' }).click();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
 
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
   await page.evaluate(() => {
@@ -264,6 +265,7 @@ try {
   await page.locator('button.tbl-side-item').filter({ hasText: '日常整理示例' }).click();
   await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).getByText('长期保留').waitFor();
   await page.getByRole('button', { name: '字段与汇总' }).click();
+  await page.getByRole('dialog').locator('.tbl-col-rail-select').filter({ hasText: '状态' }).click();
   await page.getByRole('dialog').getByLabel('状态 类型').selectOption('select');
   await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click();
   await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).locator('.tbl-tag').filter({ hasText: '长期保留' }).waitFor();
@@ -277,7 +279,7 @@ try {
   // TABLE-R17: Fine-grained option management (rename, recolor, add option)
   await page.getByRole('button', { name: '字段与汇总' }).click();
   const m1ColDlg = page.getByRole('dialog');
-  await m1ColDlg.getByRole('button', { name: '管理 状态 选项' }).click();
+  await m1ColDlg.locator('.tbl-col-rail-select').filter({ hasText: '状态' }).click();
   const optNameInput = m1ColDlg.getByLabel('选项 长期保留 名称');
   await optNameInput.fill('主力保留');
   await optNameInput.press('Enter');
@@ -541,6 +543,90 @@ try {
   await tplGalleryDlg.getByRole('button', { name: '创建表格' }).click();
   await page.getByRole('heading', { name: '采购比价清单' }).waitFor();
   await page.locator('tr.tbl-row').filter({ hasText: '人体工学办公椅选购' }).getByText('¥1,199').waitFor();
+
+  // 6d. UX Polish & Bugfix Verification:
+  // (1) Title header click sort without 'Invalid uuid', (2) View right-click menu without standalone delete button,
+  // (3) Icon-only toolbar hover hints + clean split ColumnsManagerDialog, (4) Multiline text popover + wide LongTextEditorDialog,
+  // (5) Click blank space outside cells to clear focus ring, (6) Right-aligned numeric rollups & footer summary!
+  await page.locator('button.tbl-side-item').filter({ hasText: '日常整理示例' }).click();
+  await page.getByRole('heading', { name: '日常整理示例' }).waitFor();
+
+  // (1) Click '标题 / 层级' header: cycle ascending -> descending -> none with zero 'Invalid uuid' error toast!
+  const titleHeaderTh = page.locator('th.tbl-col-title');
+  await titleHeaderTh.locator('.tbl-th-btn').click();
+  assert.equal(await titleHeaderTh.getAttribute('aria-sort'), 'ascending', 'Title header sorts ascending');
+  assert.equal(await page.getByText(/Invalid uuid/i).count(), 0, 'Must never throw Invalid uuid on title sort');
+  await titleHeaderTh.locator('.tbl-th-btn').click();
+  assert.equal(await titleHeaderTh.getAttribute('aria-sort'), 'descending', 'Title header sorts descending');
+  await titleHeaderTh.locator('.tbl-th-btn').click();
+  assert.equal(await titleHeaderTh.getAttribute('aria-sort'), 'none', 'Title header third click resets sort');
+
+  // (2) Standalone '删除此视图' button removed; view right-click menu duplicates & deletes view!
+  assert.equal(
+    await page.locator('.tbl-views-row').getByRole('button', { name: '删除此视图' }).count(),
+    0,
+    'Standalone 删除此视图 button removed from views row',
+  );
+  await page.getByRole('tab', { name: '全部层级' }).click({ button: 'right' });
+  const viewCtxMenu = page.getByRole('menu', { name: '全部层级 视图菜单' });
+  await viewCtxMenu.waitFor();
+  await page.screenshot({ path: path.join(shots, '23-ux-view-context-menu.png') });
+  await viewCtxMenu.getByRole('menuitem', { name: '复制此视图' }).click();
+  const dupTab = page.getByRole('tab', { name: '全部层级 副本' });
+  await dupTab.waitFor();
+  await dupTab.click({ button: 'right' });
+  await page.getByRole('menu', { name: '全部层级 副本 视图菜单' }).getByRole('menuitem', { name: '删除此视图' }).click();
+  assert.equal(await dupTab.count(), 0, 'Duplicated view deleted via right-click menu');
+
+  // (3) Icon-only toolbar hover hint + clean two-pane split ColumnsManagerDialog
+  await page.getByRole('button', { name: '筛选条件' }).hover();
+  await page.locator('.icon-button-hint').filter({ hasText: '筛选条件' }).waitFor();
+  await page.getByRole('button', { name: '字段与汇总' }).click();
+  const splitColDlg = page.getByRole('dialog');
+  await splitColDlg.locator('.tbl-col-rail-select').filter({ hasText: '年度开销' }).click();
+  await page.screenshot({ path: path.join(shots, '24-ux-columns-split-dialog.png') });
+  await splitColDlg.getByRole('button', { name: '完成', exact: true }).click();
+
+  // (6) Verify leaf numbers and parent auto-rollup numbers share the exact same right alignment axis!
+  const leafNumBox = await page
+    .locator('tr.tbl-row')
+    .filter({ hasText: 'iCloud+ 2TB 家庭共享' })
+    .locator('.tbl-cell-num .num')
+    .last()
+    .boundingBox();
+  const rollupNumBox = await page
+    .locator('tr.tbl-row')
+    .filter({ hasText: '家庭网络万兆升级' })
+    .locator('.tbl-num-rollup-val')
+    .boundingBox();
+  assert.ok(leafNumBox && rollupNumBox, 'Leaf and parent rollup number elements are visible');
+  assert.ok(
+    Math.abs((leafNumBox.x + leafNumBox.width) - (rollupNumBox.x + rollupNumBox.width)) <= 2,
+    `Leaf right edge (${leafNumBox.x + leafNumBox.width}) and rollup right edge (${rollupNumBox.x + rollupNumBox.width}) must align`,
+  );
+
+  // (4) Multiline text cell popover + wide LongTextEditorDialog for long articles
+  const icloudCheckRow = page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' });
+  const noteCells = icloudCheckRow.locator('td.tbl-td');
+  const noteCellCount = await noteCells.count();
+  // Second-to-last td is '简注' (last td is .tbl-col-tail)
+  await noteCells.nth(noteCellCount - 2).dblclick();
+  const popoverArea = page.locator('.tbl-text-popover-area');
+  await popoverArea.waitFor();
+  await popoverArea.fill('# 家庭云存储归档方案\n- 覆盖 5 位家庭成员相册与设备备份\n- 每年 11 月复盘空间使用率与资费');
+  await page.screenshot({ path: path.join(shots, '25-ux-long-text-and-number-align.png') });
+  await page.getByRole('button', { name: '展开长文编辑' }).click();
+  const longTextDlg = page.getByRole('dialog');
+  await longTextDlg.getByLabel('长文编辑 简注').waitFor();
+  await page.screenshot({ path: path.join(shots, '26-ux-long-text-modal.png') });
+  await longTextDlg.getByRole('button', { name: '保存内容' }).click();
+  await icloudCheckRow.getByText(/家庭云存储归档方案 ↵ - 覆盖 5 位家庭成员/).waitFor();
+
+  // (5) Click blank area outside cells clears the focused cell border highlight!
+  await icloudCheckRow.locator('td.tbl-td').nth(1).click();
+  assert.equal(await page.locator('td.tbl-td.is-focused').count(), 1, 'Cell becomes focused on click');
+  await icloudCheckRow.locator('td.tbl-col-tail').click();
+  assert.equal(await page.locator('td.tbl-td.is-focused').count(), 0, 'Clicking blank tail area clears cell focus');
 
   // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
   const gitEnv = {

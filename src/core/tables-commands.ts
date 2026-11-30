@@ -1,6 +1,7 @@
 import { newTableEntityId, tableDocumentSchema } from '../contracts/tables';
 import type {
   CellValue,
+  FieldTarget,
   TableColumn,
   TableCommand,
   TableDocument,
@@ -8,6 +9,7 @@ import type {
   TableRow,
   TableSummary,
   TableView,
+  ViewSort,
 } from '../contracts/tables';
 import { success, validate } from '../contracts/result';
 import type { Result } from '../contracts/result';
@@ -55,6 +57,39 @@ function collectSubtreeIds(rows: readonly TableRow[], rootId: string): Set<strin
     }
   }
   return visited;
+}
+
+/**
+ * Builds an updated single-column `sorts` array while always preserving or generating a valid UUID `id`
+ * (preventing `'title'` from ever being written into `ViewSort.id` which requires `taskIdSchema`).
+ */
+export function buildColumnSortList(
+  currentSorts: readonly ViewSort[],
+  target: FieldTarget,
+  mode: 'cycle' | 'asc' | 'desc' | 'clear',
+): ViewSort[] {
+  const existing = currentSorts.find((s) => s.columnId === target);
+  if (mode === 'clear') {
+    return currentSorts.filter((s) => s.columnId !== target);
+  }
+  const nextDir: 'asc' | 'desc' | null =
+    mode === 'cycle'
+      ? !existing
+        ? 'asc'
+        : existing.direction === 'asc'
+          ? 'desc'
+          : null
+      : mode;
+  if (!nextDir) {
+    return currentSorts.filter((s) => s.columnId !== target);
+  }
+  return [
+    {
+      id: existing?.id ?? newTableEntityId(),
+      columnId: target,
+      direction: nextDir,
+    },
+  ];
 }
 
 /** TABLE-R15: Counts strictly nested descendants beneath `rootId` (excluding `rootId` itself). */
@@ -531,6 +566,23 @@ function applyViewCommand(doc: TableDocument, command: TableCommand): Result<Tab
     if (doc.views.length <= 1) return rejected('至少需要保留一个视图。');
     if (!doc.views.some((v) => v.id === command.viewId)) return rejected('找不到要删除的视图。');
     return success({ ...doc, views: doc.views.filter((v) => v.id !== command.viewId) });
+  }
+
+  if (command.kind === 'view.duplicate') {
+    if (doc.views.length >= 24) return rejected('单张表最多保存 24 个视图。');
+    const srcIdx = doc.views.findIndex((v) => v.id === command.viewId);
+    if (srcIdx < 0) return rejected('找不到要复制的视图。');
+    const src = doc.views[srcIdx]!;
+    const cloned: TableView = {
+      ...structuredClone(src),
+      id: command.id ?? newTableEntityId(),
+      name: `${src.name} 副本`.slice(0, 50),
+      filters: src.filters.map((f) => ({ ...f, id: newTableEntityId() })),
+      sorts: src.sorts.map((s) => ({ ...s, id: newTableEntityId() })),
+    };
+    const views = [...doc.views];
+    views.splice(srcIdx + 1, 0, cloned);
+    return success({ ...doc, views });
   }
 
   return null;

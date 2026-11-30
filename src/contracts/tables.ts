@@ -254,6 +254,11 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     viewId: taskIdSchema,
   }),
   z.strictObject({
+    kind: z.literal('view.duplicate'),
+    viewId: taskIdSchema,
+    id: taskIdSchema.optional(),
+  }),
+  z.strictObject({
     kind: z.literal('row.add'),
     id: taskIdSchema.optional(),
     parentId: taskIdSchema.nullable().optional(),

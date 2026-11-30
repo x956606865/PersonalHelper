@@ -9,12 +9,14 @@ import type {
   TableDocument,
   TableView,
 } from '../../contracts/tables';
+import { buildColumnSortList } from '../../core/tables-commands';
 import { ROLLUP_MODE_LABELS } from '../../core/tables-columns';
 import type { ProjectedGroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
 import { TableCellContextMenu, TableHeaderContextMenu } from './tables-context-menu';
 import type { CellContextMenuState, HeaderContextMenuState } from './tables-context-menu';
+import type { LongTextModalRequest } from './tables-drawer';
 import { useFlipElements, useFlipTableColumns, useSettleHighlight } from './tables-motion';
 
 export interface GridCellCoord {
@@ -59,6 +61,7 @@ export function TablesGrid({
   contextMenuPreview,
   headerContextMenuPreview,
   onFocusCell,
+  onClearFocus,
   onStartEdit,
   onStopEdit,
   onCommand,
@@ -66,6 +69,7 @@ export function TablesGrid({
   onOpenLink,
   onCopyText,
   onOpenColumnManager,
+  onOpenLongText,
   onToggleCheckRow,
   onToggleCheckAllVisible,
   onGridPasteText,
@@ -82,6 +86,7 @@ export function TablesGrid({
   contextMenuPreview?: CellContextMenuState | null;
   headerContextMenuPreview?: HeaderContextMenuState | null;
   onFocusCell: (coord: GridCellCoord) => void;
+  onClearFocus?: () => void;
   onStartEdit: (coord: GridCellCoord) => void;
   onStopEdit: () => void;
   onCommand: (cmd: TableCommand) => void;
@@ -89,6 +94,7 @@ export function TablesGrid({
   onOpenLink: (url: string) => void;
   onCopyText?: (text: string) => void;
   onOpenColumnManager?: (focusColumnId: string | null) => void;
+  onOpenLongText?: (req: LongTextModalRequest) => void;
   onToggleCheckRow?: (rowId: string, checked: boolean, shiftKey: boolean) => void;
   onToggleCheckAllVisible?: (visibleRowIds: readonly string[], checked: boolean) => void;
   onGridPasteText?: (
@@ -387,6 +393,12 @@ export function TablesGrid({
       return;
     }
     if (!activeCell) return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClearFocus?.();
+      return;
+    }
 
     const rowIdx = visibleRowsInOrder.findIndex((r) => r.row.id === activeCell.rowId);
     const colIdx = fieldOrder.indexOf(activeCell.columnId);
@@ -774,6 +786,15 @@ export function TablesGrid({
                     gridRef.current?.focus({ preventScroll: true });
                   }}
                   onStepTab={(delta) => stepCellHorizontally(row.id, col.id, delta)}
+                  onOpenLongText={(draft) =>
+                    onOpenLongText?.({
+                      rowId: row.id,
+                      target: col.id,
+                      fieldLabel: col.name,
+                      rowTitle: row.title,
+                      initialValue: draft,
+                    })
+                  }
                 />
               ) : (
                 <CellDisplay
@@ -965,7 +986,17 @@ export function TablesGrid({
       }}
     >
       <style>{widthRules}</style>
-      <div ref={scrollRef} className="tbl-scroll-area">
+      <div
+        ref={scrollRef}
+        className="tbl-scroll-area"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            setContextMenu(null);
+            setHeaderContextMenu(null);
+            onClearFocus?.();
+          }
+        }}
+      >
         <table className="tbl-table">
           <thead>
             <tr>
@@ -1006,12 +1037,8 @@ export function TablesGrid({
                     className="tbl-th-btn"
                     title="点击按标题排序，右键打开标题列菜单"
                     onClick={() => {
-                      const current = view.sorts.find((s) => s.columnId === 'title');
-                      const nextSorts = !current
-                        ? [{ id: 'title', columnId: 'title' as const, direction: 'asc' as const }]
-                        : current.direction === 'asc'
-                          ? [{ id: 'title', columnId: 'title' as const, direction: 'desc' as const }]
-                          : [];
+                      setHeaderContextMenu(null);
+                      const nextSorts = buildColumnSortList(view.sorts, 'title', 'cycle');
                       onCommand({ kind: 'view.update', viewId: view.id, sorts: nextSorts });
                     }}
                   >
@@ -1065,12 +1092,7 @@ export function TablesGrid({
                   onContextMenu={(e) => openHeaderContextMenu(e, col.id)}
                   onToggleSort={() => {
                     setHeaderContextMenu(null);
-                    const current = view.sorts.find((s) => s.columnId === col.id);
-                    const nextSorts = !current
-                      ? [{ id: col.id, columnId: col.id, direction: 'asc' as const }]
-                      : current.direction === 'asc'
-                        ? [{ id: col.id, columnId: col.id, direction: 'desc' as const }]
-                        : [];
+                    const nextSorts = buildColumnSortList(view.sorts, col.id, 'cycle');
                     onCommand({ kind: 'view.update', viewId: view.id, sorts: nextSorts });
                   }}
                   onStartResize={(startX) => startResize(col.id, col.width, startX)}
@@ -1131,7 +1153,7 @@ export function TablesGrid({
                   <td
                     key={col.id}
                     data-col-track={col.id}
-                    className={`tbl-td ${colCls} tbl-summary-cell num${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
+                    className={`tbl-td ${colCls} tbl-summary-cell${col.type === 'number' ? ' is-num' : ''} num${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
                   >
                     {colSeamCls && <span aria-hidden="true" className={`tbl-col-drop-seam-track ${colSeamCls}`} />}
                     {summary ? (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { newTableEntityId, tagColors } from '../../contracts/tables';
 import type {
   CellValue,
@@ -73,20 +73,35 @@ export function CellDisplay({
     (typeof value === 'string' && value.trim() === '') ||
     (Array.isArray(value) && value.length === 0);
 
+  if (column.type === 'number') {
+    if (!isEmpty && typeof value === 'number') {
+      return (
+        <div className="tbl-cell-inline tbl-cell-num">
+          {rollupText && <span className="tbl-rollup-sub num">子项 {rollupText}</span>}
+          <span className="num">{formatNumberValue(value, column.numberFormat)}</span>
+        </div>
+      );
+    }
+    if (rollupText) {
+      return (
+        <div className="tbl-cell-inline tbl-cell-num is-rollup" title="子项自动汇总">
+          <span className="tbl-num-rollup-tag">汇总</span>
+          <span className="num tbl-num-rollup-val">{rollupText}</span>
+        </div>
+      );
+    }
+    return (
+      <div className="tbl-cell-inline tbl-cell-num">
+        <span className="tbl-cell-placeholder">—</span>
+      </div>
+    );
+  }
+
   if (isEmpty) {
     if (rollupText) {
       return <span className="tbl-rollup-chip num" title="子项自动汇总">{rollupText}</span>;
     }
     return <span className="tbl-cell-placeholder">—</span>;
-  }
-
-  if (column.type === 'number' && typeof value === 'number') {
-    return (
-      <div className="tbl-cell-inline tbl-cell-num">
-        <span className="num">{formatNumberValue(value, column.numberFormat)}</span>
-        {rollupText && <span className="tbl-rollup-sub num">子项 {rollupText}</span>}
-      </div>
-    );
   }
 
   if (column.type === 'select' && typeof value === 'string') {
@@ -141,9 +156,16 @@ export function CellDisplay({
     );
   }
 
+  const textStr = String(value);
+  const hasNewline = /\r|\n/.test(textStr);
   return (
     <div className="tbl-cell-inline">
-      <span className="tbl-cell-text ellipsis">{String(value)}</span>
+      <span
+        className="tbl-cell-text ellipsis"
+        title={hasNewline || textStr.length > 36 ? textStr : undefined}
+      >
+        {hasNewline ? textStr.replace(/\s*\r?\n\s*/g, ' ↵ ') : textStr}
+      </span>
       {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">子项 {rollupText}</span>}
     </div>
   );
@@ -156,6 +178,7 @@ export function CellInlineEditor({
   onCommand,
   onDone,
   onStepTab,
+  onOpenLongText,
 }: {
   rowId: string;
   column: TableColumn;
@@ -163,6 +186,7 @@ export function CellInlineEditor({
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
   onStepTab?: (delta: 1 | -1) => void;
+  onOpenLongText?: (draft: string) => void;
 }) {
   if (column.type === 'select' || column.type === 'multiSelect') {
     return (
@@ -177,6 +201,20 @@ export function CellInlineEditor({
     );
   }
 
+  if (column.type === 'text') {
+    return (
+      <TextCellPopoverEditor
+        rowId={rowId}
+        column={column}
+        value={value}
+        onCommand={onCommand}
+        onDone={onDone}
+        onStepTab={onStepTab}
+        onOpenLongText={onOpenLongText}
+      />
+    );
+  }
+
   return (
     <ScalarCellInput
       rowId={rowId}
@@ -186,6 +224,137 @@ export function CellInlineEditor({
       onDone={onDone}
       onStepTab={onStepTab}
     />
+  );
+}
+
+function TextCellPopoverEditor({
+  rowId,
+  column,
+  value,
+  onCommand,
+  onDone,
+  onStepTab,
+  onOpenLongText,
+}: {
+  rowId: string;
+  column: TableColumn;
+  value: CellValue | undefined;
+  onCommand: (cmd: TableCommand) => void;
+  onDone: () => void;
+  onStepTab?: (delta: 1 | -1) => void;
+  onOpenLongText?: (draft: string) => void;
+}) {
+  const initial = value === null || value === undefined ? '' : String(value);
+  const [draft, setDraft] = useState(initial);
+  const [alignRight, setAlignRight] = useState(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const committed = useRef(false);
+
+  const commit = (raw: string) => {
+    if (committed.current) return;
+    committed.current = true;
+    if (raw !== initial) {
+      onCommand({
+        kind: 'row.updateCell',
+        rowId,
+        columnId: column.id,
+        value: raw === '' ? null : raw,
+      });
+    }
+    onDone();
+  };
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const cell = el.parentElement;
+    const scroller = el.closest('.tbl-scroll-area');
+    if (cell && scroller) {
+      const cellRect = cell.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      if (cellRect.left + 320 > scrollerRect.right - 12 && cellRect.right - 320 >= scrollerRect.left) {
+        setAlignRight(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const area = areaRef.current;
+    if (area) {
+      area.focus({ preventScroll: true });
+      const len = area.value.length;
+      area.setSelectionRange(len, len);
+    }
+    const onDocPointer = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        commit(draftRef.current);
+      }
+    };
+    document.addEventListener('mousedown', onDocPointer);
+    return () => document.removeEventListener('mousedown', onDocPointer);
+  }, []);
+
+  const lineRows = Math.min(8, Math.max(3, draft.split(/\r?\n/).length));
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`tbl-text-popover${alignRight ? ' is-align-right' : ''}`}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+    >
+      <textarea
+        ref={areaRef}
+        autoFocus
+        className="tbl-text-popover-area"
+        aria-label={`编辑 ${column.name}`}
+        rows={lineRows}
+        value={draft}
+        placeholder="输入文本内容（Shift+Enter 换行，支持粘贴多段长文）…"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            e.stopPropagation();
+            const delta: 1 | -1 = e.shiftKey ? -1 : 1;
+            commit(draft);
+            onStepTab?.(delta);
+          } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            commit(draft);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            committed.current = true;
+            onDone();
+          }
+        }}
+      />
+      <div className="tbl-text-popover-foot">
+        <span className="tbl-text-popover-hint">Shift+Enter 换行 · Enter 保存</span>
+        {onOpenLongText && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs tbl-longtext-trigger"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              committed.current = true;
+              onOpenLongText(draft);
+              onDone();
+            }}
+          >
+            <Icon name="resize" size={12} />
+            <span>展开长文编辑</span>
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

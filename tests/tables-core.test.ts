@@ -5,6 +5,7 @@ import { initialRanks, rankBetween } from '../src/core/tables-rank';
 import { COLUMN_SPECS, computeColumnRollup, formatCellPlainText, normalizeCellValue } from '../src/core/tables-columns';
 import {
   applyTableCommand,
+  buildColumnSortList,
   countBatchDeleteImpact,
   countDescendantRows,
   createBlankTable,
@@ -512,5 +513,34 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     assert.equal(inst.columns.length, comparisonDoc.columns.length);
     assert.equal(inst.rows.length, comparisonDoc.rows.length);
     assert.notEqual(inst.rows[0]!.id, comparisonDoc.rows[0]!.id, 'remaps row IDs on template instantiation');
+
+    // Regression: sorting by 'title' header generates a valid UUID sort.id (never 'title') and passes Zod validation
+    const view0 = comparisonDoc.views[0]!;
+    const ascSorts = buildColumnSortList(view0.sorts, 'title', 'cycle');
+    assert.equal(ascSorts.length, 1);
+    assert.equal(ascSorts[0]!.columnId, 'title');
+    assert.equal(ascSorts[0]!.direction, 'asc');
+    assert.notEqual(ascSorts[0]!.id, 'title');
+    const sortedTitleRes = applyTableCommand(
+      comparisonDoc,
+      { kind: 'view.update', viewId: view0.id, sorts: ascSorts },
+      NOW,
+    );
+    assert.ok(sortedTitleRes.ok, 'sorting by title column must pass UUID schema validation');
+    const descSorts = buildColumnSortList(ascSorts, 'title', 'cycle');
+    assert.equal(descSorts[0]!.direction, 'desc');
+    assert.equal(descSorts[0]!.id, ascSorts[0]!.id, 'reuses existing UUID when cycling asc -> desc');
+    assert.equal(buildColumnSortList(descSorts, 'title', 'cycle').length, 0, 'cycles desc -> clear');
+
+    // View duplication via right-click view context menu
+    const dupViewRes = applyTableCommand(
+      sortedTitleRes.value,
+      { kind: 'view.duplicate', viewId: view0.id },
+      NOW,
+    );
+    assert.ok(dupViewRes.ok);
+    assert.equal(dupViewRes.value.views.length, sortedTitleRes.value.views.length + 1);
+    assert.equal(dupViewRes.value.views[1]!.name, `${view0.name} 副本`);
+    assert.equal(dupViewRes.value.views[1]!.sorts.length, 1);
   });
 });

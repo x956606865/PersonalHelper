@@ -7,6 +7,7 @@ import { newTableEntityId } from '../src/contracts/tables';
 import { createStarterTable } from '../src/core/tables-commands';
 import { projectTableView } from '../src/core/tables-projection';
 import { TablesGrid, TablesBatchBar } from '../src/renderer/pages/tables-grid';
+import { TableViewContextMenu } from '../src/renderer/pages/tables-context-menu';
 import { TablesBoard } from '../src/renderer/pages/tables-board';
 import { TablesDrawer } from '../src/renderer/pages/tables-drawer';
 import { TablesToolbar } from '../src/renderer/pages/tables-toolbar';
@@ -254,6 +255,11 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     );
     assert.ok(toolbarClosedHtml.includes('导出'), 'TABLE-R12: renders unified 导出 dropdown button');
     assert.ok(!toolbarClosedHtml.includes('复制 MD'), 'TABLE-R12: removes standalone 复制 MD button from top toolbar');
+    assert.ok(toolbarClosedHtml.includes('data-hint="筛选条件"'), 'Toolbar filter uses icon + data-hint hover');
+    assert.ok(toolbarClosedHtml.includes('data-hint="排序规则"'), 'Toolbar sort uses icon + data-hint hover');
+    assert.ok(toolbarClosedHtml.includes('data-hint="多级分组"'), 'Toolbar group uses icon + data-hint hover');
+    assert.ok(!toolbarClosedHtml.includes('<span>筛选</span>'), 'Toolbar filter omits text label');
+    assert.ok(toolbarClosedHtml.includes('字段与汇总'), 'Toolbar keeps text label on 字段与汇总');
 
     const toolbarOpenHtml = renderToStaticMarkup(
       <TablesToolbar
@@ -357,6 +363,61 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     assert.ok(batchBarHtml.includes('批量修改字段'), 'TABLE-R21: floating batch bar includes field selector');
     assert.ok(batchBarHtml.includes('删除所选'), 'TABLE-R21: floating batch bar includes batch delete button');
 
+    // View tab right-click context menu, clean two-pane ColumnsManagerDialog, multiline text cell editor & right-aligned number rollups
+    assert.match(
+      gridHtml,
+      /tbl-cell-num is-rollup[\s\S]*?¥1,272/,
+      'Parent number rollup uses right-aligned .tbl-cell-num container matching leaf numbers',
+    );
+    assert.ok(gridHtml.includes('tbl-summary-cell is-num'), 'Footer number summary cell aligns right');
+
+    const viewMenuHtml = renderToStaticMarkup(
+      <TableViewContextMenu
+        doc={doc}
+        view={mainView}
+        menu={{ viewId: mainView.id, x: 220, y: 96 }}
+        onClose={() => {}}
+        onCommand={() => {}}
+        onDuplicateView={() => {}}
+      />,
+    );
+    assert.ok(viewMenuHtml.includes('aria-label="重命名视图"'), 'View context menu includes rename input');
+    assert.ok(viewMenuHtml.includes('复制此视图'), 'View context menu includes duplicate view action');
+    assert.ok(viewMenuHtml.includes('删除此视图'), 'View context menu includes delete view action');
+
+    const colDialogHtml = renderToStaticMarkup(
+      <TablesToolbar
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        searchQuery=""
+        openPanelPreview="columns"
+        onSearchChange={() => {}}
+        onCommand={() => {}}
+      />,
+    );
+    assert.ok(colDialogHtml.includes('tbl-col-mgr-split'), 'Columns dialog uses clean master-detail split layout');
+
+    const noteTextCol = doc.columns.find((c) => c.name === '简注')!;
+    const textEditingGridHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={{ rowId: icloudRow.id, columnId: noteTextCol.id }}
+        editingCell={{ rowId: icloudRow.id, columnId: noteTextCol.id }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(textEditingGridHtml.includes('tbl-text-popover-area'), 'Text cell opens multiline textarea popover');
+    assert.ok(textEditingGridHtml.includes('展开长文编辑'), 'Text cell popover offers full-size reader/writer dialog');
+
     for (const html of [
       toolbarClosedHtml,
       toolbarOpenHtml,
@@ -364,6 +425,9 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       selectHeaderMenuHtml,
       multiCheckedGridHtml,
       batchBarHtml,
+      viewMenuHtml,
+      colDialogHtml,
+      textEditingGridHtml,
     ]) {
       const frag = parseFragment(html);
       walkElements(frag.childNodes, (el) => {

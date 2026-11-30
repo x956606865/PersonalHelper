@@ -15,6 +15,7 @@ import {
   formatCellPlainText,
   isCellEmpty,
 } from '../../core/tables-columns';
+import { buildColumnSortList } from '../../core/tables-commands';
 import type { ProjectedRow } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import type { IconName } from '../components/icon';
@@ -34,6 +35,12 @@ export interface HeaderContextMenuState {
   x: number;
   y: number;
   initialPicker?: HeaderPickerKind;
+}
+
+export interface ViewContextMenuState {
+  viewId: string;
+  x: number;
+  y: number;
 }
 
 const NUMBER_FORMAT_LABELS: Record<NumberFormat, string> = {
@@ -504,9 +511,7 @@ export function TableHeaderContextMenu({
   const hasParentRows = doc.rows.some((r) => doc.rows.some((child) => child.parentId === r.id));
 
   const applyColumnSort = (direction: 'asc' | 'desc' | null) => {
-    const nextSorts = direction
-      ? [{ id: menu.target, columnId: menu.target, direction }]
-      : view.sorts.filter((s) => s.columnId !== menu.target);
+    const nextSorts = buildColumnSortList(view.sorts, menu.target, direction ?? 'clear');
     onCommand({ kind: 'view.update', viewId: view.id, sorts: nextSorts });
   };
 
@@ -1004,6 +1009,181 @@ export function TableHeaderContextMenu({
           danger: true,
           onSelect: () => onCommand({ kind: 'column.delete', columnId: col.id }),
         })}
+      </div>
+    </>
+  );
+}
+
+/**
+ * TABLE-R7: CSP-safe right-click context menu on view tabs.
+ * Replaces the standalone "删除此视图" button with inline rename, kind toggle, duplicate, and delete.
+ */
+export function TableViewContextMenu({
+  doc,
+  view,
+  menu,
+  onClose,
+  onCommand,
+  onDuplicateView,
+}: {
+  doc: TableDocument;
+  view: TableView;
+  menu: ViewContextMenuState;
+  onClose: () => void;
+  onCommand: (cmd: TableCommand) => void;
+  onDuplicateView: (viewId: string) => void;
+}) {
+  const [nameDraft, setNameDraft] = useState(view.name);
+  const skipRenameRef = useRef(false);
+  const noScrollerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setNameDraft(view.name);
+    skipRenameRef.current = false;
+  }, [view.id, view.name]);
+
+  const flushRename = useCallback(() => {
+    if (skipRenameRef.current) return;
+    const trimmed = nameDraft.trim();
+    if (trimmed && trimmed !== view.name) {
+      skipRenameRef.current = true;
+      onCommand({ kind: 'view.update', viewId: view.id, name: trimmed });
+    }
+  }, [nameDraft, onCommand, view.id, view.name]);
+
+  const flushAndClose = useCallback(() => {
+    flushRename();
+    onClose();
+  }, [flushRename, onClose]);
+
+  const { menuRef, pos } = useFloatingContextMenu({
+    x: menu.x,
+    y: menu.y,
+    depsKey: view.id,
+    scrollerRef: noScrollerRef,
+    onDismissOutside: flushAndClose,
+  });
+
+  useEffect(() => {
+    menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')?.focus({
+      preventScroll: true,
+    });
+  }, [view.id, menuRef]);
+
+  const domId = `tbl-view-ctx-${safeIdToken(doc.id)}-${safeIdToken(view.id)}`;
+  const nextKind = view.kind === 'board' ? 'table' : 'board';
+  const canDelete = doc.views.length > 1;
+
+  return (
+    <>
+      <style>{`#${domId} { left: ${pos.x}px; top: ${pos.y}px; }`}</style>
+      <div
+        id={domId}
+        ref={menuRef}
+        role="menu"
+        aria-label={`${view.name} 视图菜单`}
+        className="tbl-context-menu tbl-header-context-menu"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            skipRenameRef.current = true;
+            onClose();
+            return;
+          }
+          const targetEl = e.target as HTMLElement | null;
+          if (targetEl?.tagName === 'INPUT') {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              e.stopPropagation();
+              moveMenuFocus(e.currentTarget, 1);
+            }
+            return;
+          }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            e.stopPropagation();
+            moveMenuFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+          }
+        }}
+      >
+        <div className="tbl-ctx-heading">视图设置 · {view.kind === 'board' ? '看板视图' : '表格视图'}</div>
+        <div className="tbl-ctx-rename-row">
+          <Icon name="pencil" size={12} className="muted" />
+          <input
+            type="text"
+            className="tbl-ctx-rename-input"
+            aria-label="重命名视图"
+            placeholder="输入视图名称…"
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={() => {
+              if (skipRenameRef.current) return;
+              const trimmed = nameDraft.trim();
+              if (trimmed && trimmed !== view.name) {
+                onCommand({ kind: 'view.update', viewId: view.id, name: trimmed });
+              } else {
+                setNameDraft(view.name);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                flushAndClose();
+              }
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          role="menuitem"
+          className="tbl-ctx-item"
+          onClick={() => {
+            flushAndClose();
+            onCommand({ kind: 'view.update', viewId: view.id, viewKind: nextKind });
+          }}
+        >
+          <Icon name={nextKind === 'board' ? 'grid' : 'table'} size={14} />
+          <span className="grow">{nextKind === 'board' ? '切换为分栏看板视图' : '切换为多层级表格视图'}</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          className="tbl-ctx-item"
+          disabled={doc.views.length >= 24}
+          onClick={() => {
+            flushAndClose();
+            onDuplicateView(view.id);
+          }}
+        >
+          <Icon name="copy" size={14} />
+          <span className="grow">复制此视图</span>
+        </button>
+
+        <div role="separator" className="tbl-ctx-sep" />
+
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!canDelete}
+          className="tbl-ctx-item is-danger"
+          onClick={() => {
+            skipRenameRef.current = true;
+            onClose();
+            onCommand({ kind: 'view.delete', viewId: view.id });
+          }}
+        >
+          <Icon name="trash" size={14} />
+          <span className="grow">{canDelete ? '删除此视图' : '删除此视图（至少保留 1 个）'}</span>
+        </button>
       </div>
     </>
   );

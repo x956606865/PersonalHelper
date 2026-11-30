@@ -22,7 +22,10 @@ import { Dialog, LoadError, Skeleton, useAction, useToast } from '../components/
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { TablesBoard } from './tables-board';
-import { TablesDrawer } from './tables-drawer';
+import { TableViewContextMenu } from './tables-context-menu';
+import type { ViewContextMenuState } from './tables-context-menu';
+import { LongTextEditorDialog, TablesDrawer } from './tables-drawer';
+import type { LongTextModalRequest } from './tables-drawer';
 import { TablesBatchBar, TablesGrid } from './tables-grid';
 import type { GridCellCoord } from './tables-grid';
 import { ImportCsvDialog, SaveTemplateDialog } from './tables-import-dialog';
@@ -63,6 +66,8 @@ export function TablesPage({
   const [editingMeta, setEditingMeta] = useState<TableSummary | null>(null);
   const [deletingTable, setDeletingTable] = useState<TableSummary | null>(null);
   const [addingViewOpen, setAddingViewOpen] = useState(false);
+  const [viewContextMenu, setViewContextMenu] = useState<ViewContextMenuState | null>(null);
+  const [longTextModal, setLongTextModal] = useState<LongTextModalRequest | null>(null);
   const [columnDialogRequest, setColumnDialogRequest] = useState<ColumnDialogOpenRequest | null>(null);
   const [checkedRowIds, setCheckedRowIds] = useState<Set<string>>(() => new Set());
   const lastCheckedRowIdRef = useRef<string | null>(null);
@@ -130,6 +135,8 @@ export function TablesPage({
     setDrawerRowId(null);
     setActiveCell(null);
     setEditingCell(null);
+    setViewContextMenu(null);
+    setLongTextModal(null);
     setCheckedRowIds(new Set());
     lastCheckedRowIdRef.current = null;
     setPendingCascadeDelete(null);
@@ -190,9 +197,11 @@ export function TablesPage({
           ? { ...rawCommand, id: newTableEntityId() }
           : rawCommand.kind === 'view.add' && !rawCommand.id
             ? { ...rawCommand, id: newTableEntityId() }
-            : rawCommand.kind === 'column.addOption' && !rawCommand.optionId
-              ? { ...rawCommand, optionId: newTableEntityId() }
-              : rawCommand;
+            : rawCommand.kind === 'view.duplicate' && !rawCommand.id
+              ? { ...rawCommand, id: newTableEntityId() }
+              : rawCommand.kind === 'column.addOption' && !rawCommand.optionId
+                ? { ...rawCommand, optionId: newTableEntityId() }
+                : rawCommand;
     const local = applyTableCommand(current, command, new Date().toISOString());
     if (!local.ok) {
       toast('error', errorText(local.error));
@@ -323,6 +332,30 @@ export function TablesPage({
     });
     mutationQueueRef.current = job.then(() => undefined, () => undefined);
   }, [docState, historyState.canRedo, tablesClient, toast]);
+
+  // Click blank space / outside active grid cells to clear the cell focus highlight ring.
+  const mouseDownInCellZoneRef = useRef(false);
+  useEffect(() => {
+    if (!activeCell) return;
+    const INTERACTIVE_CELL_ZONE =
+      'td[data-cell-col], .tbl-context-menu, .tbl-batch-bar, .tbl-text-popover, .tbl-select-popover, .dialog-backdrop, .tbl-drawer';
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      mouseDownInCellZoneRef.current = Boolean(target?.closest(INTERACTIVE_CELL_ZONE));
+    };
+    const onClick = (e: MouseEvent) => {
+      if (mouseDownInCellZoneRef.current) return;
+      const target = e.target as Element | null;
+      if (target?.closest(INTERACTIVE_CELL_ZONE)) return;
+      setActiveCell(null);
+    };
+    document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('click', onClick);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown, true);
+      document.removeEventListener('click', onClick);
+    };
+  }, [activeCell]);
 
   // TABLE-R15: Global ⌘Z / ⇧⌘Z table undo/redo when focus is outside native text inputs.
   useEffect(() => {
@@ -635,8 +668,14 @@ export function TablesPage({
                         type="button"
                         role="tab"
                         aria-selected={selected}
+                        title="左键切换视图，右键重命名、复制或删除视图"
                         className={`tbl-view-tab${selected ? ' is-active' : ''}`}
                         onClick={() => setActiveViewId(v.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setViewContextMenu({ viewId: v.id, x: e.clientX, y: e.clientY });
+                        }}
                       >
                         <Icon name={v.kind === 'board' ? 'grid' : 'table'} size={14} />
                         <span>{v.name}</span>
@@ -653,16 +692,6 @@ export function TablesPage({
                     <Icon name="plus" size={14} />视图
                   </button>
                 </div>
-
-                {doc.views.length > 1 && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs subtle"
-                    onClick={() => dispatchCommand({ kind: 'view.delete', viewId: activeView.id })}
-                  >
-                    删除此视图
-                  </button>
-                )}
               </div>
             </header>
 
@@ -710,6 +739,10 @@ export function TablesPage({
                         setEditingCell(null);
                         setActiveCell(coord);
                       }}
+                      onClearFocus={() => {
+                        setEditingCell(null);
+                        setActiveCell(null);
+                      }}
                       onStartEdit={(coord) => {
                         setActiveCell(coord);
                         setEditingCell(coord);
@@ -730,6 +763,7 @@ export function TablesPage({
                           seq: (cur?.seq ?? 0) + 1,
                         }))
                       }
+                      onOpenLongText={(req) => setLongTextModal(req)}
                       onToggleCheckRow={handleToggleCheckRow}
                       onToggleCheckAllVisible={handleToggleCheckAllVisible}
                       onGridPasteText={(visibleRowIds, fieldOrder, start, text) => {
@@ -790,12 +824,57 @@ export function TablesPage({
                   onSelectRow={(rowId) => setDrawerRowId(rowId)}
                   onCommand={dispatchCommand}
                   onOpenLink={(url) => void tablesClient.openLink(url)}
+                  onOpenLongText={(req) => setLongTextModal(req)}
                 />
               )}
             </div>
           </>
         )}
       </main>
+
+      {viewContextMenu && doc && (() => {
+        const menuView = doc.views.find((v) => v.id === viewContextMenu.viewId);
+        if (!menuView) return null;
+        return (
+          <TableViewContextMenu
+            doc={doc}
+            view={menuView}
+            menu={viewContextMenu}
+            onClose={() => setViewContextMenu(null)}
+            onCommand={dispatchCommand}
+            onDuplicateView={(viewId) => {
+              const dupId = newTableEntityId();
+              executeCommand({ kind: 'view.duplicate', viewId, id: dupId });
+              setActiveViewId(dupId);
+              toast('success', '已复制视图');
+            }}
+          />
+        );
+      })()}
+
+      {longTextModal && (
+        <LongTextEditorDialog
+          request={longTextModal}
+          onClose={() => setLongTextModal(null)}
+          onSave={(nextValue) => {
+            if (longTextModal.target === 'note') {
+              dispatchCommand({
+                kind: 'row.updateNote',
+                rowId: longTextModal.rowId,
+                note: nextValue,
+              });
+            } else {
+              dispatchCommand({
+                kind: 'row.updateCell',
+                rowId: longTextModal.rowId,
+                columnId: longTextModal.target,
+                value: nextValue === '' ? null : nextValue,
+              });
+            }
+            setLongTextModal(null);
+          }}
+        />
+      )}
 
       {createDialogOpen && (
         <TableMetaDialog

@@ -43,6 +43,7 @@ export function TablesToolbar({
   searchQuery,
   historyState,
   exportMenuOpenPreview,
+  openPanelPreview,
   columnDialogRequest,
   onSearchChange,
   onCommand,
@@ -57,6 +58,7 @@ export function TablesToolbar({
   searchQuery: string;
   historyState?: TableHistoryState;
   exportMenuOpenPreview?: boolean;
+  openPanelPreview?: ActivePanel;
   columnDialogRequest?: ColumnDialogOpenRequest | null;
   onSearchChange: (q: string) => void;
   onCommand: (cmd: TableCommand) => void;
@@ -72,6 +74,7 @@ export function TablesToolbar({
   const toast = useToast();
 
   const isExportOpen = exportMenuOpen || Boolean(exportMenuOpenPreview);
+  const effectivePanel = openPanel ?? openPanelPreview ?? null;
 
   useEffect(() => {
     if (!columnDialogRequest || columnDialogRequest.seq <= 0) return;
@@ -167,35 +170,38 @@ export function TablesToolbar({
 
         <button
           type="button"
-          className={`btn btn-sm tbl-tool-btn${view.filters.length > 0 ? ' is-active' : ''}`}
-          aria-expanded={openPanel === 'filter'}
+          className={`btn btn-sm tbl-tool-btn is-icon-only${view.filters.length > 0 ? ' is-active' : ''}`}
+          aria-label="筛选条件"
+          data-hint={view.filters.length > 0 ? `筛选条件（已启用 ${view.filters.length} 项）` : '筛选条件'}
+          aria-expanded={effectivePanel === 'filter'}
           onClick={() => togglePanel('filter')}
         >
           <Icon name="filter" size={14} />
-          <span>筛选</span>
           {view.filters.length > 0 && <span className="tbl-pill-count num">{view.filters.length}</span>}
         </button>
 
         <button
           type="button"
-          className={`btn btn-sm tbl-tool-btn${view.sorts.length > 0 ? ' is-active' : ''}`}
-          aria-expanded={openPanel === 'sort'}
+          className={`btn btn-sm tbl-tool-btn is-icon-only${view.sorts.length > 0 ? ' is-active' : ''}`}
+          aria-label="排序规则"
+          data-hint={view.sorts.length > 0 ? `排序规则（已启用 ${view.sorts.length} 项）` : '排序规则'}
+          aria-expanded={effectivePanel === 'sort'}
           onClick={() => togglePanel('sort')}
         >
           <Icon name="swap" size={14} />
-          <span>排序</span>
           {view.sorts.length > 0 && <span className="tbl-pill-count num">{view.sorts.length}</span>}
         </button>
 
         {view.kind === 'table' ? (
           <button
             type="button"
-            className={`btn btn-sm tbl-tool-btn${view.groupBy.length > 0 ? ' is-active' : ''}`}
-            aria-expanded={openPanel === 'group'}
+            className={`btn btn-sm tbl-tool-btn is-icon-only${view.groupBy.length > 0 ? ' is-active' : ''}`}
+            aria-label="多级分组"
+            data-hint={view.groupBy.length > 0 ? `多级分组（${view.groupBy.length} 级）` : '多级分组'}
+            aria-expanded={effectivePanel === 'group'}
             onClick={() => togglePanel('group')}
           >
             <Icon name="folderTree" size={14} />
-            <span>多级分组</span>
             {view.groupBy.length > 0 && <span className="tbl-pill-count num">{view.groupBy.length}</span>}
           </button>
         ) : (
@@ -343,7 +349,7 @@ export function TablesToolbar({
         </div>
       </div>
 
-      {openPanel === 'filter' && (
+      {effectivePanel === 'filter' && (
         <FilterBarPanel
           doc={doc}
           view={view}
@@ -352,7 +358,7 @@ export function TablesToolbar({
         />
       )}
 
-      {openPanel === 'sort' && (
+      {effectivePanel === 'sort' && (
         <SortBarPanel
           doc={doc}
           view={view}
@@ -361,7 +367,7 @@ export function TablesToolbar({
         />
       )}
 
-      {openPanel === 'group' && view.kind === 'table' && (
+      {effectivePanel === 'group' && view.kind === 'table' && (
         <GroupBarPanel
           doc={doc}
           view={view}
@@ -370,7 +376,7 @@ export function TablesToolbar({
         />
       )}
 
-      {openPanel === 'columns' && (
+      {effectivePanel === 'columns' && (
         <ColumnsManagerDialog
           doc={doc}
           view={view}
@@ -684,6 +690,16 @@ function GroupBarPanel({
   );
 }
 
+const COLUMN_TYPE_BADGES: Record<ColumnType, string> = {
+  text: 'Aa',
+  number: '#',
+  select: '单选',
+  multiSelect: '多选',
+  checkbox: '✓',
+  date: '日期',
+  url: '链接',
+};
+
 function ColumnsManagerDialog({
   doc,
   view,
@@ -697,11 +713,22 @@ function ColumnsManagerDialog({
   onCommand: (cmd: TableCommand) => void;
   onClose: () => void;
 }) {
+  const [selectedColId, setSelectedColId] = useState<string | null>(
+    () => focusedOptionsColumnId ?? doc.columns[0]?.id ?? null,
+  );
   const [newName, setNewName] = useState('');
   const [newType, setNewType] = useState<ColumnType>('text');
-  const [newNumFmt, setNewNumFmt] = useState<NumberFormat>('plain');
+
+  useEffect(() => {
+    if (focusedOptionsColumnId && doc.columns.some((c) => c.id === focusedOptionsColumnId)) {
+      setSelectedColId(focusedOptionsColumnId);
+    }
+  }, [doc.columns, focusedOptionsColumnId]);
 
   const hiddenSet = new Set(view.hiddenColumnIds);
+  const activeCol =
+    doc.columns.find((c) => c.id === selectedColId) ?? doc.columns[0] ?? null;
+  const activeColIdx = activeCol ? doc.columns.findIndex((c) => c.id === activeCol.id) : -1;
 
   const toggleHidden = (colId: string) => {
     const next = hiddenSet.has(colId)
@@ -713,81 +740,134 @@ function ColumnsManagerDialog({
   const handleAddColumn = () => {
     const trimmed = newName.trim();
     if (!trimmed) return;
+    const addedId = newTableEntityId();
     onCommand({
       kind: 'column.add',
+      id: addedId,
       name: trimmed,
       type: newType,
-      ...(newType === 'number' ? { numberFormat: newNumFmt } : {}),
     });
     setNewName('');
+    setSelectedColId(addedId);
   };
 
   return (
     <Dialog
       title="字段与父行汇总管理"
-      description="配置列类型、显示顺序，以及父层级行与表底部的自动汇总规则。"
+      description="左侧选择或隐藏字段，右侧精细调整该字段的类型、格式、选项与父行汇总方式。"
       closeLabel="关闭字段管理"
       wide
       onClose={onClose}
       footer={<button type="button" className="btn btn-primary" onClick={onClose}>完成</button>}
     >
-      <div className="tbl-col-mgr">
-        <div className="tbl-col-add-bar">
-          <input
-            type="text"
-            className="input grow"
-            aria-label="新字段名称"
-            placeholder="输入新列名称，例如：优先级 / 单价 / 参考链接…"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                handleAddColumn();
-              }
-            }}
-          />
-          <select
-            className="select compact-select"
-            aria-label="新字段类型"
-            value={newType}
-            onChange={(e) => setNewType(e.target.value as ColumnType)}
-          >
-            {columnTypes.map((t) => (
-              <option key={t} value={t}>{COLUMN_SPECS[t].label}</option>
-            ))}
-          </select>
-          {newType === 'number' && (
-            <select
-              className="select compact-select"
-              aria-label="数字显示格式"
-              value={newNumFmt}
-              onChange={(e) => setNewNumFmt(e.target.value as NumberFormat)}
-            >
-              <option value="plain">普通数值</option>
-              <option value="currency">金额 (¥)</option>
-              <option value="percent">百分比 (%)</option>
-            </select>
-          )}
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleAddColumn}>
-            <Icon name="plus" size={14} />新增字段
-          </button>
-        </div>
+      <div className="tbl-col-mgr-split">
+        <aside className="tbl-col-mgr-rail" aria-label="全部字段列表">
+          <div className="tbl-col-rail-head">
+            <span className="caption muted">自定义字段（{doc.columns.length}）</span>
+            {view.hiddenColumnIds.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs subtle"
+                onClick={() => onCommand({ kind: 'view.update', viewId: view.id, hiddenColumnIds: [] })}
+              >
+                全部显示
+              </button>
+            )}
+          </div>
 
-        <div className="tbl-col-list">
-          {doc.columns.map((col, idx) => (
-            <ColumnConfigItem
-              key={col.id}
-              column={col}
-              isFirst={idx === 0}
-              isLast={idx === doc.columns.length - 1}
-              visible={!hiddenSet.has(col.id)}
-              autoExpandOptions={col.id === focusedOptionsColumnId}
-              onToggleVisible={() => toggleHidden(col.id)}
+          <div className="tbl-col-rail-list">
+            {doc.columns.map((col) => {
+              const selected = activeCol?.id === col.id;
+              const visible = !hiddenSet.has(col.id);
+              const badge =
+                col.type === 'number'
+                  ? col.numberFormat === 'currency'
+                    ? '¥'
+                    : col.numberFormat === 'percent'
+                      ? '%'
+                      : '#'
+                  : COLUMN_TYPE_BADGES[col.type];
+              return (
+                <div
+                  key={col.id}
+                  className={`tbl-col-rail-row${selected ? ' is-selected' : ''}${!visible ? ' is-hidden' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className="tbl-col-rail-select"
+                    aria-pressed={selected}
+                    onClick={() => setSelectedColId(col.id)}
+                  >
+                    <span className="tbl-th-type">{badge}</span>
+                    <span className="grow ellipsis">{col.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-xs tbl-col-rail-eye"
+                    aria-label={visible ? `隐藏 ${col.name}` : `显示 ${col.name}`}
+                    data-hint={visible ? '在当前视图隐藏此列' : '在当前视图显示此列'}
+                    onClick={() => toggleHidden(col.id)}
+                  >
+                    <Icon name={visible ? 'eye' : 'eyeOff'} size={14} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="tbl-col-rail-add">
+            <input
+              type="text"
+              className="input full"
+              aria-label="新字段名称"
+              placeholder="输入名称新增字段…"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleAddColumn();
+                }
+              }}
+            />
+            <div className="tbl-col-rail-add-row">
+              <select
+                className="select compact-select grow"
+                aria-label="新字段类型"
+                value={newType}
+                onChange={(e) => setNewType(e.target.value as ColumnType)}
+              >
+                {columnTypes.map((t) => (
+                  <option key={t} value={t}>{COLUMN_SPECS[t].label}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                disabled={!newName.trim()}
+                onClick={handleAddColumn}
+              >
+                <Icon name="plus" size={12} />新增字段
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <section className="tbl-col-mgr-detail" aria-label="当前字段配置">
+          {activeCol ? (
+            <ColumnDetailInspector
+              key={activeCol.id}
+              column={activeCol}
+              isFirst={activeColIdx === 0}
+              isLast={activeColIdx === doc.columns.length - 1}
+              visible={!hiddenSet.has(activeCol.id)}
+              onToggleVisible={() => toggleHidden(activeCol.id)}
               onCommand={onCommand}
             />
-          ))}
-        </div>
+          ) : (
+            <div className="tbl-col-mgr-empty muted">暂无自定义字段，可在左侧新建。</div>
+          )}
+        </section>
       </div>
     </Dialog>
   );
@@ -804,12 +884,11 @@ const TAG_COLOR_NAMES: Record<TagColor, string> = {
   teal: '青碧',
 };
 
-function ColumnConfigItem({
+function ColumnDetailInspector({
   column,
   isFirst,
   isLast,
   visible,
-  autoExpandOptions,
   onToggleVisible,
   onCommand,
 }: {
@@ -817,13 +896,10 @@ function ColumnConfigItem({
   isFirst: boolean;
   isLast: boolean;
   visible: boolean;
-  autoExpandOptions?: boolean;
   onToggleVisible: () => void;
   onCommand: (cmd: TableCommand) => void;
 }) {
-  const cardRef = useRef<HTMLDivElement>(null);
   const [nameDraft, setNameDraft] = useState(column.name);
-  const [optionsOpen, setOptionsOpen] = useState(Boolean(autoExpandOptions));
   const [newOptLabel, setNewOptLabel] = useState('');
   const spec = COLUMN_SPECS[column.type];
   const hasOptions = column.type === 'select' || column.type === 'multiSelect';
@@ -833,11 +909,14 @@ function ColumnConfigItem({
     setNameDraft(column.name);
   }, [column.name]);
 
-  useEffect(() => {
-    if (!autoExpandOptions) return;
-    setOptionsOpen(true);
-    cardRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [autoExpandOptions]);
+  const commitName = () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed && trimmed !== column.name) {
+      onCommand({ kind: 'column.update', columnId: column.id, name: trimmed });
+    } else {
+      setNameDraft(column.name);
+    }
+  };
 
   const updateOptions = (nextOptions: SelectOption[]) => {
     onCommand({ kind: 'column.update', columnId: column.id, options: nextOptions });
@@ -851,99 +930,42 @@ function ColumnConfigItem({
   };
 
   return (
-    <div ref={cardRef} className="tbl-col-item-card">
-      <div className="tbl-col-item">
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon btn-xs"
-          aria-label={visible ? `隐藏 ${column.name}` : `显示 ${column.name}`}
-          title={visible ? '在当前视图隐藏此列' : '在当前视图显示此列'}
-          onClick={onToggleVisible}
-        >
-          <Icon name={visible ? 'eye' : 'eyeOff'} size={14} />
-        </button>
+    <div className="tbl-col-inspector">
+      <div className="tbl-col-inspector-head">
+        <label className="field grow">
+          <span className="field-label">字段名称</span>
+          <input
+            type="text"
+            className="input full"
+            aria-label="字段名称"
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitName}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                commitName();
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
+          />
+        </label>
 
-        <input
-          type="text"
-          className="input tbl-col-name-input"
-          aria-label="字段名称"
-          value={nameDraft}
-          onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={() => {
-            const trimmed = nameDraft.trim();
-            if (trimmed && trimmed !== column.name) {
-              onCommand({ kind: 'column.update', columnId: column.id, name: trimmed });
-            } else {
-              setNameDraft(column.name);
-            }
-          }}
-        />
-
-        <select
-          className="select compact-select"
-          aria-label={`${column.name} 类型`}
-          value={column.type}
-          onChange={(e) => onCommand({ kind: 'column.update', columnId: column.id, type: e.target.value as ColumnType })}
-        >
-          {columnTypes.map((t) => (
-            <option key={t} value={t}>{COLUMN_SPECS[t].label}</option>
-          ))}
-        </select>
-
-        {column.type === 'number' && (
-          <select
-            className="select compact-select"
-            aria-label={`${column.name} 数字格式`}
-            value={column.numberFormat ?? 'plain'}
-            onChange={(e) =>
-              onCommand({
-                kind: 'column.update',
-                columnId: column.id,
-                numberFormat: e.target.value as NumberFormat,
-              })
-            }
-          >
-            {numberFormats.map((fmt) => (
-              <option key={fmt} value={fmt}>
-                {fmt === 'currency' ? '金额 ¥' : fmt === 'percent' ? '百分比 %' : '普通数字'}
-              </option>
-            ))}
-          </select>
-        )}
-
-        <select
-          className="select compact-select"
-          aria-label={`${column.name} 汇总方式`}
-          value={column.rollup}
-          onChange={(e) =>
-            onCommand({ kind: 'column.update', columnId: column.id, rollup: e.target.value as RollupMode })
-          }
-        >
-          {spec.supportedRollups.map((mode) => (
-            <option key={mode} value={mode}>汇总：{ROLLUP_MODE_LABELS[mode]}</option>
-          ))}
-        </select>
-
-        {hasOptions && (
+        <div className="tbl-col-inspector-tools">
           <button
             type="button"
-            className={`btn btn-secondary btn-xs${optionsOpen ? ' is-active' : ''}`}
-            aria-expanded={optionsOpen}
-            aria-label={`管理 ${column.name} 选项`}
-            onClick={() => setOptionsOpen((open) => !open)}
+            className="btn btn-ghost btn-xs subtle"
+            onClick={onToggleVisible}
           >
-            <span>选项 ({options.length})</span>
-            <Icon name={optionsOpen ? 'chevronUp' : 'chevronDown'} size={12} />
+            <Icon name={visible ? 'eye' : 'eyeOff'} size={14} />
+            <span>{visible ? '当前视图显示中' : '当前视图已隐藏'}</span>
           </button>
-        )}
-
-        <div className="tbl-col-item-actions">
           <button
             type="button"
             className="btn btn-ghost btn-icon btn-xs"
             disabled={isFirst}
             aria-label="左移此列"
-            title="前移此列"
+            data-hint="在表格中左移此列"
             onClick={() => onCommand({ kind: 'column.move', columnId: column.id, direction: 'left' })}
           >
             <Icon name="chevronLeft" size={14} />
@@ -953,7 +975,7 @@ function ColumnConfigItem({
             className="btn btn-ghost btn-icon btn-xs"
             disabled={isLast}
             aria-label="右移此列"
-            title="后移此列"
+            data-hint="在表格中右移此列"
             onClick={() => onCommand({ kind: 'column.move', columnId: column.id, direction: 'right' })}
           >
             <Icon name="chevronRight" size={14} />
@@ -962,7 +984,7 @@ function ColumnConfigItem({
             type="button"
             className="btn btn-ghost btn-icon btn-xs danger-text"
             aria-label={`删除列 ${column.name}`}
-            title="删除此列"
+            data-hint="永久删除此列"
             onClick={() => onCommand({ kind: 'column.delete', columnId: column.id })}
           >
             <Icon name="trash" size={14} />
@@ -970,10 +992,72 @@ function ColumnConfigItem({
         </div>
       </div>
 
-      {hasOptions && optionsOpen && (
-        <div className="tbl-col-options-panel" role="region" aria-label={`${column.name} 选项管理`}>
+      <div className="tbl-col-inspector-grid">
+        <label className="field">
+          <span className="field-label">字段类型</span>
+          <select
+            className="select full"
+            aria-label={`${column.name} 类型`}
+            value={column.type}
+            onChange={(e) =>
+              onCommand({ kind: 'column.update', columnId: column.id, type: e.target.value as ColumnType })
+            }
+          >
+            {columnTypes.map((t) => (
+              <option key={t} value={t}>{COLUMN_SPECS[t].label}</option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field">
+          <span className="field-label">父行与表尾汇总</span>
+          <select
+            className="select full"
+            aria-label={`${column.name} 汇总方式`}
+            value={column.rollup}
+            onChange={(e) =>
+              onCommand({ kind: 'column.update', columnId: column.id, rollup: e.target.value as RollupMode })
+            }
+          >
+            {spec.supportedRollups.map((mode) => (
+              <option key={mode} value={mode}>{ROLLUP_MODE_LABELS[mode]}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {column.type === 'number' && (
+        <div className="field">
+          <span className="field-label">数字显示格式</span>
+          <div className="segmented" role="group" aria-label={`${column.name} 数字格式`}>
+            {numberFormats.map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                aria-pressed={(column.numberFormat ?? 'plain') === fmt}
+                onClick={() =>
+                  onCommand({
+                    kind: 'column.update',
+                    columnId: column.id,
+                    numberFormat: fmt,
+                  })
+                }
+              >
+                {fmt === 'currency' ? '金额 (¥)' : fmt === 'percent' ? '百分比 (%)' : '普通数值'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hasOptions && (
+        <div className="tbl-col-options-card" role="region" aria-label={`${column.name} 选项管理`}>
+          <div className="tbl-col-options-head">
+            <span className="field-label">预设选项与标签配色（{options.length}）</span>
+          </div>
+
           {options.length === 0 ? (
-            <p className="caption muted">暂无预设选项，可在下方输入并添加。</p>
+            <p className="caption muted">暂无预设选项，可在下方输入名称添加，或在表格单元格内直接输入创建。</p>
           ) : (
             <div className="tbl-col-opt-list">
               {options.map((opt, idx) => (
@@ -1021,7 +1105,12 @@ function ColumnConfigItem({
                 }
               }}
             />
-            <button type="button" className="btn btn-secondary btn-xs" onClick={handleAddOption}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={!newOptLabel.trim()}
+              onClick={handleAddOption}
+            >
               <Icon name="plus" size={12} />添加选项
             </button>
           </div>

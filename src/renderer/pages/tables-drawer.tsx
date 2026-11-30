@@ -2,7 +2,16 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TableColumn, TableCommand, TableDocument, TableRow } from '../../contracts/tables';
 import { Icon } from '../components/icon';
+import { Dialog } from '../components/ui';
 import { CellDisplay, CellInlineEditor } from './tables-cell';
+
+export interface LongTextModalRequest {
+  rowId: string;
+  target: string | 'note' | 'title';
+  fieldLabel: string;
+  rowTitle: string;
+  initialValue: string;
+}
 
 export function TablesDrawer({
   doc,
@@ -11,6 +20,7 @@ export function TablesDrawer({
   onSelectRow,
   onCommand,
   onOpenLink,
+  onOpenLongText,
 }: {
   doc: TableDocument;
   row: TableRow;
@@ -18,6 +28,7 @@ export function TablesDrawer({
   onSelectRow: (rowId: string) => void;
   onCommand: (cmd: TableCommand) => void;
   onOpenLink: (url: string) => void;
+  onOpenLongText?: (req: LongTextModalRequest) => void;
 }) {
   const [titleDraft, setTitleDraft] = useState(row.title);
   const [noteDraft, setNoteDraft] = useState(row.note);
@@ -37,9 +48,11 @@ export function TablesDrawer({
     .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
 
   const commitTitle = () => {
-    if (titleDraft !== row.title) {
-      onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: 'title', value: titleDraft });
+    const normalized = titleDraft.replace(/\r?\n/g, ' ').trim();
+    if (normalized !== row.title) {
+      onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: 'title', value: normalized });
     }
+    if (normalized !== titleDraft) setTitleDraft(normalized);
   };
 
   const commitNote = (next: string) => {
@@ -96,8 +109,8 @@ export function TablesDrawer({
 
       <div className="tbl-drawer-body">
         <div className="tbl-drawer-title-wrap">
-          <input
-            type="text"
+          <textarea
+            rows={Math.min(4, Math.max(1, Math.ceil((titleDraft.length || 1) / 20)))}
             className="tbl-drawer-title-input"
             aria-label="条目主标题"
             placeholder="输入条目标题…"
@@ -105,10 +118,10 @@ export function TablesDrawer({
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={commitTitle}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 commitTitle();
-                (e.currentTarget as HTMLInputElement).blur();
+                (e.currentTarget as HTMLTextAreaElement).blur();
               }
             }}
           />
@@ -127,6 +140,18 @@ export function TablesDrawer({
                 onStopEdit={() => setEditingColId(null)}
                 onCommand={onCommand}
                 onOpenLink={onOpenLink}
+                onOpenLongText={
+                  onOpenLongText
+                    ? (draft) =>
+                        onOpenLongText({
+                          rowId: row.id,
+                          target: col.id,
+                          fieldLabel: col.name,
+                          rowTitle: row.title,
+                          initialValue: draft,
+                        })
+                    : undefined
+                }
               />
             ))}
           </div>
@@ -176,24 +201,46 @@ export function TablesDrawer({
         <section className="tbl-drawer-section" aria-label="备注笔记">
           <div className="tbl-drawer-sec-head">
             <h3 className="tbl-drawer-section-title">详细备注（Markdown）</h3>
-            <div className="segmented tbl-mini-seg" role="group" aria-label="备注显示模式">
-              <button
-                type="button"
-                aria-pressed={noteMode === 'edit'}
-                onClick={() => setNoteMode('edit')}
-              >
-                编辑
-              </button>
-              <button
-                type="button"
-                aria-pressed={noteMode === 'preview'}
-                onClick={() => {
-                  commitNote(noteDraft);
-                  setNoteMode('preview');
-                }}
-              >
-                预览
-              </button>
+            <div className="field-row">
+              {onOpenLongText && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs subtle"
+                  data-hint="展开宽屏阅读与撰写窗口"
+                  onClick={() => {
+                    commitNote(noteDraft);
+                    onOpenLongText({
+                      rowId: row.id,
+                      target: 'note',
+                      fieldLabel: '详细备注（Markdown）',
+                      rowTitle: row.title,
+                      initialValue: noteDraft,
+                    });
+                  }}
+                >
+                  <Icon name="resize" size={12} />
+                  <span>沉浸编辑</span>
+                </button>
+              )}
+              <div className="segmented tbl-mini-seg" role="group" aria-label="备注显示模式">
+                <button
+                  type="button"
+                  aria-pressed={noteMode === 'edit'}
+                  onClick={() => setNoteMode('edit')}
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={noteMode === 'preview'}
+                  onClick={() => {
+                    commitNote(noteDraft);
+                    setNoteMode('preview');
+                  }}
+                >
+                  预览
+                </button>
+              </div>
             </div>
           </div>
 
@@ -229,6 +276,7 @@ function DrawerFieldRow({
   onStopEdit,
   onCommand,
   onOpenLink,
+  onOpenLongText,
 }: {
   row: TableRow;
   column: TableColumn;
@@ -237,6 +285,7 @@ function DrawerFieldRow({
   onStopEdit: () => void;
   onCommand: (cmd: TableCommand) => void;
   onOpenLink: (url: string) => void;
+  onOpenLongText?: (draft: string) => void;
 }) {
   return (
     <div className="tbl-drawer-field">
@@ -254,6 +303,7 @@ function DrawerFieldRow({
             value={row.cells[column.id]}
             onCommand={onCommand}
             onDone={onStopEdit}
+            onOpenLongText={onOpenLongText}
           />
         ) : (
           <CellDisplay
@@ -267,6 +317,89 @@ function DrawerFieldRow({
         )}
       </div>
     </div>
+  );
+}
+
+export function LongTextEditorDialog({
+  request,
+  onSave,
+  onClose,
+}: {
+  request: LongTextModalRequest;
+  onSave: (nextValue: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(request.initialValue);
+  const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const charCount = draft.length;
+  const paragraphCount = draft.trim()
+    ? draft.split(/\r?\n/).filter((line) => line.trim().length > 0).length
+    : 0;
+
+  return (
+    <Dialog
+      wide
+      title={request.fieldLabel}
+      description={request.rowTitle ? `所属条目：${request.rowTitle}` : '多段长文本与文章编辑'}
+      closeLabel="关闭长文编辑"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="caption muted tbl-dialog-foot-hint">支持换行与多段文章 · 按 ⌘Enter 快速保存</span>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>取消</button>
+          <button type="button" className="btn btn-primary" onClick={() => onSave(draft)}>保存内容</button>
+        </>
+      }
+    >
+      <div className="tbl-longtext-dialog">
+        <div className="tbl-longtext-bar">
+          <span className="caption muted num">{charCount} 字符 · {paragraphCount} 段落</span>
+          <div className="segmented tbl-mini-seg" role="group" aria-label="长文显示模式">
+            <button
+              type="button"
+              aria-pressed={mode === 'edit'}
+              onClick={() => setMode('edit')}
+            >
+              编辑
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'preview'}
+              onClick={() => setMode('preview')}
+            >
+              阅读预览
+            </button>
+          </div>
+        </div>
+
+        {mode === 'edit' ? (
+          <textarea
+            autoFocus
+            className="textarea tbl-longtext-area"
+            aria-label={`长文编辑 ${request.fieldLabel}`}
+            rows={14}
+            placeholder="在此舒适撰写多段文字、对比笔记或完整文章（支持 # 标题 与 - 列表排版预览）…"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                onSave(draft);
+              }
+            }}
+          />
+        ) : (
+          <div className="tbl-longtext-preview" onClick={() => setMode('edit')}>
+            {draft.trim() ? (
+              renderSimpleMarkdown(draft)
+            ) : (
+              <span className="muted">暂无内容，点击切换回编辑模式…</span>
+            )}
+          </div>
+        )}
+      </div>
+    </Dialog>
   );
 }
 
