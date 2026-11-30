@@ -1,10 +1,26 @@
 import type {AgentToolStatus} from '../contracts/terminal';
 
 // Remote non-interactive shells may not load nvm, which is a shell function.
+// Resolve exact default alias chains directly before falling back to sourcing nvm.sh.
 export const softwarePath = `
 export PATH="$PATH:$HOME/.local/bin"
 nvm_script="\${NVM_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/nvm}/nvm.sh"
 if [ ! -s "$nvm_script" ]; then nvm_script="$HOME/.nvm/nvm.sh"; fi
+nvm_dir=$(dirname "$nvm_script")
+if [ -d "$nvm_dir/versions/node" ] && { ! command -v pm2 >/dev/null || ! command -v node >/dev/null; }; then
+  nvm_ver=default
+  for _ in 1 2 3 4 5; do
+    [ -r "$nvm_dir/alias/$nvm_ver" ] || break
+    IFS= read -r nvm_next < "$nvm_dir/alias/$nvm_ver" || break
+    nvm_next=$(printf '%s' "$nvm_next" | tr -d ' \\t\\r')
+    [ -n "$nvm_next" ] || break
+    nvm_ver=$nvm_next
+  done
+  case "$nvm_ver" in [0-9]*) nvm_ver="v$nvm_ver";; esac
+  if [ -x "$nvm_dir/versions/node/$nvm_ver/bin/node" ]; then
+    export PATH="$nvm_dir/versions/node/$nvm_ver/bin:$PATH"
+  fi
+fi
 if [ -s "$nvm_script" ] && { ! command -v pm2 >/dev/null || ! command -v node >/dev/null; }; then
   load_nvm() { . "$nvm_script"; }
   load_nvm >/dev/null 2>&1 || :

@@ -5,6 +5,7 @@ import { TerminalDocker } from './terminal-docker';
 import { containerLabel } from '../../contracts/terminal-docker';
 import {TerminalFiles,type TransferTarget} from './terminal-files';
 import {TerminalPm2} from './terminal-pm2';
+import {TerminalGit} from './terminal-git';
 import {TerminalCron} from './terminal-cron';
 import type {ListeningPort} from '../../contracts/listening-port';
 import {TerminalListeningPorts} from './terminal-listening-ports';
@@ -32,6 +33,7 @@ import { TerminalPane, type UpdatePane } from './terminal-pane';
 import { LocalFontSelect } from './pinboard-local-fonts';
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
+import './terminal-git.css';
 
 interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout; maximized?: boolean }
 const fullPane = { x: 0, y: 0, width: 100, height: 100 };
@@ -145,6 +147,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   const [transferTarget,setTransferTarget]=useState<TransferTarget>();
   const [processSort,setProcessSort]=useState<'cpu'|'memory'>();
   const [pm2Open,setPm2Open]=useState(false);
+  const [gitOpen,setGitOpen]=useState(false);
   const [cronOpen,setCronOpen]=useState(false);
   const [portsOpen,setPortsOpen]=useState(false);
   const [servicesOpen,setServicesOpen]=useState(false);
@@ -462,7 +465,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
-      if (pm2Open && topDialogBackdrop()) return;
+      if ((pm2Open || gitOpen) && topDialogBackdrop()) return;
       if (acceptsKeys && !renaming && !e.repeat) action();
     };
     window.addEventListener('keydown', onKey, true);
@@ -488,6 +491,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {id:'agent',name:'Agent 工具',icon:'wrench',disabled:!directorySource,
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
     {id:'pm2',name:'PM2 进程',icon:'listProcesses',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
+    {id:'git',name:'Git 版本',icon:'branch',disabled:focusedPane?.state!=='running',pressed:gitOpen,open:()=>setGitOpen(value=>!value)},
     {id:'cron',name:'定时任务',icon:'clock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setCronOpen(true)},
     {id:'listening-ports',name:'监听端口',icon:'network',disabled:!directorySource,open:()=>setPortsOpen(true)},
     {id:'system-services',name:'系统服务',icon:'cog',disabled:!directorySource || !focusedPane?.ssh,open:()=>setServicesOpen(true)},
@@ -636,6 +640,10 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {servicesOpen && focusedPane?.ssh && directorySource && <TerminalSystemServices key={'services:'+directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setServicesOpen(false)}/>}
     {firewallOpen && focusedPane?.ssh && directorySource && <TerminalFirewall key={directorySource} pane={directorySource} host={sshLabel(focusedPane.ssh)} close={()=>setFirewallOpen(false)}/>}
     {nginxPane && <TerminalNginx key={nginxPane.id} pane={nginxPane.id} host={nginxPane.host} close={()=>setNginxPane(undefined)}/>}
+    {visible && gitOpen && focusedPane?.state==='running' && api.terminal && <TerminalGit key={'git:'+focusedPane.id}
+      client={api.terminal} pane={focusedPane.id} remote={!!(focusedPane.ssh || focusedPane.container)} cwd={focusedPane.remoteDirectory}
+      host={focusedPane.container ? containerLabel(focusedPane.container.host,focusedPane.container.context,focusedPane.container.name) : focusedPane.ssh ? sshLabel(focusedPane.ssh) : '本机 Mac'}
+      close={()=>setGitOpen(false)}/>}
     {visible && pm2Open && focusedPane?.state==='running' && <TerminalPm2 key={focusedPane.id+'|'+(focusedPane.pm2Home ?? '')}
       pane={focusedPane.id} cwd={focusedPane.remoteDirectory} home={focusedPane.pm2Home} host={backgroundHost || '本机 Mac'} close={()=>setPm2Open(false)}
       install={directorySource ? ()=>setToolsPane({id:focusedPane.id,environmentOpen:true,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)}) : undefined}/>}

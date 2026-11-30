@@ -1,13 +1,22 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {nginxRequestSchema,type NginxRequest,type NginxView} from '../contracts/terminal-nginx';
+import {nginxRequestSchema,type NginxRequest,type NginxSiteView,type NginxView} from '../contracts/terminal-nginx';
 import {localToolEnvironment} from './terminal-agent-tools';
 import {nginxShell} from './terminal-nginx-script';
 import type {RemoteShell} from './terminal-remote-shell';
 
 const run=promisify(execFile);
 
+function parseSiteRecord(domain:string,raw:string):NginxSiteView|undefined {
+  const [port,upstream,root,spa,certificate,key,state,prefix,target,prefixMode]=raw.split('\n');
+  const site=nginxRequestSchema.safeParse({kind:'preview',domain,port:Number(port),upstream,
+    ...(root?{root,spa:spa==='true'}:{}),...(prefix?{pathProxy:{prefix,upstream:target,stripPrefix:prefixMode==='strip'}}:{}),...(certificate||key?{tls:{certificate,key}}:{})});
+  if(!site.success || site.data.kind!=='preview')return undefined;
+  return {...site.data,kind:'site',enabled:state!=='disabled'};
+}
+
 export class PaneNginx {
+  private cachedLayout?:{sitesDir:string;logDir:string};
   constructor(private readonly remote?:RemoteShell) {}
 
   private async launch(req:NginxRequest,tty:boolean,password=false) {
@@ -19,6 +28,7 @@ export class PaneNginx {
       'tls' in req?req.tls?.certificate??'':'','tls' in req?req.tls?.key??'':'','availability' in req?req.availability??'':'',
       route?.prefix??'',route?.upstream??'',route?.stripPrefix?'strip':'keep'];
     if(req.kind==='apply')values.push(nginxShell);
+    else if(req.kind!=='status' && this.cachedLayout)values.push(this.cachedLayout.sitesDir,this.cachedLayout.logDir);
     return {file:this.remote?.binary ?? '/bin/sh',
       args:this.remote?this.remote.transferArgs(nginxShell,values,tty):['-c',nginxShell,'--',...values],
       env:this.remote?.env ?? await localToolEnvironment()};
@@ -46,27 +56,29 @@ export class PaneNginx {
       const message=e.stderr?.trim().slice(-2400);
       if(request.kind==='logs' && password===undefined && /sudo: .*password is required/i.test(message??''))return {kind:'sudoRequired'};
       if(request.kind==='logs' && /tail: .*No such file or directory/i.test(message??''))throw new Error('当前站点尚未生成此日志。');
+      if(request.kind!=='status')this.cachedLayout=undefined;
       if(e.signal && request.kind==='apply')throw new Error('与主机的操作连接已中断，请刷新并核对站点。');
       throw new Error(message || 'Nginx 操作失败，请核对主机连接和权限。');
     }
-    const [tag,first,second,third,fourth,sites]=stdout.split('\0');
+    const [tag,first,second,third,fourth,sites,sitesDir,logDir,firstSiteRaw]=stdout.split('\0');
     if(request.kind==='status'){
-      if(tag==='missing')return {kind:'status',installed:false,running:false,version:'',config:'',sites:[],installCommand:first || undefined};
+      if(tag==='missing'){this.cachedLayout=undefined;return {kind:'status',installed:false,running:false,version:'',config:'',sites:[],installCommand:first || undefined};}
       if(tag!=='installed' || !second || !third)throw new Error('未能识别此主机的 Nginx 安装信息。');
       const entries=(sites || '').trimEnd().split('\n').filter(Boolean).map(line=>line.split('\t'));
+      this.cachedLayout=!fourth && sitesDir && logDir ? {sitesDir,logDir} : undefined;
+      const firstDomain=entries[0]?.[0];
+      const initialSite=!fourth && firstDomain && firstSiteRaw ? parseSiteRecord(firstDomain,firstSiteRaw) : undefined;
       return {kind:'status',installed:true,running:first==='true',version:second,config:third,managementIssue:fourth || undefined,sites:entries.map(([domain])=>domain!),
-        disabledSites:entries.filter(([,state])=>state==='disabled').map(([domain])=>domain!)};
+        disabledSites:entries.filter(([,state])=>state==='disabled').map(([domain])=>domain!),...(initialSite?{initialSite}:{})};
     }
     if(request.kind==='preview'){
       if(first===undefined)throw new Error('未能读取配置预览。');
       return {kind:'preview',before:tag!,after:first};
     }
     if(request.kind==='site'){
-      const [port,upstream,root,spa,certificate,key,state,prefix,target,prefixMode]=stdout.split('\n');
-      const site=nginxRequestSchema.safeParse({kind:'preview',domain:request.domain,port:Number(port),upstream,
-        ...(root?{root,spa:spa==='true'}:{}),...(prefix?{pathProxy:{prefix,upstream:target,stripPrefix:prefixMode==='strip'}}:{}),...(certificate||key?{tls:{certificate,key}}:{})});
-      if(!site.success || site.data.kind!=='preview')throw new Error('站点配置已在面板外修改，无法识别站点参数。');
-      return {...site.data,kind:'site',enabled:state!=='disabled'};
+      const site=parseSiteRecord(request.domain,stdout);
+      if(!site)throw new Error('站点配置已在面板外修改，无法识别站点参数。');
+      return site;
     }
     if(request.kind==='apply'){
       if(tag==='sudoRequired')return {kind:'sudoRequired'};

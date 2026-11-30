@@ -64,6 +64,7 @@ export interface TerminalClient {
   processSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').ProcessSample>;
   performanceSample(seconds:number, remotePane?:string):Promise<import('./terminal-performance').SystemSample>;
   pm2Request(pane:string,request:import('./terminal-pm2').Pm2Request):Promise<import('./terminal-pm2').Pm2View>;
+  gitRequest(pane:string,request:import('./terminal-git').TerminalGitRequest):Promise<import('./terminal-git').TerminalGitView>;
   cronRequest(pane:string,request:import('./terminal-cron').CronRequest):Promise<import('./terminal-cron').CronTable>;
   diskMounts(pane:string):Promise<import('./terminal-disk').DiskMountList>;
   scanDisk(pane:string,path:string):Promise<import('./terminal-disk').DiskScan|null>;

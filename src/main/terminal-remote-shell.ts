@@ -19,6 +19,7 @@ export abstract class RemoteShell {
   readonly trusted = new Set<string>();
   readonly historyId = randomUUID();
   protected readonly integrationDir = '/tmp/reipanel-zsh-' + this.historyId;
+  get sessionDir() { return this.integrationDir; }
   private readonly readScript: string;
   protected constructor(readonly label:string, protected readonly hook:string, readonly binary:string, readonly env:NodeJS.ProcessEnv, readonly kind:'ssh'|'container') {
     this.readScript = readFileSync(join(dirname(hook),'read-project.zsh'),'utf8');
@@ -30,9 +31,9 @@ export abstract class RemoteShell {
       'set -e',
       ...(cwd ? ['cd ' + quote(cwd) + ' || { cd "$HOME"; echo "原目录不可用，已回到主目录。" >&2; }'] : []),
       ...(this.kind === 'container' ? ['rei_container=1'] : []),
+      'd='+quote(this.integrationDir), '(umask 077 && mkdir -p "$d")', 'echo "$$" > "$d/session.pid"',
       readFileSync(join(dirname(this.hook),'ssh-bootstrap.sh'),'utf8'),
-      'd='+quote(this.integrationDir), '(umask 077 && mkdir "$d")', 'trap \'rm -rf -- "$d"\' EXIT',
-      'echo "$$" > "$d/session.pid"',
+      'trap \'rm -rf -- "$d"\' EXIT',
       'printf %s ' + quote(readFileSync(this.hook,'utf8')) + ' > "$d/.zshenv"',
       'if [ "${ZDOTDIR+x}" ]; then export REIPANEL_USER_ZDOTDIR="$ZDOTDIR"; fi',
       'REIPANEL_SSH_SESSION=1 ZDOTDIR="$d" zsh -il',

@@ -153,6 +153,7 @@ const terminal: TerminalClient | undefined = process.platform === 'darwin' && !p
   chooseSshFile:kind => ipcRenderer.invoke('terminal:ssh-choose-file',kind),
   createSsh:(id,cols,rows,host,cwd) => ipcRenderer.invoke('terminal:ssh',id,cols,rows,host,cwd),
   pm2Request:(...args)=>ipcRenderer.invoke('terminal:pm2',...args),
+  gitRequest:(...args)=>ipcRenderer.invoke('terminal:git',...args),
   cronRequest:(pane,request)=>ipcRenderer.invoke('terminal:cron',pane,request),
   diskMounts:pane=>ipcRenderer.invoke('terminal:disk-mounts',pane),
   scanDisk:(pane,path)=>ipcRenderer.invoke('terminal:disk-scan',pane,path),

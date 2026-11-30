@@ -22,6 +22,40 @@ route_upstream=$4
 route_mode=$5
 shift 5
 
+marker='# Managed by reiPanel Nginx'
+disabled_marker='# Disabled by reiPanel Nginx'
+is_disabled() { [ -f "$file" ] && [ "$(sed -n '2p' "$file")" = "$disabled_marker" ]; }
+parse_site_file() {
+  target_file=$1
+  state=enabled
+  if [ -f "$target_file" ] && [ "$(sed -n '2p' "$target_file")" = "$disabled_marker" ]; then state=disabled; fi
+  (if [ "$state" = disabled ]; then sed -n 's/^#| //p' "$target_file"; else cat "$target_file"; fi) | awk -v state="$state" 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
+       !port && /^[ \t]*listen [0-9]+/ {port=$2; sub(/;/,"",port)}
+       $1=="location" { location=$2; path=$3 }
+       $1=="proxy_pass" {
+         target=$2; sub(/;$/,"",target)
+         if(location=="/") proxy=target
+         if(location=="^~") {prefix=path; route=target; strip=sub(/\/$/,"",route)}
+       }
+       /^    root "/ {root=quoted($0)}
+       /try_files \$uri \$uri\/ \/index\.html;/ {spa="true"}
+       /^    ssl_certificate "/ {cert=quoted($0)}
+       /^    ssl_certificate_key "/ {key=quoted($0)}
+       END {print port; print proxy; print root; print spa; print cert; print key; print state; print prefix; print route; print (strip?"strip":"keep")}'
+}
+
+cached_hit=false
+case "$mode" in
+  site|preview|logs|probe)
+    if [ "$#" -ge 2 ] && [ -n "$1" ] && [ -d "$1" ] && [ -n "$2" ]; then
+      sites=$1
+      logdir=$2
+      issue=''
+      cached_hit=true
+    fi;;
+esac
+
+if [ "$cached_hit" = false ]; then
 if ! binary=$(command -v nginx); then
   [ "$mode" = status ] || fail '当前主机未安装 Nginx。'
   prefix=''
@@ -119,27 +153,31 @@ fi
 if [ -z "$issue" ] && [ -z "$sites" ]; then
   issue="无法在 $config 的 http 块中找到可读的标准站点 include 目录。"
 fi
-marker='# Managed by reiPanel Nginx'
-disabled_marker='# Disabled by reiPanel Nginx'
-is_disabled() { [ -f "$file" ] && [ "$(sed -n '2p' "$file")" = "$disabled_marker" ]; }
+logpath=$(flag http-log-path)
+case "$logpath" in ''|/dev/*) if [ -d /var/log/nginx ]; then logpath=/var/log/nginx/access.log; else logpath=logs/access.log; fi;; esac
+case "$logpath" in /*) ;; *) logpath="$base/$logpath";; esac
+logdir=$(dirname "$logpath")
+fi
+
 if [ "$mode" = status ]; then
   printf 'installed\0%s\0%s\0%s\0%s\0' "$running" "$version" "$config" "$issue"
+  first_file=''
   if [ -n "$sites" ]; then
     for file in "$sites"/reipanel-*.conf; do
       [ -f "$file" ] && [ ! -L "$file" ] && [ "$(head -n 1 "$file" 2>/dev/null)" = "$marker" ] || continue
+      [ -n "$first_file" ] || first_file=$file
       name=$(basename "$file" .conf | sed 's/^reipanel-//')
       if is_disabled; then printf '%s\tdisabled\n' "$name"; else printf '%s\n' "$name"; fi
     done
   fi
+  printf '\0%s\0%s\0' "$sites" "$logdir"
+  if [ -z "$issue" ] && [ -n "$first_file" ]; then parse_site_file "$first_file"; fi
   exit
 fi
 
 [ -z "$issue" ] || fail "$issue"
 file="$sites/reipanel-$domain.conf"
-logpath=$(flag http-log-path)
-case "$logpath" in ''|/dev/*) if [ -d /var/log/nginx ]; then logpath=/var/log/nginx/access.log; else logpath=logs/access.log; fi;; esac
-case "$logpath" in /*) ;; *) logpath="$base/$logpath";; esac
-logbase="$(dirname "$logpath")/reipanel-$domain"
+logbase="$logdir/reipanel-$domain"
 
 check_owned() {
   [ ! -L "$file" ] || fail "站点文件是符号链接：$file"
@@ -241,21 +279,7 @@ case "$mode" in
     printf '\0'; render; exit;;
   site)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'
-    state=enabled
-    if is_disabled; then state=disabled; fi
-    saved_config | awk -v state="$state" 'function quoted(line){sub(/^[ \t]*[^ \t]+[ \t]+"/,"",line); sub(/";$/,"",line); return line}
-         !port && /^[ \t]*listen [0-9]+/ {port=$2; sub(/;/,"",port)}
-         $1=="location" { location=$2; path=$3 }
-         $1=="proxy_pass" {
-           target=$2; sub(/;$/,"",target)
-           if(location=="/") proxy=target
-           if(location=="^~") {prefix=path; route=target; strip=sub(/\/$/,"",route)}
-         }
-         /^    root "/ {root=quoted($0)}
-         /try_files \$uri \$uri\/ \/index\.html;/ {spa="true"}
-         /^    ssl_certificate "/ {cert=quoted($0)}
-         /^    ssl_certificate_key "/ {key=quoted($0)}
-         END {print port; print proxy; print root; print spa; print cert; print key; print state; print prefix; print route; print (strip?"strip":"keep")}'
+    parse_site_file "$file"
     exit;;
   logs)
     [ -f "$file" ] || fail '站点已不存在，请刷新。'

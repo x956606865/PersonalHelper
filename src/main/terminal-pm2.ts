@@ -3,17 +3,26 @@ import {randomUUID} from 'node:crypto';
 import {posix} from 'node:path';
 import {promisify,stripVTControlCharacters} from 'node:util';
 import {z} from 'zod';
-import {pm2Channels,pm2RequestSchema,type Pm2View,type Pm2Request} from '../contracts/terminal-pm2';
+import {pm2Channels,pm2RequestSchema,type Pm2Channel,type Pm2LogTarget,type Pm2Request,type Pm2View} from '../contracts/terminal-pm2';
 import {localToolEnvironment} from './terminal-agent-tools';
 import type {RemoteShell} from './terminal-remote-shell';
 import {softwarePath} from './terminal-software';
 
 const run=promisify(execFile);
-const script=softwarePath+`
+const script=`
+cached_dirs=$1
+shift
+if [ -n "$cached_dirs" ]; then export PATH="$cached_dirs:$PATH"; fi
+if ! command -v pm2 >/dev/null || ! command -v node >/dev/null; then
+${softwarePath}
+fi
 if [ -n "$1" ]; then export PM2_HOME="$1"; else export PM2_HOME="\${PM2_HOME:-$HOME/.pm2}"; fi
 printf '%s\\0' "$PM2_HOME"
 shift
-command -v pm2 >/dev/null || { printf missing; exit; }
+pm2_bin=$(command -v pm2) || { printf 'missing'; exit; }
+node_bin=$(command -v node 2>/dev/null) || node_bin=''
+bin_dirs=$(dirname "$pm2_bin")
+if [ -n "$node_bin" ]; then bin_dirs="$bin_dirs:$(dirname "$node_bin")"; fi
 export NO_COLOR=1
 if [ "$1" = start ]; then
   # PM2 treats an entry containing spaces as a shell command. Pass the file as an argument instead.
@@ -30,54 +39,94 @@ if [ "$1" = start ]; then
   set -- start /usr/bin/env --interpreter none --cwd "$cwd" --name "$name" -- "$@"
 else
   pid=$(cat "$PM2_HOME/pm2.pid" 2>/dev/null) || pid=''
-  case "$pid" in ''|*[!0-9]*) printf inactive; exit;; esac
-  if [ ! -S "$PM2_HOME/rpc.sock" ] || ! kill -0 "$pid" 2>/dev/null; then printf inactive; exit; fi
+  case "$pid" in ''|*[!0-9]*) printf 'inactive\\0%s' "$bin_dirs"; exit;; esac
+  if [ ! -S "$PM2_HOME/rpc.sock" ] || ! kill -0 "$pid" 2>/dev/null; then printf 'inactive\\0%s' "$bin_dirs"; exit; fi
 fi
-printf 'ok\\0'
-exec pm2 "$@"`;
+printf 'ok\\0%s\\0' "$bin_dirs"
+if [ "$1" = list_with_logs ]; then
+  shift
+  log_id=$1
+  shift
+  list_json=$("$pm2_bin" jlist)
+  printf '%s\\0' "$list_json"
+  "$pm2_bin" logs "$log_id" --nostream --lines 100 "$@" || :
+  exit
+fi
+exec "$pm2_bin" "$@"`;
 const entry=z.object({pm_id:z.number().int(),name:z.string(),pm2_env:z.object({status:z.string(),restart_time:z.number()}),
   monit:z.object({cpu:z.number(),memory:z.number()})});
+
+function cleanLogOutput(raw:string) {
+  return stripVTControlCharacters(raw).replace(/^\[TAILING\][^\n]*\n/,'').trimEnd().slice(-65536);
+}
 
 interface Frame {revision:string;label:string;id:string;output:string}
 export class PanePm2 {
   private frames:Frame[]=[];
   private selection?:{revision:string;label:string;id:string;line:number;lines:string[]};
   private trusted=new Set<string>();
+  private cachedDirs?:string;
   constructor(private remote?:RemoteShell) {}
   logEvidence(revision:string) {
     const selection=this.selection;
     if(selection?.revision!==revision || !this.trusted.has(selection.id)) throw new Error('请先信任选中的 PM2 日志。');
     return selection;
   }
+  private recordFrame(home:string,id:number,name:string,channel:Pm2Channel,raw:string) {
+    const output=cleanLogOutput(raw);
+    const revision=randomUUID(),frameId=JSON.stringify([home,id,name,channel]);
+    const label=[this.remote?.label ?? '本机 Mac',home,name+' #'+id,pm2Channels[channel]].join(' · ');
+    this.frames=[...this.frames.slice(-1),{id:frameId,revision,output,label}];
+    return {revision,output};
+  }
   private async cli(home:string|undefined,args:string[]) {
-    const argv=[home ?? '',...args];
+    const argv=[this.cachedDirs ?? '',home ?? '',...args];
     let stdout:string;
     try {
       ({stdout}=await run(this.remote?.binary ?? '/bin/sh',this.remote ? this.remote.transferArgs(script,argv) : ['-c',script,'--',...argv],
         {env:this.remote?.env ?? await localToolEnvironment(),timeout:30000,maxBuffer:8*1024*1024}));
     } catch(e) {
+      this.cachedDirs=undefined;
       // jlist includes the service environment, so keep stdout out of IPC errors.
       const reason=(e as {stderr?:string}).stderr?.trim().slice(0,300);
-      throw new Error('PM2 '+args[0]+' 失败。'+(reason || '请刷新进程列表并检查连接和路径。'));
+      const op=args[0]==='list_with_logs' ? 'jlist' : args[0];
+      throw new Error('PM2 '+op+' 失败。'+(reason || '请刷新进程列表并检查连接和路径。'));
     }
     const split=stdout.indexOf('\0'),resolved=stdout.slice(0,split),body=stdout.slice(split+1);
     if(split<1 || !resolved.startsWith('/')) throw new Error('PM2_HOME 无效。');
-    if(body==='missing'||body==='inactive') return {kind:body,home:resolved} as const;
+    if(body==='missing') {this.cachedDirs=undefined;return {kind:'missing',home:resolved} as const;}
+    if(body.startsWith('inactive\0') || body==='inactive') {
+      const dirs=body.startsWith('inactive\0') ? body.slice(9) : '';
+      if(dirs) this.cachedDirs=dirs;
+      return {kind:'inactive',home:resolved} as const;
+    }
     if(!body.startsWith('ok\0')) throw new Error('无法识别 PM2 响应。');
-    return {kind:'ok',home:resolved,output:body.slice(3)} as const;
+    const rest=body.slice(3),dirEnd=rest.indexOf('\0');
+    if(dirEnd<0) throw new Error('无法识别 PM2 响应。');
+    const dirs=rest.slice(0,dirEnd);
+    if(dirs) this.cachedDirs=dirs;
+    return {kind:'ok',home:resolved,output:rest.slice(dirEnd+1)} as const;
   }
-  private async list(home?:string) {
-    const result=await this.cli(home,['jlist']);
+  private async list(home?:string,logTarget?:Pm2LogTarget) {
+    const args=logTarget
+      ? ['list_with_logs',String(logTarget.id),...(logTarget.channel==='all'?[]:['--'+logTarget.channel])]
+      : ['jlist'];
+    const result=await this.cli(home,args);
     if(result.kind!=='ok') return result;
+    const sep=logTarget ? result.output.indexOf('\0') : -1;
+    const listText=logTarget ? (sep<0 ? result.output : result.output.slice(0,sep)) : result.output;
+    let processes;
     try {
-      const processes=z.array(entry).parse(JSON.parse(result.output)).map(row=>({id:row.pm_id,name:row.name,status:row.pm2_env.status,
+      processes=z.array(entry).parse(JSON.parse(listText)).map(row=>({id:row.pm_id,name:row.name,status:row.pm2_env.status,
         restarts:row.pm2_env.restart_time,cpu:row.monit.cpu,memory:row.monit.memory}));
-      return {kind:'list',home:result.home,processes} as const;
     } catch {throw new Error('无法解析 PM2 进程列表。');}
+    const matched=logTarget && sep>=0 && processes.some(p=>p.id===logTarget.id && p.name===logTarget.name);
+    const logs=matched ? this.recordFrame(result.home,logTarget.id,logTarget.name,logTarget.channel,result.output.slice(sep+1)) : undefined;
+    return {kind:'list',home:result.home,processes,...(logs?{logs}:{})} as const;
   }
   async request(input:Pm2Request):Promise<Pm2View> {
     const req=pm2RequestSchema.parse(input);
-    if(req.kind==='list') return this.list(req.home);
+    if(req.kind==='list') return this.list(req.home,req.logs);
     if(req.kind==='selectLog') {
       const frame=this.frames.find(f=>f.revision===req.revision);
       if(!frame) throw new Error('日志已刷新，请重新选择。');
@@ -100,10 +149,7 @@ export class PanePm2 {
       const args=['logs',String(req.id),'--nostream','--lines','100',...(req.channel==='all'?[]:['--'+req.channel])];
       const result=await this.cli(req.home,args);
       if(result.kind!=='ok') return result;
-      const output=stripVTControlCharacters(result.output).replace(/^\[TAILING\][^\n]*\n/,'').trimEnd().slice(-65536);
-      const revision=randomUUID(),id=JSON.stringify([req.home,req.id,req.name,req.channel]);
-      const label=[this.remote?.label ?? '本机 Mac',req.home,req.name+' #'+req.id,pm2Channels[req.channel]].join(' · ');
-      this.frames=[...this.frames.slice(-1),{id,revision,output,label}];
+      const {revision,output}=this.recordFrame(req.home,req.id,req.name,req.channel,result.output);
       return {kind:'logs',revision,output};
     } else {
       const current=await this.list(req.home);

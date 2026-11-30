@@ -41,9 +41,10 @@ export const nginxRequestSchema = z.discriminatedUnion('kind',[
   if(request.tls && request.port===80)ctx.addIssue({code:'custom',message:'HTTPS 监听端口不能使用证书验证所需的 HTTP 80 端口。'});
 });
 export type NginxRequest = z.infer<typeof nginxRequestSchema>;
+export type NginxSiteView = {kind:'site';enabled:boolean} & z.infer<z.ZodObject<typeof site>>;
 export type NginxView =
-  | {kind:'status';installed:boolean;running:boolean;version:string;config:string;sites:string[];disabledSites?:string[];installCommand?:string;managementIssue?:string}
-  | ({kind:'site';enabled:boolean} & z.infer<z.ZodObject<typeof site>>)
+  | {kind:'status';installed:boolean;running:boolean;version:string;config:string;sites:string[];disabledSites?:string[];installCommand?:string;managementIssue?:string;initialSite?:NginxSiteView}
+  | NginxSiteView
   | {kind:'preview';before:string;after:string}
   | {kind:'sudoRequired'}
   | {kind:'result';output:string};

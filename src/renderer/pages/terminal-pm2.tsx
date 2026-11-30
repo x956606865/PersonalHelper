@@ -25,13 +25,12 @@ export function TerminalPm2({pane,host,home,cwd,close,install}:{pane:string;host
     let active=true,timer:number;
     async function read() {
       try {
-        const result=await api.terminal!.pm2Request(pane,{kind:'list',home});
+        const result=await api.terminal!.pm2Request(pane,{kind:'list',home,...(selected?{logs:{id:selected.id,name:selected.name,channel}}:{})});
         if(!active)return;
         setView(result);setError('');
         const exists=result.kind==='list' && selected && result.processes.some(p=>p.id===selected.id && p.name===selected.name);
-        if(exists) {
-          const logs=await api.terminal!.pm2Request(pane,{kind:'logs',...selected,home:result.home,channel});
-          if(active)setLog(logs.kind==='logs'?logs:undefined);
+        if(exists && result.kind==='list') {
+          setLog(result.logs ? {kind:'logs',...result.logs} : undefined);
         } else if(selected){setSelected(undefined);setLog(undefined);}
       } catch(e) {if(active){setError(errorText(e));setLog(undefined);}}
       if(active)timer=window.setTimeout(read,5000);

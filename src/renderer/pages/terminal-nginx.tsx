@@ -69,7 +69,10 @@ export function TerminalNginx({pane,host,close}:{pane:string;host:string;close:(
     const next=await request({kind:'status'});
     if(!mounted.current || next.kind!=='status')return;
     setStatus(next);
-    if(initial && !next.managementIssue && next.sites.length)await readSite(next.sites[0]!);
+    if(initial && !next.managementIssue && next.sites.length){
+      if(next.initialSite)showSite(next.initialSite);
+      else await readSite(next.sites[0]!);
+    }
     else if(!next.installed || (site && !next.sites.includes(site.domain)))showSite();
     return next;
   }

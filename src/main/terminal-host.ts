@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { BackgroundSnapshot, BackgroundTask, BatchTarget } from '../contracts/terminal-background';
 import type { RemoteShell } from './terminal-remote-shell';
 import {PanePm2} from './terminal-pm2';
+import {PaneGit} from './terminal-git';
 import {requestCron} from './terminal-cron';
 import type {CronRequest} from '../contracts/terminal-cron';
 import {changeSystemService,listSystemServices,PaneServiceJournal} from './terminal-system-services';
@@ -92,6 +93,8 @@ interface Session {
   diskScan?:ReturnType<typeof startDiskScan>;
   docker?:PaneDocker;
   pm2?:PanePm2;
+  git?:PaneGit;
+  nginx?:PaneNginx;
   journal?:PaneServiceJournal;
   containerShell?:{target:PaneDocker;id:string};
   agentTarget?: RemoteShell;
@@ -338,6 +341,12 @@ export class TerminalHost {
     const source=this.owned(owner,pane);
     return source.pm2 ??= new PanePm2(source.agentTarget);
   }
+  git(owner:number,pane:string) {
+    const source=this.owned(owner,pane);
+    return source.git ??= new PaneGit(source.agentTarget, () => {
+      try { return shellDirectory(source.process.pid); } catch { return undefined; }
+    });
+  }
   private sshTarget(owner:number,pane:string) {
     const source=this.owned(owner,pane);
     if(!source.remote || source.containerShell)throw new Error('请选择已连接的 SSH 窗格。');
@@ -389,7 +398,8 @@ export class TerminalHost {
     return source;
   }
   nginx(owner:number,pane:string) {
-    return new PaneNginx(this.machinePane(owner,pane).remote);
+    const source=this.machinePane(owner,pane);
+    return source.nginx ??= new PaneNginx(source.remote);
   }
   nginxCertificates(owner:number,pane:string) {
     return new PaneNginxCertificates(this.machinePane(owner,pane).remote);
