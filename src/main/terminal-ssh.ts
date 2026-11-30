@@ -111,12 +111,14 @@ export class SshConnection extends RemoteShell {
     return ()=>{this.channels--;if(this.paneClosed && !this.channels)this.dispose();};
   }
   private dispose() {
+    this.closePersistent();
     const remove=()=>rmSync(this.dir,{force:true,recursive:true});
     if(existsSync(this.socket)) {
       execFile('/usr/bin/ssh',['-F','/dev/null','-S',this.socket,'-O','exit','--',this.host.target],{timeout:3000},remove);
     }else remove();
   }
   close() {
+    this.closePersistent();
     for(const server of this.passwordServers)if(server.listening)server.close();
     if(this.paneClosed)return;
     this.paneClosed=true;

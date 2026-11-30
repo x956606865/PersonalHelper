@@ -49,13 +49,21 @@ cat "$dir/table"
 
 async function capture(remote:RemoteShell,revision?:string,content?:string){
   const args=revision && content!==undefined?[revision,createHash('sha256').update(content).digest('hex')]:[];
-  const task=execute(remote.binary,remote.transferArgs(script,args),{env:remote.env,timeout:15000,maxBuffer:4*1024*1024,encoding:'buffer'});
-  task.child.stdin?.on('error',()=>{}).end(content);
-  let output:Buffer;
-  try {output=(await task).stdout;}catch(reason){
-    throw new Error((reason as {stderr?:Buffer}).stderr?.toString().trim().slice(-1000) || '无法读取或保存远端 crontab，请检查 SSH 连接。');
+  let decoded:string;
+  if(typeof remote.execPersistent==='function'){
+    try {decoded=(await remote.execPersistent(script,args,{timeout:15000,input:content})).stdout;}catch(reason){
+      throw new Error((reason as {stderr?:string}).stderr?.trim().slice(-1000) || '无法读取或保存远端 crontab，请检查 SSH 连接。');
+    }
+  }else{
+    const task=execute(remote.binary,remote.transferArgs(script,args),{env:remote.env,timeout:15000,maxBuffer:4*1024*1024,encoding:'buffer'});
+    task.child.stdin?.on('error',()=>{}).end(content);
+    let output:Buffer;
+    try {output=(await task).stdout;}catch(reason){
+      throw new Error((reason as {stderr?:Buffer}).stderr?.toString().trim().slice(-1000) || '无法读取或保存远端 crontab，请检查 SSH 连接。');
+    }
+    decoded=new TextDecoder('utf-8',{fatal:true}).decode(output);
   }
-  const [user,zone,seconds,cronie,body,...extra]=new TextDecoder('utf-8',{fatal:true}).decode(output).split('\0');
+  const [user,zone,seconds,cronie,body,...extra]=decoded.split('\0');
   if(!user || zone===undefined || !Number(seconds) || body===undefined || extra.length)throw new Error('远端 crontab 格式无效。');
   const lines=body.split('\n');
   let currentZone=zone;

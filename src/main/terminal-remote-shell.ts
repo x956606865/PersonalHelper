@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -15,12 +15,59 @@ import { launchRemoteJob, publishRemoteGroup, stopRemoteJob } from './remote-job
 
 const run = promisify(execFile);
 const quote = (s:string) => "'" + s.replaceAll("'", "'\\''") + "'";
+const persistentFramePrefix = '\x02REI_SH\t';
+const persistentShellDaemon = [
+  'work=$(mktemp -d "${TMPDIR:-/tmp}/reipanel-sh.XXXXXXXX") || exit 1',
+  'trap \'rm -rf "$work"\' EXIT HUP INT TERM',
+  'b64d() { base64 -d 2>/dev/null || base64 --decode 2>/dev/null || base64 -D; }',
+  'b64e() { base64 | tr -d "\\r\\n"; }',
+  'while IFS=" " read -r req_id has_in script_b64 rest; do',
+  '  [ -n "$req_id" ] || continue',
+  '  printf "%s" "$script_b64" | b64d > "$work/run.sh"',
+  '  if [ "$has_in" = 1 ]; then',
+  '    in_tok=${rest%% *}',
+  '    if [ "$in_tok" = "$rest" ]; then rest=""; else rest=${rest#* }; fi',
+  '    in_b64=${in_tok#@}',
+  '    if [ -n "$in_b64" ]; then printf "%s" "$in_b64" | b64d > "$work/in"; else : > "$work/in"; fi',
+  '  else',
+  '    : > "$work/in"',
+  '  fi',
+  '  set --',
+  '  for tok in $rest; do',
+  '    b64=${tok#@}',
+  '    if [ -n "$b64" ]; then',
+  '      val=$(printf "%s" "$b64" | b64d; printf x)',
+  '      val=${val%x}',
+  '    else',
+  '      val=""',
+  '    fi',
+  '    set -- "$@" "$val"',
+  '  done',
+  '  rc=0',
+  '  ( /bin/sh "$work/run.sh" "$@" ) < "$work/in" > "$work/out" 2> "$work/err" || rc=$?',
+  '  out_b64=$(b64e < "$work/out")',
+  '  err_b64=$(b64e < "$work/err")',
+  '  printf "\\002REI_SH\\t%s\\t%d\\t%s\\t%s\\n" "$req_id" "$rc" "$out_b64" "$err_b64"',
+  'done',
+].join('\n');
+
+interface PendingShellCall {
+  resolve: (value: { stdout: string; stderr: string }) => void;
+  reject: (reason: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 export abstract class RemoteShell {
   readonly trusted = new Set<string>();
   readonly historyId = randomUUID();
   protected readonly integrationDir = '/tmp/reipanel-zsh-' + this.historyId;
   get sessionDir() { return this.integrationDir; }
   private readonly readScript: string;
+  private persistentProc?: ChildProcessWithoutNullStreams;
+  private persistentBuffer = '';
+  private persistentStderr = '';
+  private persistentSeq = 0;
+  private readonly persistentPending = new Map<string, PendingShellCall>();
   protected constructor(readonly label:string, protected readonly hook:string, readonly binary:string, readonly env:NodeJS.ProcessEnv, readonly kind:'ssh'|'container') {
     this.readScript = readFileSync(join(dirname(hook),'read-project.zsh'),'utf8');
   }
@@ -46,8 +93,114 @@ export abstract class RemoteShell {
   transferArgs(script:string,args:string[],tty=false) {
     return this.channel('sh -c '+quote(script)+' -- '+args.map(quote).join(' '),tty);
   }
+  spawnPersistentChannel(command: string) {
+    return spawn(this.binary, this.channel(command, false), {
+      env: this.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  }
+  private ensurePersistentShell(): ChildProcessWithoutNullStreams {
+    if (this.persistentProc && !this.persistentProc.killed && this.persistentProc.exitCode === null) {
+      return this.persistentProc;
+    }
+    const proc = this.spawnPersistentChannel('exec /bin/sh -c ' + quote(persistentShellDaemon));
+    this.persistentProc = proc;
+    this.persistentBuffer = '';
+    this.persistentStderr = '';
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    proc.stdout.on('data', (chunk: string) => {
+      this.persistentBuffer += chunk;
+      let idx: number;
+      while ((idx = this.persistentBuffer.indexOf('\n')) >= 0) {
+        const line = this.persistentBuffer.slice(0, idx).replace(/\r$/, '');
+        this.persistentBuffer = this.persistentBuffer.slice(idx + 1);
+        if (!line.startsWith(persistentFramePrefix)) continue;
+        const [, id, codeRaw, outB64, errB64] = line.split('\t');
+        const entry = id ? this.persistentPending.get(id) : undefined;
+        if (!entry) continue;
+        this.persistentPending.delete(id!);
+        clearTimeout(entry.timer);
+        const stdout = outB64 ? Buffer.from(outB64, 'base64').toString('utf8') : '';
+        const stderr = errB64 ? Buffer.from(errB64, 'base64').toString('utf8') : '';
+        const code = Number(codeRaw);
+        if (code === 0) {
+          entry.resolve({ stdout, stderr });
+        } else {
+          const err = Object.assign(new Error(stderr.trim() || `Remote command exited with code ${code}`), {
+            code,
+            stdout,
+            stderr,
+          });
+          entry.reject(err);
+        }
+      }
+    });
+    proc.stderr.on('data', (chunk: string) => {
+      this.persistentStderr = (this.persistentStderr + chunk).slice(-2400);
+    });
+    const failAll = () => {
+      if (this.persistentProc !== proc) return;
+      this.persistentProc = undefined;
+      const reason = this.persistentStderr.trim() || '远端持久化通道已断开，请重试。';
+      for (const [id, entry] of this.persistentPending) {
+        this.persistentPending.delete(id);
+        clearTimeout(entry.timer);
+        entry.reject(Object.assign(new Error(reason), { stderr: reason }));
+      }
+    };
+    proc.on('error', failAll);
+    proc.on('close', failAll);
+    return proc;
+  }
+  closePersistent() {
+    const proc = this.persistentProc;
+    this.persistentProc = undefined;
+    if (proc) {
+      try { proc.stdin.end(); } catch { /* Ignore closed stdin. */ }
+      try { proc.kill(); } catch { /* Ignore exited process. */ }
+    }
+    for (const [id, entry] of this.persistentPending) {
+      this.persistentPending.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(new Error('远端会话已关闭。'));
+    }
+  }
+  execPersistent(
+    script: string,
+    args: string[],
+    options?: { timeout?: number; input?: string }
+  ): Promise<{ stdout: string; stderr: string }> {
+    const proc = this.ensurePersistentShell();
+    const id = String(++this.persistentSeq);
+    const timeoutMs = options?.timeout ?? 20000;
+    const encode = (value: string) => Buffer.from(value, 'utf8').toString('base64');
+    const hasInput = options?.input !== undefined;
+    const tokens = [
+      id,
+      hasInput ? '1' : '0',
+      encode(script),
+      ...(hasInput ? ['@' + encode(options!.input!)] : []),
+      ...args.map(arg => '@' + encode(arg)),
+    ];
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.persistentPending.delete(id)) return;
+        // Reset wedged persistent shell so subsequent requests get a fresh channel.
+        this.closePersistent();
+        reject(Object.assign(new Error('远端操作超时，请检查主机连接。'), { signal: 'SIGTERM' }));
+      }, timeoutMs);
+      this.persistentPending.set(id, { resolve, reject, timer });
+      proc.stdin.write(tokens.join(' ') + '\n', err => {
+        if (err && this.persistentPending.delete(id)) {
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    });
+  }
   async readFileNames(script:string,args:string[]) {
-    return (await run(this.binary,this.transferArgs(script,args),{env:this.env,timeout:15000,maxBuffer:4*1024*1024})).stdout;
+    return (await this.execPersistent(script,args,{timeout:15000})).stdout;
   }
   async paneProcesses(signal:AbortSignal) {
     const script='cat "$1/session.pid" || exit 1; case "$(uname -s)" in Darwin) exec /bin/ps -A -o pid=,ppid=,ucomm=;; Linux) ps -e -o pid,ppid,comm 2>/dev/null || ps -o pid,ppid,comm;; *) exit 1;; esac';
@@ -56,10 +209,10 @@ export abstract class RemoteShell {
     return paneProcesses(Number(stdout.slice(0,end)),stdout.slice(end+1));
   }
   async processReading() {
-    return (await run(this.binary,this.channel('sh -c '+quote(processProbe)),{env:this.env,timeout:8000,maxBuffer:4*1024*1024})).stdout;
+    return (await this.execPersistent(processProbe,[],{timeout:8000})).stdout;
   }
   async systemReading() {
-    const {stdout} = await run(this.binary, this.channel('sh -c '+quote(systemProbe)), {env:this.env,timeout:8000,maxBuffer:65536});
+    const {stdout} = await this.execPersistent(systemProbe,[],{timeout:8000});
     return parseRemoteReading(stdout);
   }
   async probeTools(cwd?:string) {

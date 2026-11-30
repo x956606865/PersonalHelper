@@ -17,9 +17,9 @@
    - **纯 `bash` SSH 目录定位与常用目录记忆**：无 `zsh` 的服务器会自动通过 `session.pid` 读取远端交互式 `bash` 当前所在目录，且面板按主机自动记忆最近打开过的仓库路径，即使刚连上停在主目录也能自动或一键切入项目仓库。
 
 ### 系统视角
-- `PanePm2` 新增会话级二进制路径缓存 `cachedDirs` 与 `list_with_logs` 单趟合并模式；`softwarePath` 新增 `$NVM_DIR/alias/default` 别名链零子进程快速解析。
-- `PaneNginx` 改为挂载在 `TerminalHost` 的 `Session` 上跨请求复用，新增 `cachedLayout`（`sitesDir`、`logDir`）快速通道并在 `status` 中内联返回 `initialSite`。
-- 新增 `src/contracts/terminal-git.ts`、`src/main/terminal-git.ts`（`PaneGit`）与 `src/renderer/pages/terminal-git.tsx` / `terminal-git.css`，通过 `terminal:git` IPC 通道经由现有 `/bin/sh` / OpenSSH `ControlMaster` 复用通道单趟运行。
+- **SSH 通用常驻 `/bin/sh` 帧管道**（`RemoteShell.execPersistent`）：为每个 SSH 会话按需维持 **1 个**常驻 `/bin/sh` 循环进程（采用 `@` 前缀 Base64 字节无损参数帧与 `\x02REI_SH\t` 响应帧隔离 `.bashrc` 欢迎杂音），使 `PaneGit`、`PaneNginx`、监听端口、系统性能监控、进程采样、定时任务与系统服务全部共享同一条持久管道，彻底消除每次请求新建 SSH 子通道与重复触发远端登录 `.bashrc` 的开销。
+- **PM2 常驻 Node RPC 守护桥与尾部日志直读**（`PanePm2`）：支持模糊 `nvm` 版本别名（如 `22`、`node`、`lts/*`）及宝塔/fnm/volta 零子进程快速定位，在目标主机维持 **1 个**常驻 Node 进程，通过 `require('pm2').custom` 长连接挂在 `$PM2_HOME/rpc.sock` 上（守护进程未运行时先校验 `pm2.pid` + `rpc.sock`，直接秒回 `inactive` 不偷启守护进程），在远端直接投影 6 个精简字段并直接按偏移 `fs.readSync` 读取日志文件最后 64 KiB / 100 行，彻底告别每次冷启动重型 `pm2` CLI 与百 KB 全量环境变量传输。
+- 新增 `src/contracts/terminal-git.ts`、`src/main/terminal-git.ts`（`PaneGit`）与 `src/renderer/pages/terminal-git.tsx` / `terminal-git.css`，通过 `terminal:git` IPC 通道无缝运行。
 
 ---
 

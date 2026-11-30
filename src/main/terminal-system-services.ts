@@ -22,6 +22,9 @@ exec journalctl -b -n 80 --no-pager --output=short-iso --unit="$1"
 
 async function read(remote:RemoteShell,args:string[]) {
   try {
+    if(typeof remote.execPersistent==='function'){
+      return await remote.execPersistent(inspect,args,{timeout:15000});
+    }
     const {stdout,stderr}=await execute(remote.binary,remote.transferArgs(inspect,args),{env:remote.env,timeout:15000,maxBuffer:4*1024*1024});
     return {stdout,stderr};
   } catch(reason) {

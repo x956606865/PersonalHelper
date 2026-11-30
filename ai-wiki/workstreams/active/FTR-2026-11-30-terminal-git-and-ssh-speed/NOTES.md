@@ -12,10 +12,13 @@
   - 因此在生产回退场景中，不能让失败的 `apply` 把冲突标记留在工作区：先用 `git stash push -u` 取得确切的 `stash_sha=$(git rev-parse --verify refs/stash)`，执行 `git reset --hard "$target_sha"` 后尝试 `git stash apply --index -q "$stash_sha" || git stash apply -q "$stash_sha"`；若成功，核对 `$(git rev-parse --verify "stash@{0}") = "$stash_sha"` 后执行 `git stash drop -q "stash@{0}"` 完成吐回（注意：`git stash apply` 支持直接传 commit SHA，但 `git stash drop` 仅接受 `stash@{N}` 选择器，传裸 SHA 会报 `not a stash reference`）；若失败则立即执行 `git reset --hard -q "$target_sha" && git clean -fdq` 抹平冲突痕迹，使线上源码保持 100% 干净的目标版本，同时原始改动完好保留在 `stash@{0}`。
   - 此外，生产发布机常未配置全局 `user.name`/`user.email`，执行 `git stash push` 前先用 `git var GIT_COMMITTER_IDENT` 检测，缺失时通过 `-c user.name=reiPanel -c user.email=reipanel@localhost` 临时注入身份，避免报 `Please tell me who you are`。
 
-### PM2 CLI（Context7 `/unitech/pm2`）
+### PM2 CLI 与 Programmable API（Context7 `/unitech/pm2`、`/websites/pm2_keymetrics_io`）
 - **`PM2_HOME` 隔离机制**（`paths.js`）：
   - `PM2_HOME` 决定 `pm2.pid`、`rpc.sock`、`pub.sock`、`logs/` 等全部守护进程文件路径；未设置时默认 `$HOME/.pm2`。
-  - `pm2 logs <id> --nostream --lines 100`（配合 `--out` / `--err`）直接读取日志尾部后立即退出，可在同一段 `/bin/sh` 脚本内紧随 `pm2 jlist` 执行，用 `\0` 分隔符切分输出，省去二次 SSH 通道与二次 Node CLI / `nvm` 环境启动。
+- **`require('pm2').custom` 多实例 API**（`https://pm2.keymetrics.io/docs/usage/pm2-api/`）：
+  - `const PM2 = require('pm2').custom; const client = new PM2({ pm2_home: resolvedHome });` 可在不污染全局单例的前提下连接指定 `PM2_HOME`。
+  - 注意：`client.connect(cb)` 在守护进程未运行时会自动拉起新守护进程；因此在调用 `connect` 前必须先校验 `$PM2_HOME/pm2.pid` 进程存活且 `$PM2_HOME/rpc.sock` 为有效 Unix Socket，不满足时直接返回 `inactive` 且不调用 `connect`。
+  - `client.list((err, list) => ...)` 返回的每项含 `pm_id`、`name`、`monit: { cpu, memory }` 与 `pm2_env: { status, restart_time, pm_out_log_path, pm_err_log_path }`，可在远端常驻 Node 进程内直接投影 6 个精简字段并直接按偏移读取日志文件最后 64 KiB / 100 行，完全省去冷启动 `pm2` CLI 和传输百 KB 环境变量的开销。
 
 ## 2. 已核对的代码事实与性能根因
 

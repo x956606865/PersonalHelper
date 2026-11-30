@@ -211,6 +211,10 @@ export class PaneGit {
 
   private async execScript(script: string, argv: string[], timeout = 20000): Promise<string> {
     try {
+      if (this.remote && typeof this.remote.execPersistent === 'function') {
+        const { stdout } = await this.remote.execPersistent(script, argv, { timeout });
+        return stdout;
+      }
       const { stdout } = await run(
         this.remote?.binary ?? '/bin/sh',
         this.remote ? this.remote.transferArgs(script, argv) : ['-c', script, '--', ...argv],

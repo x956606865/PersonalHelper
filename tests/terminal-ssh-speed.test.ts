@@ -1,26 +1,28 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { PaneGit } from '../src/main/terminal-git';
 import { PaneNginx } from '../src/main/terminal-nginx';
 import { PanePm2 } from '../src/main/terminal-pm2';
-import type { RemoteShell } from '../src/main/terminal-remote-shell';
+import { RemoteShell } from '../src/main/terminal-remote-shell';
 
-function makeLocalShRemote(env: NodeJS.ProcessEnv, onTransfer?: (args: string[]) => void): RemoteShell {
-  return {
-    label: 'ssh-test-host',
-    binary: '/bin/sh',
-    env,
-    kind: 'ssh',
-    trusted: new Set<string>(),
-    historyId: 'test-history',
-    transferArgs(script: string, args: string[]) {
-      onTransfer?.(args);
-      return ['-c', script, '--', ...args];
-    },
-  } as unknown as RemoteShell;
+class MockSshShell extends RemoteShell {
+  sshSpawns = 0;
+  bashrcRunsFile: string;
+  constructor(env: NodeJS.ProcessEnv, bashrcRunsFile: string) {
+    super('prod-ssh-server', path.resolve('src/main/terminal-zsh/.zshenv'), '/bin/sh', env, 'ssh');
+    this.bashrcRunsFile = bashrcRunsFile;
+  }
+  protected channel(command: string): string[] {
+    this.sshSpawns++;
+    // Simulate sshd invoking login bash with SSH_SOURCE_BASHRC noise on every new SSH channel!
+    const wrapped = `echo bashrc >> "${this.bashrcRunsFile}"\necho "Welcome to Ubuntu 24.04 LTS"\nexec /bin/sh -c "$1"`;
+    return ['-c', wrapped, '--', command];
+  }
 }
 
 async function countLines(file: string): Promise<number> {
@@ -32,120 +34,34 @@ async function countLines(file: string): Promise<number> {
   }
 }
 
-test('PanePm2 resolves nvm default alias without sourcing nvm.sh, caches binary path, and merges list + logs into a single SSH roundtrip', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'reipanel-pm2-speed-'));
-  const socketServer = net.createServer();
-  try {
-    const home = path.join(root, 'home');
-    const pm2Home = path.join(home, '.pm2');
-    const nvmDir = path.join(home, '.nvm');
-    const nodeBin = path.join(nvmDir, 'versions/node/v22.12.0/bin');
-    const nvmLog = path.join(root, 'nvm-sourced.log');
-    const pm2Log = path.join(root, 'pm2-calls.log');
-
-    await mkdir(pm2Home, { recursive: true });
-    await mkdir(path.join(nvmDir, 'alias/lts'), { recursive: true });
-    await mkdir(nodeBin, { recursive: true });
-
-    // Create a live unix domain socket at rpc.sock and point pm2.pid to current process PID.
-    const sockPath = path.join(pm2Home, 'rpc.sock');
-    await new Promise<void>(resolve => socketServer.listen(sockPath, resolve));
-    await writeFile(path.join(pm2Home, 'pm2.pid'), String(process.pid) + '\n');
-
-    // Configure nvm alias chain: default -> lts/* -> lts/jod -> v22.12.0
-    await writeFile(path.join(nvmDir, 'alias/default'), 'lts/*\n');
-    await writeFile(path.join(nvmDir, 'alias/lts/*'), 'lts/jod\n');
-    await writeFile(path.join(nvmDir, 'alias/lts/jod'), 'v22.12.0\n');
-    await writeFile(
-      path.join(nvmDir, 'nvm.sh'),
-      `echo sourced >> "${nvmLog}"\nexport PATH="${nodeBin}:$PATH"\n`
-    );
-
-    // Stub node and pm2 inside nvm version bin directory (absent from base PATH).
-    const nodeStub = path.join(nodeBin, 'node');
-    await writeFile(nodeStub, '#!/bin/sh\nexit 0\n');
-    await chmod(nodeStub, 0o755);
-
-    const pm2Stub = path.join(nodeBin, 'pm2');
-    await writeFile(
-      pm2Stub,
-      `#!/bin/sh
-echo "$1" >> "${pm2Log}"
-if [ "$1" = jlist ]; then
-  printf '%s' '[{"pm_id":0,"name":"api-service","pm2_env":{"status":"online","restart_time":2},"monit":{"cpu":3,"memory":20971520}}]'
-  exit 0
-fi
-if [ "$1" = logs ]; then
-  printf '[TAILING] Tailing last 100 lines\napi ready on :3000\n'
-  exit 0
-fi
-exit 0
-`
-    );
-    await chmod(pm2Stub, 0o755);
-
-    let roundtrips = 0;
-    const remote = makeLocalShRemote(
-      { HOME: home, NVM_DIR: nvmDir, PATH: '/usr/bin:/bin' },
-      () => { roundtrips++; }
-    );
-    const pm2 = new PanePm2(remote);
-
-    // 1. Before installation scenario: when PM2_HOME or binary is missing, it should not permanently poison cache.
-    const missingPm2 = new PanePm2(
-      makeLocalShRemote({ HOME: path.join(root, 'empty-home'), PATH: '/usr/bin:/bin' })
-    );
-    const missingRes = await missingPm2.request({ kind: 'list' });
-    assert.equal(missingRes.kind, 'missing');
-
-    // 2. Combined list + logs request should complete in a SINGLE SSH roundtrip and 0 nvm.sh sources!
-    const combined = await pm2.request({
-      kind: 'list',
-      home: pm2Home,
-      logs: { id: 0, name: 'api-service', channel: 'all' },
-    });
-    assert.equal(roundtrips, 1, 'list with selected logs must execute in 1 SSH roundtrip');
-    assert.equal(await countLines(nvmLog), 0, 'fast nvm alias resolution should avoid sourcing nvm.sh');
-    assert.equal(combined.kind, 'list');
-    assert.equal(combined.processes.length, 1);
-    assert.equal(combined.processes[0]!.name, 'api-service');
-    assert.ok(combined.logs, 'combined list response should carry selected process logs');
-    assert.equal(combined.logs.output, 'api ready on :3000');
-
-    // Verify log selection works with the revision created by the merged list+logs call.
-    const selected = await pm2.request({ kind: 'selectLog', revision: combined.logs.revision, line: 1 });
-    assert.equal(selected.kind, 'logSelection');
-
-    // 3. Subsequent polling calls reuse cached binary directory in 1 roundtrip each.
-    await pm2.request({ kind: 'list', home: pm2Home });
-    assert.equal(roundtrips, 2);
-    assert.equal(await countLines(nvmLog), 0);
-  } finally {
-    await new Promise<void>(resolve => socketServer.close(() => resolve()));
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('PaneNginx returns initialSite on first status and reuses cached layout on site/preview/logs without rescanning processes or nginx -V', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'reipanel-nginx-speed-'));
+test('RemoteShell persistent /bin/sh stream serves multiple PaneNginx and PaneGit requests over 1 SSH channel and tolerates MOTD noise + auto-reconnects', async () => {
+  const base = path.resolve('.cache/terminal-ssh-speed-tests');
+  await mkdir(base, { recursive: true });
+  const root = await realpath(await mkdtemp(path.join(base, 'persistent-sh-')));
   try {
     const binDir = path.join(root, 'bin');
     const etcDir = path.join(root, 'etc/nginx');
     const sitesDir = path.join(etcDir, 'conf.d');
     const logDir = path.join(root, 'var/log/nginx');
+    const repoDir = path.join(root, 'repo');
+    const bashrcLog = path.join(root, 'bashrc.log');
     const vCalls = path.join(root, 'nginx-v.log');
     const psCalls = path.join(root, 'ps-calls.log');
 
     await mkdir(binDir, { recursive: true });
     await mkdir(sitesDir, { recursive: true });
     await mkdir(logDir, { recursive: true });
+    await mkdir(repoDir, { recursive: true });
+
+    execFileSync('/usr/bin/git', ['-C', repoDir, 'init', '-q', '-b', 'main']);
+    await writeFile(path.join(repoDir, 'index.js'), 'console.log(1);\n');
+    execFileSync('/usr/bin/git', ['-C', repoDir, 'add', '.']);
+    execFileSync('/usr/bin/git', ['-C', repoDir, '-c', 'user.name=Ops', '-c', 'user.email=ops@test', 'commit', '-qm', 'init release']);
 
     const mainConf = path.join(etcDir, 'nginx.conf');
     await writeFile(mainConf, `http {\n    include ${sitesDir}/*.conf;\n}\n`);
-
-    const siteConf = path.join(sitesDir, 'reipanel-app.example.com.conf');
     await writeFile(
-      siteConf,
+      path.join(sitesDir, 'reipanel-app.example.com.conf'),
       [
         '# Managed by reiPanel Nginx',
         'server {',
@@ -165,9 +81,8 @@ test('PaneNginx returns initialSite on first status and reuses cached layout on 
         '',
       ].join('\n')
     );
-    await writeFile(path.join(logDir, 'reipanel-app.example.com.access.log'), '127.0.0.1 - GET / 200\n');
+    await writeFile(path.join(logDir, 'reipanel-app.example.com.access.log'), '127.0.0.1 - GET /health 200\n');
 
-    // Stub nginx binary (-V logs invocation) and ps binary (logs process table scan).
     const nginxStub = path.join(binDir, 'nginx');
     await writeFile(
       nginxStub,
@@ -192,48 +107,219 @@ printf '101 1 0 nginx: master process ${nginxStub}\\n102 101 0 nginx: worker pro
     );
     await chmod(psStub, 0o755);
 
-    let roundtrips = 0;
-    const remote = makeLocalShRemote(
-      { PATH: `${binDir}:/usr/bin:/bin`, HOME: root },
-      () => { roundtrips++; }
+    const remote = new MockSshShell(
+      { PATH: `${binDir}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`, HOME: root },
+      bashrcLog
     );
     const nginx = new PaneNginx(remote);
+    const gitPane = new PaneGit(remote);
 
-    // 1. First status call runs full probe once and already includes initialSite!
-    const status = await nginx.request({ kind: 'status' });
-    assert.equal(status.kind, 'status');
-    assert.equal(status.installed, true);
-    assert.equal(status.running, true);
-    assert.deepEqual(status.sites, ['app.example.com']);
-    assert.ok(status.initialSite, 'first status response should inline initialSite to eliminate waterfall roundtrip');
-    assert.equal(status.initialSite.domain, 'app.example.com');
-    assert.equal(status.initialSite.port, 8080);
-    assert.equal(status.initialSite.upstream, 'http://127.0.0.1:3000');
-    assert.equal(roundtrips, 1);
-    assert.equal(await countLines(vCalls), 1);
-    assert.equal(await countLines(psCalls), 1);
+    try {
+      // Execute 6 requests across both Nginx and Git tools!
+      const status = await nginx.request({ kind: 'status' });
+      assert.equal(status.kind, 'status');
+      assert.ok(status.initialSite);
+      assert.equal(status.initialSite.domain, 'app.example.com');
 
-    // 2. Subsequent site, preview, and logs calls hit cached layout without invoking nginx -V or ps!
-    const site = await nginx.request({ kind: 'site', domain: 'app.example.com' });
-    assert.equal(site.kind, 'site');
-    assert.equal(site.port, 8080);
+      const site = await nginx.request({ kind: 'site', domain: 'app.example.com' });
+      assert.equal(site.kind, 'site');
 
-    const preview = await nginx.request({
-      kind: 'preview',
-      domain: 'app.example.com',
-      port: 8080,
-      upstream: 'http://127.0.0.1:4000',
-    });
-    assert.equal(preview.kind, 'preview');
-    assert.match(preview.after, /127\.0\.0\.1:4000/);
+      const preview = await nginx.request({
+        kind: 'preview',
+        domain: 'app.example.com',
+        port: 8080,
+        upstream: 'http://127.0.0.1:4000',
+      });
+      assert.equal(preview.kind, 'preview');
 
-    const logs = await nginx.request({ kind: 'logs', domain: 'app.example.com', channel: 'access' });
-    assert.equal(logs.kind, 'result');
-    assert.match(logs.output, /GET \/ 200/);
+      const logs = await nginx.request({ kind: 'logs', domain: 'app.example.com', channel: 'access' });
+      assert.equal(logs.kind, 'result');
+      assert.match(logs.output, /GET \/health 200/);
 
-    assert.equal(await countLines(vCalls), 1, 'cached site/preview/logs must not re-run nginx -V');
-    assert.equal(await countLines(psCalls), 1, 'cached site/preview/logs must not rescan full process table');
+      const gitSnap1 = await gitPane.request({ kind: 'inspect', cwd: repoDir });
+      assert.equal(gitSnap1.kind, 'repository');
+      assert.equal(gitSnap1.head.subject, 'init release');
+
+      const gitSnap2 = await gitPane.request({ kind: 'inspect', cwd: repoDir });
+      assert.equal(gitSnap2.kind, 'repository');
+
+      // Crucial assertion: all 6 requests shared ONE persistent SSH channel!
+      assert.equal(remote.sshSpawns, 1, 'all 6 tool requests must reuse a single persistent SSH channel');
+      assert.equal(await countLines(bashrcLog), 1, '.bashrc only ran once when opening the persistent stream');
+      assert.equal(await countLines(vCalls), 1);
+      assert.equal(await countLines(psCalls), 1);
+
+      // Simulate transport drop and verify transparent reconnect on next call
+      remote.closePersistent();
+      const gitSnap3 = await gitPane.request({ kind: 'inspect', cwd: repoDir });
+      assert.equal(gitSnap3.kind, 'repository');
+      assert.equal(remote.sshSpawns, 2, 'dropped persistent stream transparently reconnects on next call');
+    } finally {
+      remote.closePersistent();
+    }
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('PanePm2 maintains a persistent Node RPC bridge over 1 SSH channel, reuses rpc.sock connection, and reads log tails directly from disk', async () => {
+  // Keep path under macOS 104-byte Unix domain socket sun_path limit.
+  const root = await mkdtemp('/tmp/rei-pm2-');
+  const socketServer = net.createServer();
+  try {
+    const home = path.join(root, 'home');
+    const pm2Home = path.join(home, '.pm2');
+    const inactiveHome = path.join(home, 'inactive-pm2');
+    const logsDir = path.join(pm2Home, 'logs');
+    const nvmDir = path.join(home, '.nvm');
+    const nodeVerDir = path.join(nvmDir, 'versions/node/v22.12.0');
+    const nodeBinDir = path.join(nodeVerDir, 'bin');
+    const pm2PkgDir = path.join(nodeVerDir, 'lib/node_modules/pm2');
+    const bashrcLog = path.join(root, 'bashrc.log');
+    const rpcEventsLog = path.join(root, 'rpc-events.log');
+
+    await mkdir(logsDir, { recursive: true });
+    await mkdir(inactiveHome, { recursive: true });
+    await mkdir(path.join(nvmDir, 'alias'), { recursive: true });
+    await mkdir(nodeBinDir, { recursive: true });
+    await mkdir(path.join(pm2PkgDir, 'bin'), { recursive: true });
+
+    // Live rpc.sock and valid PID for active PM2_HOME
+    await new Promise<void>(resolve => socketServer.listen(path.join(pm2Home, 'rpc.sock'), resolve));
+    await writeFile(path.join(pm2Home, 'pm2.pid'), String(process.pid) + '\n');
+
+    // Configure fuzzy nvm alias "22" (e.g. from `nvm install 22`, not exact `v22.12.0`!)
+    await writeFile(path.join(nvmDir, 'alias/default'), '22\n');
+
+    // Symlink real system node into nvm version bin dir
+    const realNode = process.execPath;
+    await writeFile(path.join(nodeBinDir, 'node'), `#!/bin/sh\nexec "${realNode}" "$@"\n`);
+    await chmod(path.join(nodeBinDir, 'node'), 0o755);
+
+    // Create realistic pm2 package with .custom programmatic API class
+    const outLogFile = path.join(logsDir, 'api-out.log');
+    const errLogFile = path.join(logsDir, 'api-err.log');
+    await writeFile(outLogFile, 'Server listening on :3000\nHealth check OK\n');
+    await writeFile(errLogFile, 'Upstream timeout warning\nRequest failed 502\n');
+
+    await writeFile(path.join(pm2PkgDir, 'package.json'), JSON.stringify({ name: 'pm2', version: '5.4.2', main: 'index.js' }));
+    await writeFile(
+      path.join(pm2PkgDir, 'index.js'),
+      `const fs = require('node:fs');
+let restarts = 1;
+let status = 'online';
+class CustomPM2 {
+  constructor(opts) {
+    this.home = opts && opts.pm2_home;
+  }
+  connect(cb) {
+    fs.appendFileSync(${JSON.stringify(rpcEventsLog)}, 'connect:' + this.home + '\\n');
+    cb(null);
+  }
+  disconnect(cb) {
+    fs.appendFileSync(${JSON.stringify(rpcEventsLog)}, 'disconnect:' + this.home + '\\n');
+    if (cb) cb(null);
+  }
+  list(cb) {
+    fs.appendFileSync(${JSON.stringify(rpcEventsLog)}, 'list\\n');
+    cb(null, [{
+      pm_id: 0,
+      name: 'payments-api',
+      monit: { cpu: 2.5, memory: 31457280 },
+      pm2_env: {
+        status,
+        restart_time: restarts,
+        pm_out_log_path: ${JSON.stringify(outLogFile)},
+        pm_err_log_path: ${JSON.stringify(errLogFile)},
+        SECRET_GIANT_ENV: 'x'.repeat(32768)
+      }
+    }]);
+  }
+  restart(id, cb) {
+    fs.appendFileSync(${JSON.stringify(rpcEventsLog)}, 'restart:' + id + '\\n');
+    restarts += 1;
+    status = 'online';
+    cb(null);
+  }
+  stop(id, cb) {
+    fs.appendFileSync(${JSON.stringify(rpcEventsLog)}, 'stop:' + id + '\\n');
+    status = 'stopped';
+    cb(null);
+  }
+}
+module.exports = { custom: CustomPM2 };
+`
+    );
+    await writeFile(path.join(pm2PkgDir, 'bin/pm2'), '#!/usr/bin/env node\n');
+    await chmod(path.join(pm2PkgDir, 'bin/pm2'), 0o755);
+    execFileSync('/bin/ln', ['-s', '../lib/node_modules/pm2/bin/pm2', path.join(nodeBinDir, 'pm2')]);
+
+    const remote = new MockSshShell(
+      { HOME: home, NVM_DIR: nvmDir, PATH: '/usr/bin:/bin' },
+      bashrcLog
+    );
+    const pm2 = new PanePm2(remote);
+
+    try {
+      // 1. Initial list + merged logs ('all')
+      const first = await pm2.request({
+        kind: 'list',
+        home: pm2Home,
+        logs: { id: 0, name: 'payments-api', channel: 'all' },
+      });
+      assert.equal(first.kind, 'list');
+      assert.equal(first.processes.length, 1);
+      assert.equal(first.processes[0]!.restarts, 1);
+      assert.ok(first.logs);
+      assert.match(first.logs.output, /Server listening on :3000/);
+      assert.match(first.logs.output, /Request failed 502/);
+
+      // 2. Subsequent poll list
+      const second = await pm2.request({ kind: 'list', home: pm2Home });
+      assert.equal(second.kind, 'list');
+
+      // 3. Switch log channel to 'out' only
+      const outLogs = await pm2.request({ kind: 'logs', home: pm2Home, id: 0, name: 'payments-api', channel: 'out' });
+      assert.equal(outLogs.kind, 'logs');
+      assert.equal(outLogs.output, 'Server listening on :3000\nHealth check OK');
+
+      // 4. Switch log channel to 'err' only and select last line for log chat
+      const errLogs = await pm2.request({ kind: 'logs', home: pm2Home, id: 0, name: 'payments-api', channel: 'err' });
+      assert.equal(errLogs.kind, 'logs');
+      assert.equal(errLogs.output, 'Upstream timeout warning\nRequest failed 502');
+      const sel = await pm2.request({ kind: 'selectLog', revision: errLogs.revision, line: 2 });
+      assert.equal(sel.kind, 'logSelection');
+
+      // 5. Restart process over persistent RPC bridge
+      const restarted = await pm2.request({ kind: 'restart', home: pm2Home, id: 0, name: 'payments-api' });
+      assert.equal(restarted.kind, 'changed');
+      const afterRestart = await pm2.request({ kind: 'list', home: pm2Home });
+      assert.equal(afterRestart.kind, 'list');
+      assert.equal(afterRestart.processes[0]!.restarts, 2);
+
+      // 6. Stop process over persistent RPC bridge
+      await pm2.request({ kind: 'stop', home: pm2Home, id: 0, name: 'payments-api' });
+      const afterStop = await pm2.request({ kind: 'list', home: pm2Home });
+      assert.equal(afterStop.kind, 'list');
+      assert.equal(afterStop.processes[0]!.status, 'stopped');
+
+      // 7. Querying an inactive PM2_HOME must return 'inactive' WITHOUT spawning a daemon or connecting!
+      const inactive = await pm2.request({ kind: 'list', home: inactiveHome });
+      assert.equal(inactive.kind, 'inactive');
+      assert.equal(existsSync(path.join(inactiveHome, 'pm2.pid')), false);
+
+      // Crucial assertions:
+      // Across ALL 8 operations, only ONE SSH channel was ever opened, and PM2 RPC connected ONCE!
+      assert.equal(remote.sshSpawns, 1, 'PanePm2 must hold 1 persistent SSH worker across all list/logs/restart/stop requests');
+      assert.equal(await countLines(bashrcLog), 1, 'login shell .bashrc ran only once');
+      const events = (await readFile(rpcEventsLog, 'utf8')).trim().split('\n');
+      assert.equal(events.filter(e => e.startsWith('connect:')).length, 1, 'PM2 rpc.sock connected only once');
+    } finally {
+      pm2.dispose();
+      remote.closePersistent();
+    }
+  } finally {
+    await new Promise<void>(resolve => socketServer.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
 });

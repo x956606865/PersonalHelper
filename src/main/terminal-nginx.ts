@@ -19,7 +19,7 @@ export class PaneNginx {
   private cachedLayout?:{sitesDir:string;logDir:string};
   constructor(private readonly remote?:RemoteShell) {}
 
-  private async launch(req:NginxRequest,tty:boolean,password=false) {
+  private buildValues(req:NginxRequest,tty:boolean,password=false) {
     const route='pathProxy' in req?req.pathProxy:undefined;
     const values=[req.kind,'domain' in req?req.domain:'',
       'port' in req?String(req.port):req.kind==='logs'?req.channel:'',
@@ -29,6 +29,11 @@ export class PaneNginx {
       route?.prefix??'',route?.upstream??'',route?.stripPrefix?'strip':'keep'];
     if(req.kind==='apply')values.push(nginxShell);
     else if(req.kind!=='status' && this.cachedLayout)values.push(this.cachedLayout.sitesDir,this.cachedLayout.logDir);
+    return values;
+  }
+
+  private async launch(req:NginxRequest,tty:boolean,password=false) {
+    const values=this.buildValues(req,tty,password);
     return {file:this.remote?.binary ?? '/bin/sh',
       args:this.remote?this.remote.transferArgs(nginxShell,values,tty):['-c',nginxShell,'--',...values],
       env:this.remote?.env ?? await localToolEnvironment()};
@@ -45,12 +50,17 @@ export class PaneNginx {
     if(!parsed.success)throw new Error(parsed.error.issues[0]?.message || 'Nginx 参数无效。');
     const request=parsed.data;
     if(password!==undefined && (request.kind!=='logs' || typeof password!=='string' || /[\r\n\0]/.test(password)))throw new Error('日志读取密码无效。');
-    const {file,args,env}=await this.launch(request,false,password!==undefined);
+    const values=this.buildValues(request,false,password!==undefined);
     let stdout:string;
     try{
-      const task=run(file,args,{env,timeout:45000,maxBuffer:256*1024});
-      task.child.stdin?.on('error',()=>{}).end(password===undefined?undefined:password+'\n');
-      ({stdout}=await task);
+      if(this.remote && typeof this.remote.execPersistent==='function'){
+        ({stdout}=await this.remote.execPersistent(nginxShell,values,{timeout:45000,input:password===undefined?undefined:password+'\n'}));
+      }else{
+        const {file,args,env}=await this.launch(request,false,password!==undefined);
+        const task=run(file,args,{env,timeout:45000,maxBuffer:256*1024});
+        task.child.stdin?.on('error',()=>{}).end(password===undefined?undefined:password+'\n');
+        ({stdout}=await task);
+      }
     }catch(error){
       const e=error as {stderr?:string;signal?:string;code?:number};
       const message=e.stderr?.trim().slice(-2400);

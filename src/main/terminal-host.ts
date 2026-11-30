@@ -487,6 +487,7 @@ export class TerminalHost {
     const exit = terminal.onExit(({ exitCode, signal }) => {
       session.fileLog?.stop();
       session.diskScan?.cancel();
+      session.pm2?.dispose();
       const routeError=exitCode===255 ? session.remote?.jumpFailure() : undefined;
       onExit?.();
       this.sessions.delete(id);

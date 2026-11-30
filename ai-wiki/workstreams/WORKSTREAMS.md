@@ -2,7 +2,7 @@
 
 ## Active
 
-- [FTR-2026-11-30-terminal-git-and-ssh-speed](active/FTR-2026-11-30-terminal-git-and-ssh-speed/IMPLEMENTATION_PLAN.md) — 终端轻量 Git 版本回退面板与 SSH 运维工具提速：M1 PM2/Nginx 会话缓存与串行请求合并提速；M2 兼容纯 `bash` 的终端 Git 契约、单趟探测与自动 Stash 吐回/防冲突引擎；M3 终端「Git 版本」面板 UI 与常用目录记忆；M4 打包、针对性 E2E 与真实截图验收。（M1–M4 已完成，待归档）
+- [FTR-2026-11-30-terminal-git-and-ssh-speed](active/FTR-2026-11-30-terminal-git-and-ssh-speed/IMPLEMENTATION_PLAN.md) — 终端轻量 Git 版本回退面板与 SSH 运维工具提速：M1–M5 常驻 `/bin/sh` 帧管道、PM2 常驻 Node RPC 直连与日志文件尾部直读桥、兼容纯 `bash` 的终端 Git 探测与自动 Stash 安全吐回面板、打包与端到端截图验收。（M1–M5 已完成，待归档）
 - [FTR-2026-11-30-tables-v2](active/FTR-2026-11-30-tables-v2/IMPLEMENTATION_PLAN.md) — 多层级表格二期增强：M1 撤销/重做、级联删除保护、行/卡片/列头拖拽排序与单选多选选项精细管理（已完成）；M2 CSV 导入、`⌘V` 区域粘贴、多行批量操作与场景模板（已完成）；M3 看板层级粒度、星级评分列、胶囊进度条与轻量公式列（已完成）；M4 工作台项目/待办联动与大表虚拟滚动（已完成）。（M1–M4 已完成，待归档）
 - [FTR-2026-11-30-tables](active/FTR-2026-11-30-tables/IMPLEMENTATION_PLAN.md) — 多层级表格模块：M1 契约、列类型注册表、纯函数命令归约器与多层级投影管线；M2 独立原子文件存储、IPC Host 与 Client/Mock；M3 模块化多层级表格、看板与右侧详情抽屉 UI；M4 打包、针对性 E2E 与截图自审。（M1–M4 已完成，待归档）
 - [FTR-2026-11-28-git-workbench-v2](active/FTR-2026-11-28-git-workbench-v2/IMPLEMENTATION_PLAN.md) — Git 工作台体验升级：M1 左栏顶部 5 图标 Tab 同级主从重构、间距修复与全局图标 Hover 提示；M2 软件级本地忽略与冲突/报错自动穿透告警；M3 基于词法 Token 流的格式化差异智能过滤与「仅格式」标记；M4 打包、针对性 E2E 与截图自审。（M1–M4 已完成，待归档）

@@ -2,7 +2,7 @@
 
 - Workstream ID：`FTR-2026-11-30-terminal-git-and-ssh-speed`
 - 创建日期：2026-11-30
-- 状态：已完成（M1–M4 全量完成，待归档）
+- 状态：已完成（M1–M5 全量完成，待归档）
 
 ## 背景
 
@@ -109,6 +109,14 @@
    - 深色主题与较窄分屏窗格下的排版表现。
 4. 使用 `read_file` 逐张亲自检视全部 E2E 截图，确认无文字截断、无遮挡、焦点清晰且无任何单边色条后，生成中文 `WALKTHROUGH.md` 并更新 `ai-wiki`。
 
+### M5：SSH 常驻长连接管道与 PM2 常驻 Node RPC 直连桥（已完成）
+1. **测试先行**：扩展 `tests/terminal-ssh-speed.test.ts`，验证：
+   - `RemoteShell.execPersistent` 在连续多次调用（如 Git `inspect`、Nginx `status`/`site`/`preview`/`logs`）时全程仅 `spawn` **1 个**持久远端进程，且即使远端登录 Shell 启动首屏带有 `.bashrc` 欢迎杂音也能通过 `\x02REI_FRAME:` 帧协议精确解包；子进程异常退出后下次请求可自动透明重建；
+   - `PanePm2` 在连续多次 `list`、`logs`（含 `all`/`out`/`err` 三通道尾部直读）、`restart`、`stop` 及切换 `PM2_HOME` 时全程仅建立 **1 个**持久远端进程，直连 `PM2.custom({ pm2_home })` 或单次复用并直接从 `pm_out_log_path`/`pm_err_log_path` 读取尾部 100 行，且在 `inactive` 目录下绝不自动拉起守护进程。
+2. 在 `src/main/terminal-remote-shell.ts` 与 `src/main/terminal-ssh.ts` 实现常驻 `/bin/sh` 管道 `execPersistent` 与会话关闭自动回收，并将 `PaneGit`、`PaneNginx` 接入该长连接管道。
+3. 重构 `src/main/terminal-pm2.ts` 为常驻 Node Worker 桥（通过 `require('pm2').custom` 长连接复用 `rpc.sock` + 远端精简字段投影 + 64 KiB 尾部日志直读，窗格关闭时 `dispose()` 清理）。
+4. 重新执行全套单测、`npm run build`、`npm run package` 与 E2E 验证。
+
 ---
 
 ## Progress Checklist
@@ -131,6 +139,12 @@
 - [x] 通过 `tsc --noEmit`、`test-contracts.mjs` 及终端相关回归测试
 - [x] 完成 `npm run package` 与 `scripts/terminal-git-panel-smoke.mjs` 跑通并输出多场景截图
 - [x] `read_file` 逐张核验真实截图无 UI 违规，补齐中文 `WALKTHROUGH.md` 并同步 `ai-wiki`
+
+### M5：SSH 常驻长连接管道与 PM2 常驻 Node RPC 直连桥（已完成）
+- [x] 扩展 `tests/terminal-ssh-speed.test.ts` 覆盖常驻 Shell 管道抗杂音复用、断线重连及 PM2 常驻桥单进程复用与日志直读
+- [x] 实现 `RemoteShell.execPersistent` 常驻 `/bin/sh` 管道并接入 `PaneGit` / `PaneNginx` / 端口 / 性能监控 / 定时任务 / 系统服务
+- [x] 实现 `PanePm2` 常驻 Node RPC 直连与日志文件尾部直读桥，接入 `TerminalHost` 会话销毁清理
+- [x] 通过全量单测、重新编译打包与 `scripts/terminal-pm2-bridge-smoke.mjs` 真实 PM2 E2E 回归验证
 
 ---
 
@@ -163,3 +177,4 @@
 ## Decision Log
 
 - **2026-11-30**：创建 Workstream `FTR-2026-11-30-terminal-git-and-ssh-speed`。结合用户反馈的生产环境约束（发布机仅有 `bash` 无法安装 `zsh`，且使用全流程 shell 脚本发布），放弃依赖 Zsh 命令块钩子的重耦合方案，定型为纯粹基于 `/bin/sh` 旁路通道的「终端 Git 版本与一键回退面板（含自动 Stash 无损吐回与冲突保护）」，并将「PM2 / Nginx 的 SSH 会话缓存与串行请求合并提速」列为 M1 同批分阶段推进。
+- **2026-11-30（追加 M5）**：根据真机 SSH 实测反馈，单纯缓存 `pm2` 路径但每次请求仍开新 SSH `exec` 通道存在两大固有瓶颈：① 远端 `sshd` 默认以登录 `/bin/bash -c` 包裹执行，在开启 `SSH_SOURCE_BASHRC` 的 Linux 发行版上每次请求仍会跑一遍 `~/.bashrc`；② 每次执行 `pm2 jlist` / `pm2 logs` 仍需在远端冷启动重型 `pm2` Node CLI（加载上千个模块耗时 ~1s）并传输全量 `pm2_env`。决定追加 M5，改为「`RemoteShell` 常驻 `/bin/sh` 帧管道 + `PanePm2` 常驻 Node RPC 守护桥（基于 Context7 查证的 `require('pm2').custom` 长连接复用 `rpc.sock` 并直接读取日志文件尾部）」，彻底消除按次冷启动。
